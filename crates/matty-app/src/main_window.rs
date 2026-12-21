@@ -1970,6 +1970,17 @@ impl MainWindow {
                                 .update(cx, |view, cx| view.set_full_image(id, image, cx));
                         }
                     }
+                    ChannelEvent::ViewOriginal(id) => {
+                        let here = this
+                            .live
+                            .as_ref()
+                            .map(|live| live.original_images(std::slice::from_ref(id)))
+                            .unwrap_or_default();
+                        for (id, image) in here {
+                            this.channel
+                                .update(cx, |view, cx| view.set_full_image(id, image, cx));
+                        }
+                    }
                     ChannelEvent::Retry(post) => {
                         if let Some(live) = &this.live {
                             live.send(matty_sync::Command::Retry {
@@ -7823,6 +7834,16 @@ impl MainWindow {
                     .live
                     .as_ref()
                     .map(|live| live.full_images(ids))
+                    .unwrap_or_default();
+                for (id, image) in here {
+                    pane.update(cx, |pane, cx| pane.set_full_image(&id, image, cx));
+                }
+            }
+            RightPaneEvent::ViewOriginal(id) => {
+                let here = self
+                    .live
+                    .as_ref()
+                    .map(|live| live.original_images(std::slice::from_ref(id)))
                     .unwrap_or_default();
                 for (id, image) in here {
                     pane.update(cx, |pane, cx| pane.set_full_image(&id, image, cx));

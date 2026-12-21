@@ -958,6 +958,10 @@ pub enum RightPaneEvent {
     /// The lightbox opened on these image files; the window hands their
     /// full size back through `set_full_image`.
     ViewImages(Vec<SharedString>),
+    /// The lightbox draws this image file larger than the server's
+    /// preview; the window hands its original back through
+    /// `set_full_image`.
+    ViewOriginal(SharedString),
     /// The channel info pane asked for the channel's pinned listing.
     OpenPinned(SharedString),
     /// "View edit history" on one of the user's edited posts (#963).
@@ -1492,6 +1496,8 @@ pub struct RightPaneView {
     /// What each lightbox image is: a file id to download, or the URL of
     /// an image the message links to (#683).
     lightbox_items: Vec<LightboxItem>,
+    /// The file in the lightbox whose original was last asked for.
+    original_asked: Option<SharedString>,
     /// The "Leave channel?" confirmation.
     leave: DialogHandle,
     /// Asks before a link whose text names another site opens (#1644).
@@ -2733,6 +2739,7 @@ impl RightPaneView {
             _tray_preview: None,
             lightbox_handle: DialogHandle::new(false),
             lightbox_items: Vec::new(),
+            original_asked: None,
             leave: DialogHandle::new(false),
             link_check: Default::default(),
             between,
@@ -2952,6 +2959,7 @@ impl RightPaneView {
             })
             .collect();
         self._tray_preview = None;
+        self.original_asked = None;
         self.lightbox_items = items;
         self.lightbox
             .update(cx, |lightbox, cx| lightbox.set_images(images, index, cx));
@@ -2982,13 +2990,13 @@ impl RightPaneView {
             if let Some(entry) = images.get_mut(position) {
                 entry.source =
                     crate::decoded_images::source(&image, crate::decoded_images::Fit::Full);
-                let index = lightbox.index();
-                lightbox.set_images(images, index, cx);
+                // In place, so a zoom made meanwhile stays.
+                lightbox.replace_images(images, cx);
             }
         });
     }
 
-    fn lightbox(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.lightbox_handle.is_open() {
             return lightbox(
                 "right-pane.lightbox",
@@ -3001,6 +3009,13 @@ impl RightPaneView {
         }
         let theme = UiTheme::read(cx).clone();
         let index = self.lightbox.read(cx).index();
+        if crate::attachments::sharpen_lightbox(&self.lightbox, window, cx)
+            && let Some(LightboxItem::File(id)) = self.lightbox_items.get(index)
+            && self.original_asked.as_ref() != Some(id)
+        {
+            self.original_asked = Some(id.clone());
+            cx.emit(RightPaneEvent::ViewOriginal(id.clone()));
+        }
         if let Some(LightboxItem::Upload(id)) = self.lightbox_items.get(index).cloned() {
             let rename = self.tray.renamable(&id).then(|| {
                 Button::new("right-pane.lightbox.rename")

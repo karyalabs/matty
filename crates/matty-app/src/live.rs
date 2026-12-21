@@ -1983,6 +1983,28 @@ impl Live {
         here
     }
 
+    /// The originals already here for `file_ids`, for a lightbox that draws
+    /// them larger than their previews; sync is asked for the rest, which
+    /// come as [`Update::full_image`].
+    pub fn original_images(
+        &self,
+        file_ids: &[SharedString],
+    ) -> Vec<(SharedString, Arc<gpui_kit::Image>)> {
+        let mut here = Vec::new();
+        for id in file_ids {
+            match self.originals.get(id.as_ref()) {
+                Some(image) => here.push((id.clone(), image.clone())),
+                None => {
+                    self.sync.send(Command::LoadImage {
+                        file_id: id.to_string(),
+                        size: ImageSize::Original,
+                    });
+                }
+            }
+        }
+        here
+    }
+
     /// Copy image for file `file_id`: its original, the full-resolution
     /// file, when Matty has it; else sync fetches it, and it comes as
     /// [`Update::copy_image`] (or [`Update::copy_failed`]).
@@ -4609,6 +4631,17 @@ impl Live {
                     if self.copying.remove(file_id) {
                         update.copy_image = Some(image.clone());
                     }
+                }
+                if *size == ImageSize::Preview && self.originals.contains_key(file_id) {
+                    // Only bytes asked for again: the original stays.
+                    return update;
+                }
+                if let Some(old) = self
+                    .full_images
+                    .get(file_id)
+                    .or_else(|| self.thumbnails.get(file_id))
+                {
+                    crate::decoded_images::replaces(&image, old);
                 }
                 if matches!(size, ImageSize::Preview | ImageSize::Original) {
                     self.full_images.insert(file_id.clone(), image.clone());
@@ -10789,5 +10822,26 @@ pub(crate) mod tests {
         assert_eq!(id.as_ref(), "f1");
         assert_eq!(image.format, gpui_kit::ImageFormat::Png);
         assert_eq!(live.full_images(&["f1".into()]).len(), 1);
+    }
+
+    /// The lightbox zoomed in shows the file itself, and the preview's
+    /// bytes coming again later don't take it back to the preview.
+    #[test]
+    fn an_original_in_the_lightbox_outlasts_its_preview() {
+        let mut live = live();
+        let image = |size, bytes: &[u8]| ChangeSet::Image {
+            file_id: "f1".into(),
+            size,
+            bytes: Arc::from(bytes),
+            content_type: "image/png".into(),
+        };
+        live.apply(&image(ImageSize::Preview, b"\x89PNG small"));
+        assert!(live.original_images(&["f1".into()]).is_empty());
+        let update = live.apply(&image(ImageSize::Original, b"\x89PNG whole"));
+        let (_, original) = update.full_image.unwrap();
+        let update = live.apply(&image(ImageSize::Preview, b"\x89PNG small"));
+        assert!(update.full_image.is_none());
+        assert_eq!(live.full_images(&["f1".into()])[0].1.id, original.id);
+        assert_eq!(live.original_images(&["f1".into()])[0].1.id, original.id);
     }
 }

@@ -3321,6 +3321,10 @@ pub enum ChannelEvent {
     /// The lightbox opened on these image files; sync fetches their full
     /// size and the window hands them back through `set_full_image`.
     ViewImages(Vec<SharedString>),
+    /// The lightbox draws this image file larger than the server's
+    /// preview; the window hands its original back through
+    /// `set_full_image`.
+    ViewOriginal(SharedString),
     /// The user asked to reply to this post in a thread.
     OpenThread(SharedString),
     /// "Reply with a saved reply" (#1727): the thread under `root`, with
@@ -3899,6 +3903,8 @@ pub struct ChannelView {
     /// they come; until then the lightbox shows the thumbnail.
     lightbox_post: Option<SharedString>,
     full_images: HashMap<SharedString, Arc<gpui_kit::Image>>,
+    /// The file in the lightbox whose original was last asked for.
+    original_asked: Option<SharedString>,
     /// The post whose body is a composer right now (PLAN §4.3 edit).
     editing: Option<Editing>,
     /// Posts that arrived while the reader was scrolled up; the jump pill
@@ -4825,6 +4831,7 @@ impl ChannelView {
             lightbox_items: Vec::new(),
             lightbox_post: None,
             full_images: HashMap::new(),
+            original_asked: None,
             editing: None,
             unseen: 0,
             list_width: Rc::default(),
@@ -6916,6 +6923,7 @@ impl ChannelView {
         // others' bytes should their post open again.
         self.full_images.retain(|id, _| files.contains(id));
         self._tray_preview = None;
+        self.original_asked = None;
         self.lightbox_items = items;
         self.lightbox_post = Some(post);
         self.lightbox
@@ -7049,15 +7057,15 @@ impl ChannelView {
             return;
         };
         self.lightbox.update(cx, |lightbox, cx| {
-            let index = lightbox.index();
-            lightbox.set_images(images, index, cx);
+            // In place, so a zoom made meanwhile stays.
+            lightbox.replace_images(images, cx);
         });
         cx.notify();
     }
 
     /// The lightbox, with Download for a file and Copy link and Open in
     /// browser for an image the message links to.
-    fn lightbox(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.lightbox_handle.is_open() {
             return lightbox(
                 "channel.lightbox",
@@ -7082,6 +7090,13 @@ impl ChannelView {
                 .into_any_element()
         };
         let index = self.lightbox.read(cx).index();
+        if crate::attachments::sharpen_lightbox(&self.lightbox, window, cx)
+            && let Some(LightboxItem::File(id)) = self.lightbox_items.get(index)
+            && self.original_asked.as_ref() != Some(id)
+        {
+            self.original_asked = Some(id.clone());
+            cx.emit(ChannelEvent::ViewOriginal(id.clone()));
+        }
         let actions: Vec<gpui_kit::AnyElement> = match self.lightbox_items.get(index).cloned() {
             Some(LightboxItem::File(id)) => {
                 let link = id.clone();

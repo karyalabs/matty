@@ -1322,6 +1322,32 @@ pub fn drop_title(channel: &str, direct: bool) -> String {
     }
 }
 
+/// The widest the server's previews are, in pixels.
+const PREVIEW_WIDTH: f32 = 1920.;
+
+/// Has the picture in an open lightbox decoded for the size it is drawn at
+/// now, zoom included. Returns whether that is wider than the server's
+/// preview of it, so only the file itself is sharp.
+pub fn sharpen_lightbox(lightbox: &Entity<LightboxState>, window: &Window, cx: &App) -> bool {
+    let state = lightbox.read(cx);
+    let (Some(image), Some(drawn)) = (state.current(), state.drawn_size(state.index())) else {
+        return false;
+    };
+    let scale = window.scale_factor();
+    let (width, height) = (
+        f32::from(drawn.width) * scale,
+        f32::from(drawn.height) * scale,
+    );
+    crate::decoded_images::draw_at(&image.source, width.max(height));
+    outgrows_preview(image.size.map(|size| f32::from(size.width)), width)
+}
+
+/// Whether a picture `natural` pixels wide, drawn `drawn` pixels wide,
+/// needs more than the server's preview.
+fn outgrows_preview(natural: Option<f32>, drawn: f32) -> bool {
+    natural.is_some_and(|natural| natural > PREVIEW_WIDTH) && drawn > PREVIEW_WIDTH
+}
+
 /// Whether `MATTY_PREVIEW=drop` asks for the drop overlay, for screenshots.
 pub fn preview_drop() -> bool {
     std::env::var("MATTY_PREVIEW").is_ok_and(|value| value == "drop")
@@ -1459,6 +1485,16 @@ mod tests {
 
     /// #194: a file queued offline counts as ready, so Send goes now and
     /// a waiting send is due; once it uploads it is no longer queued.
+    #[test]
+    fn only_a_picture_drawn_past_its_preview_needs_the_file() {
+        use super::outgrows_preview;
+        assert!(outgrows_preview(Some(4000.), 2400.));
+        assert!(!outgrows_preview(Some(4000.), 1900.));
+        // The preview is the whole picture.
+        assert!(!outgrows_preview(Some(1200.), 9000.));
+        assert!(!outgrows_preview(None, 9000.));
+    }
+
     #[test]
     fn a_file_queued_offline_lets_the_post_go() {
         let mut tray = UploadTray::new("t");

@@ -1991,6 +1991,12 @@ impl PopOutView {
                 }
                 return;
             }
+            ChannelEvent::ViewOriginal(id) => {
+                for (id, image) in live.original_images(std::slice::from_ref(id)) {
+                    view.update(cx, |view, cx| view.set_full_image(id, image, cx));
+                }
+                return;
+            }
             ChannelEvent::Acknowledge { post, acknowledged } => matty_sync::Command::Acknowledge {
                 post_id: post.to_string(),
                 acknowledged: *acknowledged,
@@ -2439,6 +2445,12 @@ impl PopOutView {
             RightPaneEvent::CancelUpload(id) => return live.cancel_upload(id),
             RightPaneEvent::ViewImages(ids) => {
                 for (id, image) in live.full_images(ids) {
+                    pane.update(cx, |pane, cx| pane.set_full_image(&id, image, cx));
+                }
+                return;
+            }
+            RightPaneEvent::ViewOriginal(id) => {
+                for (id, image) in live.original_images(std::slice::from_ref(id)) {
                     pane.update(cx, |pane, cx| pane.set_full_image(&id, image, cx));
                 }
                 return;

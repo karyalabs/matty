@@ -15,6 +15,11 @@
 //! - a picture not drawn for [`IDLE`] goes too, so memory comes back after
 //!   scrolling away from a gallery.
 //!
+//! A picture drawn larger than it was decoded for (the app zoomed in, a
+//! window moved to a denser screen, the lightbox zoomed in) decodes again
+//! at the larger size, and the picture already here stays up until the
+//! sharper one lands.
+//!
 //! Only pictures off screen go. A pass first redraws every window, so each
 //! picture on screen, in any pane, says it is still wanted; what did not
 //! is dropped from the cache and the GPU atlas. A picture scrolled back to
@@ -60,17 +65,18 @@ const SETTLE: Duration = Duration::from_millis(250);
 /// pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Fit {
-    /// A file tile or a link preview's image: at most 360 by 240 points,
-    /// so 768 pixels is sharp at 2x.
+    /// A file tile or a small icon: at most 360 by 240 points at zoom 1.
     Tile,
+    /// A link preview's or an attachment card's image: at most 480 by 350
+    /// points at zoom 1.
+    Card,
     /// An inline Markdown image, as wide as the message column.
     Inline,
     /// The lightbox: the whole window, at the window's own size in
-    /// pixels when it first draws the picture (#794), and never past
-    /// [`Fit::max_side`] so a huge original cannot take hundreds of
-    /// megabytes. The size holds until the picture is let go, so a window
-    /// grown afterwards draws it scaled up; [`FULL_MIN_SIDE`] keeps that
-    /// sharp enough.
+    /// pixels (#794), and at least [`FULL_MIN_SIDE`]. Zoomed in, it is
+    /// decoded larger, as [`draw_at`] says, up to [`ZOOMED_MAX_SIDE`] and
+    /// [`MAX_PIXELS`], so a huge original cannot take hundreds of
+    /// megabytes.
     Full,
 }
 
@@ -79,12 +85,23 @@ pub enum Fit {
 const FULL_MIN_SIDE: u32 = 1536;
 /// The lightbox's size in pixels is rounded up to a multiple of this.
 const FULL_STEP: u32 = 256;
+/// The longest side a picture zoomed in the lightbox is decoded at. The
+/// browser's memory is tighter, so it stops where the lightbox does.
+#[cfg(not(target_family = "wasm"))]
+const ZOOMED_MAX_SIDE: u32 = 8192;
+#[cfg(target_family = "wasm")]
+const ZOOMED_MAX_SIDE: u32 = 4096;
+/// The most pixels one picture is decoded to: a 24 megapixel photo whole,
+/// 96 MB.
+const MAX_PIXELS: u64 = 24_000_000;
 
 impl Fit {
-    /// The longest side, in pixels.
+    /// The longest side, in pixels: for a tile and a card at zoom 1 on a
+    /// 2x screen, for the others at most.
     pub fn max_side(self) -> u32 {
         match self {
             Fit::Tile => 768,
+            Fit::Card => 1024,
             Fit::Inline => 2048,
             Fit::Full => 4096,
         }
@@ -93,16 +110,30 @@ impl Fit {
     /// The longest side to decode at for drawing in `window`: the
     /// lightbox's is the window's longest side in pixels, so a 1440 by
     /// 900 window at 2x decodes at 3,072 rather than 4,096 (about half
-    /// the memory); the others are fixed.
-    fn side_in(self, window: &Window) -> u32 {
-        match self {
+    /// the memory). A tile and a card grow with the app's zoom and the
+    /// screen's scale past the size that is sharp at 2x.
+    fn side_in(self, window: &Window, cx: &App) -> u32 {
+        let points = match self {
             Fit::Full => {
                 let size = window.viewport_size();
                 let points = f32::from(size.width).max(f32::from(size.height));
-                full_side(points * window.scale_factor())
+                return full_side(points * window.scale_factor());
             }
-            _ => self.max_side(),
-        }
+            Fit::Inline => return self.max_side(),
+            Fit::Tile => 360.,
+            Fit::Card => 480.,
+        };
+        // The spacing unit is 4 points at zoom 1.
+        let zoom = f32::from(crate::ui::theme::UiTheme::read(cx).spacing.unit) / 4.;
+        self.scaled_side(points * zoom * window.scale_factor())
+    }
+
+    /// A tile's or card's side when it is drawn `pixels` long.
+    fn scaled_side(self, pixels: f32) -> u32 {
+        (pixels.ceil() as u32)
+            .div_ceil(FULL_STEP)
+            .saturating_mul(FULL_STEP)
+            .clamp(self.max_side(), Fit::Inline.max_side())
     }
 }
 
@@ -131,6 +162,10 @@ pub fn source(image: &Arc<Image>, fit: Fit) -> ImageSource {
             loader: ImageSource::Custom(Arc::new(move |window, cx| load(key, window, cx))),
             image: Weak::new(),
             state: State::Idle,
+            side: 0,
+            whole: false,
+            drawn_side: 0,
+            sharpening: false,
             window: None,
             touched: Instant::now(),
             waiting: HashSet::new(),
@@ -255,6 +290,8 @@ struct Store {
     refetch: HashMap<u64, Refetch>,
     /// What to ask for instead when a picture will not decode.
     fallback: HashMap<u64, Refetch>,
+    /// The picture each one is a better version of.
+    replaced: HashMap<u64, u64>,
     /// Pictures that would not decode and whose fallback was asked for.
     fell_back: HashSet<u64>,
     /// Pictures whose bytes were asked for again: their arrival wakes the
@@ -325,6 +362,47 @@ impl Store {
         self.awaited.remove(&id)
     }
 
+    /// What to show while `key` decodes: the same picture at another fit,
+    /// or the version it replaces, the sharpest there is.
+    fn stand_in(&mut self, key: Key) -> Option<Arc<RenderImage>> {
+        let old = self.replaced.get(&key.0).copied();
+        let entry = self
+            .entries
+            .iter_mut()
+            .filter(|((id, _), entry)| {
+                (*id == key.0 || Some(*id) == old) && matches!(entry.state, State::Ready(..))
+            })
+            .max_by_key(|(_, entry)| entry.side)?
+            .1;
+        entry.touched = Instant::now();
+        match &entry.state {
+            State::Ready(image, _) => Some(image.clone()),
+            _ => None,
+        }
+    }
+
+    /// Marks the picture on screen as sharpening and finds its bytes.
+    /// `None` when they are gone for good or already asked for.
+    fn sharper(&mut self, key: Key) -> Option<Sharper> {
+        let entry = self.entries.get(&key)?;
+        let own = entry
+            .image
+            .upgrade()
+            .filter(|image| !image.bytes.is_empty());
+        let sharper = match own.or_else(|| self.held_bytes(key.0)) {
+            Some(image) => Sharper::Decode(image),
+            None if self.awaited.contains_key(&key.0) => return None,
+            None => {
+                let refetch = self.refetch.get(&key.0).cloned()?;
+                let (woken, wake) = async_channel::bounded(1);
+                self.awaited.insert(key.0, woken);
+                Sharper::Fetch(refetch, wake)
+            }
+        };
+        self.entries.get_mut(&key)?.sharpening = true;
+        Some(sharper)
+    }
+
     fn held_bytes(&mut self, id: u64) -> Option<Arc<Image>> {
         let (image, used) = self.held.get_mut(&id)?;
         *used = Instant::now();
@@ -338,6 +416,16 @@ struct Entry {
     /// The encoded bytes, held by whoever showed the picture.
     image: Weak<Image>,
     state: State,
+    /// The longest side the picture was last decoded for.
+    side: u32,
+    /// Nothing sharper can come from the bytes: they were decoded at their
+    /// own size, or as large as a picture may be.
+    whole: bool,
+    /// The longest side the lightbox draws the picture at, in pixels, as
+    /// [`draw_at`] last said.
+    drawn_side: u32,
+    /// A sharper decode is on its way while the picture stays up.
+    sharpening: bool,
     /// Where and when a window last laid the picture out.
     window: Option<WindowId>,
     touched: Instant,
@@ -365,14 +453,25 @@ fn load(
     cx: &mut App,
 ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
     let view = window.current_view();
+    let fit_side = key.1.side_in(window, cx);
     let start = STORE.with(|store| {
         let mut store = store.borrow_mut();
         let entry = store.entries.get_mut(&key)?;
         entry.window = Some(window.window_handle().window_id());
         entry.touched = Instant::now();
         entry.views.insert(view);
+        let side = entry.wanted_side(fit_side);
         match &entry.state {
-            State::Ready(image, _) => return Some(Ok(Ok(image.clone()))),
+            State::Ready(image, _) => {
+                let shown = image.clone();
+                if side <= entry.side || entry.whole || entry.sharpening {
+                    return Some(Ok(Ok(shown)));
+                }
+                let Some(sharper) = store.sharper(key) else {
+                    return Some(Ok(Ok(shown)));
+                };
+                return Some(Err(Start::Sharpen(shown, sharper, side)));
+            }
             State::Failed => {
                 return Some(Ok(Err(ImageCacheError::Asset(
                     "the image could not be decoded".into(), // i18n-ignore: a log message
@@ -380,7 +479,7 @@ fn load(
             }
             State::Decoding | State::Fetching => {
                 entry.waiting.insert(view);
-                return None;
+                return store.stand_in(key).map(|image| Ok(Ok(image)));
             }
             State::Idle => {}
         }
@@ -391,11 +490,11 @@ fn load(
         entry.waiting.insert(view);
         if !image.bytes.is_empty() {
             entry.state = State::Decoding;
-            return Some(Err(Start::Decode(image)));
+            return Some(Err(Start::Decode(image, side)));
         }
         if let Some(held) = store.held_bytes(key.0) {
             store.entries.get_mut(&key)?.state = State::Decoding;
-            return Some(Err(Start::Decode(held)));
+            return Some(Err(Start::Decode(held, side)));
         }
         let Some(refetch) = store.refetch.get(&key.0).cloned() else {
             store.entries.get_mut(&key)?.state = State::Failed;
@@ -411,27 +510,91 @@ fn load(
     });
     match start? {
         Ok(result) => Some(result),
-        Err(Start::Decode(image)) => {
-            decode_in_background(key, image, key.1.side_in(window), cx);
-            None
+        Err(Start::Decode(image, side)) => {
+            decode_in_background(key, image, side, cx);
+            STORE.with(|store| store.borrow_mut().stand_in(key)).map(Ok)
         }
         Err(Start::Fetch(refetch, wake)) => {
-            refetch();
-            cx.spawn(async move |cx| {
-                if wake.recv().await.is_ok() {
-                    cx.update(|cx| fetched(key.0, cx));
-                }
-            })
-            .detach();
-            None
+            fetch(key.0, refetch, wake, cx);
+            STORE.with(|store| store.borrow_mut().stand_in(key)).map(Ok)
+        }
+        Err(Start::Sharpen(shown, sharper, side)) => {
+            match sharper {
+                Sharper::Decode(image) => decode_in_background(key, image, side, cx),
+                Sharper::Fetch(refetch, wake) => fetch(key.0, refetch, wake, cx),
+            }
+            Some(Ok(shown))
         }
     }
 }
 
+/// Asks for a picture's bytes again and decodes once they are here.
+fn fetch(id: u64, refetch: Refetch, wake: async_channel::Receiver<()>, cx: &mut App) {
+    refetch();
+    cx.spawn(async move |cx| {
+        if wake.recv().await.is_ok() {
+            cx.update(|cx| fetched(id, cx));
+        }
+    })
+    .detach();
+}
+
 /// What [`load`] starts once the store is let go.
 enum Start {
+    Decode(Arc<Image>, u32),
+    Fetch(Refetch, async_channel::Receiver<()>),
+    /// The picture shown stays up while it decodes again at a larger side.
+    Sharpen(Arc<RenderImage>, Sharper, u32),
+}
+
+/// Where a sharper decode of a picture on screen gets its bytes.
+enum Sharper {
     Decode(Arc<Image>),
     Fetch(Refetch, async_channel::Receiver<()>),
+}
+
+impl Entry {
+    /// The longest side the picture should be decoded at, where its fit
+    /// asks for `fit_side`.
+    fn wanted_side(&self, fit_side: u32) -> u32 {
+        if self.drawn_side <= fit_side {
+            return fit_side;
+        }
+        // Zooming in passes through many sizes: at least doubling keeps it
+        // to a decode or two.
+        let next = if self.drawn_side > self.side {
+            self.drawn_side.max(self.side.saturating_mul(2))
+        } else {
+            self.side
+        };
+        next.clamp(fit_side, ZOOMED_MAX_SIDE.max(fit_side))
+    }
+}
+
+/// Says the lightbox draws the picture behind `source` `pixels` long on
+/// its longest side, so it decodes sharp enough for that.
+pub fn draw_at(source: &ImageSource, pixels: f32) {
+    let ImageSource::Custom(loader) = source else {
+        return;
+    };
+    STORE.with(|store| {
+        let mut store = store.borrow_mut();
+        let entry = store.entries.values_mut().find(
+            |entry| matches!(&entry.loader, ImageSource::Custom(own) if Arc::ptr_eq(own, loader)),
+        );
+        if let Some(entry) = entry {
+            // Saturates: a NaN or negative size is 0.
+            entry.drawn_side = pixels.ceil() as u32;
+        }
+    });
+}
+
+/// Says `new` is `old` in a better version, such as a file's original for
+/// its preview: `old` stays up until `new` is decoded.
+pub fn replaces(new: &Arc<Image>, old: &Arc<Image>) {
+    if new.id != old.id {
+        STORE.with(|store| store.borrow_mut().replaced.insert(new.id, old.id));
+    }
 }
 
 /// Bytes asked for again arrived: every fit of that picture waiting for
@@ -442,10 +605,16 @@ fn fetched(id: u64, cx: &mut App) {
         store
             .entries
             .iter_mut()
-            .filter(|((key_id, _), entry)| *key_id == id && matches!(entry.state, State::Fetching))
+            .filter(|((key_id, _), _)| *key_id == id)
             .flat_map(|(_, entry)| {
-                entry.state = State::Idle;
-                entry.waiting.drain().collect::<Vec<_>>()
+                if matches!(entry.state, State::Fetching) {
+                    entry.state = State::Idle;
+                    entry.waiting.drain().collect::<Vec<_>>()
+                } else if std::mem::take(&mut entry.sharpening) {
+                    entry.views.iter().copied().collect()
+                } else {
+                    Vec::new()
+                }
             })
             .collect()
     });
@@ -469,7 +638,7 @@ fn decode_in_background(key: Key, image: Arc<Image>, side: u32, cx: &mut App) {
                 Ok(Err(error)) => Err(error),
                 Err(error) => Err(error.to_string()),
             };
-            cx.update(|cx| landed(key, decoded, cx));
+            cx.update(|cx| landed(key, decoded, side, cx));
         })
         .detach();
         return;
@@ -479,24 +648,45 @@ fn decode_in_background(key: Key, image: Arc<Image>, side: u32, cx: &mut App) {
         .spawn(async move { decode(&image, side) });
     cx.spawn(async move |cx| {
         let decoded = decoding.await;
-        cx.update(|cx| landed(key, decoded, cx));
+        cx.update(|cx| landed(key, decoded, side, cx));
     })
     .detach();
 }
 
 /// A decode finished: keep it, redraw who asked, and start a pass when the
 /// cache went over budget.
-fn landed(key: Key, decoded: Result<RenderImage, String>, cx: &mut App) {
-    let (waiting, over, fallback) = STORE.with(|store| {
+fn landed(key: Key, decoded: Result<RenderImage, String>, side: u32, cx: &mut App) {
+    let (waiting, over, fallback, replaced) = STORE.with(|store| {
         let mut store = store.borrow_mut();
         let Some(entry) = store.entries.get_mut(&key) else {
-            return (Vec::new(), false, None);
+            return (Vec::new(), false, None, None);
         };
         let mut added = 0;
         let mut failed = false;
+        let mut waiting: Vec<_> = entry.waiting.drain().collect();
+        let sharpened = std::mem::take(&mut entry.sharpening);
+        // The picture this one takes over from, when it was on screen.
+        let mut shown = None;
+        if let State::Ready(image, bytes) = &entry.state {
+            if let Err(error) = &decoded {
+                // The picture shown stays, and no other is tried.
+                tracing::warn!(%error, "could not decode an image larger");
+                entry.whole = true;
+                return (waiting, false, None, None);
+            }
+            shown = Some((image.clone(), *bytes));
+            waiting.extend(entry.views.iter().copied());
+        } else if sharpened {
+            // Let go meanwhile: it decodes afresh when next drawn.
+            return (waiting, false, None, None);
+        }
         entry.state = match decoded {
             Ok(image) => {
                 added = bytes_of(&image);
+                entry.side = side;
+                let size = image.size(0);
+                // Smaller than asked: its own size, or the most allowed.
+                entry.whole = (size.width.0.max(size.height.0) as u32) < side;
                 State::Ready(Arc::new(image), added)
             }
             Err(error) => {
@@ -505,18 +695,24 @@ fn landed(key: Key, decoded: Result<RenderImage, String>, cx: &mut App) {
                 State::Failed
             }
         };
-        let waiting: Vec<_> = entry.waiting.drain().collect();
         store.kept += added;
+        let replaced = shown.map(|(image, bytes)| {
+            store.kept -= bytes;
+            image
+        });
         let fallback = failed
             .then(|| store.fallback.remove(&key.0))
             .flatten()
             .inspect(|_| {
                 store.fell_back.insert(key.0);
             });
-        (waiting, store.kept > BUDGET, fallback)
+        (waiting, store.kept > BUDGET, fallback, replaced)
     });
     if let Some(fallback) = fallback {
         fallback();
+    }
+    if let Some(image) = replaced {
+        cx.drop_image(image, None);
     }
     for view in waiting {
         cx.notify(view);
@@ -625,6 +821,8 @@ fn evict(
             continue;
         };
         if let State::Ready(image, bytes) = std::mem::replace(&mut entry.state, State::Idle) {
+            entry.side = 0;
+            entry.whole = false;
             store.kept -= bytes;
             evicted_views.extend(entry.views.drain());
             dropped.push(image);
@@ -688,6 +886,18 @@ fn bytes_of(image: &RenderImage) -> usize {
         .sum()
 }
 
+/// `max_side`, or less where a `width` by `height` picture would then pass
+/// [`MAX_PIXELS`].
+fn capped_side(width: u32, height: u32, max_side: u32) -> u32 {
+    let (long, short) = (u64::from(width.max(height)), u64::from(width.min(height)));
+    if long == 0 || short == 0 {
+        return max_side;
+    }
+    // At a longest side of `side` the picture has side² × short / long pixels.
+    let side = (MAX_PIXELS as f64 * long as f64 / short as f64).sqrt() as u32;
+    max_side.min(side)
+}
+
 /// Decodes `image`, scaled so its longest side is at most `max_side`, into
 /// GPUI's BGRA frames.
 fn decode(image: &Image, max_side: u32) -> Result<RenderImage, String> {
@@ -703,6 +913,8 @@ fn decode(image: &Image, max_side: u32) -> Result<RenderImage, String> {
         ImageFormat::Svg => return Err("SVGs are not decoded here".into()), // i18n-ignore: a log message
     };
     let frames = if format == image::ImageFormat::Gif {
+        // Every frame is kept, so zooming in does not grow them all.
+        let max_side = max_side.min(Fit::Full.max_side());
         let decoder =
             image::codecs::gif::GifDecoder::new(Cursor::new(&image.bytes)).map_err(err)?;
         let frames: Vec<Frame> = decoder
@@ -726,6 +938,7 @@ fn decode(image: &Image, max_side: u32) -> Result<RenderImage, String> {
         let orientation = decoder.orientation().map_err(err)?;
         let mut picture = DynamicImage::from_decoder(decoder).map_err(err)?;
         picture.apply_orientation(orientation);
+        let max_side = capped_side(picture.width(), picture.height(), max_side);
         let picture = if picture.width().max(picture.height()) > max_side {
             picture.resize(max_side, max_side, imageops::FilterType::Triangle)
         } else {
@@ -802,6 +1015,87 @@ mod tests {
         assert_eq!(&decoded.as_bytes(0).unwrap()[..4], &[0, 0, 255, 255]);
     }
 
+    #[test]
+    fn a_tile_decodes_larger_past_what_is_sharp_at_2x() {
+        assert_eq!(Fit::Tile.scaled_side(360.), 768);
+        assert_eq!(Fit::Tile.scaled_side(720.), 768);
+        // Zoomed to 200% on a 2x screen.
+        assert_eq!(Fit::Tile.scaled_side(1440.), 1536);
+        assert_eq!(Fit::Card.scaled_side(960.), 1024);
+        assert_eq!(Fit::Card.scaled_side(9000.), 2048);
+        assert_eq!(Fit::Tile.scaled_side(f32::NAN), 768);
+    }
+
+    #[test]
+    fn one_picture_stays_within_its_pixels() {
+        // A 24 megapixel photo decodes whole.
+        assert_eq!(capped_side(6000, 4000, 8192), 6000);
+        // A larger one is scaled down to as many pixels.
+        assert_eq!(capped_side(12_000, 8000, 8192), 6000);
+        // A long screenshot has few pixels to begin with.
+        assert_eq!(capped_side(1200, 8000, 8192), 8192);
+        assert_eq!(capped_side(0, 0, 768), 768);
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_zoomed_in_stays_up_until_a_sharper_one_lands(cx: &mut gpui_kit::TestAppContext) {
+        let image = png(4000, 2000);
+        let shown = source(&image, Fit::Full);
+        let key = (image.id, Fit::Full);
+        let wanted = || STORE.with(|store| store.borrow().entries[&key].wanted_side(1536));
+        let size = || {
+            STORE.with(|store| match &store.borrow().entries[&key].state {
+                State::Ready(image, bytes) => (image.size(0).width.0, *bytes),
+                _ => panic!("the picture left the screen"),
+            })
+        };
+        assert_eq!(wanted(), 1536);
+        cx.update(|cx| landed(key, decode(&image, 1536), 1536, cx));
+        let kept = kept_bytes();
+
+        // Zoomed in a little, it at least doubles; far in, it stops.
+        draw_at(&shown, 1700.);
+        assert_eq!(wanted(), 3072);
+        draw_at(&shown, 90_000.);
+        assert_eq!(wanted(), ZOOMED_MAX_SIDE);
+        let sharper = STORE.with(|store| store.borrow_mut().sharper(key));
+        assert!(matches!(sharper, Some(Sharper::Decode(_))));
+        assert_eq!(size().0, 1536, "shown while the sharper one decodes");
+
+        cx.update(|cx| landed(key, decode(&image, ZOOMED_MAX_SIDE), ZOOMED_MAX_SIDE, cx));
+        let (width, bytes) = size();
+        assert_eq!(width, 4000);
+        assert_eq!(kept_bytes(), kept - 1536 * 768 * 4 + bytes);
+        STORE.with(|store| {
+            let store = store.borrow();
+            let entry = &store.entries[&key];
+            assert!(entry.whole && !entry.sharpening);
+        });
+
+        // A failed attempt leaves what is shown alone.
+        cx.update(|cx| landed(key, Err("broken".into()), ZOOMED_MAX_SIDE, cx));
+        assert_eq!(size().0, 4000);
+        assert_eq!(decoded(&image, Fit::Full), Decoded::Fine);
+    }
+
+    #[gpui_kit::test]
+    fn the_version_a_picture_replaces_stands_in_for_it(cx: &mut gpui_kit::TestAppContext) {
+        let (preview, original) = (png(60, 30), png(120, 60));
+        let _ = source(&preview, Fit::Full);
+        let _ = source(&original, Fit::Full);
+        let key = (original.id, Fit::Full);
+        let stand_in = || {
+            STORE.with(|store| {
+                let image = store.borrow_mut().stand_in(key)?;
+                Some(image.size(0).width.0)
+            })
+        };
+        cx.update(|cx| landed((preview.id, Fit::Full), decode(&preview, 1536), 1536, cx));
+        assert_eq!(stand_in(), None);
+        replaces(&original, &preview);
+        assert_eq!(stand_in(), Some(60));
+    }
+
     #[gpui_kit::test]
     fn a_picture_that_will_not_decode_asks_for_its_fallback_once(
         cx: &mut gpui_kit::TestAppContext,
@@ -816,16 +1110,16 @@ mod tests {
         let _ = source(&broken, Fit::Tile);
         let key = (broken.id, Fit::Tile);
         assert_eq!(decoded(&broken, Fit::Tile), Decoded::Fine);
-        cx.update(|cx| landed(key, decode(&broken, Fit::Tile.max_side()), cx));
+        cx.update(|cx| landed(key, decode(&broken, Fit::Tile.max_side()), 768, cx));
         assert_eq!(asked.get(), 1);
         assert_eq!(decoded(&broken, Fit::Tile), Decoded::FallingBack);
         // A second failure has nothing more to ask for.
-        cx.update(|cx| landed(key, decode(&broken, Fit::Tile.max_side()), cx));
+        cx.update(|cx| landed(key, decode(&broken, Fit::Tile.max_side()), 768, cx));
         assert_eq!(asked.get(), 1);
         // Without a fallback, a failure is final.
         let other = Arc::new(Image::from_bytes(ImageFormat::Png, b"nor this".to_vec()));
         let _ = source(&other, Fit::Tile);
-        cx.update(|cx| landed((other.id, Fit::Tile), Err("broken".into()), cx));
+        cx.update(|cx| landed((other.id, Fit::Tile), Err("broken".into()), 768, cx));
         assert_eq!(decoded(&other, Fit::Tile), Decoded::Failed);
     }
 
@@ -848,6 +1142,10 @@ mod tests {
                 loader: ImageSource::Render(Arc::new(RenderImage::new(Vec::new()))),
                 image: Arc::downgrade(image),
                 state: State::Ready(Arc::new(RenderImage::new(Vec::new())), bytes),
+                side: 768,
+                whole: false,
+                drawn_side: 0,
+                sharpening: false,
                 window: None,
                 touched,
                 waiting: HashSet::new(),

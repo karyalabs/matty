@@ -379,7 +379,7 @@ static PENDING: LazyLock<Arc<gpui_kit::Image>> =
 fn shown(image: Option<&EmbedImage>) -> Option<(ImageSource, u32, u32)> {
     let image = image?;
     let loaded = image.loaded.clone().unwrap_or_else(|| PENDING.clone());
-    let source = crate::decoded_images::source(&loaded, crate::decoded_images::Fit::Tile);
+    let source = crate::decoded_images::source(&loaded, crate::decoded_images::Fit::Card);
     Some((source, image.width, image.height))
 }
 
