@@ -2672,6 +2672,19 @@ pub fn thread(channel_id: &str, post_id: &str) -> Option<ThreadModel> {
 
 /// Use the displayed transcript for posts sent or received since launch.
 pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadModel> {
+    let mut thread = thread_posts(channel, post_id)?;
+    // Its authors, as `Live::thread_model` fills them.
+    thread.people = profiles();
+    thread.people.retain(|person| {
+        std::iter::once(&thread.root)
+            .chain(&thread.replies)
+            .any(|post| post.author_id == person.user_id)
+    });
+    Some(thread)
+}
+
+/// [`thread_in`]'s root and replies, without the people who wrote them.
+fn thread_posts(channel: &ChannelModel, post_id: &str) -> Option<ThreadModel> {
     let root = channel
         .posts
         .iter()

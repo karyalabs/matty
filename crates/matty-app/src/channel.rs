@@ -973,11 +973,11 @@ pub(crate) fn post_time(post: &Post, status: PostStatus, away: bool, cx: &App) -
     }
 }
 
-/// The picture beside an `@` suggestion, from the channel's people, and
-/// the emoji beside a `:` one; `~` and `/` rows and the group mentions keep
-/// their icon.
-fn suggestion_leading(
-    people: gpui_kit::WeakEntity<ChannelView>,
+/// The picture beside an `@` suggestion, whose user id `user_id` finds by
+/// username, and the emoji beside a `:` one; `~` and `/` rows and the group
+/// mentions keep their icon. Shared by the channel and thread composers.
+pub(crate) fn suggestion_leading(
+    user_id: impl Fn(&str, &App) -> Option<SharedString> + 'static,
 ) -> impl Fn(&ComposerSuggestion, &mut Window, &mut App) -> Option<gpui_kit::AnyElement> + 'static {
     move |suggestion, _, cx| {
         // Groups and @here, @channel and @all show their icon.
@@ -985,17 +985,7 @@ fn suggestion_leading(
             None
         } else if let Some(username) = suggestion.value.strip_prefix('@') {
             let initial = suggestion.label.to_string();
-            let user_id = people
-                .upgrade()
-                .and_then(|view| {
-                    view.read(cx)
-                        .model
-                        .iter()
-                        .flat_map(|model| model.profiles.iter())
-                        .find(|profile| profile.username.as_ref() == username)
-                        .map(|profile| profile.user_id.clone())
-                })
-                .unwrap_or_default();
+            let user_id = user_id(username, cx).unwrap_or_default();
             Some(
                 crate::avatars::with_picture(
                     Avatar::new(gpui_kit::ElementId::Name(
@@ -4520,7 +4510,7 @@ impl ChannelView {
             });
             // People get their avatar, emoji their glyph; channels keep the
             // suggestion's icon.
-            state.set_suggestion_leading(suggestion_leading(people));
+            state.set_suggestion_leading(suggestion_leading(Self::suggested_id(people)));
             state
         });
         crate::updater::watch_composer(&composer, cx);
@@ -8272,7 +8262,7 @@ impl ChannelView {
         );
         let people = cx.weak_entity();
         composer.update(cx, |state, _| {
-            state.set_suggestion_leading(suggestion_leading(people))
+            state.set_suggestion_leading(suggestion_leading(Self::suggested_id(people)))
         });
         let subscription = cx.subscribe_in(
             &composer,
@@ -8450,6 +8440,23 @@ impl ChannelView {
     pub fn set_directory(&mut self, rows: std::sync::Arc<[ChannelRow]>, cx: &mut Context<Self>) {
         self.directory = rows;
         cx.notify();
+    }
+
+    /// Finds the user id of someone an `@` suggestion names, for their
+    /// picture: among the channel's people, then the server's matches.
+    fn suggested_id(
+        view: gpui_kit::WeakEntity<Self>,
+    ) -> impl Fn(&str, &App) -> Option<SharedString> + 'static {
+        move |username, cx| {
+            let view = view.upgrade()?;
+            let view = view.read(cx);
+            view.model
+                .iter()
+                .flat_map(|model| model.profiles.iter())
+                .chain(view.people.found())
+                .find(|profile| profile.username.as_ref() == username)
+                .map(|profile| profile.user_id.clone())
+        }
     }
 
     /// Suggestions for a composer trigger (PLAN §4.3): `@` people from the
@@ -14204,6 +14211,11 @@ impl PeopleAsk {
     pub(crate) fn answer(&mut self, term: &str, people: Vec<UserProfile>) -> bool {
         self.answer = Some((term.to_owned(), people));
         self.asking.as_deref() == Some(term)
+    }
+
+    /// Everyone the server last found.
+    pub(crate) fn found(&self) -> impl Iterator<Item = &UserProfile> {
+        self.answer.iter().flat_map(|(_, people)| people.iter())
     }
 
     /// The server's matches that still fit `query`.
