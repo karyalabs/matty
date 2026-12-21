@@ -393,13 +393,10 @@ async fn call_app(client: &Client, mut request: AppCallRequest, call_id: &str) -
 }
 
 fn failed(call_id: &str, error: &ApiError) -> ChangeSet {
-    let text = match error {
-        ApiError::Server { message, .. } => message.clone(),
-        other => other.to_string(),
-    };
+    tracing::warn!(%error, "an App call failed");
     ChangeSet::AppAnswered {
         call_id: call_id.to_owned(),
-        answer: AppAnswer::Failed(text),
+        answer: AppAnswer::Failed(error.user_reason()),
     }
 }
 
@@ -742,8 +739,9 @@ pub(crate) async fn submit(
     let response = match client.app_call(&request).await {
         Ok(response) => response,
         Err(error) => {
+            tracing::warn!(%error, "an App form failed");
             let _ = results.send(Loaded::Changes(vec![closed(SubmitDialogResponse {
-                error: error.to_string(),
+                error: error.user_reason(),
                 errors: HashMap::new(),
                 ..SubmitDialogResponse::default()
             })]));

@@ -69,6 +69,7 @@ async fn a_failed_send_keeps_its_text_and_a_retry_sends_it() {
     };
     assert_eq!(sends[0].message, "hello");
     assert_eq!(sends[0].attempts, 1);
+    assert_eq!(sends[0].last_error.as_deref(), Some("Bad post."));
 
     sync.send(Command::Retry {
         pending_post_id: "me:1".into(),

@@ -6292,6 +6292,21 @@ impl Engine {
                         self.wake_for_deletes(15_000);
                     }
                 }
+                // Saved shows at once, so a refusal takes it back.
+                if matches!(action, "save message" | "unsave message") {
+                    let preference = Preference {
+                        user_id: self.me.clone().unwrap_or_default(),
+                        category: SAVED_CATEGORY.into(),
+                        name: target.clone(),
+                        value: "true".into(),
+                    };
+                    if action == "save message" {
+                        sidebar::delete_preferences(self.store.conn(), &[preference])?;
+                    } else {
+                        sidebar::upsert_preferences(self.store.conn(), &[preference])?;
+                    }
+                    dirty.saved = true;
+                }
                 // An edit or delete the view already showed goes back to
                 // what the cache holds.
                 if matches!(action, "edit" | "delete")
@@ -7125,7 +7140,7 @@ fn cached_unreads(
 }
 
 /// The preference category Mattermost keeps saved ("flagged") posts in.
-const SAVED_CATEGORY: &str = "flagged_post";
+pub(crate) const SAVED_CATEGORY: &str = "flagged_post";
 
 /// The posts the user saved, as the cache knows them.
 fn saved_post_ids(conn: &Db) -> Result<Vec<String>, StoreError> {

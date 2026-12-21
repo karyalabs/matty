@@ -339,10 +339,11 @@ async fn run(client: Client, command: BookmarkCommand, results: UnboundedSender<
 
 /// What to tell the user about a refusal.
 fn refusal(error: &ApiError) -> String {
+    tracing::warn!(%error, "the server refused a bookmark change");
     if error.is_forbidden() {
         "You don't have permission to change this channel's bookmarks.".into()
     } else {
-        error.to_string()
+        error.user_reason()
     }
 }
 

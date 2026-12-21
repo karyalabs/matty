@@ -5,7 +5,10 @@ use wasm_bindgen::JsCast;
 /// Hands `bytes` to the browser as a download named `name`; the browser
 /// asks where to save it or puts it in its downloads folder.
 pub(crate) fn save_download(name: &str, bytes: &[u8]) -> Result<(), String> {
-    let fail = |what: &str| format!("the browser could not save the file ({what})");
+    let fail = |what: &str| {
+        tracing::warn!(what, "the browser could not save a download");
+        "The browser couldn't save it.".to_owned()
+    };
     let window = web_sys::window().ok_or_else(|| fail("no window"))?;
     let document = window.document().ok_or_else(|| fail("no document"))?;
     let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));

@@ -184,9 +184,25 @@ pub(crate) async fn send(client: Client, mut outgoing: Outgoing, results: Unboun
             pending_post_id: outgoing.pending_post_id,
             transient: transient(&error),
             server_fault: server_fault(&error),
-            error: error.to_string(),
+            error: reason(&error),
         },
     });
+}
+
+/// Why a send failed, for its "Not sent" row; the whole error goes to the
+/// log.
+fn reason(error: &ApiError) -> String {
+    tracing::warn!(%error, "a send failed");
+    if error.is_forbidden() {
+        "You don't have permission to post here.".into()
+    } else {
+        error.user_reason()
+    }
+}
+
+/// Why a file on this computer could not go with its message.
+fn unreadable(file_name: &str) -> String {
+    format!("Matty couldn't read {file_name}.")
 }
 
 /// Why an offline file did not go up, as [`Loaded::SendFailed`] says it.
@@ -222,12 +238,13 @@ async fn upload_local(
     let bytes = match read {
         Ok(Ok(bytes)) => bytes,
         Ok(Err(error)) => {
-            return Err(UploadFailed::here(
-                format!("could not read {file_name}: {error}"),
-                false,
-            ));
+            tracing::warn!(%error, "could not read a file to upload");
+            return Err(UploadFailed::here(unreadable(&file_name), false));
         }
-        Err(error) => return Err(UploadFailed::here(error.to_string(), true)),
+        Err(error) => {
+            tracing::error!(%error, "reading a file to upload stopped");
+            return Err(UploadFailed::here(unreadable(&file_name), true));
+        }
     };
     let upload = matty_api::Upload {
         channel_id: outgoing.channel_id.clone(),
@@ -239,12 +256,15 @@ async fn upload_local(
     match client.upload_file(upload, progress).await {
         Ok(uploaded) => match uploaded.file_infos.into_iter().next() {
             Some(file) => Ok(file.id),
-            None => Err(UploadFailed::here("the server kept no file".into(), false)),
+            None => Err(UploadFailed::here(
+                "The server didn't keep the file.".into(),
+                false,
+            )),
         },
         Err(error) => Err(UploadFailed {
             transient: transient(&error),
             server_fault: server_fault(&error),
-            error: error.to_string(),
+            error: reason(&error),
         }),
     }
 }

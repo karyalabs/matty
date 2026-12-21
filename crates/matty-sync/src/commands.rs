@@ -605,6 +605,7 @@ impl Write {
             Self::Listing(crate::Listing::Unreads { .. }) => "load unread messages",
             Self::Pin { pinned: true, .. } => "pin message",
             Self::Pin { pinned: false, .. } => "unpin message",
+            Self::DeletePreferences(preferences) if saved_post(preferences) => "unsave message",
             Self::DeletePreferences(_) => "delete preferences",
             Self::Reminder { .. } => "set reminder",
             Self::TestNotification => "send a test notification",
@@ -712,6 +713,7 @@ impl Write {
             Self::RevokeAccessToken { .. } => "delete an access token",
             Self::AddTeamMembers { .. } => "add people to the team",
             Self::InviteByEmail { .. } => "send email invites",
+            Self::Preferences(preferences) if saved_post(preferences) => "save message",
             Self::Preferences(_) => "save preferences",
             Self::ReadThread { .. } => "mark thread read",
             Self::ReadAllThreads { .. } => "mark threads read",
@@ -853,6 +855,12 @@ impl Write {
                 .join(","),
         }
     }
+}
+
+/// Whether `preferences` are one post's Save or Remove from Saved, which the
+/// user hears about, rather than a setting synced in the background.
+fn saved_post(preferences: &[matty_api::models::Preference]) -> bool {
+    matches!(preferences, [one] if one.category == crate::engine::SAVED_CATEGORY)
 }
 
 /// The server call that keeps a draft in sync: none unless the server allows
@@ -1016,7 +1024,7 @@ pub(crate) async fn run(
                             acknowledged_at: 0,
                         },
                         acknowledged,
-                        error: told(&error),
+                        error: told(action, &error),
                     },
                 })
             }
@@ -1137,7 +1145,7 @@ pub(crate) async fn run(
                     Some(Loaded::ReactFailed {
                         reaction: Box::new(reaction),
                         added: add,
-                        error: told(&error),
+                        error: told(action, &error),
                     })
                 } else {
                     None
@@ -1771,7 +1779,7 @@ pub(crate) async fn run(
                     crate::Listing::EditHistory { post_id } => {
                         let versions = match client.edit_history(post_id).await {
                             Ok(versions) => versions,
-                            Err(error) if told(&error).is_none() => {
+                            Err(error) if unreachable(&error) => {
                                 return Ok(Some(Loaded::ListingOffline(listing)));
                             }
                             Err(error) => return Err(error),
@@ -1822,7 +1830,7 @@ pub(crate) async fn run(
                         while let Some(result) = fetched.next().await {
                             let list = match result {
                                 Ok(list) => list,
-                                Err(error) if told(&error).is_none() => {
+                                Err(error) if unreachable(&error) => {
                                     return Ok(Some(Loaded::ListingOffline(listing)));
                                 }
                                 Err(error) => return Err(error),
@@ -1837,7 +1845,7 @@ pub(crate) async fn run(
                 let list = match list {
                     Ok(list) => list,
                     // Unreachable: the cache answers what it can.
-                    Err(error) if told(&error).is_none() => {
+                    Err(error) if unreachable(&error) => {
                         return Ok(Some(Loaded::ListingOffline(listing)));
                     }
                     Err(error) => return Err(error),
@@ -2256,7 +2264,7 @@ pub(crate) async fn run(
         Err(error) => Loaded::WriteFailed {
             action,
             target,
-            error: told(&error),
+            error: told(action, &error),
         },
     };
     let _ = results.send(message);
@@ -2320,14 +2328,17 @@ async fn joined_team(
     Ok(Some(Loaded::JoinedTeam { team_id }))
 }
 
-/// What the server said, or `None` when it could not be reached: the
-/// network is down or the request timed out, and the app says the user is
-/// offline rather than quoting a transport error (#163).
-fn told(error: &ApiError) -> Option<String> {
-    match error {
-        ApiError::Network(_) | ApiError::Timeout => None,
-        error => Some(error.to_string()),
-    }
+/// Why the server refused `action`, in words for the user (the whole error
+/// goes to the log), or `None` when it could not be reached: the app says
+/// the user is offline (#163).
+fn told(action: &str, error: &ApiError) -> Option<String> {
+    tracing::warn!(%error, action, "the server did not do what was asked");
+    (!unreachable(error)).then(|| error.user_reason())
+}
+
+/// Whether the network is down or the request timed out.
+fn unreachable(error: &ApiError) -> bool {
+    matches!(error, ApiError::Network(_) | ApiError::Timeout)
 }
 
 /// What may come next in a slash command: the server's suggestions, or on

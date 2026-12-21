@@ -64,9 +64,53 @@ async fn a_refused_reaction_is_undone() {
     let refused = next(&changes, |c| matches!(c, ChangeSet::Failed(_))).await;
     assert!(matches!(
         refused,
-        ChangeSet::Failed(CommandError::Server { action: "add reaction", target, .. }) if target == "p1"
+        ChangeSet::Failed(CommandError::Server { action: "add reaction", target, error })
+            if target == "p1" && error == "You don't have permission to do that."
     ));
     next(&changes, |c| reactions(c).is_some_and(|r| r.is_empty())).await;
+}
+
+/// A refused Save is named as one, unlike other preferences, and the
+/// message is not left looking saved.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_save_is_undone_and_named() {
+    let server = server().await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/v4/users/{ME}/preferences")))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+            "id": "api.context.permissions.app_error", "message": "No permission.",
+            "status_code": 403
+        })))
+        .mount(&server)
+        .await;
+    let (sync, changes) = connected(&server).await;
+    let saved = |change: &ChangeSet, held: bool| matches!(change, ChangeSet::Saved(ids) if ids.contains(&"p1".to_owned()) == held);
+    sync.send(Command::SetSaved {
+        post_id: "p1".into(),
+        saved: true,
+    });
+    next(&changes, |c| saved(c, true)).await;
+    let mut refused = None;
+    let mut undone = false;
+    // Both come with the refusal, in either order.
+    while refused.is_none() || !undone {
+        match next(&changes, |c| {
+            matches!(c, ChangeSet::Failed(_)) || saved(c, false)
+        })
+        .await
+        {
+            ChangeSet::Failed(error) => refused = Some(error),
+            _ => undone = true,
+        }
+    }
+    assert_eq!(
+        refused,
+        Some(CommandError::Server {
+            action: "save message",
+            target: "p1".into(),
+            error: "You don't have permission to do that.".into(),
+        })
+    );
 }
 
 /// The server's answer to a post's edit, slow for one text: what a busy

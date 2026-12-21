@@ -31,9 +31,9 @@ pub(crate) async fn download(
                 }
             }
             Ok(matty_api::Fetched::NotModified) => {
-                DownloadState::Failed("the server sent nothing".into())
+                DownloadState::Failed("The server sent nothing.".into())
             }
-            Err(error) => DownloadState::Failed(error.to_string()),
+            Err(error) => DownloadState::Failed(refused(error)),
         }
     };
     #[cfg(not(target_family = "wasm"))]
@@ -42,6 +42,18 @@ pub(crate) async fn download(
         Err(error) => DownloadState::Failed(error),
     };
     let _ = results.send(Loaded::Download { file_id, state });
+}
+
+/// Why a download failed, for the user; the whole error goes to the log.
+fn refused(error: matty_api::ApiError) -> String {
+    tracing::warn!(%error, "a download failed");
+    error.user_reason()
+}
+
+/// The same for a folder or file that could not be written.
+#[cfg(not(target_family = "wasm"))]
+fn on_disk(error: std::io::Error) -> String {
+    refused(matty_api::ApiError::Io(error.to_string()))
 }
 
 /// Writes the body beside its final name and renames once it is whole, so
@@ -55,15 +67,15 @@ async fn save(
     name: &str,
     results: &UnboundedSender<Loaded>,
 ) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(folder).map_err(on_disk)?;
     let partial = folder.join(format!(".{file_id}.partial"));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&partial)
         .map_err(|error| match error.kind() {
-            std::io::ErrorKind::AlreadyExists => "it is already downloading".to_owned(),
-            _ => error.to_string(),
+            std::io::ErrorKind::AlreadyExists => "It is already downloading.".to_owned(),
+            _ => on_disk(error),
         })?;
     let mut reported = None;
     let fetched = client
@@ -81,12 +93,12 @@ async fn save(
             Ok(())
         })
         .await
-        .map_err(|error| error.to_string())
-        .and_then(|_| file.sync_all().map_err(|error| error.to_string()));
+        .map_err(refused)
+        .and_then(|_| file.sync_all().map_err(on_disk));
     drop(file);
     let finished = fetched.and_then(|()| {
         let path = unique_path(folder, name);
-        std::fs::rename(&partial, &path).map_err(|error| error.to_string())?;
+        std::fs::rename(&partial, &path).map_err(on_disk)?;
         Ok(path)
     });
     if finished.is_err() {

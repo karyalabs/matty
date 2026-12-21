@@ -906,7 +906,7 @@ pub enum CommandError {
         action: &'static str,
         /// The post, channel or user it was about.
         target: String,
-        /// What the server said.
+        /// Why, in words for the user (`ApiError::user_reason`).
         error: String,
     },
 }

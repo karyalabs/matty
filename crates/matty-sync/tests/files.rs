@@ -232,7 +232,7 @@ async fn a_failed_download_says_why_and_leaves_nothing_behind() {
     };
     assert_eq!(file_id, "f2");
     assert!(
-        matches!(&state, DownloadState::Failed(why) if why.contains("Unable to get the file")),
+        matches!(&state, DownloadState::Failed(why) if why == "It's no longer there."),
         "{state:?}"
     );
     assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
