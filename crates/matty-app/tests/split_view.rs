@@ -554,3 +554,66 @@ fn a_selection_stays_in_the_pane_it_starts_in(cx: &mut gpui_kit::TestAppContext)
         );
     }
 }
+
+/// Clicks the element labelled `label` furthest to the right.
+fn click_right(cx: &mut VisualTestContext, label: &str) {
+    use gpui_kit::test::TestQueryExt as _;
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let center = cx.update(|window, _| {
+        window
+            .elements()
+            .into_iter()
+            .filter(|element| element.label().is_some_and(|l| l == label))
+            .map(|element| element.bounds().center())
+            .max_by(|a, b| a.x.partial_cmp(&b.x).unwrap())
+            .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
+    });
+    cx.simulate_mouse_move(center, None, Modifiers::none());
+    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::none());
+    settle(cx);
+}
+
+/// Mute channel in the second pane's title menu mutes that channel, and the
+/// main pane's stays as it was.
+#[gpui_kit::test]
+fn muting_from_the_second_panes_menu_mutes_its_channel(cx: &mut gpui_kit::TestAppContext) {
+    let (mut cx, _main) = split_window(cx, "town-square");
+    click_right(&mut cx, "Channel menu");
+    click_right(&mut cx, "Mute channel");
+    click_right(&mut cx, "Until I unmute it");
+    click_right(&mut cx, "Channel menu");
+    assert!(has(&mut cx, "Unmute channel"), "{:?}", labels(&mut cx));
+    cx.simulate_keystrokes("escape");
+    settle(&mut cx);
+    click(&mut cx, "Channel menu");
+    settle(&mut cx);
+    assert!(has(&mut cx, "Mute channel"), "{:?}", labels(&mut cx));
+}
+
+/// The preview has no account to keep a draft for: Set draft aside in the
+/// second pane gives the text back and says so, rather than losing it.
+#[gpui_kit::test]
+fn a_draft_the_second_pane_cannot_set_aside_comes_back(cx: &mut gpui_kit::TestAppContext) {
+    let (mut cx, main) = split_window(cx, "town-square");
+    cx.simulate_keystrokes("f6");
+    cx.run_until_parked();
+    cx.simulate_input("keep this");
+    settle(&mut cx);
+    click_right(&mut cx, "Schedule message");
+    click_right(&mut cx, "Set draft aside");
+    use gpui_kit::test::TestQueryExt as _;
+    let written: Vec<String> = cx.update(|window, _| {
+        window
+            .elements()
+            .into_iter()
+            .filter(|element| element.label().is_some_and(|l| l == "Message"))
+            .filter_map(|element| element.value().map(|value| value.to_string()))
+            .collect()
+    });
+    assert!(
+        written.iter().any(|text| text == "keep this"),
+        "{written:?}"
+    );
+    assert!(cx.update(|_, cx| matty_app::test_support::toasts_shown(&main, cx)));
+}

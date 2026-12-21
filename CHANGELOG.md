@@ -9,6 +9,12 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Fixed
+
+- Every row of the channel and message menus works in split view's second pane and in pop-out windows. Muting, copying the channel's link, managing members, edit history, reporting and saving a file, among others, did nothing there.
+- A message you hold until someone is online, schedule on this computer or set aside from a second pane or pop-out is kept for that channel and server. It was lost. If a message can't be kept, it goes back in the message box and Matty says so.
+- A pop-out window keeps focus when what you choose in it, such as **Mute channel**, doesn't open anything in the main window. When the main window shows another server and that is what's in the way, the pop-out says so.
+
 ## [1.0.3] - 2026-12-22
 
 Matty now recovers by itself when channels don't load, a server restarts or a message keeps failing, and pictures stay sharp when you zoom in.

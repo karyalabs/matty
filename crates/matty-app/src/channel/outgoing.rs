@@ -1572,7 +1572,7 @@ impl ChannelView {
 
     /// Moves the composer's text into a draft of its own (#1886) and
     /// clears the composer, as a send does.
-    pub(super) fn set_draft_aside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_draft_aside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value(cx);
         if text.trim().is_empty() {
             return;
@@ -1610,7 +1610,7 @@ impl ChannelView {
     /// Holds the composer's message until the other person comes online
     /// (#1641) and clears it, as a send does. A command, blank text or
     /// text over the limit stays in the composer.
-    pub(super) fn hold_for_online(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn hold_for_online(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value(cx);
         let body = text.trim();
         if body.is_empty() || body.starts_with('/') || body.chars().count() > self.max_post_size() {
@@ -1961,7 +1961,7 @@ impl ChannelView {
     /// Schedules what the composer holds for `at` (ms) and clears it, as a
     /// send does. Blank text, text over the limit, or files still
     /// uploading stay in the composer.
-    pub(super) fn schedule(&mut self, at: i64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn schedule(&mut self, at: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.schedule_weekly(at, 1, window, cx);
     }
 

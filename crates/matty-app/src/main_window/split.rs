@@ -530,7 +530,7 @@ impl MainWindow {
     }
 
     /// What the second pane asks of the main window.
-    fn split_pane_event(
+    pub(super) fn split_pane_event(
         &mut self,
         pane: &Entity<PopOutView>,
         event: &PaneEvent,

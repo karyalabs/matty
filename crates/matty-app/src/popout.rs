@@ -801,6 +801,35 @@ impl PopOutView {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_tests(
+        target: Target,
+        server: String,
+        live: Option<(Live, async_channel::Receiver<matty_sync::ChangeSet>)>,
+        host: Host,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new(target, server, live, host, window, cx)
+    }
+
+    /// The commands its sync sent that `pick` takes.
+    #[cfg(test)]
+    pub(crate) fn sent_for_tests<T>(
+        &self,
+        pick: impl Fn(&matty_sync::Command) -> Option<T>,
+    ) -> Vec<T> {
+        let live = self.live.as_ref().expect("signed in");
+        live.sent.borrow().iter().filter_map(pick).collect()
+    }
+
+    /// Its server turns out not to schedule messages.
+    #[cfg(test)]
+    pub(crate) fn without_schedule_for_tests(&mut self) {
+        let live = self.live.as_mut().expect("signed in");
+        live.server_features_for_tests(crate::priority::Features::default());
+    }
+
     fn new(
         target: Target,
         server: String,
@@ -1911,6 +1940,23 @@ impl PopOutView {
             ChannelEvent::SetDraftAside(text) => {
                 return self.keep_text(view, text, Keep::Aside, window, cx);
             }
+            ChannelEvent::Schedule {
+                text,
+                files,
+                at,
+                weeks,
+                ..
+            } if self.live.as_ref().is_some_and(Live::cannot_schedule) => {
+                // Files can't wait on this computer.
+                if !files.is_empty() {
+                    view.update(cx, |view, cx| view.put_back(text, window, cx));
+                    return self.toast("kept-text", t!("notice-text-not-kept"), cx);
+                }
+                for time in crate::scheduled::weekly(*at, *weeks) {
+                    self.keep_text(view, text, Keep::Until(time), window, cx);
+                }
+                return;
+            }
             ChannelEvent::CancelHeld => {
                 return crate::send_online::drop_newest(&channel, cx);
             }
@@ -2477,6 +2523,12 @@ impl PopOutView {
                     self.open_with_sync(window, cx);
                 }
                 return;
+            }
+            RightPaneEvent::Schedule { text, .. }
+                if self.live.as_ref().is_some_and(Live::cannot_schedule) =>
+            {
+                pane.update(cx, |pane, cx| pane.append_to_reply(text, window, cx));
+                return self.toast("kept-text", t!("notice-text-not-kept"), cx);
             }
             RightPaneEvent::Search(query) => return self.search(pane, query, window, cx),
             RightPaneEvent::SearchMine => {

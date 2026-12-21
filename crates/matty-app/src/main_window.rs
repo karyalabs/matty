@@ -303,6 +303,8 @@ mod layout;
 mod open_items;
 mod other_servers;
 mod outbox;
+#[cfg(test)]
+mod popout_tests;
 mod popouts;
 mod priority;
 mod quick_switch;

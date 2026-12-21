@@ -4011,6 +4011,18 @@ impl Live {
         channels
     }
 
+    #[cfg(test)]
+    pub(crate) fn server_features_for_tests(&mut self, features: crate::priority::Features) {
+        self.server_features = Some(features);
+    }
+
+    /// Whether this server is known not to schedule messages. The composers
+    /// go by the shown server's features, and a pop-out's may be another.
+    pub(crate) fn cannot_schedule(&self) -> bool {
+        self.server_features
+            .is_some_and(|features| !features.scheduled)
+    }
+
     /// The team on screen.
     /// The signed-in user, once sync has loaded them.
     /// What the server allows this user, once its config came.

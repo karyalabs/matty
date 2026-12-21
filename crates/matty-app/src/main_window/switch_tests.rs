@@ -25,7 +25,7 @@ fn launch(
 /// [`launch`], with the change sets the sync engine itself publishes, for
 /// a test to see where a send went. The cache knows the user, so the
 /// engine queues sends rather than refusing them.
-fn launch_with_engine(
+pub(super) fn launch_with_engine(
     cx: &mut gpui_kit::TestAppContext,
 ) -> (
     gpui_kit::Entity<MainWindow>,
@@ -130,7 +130,7 @@ fn draft(
 }
 
 /// Sync's posts for `channel`: one from Ada.
-fn posts(channel: &str) -> ChangeSet {
+pub(super) fn posts(channel: &str) -> ChangeSet {
     ChangeSet::Posts {
         channel_id: channel.into(),
         posts: Arc::from(vec![matty_api::models::Post {
