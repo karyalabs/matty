@@ -5142,7 +5142,11 @@ fn restore_appearance(settings: &mut Settings, before: &Settings) {
 }
 
 /// Every local setting back to its default, keeping the accounts, saved
-/// styles and window places.
+/// styles and window places, what the user wrote or collected, which is
+/// data rather than a setting, and their answer about the usage count.
+///
+/// [`Settings::with_imported`] keeps far more to this computer, such as its
+/// folders and sounds, which a reset is there to undo.
 pub(super) fn reset_all_local(settings: &mut Settings) {
     let kept = settings.clone();
     *settings = Settings {
@@ -5153,6 +5157,17 @@ pub(super) fn reset_all_local(settings: &mut Settings) {
         window: kept.window,
         popouts: kept.popouts,
         mattermost_theme: kept.mattermost_theme,
+        held_for_online: kept.held_for_online,
+        drafts_aside: kept.drafts_aside,
+        memos: kept.memos,
+        nudges: kept.nudges,
+        mention_lists: kept.mention_lists,
+        status_presets: kept.status_presets,
+        dictionary: kept.dictionary,
+        hidden_posts: kept.hidden_posts,
+        usage_count: kept.usage_count,
+        usage: kept.usage,
+        unknown: kept.unknown,
         ..Settings::default()
     };
 }
@@ -6360,6 +6375,44 @@ mod tests {
             .iter()
             .map(|(category, name, value)| preference(category, name, value))
             .collect()
+    }
+
+    /// A reset undoes choices. What the user wrote, and their no to the
+    /// usage count, are not the reset's to drop.
+    #[test]
+    fn a_reset_keeps_the_users_own_data() {
+        let mut settings: Settings = serde_json::from_value(serde_json::json!({
+            "graphite_default_restored": true,
+            "zoom": 1.5,
+            "tint_own": true,
+            "held_for_online": [{"account": "a", "channel_id": "c", "user_id": "u",
+                                 "message": "hi", "held_ms": 1}],
+            "drafts_aside": [{"account": "a", "channel_id": "c", "message": "later", "at": 1}],
+            "memos": [{"text": "call", "due_ms": 1}],
+            "nudges": [{"post_id": "p", "channel_id": "c", "thread": "p", "direct": true,
+                        "excerpt": "hi", "armed_ms": 1, "due_ms": 2}],
+            "mention_lists": [{"name": "oncall", "people": ["ada"]}],
+            "status_presets": [{"emoji": "coffee", "text": "Break"}],
+            "dictionary": ["matty"],
+            "hidden_posts": ["p1"],
+            "usage_count": false,
+            "later_setting": 1
+        }))
+        .unwrap();
+        let before = settings.clone();
+        reset_all_local(&mut settings);
+        assert_eq!(settings.zoom, 1.);
+        assert!(!settings.tint_own);
+        let expected = Settings {
+            zoom: 1.,
+            tint_own: false,
+            ..before
+        };
+        assert_eq!(settings, expected);
+        assert_eq!(settings.held_for_online.len(), 1);
+        assert_eq!(settings.memos.len(), 1);
+        assert!(!settings.usage_count);
+        assert_eq!(settings.unknown["later_setting"], 1);
     }
 
     #[test]
