@@ -9,6 +9,14 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Fixed
+
+- When your channels don't load at launch or sign-in, Matty tries again by itself instead of staying empty until a restart. Until they load it no longer says you're online, and after a few seconds it says what is wrong, with **Retry now**.
+- A server restart no longer signs you out. When a session does end, Matty opens that server's sign-in instead of asking for its address.
+- A message the server keeps failing on is marked as not sent, with **Retry**, and the messages after it go through. A slow send also shows as sending in time.
+- Going back to an earlier version keeps your settings and servers: only a setting that version doesn't know is left out. A settings file that can't be read is no longer replaced.
+- **Reset all local settings** keeps your held messages, set-aside drafts, reminders, mention lists, status presets, dictionary and hidden messages, and leaves the usage count off if you turned it off.
+
 ## [1.0.2] - 2026-12-21
 
 ### Added
