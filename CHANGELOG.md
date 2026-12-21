@@ -9,14 +9,6 @@ Fixed, Removed.
 
 ## [Unreleased]
 
-### Added
-
-- An anonymous usage count: once a day Matty sends its version and platform, with no ID, so we can see how many copies are in use. Totals are public on [the stats page](https://karyalabs.dev/matty/stats#usage). Turn it off in **Settings › General › Privacy** or with `MATTY_NO_USAGE_COUNT=1`. [What exactly is sent](https://karyalabs.dev/matty/privacy#usage-count).
-
-### Changed
-
-- The Homebrew tap moved to `karyalabs/tap`: install with `brew install --cask karyalabs/tap/matty`. The old `karyalabs/matty/matty` name keeps working, and installed copies need nothing.
-
 ## [1.0.1] - 2026-12-21
 
 Fixes the Linux packages of 1.0.0, which needed glibc 2.43 and would not start on Ubuntu 24.04, Debian 13 or similar distributions ("GLIBC_2.43 not found").
