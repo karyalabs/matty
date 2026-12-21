@@ -594,7 +594,7 @@ jobs:
           # An existing tag takes precedence over --target. Refuse a different commit.
           tag_ref="$(git ls-remote --refs origin "refs/tags/$TAG")"
           [[ -z "$tag_ref" || "${tag_ref%%[[:space:]]*}" == "$SHA" ]]
-          args=(--target "$SHA" --title "Matty $VERSION" --generate-notes)
+          args=(--target "$SHA" --title "Matty $VERSION")
           [[ "$PRERELEASE" != true ]] || args+=(--prerelease)
           if [[ "$NOTARIZED" == true ]]; then
             notes="**macOS:** download the DMG, open it and drag Matty to Applications."
@@ -619,6 +619,11 @@ jobs:
               found { print }' CHANGELOG.md)"
             [[ -z "$entry" ]] || notes="$entry"$'\n\n'"$notes"
           fi
+          # GitHub's list of merged pull requests, credited to their commit
+          # authors rather than to whoever opened them (scripts/release-credits.py).
+          changes="$(gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$TAG" -f target_commitish="$SHA" --jq .body |
+            python3 scripts/release-credits.py "$GH_REPO")"
+          notes+=$'\n\n'"$changes"
           if gh release view "$TAG" >/dev/null 2>&1; then
             # Never overwrite public files, or reuse a draft for a different build.
             gh release view "$TAG" --json isDraft,targetCommitish,isPrerelease |
