@@ -17,6 +17,7 @@ use std::{
 
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// Sidebar width limits from PLAN §4.1.
 pub const SIDEBAR_MIN: f32 = 200.;
@@ -1887,7 +1888,9 @@ pub enum Loaded {
     Missing,
     /// The file parsed.
     Read,
-    /// The file did not parse; it was moved aside to this path and defaults are used.
+    /// The file is there but could not be read, so it must not be written.
+    Unreadable,
+    /// The file is not a settings object; it was moved aside to this path and defaults are used.
     Corrupt(PathBuf),
 }
 
@@ -1917,7 +1920,65 @@ pub fn import_text(text: &str) -> Option<Settings> {
     serde_json::from_value(file.get_mut("settings")?.take()).ok()
 }
 
-/// Reads settings from `path`. A file that does not parse is renamed to
+/// `value` with as little left out as `ok` accepts: a setting only a newer
+/// Matty knows goes alone, not the settings beside it. `None` when nothing
+/// of it can stay.
+fn salvage(value: Value, ok: &dyn Fn(&Value) -> bool) -> Option<Value> {
+    if ok(&value) {
+        return Some(value);
+    }
+    let kept = match value {
+        Value::Object(map) if ok(&Value::Object(Default::default())) => {
+            // Each key can stand alone, so each is tried alone.
+            let one = |key: &str, value: &Value| {
+                Value::Object([(key.to_owned(), value.clone())].into_iter().collect())
+            };
+            map.into_iter()
+                .filter_map(|(key, value)| {
+                    let kept = salvage(value, &|value| ok(&one(&key, value)))?;
+                    Some((key, kept))
+                })
+                .collect()
+        }
+        // Some keys are required, as an account's address is: drop the one
+        // it reads without.
+        Value::Object(map) => map.keys().find_map(|key| {
+            let mut rest = map.clone();
+            rest.remove(key);
+            Some(Value::Object(rest)).filter(ok)
+        })?,
+        Value::Array(items) if ok(&Value::Array(Vec::new())) => items
+            .into_iter()
+            .filter_map(|item| salvage(item, &|item| ok(&Value::Array(vec![item.clone()]))))
+            .collect(),
+        _ => return None,
+    };
+    Some(kept).filter(ok)
+}
+
+/// The settings in a file's `bytes`, without the values this version cannot
+/// read. An error when the bytes are not a JSON object.
+fn parse(bytes: &[u8]) -> Result<Settings, serde_json::Error> {
+    let error = match serde_json::from_slice::<Settings>(bytes) {
+        Ok(settings) => return Ok(settings),
+        Err(error) => error,
+    };
+    let value: Value = serde_json::from_slice(bytes)?;
+    let kept = value
+        .is_object()
+        .then(|| salvage(value, &|value| Settings::deserialize(value).is_ok()))
+        .flatten();
+    match kept.map(Settings::deserialize) {
+        Some(Ok(settings)) => {
+            tracing::warn!(%error, "left out settings this version cannot read");
+            Ok(settings)
+        }
+        _ => Err(error),
+    }
+}
+
+/// Reads settings from `path`, without the values this version cannot read.
+/// A file that is not JSON is renamed to
 /// `settings.json.corrupt-<unix seconds>` so the user's data is not lost.
 pub fn load(path: &Path) -> (Settings, Loaded) {
     #[cfg(target_family = "wasm")]
@@ -1930,11 +1991,11 @@ pub fn load(path: &Path) -> (Settings, Loaded) {
             return (Settings::default(), Loaded::Missing);
         }
         Err(error) => {
-            tracing::warn!(path = %path.display(), %error, "could not read settings");
-            return (Settings::default(), Loaded::Missing);
+            tracing::warn!(path = %path.display(), %error, "could not read settings; changes are not saved");
+            return (Settings::default(), Loaded::Unreadable);
         }
     };
-    match serde_json::from_slice::<Settings>(&bytes) {
+    match parse(&bytes) {
         Ok(settings) => (settings.sanitize(), Loaded::Read),
         Err(error) => {
             let stamp = web_time::SystemTime::now()
@@ -2049,9 +2110,11 @@ impl SettingsStore {
     /// [`init`](Self::init), saying whether this is the preview: it opens
     /// with no saved pop-outs or splits and writes none.
     fn init_for(path: Option<PathBuf>, preview: bool, cx: &mut App) -> Entity<Self> {
-        let mut settings = path
+        let (mut settings, loaded) = path
             .as_deref()
-            .map_or_else(Settings::default, |path| load(path).0);
+            .map_or_else(|| (Settings::default(), Loaded::Missing), load);
+        // The real file is still there: defaults must not replace it.
+        let path = path.filter(|_| loaded != Loaded::Unreadable);
         let kept_places = preview.then(|| {
             (
                 std::mem::take(&mut settings.popouts),
@@ -2926,6 +2989,78 @@ mod tests {
         };
         assert!(!path.exists());
         assert_eq!(std::fs::read(aside).unwrap(), b"{ not json");
+    }
+
+    /// Going back a version must not cost more than the settings only the
+    /// newer one knows: least of all the servers, which sign the user in.
+    #[test]
+    fn a_value_from_another_version_is_left_out_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let account = |id: &str| {
+            serde_json::json!({
+                "server": "https://chat.example.com", "user_id": id,
+                "username": id, "display_name": id, "data_key": id
+            })
+        };
+        let mut odd = account("u2");
+        odd["data_key"] = 7.into();
+        let file = serde_json::json!({
+            "theme": "from_a_newer_matty",
+            "zoom": 1.3,
+            "account": account("u1"),
+            "servers": [account("u1"), odd, {"user_id": "no address"}],
+            "hover_buttons": {"reply": "sometimes", "pin": true},
+            "quiet_people": ["a", 5, "b"],
+            "category_mutes": [["cat", 1], ["cat2", "soon"]],
+            "later_setting": {"kept": true}
+        });
+        std::fs::write(&path, file.to_string()).unwrap();
+        let (settings, loaded) = load(&path);
+        assert_eq!(loaded, Loaded::Read);
+        assert!(path.exists(), "the file stays where it is");
+        assert_eq!(settings.theme, ThemeChoice::System);
+        assert_eq!(settings.zoom, 1.3);
+        assert_eq!(settings.account.as_ref().unwrap().user_id, "u1");
+        let servers: Vec<_> = settings
+            .servers
+            .iter()
+            .map(|server| (server.user_id.as_str(), server.data_key.as_str()))
+            .collect();
+        assert_eq!(servers, [("u1", "u1"), ("u2", "chat.example.com-u2")]);
+        assert!(settings.hover_buttons.pin && settings.hover_buttons.reply);
+        assert_eq!(settings.quiet_people, ["a", "b"]);
+        assert_eq!(settings.category_mutes, [("cat".to_owned(), 1)]);
+        assert_eq!(settings.unknown["later_setting"]["kept"], true);
+        assert!(!settings.unknown.contains_key("theme"));
+    }
+
+    #[test]
+    fn json_that_is_not_an_object_is_moved_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, b"[1, 2]").unwrap();
+        assert!(matches!(load(&path).1, Loaded::Corrupt(_)));
+        assert!(!path.exists());
+    }
+
+    /// A file that is there but cannot be read (permissions, a failing
+    /// disk) must be there to read next time. A folder stands in for it.
+    #[gpui_kit::test]
+    fn an_unreadable_file_is_never_written(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(load(&path).1, Loaded::Unreadable);
+        let store = cx.update(|cx| SettingsStore::init_for(Some(path.clone()), false, cx));
+        store.update(cx, |store, cx| {
+            assert_eq!(store.path, None);
+            store.update(cx, |s| s.zoom = 1.5)
+        });
+        cx.executor().advance_clock(SAVE_DELAY * 2);
+        cx.run_until_parked();
+        assert!(path.is_dir());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
