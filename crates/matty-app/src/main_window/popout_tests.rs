@@ -13,6 +13,7 @@ use crate::channel::{ChannelEvent, ChannelView};
 use crate::live::Live;
 use crate::live::tests::{channel, section, team};
 use crate::popout::{Host, PopOutView, Target};
+use crate::right_pane::RightPaneEvent;
 use crate::settings::{SavedAccount, Settings, SettingsStore};
 
 const HERE: &str = "http://localhost";
@@ -279,6 +280,57 @@ fn managing_members_in_the_second_pane_shows_its_channel(cx: &mut TestAppContext
             content,
             Some(crate::right_pane::RightPaneContent::ChannelInfo(model)) if model.id == "general"
         ));
+    });
+}
+
+/// The info a second pane opened acts on that pane's channel, and stays on
+/// it when the main pane's details change.
+#[gpui_kit::test]
+fn the_second_panes_info_acts_on_its_channel(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let second = split(&main, "general", cx);
+    let first = main.read_with(cx, |this, _| this.channel.clone());
+    emit(&second, ChannelEvent::ManageMembers, cx);
+    let info = main.read_with(cx, |this, _| this.right_pane.clone());
+    info.update(cx, |_, cx| {
+        cx.emit(RightPaneEvent::ToggleMute {
+            channel: "general".into(),
+            muted: true,
+        })
+    });
+    cx.run_until_parked();
+    assert!(muted(&second, cx));
+    assert!(!muted(&first, cx));
+
+    main.update(cx, |this, cx| this.refresh_channel_info(cx));
+    info.read_with(cx, |pane, _| {
+        assert!(matches!(
+            pane.content(),
+            Some(crate::right_pane::RightPaneContent::ChannelInfo(model)) if model.id == "general"
+        ));
+    });
+
+    info.update(cx, |_, cx| {
+        cx.emit(RightPaneEvent::OpenChannelNotifications("general".into()))
+    });
+    cx.run_until_parked();
+    assert!(second.read_with(cx, |view, cx| view.any_dialog_open(cx)));
+    assert!(!first.read_with(cx, |view, cx| view.any_dialog_open(cx)));
+}
+
+/// The main window sends held messages, so it watches for a person a
+/// second pane holds one for.
+#[gpui_kit::test]
+fn the_main_window_watches_for_whom_a_second_pane_holds_text(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let second = split(&main, "ada", cx);
+    emit(&second, ChannelEvent::HoldForOnline("hello".into()), cx);
+    main.read_with(cx, |this, _| {
+        let sent = this.live.as_ref().unwrap().sent.borrow();
+        assert!(sent.iter().any(|command| matches!(
+            command,
+            Command::WatchUsers { ids } if ids.iter().any(|id| id == "u-ada")
+        )));
     });
 }
 

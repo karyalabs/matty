@@ -381,8 +381,8 @@ fn open_windows(cx: &App) -> Vec<(WindowHandle<PopOutView>, String, Target)> {
         .collect()
 }
 
-/// Runs `act` in the window `view` is in: its pop-out's, else `window`, the
-/// main one.
+/// Runs `act` in the window `view` is in: its pop-out's, brought forward,
+/// else `window`, the main one.
 pub(crate) fn in_its_window(
     view: &Entity<ChannelView>,
     window: &mut Window,
@@ -396,7 +396,12 @@ pub(crate) fn in_its_window(
     });
     match popped {
         Some((handle, ..)) => {
-            handle.update(cx, |_, window, cx| act(window, cx)).ok();
+            handle
+                .update(cx, |_, window, cx| {
+                    window.activate_window();
+                    act(window, cx)
+                })
+                .ok();
         }
         None => act(window, cx),
     }
@@ -1952,7 +1957,13 @@ impl PopOutView {
                     view.update(cx, |view, cx| view.put_back(text, window, cx));
                     return self.toast("kept-text", t!("notice-text-not-kept"), cx);
                 }
-                for time in crate::scheduled::weekly(*at, *weeks) {
+                // Nowhere to keep them puts the text back, once.
+                let weeks = if self.account(cx).is_some() {
+                    *weeks
+                } else {
+                    1
+                };
+                for time in crate::scheduled::weekly(*at, weeks) {
                     self.keep_text(view, text, Keep::Until(time), window, cx);
                 }
                 return;

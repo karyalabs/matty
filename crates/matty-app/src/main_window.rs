@@ -500,6 +500,9 @@ pub struct MainWindow {
     pending_like: Option<(SharedString, crate::directory::Like)>,
     /// The channel view whose "Send here and to…" the switcher picks for.
     also_from: Option<gpui_kit::WeakEntity<ChannelView>>,
+    /// The view whose channel's info the right pane shows: a second pane's
+    /// or a pop-out's, or the main one.
+    info_from: Option<gpui_kit::WeakEntity<ChannelView>>,
     /// Notifications shown this session, newest first (#1635).
     recent_notified: std::collections::VecDeque<recent_notifications::Recent>,
     /// When each spaced channel last notified (Unix ms), in memory only
@@ -1868,6 +1871,7 @@ impl MainWindow {
             recently_closed: Vec::new(),
             pending_like: None,
             also_from: None,
+            info_from: None,
             recent_notified: Default::default(),
             last_notified: Default::default(),
             unanswered: Vec::new(),
@@ -4953,13 +4957,7 @@ impl MainWindow {
             for post in crate::thread_snooze::ended_mentions(now, cx) {
                 crate::thread_snooze::set_mention(&post, None, cx);
             }
-            // Held messages (#1641) need their readers' comings online.
-            if let (Some(live), Some(account)) = (&self.live, self.nudge_account(cx)) {
-                let ids = crate::send_online::awaited(&account, cx);
-                if !ids.is_empty() {
-                    live.send(matty_sync::Command::WatchUsers { ids });
-                }
-            }
+            self.watch_awaited(cx);
             if let Some(ids) = crate::online_watch::load(preferences, cx)
                 && !ids.is_empty()
             {
@@ -7700,21 +7698,24 @@ impl MainWindow {
             }
             RightPaneEvent::CopyChannelLink(id) => self.copy_channel_link(id, cx),
             RightPaneEvent::OpenChannelNotifications(id) => {
-                if self.shown_channel(cx).as_ref() == Some(id) {
-                    self.channel
-                        .update(cx, |view, cx| view.open_notifications(window, cx));
+                if let Some(view) = self.info_view(id, cx) {
+                    crate::popout::in_its_window(&view, window, cx, |window, cx| {
+                        view.update(cx, |view, cx| view.open_notifications(window, cx));
+                    });
                 }
             }
             RightPaneEvent::AddMembers(id) => {
-                if self.shown_channel(cx).as_ref() == Some(id) {
-                    self.channel
-                        .update(cx, |view, cx| view.open_add_members(window, cx));
+                if let Some(view) = self.info_view(id, cx) {
+                    crate::popout::in_its_window(&view, window, cx, |window, cx| {
+                        view.update(cx, |view, cx| view.open_add_members(window, cx));
+                    });
                 }
             }
             RightPaneEvent::EditChannel(id, field) => {
-                if self.shown_channel(cx).as_ref() == Some(id) {
-                    self.channel
-                        .update(cx, |view, cx| view.edit_channel(*field, window, cx));
+                if let Some(view) = self.info_view(id, cx) {
+                    crate::popout::in_its_window(&view, window, cx, |window, cx| {
+                        view.update(cx, |view, cx| view.edit_channel(*field, window, cx));
+                    });
                 }
             }
             // Those that tell the server go to the channel they name.
@@ -7735,6 +7736,15 @@ impl MainWindow {
                     .and_then(|live| live.remove_member(channel_id, user_id))
                 {
                     self.set_members(profiles, admins, cx);
+                } else if let Some(view) = self.info_view(channel_id, cx)
+                    && let Some(mut profiles) =
+                        view.read(cx).model().map(|model| model.profiles.clone())
+                {
+                    // Another pane's channel: its own sync says so in a moment.
+                    profiles.retain(|profile| profile.user_id != *user_id);
+                    self.right_pane
+                        .update(cx, |pane, cx| pane.set_profiles(profiles.clone(), cx));
+                    view.update(cx, |view, cx| view.set_profiles(profiles, cx));
                 }
             }
             RightPaneEvent::SetChannelAdmin {
@@ -7790,8 +7800,9 @@ impl MainWindow {
                         )]),
                     });
                 }
-                self.channel
-                    .update(cx, |channel, cx| channel.set_muted(muted, cx));
+                if let Some(view) = self.info_view(channel, cx) {
+                    view.update(cx, |view, cx| view.set_muted(muted, cx));
+                }
             }
             RightPaneEvent::Jump { channel, post } => {
                 let root = self
@@ -8453,8 +8464,20 @@ impl MainWindow {
             Some(RightPaneContent::ChannelInfo(_))
         );
         if showing && self.right_pane_open {
-            self.show_channel_info(cx);
+            let view = self.info_from.as_ref().and_then(|view| view.upgrade());
+            self.show_info_of(&view.unwrap_or_else(|| self.channel.clone()), cx);
         }
+    }
+
+    /// The view the right pane's info of channel `id` came from, while it
+    /// still shows that channel.
+    fn info_view(&self, id: &SharedString, cx: &gpui_kit::App) -> Option<Entity<ChannelView>> {
+        self.info_from
+            .as_ref()
+            .and_then(|view| view.upgrade())
+            .into_iter()
+            .chain([self.channel.clone()])
+            .find(|view| view.read(cx).model().is_some_and(|model| model.id == *id))
     }
 
     /// Shows the current channel's info in the right pane.
@@ -8465,6 +8488,7 @@ impl MainWindow {
     /// Shows the info of `view`'s channel in the right pane.
     fn show_info_of(&mut self, view: &Entity<ChannelView>, cx: &mut Context<Self>) {
         self.leave_thread();
+        self.info_from = Some(view.downgrade());
         let info = view.read(cx).model().cloned();
         // Mattermost lists the members, admins first, as the pane opens;
         // a big channel's wait for "Show all".
@@ -11539,8 +11563,20 @@ impl MainWindow {
     /// Text was kept from this window or a pop-out: the timer for held
     /// messages and the Drafts list follow.
     pub(super) fn text_kept(&mut self, cx: &mut Context<Self>) {
+        self.watch_awaited(cx);
         self.time_nudges(cx);
         self.refresh_drafts(cx);
+    }
+
+    /// Held messages (#1641) need their readers' comings online, whichever
+    /// window held them.
+    fn watch_awaited(&self, cx: &gpui_kit::App) {
+        if let (Some(live), Some(account)) = (&self.live, self.nudge_account(cx)) {
+            let ids = crate::send_online::awaited(&account, cx);
+            if !ids.is_empty() {
+                live.send(matty_sync::Command::WatchUsers { ids });
+            }
+        }
     }
 
     /// Sends the held messages `go` picks (#1641), and says so when they
