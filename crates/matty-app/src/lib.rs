@@ -85,6 +85,7 @@ pub mod paused_summary;
 pub mod perf;
 mod pointer_menu;
 pub mod popout;
+mod post_menu;
 mod post_row;
 pub mod preview;
 pub mod priority;

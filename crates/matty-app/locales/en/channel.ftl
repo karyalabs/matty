@@ -99,7 +99,18 @@ chan-remind-custom = Custom…
 ## A message's menus and hover toolbar
 
 chan-more-menu = More
-chan-copy-more = Copy and view options
+# A submenu: each choice says what the message is copied as.
+chan-copy-as = Copy as
+chan-copy-as-plain = Plain text
+chan-copy-as-quote = Quote
+chan-copy-as-link = Link with text
+chan-copy-as-code = { $count ->
+    [one] Code
+   *[other] Code ({ $count } blocks)
+}
+chan-copy-as-table = Table
+chan-copy-as-unfinished = Unfinished items
+chan-copy-as-id = Message ID
 chan-copy-text = Copy text
 chan-copy-links = Copy links
 chan-forward-picked = Forward

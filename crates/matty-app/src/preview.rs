@@ -2782,6 +2782,10 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
             older: false,
             failed_older: false,
             no_reactions: false,
+            rights: crate::right_pane::ThreadRights {
+                delete_others: true,
+                ..Default::default()
+            },
             waiting_on: Vec::new(),
             people: Vec::new(),
         });
@@ -2870,6 +2874,10 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
         older,
         failed_older: false,
         no_reactions: false,
+        rights: crate::right_pane::ThreadRights {
+            delete_others: true,
+            ..Default::default()
+        },
         waiting_on: Vec::new(),
         people: Vec::new(),
     })

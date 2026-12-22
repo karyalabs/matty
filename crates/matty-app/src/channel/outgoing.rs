@@ -1190,7 +1190,7 @@ impl ChannelView {
         cx: &mut Context<Self>,
     ) -> Option<(SharedString, Vec<ChannelCommand>)> {
         // Nothing can be written where nothing can be quoted.
-        if !self.post_rights().quote {
+        if !self.place().write {
             return None;
         }
         let editing = self.editing.as_ref().map(|editing| &editing.composer);

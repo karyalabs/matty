@@ -3583,6 +3583,19 @@ impl Live {
                 .as_ref()
                 .is_some_and(|row| row.id == root.channel_id)
                 && self.rights().no_reactions,
+            rights: if self
+                .open
+                .as_ref()
+                .is_some_and(|row| row.id == root.channel_id)
+            {
+                crate::right_pane::ThreadRights {
+                    delete_others: self.is_system_admin(),
+                    move_thread: self.may_move_threads(),
+                    flag: self.may_flag(),
+                }
+            } else {
+                Default::default()
+            },
             people: {
                 let mut seen = std::collections::HashSet::new();
                 replies

@@ -62,12 +62,6 @@ pane-discard-place = the channel
 
 ## A message's menu and hover toolbar
 
-pane-add-reaction-menu = Add reaction…
-pane-copy-text = Copy text
-pane-copy-markdown = Copy as Markdown
-pane-copy-plain = Copy as plain text
-pane-copy-table = Copy table
-pane-copy-quote = Copy as quote
 pane-local-times = Local time
 pane-local-time = { $time } · { $count ->
     [one] 1 person
@@ -76,18 +70,9 @@ pane-local-time = { $time } · { $count ->
 pane-work-hours = All at work { $start }–{ $end } your time
 pane-work-hours-none = No hour finds everyone at work
 pane-local-times-partial = Time zones known for { $known } of { $count } members.
-pane-dismiss = Dismiss message
-pane-forward = Forward…
-pane-mark-unread = Mark as unread
-pane-remind = Remind me
-pane-save = Save
-pane-unsave = Unsave
-pane-pin = Pin to channel
-pane-unpin = Unpin from channel
 pane-copy-link = Copy link
-pane-retry = Retry
-pane-edit = Edit
-pane-delete = Delete…
+# A submenu: Copy thread, Links in this thread and the like.
+pane-this-thread = This thread
 
 ## Search
 

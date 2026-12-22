@@ -254,6 +254,61 @@ fn every_message_menu_item_is_in_the_palette(cx: &mut TestAppContext) {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The ids of the open menu's own rows, without the pane's prefix.
+fn top_level(cx: &mut VisualTestContext) -> Vec<String> {
+    drawn(cx)
+        .into_iter()
+        .filter(|item| item.level == 0)
+        .map(|item| {
+            let name = item.id.rsplit('.').next().unwrap_or_default();
+            name.to_owned()
+        })
+        .collect()
+}
+
+/// One menu to learn: a message's right-click, its key and the hover
+/// toolbar's More open the same one, in the channel and in a thread.
+#[gpui_kit::test]
+fn every_way_to_a_messages_menu_opens_the_same_one(cx: &mut TestAppContext) {
+    let (_, mut cx) = open(cx);
+    let cx = &mut cx;
+    cx.dispatch_action(actions::FocusComposer);
+    draw(cx);
+    // The newest message and its hover bar, which selecting it shows.
+    press("shift-tab", cx);
+    let mut menus = Vec::new();
+    for _ in 0..2 {
+        press("shift-f10", cx);
+        let by_key = top_level(cx);
+        press("escape", cx);
+        click("More actions", MouseButton::Left, cx);
+        assert_eq!(top_level(cx), by_key);
+        press("escape", cx);
+        menus.push(by_key);
+        // Then the same in a thread.
+        press("escape", cx);
+        press("shift-up", cx);
+        press("shift-tab", cx);
+    }
+    for menu in menus {
+        assert_eq!(
+            menu[..8],
+            [
+                "reply",
+                "react",
+                "forward",
+                "save",
+                "unread",
+                "remind",
+                "copy",
+                "copy-link"
+            ]
+        );
+        assert!(menu.contains(&"more".to_owned()));
+        assert!(menu.len() <= 11, "{menu:?}");
+    }
+}
+
 #[gpui_kit::test]
 fn every_channel_account_and_server_item_is_in_the_palette(cx: &mut TestAppContext) {
     let (view, mut cx) = open(cx);

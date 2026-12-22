@@ -130,7 +130,7 @@ fn channel_items(group: &SharedString, commands: &[ChannelCommand]) -> Vec<Comma
             let key = message_item(&command.id).and_then(|item| match item {
                 // Its menu cannot show "+" as a key of its own.
                 "react" => (!gpui_kit::is_mobile()).then_some("+"),
-                item => crate::channel::menu_key(item),
+                item => crate::post_menu::menu_key(item),
             });
             match key {
                 Some(key) => item.shortcut(key),
@@ -152,7 +152,7 @@ fn command_icon(id: &str) -> LucideIcon {
     let mut item = id;
     loop {
         let icon = message_item(item)
-            .and_then(crate::channel::menu_icon)
+            .and_then(crate::post_menu::menu_icon)
             .or_else(|| crate::channel::header_menu_icon(item))
             .or_else(|| crate::sidebar::SidebarView::menu_icon(item));
         if let Some(icon) = icon {

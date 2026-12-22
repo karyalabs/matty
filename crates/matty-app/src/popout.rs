@@ -2104,14 +2104,7 @@ impl PopOutView {
                 };
                 return self.copy_found_link(link, cx);
             }
-            ChannelEvent::OpenIssue { post, text } => {
-                let template = SettingsStore::global(cx).read(cx).get().issue_link.clone();
-                let link = self.permalink(post).unwrap_or_default();
-                if let Some(url) = crate::issue_link::new_issue_url(&template, text, &link) {
-                    cx.open_url(&url);
-                }
-                return;
-            }
+            ChannelEvent::OpenIssue { post, text } => return self.open_issue(post, text, cx),
             ChannelEvent::OpenInBrowser(post) => {
                 if let Some(link) = self.permalink(post) {
                     cx.open_url(&link);
@@ -2542,6 +2535,14 @@ impl PopOutView {
         self.set_title(window, cx);
     }
 
+    fn open_issue(&self, post: &str, text: &str, cx: &mut Context<Self>) {
+        let template = SettingsStore::global(cx).read(cx).get().issue_link.clone();
+        let link = self.permalink(post).unwrap_or_default();
+        if let Some(url) = crate::issue_link::new_issue_url(&template, text, &link) {
+            cx.open_url(&url);
+        }
+    }
+
     /// What the thread pane asks for.
     fn pane_event(
         &mut self,
@@ -2703,6 +2704,11 @@ impl PopOutView {
                     .map_or_else(|| channel.clone(), SharedString::from),
                 post: post.clone(),
             }),
+            RightPaneEvent::SearchDay { channel, day } => {
+                Some(Ask::SearchDay(channel.clone(), day.clone()))
+            }
+            RightPaneEvent::MoveThread(post) => Some(Ask::MoveThread(post.clone())),
+            RightPaneEvent::MoveMine(post) => Some(Ask::MoveMine(post.clone())),
             RightPaneEvent::Jump { channel, post } => Some(Ask::Show {
                 channel: channel.clone(),
                 post: Some(post.clone()),
@@ -2728,6 +2734,7 @@ impl PopOutView {
             | RightPaneEvent::OpenScheduled
             | RightPaneEvent::OpenEditHistory(_)
             | RightPaneEvent::AddToChannel(_)
+            | RightPaneEvent::Flag(_)
             | RightPaneEvent::SaveResults(_) => Some(Ask::Pane {
                 pane: pane.clone(),
                 event: Box::new(event.clone()),
@@ -2754,6 +2761,7 @@ impl PopOutView {
                 return;
             }
             RightPaneEvent::CopyQuote(quote) => return self.copy_quote(quote, cx),
+            RightPaneEvent::OpenIssue { post, text } => return self.open_issue(post, text, cx),
             RightPaneEvent::OpenInBrowser(post) => {
                 if let Some(link) = self.permalink(post) {
                     cx.open_url(&link);
@@ -2895,6 +2903,7 @@ impl PopOutView {
             }
             RightPaneEvent::LoadOlderReplies(root) => return live.load_older_replies(root),
             RightPaneEvent::ReadThread(root) => return live.read_thread(root),
+            RightPaneEvent::App(ask) => return live.run_app(ask),
             RightPaneEvent::ProfileShown(user_id) => return live.want_profile_attributes(user_id),
             RightPaneEvent::RemoveLinkPreview(post) => matty_sync::Command::RemoveLinkPreview {
                 post_id: post.to_string(),
@@ -2959,6 +2968,11 @@ impl PopOutView {
             | RightPaneEvent::ReplyPrivately { .. }
             | RightPaneEvent::ViewProfile(_)
             | RightPaneEvent::Forward(_)
+            | RightPaneEvent::SearchDay { .. }
+            | RightPaneEvent::OpenIssue { .. }
+            | RightPaneEvent::MoveThread(_)
+            | RightPaneEvent::MoveMine(_)
+            | RightPaneEvent::Flag(_)
             | RightPaneEvent::Jump { .. }
             | RightPaneEvent::Burn(_)
             | RightPaneEvent::ContinueInChannel { .. }

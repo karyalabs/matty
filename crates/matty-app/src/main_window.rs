@@ -7778,6 +7778,16 @@ impl MainWindow {
                 }
             }
             RightPaneEvent::Forward(post) => self.start_forward(post.clone(), window, cx),
+            RightPaneEvent::SearchDay { channel, day } => self.search_day(channel, day, window, cx),
+            RightPaneEvent::OpenIssue { post, text } => self.open_issue(post, text, cx),
+            RightPaneEvent::MoveThread(post) => self.start_move_thread(post.clone(), window, cx),
+            RightPaneEvent::MoveMine(post) => self.start_move_mine(post.clone(), window, cx),
+            RightPaneEvent::Flag(target) => self.start_flag(target.clone(), window, cx),
+            RightPaneEvent::App(ask) => {
+                if let Some(live) = &self.live {
+                    live.run_app(ask);
+                }
+            }
             RightPaneEvent::Remind { post, at } => self.remind(post, *at, cx),
             RightPaneEvent::SearchMore => {
                 if let Some(model) = self.live.as_mut().and_then(|live| live.search_more()) {

@@ -4,16 +4,17 @@
 //! rest of the text stays byte for byte.
 
 use gpui_kit::{
-    AppContext as _, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    App, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 
-use super::{ChannelEvent, ChannelView, PostStatus, editable_now};
+use super::{Post, PostKind, PostStatus, editable_now};
 use crate::style::{self, TypeStyleExt as _};
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonVariant},
-    dialog::{dialog, dialog_description, dialog_popup, dialog_title},
+    dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
     input::{Input, InputState},
     theme::UiTheme,
 };
@@ -153,7 +154,7 @@ pub fn add_task(body: &str, text: &str) -> Option<String> {
 }
 
 /// The message being ticked and its boxes as they stand in the dialog.
-pub(super) struct Ticking {
+struct Ticking {
     post: SharedString,
     body: SharedString,
     tasks: Vec<Task>,
@@ -162,161 +163,170 @@ pub(super) struct Ticking {
     adding: gpui_kit::Entity<InputState>,
 }
 
-impl ChannelView {
-    /// Whether the menu offers "Tick tasks…" on this post: the user's own
-    /// sent message, still editable, with a checklist.
-    pub(super) fn can_tick(post: &super::Post, cx: &gpui_kit::App) -> bool {
-        post.mine
-            && post.status == PostStatus::Sent
-            && post.kind == super::PostKind::Regular
-            && editable_now(post, cx)
-            && !tasks(&post.body).is_empty()
-    }
+/// A view's Tick tasks dialog.
+pub(crate) struct Ticks {
+    dialog: DialogHandle,
+    ticking: Option<Ticking>,
+}
 
-    pub(super) fn start_ticking(
-        &mut self,
-        id: SharedString,
-        window: &mut Window,
-        cx: &mut gpui_kit::Context<Self>,
-    ) {
-        let Some(post) = self.shown_post(&id).cloned() else {
-            return;
-        };
-        if !Self::can_tick(&post, cx) {
-            return;
+impl Default for Ticks {
+    fn default() -> Self {
+        Self {
+            dialog: DialogHandle::new(false),
+            ticking: None,
         }
-        let tasks = tasks(&post.body);
-        let adding = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("chan-tick-tasks-add-placeholder"))
-        });
-        self.ticking = Some(Ticking {
-            adding,
-            post: id,
-            body: post.body.clone(),
-            ticks: tasks.iter().map(|task| task.ticked).collect(),
-            tasks,
-        });
-        self.tick.open(window, cx);
-        cx.notify();
     }
+}
 
-    fn save_ticks(&mut self, window: &mut Window, cx: &mut gpui_kit::Context<Self>) {
-        let Some(ticking) = self.ticking.take() else {
-            return;
-        };
-        self.tick.close(window, cx);
-        let ticked = retick(&ticking.body, &ticking.ticks);
-        let added = ticking.adding.read(cx).value().to_string();
-        let body: SharedString = add_task(&ticked, &added).unwrap_or(ticked).into();
-        if body == ticking.body || self.refused_offline("edit", cx) {
-            return;
-        }
-        if body.chars().count() > self.max_post_size() {
-            cx.emit(ChannelEvent::Notice(t!("chan-tick-tasks-too-long")));
-            return;
-        }
-        let text = body.clone();
-        self.mutate_post(
-            &ticking.post,
-            |post| {
-                post.body = text.clone();
-                post.edited = true;
-            },
-            cx,
-        );
-        cx.emit(ChannelEvent::SaveEdit {
-            post: ticking.post,
-            text: body,
-            file_ids: None,
-            uploads: Vec::new(),
-        });
+impl Ticks {
+    pub(crate) fn is_open(&self) -> bool {
+        self.dialog.is_open()
     }
+}
 
-    pub(super) fn tick_dialog(
-        &self,
-        window: &mut Window,
-        cx: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        let theme = UiTheme::read(cx).clone();
-        let mut list = div()
-            .id("tick-tasks.list")
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
-            .max_h(gpui_kit::px(320.))
-            .overflow_y_scroll();
-        if let Some(ticking) = self.ticking.as_ref() {
-            for (index, task) in ticking.tasks.iter().enumerate() {
-                let checked = ticking.ticks.get(index).copied().unwrap_or(false);
-                let view = cx.entity().downgrade();
-                list = list.child(
-                    crate::ui::field::Field::from_control(
-                        SharedString::from(format!("tick-tasks.{index}")),
-                        crate::ui::checkbox::Checkbox::new(SharedString::from(format!(
-                            "tick-tasks.{index}.box"
-                        )))
-                        .checked(checked)
-                        .on_change(move |&next, _, cx| {
-                            view.update(cx, |this, cx| {
-                                if let Some(tick) = this
-                                    .ticking
-                                    .as_mut()
-                                    .and_then(|ticking| ticking.ticks.get_mut(index))
-                                {
-                                    *tick = next;
-                                    cx.notify();
-                                }
-                            })
-                            .ok();
-                        }),
-                    )
-                    .label(SharedString::from(task.text.clone())),
-                );
-            }
-        }
-        let popup = dialog_popup("tick-tasks.popup", t!("chan-tick-tasks-title"), cx)
-            .child(dialog_title("tick-tasks.title", cx).child(t!("chan-tick-tasks-title")))
-            .child(
-                dialog_description("tick-tasks.description", cx)
-                    .child(t!("chan-tick-tasks-description")),
-            )
-            .child(list)
-            .when_some(
-                self.ticking.as_ref().map(|ticking| ticking.adding.clone()),
-                |popup, adding| {
-                    popup.child(
-                        div()
-                            .pt(theme.space(2.))
-                            .child(Input::new(&adding).aria_label(t!("chan-tick-tasks-add"))),
-                    )
-                },
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
-                    .type_style(style::UI, &theme)
-                    .child(
-                        Button::new("tick-tasks.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("chan-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.ticking = None;
-                                this.tick.close(window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("tick-tasks.save")
-                            .label(t!("chan-tick-tasks-save"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.save_ticks(window, cx)),
-                            ),
-                    ),
+/// The view a message's tasks are ticked in: the channel, or a thread.
+pub(crate) trait TickHost: Sized + 'static {
+    fn ticks(&mut self) -> &mut Ticks;
+
+    /// Saves `body` as the text of the message `post`, unless offline or
+    /// too long.
+    fn save_ticked(&mut self, post: SharedString, body: SharedString, cx: &mut Context<Self>);
+}
+
+/// Whether the menu offers "Tick tasks…" on this post: the user's own
+/// sent message, still editable, with a checklist.
+pub(crate) fn can_tick(post: &Post, cx: &App) -> bool {
+    post.mine
+        && post.status == PostStatus::Sent
+        && post.kind == PostKind::Regular
+        && editable_now(post, cx)
+        && !tasks(&post.body).is_empty()
+}
+
+/// Opens the dialog for `post`.
+pub(crate) fn start<H: TickHost>(
+    host: &mut H,
+    post: &Post,
+    window: &mut Window,
+    cx: &mut Context<H>,
+) {
+    if !can_tick(post, cx) {
+        return;
+    }
+    let tasks = tasks(&post.body);
+    let adding =
+        cx.new(|cx| InputState::new(window, cx).placeholder(t!("chan-tick-tasks-add-placeholder")));
+    let ticks = host.ticks();
+    ticks.ticking = Some(Ticking {
+        adding,
+        post: post.id.clone(),
+        body: post.body.clone(),
+        ticks: tasks.iter().map(|task| task.ticked).collect(),
+        tasks,
+    });
+    ticks.dialog.open(window, cx);
+    cx.notify();
+}
+
+fn save<H: TickHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>) {
+    let ticks = host.ticks();
+    let Some(ticking) = ticks.ticking.take() else {
+        return;
+    };
+    ticks.dialog.close(window, cx);
+    let ticked = retick(&ticking.body, &ticking.ticks);
+    let added = ticking.adding.read(cx).value().to_string();
+    let body: SharedString = add_task(&ticked, &added).unwrap_or(ticked).into();
+    if body != ticking.body {
+        host.save_ticked(ticking.post, body, cx);
+    }
+}
+
+pub(crate) fn dialog<H: TickHost>(
+    host: &mut H,
+    window: &mut Window,
+    cx: &mut Context<H>,
+) -> impl IntoElement + use<H> {
+    let ticks = host.ticks();
+    let theme = UiTheme::read(cx).clone();
+    let mut list = div()
+        .id("tick-tasks.list")
+        .flex()
+        .flex_col()
+        .gap(theme.space(2.))
+        .max_h(gpui_kit::px(320.))
+        .overflow_y_scroll();
+    if let Some(ticking) = ticks.ticking.as_ref() {
+        for (index, task) in ticking.tasks.iter().enumerate() {
+            let checked = ticking.ticks.get(index).copied().unwrap_or(false);
+            let view = cx.entity().downgrade();
+            list = list.child(
+                crate::ui::field::Field::from_control(
+                    SharedString::from(format!("tick-tasks.{index}")),
+                    crate::ui::checkbox::Checkbox::new(SharedString::from(format!(
+                        "tick-tasks.{index}.box"
+                    )))
+                    .checked(checked)
+                    .on_change(move |&next, _, cx| {
+                        view.update(cx, |this, cx| {
+                            if let Some(tick) = this
+                                .ticks()
+                                .ticking
+                                .as_mut()
+                                .and_then(|ticking| ticking.ticks.get_mut(index))
+                            {
+                                *tick = next;
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    }),
+                )
+                .label(SharedString::from(task.text.clone())),
             );
-        dialog("tick-tasks", &self.tick, popup, window, cx)
+        }
     }
+    let popup = dialog_popup("tick-tasks.popup", t!("chan-tick-tasks-title"), cx)
+        .child(dialog_title("tick-tasks.title", cx).child(t!("chan-tick-tasks-title")))
+        .child(
+            dialog_description("tick-tasks.description", cx)
+                .child(t!("chan-tick-tasks-description")),
+        )
+        .child(list)
+        .when_some(
+            ticks.ticking.as_ref().map(|ticking| ticking.adding.clone()),
+            |popup, adding| {
+                popup.child(
+                    div()
+                        .pt(theme.space(2.))
+                        .child(Input::new(&adding).aria_label(t!("chan-tick-tasks-add"))),
+                )
+            },
+        )
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(theme.space(2.))
+                .pt(theme.space(2.))
+                .type_style(style::UI, &theme)
+                .child(
+                    Button::new("tick-tasks.cancel")
+                        .variant(ButtonVariant::Outline)
+                        .label(t!("chan-cancel"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let ticks = this.ticks();
+                            ticks.ticking = None;
+                            ticks.dialog.close(window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("tick-tasks.save")
+                        .label(t!("chan-tick-tasks-save"))
+                        .on_click(cx.listener(|this, _, window, cx| save(this, window, cx))),
+                ),
+        );
+    crate::ui::dialog::dialog("tick-tasks", &ticks.dialog, popup, window, cx)
 }
 
 #[cfg(test)]

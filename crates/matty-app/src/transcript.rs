@@ -918,6 +918,7 @@ pub fn thread_row(
             older: false,
             failed_older: false,
             no_reactions: false,
+            rights: Default::default(),
             waiting_on: Vec::new(),
             people: Vec::new(),
         },
