@@ -295,6 +295,11 @@ pub enum PaneEvent {
     Ask(Ask),
     /// Open the thread under this root in the right pane.
     OpenThread(SharedString),
+    /// The same, with this text in its reply box.
+    ReplyWith {
+        root: SharedString,
+        text: SharedString,
+    },
     /// A post landed or the list moved: check whether the channel now
     /// counts as viewed, which only the main window knows.
     CheckSeen,
@@ -1941,10 +1946,36 @@ impl PopOutView {
             ChannelEvent::OpenThread(root) if self.host == Host::Split => {
                 return cx.emit(PaneEvent::OpenThread(root.clone()));
             }
-            ChannelEvent::OpenThread(root)
-            | ChannelEvent::OpenThreadWindow(root)
-            | ChannelEvent::ReplyWith { root, .. } => {
+            ChannelEvent::OpenThread(root) | ChannelEvent::OpenThreadWindow(root) => {
                 return self.pop_out_thread(root.clone(), cx);
+            }
+            ChannelEvent::ReplyWith { root, text } if self.host == Host::Split => {
+                return cx.emit(PaneEvent::ReplyWith {
+                    root: root.clone(),
+                    text: text.clone(),
+                });
+            }
+            ChannelEvent::ReplyWith { root, text } => {
+                let target = Target::Thread {
+                    root: root.clone(),
+                    channel,
+                };
+                let (server, thread) = (self.server.clone(), target.clone());
+                let (root, text) = (root.clone(), text.to_string());
+                return open_then(self.live.as_ref(), target, cx, move |cx| {
+                    let shown = open_windows(cx)
+                        .into_iter()
+                        .find(|(_, on, open)| *on == server && *open == thread);
+                    if let Some((window, ..)) = shown {
+                        window
+                            .update(cx, |pop_out, _, cx| {
+                                if let Content::Thread(pane) = &pop_out.content {
+                                    pane.update(cx, |pane, cx| pane.reply_with(root, text, cx));
+                                }
+                            })
+                            .ok();
+                    }
+                });
             }
             ChannelEvent::SwapPanes => return cx.emit(PaneEvent::Swap),
             ChannelEvent::Slash(request) => return self.slash(request, cx),

@@ -336,6 +336,28 @@ fn the_main_window_watches_for_whom_a_second_pane_holds_text(cx: &mut TestAppCon
     });
 }
 
+/// A saved reply picked in the second pane goes along to its thread.
+#[gpui_kit::test]
+fn a_saved_reply_in_the_second_pane_reaches_the_thread(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let second = split(&main, "general", cx);
+    emit(
+        &second,
+        ChannelEvent::ReplyWith {
+            root: "p1".into(),
+            text: "On it".into(),
+        },
+        cx,
+    );
+    main.read_with(cx, |this, cx| {
+        assert!(this.right_pane_open);
+        assert_eq!(
+            this.right_pane.read(cx).reply_with_for_tests(),
+            Some(&("p1".into(), "On it".to_owned()))
+        );
+    });
+}
+
 #[gpui_kit::test]
 fn text_kept_in_the_second_pane_is_its_channels(cx: &mut TestAppContext) {
     let (main, cx) = in_town(cx);

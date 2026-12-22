@@ -694,7 +694,10 @@ pub const MESSAGE_KEYS: [(&str, &str); 20] = [
     ("Enter", "View images"),
     ("Shift+F10", "Open its menu"),
     // From the composer, which has the newest one picked.
-    ("Shift+Tab", "Select the newest message"),
+    (
+        "Shift+Tab",
+        "Select the newest message from the message box",
+    ),
 ];
 
 pub const MAIN_WINDOW: &str = "MainWindow";

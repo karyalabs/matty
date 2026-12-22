@@ -4384,6 +4384,11 @@ impl RightPaneView {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(crate) fn reply_with_for_tests(&self) -> Option<&(SharedString, String)> {
+        self.reply_with.as_ref()
+    }
+
     /// Shows only `channel`'s saved messages, or all of them (#1730).
     pub fn set_saved_in(
         &mut self,
@@ -5206,7 +5211,7 @@ impl RightPaneView {
                 self.selection = None;
                 self.quote(&id, window, cx);
             }
-            _ if crate::pointer_menu::is_menu_key(keystroke) => {
+            _ if self.picking.is_none() && crate::pointer_menu::is_menu_key(keystroke) => {
                 let items = self.thread_items(row, &post, cx);
                 let at = crate::pointer_menu::at_row(self.selected_at, cx);
                 self.menu_selection = crate::channel::selected_text(window, cx);

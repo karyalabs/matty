@@ -209,10 +209,8 @@ thread_local! {
 /// Keeps what the choices of the control `id` say, for [`Row::matches`].
 pub(super) fn note_options(id: &'static str, options: &[(&'static str, SharedString)]) {
     OPTIONS.with_borrow_mut(|kept| {
-        kept.entry(id).or_insert_with(|| {
-            let labels: Vec<&str> = options.iter().map(|(_, label)| label.as_ref()).collect();
-            labels.join("\n").to_lowercase()
-        });
+        let labels: Vec<&str> = options.iter().map(|(_, label)| label.as_ref()).collect();
+        kept.insert(id, labels.join("\n").to_lowercase());
     });
 }
 

@@ -1602,7 +1602,8 @@ impl SidebarView {
         let view = cx.weak_entity();
         let emit = |id: String, label: SharedString, event: SidebarEvent| {
             let view = view.clone();
-            let item = menu_commands::act(id.clone(), label, move |_, _, cx| {
+            let menu = t!("sidebar-move-to");
+            let item = menu_commands::act_in(&menu, id.clone(), label, move |_, _, cx| {
                 view.update(cx, |_, cx| cx.emit(event.clone())).ok();
             });
             match Self::menu_icon(&id) {

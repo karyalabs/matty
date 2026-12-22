@@ -107,7 +107,8 @@ pub(crate) fn is_menu_key(keys: &gpui_kit::Keystroke) -> bool {
     if mods.control || mods.alt || mods.platform {
         return false;
     }
-    keys.key == "menu" || (keys.key == "f10" && mods.shift)
+    // The web's name for the Menu key is "contextmenu".
+    matches!(keys.key.as_str(), "menu" | "contextmenu") || (keys.key == "f10" && mods.shift)
 }
 
 /// Where a key opens the menu of the row painted at `row`: just under its

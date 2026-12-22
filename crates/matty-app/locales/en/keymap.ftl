@@ -94,7 +94,7 @@ message-key-quote = Quote
 message-key-hide-message = Hide message
 message-key-view-images = View images
 message-key-open-its-menu = Open its menu
-message-key-select-the-newest-message = Select the newest message
+message-key-select-the-newest-message-from-the-message-box = Select the newest message from the message box
 
 shortcuts-servers = Switch to server 1–9
 

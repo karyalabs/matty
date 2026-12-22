@@ -586,6 +586,13 @@ impl MainWindow {
                 self.right_pane
                     .update(cx, |right, cx| right.focus_reply(cx));
             }
+            PaneEvent::ReplyWith { root, text } => {
+                self.open_split_thread(pane, root.clone(), cx);
+                self.right_pane.update(cx, |right, cx| {
+                    right.reply_with(root.clone(), text.to_string(), cx);
+                    right.focus_reply(cx);
+                });
+            }
             PaneEvent::CheckSeen => self.view_split_if_seen(window, cx),
             PaneEvent::Swap => self.swap_panes(window, cx),
             PaneEvent::ClosePane => self.close_split(true, window, cx),
