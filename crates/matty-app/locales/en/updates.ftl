@@ -7,7 +7,7 @@ update-later = Later
 update-install-failed = Couldn't install the update
 update-dismiss = Dismiss
 
-# Check for updates, from the app menu or Preferences > Advanced.
+# Check for updates, from the app menu or Settings › General.
 update-checking = Checking for updates…
 update-downloading = Downloading Matty { $version }…
 update-downloading-detail = It installs when you restart Matty.

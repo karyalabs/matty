@@ -791,11 +791,11 @@ chan-next-message-off = No longer waiting for the next message here.
 chan-time-now = now
 chan-time-minutes = { $minutes } min
 chan-menu-display = Messages here
-chan-display-default = As in Preferences
+chan-display-default = As in Settings
 chan-display-standard = Standard
 chan-display-compact = Compact
 chan-menu-opens-at = Open this channel at
-chan-opens-at-default = As in Preferences
+chan-opens-at-default = As in Settings
 chan-opens-at-left-off = Where I left off
 chan-opens-at-newest = The newest message
 
