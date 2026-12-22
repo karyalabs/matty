@@ -53,7 +53,10 @@ impl Confirm {
             let name = self.name.unwrap_or_else(|| self.title.clone());
             dialog_popup(part("popup"), name, cx)
                 .child(dialog_title(part("title"), cx).child(self.title))
-                .child(dialog_description(part("description"), cx).child(self.detail))
+                .children(
+                    (!self.detail.is_empty())
+                        .then(|| dialog_description(part("description"), cx).child(self.detail)),
+                )
                 .children(self.body)
                 .child(
                     actions_row(UiTheme::read(cx))

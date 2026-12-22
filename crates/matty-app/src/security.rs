@@ -116,7 +116,6 @@ pub struct SecurityView {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Why the typed passwords can't be sent yet, if they can't.
 /// The server's password rules in a sentence, as the web app spells them
 /// out under New password.
 fn rules_text(rules: &matty_api::PasswordRules) -> SharedString {
@@ -149,6 +148,7 @@ fn rules_text(rules: &matty_api::PasswordRules) -> SharedString {
     }
 }
 
+/// Why the typed passwords can't be sent yet, if they can't.
 fn password_problem(
     current: &str,
     new: &str,

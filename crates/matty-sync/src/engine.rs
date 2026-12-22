@@ -1,14 +1,18 @@
 //! The loop on the sync thread: apply what arrives to the store in batches,
 //! then publish what changed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use web_time::Instant;
 
 use matty_api::capabilities::CollapsedThreads;
-use matty_api::models::{ChannelStats, Draft, Post, PostChange, Preference, Reaction, User};
+use matty_api::models::{
+    ChannelStats, Draft, Post, PostChange, Preference, Reaction, SidebarCategory, User,
+};
 use matty_api::ws::{ConnectionState, WsClient, WsEvent, WsSignal};
-use matty_api::{Client, ServerCapabilities};
+use matty_api::{Client, Fetched, PostsQuery, ServerCapabilities, ThreadQuery, ThreadsQuery};
 use matty_store::posts::{self, Window};
 use matty_store::sidebar::{self, UnreadMode};
 use matty_store::{Store, StoreError};
@@ -23,11 +27,12 @@ use crate::change::{
 use crate::commands::{self, Write};
 use crate::events::{self, Fetch};
 use crate::load::{self, Loaded};
-use crate::muted;
 use crate::outbox;
 use crate::presence::StatusBatcher;
+use crate::priority::{Scheduled, ScheduledChange};
 use crate::request::Request;
 use crate::typing::TypingThrottle;
+use crate::{Listing, bookmarks, muted, priority, search_terms};
 use matty_store::outbox::{self as queue, Outgoing};
 
 /// Followed threads in a team's Threads list snapshot.
@@ -219,10 +224,10 @@ pub enum Command {
         file_ids: Vec<String>,
         /// Files attached while offline, by local path: kept in the outbox
         /// and uploaded before the post goes (#194).
-        local_files: Vec<std::path::PathBuf>,
+        local_files: Vec<PathBuf>,
         /// Post properties, such as `remove_link_preview` when the user
         /// removed the link preview while composing (#188).
-        props: std::collections::HashMap<String, serde_json::Value>,
+        props: HashMap<String, serde_json::Value>,
         /// Message priority, for a root post on a server that has it
         /// (#220); `None` for a standard post. Boxed: few posts have one.
         priority: Option<Box<matty_api::models::PostPriority>>,
@@ -546,7 +551,7 @@ pub enum Command {
         /// The file.
         file_id: String,
         /// The folder to save into.
-        folder: std::path::PathBuf,
+        folder: PathBuf,
         /// The name it was posted with.
         name: String,
     },
@@ -602,7 +607,7 @@ pub enum Command {
     },
     /// Loads a listing; [`ChangeSet::Listing`](crate::ChangeSet::Listing)
     /// answers.
-    LoadListing(crate::Listing),
+    LoadListing(Listing),
     /// Saves or unsaves a post for the user (a `flagged_post` preference);
     /// [`ChangeSet::Saved`](crate::ChangeSet::Saved) follows at once.
     SetSaved {
@@ -650,7 +655,7 @@ pub(crate) enum Message {
 /// What a subscriber has of an open channel: its `update_at`, its
 /// `delete_at` (archiving and restoring need not move `update_at`, #965)
 /// and the user's notification properties for it.
-type SentChannel = (i64, i64, Option<std::collections::HashMap<String, String>>);
+type SentChannel = (i64, i64, Option<HashMap<String, String>>);
 
 /// Search results asked for at once.
 const SEARCH_PAGE: u32 = 60;
@@ -685,10 +690,22 @@ pub(crate) struct Dirty {
     /// Change sets that carry their own data.
     pub(crate) direct: Vec<ChangeSet>,
     /// Changes to the scheduled messages (#220).
-    pub(crate) scheduled: Vec<crate::priority::ScheduledChange>,
+    pub(crate) scheduled: Vec<ScheduledChange>,
 }
 
 impl Dirty {
+    /// Tells the app where the connection stands.
+    fn connection(&mut self, connection: Connection) {
+        self.direct.push(ChangeSet::Connection(connection));
+    }
+
+    /// Tells the app whether threads collapse and link previews show.
+    fn modes(&mut self, crt: bool, capabilities: &ServerCapabilities, preferences: &[Preference]) {
+        let previews = link_previews(capabilities.link_previews, preferences);
+        self.direct.push(ChangeSet::CollapsedThreads(crt));
+        self.direct.push(ChangeSet::LinkPreviews(previews));
+    }
+
     /// Tells the app that a command came to nothing.
     pub(crate) fn failed(&mut self, error: CommandError) {
         self.direct.push(ChangeSet::Failed(error));
@@ -787,11 +804,11 @@ pub(crate) struct Engine {
     asked_users: BTreeSet<String>,
     /// Open channels sent in [`ChangeSet::Channel`], by their `update_at`,
     /// so a posts change does not repeat them.
-    sent_channels: std::collections::BTreeMap<String, SentChannel>,
+    sent_channels: BTreeMap<String, SentChannel>,
     /// Counts that arrived for a channel before it opened (fetched with a
     /// [`Command::Prefetch`]), shown the moment it does: the header would
     /// otherwise read 0 members until its own fetch answers.
-    early_stats: std::collections::BTreeMap<String, Arc<ChannelStats>>,
+    early_stats: BTreeMap<String, Arc<ChannelStats>>,
     /// A channel peeked at ([`Command::Peek`]) whose posts are still on
     /// their way.
     peeking: Option<String>,
@@ -805,14 +822,14 @@ pub(crate) struct Engine {
     typing: TypingThrottle,
     /// Each open channel's member count, from its stats: big channels get
     /// no typing notices (`MaxNotificationsPerChannel`).
-    member_counts: std::collections::HashMap<String, i64>,
+    member_counts: HashMap<String, i64>,
     /// Post authors whose statuses are still to be asked for (#135).
     statuses: StatusBatcher,
     /// Which status poll is current: a poll whose number is older ends
     /// (see [`Loaded::StatusesPoll`]).
     status_poll: u64,
     /// Posts held back before they go, until when (#1489).
-    holds: std::collections::HashMap<String, Instant>,
+    holds: HashMap<String, Instant>,
     /// Held deletes on their way to the server (#1542), so a second wake
     /// does not send one twice.
     deleting: BTreeSet<String>,
@@ -822,9 +839,9 @@ pub(crate) struct Engine {
     /// edit's request is done. Each write runs as its own task, so two
     /// edits of one post (an edit and its Undo) could otherwise reach the
     /// server in either order; each waits for the one before it instead.
-    editing: std::collections::HashMap<String, async_channel::Receiver<()>>,
+    editing: HashMap<String, async_channel::Receiver<()>>,
     /// Uploads still sending, by the caller's id; aborting one cancels it.
-    uploads: std::collections::HashMap<String, JoinHandle<()>>,
+    uploads: HashMap<String, JoinHandle<()>>,
     /// Where images are kept between runs; without it they are fetched
     /// each time.
     media: Option<matty_store::media::MediaCache>,
@@ -832,36 +849,36 @@ pub(crate) struct Engine {
     touched_media: Vec<String>,
     /// How far back each open channel's snapshot reaches beyond the
     /// latest [`POSTS_WINDOW`] posts.
-    history: std::collections::HashMap<String, History>,
+    history: HashMap<String, History>,
     /// Per channel, the queued send on its way. A channel sends one at a
     /// time so its posts reach the server in order (#194).
-    sending: std::collections::HashMap<String, String>,
+    sending: HashMap<String, String>,
     /// How many times in a row the connected server answered a queued send
     /// with a fault of its own, by pending id, and when it first did.
-    server_faults: std::collections::HashMap<String, (u32, Instant)>,
+    server_faults: HashMap<String, (u32, Instant)>,
     /// Per channel, the creation time at or before which stored posts are
     /// left over from a jump into the past that was given up (Jump to
     /// latest, or leaving the channel) and may not join the latest posts;
     /// the latest snapshot leaves them out until older pages reach them.
-    floors: std::collections::HashMap<String, i64>,
+    floors: HashMap<String, i64>,
     /// Thumbnails on their way from the server.
     fetching: BTreeSet<String>,
     /// Muted channels whose unread posts were fetched to explain their
     /// mentions, by read time and count (see [`muted::to_fetch`]).
-    muted_tried: std::collections::HashSet<(String, i64, i64)>,
+    muted_tried: HashSet<(String, i64, i64)>,
     /// Those posts, by channel, for counting only: they stay out of the
     /// store (see [`muted`]).
-    muted_posts: std::collections::HashMap<String, Vec<Post>>,
+    muted_posts: HashMap<String, Vec<Post>>,
     /// What the server said about each link asked for while composing.
-    link_previews: std::collections::HashMap<String, Option<Arc<matty_api::models::OpenGraph>>>,
+    link_previews: HashMap<String, Option<Arc<matty_api::models::OpenGraph>>>,
     /// Where GIPHY's API is: `MATTY_GIPHY_API` for a local stand-in.
     giphy_api: String,
     /// How far back each open thread's replies are loaded (#122).
-    thread_pages: std::collections::HashMap<String, ThreadPages>,
+    thread_pages: HashMap<String, ThreadPages>,
     /// How far each team's Threads list is loaded (#122).
-    thread_list_pages: std::collections::HashMap<String, ListPages>,
+    thread_list_pages: HashMap<String, ListPages>,
     /// The user's scheduled messages (#220).
-    scheduled: crate::priority::Scheduled,
+    scheduled: Scheduled,
 }
 
 impl Engine {
@@ -881,36 +898,36 @@ impl Engine {
             subscribers: Vec::new(),
             sent_users: BTreeSet::new(),
             asked_users: BTreeSet::new(),
-            sent_channels: std::collections::BTreeMap::new(),
-            early_stats: std::collections::BTreeMap::new(),
+            sent_channels: BTreeMap::new(),
+            early_stats: BTreeMap::new(),
             peeking: None,
             session: None,
             demo: false,
             loaded,
             loaded_inbox: Some(loaded_inbox),
             typing: TypingThrottle::default(),
-            member_counts: std::collections::HashMap::new(),
+            member_counts: HashMap::new(),
             statuses: StatusBatcher::default(),
             status_poll: 0,
-            holds: std::collections::HashMap::new(),
+            holds: HashMap::new(),
             deleting: BTreeSet::new(),
             cancelling: BTreeSet::new(),
-            editing: std::collections::HashMap::new(),
-            uploads: std::collections::HashMap::new(),
+            editing: HashMap::new(),
+            uploads: HashMap::new(),
             media: None,
             touched_media: Vec::new(),
             fetching: BTreeSet::new(),
-            muted_tried: std::collections::HashSet::new(),
-            muted_posts: std::collections::HashMap::new(),
-            link_previews: std::collections::HashMap::new(),
+            muted_tried: HashSet::new(),
+            muted_posts: HashMap::new(),
+            link_previews: HashMap::new(),
             giphy_api: giphy_api(),
-            history: std::collections::HashMap::new(),
-            sending: std::collections::HashMap::new(),
-            server_faults: std::collections::HashMap::new(),
-            floors: std::collections::HashMap::new(),
-            thread_pages: std::collections::HashMap::new(),
-            thread_list_pages: std::collections::HashMap::new(),
-            scheduled: crate::priority::Scheduled::default(),
+            history: HashMap::new(),
+            sending: HashMap::new(),
+            server_faults: HashMap::new(),
+            floors: HashMap::new(),
+            thread_pages: HashMap::new(),
+            thread_list_pages: HashMap::new(),
+            scheduled: Scheduled::default(),
         }
     }
 
@@ -963,7 +980,7 @@ impl Engine {
         };
         let due = self
             .evicted_at
-            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(60));
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
         if !now && !due {
             return;
         }
@@ -998,7 +1015,7 @@ impl Engine {
     ) -> Result<(), StoreError> {
         let mut to_fetch = Vec::new();
         let mut to_prefetch = None;
-        let mut to_watch = std::collections::BTreeSet::new();
+        let mut to_watch = BTreeSet::new();
         let mut uploads = Vec::new();
         let mut images = Vec::new();
         let mut remote_images = Vec::new();
@@ -1055,9 +1072,7 @@ impl Engine {
                     dirty.emoji = true;
                     dirty.unreads = true;
                     dirty.channels.extend(self.open_channels.iter().cloned());
-                    dirty
-                        .direct
-                        .push(ChangeSet::Connection(Connection::Loading));
+                    dirty.connection(Connection::Loading);
                     let load = matty_api::rt::spawn(load::run(client.clone(), self.loaded.clone()));
                     // Events from now on queue behind the load's results.
                     let (socket, mut signals) = WsClient::connect(client.clone());
@@ -1113,7 +1128,7 @@ impl Engine {
                 } => {
                     self.holds.insert(
                         pending_post_id,
-                        Instant::now() + std::time::Duration::from_secs(seconds),
+                        Instant::now() + Duration::from_secs(seconds),
                     );
                 }
                 Command::Peek { channel_id } => {
@@ -1185,18 +1200,13 @@ impl Engine {
                                 )));
                             });
                         }
-                        None => dirty
-                            .direct
-                            .push(ChangeSet::Connection(Connection::SignedOut)),
+                        None => dirty.connection(Connection::SignedOut),
                     }
                 }
                 Command::Bookmark(command) => {
-                    let client = self
-                        .session
-                        .as_ref()
-                        .filter(|session| !session.user_id.is_empty())
-                        .map(|session| session.client.clone());
-                    crate::bookmarks::command(&tx, client, &self.loaded, command, dirty)?;
+                    let session = self.session.as_ref().filter(|s| !s.user_id.is_empty());
+                    let client = session.map(|session| session.client.clone());
+                    bookmarks::command(&tx, client, &self.loaded, command, dirty)?;
                 }
                 Command::App(command) => {
                     if let Some(session) = &self.session {
@@ -1213,7 +1223,7 @@ impl Engine {
                         dirty.direct.push(ChangeSet::Stats(stats));
                     }
                     let bookmarks = self.capabilities.as_ref().map(|c| c.channel_bookmarks);
-                    crate::bookmarks::opened(&tx, &channel_id, bookmarks, dirty)?;
+                    bookmarks::opened(&tx, &channel_id, bookmarks, dirty)?;
                     to_fetch.push(channel_id.clone());
                     // One the sidebar never had, such as an archived
                     // channel opened from Browse (#965): its header and
@@ -1455,7 +1465,7 @@ impl Engine {
                             held_deletes_changed = true;
                             send_after(
                                 &self.loaded,
-                                std::time::Duration::from_secs(seconds),
+                                Duration::from_secs(seconds),
                                 Loaded::DeleteDue,
                             );
                         }
@@ -1619,10 +1629,7 @@ impl Engine {
                         .capabilities
                         .as_ref()
                         .and_then(|c| c.typing_interval_ms)
-                        .map_or(
-                            crate::typing::TYPING_INTERVAL,
-                            std::time::Duration::from_millis,
-                        );
+                        .map_or(crate::typing::TYPING_INTERVAL, Duration::from_millis);
                     if let Some(connection) = connection
                         && typing_on
                         && !too_big
@@ -1785,7 +1792,7 @@ impl Engine {
                     name,
                     channel_id,
                 } => {
-                    let category = matty_api::models::SidebarCategory {
+                    let category = SidebarCategory {
                         user_id: self.me.clone().unwrap_or_default(),
                         team_id: team_id.clone(),
                         kind: "custom".into(),
@@ -1918,8 +1925,8 @@ impl Engine {
                     // `in:#channel`, `from:@person` and `from:Ada` read
                     // the way they were meant (#2186).
                     let people = sidebar::all_users(&tx)?;
-                    let tidied = crate::search_terms::tidy(&terms, |name| {
-                        crate::search_terms::username_for(name, &people)
+                    let tidied = search_terms::tidy(&terms, |name| {
+                        search_terms::username_for(name, &people)
                     });
                     if !connected(self.session.as_ref()) {
                         // `matty --offline` and the web demo: the cache
@@ -2015,7 +2022,7 @@ impl Engine {
                     let connected = connected(self.session.as_ref());
                     if me.is_empty() || !(connected || self.demo) {
                         dirty.failed(CommandError::Offline {
-                            action: crate::priority::ack_action(acknowledged),
+                            action: priority::ack_action(acknowledged),
                         });
                         continue;
                     }
@@ -2024,7 +2031,7 @@ impl Engine {
                         post_id: post_id.clone(),
                         acknowledged_at: posts::now_ms(),
                     };
-                    crate::priority::acknowledge_locally(&tx, &ack, acknowledged, dirty)?;
+                    priority::acknowledge_locally(&tx, &ack, acknowledged, dirty)?;
                     if connected {
                         writes.push(Write::Acknowledge {
                             post_id,
@@ -2079,9 +2086,7 @@ impl Engine {
                     outbox::queue(&tx, &outgoing, &me, dirty)?;
                     sends.push(outgoing.channel_id);
                     self.cancelling.insert(id.clone());
-                    dirty
-                        .scheduled
-                        .push(crate::priority::ScheduledChange::Remove(id.clone()));
+                    dirty.scheduled.push(ScheduledChange::Remove(id.clone()));
                     writes.push(Write::DeleteScheduled { id });
                 }
                 Command::Request(request) => writes.push(Write::Asked(request)),
@@ -2227,11 +2232,9 @@ impl Engine {
     /// takes its "couldn't load" line away.
     fn channel_loaded(&mut self, channel_id: &str, dirty: &mut Dirty) {
         if self.failed_channels.remove(channel_id) {
-            dirty
-                .direct
-                .push(ChangeSet::Connection(Connection::ChannelLoaded {
-                    channel_id: channel_id.to_owned(),
-                }));
+            dirty.connection(Connection::ChannelLoaded {
+                channel_id: channel_id.to_owned(),
+            });
         }
     }
 
@@ -2247,13 +2250,7 @@ impl Engine {
     }
 
     /// Starts saving a file; it reports back as [`ChangeSet::Download`].
-    fn download(
-        &self,
-        file_id: String,
-        folder: std::path::PathBuf,
-        name: String,
-        dirty: &mut Dirty,
-    ) {
+    fn download(&self, file_id: String, folder: PathBuf, name: String, dirty: &mut Dirty) {
         let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
             dirty.direct.push(ChangeSet::Download {
                 file_id,
@@ -2362,7 +2359,7 @@ impl Engine {
         let client = session.client.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
-            let page_of = |query: matty_api::PostsQuery| matty_api::PostsQuery {
+            let page_of = |query: PostsQuery| PostsQuery {
                 collapsed_threads: roots_only,
                 ..query
             };
@@ -2376,13 +2373,13 @@ impl Engine {
                         let before = client
                             .channel_posts(
                                 &channel_id,
-                                &page_of(matty_api::PostsQuery::before(post.id.clone(), HISTORY_PAGE)),
+                                &page_of(PostsQuery::before(post.id.clone(), HISTORY_PAGE)),
                             )
                             .await?;
                         let after = client
                             .channel_posts(
                                 &channel_id,
-                                &page_of(matty_api::PostsQuery::after(post.id.clone(), HISTORY_PAGE)),
+                                &page_of(PostsQuery::after(post.id.clone(), HISTORY_PAGE)),
                             )
                             .await?;
                         Ok::<_, matty_api::ApiError>(Box::new(crate::load::Around {
@@ -2404,9 +2401,9 @@ impl Engine {
                 (page, Some(edge)) => {
                     let older = matches!(page, Page::Older);
                     let query = if older {
-                        matty_api::PostsQuery::before(edge, HISTORY_PAGE)
+                        PostsQuery::before(edge, HISTORY_PAGE)
                     } else {
-                        matty_api::PostsQuery::after(edge, HISTORY_PAGE)
+                        PostsQuery::after(edge, HISTORY_PAGE)
                     };
                     let posts = client
                         .channel_posts(&channel_id, &page_of(query))
@@ -2468,6 +2465,19 @@ impl Engine {
         Ok(tx.commit()?)
     }
 
+    /// The client and user to ask with, once the account has loaded.
+    fn signed_in(&self) -> Option<(Client, String)> {
+        let session = self.session.as_ref()?;
+        (!session.user_id.is_empty()).then(|| (session.client.clone(), session.user_id.clone()))
+    }
+
+    /// As [`Self::signed_in`], for what `key` names: none while it is
+    /// already on its way.
+    fn ask_once(&mut self, key: String) -> Option<(Client, String)> {
+        let asking = self.signed_in()?;
+        self.fetching.insert(key).then_some(asking)
+    }
+
     /// Answers from the media cache, or fetches the image; it comes back
     /// as [`Loaded::Image`].
     fn image(&mut self, file_id: String, size: ImageSize, dirty: &mut Dirty) {
@@ -2509,18 +2519,10 @@ impl Engine {
                 },
                 ImageSize::Original => client.file(&file_id, None).await,
             };
-            let image = match fetched {
-                Ok(matty_api::Fetched::Fresh {
-                    bytes,
-                    content_type,
-                    ..
-                }) => Some((bytes, content_type.unwrap_or_else(|| "image/jpeg".into()))),
-                Ok(matty_api::Fetched::NotModified) => None,
-                Err(error) => {
-                    tracing::warn!(%error, ?size, "a file's image did not load");
-                    None
-                }
-            };
+            let image = fetched
+                .inspect_err(|error| tracing::warn!(%error, ?size, "a file's image did not load"))
+                .ok()
+                .and_then(|fetched| fresh(fetched, "image/jpeg"));
             let _ = results.send(Loaded::Image {
                 file_id,
                 size,
@@ -2540,25 +2542,15 @@ impl Engine {
             });
             return;
         }
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, _)) = self.ask_once(format!("opengraph/{url}")) else {
             return;
         };
-        if !self.fetching.insert(format!("opengraph/{url}")) {
-            return;
-        }
-        let client = session.client.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
-            let graph = match client.opengraph(&url).await {
-                Ok(graph) if !graph.title.is_empty() || !graph.description.is_empty() => {
-                    Some(graph)
-                }
-                Ok(_) => None,
-                Err(error) => {
-                    tracing::debug!(%error, "no link preview");
-                    None
-                }
-            };
+            let graph = (client.opengraph(&url).await)
+                .inspect_err(|error| tracing::debug!(%error, "no link preview"))
+                .ok()
+                .filter(|graph| !graph.title.is_empty() || !graph.description.is_empty());
             let _ = results.send(Loaded::LinkPreview { url, graph });
         });
     }
@@ -2570,12 +2562,7 @@ impl Engine {
             .capabilities
             .as_ref()
             .and_then(|capabilities| capabilities.giphy_key.clone());
-        let client = self
-            .session
-            .as_ref()
-            .filter(|s| !s.user_id.is_empty())
-            .map(|session| session.client.clone());
-        let (Some(key), Some(client)) = (key, client) else {
+        let (Some(key), Some((client, _))) = (key, self.signed_in()) else {
             dirty.direct.push(ChangeSet::Gifs {
                 query,
                 offset,
@@ -2586,16 +2573,11 @@ impl Engine {
         let results = self.loaded.clone();
         let api = self.giphy_api.clone();
         matty_api::rt::spawn(async move {
-            let page = match client
+            let page = client
                 .gifs_from(&api, &key, &query, offset, GIF_PAGE, &lang)
                 .await
-            {
-                Ok(page) => Some(page),
-                Err(error) => {
-                    tracing::debug!(%error, "no GIFs");
-                    None
-                }
-            };
+                .inspect_err(|error| tracing::debug!(%error, "no GIFs"))
+                .ok();
             let _ = results.send(Loaded::change(ChangeSet::Gifs {
                 query,
                 offset,
@@ -2609,12 +2591,9 @@ impl Engine {
     /// thread opened from a search), or with `before` the page before that
     /// reply (#122); it comes back as [`Loaded::Thread`].
     fn fetch_thread(&mut self, root_id: String, before: Option<(i64, String)>, dirty: &mut Dirty) {
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, _)) = self.ask_once(format!("thread/{root_id}")) else {
             return;
         };
-        if !self.fetching.insert(format!("thread/{root_id}")) {
-            return;
-        }
         let older = before.is_some();
         if older {
             let pages = self.thread_pages.entry(root_id.clone()).or_default();
@@ -2624,11 +2603,10 @@ impl Engine {
         }
         let query = match before {
             Some((at, post_id)) => {
-                matty_api::ThreadQuery::from(post_id, at, matty_api::Direction::Up, THREAD_PAGE)
+                ThreadQuery::from(post_id, at, matty_api::Direction::Up, THREAD_PAGE)
             }
-            None => matty_api::ThreadQuery::latest(THREAD_PAGE),
+            None => ThreadQuery::latest(THREAD_PAGE),
         };
-        let client = session.client.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
             let (posts, gone) = match client.post_thread(&root_id, &query).await {
@@ -2650,21 +2628,19 @@ impl Engine {
     /// Reads the page of a team's followed threads after `last`, the
     /// oldest one listed (#122); it comes back as [`Loaded::MoreThreads`].
     fn fetch_more_threads(&mut self, team_id: String, last: Option<String>, dirty: &mut Dirty) {
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, user_id)) = self.signed_in() else {
             return;
         };
         let pages = self.thread_list_pages.entry(team_id.clone()).or_default();
         pages.loading = true;
         pages.failed = false;
         dirty.thread_lists.insert(team_id.clone());
-        let client = session.client.clone();
-        let user_id = session.user_id.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
-            let query = matty_api::ThreadsQuery {
+            let query = ThreadsQuery {
                 before: last,
                 per_page: THREADS_PAGE,
-                ..matty_api::ThreadsQuery::default()
+                ..ThreadsQuery::default()
             };
             let threads = client
                 .user_threads(&user_id, &team_id, &query)
@@ -2679,20 +2655,15 @@ impl Engine {
     /// view opens, since the last time it did; they come back as
     /// [`Loaded::Threads`]. Offline, the view shows what is cached.
     fn fetch_thread_list(&mut self, team_id: String, since: Option<i64>) {
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, user_id)) = self.ask_once(format!("threads/{team_id}")) else {
             return;
         };
-        if !self.fetching.insert(format!("threads/{team_id}")) {
-            return;
-        }
-        let client = session.client.clone();
-        let user_id = session.user_id.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
-            let query = matty_api::ThreadsQuery {
+            let query = ThreadsQuery {
                 since,
                 deleted: since.is_some(),
-                ..matty_api::ThreadsQuery::default()
+                ..ThreadsQuery::default()
             };
             let (threads, total) = match client.user_threads(&user_id, &team_id, &query).await {
                 Ok(threads) => (threads.threads, Some(threads.total)),
@@ -2721,46 +2692,24 @@ impl Engine {
             });
             return;
         }
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, _)) = self.ask_once(key) else {
             return;
         };
-        if !self.fetching.insert(key) {
-            return;
-        }
         let proxy = self
             .capabilities
             .as_ref()
             .is_some_and(|capabilities| capabilities.image_proxy);
-        let client = session.client.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
-            // Through the server's image proxy when it has one (#159).
-            let fetched = client.remote_image(&url, proxy).await;
-            let image = match fetched {
-                Ok(matty_api::Fetched::Fresh {
-                    bytes,
-                    content_type: Some(content_type),
-                    ..
-                }) if content_type.starts_with("image/") => Some((bytes, content_type)),
-                // Some hosts (S3 buckets behind Figma's previews, #756)
-                // serve images untyped; the app reads the format from the
-                // bytes and drops what isn't one.
-                Ok(matty_api::Fetched::Fresh {
-                    bytes,
-                    content_type: None,
-                    ..
-                }) => Some((bytes, "application/octet-stream".into())),
-                Ok(matty_api::Fetched::Fresh {
-                    bytes,
-                    content_type: Some(content_type),
-                    ..
-                }) if content_type.contains("octet-stream") => Some((bytes, content_type)),
-                Ok(_) => None,
-                Err(error) => {
-                    tracing::debug!(%error, proxy, "no outside image");
-                    None
-                }
-            };
+            // Through the server's image proxy when it has one (#159). Some
+            // hosts (S3 buckets behind Figma's previews, #756) serve images
+            // untyped; the app reads the format from the bytes and drops
+            // what isn't one.
+            let image = (client.remote_image(&url, proxy).await)
+                .inspect_err(|error| tracing::debug!(%error, proxy, "no outside image"))
+                .ok()
+                .and_then(|fetched| fresh(fetched, "application/octet-stream"))
+                .filter(|(_, kind)| kind.starts_with("image/") || kind.contains("octet-stream"));
             let _ = results.send(Loaded::RemoteImage { url, image });
         });
     }
@@ -2791,14 +2740,13 @@ impl Engine {
             });
             return;
         }
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, _)) = self.signed_in() else {
             dirty.direct.push(empty(id));
             return;
         };
         if !self.fetching.insert(key) {
             return;
         }
-        let client = session.client.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
             let fetched = match picture {
@@ -2806,18 +2754,10 @@ impl Engine {
                 Picture::Emoji => client.emoji_image(&id, None).await,
                 Picture::TeamIcon => client.team_icon(&id, None).await,
             };
-            let image = match fetched {
-                Ok(matty_api::Fetched::Fresh {
-                    bytes,
-                    content_type,
-                    ..
-                }) => Some((bytes, content_type.unwrap_or_else(|| "image/png".into()))),
-                Ok(matty_api::Fetched::NotModified) => None,
-                Err(error) => {
-                    tracing::debug!(%error, ?picture, id, "no picture");
-                    None
-                }
-            };
+            let image = fetched
+                .inspect_err(|error| tracing::debug!(%error, ?picture, id, "no picture"))
+                .ok()
+                .and_then(|fetched| fresh(fetched, "image/png"));
             let _ = results.send(Loaded::Picture {
                 picture,
                 id,
@@ -2865,8 +2805,7 @@ impl Engine {
     /// before this run started, too. Without a session they wait for the
     /// next connection; a later one gets its own wake.
     fn send_held_deletes(&mut self, dirty: &mut Dirty) -> Result<(), StoreError> {
-        let connected = self.session.as_ref().is_some_and(|s| !s.user_id.is_empty());
-        if !connected {
+        if self.signed_in().is_none() {
             return Ok(());
         }
         let now = posts::now_ms();
@@ -2890,7 +2829,7 @@ impl Engine {
     fn wake_for_deletes(&self, millis: u64) {
         send_after(
             &self.loaded,
-            std::time::Duration::from_millis(millis),
+            Duration::from_millis(millis),
             Loaded::DeleteDue,
         );
     }
@@ -2961,7 +2900,7 @@ impl Engine {
             .as_ref()
             .is_some_and(|c| c.channel_bookmarks)
         {
-            matty_api::rt::spawn(crate::bookmarks::fetch(
+            matty_api::rt::spawn(bookmarks::fetch(
                 session.client.clone(),
                 channel_id.to_owned(),
                 self.loaded.clone(),
@@ -2995,8 +2934,7 @@ impl Engine {
     }
 
     /// Writes loaded results in order. Runs of WebSocket events share one
-    /// transaction, like a batch of commands.
-    /// Writes each result on its own: one that fails, as when another
+    /// transaction, like a batch of commands. Writes each result on its own: one that fails, as when another
     /// process holds the database past the busy timeout, is logged and the
     /// rest still land. Stopping at the first error dropped the results
     /// after it, among them images that then never came (#881).
@@ -3075,7 +3013,7 @@ impl Engine {
         let plan = (|| -> Result<load::ResyncPlan, StoreError> {
             let all_teams = cached_team_ids(conn)?;
             let newest = if with_teams {
-                std::collections::HashMap::new()
+                HashMap::new()
             } else {
                 newest_posts(conn)?
             };
@@ -3297,11 +3235,7 @@ impl Engine {
                     session.load_waiting = false;
                     session.collapsed_threads = crt;
                 }
-                dirty.direct.push(ChangeSet::CollapsedThreads(crt));
-                dirty.direct.push(ChangeSet::LinkPreviews(link_previews(
-                    capabilities.link_previews,
-                    &preferences,
-                )));
+                dirty.modes(crt, &capabilities, &preferences);
                 self.me = Some(me.id.clone());
                 self.capabilities = Some((*capabilities).clone());
                 // The window reads the user's own notification preferences
@@ -3382,18 +3316,11 @@ impl Engine {
                         self.loaded.clone(),
                     ));
                 }
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::TeamFailed {
-                        team_id,
-                        error,
-                    }));
+                dirty.connection(Connection::TeamFailed { team_id, error });
             }
             Loaded::Expired => {
                 tracing::warn!("the server refused the session token");
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::Expired));
+                dirty.connection(Connection::Expired);
             }
             Loaded::Failed(error) => {
                 tracing::warn!(%error, "the account did not load");
@@ -3407,9 +3334,7 @@ impl Engine {
                         Loaded::LoadDue { failures },
                     );
                 }
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::Failed { error }));
+                dirty.connection(Connection::Failed { error });
             }
             Loaded::LoadDue { failures } => {
                 if let Some(session) = &mut self.session
@@ -3466,7 +3391,7 @@ impl Engine {
                 self.send_held_deletes(dirty)?;
                 // Holds from an earlier run show as held from the start.
                 publish_held_deletes(self.store.conn(), dirty)?;
-                dirty.direct.push(ChangeSet::Connection(Connection::Loaded));
+                dirty.connection(Connection::Loaded);
                 if self
                     .session
                     .as_mut()
@@ -3670,7 +3595,7 @@ impl Engine {
             }
             Loaded::Bookmarks(loaded) => {
                 let tx = self.store.write()?;
-                crate::bookmarks::write(&tx, loaded, dirty)?;
+                bookmarks::write(&tx, loaded, dirty)?;
                 tx.commit()?;
             }
             Loaded::Changes(changes) => dirty.direct.extend(changes),
@@ -3738,9 +3663,7 @@ impl Engine {
                         session.client.clone(),
                         self.loaded.clone(),
                     ));
-                    dirty
-                        .direct
-                        .push(ChangeSet::Connection(Connection::Loading));
+                    dirty.connection(Connection::Loading);
                 }
             }
             Loaded::MfaRequired(me) => {
@@ -3752,9 +3675,7 @@ impl Engine {
                 }
                 sidebar::upsert_users(self.store.conn(), std::slice::from_ref(&me))?;
                 dirty.direct.push(ChangeSet::Users(Arc::from(vec![me])));
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::MfaRequired));
+                dirty.connection(Connection::MfaRequired);
             }
             Loaded::Ready { channel, member } => {
                 let channel_id = channel.id.clone();
@@ -3850,11 +3771,7 @@ impl Engine {
                 if let Some(session) = &mut self.session {
                     session.collapsed_threads = crt;
                 }
-                dirty.direct.push(ChangeSet::CollapsedThreads(crt));
-                dirty.direct.push(ChangeSet::LinkPreviews(link_previews(
-                    capabilities.link_previews,
-                    &preferences,
-                )));
+                dirty.modes(crt, &capabilities, &preferences);
                 self.capabilities = Some((*capabilities).clone());
                 dirty
                     .direct
@@ -3885,9 +3802,7 @@ impl Engine {
                     }
                     // A failed outbox write must not leave the UI reconnecting
                     // after the socket has already come back.
-                    dirty
-                        .direct
-                        .push(ChangeSet::Connection(Connection::Socket(state)));
+                    dirty.connection(Connection::Socket(state));
                     if online && let Some(session) = &mut self.session {
                         // Even a resumed stream can miss channel events, so
                         // every reconnect catches up (WsSignal docs).
@@ -4169,13 +4084,13 @@ impl Engine {
                 dirty.refused(action, target, error);
             }
             Loaded::Scheduled(change) => {
-                if let crate::priority::ScheduledChange::Remove(id) = &change {
+                if let ScheduledChange::Remove(id) = &change {
                     self.cancelling.remove(id);
                 }
                 dirty.scheduled.push(change);
             }
             Loaded::Acknowledged { ack, acknowledged } => {
-                crate::priority::acknowledge_locally(self.store.conn(), &ack, acknowledged, dirty)?;
+                priority::acknowledge_locally(self.store.conn(), &ack, acknowledged, dirty)?;
             }
             Loaded::AckFailed {
                 ack,
@@ -4183,13 +4098,8 @@ impl Engine {
                 error,
             } => {
                 // Undo what the store showed.
-                crate::priority::acknowledge_locally(
-                    self.store.conn(),
-                    &ack,
-                    !acknowledged,
-                    dirty,
-                )?;
-                let action = crate::priority::ack_action(acknowledged);
+                priority::acknowledge_locally(self.store.conn(), &ack, !acknowledged, dirty)?;
+                let action = priority::ack_action(acknowledged);
                 dirty.refused(action, ack.post_id, error);
             }
             Loaded::ListingOffline(listing) => {
@@ -4197,9 +4107,7 @@ impl Engine {
                 dirty.direct.push(change);
             }
             Loaded::Resynced => {
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::Resynced));
+                dirty.connection(Connection::Resynced);
                 if let Some(session) = &mut self.session {
                     session.resyncing = false;
                     if std::mem::take(&mut session.resync_again) {
@@ -4222,12 +4130,7 @@ impl Engine {
                     session.fetched.remove(&channel_id);
                 }
                 self.failed_channels.insert(channel_id.clone());
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::ChannelFailed {
-                        channel_id,
-                        error,
-                    }));
+                dirty.connection(Connection::ChannelFailed { channel_id, error });
             }
             Loaded::People { users, change } => {
                 self.store_users(&users)?;
@@ -4393,11 +4296,10 @@ impl Engine {
             let limit = THREAD_LIST + pages.map_or(0, |pages| pages.extra);
             let list = posts::threads(conn, &team_id, false, limit).and_then(|threads| {
                 let ids: Vec<&str> = threads.iter().map(|thread| thread.id.as_str()).collect();
-                let mut by_id: std::collections::HashMap<String, Post> =
-                    posts::posts_by_ids(conn, &ids)?
-                        .into_iter()
-                        .map(|post| (post.id.clone(), post))
-                        .collect();
+                let mut by_id: HashMap<String, Post> = posts::posts_by_ids(conn, &ids)?
+                    .into_iter()
+                    .map(|post| (post.id.clone(), post))
+                    .collect();
                 let roots: Vec<_> = threads
                     .iter()
                     .filter_map(|thread| by_id.remove(&thread.id))
@@ -4693,11 +4595,7 @@ impl Engine {
             return;
         };
         let crt = collapsed_threads(capabilities.collapsed_threads, &preferences);
-        dirty.direct.push(ChangeSet::CollapsedThreads(crt));
-        dirty.direct.push(ChangeSet::LinkPreviews(link_previews(
-            capabilities.link_previews,
-            &preferences,
-        )));
+        dirty.modes(crt, capabilities, &preferences);
         if cached_crt(conn).ok() == Some(crt) {
             return;
         }
@@ -4719,15 +4617,15 @@ impl Engine {
     /// without their replies, so their newest page comes again with them
     /// (#123).
     fn fetch_replies(&self) {
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, _)) = self.signed_in() else {
             return;
         };
         for channel_id in self.open_channels.iter().cloned() {
-            let client = session.client.clone();
+            let client = client.clone();
             let results = self.loaded.clone();
             matty_api::rt::spawn(async move {
                 match client
-                    .channel_posts(&channel_id, &matty_api::PostsQuery::latest(HISTORY_PAGE))
+                    .channel_posts(&channel_id, &PostsQuery::latest(HISTORY_PAGE))
                     .await
                 {
                     Ok(posts) => {
@@ -4789,9 +4687,9 @@ fn reaction_action(add: bool) -> &'static str {
 /// reached (#163): the saved posts and a channel's pins this computer
 /// holds, newest first, the posts that mention the user, and the unread
 /// digest.
-fn cached_listing(conn: &Db, listing: crate::Listing) -> Result<ChangeSet, StoreError> {
+fn cached_listing(conn: &Db, listing: Listing) -> Result<ChangeSet, StoreError> {
     let mut found = match &listing {
-        crate::Listing::Saved => {
+        Listing::Saved => {
             let ids = saved_post_ids(conn)?;
             let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
             posts::posts_by_ids(conn, &id_refs)?
@@ -4799,12 +4697,12 @@ fn cached_listing(conn: &Db, listing: crate::Listing) -> Result<ChangeSet, Store
                 .filter(|post| post.delete_at == 0)
                 .collect()
         }
-        crate::Listing::Pinned { channel_id } => posts::pinned(conn, channel_id)?,
-        crate::Listing::Mentions { team_id, terms } => {
+        Listing::Pinned { channel_id } => posts::pinned(conn, channel_id)?,
+        Listing::Mentions { team_id, terms } => {
             let terms: Vec<&str> = terms.split_whitespace().collect();
             posts::mentioning(conn, team_id, &terms, CACHED_MENTIONS)?
         }
-        crate::Listing::Unreads {
+        Listing::Unreads {
             channel_ids,
             collapsed_threads,
         } => {
@@ -4814,7 +4712,7 @@ fn cached_listing(conn: &Db, listing: crate::Listing) -> Result<ChangeSet, Store
                 posts: Arc::from(posts),
             });
         }
-        crate::Listing::EditHistory { .. } => {
+        Listing::EditHistory { .. } => {
             return Ok(ChangeSet::Failed(CommandError::Offline {
                 action: "load edit history",
             }));
@@ -5026,7 +4924,7 @@ fn split_muted(
     conn: &Db,
     user_id: &str,
     mode: UnreadMode,
-    fetched: &std::collections::HashMap<String, Vec<Post>>,
+    fetched: &HashMap<String, Vec<Post>>,
 ) -> muted::Split {
     let me = match sidebar::users(conn, &[user_id.to_owned()]) {
         Ok(mut users) if !users.is_empty() => users.swap_remove(0),
@@ -5082,7 +4980,7 @@ fn cached_team_ids(conn: &Db) -> Result<Vec<String>, StoreError> {
     Ok(ids)
 }
 
-fn newest_posts(conn: &Db) -> Result<std::collections::HashMap<String, i64>, StoreError> {
+fn newest_posts(conn: &Db) -> Result<HashMap<String, i64>, StoreError> {
     let mut statement = conn.prepare_cached("SELECT id, last_post_at FROM channels")?;
     let newest = statement
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -5132,7 +5030,7 @@ fn cached_link(db: &Db, query: &crate::LinkQuery) -> Result<Option<crate::LinkAn
 /// gets through Do not disturb, and saved replies.
 /// How often statuses are asked for again: the official web app's
 /// `STATUS_INTERVAL`.
-const STATUS_POLL: std::time::Duration = std::time::Duration::from_secs(60);
+const STATUS_POLL: Duration = Duration::from_secs(60);
 
 const ACCOUNT_CATEGORIES: [&str; 25] = [
     "display_settings",
@@ -5189,6 +5087,19 @@ pub(crate) fn link_previews(enabled: bool, preferences: &[Preference]) -> bool {
         && !preferences.iter().any(|p| {
             p.category == "display_settings" && p.name == "link_previews" && p.value == "false"
         })
+}
+
+/// What came back, with its type or `untyped`; nothing when the cached copy
+/// is still current.
+fn fresh(fetched: Fetched, untyped: &str) -> Option<(Vec<u8>, String)> {
+    match fetched {
+        Fetched::Fresh {
+            bytes,
+            content_type,
+            ..
+        } => Some((bytes, content_type.unwrap_or_else(|| untyped.into()))),
+        Fetched::NotModified => None,
+    }
 }
 
 /// The media cache key for one of a file's images.
@@ -5248,8 +5159,8 @@ fn gone_root(root_id: &str, reply: Option<&Post>) -> Post {
             .map(|reply| reply.channel_id.clone())
             .unwrap_or_default(),
         create_at: reply.map_or_else(posts::now_ms, |reply| reply.create_at),
-        kind: matty_api::models::Post::ROOT_GONE.to_owned(),
-        ..matty_api::models::Post::default()
+        kind: Post::ROOT_GONE.to_owned(),
+        ..Post::default()
     }
 }
 
@@ -5408,11 +5319,7 @@ fn stored_page(
 /// Leaving a history window before it reached the newest post: what it
 /// loaded stays stored but out of the latest snapshot, which would
 /// otherwise show it above a gap.
-fn give_up(
-    floors: &mut std::collections::HashMap<String, i64>,
-    channel_id: &str,
-    history: &History,
-) {
+fn give_up(floors: &mut HashMap<String, i64>, channel_id: &str, history: &History) {
     if let Some((_, to)) = history.anchor {
         let floor = floors.entry(channel_id.to_owned()).or_insert(to);
         *floor = (*floor).max(to);
@@ -5488,7 +5395,7 @@ fn place(ids: &mut Vec<String>, id: String, index: usize) -> bool {
     *ids != before
 }
 
-fn category_write(me: Option<&str>, mut category: matty_api::models::SidebarCategory) -> Write {
+fn category_write(me: Option<&str>, mut category: SidebarCategory) -> Write {
     category.user_id = me.unwrap_or_default().to_owned();
     Write::UpdateCategory {
         team_id: category.team_id.clone(),
@@ -5518,7 +5425,7 @@ fn owned_by(user_id: &str, preferences: Vec<Preference>) -> Vec<Preference> {
 }
 
 /// Sends `message` to the engine after `wait`.
-fn send_after(loaded: &mpsc::UnboundedSender<Loaded>, wait: std::time::Duration, message: Loaded) {
+fn send_after(loaded: &mpsc::UnboundedSender<Loaded>, wait: Duration, message: Loaded) {
     let loaded = loaded.clone();
     matty_api::rt::spawn(async move {
         matty_api::rt::sleep(wait).await;
@@ -5529,7 +5436,7 @@ fn send_after(loaded: &mpsc::UnboundedSender<Loaded>, wait: std::time::Duration,
 
 /// Whether the send is on its way to the server now, given each channel's
 /// send in flight.
-fn in_flight(sending: &std::collections::HashMap<String, String>, pending_post_id: &str) -> bool {
+fn in_flight(sending: &HashMap<String, String>, pending_post_id: &str) -> bool {
     sending.values().any(|id| id == pending_post_id)
 }
 

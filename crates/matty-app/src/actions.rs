@@ -5,9 +5,13 @@
 //! own addition. Most are declared ahead of the views that handle them; an
 //! unhandled action does nothing, and the shortcut sheet (`Cmd+/`) lists them all.
 
-use gpui_kit::{Action, App, KeyBinding};
+use gpui_kit::{Action, App, KeyBinding, OperatingSystem, SharedString};
+use std::sync::Mutex;
 
+use crate::i18n;
+use crate::settings::SendKey;
 use crate::ui::kbd::format_shortcut;
+use gpui_icons::LucideIcon;
 
 gpui_kit::actions!(
     matty,
@@ -357,10 +361,10 @@ impl Platform {
     }
 
     /// The operating system gpuicn formats shortcuts for.
-    pub fn os(self) -> gpui_kit::OperatingSystem {
+    pub fn os(self) -> OperatingSystem {
         match self {
-            Self::MacOs => gpui_kit::OperatingSystem::Mac,
-            Self::Other => gpui_kit::OperatingSystem::Linux,
+            Self::MacOs => OperatingSystem::Mac,
+            Self::Other => OperatingSystem::Linux,
         }
     }
 }
@@ -450,15 +454,15 @@ fn label_id(prefix: &str, label: &str) -> String {
 
 /// What the shortcuts sheet calls the message key labelled `label` in
 /// [`MESSAGE_KEYS`], in the user's language.
-pub fn message_key_name(label: &str) -> gpui_kit::SharedString {
-    crate::i18n::text(&label_id("message-key", label), &[])
+pub fn message_key_name(label: &str) -> SharedString {
+    i18n::text(&label_id("message-key", label), &[])
 }
 
 impl Binding {
     /// The row's name in the user's language, for the menu and the
     /// shortcuts sheet. `label` stays the English key that finds the row.
-    pub fn name(&self) -> gpui_kit::SharedString {
-        crate::i18n::text(&label_id("keymap", self.label), &[])
+    pub fn name(&self) -> SharedString {
+        i18n::text(&label_id("keymap", self.label), &[])
     }
 
     pub fn keys(&self, platform: Platform) -> &'static str {
@@ -472,7 +476,7 @@ impl Binding {
 /// The keystrokes bound to the row labelled `label`, formatted for this
 /// platform (`⌘⇧I` on macOS, `Ctrl+Shift+I` elsewhere), or `None` when the
 /// keymap has no such row.
-pub fn shortcut_for(label: &str) -> Option<gpui_kit::SharedString> {
+pub fn shortcut_for(label: &str) -> Option<SharedString> {
     let platform = Platform::current();
     bindings()
         .into_iter()
@@ -485,7 +489,7 @@ pub fn shortcut_for(label: &str) -> Option<gpui_kit::SharedString> {
 /// The command palette's icon for the row labelled `label` (#2170), so
 /// rows of one group don't all share the group's; `None` keeps the
 /// group's.
-pub fn palette_icon(label: &str) -> Option<gpui_icons::LucideIcon> {
+pub fn palette_icon(label: &str) -> Option<LucideIcon> {
     // A table rather than a match: smaller in the web build.
     PALETTE_ICONS
         .iter()
@@ -494,96 +498,78 @@ pub fn palette_icon(label: &str) -> Option<gpui_icons::LucideIcon> {
 }
 
 /// [`palette_icon`]'s rows: a keymap label and its icon.
-const PALETTE_ICONS: &[(&str, gpui_icons::LucideIcon)] = &[
-    ("Quick switcher", gpui_icons::LucideIcon::Command),
-    ("Direct messages", gpui_icons::LucideIcon::MessageSquarePlus),
-    ("Browse channels", gpui_icons::LucideIcon::Hash),
-    ("Create channel", gpui_icons::LucideIcon::Plus),
-    ("Search", gpui_icons::LucideIcon::TextSearch),
-    ("Focus search", gpui_icons::LucideIcon::Search),
-    ("Find in channel", gpui_icons::LucideIcon::ScanSearch),
-    ("Previous channel", gpui_icons::LucideIcon::ChevronUp),
-    ("Previous team", gpui_icons::LucideIcon::ChevronUp),
-    ("Previous server", gpui_icons::LucideIcon::ChevronUp),
-    ("Next channel", gpui_icons::LucideIcon::ChevronDown),
-    ("Next team", gpui_icons::LucideIcon::ChevronDown),
-    ("Next server", gpui_icons::LucideIcon::ChevronDown),
-    (
-        "Previous unread channel",
-        gpui_icons::LucideIcon::ChevronsUp,
-    ),
-    ("Next unread channel", gpui_icons::LucideIcon::ChevronsDown),
-    ("Back", gpui_icons::LucideIcon::ArrowLeft),
-    ("Forward", gpui_icons::LucideIcon::ArrowRight),
-    ("Unreads filter", gpui_icons::LucideIcon::ListFilter),
-    ("Channel info", gpui_icons::LucideIcon::Info),
-    ("Toggle right pane", gpui_icons::LucideIcon::PanelRight),
-    ("Close right pane", gpui_icons::LucideIcon::PanelRight),
-    ("Expand right pane", gpui_icons::LucideIcon::Maximize2),
-    ("Recent mentions", gpui_icons::LucideIcon::AtSign),
-    ("All unreads", gpui_icons::LucideIcon::Inbox),
-    ("Saved messages", gpui_icons::LucideIcon::Bookmark),
-    ("Note to self", gpui_icons::LucideIcon::NotebookPen),
-    ("Upload files", gpui_icons::LucideIcon::Paperclip),
-    ("Bold", gpui_icons::LucideIcon::Type),
-    ("Italic", gpui_icons::LucideIcon::Type),
-    ("Strikethrough", gpui_icons::LucideIcon::Type),
-    ("Formatting bar", gpui_icons::LucideIcon::Type),
-    ("Preview message", gpui_icons::LucideIcon::Eye),
-    (
-        "Paste as plain text",
-        gpui_icons::LucideIcon::ClipboardPaste,
-    ),
-    ("Paste as quote", gpui_icons::LucideIcon::TextQuote),
-    ("Quote", gpui_icons::LucideIcon::TextQuote),
-    ("Link", gpui_icons::LucideIcon::Link),
-    ("Inline code", gpui_icons::LucideIcon::Code),
-    ("Code block", gpui_icons::LucideIcon::SquareCode),
-    ("Bulleted list", gpui_icons::LucideIcon::List),
-    ("Numbered list", gpui_icons::LucideIcon::ListOrdered),
-    ("Emoji picker", gpui_icons::LucideIcon::Sticker),
-    ("React to last message", gpui_icons::LucideIcon::Sticker),
-    ("Edit last message", gpui_icons::LucideIcon::Pencil),
-    ("Undo edit", gpui_icons::LucideIcon::Undo2),
-    ("Reply to last message", gpui_icons::LucideIcon::Reply),
-    ("Previous sent message", gpui_icons::LucideIcon::ArrowUpDown),
-    ("Next sent message", gpui_icons::LucideIcon::ArrowUpDown),
-    (
-        "Open result in new window",
-        gpui_icons::LucideIcon::ExternalLink,
-    ),
-    ("Open in new window", gpui_icons::LucideIcon::ExternalLink),
-    (
-        "Open result in split view",
-        gpui_icons::LucideIcon::Columns2,
-    ),
-    ("Open in split view", gpui_icons::LucideIcon::Columns2),
-    (
-        "Go to my last message",
-        gpui_icons::LucideIcon::MessageSquareReply,
-    ),
-    (
-        "Jump to new messages",
-        gpui_icons::LucideIcon::ArrowDownToLine,
-    ),
-    ("Focus composer", gpui_icons::LucideIcon::SquarePen),
-    ("Mark channel read", gpui_icons::LucideIcon::Check),
-    ("Mark all read", gpui_icons::LucideIcon::CheckCheck),
-    ("Toggle sidebar", gpui_icons::LucideIcon::PanelLeft),
-    ("Focus mode", gpui_icons::LucideIcon::Focus),
-    ("Reopen closed thread", gpui_icons::LucideIcon::RotateCcw),
-    ("Zoom in", gpui_icons::LucideIcon::ZoomIn),
-    ("Zoom out", gpui_icons::LucideIcon::ZoomOut),
-    ("Reset zoom", gpui_icons::LucideIcon::RefreshCw),
-    ("Toggle full screen", gpui_icons::LucideIcon::Maximize),
-    ("Toggle dark mode", gpui_icons::LucideIcon::Moon),
-    ("Settings", gpui_icons::LucideIcon::Settings),
-    ("Keyboard shortcuts", gpui_icons::LucideIcon::Keyboard),
-    ("Close window", gpui_icons::LucideIcon::X),
-    ("Close pane", gpui_icons::LucideIcon::X),
-    ("Focus other pane", gpui_icons::LucideIcon::ArrowLeftRight),
-    ("Swap panes", gpui_icons::LucideIcon::ArrowLeftRight),
-    ("Quit Matty", gpui_icons::LucideIcon::Power),
+const PALETTE_ICONS: &[(&str, LucideIcon)] = &[
+    ("Quick switcher", LucideIcon::Command),
+    ("Direct messages", LucideIcon::MessageSquarePlus),
+    ("Browse channels", LucideIcon::Hash),
+    ("Create channel", LucideIcon::Plus),
+    ("Search", LucideIcon::TextSearch),
+    ("Focus search", LucideIcon::Search),
+    ("Find in channel", LucideIcon::ScanSearch),
+    ("Previous channel", LucideIcon::ChevronUp),
+    ("Previous team", LucideIcon::ChevronUp),
+    ("Previous server", LucideIcon::ChevronUp),
+    ("Next channel", LucideIcon::ChevronDown),
+    ("Next team", LucideIcon::ChevronDown),
+    ("Next server", LucideIcon::ChevronDown),
+    ("Previous unread channel", LucideIcon::ChevronsUp),
+    ("Next unread channel", LucideIcon::ChevronsDown),
+    ("Back", LucideIcon::ArrowLeft),
+    ("Forward", LucideIcon::ArrowRight),
+    ("Unreads filter", LucideIcon::ListFilter),
+    ("Channel info", LucideIcon::Info),
+    ("Toggle right pane", LucideIcon::PanelRight),
+    ("Close right pane", LucideIcon::PanelRight),
+    ("Expand right pane", LucideIcon::Maximize2),
+    ("Recent mentions", LucideIcon::AtSign),
+    ("All unreads", LucideIcon::Inbox),
+    ("Saved messages", LucideIcon::Bookmark),
+    ("Note to self", LucideIcon::NotebookPen),
+    ("Upload files", LucideIcon::Paperclip),
+    ("Bold", LucideIcon::Type),
+    ("Italic", LucideIcon::Type),
+    ("Strikethrough", LucideIcon::Type),
+    ("Formatting bar", LucideIcon::Type),
+    ("Preview message", LucideIcon::Eye),
+    ("Paste as plain text", LucideIcon::ClipboardPaste),
+    ("Paste as quote", LucideIcon::TextQuote),
+    ("Quote", LucideIcon::TextQuote),
+    ("Link", LucideIcon::Link),
+    ("Inline code", LucideIcon::Code),
+    ("Code block", LucideIcon::SquareCode),
+    ("Bulleted list", LucideIcon::List),
+    ("Numbered list", LucideIcon::ListOrdered),
+    ("Emoji picker", LucideIcon::Sticker),
+    ("React to last message", LucideIcon::Sticker),
+    ("Edit last message", LucideIcon::Pencil),
+    ("Undo edit", LucideIcon::Undo2),
+    ("Reply to last message", LucideIcon::Reply),
+    ("Previous sent message", LucideIcon::ArrowUpDown),
+    ("Next sent message", LucideIcon::ArrowUpDown),
+    ("Open result in new window", LucideIcon::ExternalLink),
+    ("Open in new window", LucideIcon::ExternalLink),
+    ("Open result in split view", LucideIcon::Columns2),
+    ("Open in split view", LucideIcon::Columns2),
+    ("Go to my last message", LucideIcon::MessageSquareReply),
+    ("Jump to new messages", LucideIcon::ArrowDownToLine),
+    ("Focus composer", LucideIcon::SquarePen),
+    ("Mark channel read", LucideIcon::Check),
+    ("Mark all read", LucideIcon::CheckCheck),
+    ("Toggle sidebar", LucideIcon::PanelLeft),
+    ("Focus mode", LucideIcon::Focus),
+    ("Reopen closed thread", LucideIcon::RotateCcw),
+    ("Zoom in", LucideIcon::ZoomIn),
+    ("Zoom out", LucideIcon::ZoomOut),
+    ("Reset zoom", LucideIcon::RefreshCw),
+    ("Toggle full screen", LucideIcon::Maximize),
+    ("Toggle dark mode", LucideIcon::Moon),
+    ("Settings", LucideIcon::Settings),
+    ("Keyboard shortcuts", LucideIcon::Keyboard),
+    ("Close window", LucideIcon::X),
+    ("Close pane", LucideIcon::X),
+    ("Focus other pane", LucideIcon::ArrowLeftRight),
+    ("Swap panes", LucideIcon::ArrowLeftRight),
+    ("Quit Matty", LucideIcon::Power),
 ];
 
 /// The keys bound to the row labelled `label` on this platform, written
@@ -639,7 +625,7 @@ fn kept_by_browsers(keys: &str) -> bool {
 
 /// `macos` or `other`, whichever this platform uses, formatted like
 /// [`shortcut_for`]; for keys the composer handles outside the keymap.
-pub fn format_keys(macos: &str, other: &str) -> gpui_kit::SharedString {
+pub fn format_keys(macos: &str, other: &str) -> SharedString {
     let platform = Platform::current();
     let keys = match platform {
         Platform::MacOs => macos,
@@ -649,19 +635,17 @@ pub fn format_keys(macos: &str, other: &str) -> gpui_kit::SharedString {
 }
 
 /// Tooltip text for the send button: `label` and the key that sends.
-pub fn send_tooltip(label: &str, send_on: crate::settings::SendKey) -> gpui_kit::SharedString {
+pub fn send_tooltip(label: &str, send_on: SendKey) -> SharedString {
     let keys = match send_on {
-        crate::settings::SendKey::Enter | crate::settings::SendKey::CodeBlocks => {
-            format_keys("enter", "enter")
-        }
-        crate::settings::SendKey::ModEnter => format_keys("cmd-enter", "ctrl-enter"),
+        SendKey::Enter | SendKey::CodeBlocks => format_keys("enter", "enter"),
+        SendKey::ModEnter => format_keys("cmd-enter", "ctrl-enter"),
     };
     format!("{label}  {keys}").into()
 }
 
 /// Tooltip text for an icon-only control (DESIGN.md §5): `label`, followed
 /// by the shortcut of the keymap row labelled `binding` when there is one.
-pub fn tooltip_text(label: &str, binding: &str) -> gpui_kit::SharedString {
+pub fn tooltip_text(label: &str, binding: &str) -> SharedString {
     match shortcut_for(binding) {
         Some(keys) => format!("{label}  {keys}").into(),
         None => label.to_string().into(),
@@ -1228,7 +1212,7 @@ pub fn spellings(keys: &'static str) -> Vec<&'static str> {
 /// `keys` for as long as the app runs, which is how long GPUI keeps a
 /// binding's keys. The handful of spellings are kept once each.
 fn interned(keys: String) -> &'static str {
-    static KEPT: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    static KEPT: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
     let mut kept = KEPT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

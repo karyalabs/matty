@@ -26,6 +26,7 @@ mod host;
 mod slash;
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use gpui_kit::base::v_flex;
 use gpui_kit::{
@@ -37,15 +38,22 @@ use gpui_kit::{
 
 use crate::actions::{self, CloseWindow};
 use crate::channel::{ChannelEvent, ChannelView};
-use crate::live::Live;
-use crate::right_pane::{PoppedListing, RightPaneContent, RightPaneEvent, RightPaneView};
+use crate::interactive_dialog::InteractiveDialogView;
+use crate::live::{Live, Update};
+use crate::main_window::ConnectionState;
+use crate::messaging_help::MessagingHelpView;
+use crate::right_pane::{
+    PoppedListing, RightPaneContent, RightPaneEvent, RightPaneView, SearchModel,
+};
 use crate::settings::{PopOutPlace, SettingsChanged, SettingsStore, WindowGeometry};
 use crate::sidebar::ChannelKind;
 use crate::style::{self, TypeStyleExt as _};
 use crate::surface::{PostEvent, PostHost as _};
-use crate::t;
 use crate::ui::{markdown::selection_root, theme::UiTheme, title_bar::TitleBar, toast::ToastState};
 use crate::window_host::{WindowHost as _, show_files, show_search};
+use crate::{decoded_images, main_window, preview, settings, t};
+use matty_notify::AppState;
+use matty_sync::{ChangeSet, Command, DownloadState};
 
 /// A new pop-out's size.
 const DEFAULT_SIZE: (f32, f32) = (720., 760.);
@@ -53,7 +61,7 @@ const DEFAULT_SIZE: (f32, f32) = (720., 760.);
 const MIN_SIZE: (f32, f32) = (400., 360.);
 /// How long a pop-out waits after a post before it checks whether the
 /// user saw it, as the main window does (#145).
-const VIEW_DEBOUNCE: std::time::Duration = std::time::Duration::from_secs(1);
+const VIEW_DEBOUNCE: Duration = Duration::from_secs(1);
 
 /// What a pop-out shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -289,7 +297,7 @@ impl Global for PopOuts {}
 fn pop_outs(cx: &mut App) -> &mut PopOuts {
     if !cx.has_global::<PopOuts>() {
         let closed = cx.on_window_closed(|cx, id| {
-            crate::decoded_images::window_closed(id, cx);
+            decoded_images::window_closed(id, cx);
             close_with_main_window(cx);
         });
         cx.set_global(PopOuts {
@@ -393,7 +401,7 @@ pub fn open_then(
     cx: &mut App,
     shown: impl FnOnce(&mut App) + 'static,
 ) {
-    if live.is_none() && !crate::preview::enabled() {
+    if live.is_none() && !preview::enabled() {
         return;
     }
     let server = live
@@ -416,7 +424,7 @@ pub fn restore(live: &Live, cx: &mut App) {
     if !pop_outs(cx).restored.insert(server.clone()) {
         return;
     }
-    let places: Vec<PopOutPlace> = crate::settings::get(cx)
+    let places: Vec<PopOutPlace> = settings::get(cx)
         .popouts
         .iter()
         .filter(|place| place.server == server)
@@ -444,7 +452,7 @@ pub fn restore(live: &Live, cx: &mut App) {
 
 /// The notification policy's view of what the user sees, when a pop-out
 /// has focus: its channel or thread, not the main window's.
-pub fn seen_by_focused(app: matty_notify::AppState, cx: &App) -> matty_notify::AppState {
+pub fn seen_by_focused(app: AppState, cx: &App) -> AppState {
     let Some(active) = cx.active_window() else {
         return app;
     };
@@ -452,7 +460,7 @@ pub fn seen_by_focused(app: matty_notify::AppState, cx: &App) -> matty_notify::A
         .into_iter()
         .find(|(handle, ..)| AnyWindowHandle::from(*handle).window_id() == active.window_id());
     match focused {
-        Some((_, _, target)) => matty_notify::AppState {
+        Some((_, _, target)) => AppState {
             focused: true,
             visible_channel: match &target {
                 Target::Channel(channel) => Some(channel.to_string()),
@@ -575,7 +583,7 @@ fn window_options(saved: Option<WindowGeometry>, cx: &App) -> WindowOptions {
 }
 
 fn open_window(
-    live: Option<(Live, async_channel::Receiver<matty_sync::ChangeSet>)>,
+    live: Option<(Live, async_channel::Receiver<ChangeSet>)>,
     server: String,
     target: Target,
     saved: Option<WindowGeometry>,
@@ -628,17 +636,17 @@ fn first_content(target: &Target, preview: bool, live: Option<&Live>) -> Option<
         if preview { fixtures() } else { Vec::new() }
     };
     match target {
-        Target::Thread { root, channel } => crate::preview::thread(channel, root)
+        Target::Thread { root, channel } => preview::thread(channel, root)
             .filter(|_| preview)
             .map(|thread| RightPaneContent::Thread(std::rc::Rc::new(thread))),
         Target::Listing(PoppedListing::Saved) => {
-            Some(RightPaneContent::Saved(listed(crate::preview::saved)))
+            Some(RightPaneContent::Saved(listed(preview::saved)))
         }
         Target::Listing(PoppedListing::Mentions) => {
-            Some(RightPaneContent::Mentions(listed(crate::preview::mentions)))
+            Some(RightPaneContent::Mentions(listed(preview::mentions)))
         }
         Target::Pinned(channel) => {
-            let model = crate::preview::channel(channel).filter(|_| preview);
+            let model = preview::channel(channel).filter(|_| preview);
             let (channel_name, direct) = match (live.and_then(|live| live.row(channel)), &model) {
                 (Some(row), _) => (row.name.clone(), row.kind.is_direct()),
                 (None, Some(model)) => (model.name.clone(), model.kind.is_direct()),
@@ -648,12 +656,12 @@ fn first_content(target: &Target, preview: bool, live: Option<&Live>) -> Option<
                 channel_name,
                 direct,
                 posts: model
-                    .map(|model| crate::preview::pinned(&model))
+                    .map(|model| preview::pinned(&model))
                     .unwrap_or_default(),
             })
         }
         Target::Files(channel) => {
-            let model = crate::preview::channel(channel).filter(|_| preview);
+            let model = preview::channel(channel).filter(|_| preview);
             let (channel_name, direct) = match (live.and_then(|live| live.row(channel)), &model) {
                 (Some(row), _) => (row.name.clone(), row.kind.is_direct()),
                 (None, Some(model)) => (model.name.clone(), model.kind.is_direct()),
@@ -663,7 +671,7 @@ fn first_content(target: &Target, preview: bool, live: Option<&Live>) -> Option<
                 channel_name,
                 direct,
                 // `None` while they load.
-                files: model.map(|model| crate::preview::channel_files(&model)),
+                files: model.map(|model| preview::channel_files(&model)),
             })
         }
         Target::Listing(_) | Target::Search(_) | Target::Channel(_) => None,
@@ -671,14 +679,14 @@ fn first_content(target: &Target, preview: bool, live: Option<&Live>) -> Option<
 }
 
 /// A search about to run, or the preview's results for it.
-fn searching(query: &SharedString, live: Option<&Live>) -> crate::right_pane::SearchModel {
-    let preview = crate::preview::enabled();
-    crate::right_pane::SearchModel {
+fn searching(query: &SharedString, live: Option<&Live>) -> SearchModel {
+    let preview = preview::enabled();
+    SearchModel {
         files: Vec::new(),
         more: false,
         loading_more: false,
         results: if preview {
-            crate::preview::search(query)
+            preview::search(query)
         } else {
             Vec::new()
         },
@@ -709,9 +717,9 @@ pub struct PopOutView {
     toasts: Entity<ToastState>,
     /// An integration's interactive dialog, when this window is where the
     /// user asked for it (#211).
-    interactive_dialog: Entity<crate::interactive_dialog::InteractiveDialogView>,
+    interactive_dialog: Entity<InteractiveDialogView>,
     /// The message box's help, in a window of its own.
-    messaging_help: Entity<crate::messaging_help::MessagingHelpView>,
+    messaging_help: Entity<MessagingHelpView>,
     focus: FocusHandle,
     /// The channel opened with sync: its sidebar row was known.
     opened: bool,
@@ -745,7 +753,7 @@ impl PopOutView {
     pub fn in_split(
         channel: SharedString,
         server: String,
-        live: Option<(Live, async_channel::Receiver<matty_sync::ChangeSet>)>,
+        live: Option<(Live, async_channel::Receiver<ChangeSet>)>,
         toasts: Entity<ToastState>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -767,7 +775,7 @@ impl PopOutView {
     pub(crate) fn for_tests(
         target: Target,
         server: String,
-        live: Option<(Live, async_channel::Receiver<matty_sync::ChangeSet>)>,
+        live: Option<(Live, async_channel::Receiver<ChangeSet>)>,
         host: Host,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -777,10 +785,7 @@ impl PopOutView {
 
     /// The commands its sync sent that `pick` takes.
     #[cfg(test)]
-    pub(crate) fn sent_for_tests<T>(
-        &self,
-        pick: impl Fn(&matty_sync::Command) -> Option<T>,
-    ) -> Vec<T> {
+    pub(crate) fn sent_for_tests<T>(&self, pick: impl Fn(&Command) -> Option<T>) -> Vec<T> {
         let live = self.live.as_ref().expect("signed in");
         live.sent.borrow().iter().filter_map(pick).collect()
     }
@@ -795,7 +800,7 @@ impl PopOutView {
     fn new(
         target: Target,
         server: String,
-        live: Option<(Live, async_channel::Receiver<matty_sync::ChangeSet>)>,
+        live: Option<(Live, async_channel::Receiver<ChangeSet>)>,
         host: Host,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -807,12 +812,12 @@ impl PopOutView {
         // As sync names the user's posts, so a send's row keeps its header.
         let me: SharedString = match live.as_ref().and_then(Live::my_display_name) {
             Some(name) => name.into(),
-            None if crate::preview::enabled() => "Arya".into(), // i18n-ignore: preview data
+            None if preview::enabled() => "Arya".into(), // i18n-ignore: preview data
             None => t!("popout-you"),
         };
         let directory = match &live {
             Some(live) => live.directory(),
-            None if crate::preview::enabled() => crate::preview::sidebar()
+            None if preview::enabled() => preview::sidebar()
                 .categories
                 .into_iter()
                 .flat_map(|category| category.rows)
@@ -821,9 +826,7 @@ impl PopOutView {
         };
         let content = match &target {
             Target::Channel(id) => {
-                let model = (live.is_none())
-                    .then(|| crate::preview::channel(id))
-                    .flatten();
+                let model = (live.is_none()).then(|| preview::channel(id)).flatten();
                 let view = cx.new(|cx| ChannelView::new(model, me, window, cx));
                 view.update(cx, |view, _| view.set_directory(directory));
                 cx.subscribe_in(&view, window, Self::channel_event).detach();
@@ -901,8 +904,7 @@ impl PopOutView {
         .detach();
         let toasts = cx.new(ToastState::new);
         let focus = cx.focus_handle();
-        let interactive_dialog =
-            cx.new(|_| crate::interactive_dialog::InteractiveDialogView::new());
+        let interactive_dialog = cx.new(|_| InteractiveDialogView::new());
         cx.subscribe(&interactive_dialog, |this: &mut Self, _, event, _| {
             if let Some(live) = &this.live {
                 let channel = this.target.channel().to_string();
@@ -919,7 +921,7 @@ impl PopOutView {
             content,
             toasts,
             interactive_dialog,
-            messaging_help: cx.new(|_| crate::messaging_help::MessagingHelpView::new()),
+            messaging_help: cx.new(|_| MessagingHelpView::new()),
             focus,
             opened: false,
             kept_unread: false,
@@ -1028,7 +1030,7 @@ impl PopOutView {
     /// (#2166).
     fn title(&self, cx: &App) -> SharedString {
         let title = self.place_title(cx);
-        let servers = &crate::settings::get(cx).servers;
+        let servers = &settings::get(cx).servers;
         match servers.iter().find(|saved| saved.server == self.server) {
             Some(saved) if servers.len() > 1 => t!(
                 "popout-on-server",
@@ -1134,7 +1136,7 @@ impl PopOutView {
             },
         };
         let (server, target) = (self.server.clone(), self.target.clone());
-        crate::settings::change(cx, |settings| {
+        settings::change(cx, |settings| {
             match settings
                 .popouts
                 .iter_mut()
@@ -1149,7 +1151,7 @@ impl PopOutView {
     /// The user closed this pop-out: it does not open again at launch.
     fn forget_place(&mut self, cx: &mut Context<Self>) {
         let (server, target) = (self.server.clone(), self.target.clone());
-        crate::settings::change(cx, |settings| {
+        settings::change(cx, |settings| {
             settings.popouts.retain(|saved| !target.is(&server, saved))
         });
     }
@@ -1225,12 +1227,7 @@ impl PopOutView {
         }
     }
 
-    fn apply(
-        &mut self,
-        change: &matty_sync::ChangeSet,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn apply(&mut self, change: &ChangeSet, window: &mut Window, cx: &mut Context<Self>) {
         let Some(live) = self.live.as_mut() else {
             return;
         };
@@ -1248,12 +1245,7 @@ impl PopOutView {
     }
 
     /// Shows what sync's latest change means for this window.
-    fn apply_update(
-        &mut self,
-        mut update: crate::live::Update,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn apply_update(&mut self, mut update: Update, window: &mut Window, cx: &mut Context<Self>) {
         if update.signed_out {
             return self.close(window, cx);
         }
@@ -1267,8 +1259,8 @@ impl PopOutView {
             self.set_title(window, cx);
         }
         if let Some(state) = &update.connection {
-            let away = *state != crate::main_window::ConnectionState::Online;
-            self.offline = *state == crate::main_window::ConnectionState::Offline;
+            let away = *state != ConnectionState::Online;
+            self.offline = *state == ConnectionState::Offline;
             let offline = self.offline;
             match &self.content {
                 Content::Channel(view) => view.update(cx, |view, cx| {
@@ -1343,11 +1335,11 @@ impl PopOutView {
             // where it went.
             use crate::attachments::FileDownload;
             let state = match state {
-                matty_sync::DownloadState::Progress { received, total } => {
+                DownloadState::Progress { received, total } => {
                     FileDownload::Downloading { received, total }
                 }
-                matty_sync::DownloadState::Done(path) => FileDownload::Saved(path),
-                matty_sync::DownloadState::Failed(_) => FileDownload::Failed,
+                DownloadState::Done(path) => FileDownload::Saved(path),
+                DownloadState::Failed(_) => FileDownload::Failed,
             };
             self.set_download(file_id, state, cx);
         }
@@ -1366,7 +1358,7 @@ impl PopOutView {
     /// The channel view's part of an update.
     fn show_channel(
         view: &Entity<ChannelView>,
-        update: &mut crate::live::Update,
+        update: &mut Update,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1436,7 +1428,7 @@ impl PopOutView {
         };
         let unread = live.row(id).is_some_and(|row| row.unread);
         if unread && !self.kept_unread && window.is_window_active() && view.read(cx).at_newest(cx) {
-            live.send(matty_sync::Command::ViewChannel {
+            live.send(Command::ViewChannel {
                 channel_id: id.to_string(),
                 prev_channel_id: String::new(),
             });
@@ -1467,7 +1459,7 @@ impl PopOutView {
     /// The main window shows another server, so it can't do what was asked
     /// here.
     pub(crate) fn say_other_server(&self, cx: &mut Context<Self>) {
-        let server = crate::settings::get(cx)
+        let server = settings::get(cx)
             .servers
             .iter()
             .find(|saved| saved.server == self.server)
@@ -1504,7 +1496,7 @@ impl PopOutView {
 
     /// The channel view.
     /// A dialog of this pane blocks its transcript (#2164).
-    pub fn any_dialog_open(&self, cx: &gpui_kit::App) -> bool {
+    pub fn any_dialog_open(&self, cx: &App) -> bool {
         self.interactive_dialog.read(cx).is_open()
             || self.messaging_help.read(cx).handle().is_open()
             || match &self.content {
@@ -1525,14 +1517,14 @@ impl Render for PopOutView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Split panes share the main window's frame.
         if self.host != Host::Split {
-            crate::decoded_images::frame_drawn(window, cx);
+            decoded_images::frame_drawn(window, cx);
         }
         let theme = UiTheme::read(cx).clone();
         if self.host == Host::Split {
             // The main window's selection root and toasts are around it.
             let content = match &self.content {
-                Content::Channel(view) => crate::main_window::channel_pane(view),
-                Content::Thread(pane) => crate::main_window::cached_pane(pane),
+                Content::Channel(view) => main_window::channel_pane(view),
+                Content::Thread(pane) => main_window::cached_pane(pane),
             };
             return v_flex()
                 .key_context(actions::SPLIT_PANE)
@@ -1548,8 +1540,8 @@ impl Render for PopOutView {
         }
         let title = self.title(cx);
         let content = match &self.content {
-            Content::Channel(view) => crate::main_window::channel_pane(view),
-            Content::Thread(pane) => crate::main_window::cached_pane(pane),
+            Content::Channel(view) => main_window::channel_pane(view),
+            Content::Thread(pane) => main_window::cached_pane(pane),
         };
         let root = v_flex()
             .key_context(actions::POP_OUT)

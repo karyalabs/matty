@@ -370,29 +370,7 @@ pub enum ChangeSet {
     /// A team's incoming webhooks and custom slash commands (#1071), the
     /// answer to [`Request::Integrations`](crate::Request::Integrations)
     /// and [`Request::ChangeIntegration`](crate::Request::ChangeIntegration).
-    Integrations {
-        /// The team.
-        team_id: String,
-        /// Its incoming webhooks, oldest first.
-        hooks: Arc<[matty_api::models::IncomingWebhook]>,
-        /// Its custom slash commands, oldest first.
-        commands: Arc<[matty_api::models::CustomCommand]>,
-        /// Its outgoing webhooks, oldest first (#1073).
-        outgoing: Arc<[matty_api::models::OutgoingWebhook]>,
-        /// The bot accounts the user may see, disabled ones too (#1075).
-        bots: Arc<[matty_api::models::Bot]>,
-        /// The OAuth 2.0 applications the user may manage.
-        apps: Arc<[matty_api::models::OAuthApp]>,
-        /// The team's outgoing OAuth connections.
-        connections: Arc<[matty_api::models::OutgoingOAuthConnection]>,
-        /// The id of the webhook or command just made, so its URL or
-        /// token can be shown.
-        created: Option<String>,
-        /// A bot token just made, shown once (#1075).
-        secret: Option<String>,
-        /// The connection just checked works (#1317).
-        validated: bool,
-    },
+    Integrations(Arc<Integrations>),
     /// A group's people, the answer to
     /// [`Request::GroupMembers`](crate::Request::GroupMembers).
     GroupMembers {
@@ -712,6 +690,32 @@ pub enum ChangeSet {
     },
 }
 
+/// A team's integrations as the server sent them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Integrations {
+    /// The team.
+    pub team_id: String,
+    /// Its incoming webhooks, oldest first.
+    pub hooks: Arc<[matty_api::models::IncomingWebhook]>,
+    /// Its custom slash commands, oldest first.
+    pub commands: Arc<[matty_api::models::CustomCommand]>,
+    /// Its outgoing webhooks, oldest first (#1073).
+    pub outgoing: Arc<[matty_api::models::OutgoingWebhook]>,
+    /// The bot accounts the user may see, disabled ones too (#1075).
+    pub bots: Arc<[matty_api::models::Bot]>,
+    /// The OAuth 2.0 applications the user may manage.
+    pub apps: Arc<[matty_api::models::OAuthApp]>,
+    /// The team's outgoing OAuth connections.
+    pub connections: Arc<[matty_api::models::OutgoingOAuthConnection]>,
+    /// The id of the webhook or command just made, so its URL or
+    /// token can be shown.
+    pub created: Option<String>,
+    /// A bot token just made, shown once (#1075).
+    pub secret: Option<String>,
+    /// The connection just checked works (#1317).
+    pub validated: bool,
+}
+
 /// Something a link names that the app cannot find on its own (#85, #103).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkQuery {
@@ -921,6 +925,16 @@ pub enum CommandError {
         /// Why, in words for the user (`ApiError::user_reason`).
         error: String,
     },
+}
+
+impl CommandError {
+    /// What was asked, where the server had to do it.
+    pub fn action(&self) -> Option<&'static str> {
+        match self {
+            Self::NotSentYet { .. } => None,
+            Self::Offline { action } | Self::Server { action, .. } => Some(action),
+        }
+    }
 }
 
 /// A list of posts the right pane shows outside their channel.

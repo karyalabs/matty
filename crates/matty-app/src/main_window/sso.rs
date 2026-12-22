@@ -112,7 +112,7 @@ impl MainWindow {
             tracing::info!("SSO sign-in timed out");
             let _ = view.update(cx, |view, cx| {
                 let mut model = view.model().clone();
-                if matches!(model.step, LoginStep::Browser { .. }) {
+                if matches!(model.step, LoginStep::Browser(..)) {
                     model.busy = false;
                     model.error = Some(
                         "Sign-in timed out: the browser did not finish within three minutes."

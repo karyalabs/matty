@@ -12,7 +12,7 @@ use gpui_kit::{
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::profile::UserProfile;
 use crate::style::{
-    self, TypeStyleExt as _, closes, col, ghost_icon, ghost_sm, id, metrics, muted_icon, one_line,
+    self, TypeStyleExt as _, cancel, col, ghost_icon, ghost_sm, id, metrics, muted_icon, one_line,
     outline, scaled,
 };
 use crate::t;
@@ -391,10 +391,11 @@ impl Render for TeamMembersView {
                         )
                     })
                     .child(div().flex_1())
-                    .child(
-                        outline("team-members.close", t!("team-members-close"))
-                            .on_click(closes(&self.handle)),
-                    ),
+                    .child(cancel(
+                        "team-members.close",
+                        t!("team-members-close"),
+                        &self.handle,
+                    )),
             )
     }
 }

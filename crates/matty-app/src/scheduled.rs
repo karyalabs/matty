@@ -12,28 +12,32 @@ use std::sync::Arc;
 use gpui_icons::LucideIcon;
 use gpui_kit::base::v_flex;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Global,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, Global,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _,
 };
-use jiff::Zoned;
+use jiff::civil::Weekday;
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, Zoned};
 use matty_api::models::ScheduledPost;
 
-use crate::dnd;
 use crate::fields::TextEntity as _;
 use crate::priority::{Choice, Features};
 use crate::settings::ClockFormat;
 use crate::style::{
-    self, TypeStyleExt as _, actions_row, closes, col, ghost_icon, id, metrics, muted_icon,
-    outline, primary, scaled,
+    self, TypeStyleExt as _, actions_row, cancel, col, ghost_icon, id, metrics, muted_icon,
+    primary, scaled,
 };
 use crate::t;
+use crate::ui::select::SelectState;
 use crate::ui::{
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     input::{Textarea, TextareaState},
     menu::{MenuItem, MenuState},
     theme::UiTheme,
 };
+use crate::{clock, dnd, pointer_menu};
 
 /// The user's scheduled messages, soonest first, as sync last sent them.
 /// An app global, so every composer can count its channel's.
@@ -133,13 +137,13 @@ pub fn presets(now: &Zoned, clock: ClockFormat) -> Vec<Preset> {
     }
     let monday = (1..=7).find_map(|offset| {
         let date = today.checked_add(jiff::ToSpan::days(offset)).ok()?;
-        (date.weekday() == jiff::civil::Weekday::Monday).then_some(date)
+        (date.weekday() == Weekday::Monday).then_some(date)
     });
     if let Some(date) = monday
         && Some(date) != tomorrow
         && let Some(at) = dnd::local_end(date, 9 * 60, now.time_zone())
     {
-        let label = if today.weekday() == jiff::civil::Weekday::Monday {
+        let label = if today.weekday() == Weekday::Monday {
             t!("schedule-preset-next-monday", time = nine.clone())
         } else {
             t!("schedule-preset-monday", time = nine.clone())
@@ -155,27 +159,22 @@ pub fn presets(now: &Zoned, clock: ClockFormat) -> Vec<Preset> {
 
 /// The clock time `at_ms` reads in the IANA `zone`.
 pub(crate) fn time_in(zone: &str, at_ms: i64, clock: ClockFormat) -> Option<String> {
-    let zone = jiff::tz::TimeZone::get(zone).ok()?;
-    let at = jiff::Timestamp::from_millisecond(at_ms)
-        .ok()?
-        .to_zoned(zone);
+    let zone = TimeZone::get(zone).ok()?;
+    let at = Timestamp::from_millisecond(at_ms).ok()?.to_zoned(zone);
     Some(clock.format(at.hour() as u16 * 60 + at.minute() as u16))
 }
 
 /// The next working morning at 09:00 where `zone` is (#1866), as a
 /// timestamp: today's when it is not 09:00 there yet, else a later day's,
 /// skipping Saturday and Sunday.
-pub fn their_morning(zone: &str, now: jiff::Timestamp) -> Option<i64> {
-    let zone = jiff::tz::TimeZone::get(zone).ok()?;
+pub fn their_morning(zone: &str, now: Timestamp) -> Option<i64> {
+    let zone = TimeZone::get(zone).ok()?;
     let local = now.to_zoned(zone.clone());
     let mut date = local.date();
     if local.hour() >= 9 {
         date = date.tomorrow().ok()?;
     }
-    while matches!(
-        date.weekday(),
-        jiff::civil::Weekday::Saturday | jiff::civil::Weekday::Sunday
-    ) {
+    while matches!(date.weekday(), Weekday::Saturday | Weekday::Sunday) {
         date = date.tomorrow().ok()?;
     }
     let at = date.at(9, 0, 0, 0).to_zoned(zone).ok()?;
@@ -189,7 +188,7 @@ pub(crate) fn when(
     now: &Zoned,
     clock: ClockFormat,
 ) -> Option<(&'static str, String, String)> {
-    let at = jiff::Timestamp::from_millisecond(at_ms).ok()?;
+    let at = Timestamp::from_millisecond(at_ms).ok()?;
     let at = at.to_zoned(now.time_zone().clone());
     let time = clock.format(at.hour() as u16 * 60 + at.minute() as u16);
     let today = now.date();
@@ -198,7 +197,7 @@ pub(crate) fn when(
     } else if Some(at.date()) == today.tomorrow().ok() {
         ("tomorrow", String::new())
     } else {
-        ("other", crate::clock::long_date(at.date(), true, false))
+        ("other", clock::long_date(at.date(), true, false))
     };
     Some((day, date, time))
 }
@@ -235,7 +234,7 @@ pub fn menu_items(
     teammate: Option<&crate::profile::UserProfile>,
     cx: &App,
 ) -> Vec<MenuItem> {
-    let now = crate::clock::now();
+    let now = clock::now();
     let clock = ClockFormat::current(cx);
     let presets = presets(&now, clock);
     let recent = cx
@@ -309,7 +308,7 @@ pub fn composer_button(
                     theme,
                 ))
                 .opens_menu()
-                .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
+                .on_click(move |event: &ClickEvent, window, cx| {
                     on_open(event.position(), window, cx)
                 }),
         )
@@ -333,13 +332,9 @@ pub fn composer_hint(
     }
     let text = match Scheduled::in_place(channel_id, root_id, cx).as_slice() {
         [] => return None,
-        [one] => when(
-            one.scheduled_at,
-            &crate::clock::now(),
-            ClockFormat::current(cx),
-        )
-        .map(|(day, date, time)| t!("scheduled-one", day = day, date = date, time = time))
-        .unwrap_or_default(),
+        [one] => when(one.scheduled_at, &clock::now(), ClockFormat::current(cx))
+            .map(|(day, date, time)| t!("scheduled-one", day = day, date = date, time = time))
+            .unwrap_or_default(),
         many if root_id.is_empty() => t!("scheduled-in-channel", count = many.len()),
         many => t!("scheduled-in-thread", count = many.len()),
     };
@@ -386,8 +381,8 @@ const REPEATS: [u8; 6] = [1, 2, 3, 4, 6, 8];
 /// `weeks` times a week apart from `at` (ms), as the local calendar
 /// counts weeks, so a repeat keeps its time of day across a clock change.
 pub fn weekly(at: i64, weeks: u8) -> Vec<i64> {
-    let zone = crate::clock::now().time_zone().clone();
-    let Ok(first) = jiff::Timestamp::from_millisecond(at) else {
+    let zone = clock::now().time_zone().clone();
+    let Ok(first) = Timestamp::from_millisecond(at) else {
         return vec![at];
     };
     let first = first.to_zoned(zone);
@@ -412,8 +407,8 @@ pub struct ScheduleDialog {
     reminder: bool,
     /// "Repeat": once, or weekly for a few weeks (#1784); only where a
     /// new channel message is scheduled.
-    repeat: Option<Entity<crate::ui::select::SelectState>>,
-    _subscriptions: Vec<gpui_kit::Subscription>,
+    repeat: Option<Entity<SelectState>>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<ScheduleDialogEvent> for ScheduleDialog {}
@@ -437,7 +432,7 @@ impl ScheduleDialog {
     /// Offers "Repeat" weekly for a few weeks (#1784).
     pub fn with_repeat(mut self, window: &mut Window, cx: &mut Context<Self>) -> Self {
         self.repeat = Some(cx.new(|cx| {
-            let mut state = crate::ui::select::SelectState::new(
+            let mut state = SelectState::new(
                 REPEATS.map(|weeks| {
                     crate::ui::select::SelectItem::new(
                         SharedString::from(weeks.to_string()),
@@ -484,9 +479,9 @@ impl ScheduleDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let now = crate::clock::now();
+        let now = clock::now();
         let at = at
-            .and_then(|at| jiff::Timestamp::from_millisecond(at).ok())
+            .and_then(|at| Timestamp::from_millisecond(at).ok())
             .map(|at| at.to_zoned(now.time_zone().clone()));
         let clock = ClockFormat::current(cx);
         crate::when::reset(&self.when, at.as_ref(), &now, clock, cx);
@@ -508,7 +503,7 @@ impl ScheduleDialog {
 
     /// The pick in ms since the epoch, if it is still ahead.
     fn picked(&self, cx: &App) -> Option<i64> {
-        crate::when::picked(&self.when, &crate::clock::now(), cx).map(|at| at * 1000)
+        crate::when::picked(&self.when, &clock::now(), cx).map(|at| at * 1000)
     }
 
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -582,10 +577,11 @@ impl Render for ScheduleDialog {
             }))
             .child(
                 actions_row(&theme)
-                    .child(
-                        outline("schedule.cancel", t!("schedule-cancel"))
-                            .on_click(closes(&self.handle)),
-                    )
+                    .child(cancel(
+                        "schedule.cancel",
+                        t!("schedule-cancel"),
+                        &self.handle,
+                    ))
                     .child(
                         primary(
                             "schedule.save",
@@ -660,7 +656,7 @@ pub struct ScheduledView {
     /// Send now and Delete ask first, as Mattermost's list does.
     confirm: DialogHandle,
     confirming: Option<(Row, Confirm)>,
-    _subscription: gpui_kit::Subscription,
+    _subscription: Subscription,
 }
 
 impl EventEmitter<ScheduledEvent> for ScheduledView {}
@@ -790,7 +786,7 @@ impl ScheduledView {
     fn open_actions(
         &self,
         row: &Row,
-        event: &gpui_kit::ClickEvent,
+        event: &ClickEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -826,7 +822,7 @@ impl ScheduledView {
                     this.ask(delete.clone(), Confirm::Delete, window, cx)
                 })),
         ];
-        crate::pointer_menu::open_at(
+        pointer_menu::open_at(
             &self.actions,
             row.post.id.clone(),
             items.into(),
@@ -874,7 +870,7 @@ impl ScheduledView {
             } else {
                 send_label(
                     row.post.scheduled_at,
-                    &crate::clock::now(),
+                    &clock::now(),
                     ClockFormat::current(cx),
                 )
             },
@@ -896,10 +892,7 @@ impl Render for ScheduledView {
         let theme = UiTheme::read(cx).clone();
         let root = v_flex()
             .fill_h()
-            .child(crate::pointer_menu::host(
-                &self.actions,
-                t!("scheduled-options"),
-            ))
+            .child(pointer_menu::host(&self.actions, t!("scheduled-options")))
             .child(self.dialog.clone())
             .child(self.confirm_dialog(window, cx));
         if self.rows.is_empty() {

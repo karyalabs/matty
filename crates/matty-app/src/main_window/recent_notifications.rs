@@ -13,13 +13,15 @@ use gpui_kit::{
 
 use super::MainWindow;
 use crate::later::Later as _;
+use crate::sidebar::ChannelKind;
 use crate::style::{self, TypeStyleExt as _};
-use crate::t;
 use crate::ui::{
     command::{CommandEvent, CommandItem, CommandState, command_dialog_popup},
     dialog::{DialogHandle, dialog},
     theme::UiTheme,
 };
+use crate::{channel, settings, t};
+use matty_notify::{Clicked, Notification};
 
 /// How many the list keeps.
 const KEPT: usize = 30;
@@ -44,7 +46,7 @@ pub fn too_soon(last: Option<i64>, now: i64) -> bool {
     last.is_some_and(|last| now - last < super::NOTIFY_SPACING_MINUTES * 60_000)
 }
 
-pub fn remember(recent: &mut VecDeque<Recent>, notification: &matty_notify::Notification, at: i64) {
+pub fn remember(recent: &mut VecDeque<Recent>, notification: &Notification, at: i64) {
     if notification.channel_id.is_empty() || notification.post_id.is_empty() {
         return;
     }
@@ -68,7 +70,7 @@ const CLEAR: &str = " clear";
 /// What the dialog asks of the window besides opening a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecentEvent {
-    Open(matty_notify::Clicked),
+    Open(Clicked),
     /// Mark these channels read (#1689).
     MarkRead(Vec<String>),
     /// Empty the list (#1689).
@@ -170,7 +172,7 @@ impl RecentDialog {
                     if let Some(recent) =
                         this.recent.iter().find(|recent| *recent.post_id == **post)
                     {
-                        cx.emit(RecentEvent::Open(matty_notify::Clicked {
+                        cx.emit(RecentEvent::Open(Clicked {
                             channel_id: recent.channel_id.clone(),
                             post_id: recent.post_id.clone(),
                             root_id: recent.root_id.clone(),
@@ -294,7 +296,7 @@ impl MainWindow {
             }
         };
         let recent: Vec<Recent> = self.recent_notified.iter().cloned().collect();
-        let show_text = crate::settings::get(cx).notification_text;
+        let show_text = settings::get(cx).notification_text;
         dialog.update(cx, |dialog, cx| dialog.open(recent, show_text, window, cx));
         cx.notify();
     }
@@ -302,12 +304,8 @@ impl MainWindow {
     /// Keeps a mention notification for the reminder about unanswered
     /// mentions (#1691): only mentions in a channel, since a direct
     /// message has no Recent mentions list to leave.
-    pub(super) fn track_mention(
-        &mut self,
-        notification: &matty_notify::Notification,
-        cx: &mut Context<Self>,
-    ) {
-        let settings = crate::settings::get(cx);
+    pub(super) fn track_mention(&mut self, notification: &Notification, cx: &mut Context<Self>) {
+        let settings = settings::get(cx);
         if settings.mention_reminder_hours == 0 {
             return;
         }
@@ -319,16 +317,10 @@ impl MainWindow {
             .map(|row| row.kind);
         let direct = matches!(
             kind,
-            Some(
-                crate::sidebar::ChannelKind::Direct { .. }
-                    | crate::sidebar::ChannelKind::Group { .. }
-            )
+            Some(ChannelKind::Direct { .. } | ChannelKind::Group { .. })
         );
         let in_channel = notification.mention
-            && matches!(
-                kind,
-                Some(crate::sidebar::ChannelKind::Public | crate::sidebar::ChannelKind::Private)
-            );
+            && matches!(kind, Some(ChannelKind::Public | ChannelKind::Private));
         if !(in_channel || direct && with_direct)
             || self
                 .unanswered
@@ -342,7 +334,7 @@ impl MainWindow {
             post_id: notification.post_id.clone(),
             root_id: notification.root_id.clone(),
             body: notification.body.clone(),
-            at: crate::channel::now_ms(),
+            at: channel::now_ms(),
             reminded: false,
             direct,
         });
@@ -355,7 +347,7 @@ impl MainWindow {
     /// least every 20 seconds, since the executor's clock stops while the
     /// computer sleeps.
     pub(super) fn time_mentions(&mut self, cx: &mut Context<Self>) {
-        let hours = crate::settings::get(cx).mention_reminder_hours;
+        let hours = settings::get(cx).mention_reminder_hours;
         let next = self
             .unanswered
             .iter()
@@ -366,7 +358,7 @@ impl MainWindow {
             self.mention_timer = None;
             return;
         };
-        let wait = (next - crate::channel::now_ms()).clamp(0, 20_000) as u64;
+        let wait = (next - channel::now_ms()).clamp(0, 20_000) as u64;
         self.mention_timer = Some(cx.after(
             std::time::Duration::from_millis(wait),
             move |this, cx| {
@@ -379,8 +371,8 @@ impl MainWindow {
     /// One notification for every mention still unanswered, pointing at
     /// the oldest. Held, not dropped, while notifications are held.
     fn remind_mentions(&mut self, cx: &mut Context<Self>) {
-        let hours = crate::settings::get(cx).mention_reminder_hours;
-        let now = crate::channel::now_ms();
+        let hours = settings::get(cx).mention_reminder_hours;
+        let now = channel::now_ms();
         // Handled ones need no reminder, now or later.
         for mention in &mut self.unanswered {
             // A snoozed mention comes back on its own (#1825).
@@ -400,7 +392,7 @@ impl MainWindow {
         let Some(oldest) = due.first().map(|index| self.unanswered[*index].clone()) else {
             return;
         };
-        let body = if crate::settings::get(cx).notification_text {
+        let body = if settings::get(cx).notification_text {
             oldest.body.clone()
         } else {
             String::new()
@@ -411,7 +403,7 @@ impl MainWindow {
         } else {
             t!("mention-reminder-title", count = due.len())
         };
-        let notification = matty_notify::Notification {
+        let notification = Notification {
             title: title.to_string(),
             body,
             image: None,

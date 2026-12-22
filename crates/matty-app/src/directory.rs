@@ -13,7 +13,7 @@ use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::profile::UserProfile;
 use crate::sidebar::Presence;
 use crate::style::{
-    self, Palette, TypeStyleExt as _, actions_row, closes, col, ghost, glyph, id, link_sm, metrics,
+    self, Palette, TypeStyleExt as _, actions_row, cancel, col, ghost, glyph, id, link_sm, metrics,
     muted_icon, one_line, outline, outline_sm, primary, scaled,
 };
 use crate::t;
@@ -1269,10 +1269,11 @@ impl Render for NewMessageView {
                 style::row(&theme, 2.)
                     .flex_wrap()
                     .justify_end()
-                    .child(
-                        outline("new-message.cancel", t!("directory-cancel"))
-                            .on_click(closes(&self.handle)),
-                    )
+                    .child(cancel(
+                        "new-message.cancel",
+                        t!("directory-cancel"),
+                        &self.handle,
+                    ))
                     .when(count > 0, |row| {
                         row.child(
                             primary("new-message.go", t!("new-message-go", count = count))
@@ -1589,10 +1590,11 @@ impl Render for CreateChannelView {
             )
             .child(
                 actions_row(&theme)
-                    .child(
-                        outline("create-channel.cancel", t!("directory-cancel"))
-                            .on_click(closes(&self.handle)),
-                    )
+                    .child(cancel(
+                        "create-channel.cancel",
+                        t!("directory-cancel"),
+                        &self.handle,
+                    ))
                     .child(
                         primary("create-channel.create", t!("create-channel-create"))
                             .disabled(!can_create)
@@ -2615,10 +2617,11 @@ impl Render for AddMembersView {
                             )
                         },
                     )
-                    .child(
-                        outline("add-members.cancel", t!("directory-cancel"))
-                            .on_click(closes(&self.handle)),
-                    )
+                    .child(cancel(
+                        "add-members.cancel",
+                        t!("directory-cancel"),
+                        &self.handle,
+                    ))
                     .child(
                         primary("add-members.add", add_label)
                             .disabled(!can_send)

@@ -14,7 +14,7 @@ use gpui_kit::{
 use matty_api::models::{
     Bot, CustomCommand, IncomingWebhook, OAuthApp, OutgoingOAuthConnection, OutgoingWebhook,
 };
-use matty_sync::{IntegrationChange, Request};
+use matty_sync::{IntegrationChange, Integrations, Request};
 
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::priority::Features;
@@ -27,30 +27,12 @@ use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     checkbox::Checkbox,
     dialog::DialogHandle,
-    field::Field,
+    field::{Field, FieldControl},
     input::{InputEvent, InputState},
     select::{Select, SelectEvent, SelectItem, SelectState},
     tabs::{Tab, Tabs},
     theme::UiTheme,
 };
-
-/// A team's integrations as the server sent them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Integrations {
-    pub team_id: String,
-    pub hooks: Arc<[IncomingWebhook]>,
-    pub commands: Arc<[CustomCommand]>,
-    pub outgoing: Arc<[OutgoingWebhook]>,
-    pub bots: Arc<[Bot]>,
-    pub apps: Arc<[OAuthApp]>,
-    pub connections: Arc<[OutgoingOAuthConnection]>,
-    /// The webhook, command, bot or app just made.
-    pub created: Option<String>,
-    /// A bot token or app secret just made.
-    pub secret: Option<String>,
-    /// The connection just checked works.
-    pub validated: bool,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -179,6 +161,30 @@ fn split_list(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// A copy of the one of `list` with `id`, or an empty one.
+fn found<T: Clone + Default>(list: &[T], id: Option<&str>, of: fn(&T) -> &String) -> T {
+    let one = id.and_then(|id| list.iter().find(|one| of(one) == id));
+    one.cloned().unwrap_or_default()
+}
+
+/// `field` with its problem, or the hint it has without one.
+fn noted<C: FieldControl>(
+    field: Field<C>,
+    problem: Option<SharedString>,
+    hint: Option<SharedString>,
+) -> Field<C> {
+    match (problem, hint) {
+        (Some(problem), _) => field.error(problem),
+        (None, Some(hint)) => field.description(hint),
+        (None, None) => field,
+    }
+}
+
+/// A labelled select.
+fn pick(id: &'static str, select: &Entity<SelectState>, label: SharedString) -> Field<Select> {
+    Field::from_control(id, Select::new(select).aria_label(label.clone())).label(label)
+}
+
 /// What is wrong with an outgoing webhook's URLs, if anything.
 fn callbacks_problem(urls: &[String]) -> Option<SharedString> {
     if urls.is_empty() {
@@ -197,7 +203,7 @@ pub struct IntegrationsView {
     mode: Mode,
     /// The webhook or command the form changes; `None` while making one.
     editing: Option<String>,
-    loaded: Option<Integrations>,
+    loaded: Option<Arc<Integrations>>,
     error: Option<SharedString>,
     confirm_delete: Option<String>,
     /// The app whose New secret was pressed once: the row asks before the
@@ -466,7 +472,7 @@ impl IntegrationsView {
     }
 
     /// The server's answer; a list for another team is dropped.
-    pub fn set(&mut self, result: Result<Integrations, SharedString>, cx: &mut Context<Self>) {
+    pub fn set(&mut self, result: Result<Arc<Integrations>, SharedString>, cx: &mut Context<Self>) {
         match result {
             Ok(integrations) => {
                 if integrations.team_id != self.team_id {
@@ -512,11 +518,6 @@ impl IntegrationsView {
         cx.notify();
     }
 
-    fn set_text(&self, input: &Entity<InputState>, text: &str, window: &mut Window, cx: &mut App) {
-        let text = text.to_owned();
-        input.set_text(text, window, cx);
-    }
-
     fn set_choice(select: &Entity<SelectState>, value: &str, window: &mut Window, cx: &mut App) {
         let value: Option<SharedString> = (!value.is_empty()).then(|| value.to_owned().into());
         select.update(cx, |select, cx| select.set_value(value, window, cx));
@@ -526,41 +527,13 @@ impl IntegrationsView {
     fn start_form(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.making_token = false;
         let loaded = self.loaded.clone().unwrap_or_default();
-        let hook = id
-            .as_ref()
-            .and_then(|id| loaded.hooks.iter().find(|hook| &hook.id == id))
-            .cloned()
-            .unwrap_or_default();
-        let command = id
-            .as_ref()
-            .and_then(|id| loaded.commands.iter().find(|command| &command.id == id))
-            .cloned()
-            .unwrap_or_default();
-        let outgoing = id
-            .as_ref()
-            .and_then(|id| loaded.outgoing.iter().find(|hook| &hook.id == id))
-            .cloned()
-            .unwrap_or_default();
-        let bot = id
-            .as_ref()
-            .and_then(|id| loaded.bots.iter().find(|bot| &bot.user_id == id))
-            .cloned()
-            .unwrap_or_default();
-        let app = id
-            .as_ref()
-            .and_then(|id| loaded.apps.iter().find(|app| &app.id == id))
-            .cloned()
-            .unwrap_or_default();
-        let connection = id
-            .as_ref()
-            .and_then(|id| {
-                loaded
-                    .connections
-                    .iter()
-                    .find(|connection| &connection.id == id)
-            })
-            .cloned()
-            .unwrap_or_default();
+        let one = id.as_deref();
+        let hook = found(&loaded.hooks, one, |hook| &hook.id);
+        let command = found(&loaded.commands, one, |command| &command.id);
+        let outgoing = found(&loaded.outgoing, one, |hook| &hook.id);
+        let bot = found(&loaded.bots, one, |bot| &bot.user_id);
+        let app = found(&loaded.apps, one, |app| &app.id);
+        let connection = found(&loaded.connections, one, |connection| &connection.id);
         let (name, description) = match self.kind {
             Kind::Webhooks => (hook.display_name.clone(), hook.description.clone()),
             Kind::Commands => (command.display_name.clone(), command.description.clone()),
@@ -569,40 +542,38 @@ impl IntegrationsView {
             Kind::Apps => (app.name.clone(), app.description.clone()),
             Kind::Connections => (connection.name.clone(), String::new()),
         };
-        self.set_text(&self.client_id, &connection.client_id, window, cx);
-        // The server never sends secrets back; empty keeps the saved one.
-        self.set_text(&self.client_secret, "", window, cx);
-        self.set_text(
-            &self.grant_user,
-            &connection.credentials_username,
-            window,
-            cx,
-        );
-        self.set_text(&self.grant_password, "", window, cx);
-        self.set_text(&self.audiences, &connection.audiences.join(" "), window, cx);
+        let callbacks = match self.kind {
+            Kind::Apps => app.callback_urls,
+            _ => outgoing.callback_urls,
+        };
+        for (input, text) in [
+            (&self.name, name),
+            (&self.description, description),
+            (&self.trigger, command.trigger),
+            (&self.url, command.url),
+            (&self.hint, command.auto_complete_hint),
+            (&self.words, outgoing.trigger_words.join(", ")),
+            (&self.callbacks, callbacks.join(" ")),
+            (&self.username, bot.username),
+            (&self.homepage, app.homepage),
+            (&self.icon, app.icon_url),
+            (&self.client_id, connection.client_id),
+            // The server never sends secrets back; empty keeps the saved one.
+            (&self.client_secret, String::new()),
+            (&self.token_url, connection.oauth_token_url),
+            (&self.grant_user, connection.credentials_username),
+            (&self.grant_password, String::new()),
+            (&self.audiences, connection.audiences.join(" ")),
+        ] {
+            input.set_text(text, window, cx);
+        }
         let grant = if connection.grant_type == PASSWORD_GRANT {
             PASSWORD_GRANT
         } else {
             CLIENT_CREDENTIALS
         };
         Self::set_choice(&self.grant, grant, window, cx);
-        self.set_text(&self.homepage, &app.homepage, window, cx);
-        self.set_text(&self.icon, &app.icon_url, window, cx);
         self.trusted = app.is_trusted;
-        self.set_text(&self.username, &bot.username, window, cx);
-        self.set_text(&self.name, &name, window, cx);
-        self.set_text(&self.description, &description, window, cx);
-        self.set_text(&self.trigger, &command.trigger, window, cx);
-        self.set_text(&self.url, &command.url, window, cx);
-        self.set_text(&self.token_url, &connection.oauth_token_url, window, cx);
-        self.set_text(&self.hint, &command.auto_complete_hint, window, cx);
-        self.set_text(&self.words, &outgoing.trigger_words.join(", "), window, cx);
-        let callbacks = if self.kind == Kind::Apps {
-            &app.callback_urls
-        } else {
-            &outgoing.callback_urls
-        };
-        self.set_text(&self.callbacks, &callbacks.join(" "), window, cx);
         let first = self
             .channels
             .first()
@@ -685,23 +656,20 @@ impl IntegrationsView {
         }
     }
 
+    /// The saved connection the form changes, or an empty one.
+    fn edited_connection(&self) -> OutgoingOAuthConnection {
+        let saved = self.loaded.as_ref().map(|loaded| &*loaded.connections);
+        let id = self.editing.as_deref();
+        found(saved.unwrap_or_default(), id, |connection| &connection.id)
+    }
+
     /// What is missing from a connection, field by field: name, client
     /// ID, secret, token URL, grant username, grant password, audiences.
     /// A secret or password is needed only for a new connection, or a
     /// grant switched to password, since the server keeps the saved ones.
     fn connection_problems(&self, cx: &App) -> [Option<SharedString>; 7] {
         let new = self.editing.is_none();
-        let was_password = self
-            .editing
-            .as_ref()
-            .and_then(|id| {
-                self.loaded
-                    .as_ref()?
-                    .connections
-                    .iter()
-                    .find(|connection| &connection.id == id)
-            })
-            .is_some_and(|connection| connection.grant_type == PASSWORD_GRANT);
+        let was_password = self.edited_connection().grant_type == PASSWORD_GRANT;
         let password = Self::choice(&self.grant, cx) == PASSWORD_GRANT;
         let missing = |input: &Entity<InputState>, problem: SharedString| {
             Self::value(input, cx).is_empty().then_some(problem)
@@ -733,8 +701,7 @@ impl IntegrationsView {
     }
 
     /// Asks for a new secret for the app with `app_id`; the old one stops
-    /// working.
-    /// The first press only asks (#2145): the server drops the old secret at
+    /// working. The first press only asks (#2145): the server drops the old secret at
     /// once, and nothing can bring it back.
     fn regenerate_secret(&mut self, app_id: String, cx: &mut Context<Self>) {
         if self.confirm_secret.as_deref() != Some(app_id.as_str()) {
@@ -798,18 +765,6 @@ impl IntegrationsView {
 
     /// The connection as the form has it, over the saved one when editing.
     fn typed_connection(&self, cx: &App) -> Box<OutgoingOAuthConnection> {
-        let base = self
-            .editing
-            .as_ref()
-            .and_then(|id| {
-                self.loaded
-                    .as_ref()?
-                    .connections
-                    .iter()
-                    .find(|connection| &connection.id == id)
-                    .cloned()
-            })
-            .unwrap_or_default();
         let grant_type = Self::choice(&self.grant, cx);
         let password = grant_type == PASSWORD_GRANT;
         let only_for_password = |input: &Entity<InputState>| {
@@ -828,7 +783,7 @@ impl IntegrationsView {
             credentials_password: only_for_password(&self.grant_password),
             grant_type,
             audiences: split_list(&Self::value(&self.audiences, cx)),
-            ..base
+            ..self.edited_connection()
         })
     }
 
@@ -865,20 +820,20 @@ impl IntegrationsView {
         let display_name = Self::value(&self.name, cx);
         let description = Self::value(&self.description, cx);
         let loaded = self.loaded.clone().unwrap_or_default();
-        let editing = self.editing.clone();
+        let editing = self.editing.as_deref();
+        let team_id = self.team_id.clone();
         let change = match self.kind {
             Kind::Webhooks => {
                 let channel_id = Self::choice(&self.channel, cx);
-                match editing.and_then(|id| loaded.hooks.iter().find(|hook| hook.id == id).cloned())
-                {
+                match editing.and_then(|id| loaded.hooks.iter().find(|hook| hook.id == id)) {
                     Some(hook) => IntegrationChange::UpdateWebhook(Box::new(IncomingWebhook {
                         channel_id,
                         display_name,
                         description,
-                        ..hook
+                        ..hook.clone()
                     })),
                     None => IntegrationChange::CreateWebhook {
-                        team_id: self.team_id.clone(),
+                        team_id,
                         channel_id,
                         display_name,
                         description,
@@ -886,33 +841,24 @@ impl IntegrationsView {
                 }
             }
             Kind::Commands => {
-                let hint = Self::value(&self.hint, cx);
-                let base = editing
-                    .as_ref()
-                    .and_then(|id| loaded.commands.iter().find(|command| &command.id == id))
-                    .cloned()
-                    .unwrap_or_else(|| CustomCommand {
-                        team_id: self.team_id.clone(),
-                        ..CustomCommand::default()
-                    });
+                let offered = |text: String| {
+                    if self.autocomplete {
+                        text
+                    } else {
+                        String::new()
+                    }
+                };
                 let command = Box::new(CustomCommand {
+                    team_id,
                     trigger: Self::value(&self.trigger, cx).to_lowercase(),
                     url: Self::value(&self.url, cx),
                     method: Self::choice(&self.method, cx),
                     display_name,
                     auto_complete: self.autocomplete,
-                    auto_complete_desc: if self.autocomplete {
-                        description.clone()
-                    } else {
-                        String::new()
-                    },
-                    auto_complete_hint: if self.autocomplete {
-                        hint
-                    } else {
-                        String::new()
-                    },
+                    auto_complete_desc: offered(description.clone()),
+                    auto_complete_hint: offered(Self::value(&self.hint, cx)),
                     description,
-                    ..base
+                    ..found(&loaded.commands, editing, |command| &command.id)
                 });
                 if editing.is_some() {
                     IntegrationChange::UpdateCommand(command)
@@ -921,16 +867,9 @@ impl IntegrationsView {
                 }
             }
             Kind::Outgoing => {
-                let base = editing
-                    .as_ref()
-                    .and_then(|id| loaded.outgoing.iter().find(|hook| &hook.id == id))
-                    .cloned()
-                    .unwrap_or_else(|| OutgoingWebhook {
-                        team_id: self.team_id.clone(),
-                        ..OutgoingWebhook::default()
-                    });
                 let channel = Self::choice(&self.out_channel, cx);
                 let hook = Box::new(OutgoingWebhook {
+                    team_id,
                     channel_id: if channel == ANY_CHANNEL {
                         String::new()
                     } else {
@@ -942,7 +881,7 @@ impl IntegrationsView {
                     content_type: Self::choice(&self.content_type, cx),
                     display_name,
                     description,
-                    ..base
+                    ..found(&loaded.outgoing, editing, |hook| &hook.id)
                 });
                 if editing.is_some() {
                     IntegrationChange::UpdateOutgoing(hook)
@@ -952,20 +891,18 @@ impl IntegrationsView {
             }
             Kind::Bots => {
                 let username = Self::value(&self.username, cx);
-                match editing
-                    .and_then(|id| loaded.bots.iter().find(|bot| bot.user_id == id).cloned())
-                {
+                match editing.and_then(|id| loaded.bots.iter().find(|bot| bot.user_id == id)) {
                     Some(bot) => IntegrationChange::UpdateBot {
-                        team_id: self.team_id.clone(),
+                        team_id,
                         bot: Box::new(Bot {
                             username,
                             display_name,
                             description,
-                            ..bot
+                            ..bot.clone()
                         }),
                     },
                     None => IntegrationChange::CreateBot {
-                        team_id: self.team_id.clone(),
+                        team_id,
                         username,
                         display_name,
                         description,
@@ -973,11 +910,6 @@ impl IntegrationsView {
                 }
             }
             Kind::Apps => {
-                let base = editing
-                    .as_ref()
-                    .and_then(|id| loaded.apps.iter().find(|app| &app.id == id))
-                    .cloned()
-                    .unwrap_or_default();
                 let app = Box::new(OAuthApp {
                     name: display_name,
                     description,
@@ -985,9 +917,8 @@ impl IntegrationsView {
                     icon_url: Self::value(&self.icon, cx),
                     callback_urls: split_list(&Self::value(&self.callbacks, cx)),
                     is_trusted: self.trusted,
-                    ..base
+                    ..found(&loaded.apps, editing, |app| &app.id)
                 });
-                let team_id = self.team_id.clone();
                 if editing.is_some() {
                     IntegrationChange::UpdateApp { team_id, app }
                 } else {
@@ -996,7 +927,6 @@ impl IntegrationsView {
             }
             Kind::Connections => {
                 let connection = self.typed_connection(cx);
-                let team_id = self.team_id.clone();
                 if editing.is_some() {
                     IntegrationChange::UpdateConnection {
                         team_id,
@@ -1222,18 +1152,20 @@ impl IntegrationsView {
 
     fn list(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let theme = UiTheme::read(cx).clone();
-        let rows: Vec<gpui_kit::AnyElement> = match (&self.loaded, self.kind) {
+        let named = |name: &str| match name {
+            "" => t!("integrations-untitled"),
+            name => name.to_owned().into(),
+        };
+        // Each one's id, title, detail and whether it is off.
+        let rows: Vec<(String, SharedString, SharedString, bool)> = match (&self.loaded, self.kind)
+        {
             (None, _) => Vec::new(),
             (Some(loaded), Kind::Webhooks) => loaded
                 .hooks
                 .iter()
                 .filter(|hook| hook.delete_at == 0)
                 .map(|hook| {
-                    let title: SharedString = if hook.display_name.is_empty() {
-                        t!("integrations-untitled")
-                    } else {
-                        hook.display_name.clone().into()
-                    };
+                    let title = named(&hook.display_name);
                     let channel = self.channel_name(&hook.channel_id);
                     let detail = if hook.description.is_empty() {
                         t!("integrations-hook-detail", channel = channel.to_string())
@@ -1244,8 +1176,7 @@ impl IntegrationsView {
                             description = hook.description.clone()
                         )
                     };
-                    self.row(hook.id.clone(), title, detail, false, cx)
-                        .into_any_element()
+                    (hook.id.clone(), title, detail, false)
                 })
                 .collect(),
             (Some(loaded), Kind::Outgoing) => loaded
@@ -1253,11 +1184,7 @@ impl IntegrationsView {
                 .iter()
                 .filter(|hook| hook.delete_at == 0)
                 .map(|hook| {
-                    let title: SharedString = if hook.display_name.is_empty() {
-                        t!("integrations-untitled")
-                    } else {
-                        hook.display_name.clone().into()
-                    };
+                    let title = named(&hook.display_name);
                     let words = hook.trigger_words.join(", ");
                     let detail = match (hook.channel_id.is_empty(), words.is_empty()) {
                         (true, _) => t!("integrations-outgoing-detail-any", words = words),
@@ -1271,8 +1198,7 @@ impl IntegrationsView {
                             words = words
                         ),
                     };
-                    self.row(hook.id.clone(), title, detail, false, cx)
-                        .into_any_element()
+                    (hook.id.clone(), title, detail, false)
                 })
                 .collect(),
             (Some(loaded), Kind::Commands) => loaded
@@ -1290,8 +1216,7 @@ impl IntegrationsView {
                     } else {
                         command.description.clone().into()
                     };
-                    self.row(command.id.clone(), title, detail, false, cx)
-                        .into_any_element()
+                    (command.id.clone(), title, detail, false)
                 })
                 .collect(),
             (Some(loaded), Kind::Bots) => {
@@ -1311,8 +1236,7 @@ impl IntegrationsView {
                             (false, true) => t!("integrations-bot-detail"),
                             (false, false) => bot.description.clone().into(),
                         };
-                        self.row(bot.user_id.clone(), title, detail, disabled, cx)
-                            .into_any_element()
+                        (bot.user_id.clone(), title, detail, disabled)
                     })
                     .collect()
             }
@@ -1326,8 +1250,7 @@ impl IntegrationsView {
                         app.name.clone().into()
                     };
                     let detail = t!("integrations-app-detail", id = app.id.clone());
-                    self.row(app.id.clone(), title, detail, false, cx)
-                        .into_any_element()
+                    (app.id.clone(), title, detail, false)
                 })
                 .collect(),
             (Some(loaded), Kind::Connections) => loaded
@@ -1339,14 +1262,12 @@ impl IntegrationsView {
                         url = connection.oauth_token_url.clone(),
                         audiences = connection.audiences.join(", ")
                     );
-                    self.row(
+                    (
                         connection.id.clone(),
                         connection.name.clone().into(),
                         detail,
                         false,
-                        cx,
                     )
-                    .into_any_element()
                 })
                 .collect(),
         };
@@ -1374,7 +1295,10 @@ impl IntegrationsView {
                         .child(empty),
                 )
             })
-            .children(rows)
+            .children(
+                rows.into_iter()
+                    .map(|(id, title, detail, off)| self.row(id, title, detail, off, cx)),
+            )
             .into_any_element()
     }
 
@@ -1384,53 +1308,54 @@ impl IntegrationsView {
         let description = Field::new("integrations.description", &self.description)
             .label(t!("integrations-description"));
         let body = col(&theme, 3.);
+        // A problem shows once Save was tried.
+        let tried = |problem: Option<SharedString>| problem.filter(|_| self.tried);
         match self.kind {
             Kind::Webhooks => {
-                let mut channel = Field::from_control(
+                let channel = Field::from_control(
                     "integrations.channel",
                     Select::new(&self.channel)
                         .aria_label(t!("integrations-channel"))
                         .placeholder(t!("integrations-channel-placeholder")),
                 )
                 .label(t!("integrations-channel"));
-                if self.tried && self.channel.read(cx).value().is_none() {
-                    channel = channel.error(t!("integrations-channel-missing"));
-                }
+                let missing = self.channel.read(cx).value().is_none();
+                let problem = missing.then(|| t!("integrations-channel-missing"));
+                let channel = noted(channel, tried(problem), None);
                 body.child(name)
                     .child(description)
                     .child(channel)
                     .into_any_element()
             }
             Kind::Outgoing => {
-                let channel = Field::from_control(
+                let channel = pick(
                     "integrations.out-channel",
-                    Select::new(&self.out_channel).aria_label(t!("integrations-channel")),
-                )
-                .label(t!("integrations-channel"));
-                let mut words =
+                    &self.out_channel,
+                    t!("integrations-channel"),
+                );
+                let words =
                     Field::new("integrations.words", &self.words).label(t!("integrations-words"));
-                words = match self.words_problem(cx).filter(|_| self.tried) {
-                    Some(problem) => words.error(problem),
-                    None => words.description(t!("integrations-words-hint")),
-                };
-                let when = Field::from_control(
-                    "integrations.when",
-                    Select::new(&self.when).aria_label(t!("integrations-when")),
-                )
-                .label(t!("integrations-when"));
-                let mut callbacks = Field::new("integrations.callbacks", &self.callbacks)
+                let words = noted(
+                    words,
+                    tried(self.words_problem(cx)),
+                    Some(t!("integrations-words-hint")),
+                );
+                let when = pick("integrations.when", &self.when, t!("integrations-when"));
+                let callbacks = Field::new("integrations.callbacks", &self.callbacks)
                     .label(t!("integrations-callbacks"));
-                callbacks = match callbacks_problem(&split_list(&Self::value(&self.callbacks, cx)))
-                    .filter(|_| self.tried)
-                {
-                    Some(problem) => callbacks.error(problem),
-                    None => callbacks.description(t!("integrations-callbacks-hint")),
-                };
-                let content_type = Field::from_control(
+                let callbacks = noted(
+                    callbacks,
+                    tried(callbacks_problem(&split_list(&Self::value(
+                        &self.callbacks,
+                        cx,
+                    )))),
+                    Some(t!("integrations-callbacks-hint")),
+                );
+                let content_type = pick(
                     "integrations.content-type",
-                    Select::new(&self.content_type).aria_label(t!("integrations-content-type")),
-                )
-                .label(t!("integrations-content-type"));
+                    &self.content_type,
+                    t!("integrations-content-type"),
+                );
                 body.child(name)
                     .child(description)
                     .child(channel)
@@ -1441,29 +1366,31 @@ impl IntegrationsView {
                     .into_any_element()
             }
             Kind::Apps => {
-                let mut name =
-                    Field::new("integrations.name", &self.name).label(t!("integrations-app-name"));
-                if self.tried && Self::value(&self.name, cx).is_empty() {
-                    name = name.error(t!("integrations-app-name-missing"));
-                }
-                let mut homepage = Field::new("integrations.homepage", &self.homepage)
-                    .label(t!("integrations-homepage"));
-                if let Some(problem) =
-                    url_problem(&Self::value(&self.homepage, cx)).filter(|_| self.tried)
-                {
-                    homepage = homepage.error(problem);
-                }
+                let unnamed = Self::value(&self.name, cx).is_empty();
+                let name = noted(
+                    Field::new("integrations.name", &self.name).label(t!("integrations-app-name")),
+                    tried(unnamed.then(|| t!("integrations-app-name-missing"))),
+                    None,
+                );
+                let homepage = noted(
+                    Field::new("integrations.homepage", &self.homepage)
+                        .label(t!("integrations-homepage")),
+                    tried(url_problem(&Self::value(&self.homepage, cx))),
+                    None,
+                );
                 let icon = Field::new("integrations.icon", &self.icon)
                     .label(t!("integrations-icon"))
                     .description(t!("integrations-icon-hint"));
-                let mut callbacks = Field::new("integrations.callbacks", &self.callbacks)
+                let callbacks = Field::new("integrations.callbacks", &self.callbacks)
                     .label(t!("integrations-app-callbacks"));
-                callbacks = match callbacks_problem(&split_list(&Self::value(&self.callbacks, cx)))
-                    .filter(|_| self.tried)
-                {
-                    Some(problem) => callbacks.error(problem),
-                    None => callbacks.description(t!("integrations-app-callbacks-hint")),
-                };
+                let callbacks = noted(
+                    callbacks,
+                    tried(callbacks_problem(&split_list(&Self::value(
+                        &self.callbacks,
+                        cx,
+                    )))),
+                    Some(t!("integrations-app-callbacks-hint")),
+                );
                 let trusted = style::row(&theme, 2.)
                     .child(
                         Checkbox::new("integrations.trusted")
@@ -1500,60 +1427,48 @@ impl IntegrationsView {
                     user_problem,
                     password_problem,
                     audiences_problem,
-                ] = self
-                    .connection_problems(cx)
-                    .map(|problem| problem.filter(|_| self.tried));
+                ] = self.connection_problems(cx).map(tried);
                 let editing = self.editing.is_some();
-                let with = |field: Field, problem: Option<SharedString>| match problem {
-                    Some(problem) => field.error(problem),
-                    None => field,
-                };
-                let name = with(
+                let kept = || editing.then(|| t!("integrations-keep-secret"));
+                let name = noted(
                     Field::new("integrations.name", &self.name).label(t!("integrations-name")),
                     name_problem,
+                    None,
                 );
-                let client_id = with(
+                let client_id = noted(
                     Field::new("integrations.client-id", &self.client_id)
                         .label(t!("integrations-client-id")),
                     id_problem,
+                    None,
                 );
                 let client_secret = Field::new("integrations.client-secret", &self.client_secret)
                     .label(t!("integrations-client-secret"));
-                let client_secret = match secret_problem {
-                    Some(problem) => client_secret.error(problem),
-                    None if editing => client_secret.description(t!("integrations-keep-secret")),
-                    None => client_secret,
-                };
-                let token_url = with(
+                let client_secret = noted(client_secret, secret_problem, kept());
+                let token_url = noted(
                     Field::new("integrations.token-url", &self.token_url)
                         .label(t!("integrations-token-url")),
                     url_problem,
+                    None,
                 );
-                let grant = Field::from_control(
-                    "integrations.grant",
-                    Select::new(&self.grant).aria_label(t!("integrations-grant")),
-                )
-                .label(t!("integrations-grant"));
+                let grant = pick("integrations.grant", &self.grant, t!("integrations-grant"));
                 let password = Self::choice(&self.grant, cx) == PASSWORD_GRANT;
-                let grant_user = with(
+                let grant_user = noted(
                     Field::new("integrations.grant-user", &self.grant_user)
                         .label(t!("integrations-grant-user")),
                     user_problem,
+                    None,
                 );
                 let grant_password =
                     Field::new("integrations.grant-password", &self.grant_password)
                         .label(t!("integrations-grant-password-label"));
-                let grant_password = match password_problem {
-                    Some(problem) => grant_password.error(problem),
-                    None if editing => grant_password.description(t!("integrations-keep-secret")),
-                    None => grant_password,
-                };
+                let grant_password = noted(grant_password, password_problem, kept());
                 let audiences = Field::new("integrations.audiences", &self.audiences)
                     .label(t!("integrations-audiences"));
-                let audiences = match audiences_problem {
-                    Some(problem) => audiences.error(problem),
-                    None => audiences.description(t!("integrations-audiences-hint")),
-                };
+                let audiences = noted(
+                    audiences,
+                    audiences_problem,
+                    Some(t!("integrations-audiences-hint")),
+                );
                 body.child(name)
                     .child(client_id)
                     .child(client_secret)
@@ -1568,14 +1483,11 @@ impl IntegrationsView {
             }
             Kind::Bots => {
                 let username_now = Self::value(&self.username, cx);
-                let mut username = Field::new("integrations.username", &self.username)
+                let username = Field::new("integrations.username", &self.username)
                     .label(t!("integrations-username"));
-                username = match username_problem(&username_now)
-                    .filter(|_| self.tried || !username_now.is_empty())
-                {
-                    Some(problem) => username.error(problem),
-                    None => username.description(t!("integrations-username-hint")),
-                };
+                let problem = username_problem(&username_now)
+                    .filter(|_| self.tried || !username_now.is_empty());
+                let username = noted(username, problem, Some(t!("integrations-username-hint")));
                 body.child(username)
                     .child(name)
                     .child(description)
@@ -1584,25 +1496,22 @@ impl IntegrationsView {
             Kind::Commands => {
                 let trigger_now = Self::value(&self.trigger, cx);
                 let url_now = Self::value(&self.url, cx);
-                let mut trigger = Field::new("integrations.trigger", &self.trigger)
+                let trigger = Field::new("integrations.trigger", &self.trigger)
                     .label(t!("integrations-trigger"));
-                trigger = match trigger_problem(&trigger_now)
-                    .filter(|_| self.tried || !trigger_now.is_empty())
-                {
-                    Some(problem) => trigger.error(problem),
-                    None => trigger.description(t!("integrations-trigger-hint")),
-                };
-                let mut url =
-                    Field::new("integrations.url", &self.url).label(t!("integrations-url"));
-                url = match url_problem(&url_now).filter(|_| self.tried) {
-                    Some(problem) => url.error(problem),
-                    None => url.description(t!("integrations-url-hint")),
-                };
-                let method = Field::from_control(
+                let problem =
+                    trigger_problem(&trigger_now).filter(|_| self.tried || !trigger_now.is_empty());
+                let trigger = noted(trigger, problem, Some(t!("integrations-trigger-hint")));
+                let url = Field::new("integrations.url", &self.url).label(t!("integrations-url"));
+                let url = noted(
+                    url,
+                    tried(url_problem(&url_now)),
+                    Some(t!("integrations-url-hint")),
+                );
+                let method = pick(
                     "integrations.method",
-                    Select::new(&self.method).aria_label(t!("integrations-method")),
-                )
-                .label(t!("integrations-method"));
+                    &self.method,
+                    t!("integrations-method"),
+                );
                 let autocomplete = style::row(&theme, 2.)
                     .child(
                         Checkbox::new("integrations.autocomplete")
@@ -1764,34 +1673,28 @@ impl IntegrationsView {
     }
 
     fn title(&self) -> (SharedString, SharedString) {
-        let editing = self.editing.is_some();
+        let titled = |add, edit| if self.editing.is_some() { edit } else { add };
         match (&self.mode, self.kind) {
             (Mode::List, _) => (
                 t!("integrations-title"),
                 t!("integrations-description-text"),
             ),
             (Mode::Form | Mode::Saving, Kind::Webhooks) => (
-                if editing {
-                    t!("integrations-edit-hook")
-                } else {
-                    t!("integrations-add-hook")
-                },
+                titled(t!("integrations-add-hook"), t!("integrations-edit-hook")),
                 t!("integrations-add-hook-text"),
             ),
             (Mode::Form | Mode::Saving, Kind::Outgoing) => (
-                if editing {
-                    t!("integrations-edit-outgoing")
-                } else {
-                    t!("integrations-add-outgoing")
-                },
+                titled(
+                    t!("integrations-add-outgoing"),
+                    t!("integrations-edit-outgoing"),
+                ),
                 t!("integrations-add-outgoing-text"),
             ),
             (Mode::Form | Mode::Saving, Kind::Commands) => (
-                if editing {
-                    t!("integrations-edit-command")
-                } else {
-                    t!("integrations-add-command")
-                },
+                titled(
+                    t!("integrations-add-command"),
+                    t!("integrations-edit-command"),
+                ),
                 t!("integrations-add-command-text"),
             ),
             (Mode::Created(_), Kind::Webhooks) => (
@@ -1810,11 +1713,7 @@ impl IntegrationsView {
                 (t!("integrations-add-token"), t!("integrations-token-text"))
             }
             (Mode::Form | Mode::Saving, Kind::Bots) => (
-                if editing {
-                    t!("integrations-edit-bot")
-                } else {
-                    t!("integrations-add-bot")
-                },
+                titled(t!("integrations-add-bot"), t!("integrations-edit-bot")),
                 t!("integrations-add-bot-text"),
             ),
             (Mode::Created(_), Kind::Bots) => {
@@ -1825,22 +1724,17 @@ impl IntegrationsView {
                 t!("integrations-new-secret-text"),
             ),
             (Mode::Form | Mode::Saving, Kind::Apps) => (
-                if editing {
-                    t!("integrations-edit-app")
-                } else {
-                    t!("integrations-add-app")
-                },
+                titled(t!("integrations-add-app"), t!("integrations-edit-app")),
                 t!("integrations-add-app-text"),
             ),
             (Mode::Created(_) | Mode::AppMade { .. }, Kind::Apps) => {
                 (t!("integrations-add-app"), t!("integrations-app-made-text"))
             }
             (Mode::Form | Mode::Saving | Mode::Created(_), Kind::Connections) => (
-                if editing {
-                    t!("integrations-edit-connection")
-                } else {
-                    t!("integrations-add-connection")
-                },
+                titled(
+                    t!("integrations-add-connection"),
+                    t!("integrations-edit-connection"),
+                ),
                 t!("integrations-add-connection-text"),
             ),
             (Mode::Secret(_), Kind::Apps) => (

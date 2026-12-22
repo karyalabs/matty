@@ -143,13 +143,10 @@ pub fn take_back(
     toasts: &Entity<crate::ui::toast::ToastState>,
     cx: &mut App,
 ) {
-    use matty_sync::{ChangeSet, CommandError};
-    let ChangeSet::Failed(CommandError::Server { action, .. } | CommandError::Offline { action }) =
-        change
-    else {
+    let matty_sync::ChangeSet::Failed(failure) = change else {
         return;
     };
-    let id = match *action {
+    let id = match failure.action().unwrap_or_default() {
         "move the thread" => "move-thread", // i18n-ignore: an action key
         "report the message" => "flag",     // i18n-ignore: an action key
         _ => return,

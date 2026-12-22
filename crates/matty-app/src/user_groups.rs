@@ -17,7 +17,7 @@ use matty_api::models::Group;
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::profile::UserProfile;
 use crate::style::{
-    self, TypeStyleExt as _, closes, col, id, metrics, muted_icon, one_line, outline, outline_sm,
+    self, TypeStyleExt as _, cancel, col, id, metrics, muted_icon, one_line, outline, outline_sm,
     primary, scaled,
 };
 use crate::t;
@@ -107,6 +107,26 @@ enum Showing {
     All,
     Mine,
     Archived,
+}
+
+impl Showing {
+    const ALL: [Self; 3] = [Self::All, Self::Mine, Self::Archived];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Mine => "mine",
+            Self::Archived => "archived",
+        }
+    }
+
+    fn label(self) -> SharedString {
+        match self {
+            Self::All => t!("user-groups-all"),
+            Self::Mine => t!("user-groups-mine"),
+            Self::Archived => t!("user-groups-archived"),
+        }
+    }
 }
 
 /// `@` suggestions for the groups whose handle starts with `query`
@@ -228,10 +248,30 @@ impl UserGroupsView {
         // Only custom groups take members from the app; the others follow
         // the directory they were synced from.
         let archived = group.delete_at != 0;
-        let membership =
-            (group.source == "custom" && !archived).then(|| UserGroups::is_mine(cx, &group.id));
-        let restore_id = group.id.clone();
+        let name = group.display_name.clone();
         let group_id = group.id.clone();
+        let action = if archived {
+            let event = UserGroupsEvent::Restore(group_id);
+            let named = t!("user-groups-restore-named", name = name);
+            Some(("restore", t!("user-groups-restore"), named, event))
+        } else if group.source == "custom" {
+            let join = !UserGroups::is_mine(cx, &group_id);
+            let (label, named) = if join {
+                (
+                    t!("user-groups-join"),
+                    t!("user-groups-join-named", name = name),
+                )
+            } else {
+                (
+                    t!("user-groups-leave"),
+                    t!("user-groups-leave-named", name = name),
+                )
+            };
+            let event = UserGroupsEvent::Membership { group_id, join };
+            Some(("membership", label, named, event))
+        } else {
+            None
+        };
         style::row(&theme, 3.)
             .id(id!("user-groups.{}", group.name))
             .role(gpui_kit::Role::Button)
@@ -269,61 +309,20 @@ impl UserGroupsView {
                     .muted(&theme)
                     .child(t!("user-groups-members", count = group.member_count)),
             )
-            .when_some(membership, |row, mine| {
+            .when_some(action, |row, (kind, label, named, event)| {
+                let id = format!("user-groups.{}.{kind}", group.name);
                 row.child(
                     // A click on the button must not also open the group.
                     div()
-                        .id(id!("user-groups.{}.membership-cell", group.name))
+                        .id(id!("{id}-cell"))
                         .flex_shrink_0()
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(
-                            outline_sm(
-                                id!("user-groups.{}.membership", group.name),
-                                if mine {
-                                    t!("user-groups-leave")
-                                } else {
-                                    t!("user-groups-join")
-                                },
-                            )
-                            .aria_label(if mine {
-                                t!("user-groups-leave-named", name = group.display_name.clone())
-                            } else {
-                                t!("user-groups-join-named", name = group.display_name.clone())
-                            })
-                            .on_click(cx.listener(
-                                move |_, _, _, cx| {
-                                    cx.stop_propagation();
-                                    cx.emit(UserGroupsEvent::Membership {
-                                        group_id: group_id.clone(),
-                                        join: !mine,
-                                    });
-                                },
-                            )),
-                        ),
-                )
-            })
-            .when(archived, |row| {
-                row.child(
-                    div()
-                        .id(id!("user-groups.{}.restore-cell", group.name))
-                        .flex_shrink_0()
-                        .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(
-                            outline_sm(
-                                id!("user-groups.{}.restore", group.name),
-                                t!("user-groups-restore"),
-                            )
-                            .aria_label(t!(
-                                "user-groups-restore-named",
-                                name = group.display_name.clone()
-                            ))
-                            .on_click(cx.listener(
-                                move |_, _, _, cx| {
-                                    cx.stop_propagation();
-                                    cx.emit(UserGroupsEvent::Restore(restore_id.clone()));
-                                },
-                            )),
-                        ),
+                        .child(outline_sm(id!("{id}"), label).aria_label(named).on_click(
+                            cx.listener(move |_, _, _, cx| {
+                                cx.stop_propagation();
+                                cx.emit(event.clone());
+                            }),
+                        )),
                 )
             })
     }
@@ -350,6 +349,9 @@ impl Render for UserGroupsView {
         };
         let any_archived =
             !UserGroups::archived(cx).is_empty() || self.showing == Showing::Archived;
+        let tabs = (Showing::ALL.into_iter())
+            .filter(|showing| *showing != Showing::Archived || any_archived)
+            .map(|s| Tab::new(id!("user-groups.tabs.{}", s.id()), s.id(), s.label()));
         col(&theme, 4.)
             .child(crate::style::heading(
                 &theme,
@@ -361,34 +363,11 @@ impl Render for UserGroupsView {
             .child(
                 Tabs::new("user-groups.tabs")
                     .aria_label(t!("user-groups-title"))
-                    .selected(match self.showing {
-                        Showing::All => "all",
-                        Showing::Mine => "mine",
-                        Showing::Archived => "archived",
-                    })
-                    .item(Tab::new(
-                        "user-groups.tabs.all",
-                        "all",
-                        t!("user-groups-all"),
-                    ))
-                    .item(Tab::new(
-                        "user-groups.tabs.mine",
-                        "mine",
-                        t!("user-groups-mine"),
-                    ))
-                    .when(any_archived, |tabs| {
-                        tabs.item(Tab::new(
-                            "user-groups.tabs.archived",
-                            "archived",
-                            t!("user-groups-archived"),
-                        ))
-                    })
+                    .selected(self.showing.id())
+                    .map(|bar| tabs.fold(bar, Tabs::item))
                     .on_change(cx.listener(move |this, value: &SharedString, _, cx| {
-                        this.showing = match value.as_ref() {
-                            "mine" => Showing::Mine,
-                            "archived" => Showing::Archived,
-                            _ => Showing::All,
-                        };
+                        let mut all = Showing::ALL.into_iter();
+                        this.showing = all.find(|s| *value == s.id()).unwrap_or_default();
                         cx.notify();
                     })),
             )
@@ -428,10 +407,11 @@ impl Render for UserGroupsView {
                             )
                         }),
                     )
-                    .child(
-                        outline("user-groups.close", t!("team-members-close"))
-                            .on_click(closes(&self.handle)),
-                    ),
+                    .child(cancel(
+                        "user-groups.close",
+                        t!("team-members-close"),
+                        &self.handle,
+                    )),
             )
     }
 }
@@ -919,10 +899,11 @@ impl Render for GroupEditorView {
                         )
                     })
                     .child(div().flex_1())
-                    .child(
-                        outline("group-editor.cancel", t!("group-editor-cancel"))
-                            .on_click(closes(&self.handle)),
-                    )
+                    .child(cancel(
+                        "group-editor.cancel",
+                        t!("group-editor-cancel"),
+                        &self.handle,
+                    ))
                     .child(
                         primary(
                             "group-editor.save",

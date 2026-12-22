@@ -13,8 +13,8 @@ use gpui_kit::{
 use crate::channel::{ChannelNotifications, NotifyLevel};
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{
-    self, TypeStyleExt as _, actions_row, closes, col, ghost, id, metrics, one_line, outline,
-    primary, row, scaled,
+    self, TypeStyleExt as _, actions_row, cancel, col, ghost, id, metrics, one_line, primary, row,
+    scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -41,43 +41,50 @@ pub enum ChannelField {
     ConvertGroup,
 }
 
+/// What the dialog says for one [`ChannelField`].
+struct FieldWords {
+    title: SharedString,
+    description: SharedString,
+    label: SharedString,
+    placeholder: SharedString,
+}
+
 impl ChannelField {
-    pub fn title(self) -> SharedString {
+    fn words(self) -> FieldWords {
         match self {
-            Self::Name => t!("channel-edit-name-title"),
-            Self::Header => t!("channel-edit-header-title"),
-            Self::Purpose => t!("channel-edit-purpose-title"),
-            Self::ConvertGroup => t!("channel-convert-group-title"),
+            Self::Name => FieldWords {
+                title: t!("channel-edit-name-title"),
+                description: t!("channel-edit-name-description"),
+                label: t!("channel-edit-name-label"),
+                placeholder: t!("channel-edit-name-placeholder"),
+            },
+            Self::Header => FieldWords {
+                title: t!("channel-edit-header-title"),
+                description: t!("channel-edit-header-description"),
+                label: t!("channel-edit-header-label"),
+                placeholder: t!("channel-edit-header-placeholder"),
+            },
+            Self::Purpose => FieldWords {
+                title: t!("channel-edit-purpose-title"),
+                description: t!("channel-edit-purpose-description"),
+                label: t!("channel-edit-purpose-label"),
+                placeholder: t!("channel-edit-purpose-placeholder"),
+            },
+            Self::ConvertGroup => FieldWords {
+                title: t!("channel-convert-group-title"),
+                description: t!("channel-convert-group-description"),
+                label: t!("channel-convert-group-label"),
+                placeholder: t!("channel-convert-group-placeholder"),
+            },
         }
+    }
+
+    pub fn title(self) -> SharedString {
+        self.words().title
     }
 
     fn needs_text(self) -> bool {
         matches!(self, Self::Name | Self::ConvertGroup)
-    }
-
-    fn save_label(self) -> SharedString {
-        match self {
-            Self::ConvertGroup => t!("channel-convert-group-save"),
-            _ => t!("channel-settings-save"),
-        }
-    }
-
-    fn description(self) -> SharedString {
-        match self {
-            Self::Name => t!("channel-edit-name-description"),
-            Self::Header => t!("channel-edit-header-description"),
-            Self::Purpose => t!("channel-edit-purpose-description"),
-            Self::ConvertGroup => t!("channel-convert-group-description"),
-        }
-    }
-
-    fn label(self) -> SharedString {
-        match self {
-            Self::Name => t!("channel-edit-name-label"),
-            Self::Header => t!("channel-edit-header-label"),
-            Self::Purpose => t!("channel-edit-purpose-label"),
-            Self::ConvertGroup => t!("channel-convert-group-label"),
-        }
     }
 
     /// Mattermost's limits.
@@ -86,15 +93,6 @@ impl ChannelField {
             Self::Name | Self::ConvertGroup => 64,
             Self::Header => 1024,
             Self::Purpose => 250,
-        }
-    }
-
-    fn placeholder(self) -> SharedString {
-        match self {
-            Self::Name => t!("channel-edit-name-placeholder"),
-            Self::Header => t!("channel-edit-header-placeholder"),
-            Self::Purpose => t!("channel-edit-purpose-placeholder"),
-            Self::ConvertGroup => t!("channel-convert-group-placeholder"),
         }
     }
 }
@@ -214,7 +212,7 @@ impl ChannelEditView {
         self.url_prefix = None;
         self.input.update(cx, |input, cx| {
             input.set_value(current, window, cx);
-            input.set_placeholder(field.placeholder(), window, cx);
+            input.set_placeholder(field.words().placeholder, window, cx);
         });
         self.handle.open(window, cx);
         self.focus_input = true;
@@ -413,10 +411,19 @@ impl Render for ChannelEditView {
             self.input.focus_soon(window, cx);
         }
         let field = self.field;
+        let words = field.words();
+        let (hint, save) = if field == ChannelField::ConvertGroup {
+            (
+                t!("channel-convert-group-enter-hint"),
+                t!("channel-convert-group-save"),
+            )
+        } else {
+            (t!("channel-edit-enter-hint"), t!("channel-settings-save"))
+        };
         let len = self.value(cx).chars().count();
         let over = len > field.max_len();
         let count = t!("channel-edit-count", len = len, max = field.max_len());
-        let mut input = Field::new("channel.edit.input", &self.input).label(field.label());
+        let mut input = Field::new("channel.edit.input", &self.input).label(words.label);
         if over {
             input = input.error(t!("channel-edit-too-long", max = field.max_len()));
         } else {
@@ -426,8 +433,8 @@ impl Render for ChannelEditView {
             .child(crate::style::heading(
                 &theme,
                 "channel.edit",
-                field.title(),
-                field.description(),
+                words.title,
+                words.description,
                 cx,
             ))
             .child(input)
@@ -438,25 +445,18 @@ impl Render for ChannelEditView {
                 h_flex()
                     .justify_between()
                     .pt(theme.space(2.))
-                    .child(
-                        div()
-                            .muted(&theme)
-                            .child(if field == ChannelField::ConvertGroup {
-                                t!("channel-convert-group-enter-hint")
-                            } else {
-                                t!("channel-edit-enter-hint")
-                            }),
-                    )
+                    .child(div().muted(&theme).child(hint))
                     .child(
                         div()
                             .flex()
                             .gap(theme.space(2.))
+                            .child(cancel(
+                                "channel.edit.cancel",
+                                t!("channel-settings-cancel"),
+                                &self.handle,
+                            ))
                             .child(
-                                outline("channel.edit.cancel", t!("channel-settings-cancel"))
-                                    .on_click(closes(&self.handle)),
-                            )
-                            .child(
-                                primary("channel.edit.save", field.save_label())
+                                primary("channel.edit.save", save)
                                     .disabled(!self.can_save(cx))
                                     .on_click(
                                         cx.listener(|this, _, window, cx| this.save(window, cx)),
@@ -743,10 +743,11 @@ impl Render for BannerView {
             .children(self.preview(&theme, cx))
             .child(
                 actions_row(&theme)
-                    .child(
-                        outline("channel.banner-edit.cancel", t!("channel-settings-cancel"))
-                            .on_click(closes(&self.handle)),
-                    )
+                    .child(cancel(
+                        "channel.banner-edit.cancel",
+                        t!("channel-settings-cancel"),
+                        &self.handle,
+                    ))
                     .child(
                         primary("channel.banner-edit.save", t!("channel-settings-save"))
                             .disabled(!self.can_save(cx))
@@ -1412,13 +1413,11 @@ impl Render for NotificationsView {
                         )
                         .child(div().flex_1())
                     })
-                    .child(
-                        outline(
-                            "channel.notifications.cancel",
-                            t!("channel-settings-cancel"),
-                        )
-                        .on_click(closes(&self.handle)),
-                    )
+                    .child(cancel(
+                        "channel.notifications.cancel",
+                        t!("channel-settings-cancel"),
+                        &self.handle,
+                    ))
                     .child(
                         primary("channel.notifications.save", t!("channel-settings-save"))
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),

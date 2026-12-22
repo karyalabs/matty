@@ -10,9 +10,7 @@ use gpui_kit::{
 };
 
 use crate::fields::{FocusSoon as _, TextEntity as _};
-use crate::style::{
-    TypeStyleExt as _, actions_row, closes, col, outline, outline_sm, primary, row,
-};
+use crate::style::{TypeStyleExt as _, actions_row, cancel, col, outline_sm, primary, row};
 use crate::t;
 use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_title},
@@ -185,10 +183,11 @@ impl Render for FileRename {
             })
             .child(
                 actions_row(&theme)
-                    .child(
-                        outline("file-rename.cancel", t!("file-rename-cancel"))
-                            .on_click(closes(&self.handle)),
-                    )
+                    .child(cancel(
+                        "file-rename.cancel",
+                        t!("file-rename-cancel"),
+                        &self.handle,
+                    ))
                     .child(
                         primary("file-rename.save", t!("file-rename-save"))
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),

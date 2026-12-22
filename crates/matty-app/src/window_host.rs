@@ -9,19 +9,20 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::{ClipboardItem, Context, Entity, SharedString, Task, Window};
+use gpui_kit::{App, ClipboardItem, Context, Entity, Image, SharedString, Task, Window};
 use matty_api::ChannelPatch;
 use matty_sync::{Command, Request};
 
 use crate::attachments::{AttachmentStatus, Downloads, FileDownload};
 use crate::channel::{ChannelEvent, ChannelView, RemindAt};
 use crate::embeds::send_props;
-use crate::live::{ChannelUpdate, Live, TYPING_FOR, TypingLeft, UploadJob};
+use crate::live::{ChannelUpdate, Live, TYPING_FOR, TypingLeft, Update, UploadJob};
+use crate::main_window::PREVIEW_SERVER;
 use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView};
 use crate::send_online::Keep;
 use crate::surface::{PostEvent, PostHost};
-use crate::t;
 use crate::ui::toast::{Notice, ToastState};
+use crate::{channel, main_window, nudges, preview, send_online, settings, t};
 
 /// A message on its way out of a composer.
 pub(crate) struct Outgoing<'a> {
@@ -84,7 +85,7 @@ pub(crate) fn update_posts(
 pub(crate) fn show_files(
     pane: &Entity<RightPaneView>,
     files: Vec<crate::right_pane::FoundFile>,
-    cx: &mut gpui_kit::App,
+    cx: &mut App,
 ) {
     pane.update(cx, |pane, cx| {
         let Some(RightPaneContent::ChannelFiles {
@@ -109,7 +110,7 @@ pub(crate) fn show_search(
     pane: &Entity<RightPaneView>,
     model: crate::right_pane::SearchModel,
     window: &mut Window,
-    cx: &mut gpui_kit::App,
+    cx: &mut App,
 ) {
     pane.update(cx, |pane, cx| {
         if matches!(pane.content(), Some(RightPaneContent::Search(shown)) if shown.query == model.query)
@@ -126,9 +127,9 @@ pub(crate) trait WindowHost: Sized + 'static {
     fn live_mut(&mut self) -> Option<&mut Live>;
     fn toasts(&self) -> &Entity<ToastState>;
     /// The account signed in here, for what the settings keep by account.
-    fn account_key(&self, cx: &gpui_kit::App) -> Option<String>;
+    fn account_key(&self, cx: &App) -> Option<String>;
     /// The channel `view` shows, which what it asks for is about.
-    fn channel_of(&self, view: &Entity<ChannelView>, cx: &gpui_kit::App) -> Option<SharedString>;
+    fn channel_of(&self, view: &Entity<ChannelView>, cx: &App) -> Option<SharedString>;
     /// The channel of a post sync doesn't know.
     fn fallback_channel(&self) -> Option<SharedString>;
     /// The file whose public link this window asked for.
@@ -154,12 +155,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     /// The user changed something of the channel on screen.
     fn channel_changed(&mut self, _cx: &mut Context<Self>) {}
 
-    fn show_update(
-        &mut self,
-        update: crate::live::Update,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    );
+    fn show_update(&mut self, update: Update, window: &mut Window, cx: &mut Context<Self>);
     fn open_link(&mut self, url: SharedString, window: &mut Window, cx: &mut Context<Self>);
     fn mark_unread(&mut self, post: &str, cx: &mut Context<Self>);
     fn view_later(&mut self, window: &mut Window, cx: &mut Context<Self>);
@@ -260,7 +256,7 @@ pub(crate) trait WindowHost: Sized + 'static {
         text: SharedString,
         label: SharedString,
         seconds: u64,
-        undo: impl Fn(&mut gpui_kit::App) + 'static,
+        undo: impl Fn(&mut App) + 'static,
         cx: &mut Context<Self>,
     ) {
         let notice = Notice::new(text)
@@ -292,8 +288,8 @@ pub(crate) trait WindowHost: Sized + 'static {
             live.permalink(&channel, post_id)
         });
         link.or_else(|| {
-            let server = crate::main_window::PREVIEW_SERVER;
-            crate::preview::enabled().then(|| format!("{server}/matty/pl/{post_id}"))
+            let server = PREVIEW_SERVER;
+            preview::enabled().then(|| format!("{server}/matty/pl/{post_id}"))
         })
     }
 
@@ -308,7 +304,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     fn copy_titled_link(&mut self, post_id: &str, text: &str, cx: &mut Context<Self>) {
         let link = self
             .permalink(post_id)
-            .map(|link| crate::channel::titled_link(text, &link));
+            .map(|link| channel::titled_link(text, &link));
         self.copy_found_link(link, cx);
     }
 
@@ -319,7 +315,7 @@ pub(crate) trait WindowHost: Sized + 'static {
             .iter()
             .map(|(post, text)| {
                 self.permalink(post)
-                    .map(|link| crate::channel::titled_link(text, &link))
+                    .map(|link| channel::titled_link(text, &link))
             })
             .collect();
         match lines {
@@ -329,7 +325,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     }
 
     fn copy_checklist(&mut self, items: &[crate::channel::ChecklistItem], cx: &mut Context<Self>) {
-        match crate::channel::checklist(items, |post| self.permalink(post)) {
+        match channel::checklist(items, |post| self.permalink(post)) {
             Some(text) => self.copy(text, t!("notice-checklist-copied"), cx),
             None => self.say_link_failed(cx),
         }
@@ -348,8 +344,8 @@ pub(crate) trait WindowHost: Sized + 'static {
             .live()
             .and_then(|live| live.channel_link(channel_id))
             .or_else(|| {
-                let server = crate::main_window::PREVIEW_SERVER;
-                crate::preview::enabled().then(|| format!("{server}/matty/channels/{channel_id}"))
+                let server = PREVIEW_SERVER;
+                preview::enabled().then(|| format!("{server}/matty/channels/{channel_id}"))
             });
         self.copy_found_link(link, cx);
     }
@@ -363,7 +359,7 @@ pub(crate) trait WindowHost: Sized + 'static {
 
     /// Opens the user's new-issue link filled in from a post (#1876).
     fn open_issue(&mut self, post_id: &str, text: &str, cx: &mut Context<Self>) {
-        let template = crate::settings::get(cx).issue_link.clone();
+        let template = settings::get(cx).issue_link.clone();
         let link = self.permalink(post_id).unwrap_or_default();
         if let Some(url) = crate::issue_link::new_issue_url(&template, text, &link) {
             cx.open_url(&url);
@@ -408,7 +404,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     fn copy_file_image(
         &mut self,
         file_id: &SharedString,
-        preview: Option<Arc<gpui_kit::Image>>,
+        preview: Option<Arc<Image>>,
         cx: &mut Context<Self>,
     ) {
         let image = match self.live_mut() {
@@ -421,9 +417,9 @@ pub(crate) trait WindowHost: Sized + 'static {
     }
 
     /// Puts `image` on the clipboard, or says it couldn't.
-    fn copy_image(&self, image: &Arc<gpui_kit::Image>, cx: &mut Context<Self>) {
+    fn copy_image(&self, image: &Arc<Image>, cx: &mut Context<Self>) {
         let toasts = self.toasts().downgrade();
-        let failed = crate::main_window::copy_image_failed;
+        let failed = main_window::copy_image_failed;
         crate::post_row::copy_image(
             image,
             move |cx| {
@@ -462,8 +458,7 @@ pub(crate) trait WindowHost: Sized + 'static {
             tracing::warn!(%file_id, "no such file on screen");
             return;
         };
-        let folder =
-            crate::main_window::download_folder(crate::settings::get(cx).download_folder.clone());
+        let folder = main_window::download_folder(settings::get(cx).download_folder.clone());
         crate::attachments::RecentDownloads::started(cx, file_id.clone(), name.clone().into());
         live.send(Command::Download {
             file_id: file_id.to_string(),
@@ -480,7 +475,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     /// Downloads `file_id` without opening it, or shows it in its folder
     /// when it is saved already.
     fn save_file(&mut self, file_id: &SharedString, cx: &mut Context<Self>) {
-        if crate::main_window::starts_save(file_id, cx) {
+        if main_window::starts_save(file_id, cx) {
             self.download_file(file_id, cx);
         }
     }
@@ -585,7 +580,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     ) {
         let account = self.account_key(cx);
         let live = self.live();
-        if let Some(notice) = crate::send_online::keep(view, text, how, account, live, window, cx) {
+        if let Some(notice) = send_online::keep(view, text, how, account, live, window, cx) {
             self.say("kept-text", notice, cx);
         }
         self.text_kept(cx);
@@ -605,7 +600,7 @@ pub(crate) trait WindowHost: Sized + 'static {
             }),
             // The server makes no previews.
             Some(_) => {}
-            None if crate::preview::enabled() => show(crate::preview::link_card(url), cx),
+            None if preview::enabled() => show(preview::link_card(url), cx),
             None => {}
         }
     }
@@ -628,11 +623,11 @@ pub(crate) trait WindowHost: Sized + 'static {
             if pending.is_empty() {
                 pending = live
                     .me_user()
-                    .map(|me| crate::nudges::pending_id(&me.id))
+                    .map(|me| nudges::pending_id(&me.id))
                     .unwrap_or_default();
             }
             if !pending.is_empty() {
-                crate::nudges::arm_pending(&pending, &send.channel, &send.root, send.text, due, cx);
+                nudges::arm_pending(&pending, &send.channel, &send.root, send.text, due, cx);
             }
         }
         let Some(live) = self.live_mut() else {
@@ -680,7 +675,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     }
 
     fn discard(&self, post: &SharedString, cx: &mut Context<Self>) {
-        crate::nudges::cancel(post, cx);
+        nudges::cancel(post, cx);
         self.send(Command::Discard {
             pending_post_id: post.to_string(),
         });
@@ -695,7 +690,7 @@ pub(crate) trait WindowHost: Sized + 'static {
     /// Does what `act` asks of sync and shows what that changed.
     fn act(
         &mut self,
-        act: impl FnOnce(&mut Live) -> crate::live::Update,
+        act: impl FnOnce(&mut Live) -> Update,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -714,18 +709,12 @@ pub(crate) trait WindowHost: Sized + 'static {
 
     /// What the last change means for the uploads, copies and links this
     /// window asked for, and what the server refused it.
-    fn apply_answers(
-        &mut self,
-        update: &mut crate::live::Update,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn apply_answers(&mut self, update: &mut Update, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(image) = update.copy_image.take() {
             self.copy_image(&image, cx);
         }
         if update.copy_failed {
-            self.toasts()
-                .update(cx, crate::main_window::copy_image_failed);
+            self.toasts().update(cx, main_window::copy_image_failed);
         }
         if let Some((id, status)) = update.upload.take() {
             self.set_upload_status(&id, status, window, cx);
@@ -894,7 +883,7 @@ pub(crate) trait WindowHost: Sized + 'static {
             }
             ChannelEvent::CancelHeld => {
                 if let Some(channel) = &here {
-                    crate::send_online::drop_newest(channel, cx);
+                    send_online::drop_newest(channel, cx);
                 }
             }
             ChannelEvent::CopyChannelLink => {
@@ -932,7 +921,7 @@ pub(crate) trait WindowHost: Sized + 'static {
             }
             ChannelEvent::Typing { root } => {
                 // The user may have asked not to show others when they type.
-                if crate::settings::get(cx).send_typing {
+                if settings::get(cx).send_typing {
                     self.send_for(&here, |channel_id| Command::Typing {
                         channel_id,
                         parent_id: root.as_ref().map(ToString::to_string).unwrap_or_default(),
@@ -1173,18 +1162,18 @@ pub(crate) trait WindowHost: Sized + 'static {
                 let Some(live) = self.live() else {
                     return;
                 };
-                let found = crate::main_window::thread_emails(live, ids);
+                let found = main_window::thread_emails(live, ids);
                 if !found.0.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(found.0.join(", ")));
                 }
-                let text = crate::main_window::thread_emails_notice(&found, *partial);
+                let text = main_window::thread_emails_notice(&found, *partial);
                 self.say("channel-notice", text, cx);
             }
             RightPaneEvent::MentionPeople { ids, partial } => {
                 let Some(live) = self.live() else {
                     return;
                 };
-                let notice = match crate::main_window::thread_mentions(live, ids) {
+                let notice = match main_window::thread_mentions(live, ids) {
                     Some((text, cut)) => {
                         pane.update(cx, |pane, cx| pane.append_to_reply(&text, window, cx));
                         if cut {

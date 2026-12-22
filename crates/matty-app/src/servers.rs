@@ -12,7 +12,9 @@
 
 use gpui_kit::Context;
 
+use crate::live;
 use crate::settings::{SavedAccount, Settings, SettingsStore};
+use crate::style::Preset;
 
 impl SavedAccount {
     /// Fills the keys a server saved before #206 lacks, from the address
@@ -48,7 +50,7 @@ impl SavedAccount {
     /// What the rail and its tooltip call the server.
     pub fn label(&self) -> &str {
         if self.name.is_empty() {
-            crate::live::url_host(&self.server)
+            live::url_host(&self.server)
         } else {
             &self.name
         }
@@ -108,7 +110,7 @@ impl Settings {
             .iter()
             .find(|recent| recent.url.eq_ignore_ascii_case(url))
             .map_or_else(
-                || crate::live::url_host(url).to_owned(),
+                || live::url_host(url).to_owned(),
                 |recent| recent.name.clone(),
             )
     }
@@ -197,12 +199,10 @@ impl Settings {
 
     /// The style the signed-in server shows in, when the user chose one
     /// for it (#1694).
-    pub fn server_style(&self) -> Option<crate::style::Preset> {
+    pub fn server_style(&self) -> Option<Preset> {
         let key = self.account.as_ref()?.data_key();
         let id = self.server_styles.get(&key)?;
-        crate::style::Preset::ALL
-            .into_iter()
-            .find(|preset| preset.id() == id)
+        Preset::ALL.into_iter().find(|preset| preset.id() == id)
     }
 
     /// Where the current server sits on the rail.

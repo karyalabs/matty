@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 
 use super::style_editor::{StyleCard, custom_or_seed, reset_accent_picker};
-use crate::settings::{Settings, SettingsStore, ThemeSource};
+use crate::settings::{self, Settings, ThemeSource};
 use crate::style::share::{self, Fonts, ImportError};
 use crate::style::{self, Preset, StyleSpec, TypeStyleExt as _, col};
 use crate::t;
@@ -162,23 +162,21 @@ pub(super) fn preset_name(preset: Preset) -> SharedString {
 }
 
 /// Makes the saved style `name` the one on screen, with its fonts.
-fn use_saved(store: &Entity<SettingsStore>, name: &str, cx: &mut App) {
-    store.update(cx, |store, cx| {
-        store.update(cx, |s| {
-            let Some(saved) = s
-                .saved_styles
-                .iter()
-                .find(|saved| saved.name == name)
-                .cloned()
-            else {
-                return;
-            };
-            s.custom_style = Some(saved.style);
-            s.ui_font = saved.fonts.ui_font;
-            s.code_font = saved.fonts.code_font;
-            s.selected_style = Some(saved.name);
-            s.theme_source = ThemeSource::Custom;
-        })
+fn use_saved(name: &str, cx: &mut App) {
+    settings::change(cx, |s| {
+        let Some(saved) = s
+            .saved_styles
+            .iter()
+            .find(|saved| saved.name == name)
+            .cloned()
+        else {
+            return;
+        };
+        s.custom_style = Some(saved.style);
+        s.ui_font = saved.fonts.ui_font;
+        s.code_font = saved.fonts.code_font;
+        s.selected_style = Some(saved.name);
+        s.theme_source = ThemeSource::Custom;
     });
     reset_accent_picker(cx);
 }
@@ -187,14 +185,13 @@ fn use_saved(store: &Entity<SettingsStore>, name: &str, cx: &mut App) {
 /// it, holding the Mattermost theme it was pasted as, if any. Says so, or
 /// that the library is full; returns the name it saved.
 fn save_new(
-    store: &Entity<SettingsStore>,
     base: &str,
     style: StyleSpec,
     fonts: Fonts,
     mattermost: Option<&crate::mattermost_theme::Theme>,
     cx: &mut App,
 ) -> Option<String> {
-    let settings = store.read(cx).get().clone();
+    let settings = settings::get(cx).clone();
     let name = share::unused_name(&settings.saved_styles, &share::clean_name(base));
     let mut saved = settings.saved_styles.clone();
     let entry = share::SavedStyle {
@@ -207,15 +204,13 @@ fn save_new(
         say(t!("prefs-styles-full", count = share::SAVED_MAX), true, cx);
         return None;
     }
-    store.update(cx, |store, cx| {
-        store.update(cx, |s| {
-            s.saved_styles = saved;
-            s.custom_style = Some(style);
-            s.ui_font = fonts.ui_font;
-            s.code_font = fonts.code_font;
-            s.selected_style = Some(name.clone());
-            s.theme_source = ThemeSource::Custom;
-        })
+    settings::change(cx, |s| {
+        s.saved_styles = saved;
+        s.custom_style = Some(style);
+        s.ui_font = fonts.ui_font;
+        s.code_font = fonts.code_font;
+        s.selected_style = Some(name.clone());
+        s.theme_source = ThemeSource::Custom;
     });
     reset_accent_picker(cx);
     say(t!("prefs-styles-saved", name = name.clone()), false, cx);
@@ -223,40 +218,34 @@ fn save_new(
 }
 
 /// "New style from <current>": a saved copy of the style on screen.
-pub(super) fn new_style(store: &Entity<SettingsStore>, cx: &mut App) {
-    let settings = store.read(cx).get().clone();
+pub(super) fn new_style(cx: &mut App) {
+    let settings = settings::get(cx).clone();
     let (style, name) = shown(&settings, cx);
     let base = t!("prefs-styles-copy-name", name = name).to_string();
-    save_new(store, &base, style, Fonts::of(&settings), None, cx);
+    save_new(&base, style, Fonts::of(&settings), None, cx);
 }
 
 /// Changes the style on screen. A saved style changes in place; a preset,
 /// a Mattermost theme or an unnamed style is first saved as "<name> copy",
 /// a Matty style from the nearest one, which then changes (spec §1.3, fork
 /// semantics).
-pub(super) fn edit_style(
-    store: &Entity<SettingsStore>,
-    change: impl FnOnce(StyleSpec) -> StyleSpec,
-    cx: &mut App,
-) {
-    let settings = store.read(cx).get().clone();
+pub(super) fn edit_style(change: impl FnOnce(StyleSpec) -> StyleSpec, cx: &mut App) {
+    let settings = settings::get(cx).clone();
     if let Some(saved) = selected(&settings).filter(|saved| saved.mattermost_theme.is_none()) {
         let name = saved.name.clone();
-        store.update(cx, |store, cx| {
-            store.update(cx, |s| {
-                let style = change(custom_or_seed(s));
-                s.custom_style = Some(style);
-                s.selected_style = Some(name.clone());
-                if let Some(saved) = s.saved_styles.iter_mut().find(|saved| saved.name == name) {
-                    saved.style = style;
-                }
-            })
+        settings::change(cx, |s| {
+            let style = change(custom_or_seed(s));
+            s.custom_style = Some(style);
+            s.selected_style = Some(name.clone());
+            if let Some(saved) = s.saved_styles.iter_mut().find(|saved| saved.name == name) {
+                saved.style = style;
+            }
         });
         return;
     }
     let (base, name) = shown(&settings, cx);
     let copy = t!("prefs-styles-copy-name", name = name).to_string();
-    save_new(store, &copy, change(base), Fonts::of(&settings), None, cx);
+    save_new(&copy, change(base), Fonts::of(&settings), None, cx);
 }
 
 /// Keeps the saved style in use in step with the fonts, which are part of
@@ -274,9 +263,9 @@ pub(super) fn fonts_changed(settings: &mut Settings) {
 }
 
 /// Renames the saved style `from`; a clash or an empty name keeps it.
-pub(super) fn rename(store: &Entity<SettingsStore>, from: &str, to: &str, cx: &mut App) {
+pub(super) fn rename(from: &str, to: &str, cx: &mut App) {
     let to = share::clean_name(to);
-    let settings = store.read(cx).get();
+    let settings = settings::get(cx);
     let clash = settings
         .saved_styles
         .iter()
@@ -285,42 +274,38 @@ pub(super) fn rename(store: &Entity<SettingsStore>, from: &str, to: &str, cx: &m
         return;
     }
     let from = from.to_owned();
-    store.update(cx, |store, cx| {
-        store.update(cx, |s| {
-            if let Some(saved) = s.saved_styles.iter_mut().find(|saved| saved.name == from) {
-                saved.name = to.clone();
-            }
-            if s.selected_style.as_deref() == Some(from.as_str()) {
-                s.selected_style = Some(to.clone());
-            }
-        })
+    settings::change(cx, |s| {
+        if let Some(saved) = s.saved_styles.iter_mut().find(|saved| saved.name == from) {
+            saved.name = to.clone();
+        }
+        if s.selected_style.as_deref() == Some(from.as_str()) {
+            s.selected_style = Some(to.clone());
+        }
     });
     say(t!("prefs-styles-renamed", name = to), false, cx);
 }
 
 /// Deletes the saved style `name`. Deleting the one in use shows Graphite.
-pub(super) fn delete(store: &Entity<SettingsStore>, name: &str, cx: &mut App) {
+pub(super) fn delete(name: &str, cx: &mut App) {
     let name = name.to_owned();
-    store.update(cx, |store, cx| {
-        store.update(cx, |s| {
-            s.saved_styles.retain(|saved| saved.name != name);
-            if s.selected_style.as_deref() == Some(name.as_str()) {
-                s.selected_style = None;
-                s.theme_source = ThemeSource::Matty;
-            }
-        })
+    settings::change(cx, |s| {
+        s.saved_styles.retain(|saved| saved.name != name);
+        if s.selected_style.as_deref() == Some(name.as_str()) {
+            s.selected_style = None;
+            s.theme_source = ThemeSource::Matty;
+        }
     });
     say(t!("prefs-styles-deleted", name = name), false, cx);
 }
 
 /// Reads `text` as a style or Mattermost theme and saves it.
-fn import_text(store: &Entity<SettingsStore>, text: Option<String>, cx: &mut App) {
+fn import_text(text: Option<String>, cx: &mut App) {
     let result = text
         .as_deref()
         .map_or(Err(ImportError::NotAStyle), share::import);
     match result {
         Ok(imported) => {
-            let settings = store.read(cx).get().clone();
+            let settings = settings::get(cx).clone();
             let fonts = imported
                 .fonts
                 .clone()
@@ -330,7 +315,6 @@ fn import_text(store: &Entity<SettingsStore>, text: Option<String>, cx: &mut App
                 .clone()
                 .unwrap_or_else(|| t!("prefs-styles-imported-name").to_string());
             save_new(
-                store,
                 &base,
                 imported.style,
                 fonts,
@@ -364,52 +348,33 @@ fn shown_text(settings: &Settings, cx: &App) -> (String, String) {
     (text, name)
 }
 
-pub(super) fn copy_style(store: &Entity<SettingsStore>, cx: &mut App) {
-    let settings = store.read(cx).get().clone();
+pub(super) fn copy_style(cx: &mut App) {
+    let settings = settings::get(cx).clone();
     let (text, _) = shown_text(&settings, cx);
     cx.write_to_clipboard(ClipboardItem::new_string(text));
     say(t!("prefs-styles-copied"), false, cx);
 }
 
-pub(super) fn paste_style(store: &Entity<SettingsStore>, cx: &mut App) {
+pub(super) fn paste_style(cx: &mut App) {
     let text = cx.read_from_clipboard().and_then(|item| item.text());
-    import_text(store, text, cx);
+    import_text(text, cx);
 }
 
-pub(super) fn save_file(store: &Entity<SettingsStore>, cx: &mut App) {
-    let settings = store.read(cx).get().clone();
+pub(super) fn save_file(cx: &mut App) {
+    let settings = settings::get(cx).clone();
     let (text, name) = shown_text(&settings, cx);
-    let answer = cx.prompt_for_new_path(
-        &start_folder(&settings),
-        Some(&share::file_name(Some(&name))),
-    );
-    cx.spawn(async move |cx| {
-        let Ok(Ok(Some(path))) = answer.await else {
-            return;
-        };
-        let written = std::fs::write(&path, text);
-        cx.update(|cx| match written {
-            Ok(()) => {
-                let file = path
-                    .file_name()
-                    .map(|f| f.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                say(t!("prefs-styles-file-saved", file = file), false, cx)
-            }
-            Err(error) => {
-                tracing::warn!(%error, "could not save the style");
-                say(t!("prefs-styles-file-failed"), true, cx)
-            }
-        });
-    })
-    .detach();
+    save_text(&share::file_name(Some(&name)), text, cx);
 }
 
 /// Saves this computer's settings to a file for another one (#1587).
-pub(super) fn save_settings_file(store: &Entity<SettingsStore>, cx: &mut App) {
-    let settings = store.read(cx).get().clone();
-    let text = crate::settings::export_text(&settings);
-    let answer = cx.prompt_for_new_path(&start_folder(&settings), Some("matty-settings.json"));
+pub(super) fn save_settings_file(cx: &mut App) {
+    let text = settings::export_text(settings::get(cx));
+    save_text("matty-settings.json", text, cx);
+}
+
+/// Asks where to keep `text`, writes it there and says how that went.
+fn save_text(suggested: &str, text: String, cx: &mut App) {
+    let answer = cx.prompt_for_new_path(&start_folder(settings::get(cx)), Some(suggested));
     cx.spawn(async move |cx| {
         let Ok(Ok(Some(path))) = answer.await else {
             return;
@@ -424,7 +389,7 @@ pub(super) fn save_settings_file(store: &Entity<SettingsStore>, cx: &mut App) {
                 say(t!("prefs-styles-file-saved", file = file), false, cx)
             }
             Err(error) => {
-                tracing::warn!(%error, "could not save the settings");
+                tracing::warn!(%error, "could not save the file");
                 say(t!("prefs-styles-file-failed"), true, cx)
             }
         });
@@ -434,73 +399,50 @@ pub(super) fn save_settings_file(store: &Entity<SettingsStore>, cx: &mut App) {
 
 /// Takes settings from a file another computer saved, keeping this one's
 /// servers, windows and folders.
-pub(super) fn open_settings_file(store: &Entity<SettingsStore>, cx: &mut App) {
-    let answer = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: Some(t!("prefs-transfer-open")),
-    });
-    let store = store.clone();
-    cx.spawn(async move |cx| {
-        let Ok(Ok(Some(paths))) = answer.await else {
+pub(super) fn open_settings_file(cx: &mut App) {
+    // Settings are a few kilobytes; anything far bigger is not them.
+    open_text(t!("prefs-transfer-open"), 1024 * 1024, cx, |text, cx| {
+        let Some(imported) = text.and_then(|text| settings::import_text(&text)) else {
+            return say(t!("prefs-transfer-not-settings"), true, cx);
+        };
+        let previous = settings::get(cx).clone();
+        settings::change(cx, |settings| *settings = settings.with_imported(imported));
+        let Some(toasts) = cx
+            .try_global::<StyleToasts>()
+            .and_then(|toasts| toasts.0.upgrade())
+        else {
             return;
         };
-        let Some(path) = paths.into_iter().next() else {
-            return;
-        };
-        // Settings are a few kilobytes; anything far bigger is not them.
-        let imported = std::fs::metadata(&path)
-            .ok()
-            .filter(|m| m.len() <= 1024 * 1024)
-            .and_then(|_| std::fs::read_to_string(&path).ok())
-            .and_then(|text| crate::settings::import_text(&text));
-        cx.update(|cx| match imported {
-            Some(imported) => {
-                let previous = store.read(cx).get().clone();
-                store.update(cx, |store, cx| {
-                    store.update(cx, |settings| *settings = settings.with_imported(imported))
-                });
-                let Some(toasts) = cx
-                    .try_global::<StyleToasts>()
-                    .and_then(|toasts| toasts.0.upgrade())
-                else {
-                    return;
-                };
-                // Every preference changed at once, so one click puts them back.
-                let store = store.downgrade();
-                toasts.update(cx, |toasts, cx| {
-                    toasts.dismiss(&SharedString::from("settings.style"), cx);
-                    toasts.push(
-                        "settings.style",
-                        Notice::new(t!("prefs-transfer-done"))
-                            .action(t!("undo-read-undo"), move |_, cx| {
-                                let previous = previous.clone();
-                                store
-                                    .update(cx, |store, cx| {
-                                        store.update(cx, |settings| *settings = previous)
-                                    })
-                                    .ok();
-                            })
-                            .timeout(std::time::Duration::from_secs(15)),
-                        cx,
-                    );
-                });
-            }
-            None => say(t!("prefs-transfer-not-settings"), true, cx),
+        // Every preference changed at once, so one click puts them back.
+        toasts.update(cx, |toasts, cx| {
+            toasts.dismiss(&SharedString::from("settings.style"), cx);
+            toasts.push(
+                "settings.style",
+                Notice::new(t!("prefs-transfer-done"))
+                    .action(t!("undo-read-undo"), move |_, cx| {
+                        settings::change(cx, |settings| *settings = previous.clone())
+                    })
+                    .timeout(std::time::Duration::from_secs(15)),
+                cx,
+            );
         });
-    })
-    .detach();
+    });
 }
 
-pub(super) fn open_file(store: &Entity<SettingsStore>, cx: &mut App) {
+pub(super) fn open_file(cx: &mut App) {
+    // A style is a few hundred bytes; anything far bigger is not one.
+    open_text(t!("prefs-styles-open"), 64 * 1024, cx, import_text);
+}
+
+/// Asks for a file and gives `then` its text, or `None` where that cannot
+/// be read or is over `max` bytes.
+fn open_text(prompt: SharedString, max: u64, cx: &mut App, then: fn(Option<String>, &mut App)) {
     let answer = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
         files: true,
         directories: false,
         multiple: false,
-        prompt: Some(t!("prefs-styles-open")),
+        prompt: Some(prompt),
     });
-    let store = store.clone();
     cx.spawn(async move |cx| {
         let Ok(Ok(Some(paths))) = answer.await else {
             return;
@@ -508,12 +450,11 @@ pub(super) fn open_file(store: &Entity<SettingsStore>, cx: &mut App) {
         let Some(path) = paths.into_iter().next() else {
             return;
         };
-        // A style is a few hundred bytes; anything far bigger is not one.
         let text = std::fs::metadata(&path)
             .ok()
-            .filter(|m| m.len() <= 64 * 1024)
+            .filter(|m| m.len() <= max)
             .and_then(|_| std::fs::read_to_string(&path).ok());
-        cx.update(|cx| import_text(&store, text, cx));
+        cx.update(|cx| then(text, cx));
     })
     .detach();
 }
@@ -588,32 +529,25 @@ pub(super) fn cards(settings: &Settings, cx: &App) -> Vec<Card> {
 }
 
 /// Picks `choice`'s style.
-pub(super) fn pick(store: &Entity<SettingsStore>, choice: &Choice, cx: &mut App) {
+pub(super) fn pick(choice: &Choice, cx: &mut App) {
     let source = match choice {
         Choice::Mattermost => ThemeSource::Mattermost,
         Choice::Preset(preset) => ThemeSource::of(*preset),
         Choice::Unsaved => ThemeSource::Custom,
-        Choice::Saved(name) => return use_saved(store, name, cx),
+        Choice::Saved(name) => return use_saved(name, cx),
     };
-    store.update(cx, |store, cx| {
-        store.update(cx, |s| {
-            s.theme_source = source;
-            s.selected_style = None;
-        })
+    settings::change(cx, |s| {
+        s.theme_source = source;
+        s.selected_style = None;
     });
     reset_accent_picker(cx);
 }
 
 /// The gallery: `cards` in rows of `columns`, the selected one ringed and
 /// checked, a saved style's ⋯ menu at its corner.
-pub(super) fn gallery(
-    store: &Entity<SettingsStore>,
-    cards: Vec<Card>,
-    columns: usize,
-    cx: &App,
-) -> Div {
+pub(super) fn gallery(cards: Vec<Card>, columns: usize, cx: &App) -> Div {
     let theme = UiTheme::read(cx).clone();
-    let selected = chosen(store.read(cx).get());
+    let selected = chosen(settings::get(cx));
     let gap = theme.space(3.);
     let mut rows = Vec::new();
     let mut cards = cards.into_iter().peekable();
@@ -623,7 +557,7 @@ pub(super) fn gallery(
             match cards.next() {
                 Some(card) => {
                     let on = card.choice == selected;
-                    row = row.child(card_element(store, card, on, &theme));
+                    row = row.child(card_element(card, on, &theme));
                 }
                 None => row = row.child(div().fill_w()),
             }
@@ -635,13 +569,7 @@ pub(super) fn gallery(
 
 /// One card: the tiny window, the name and subtitle, the selected ring and
 /// check, and a saved style's ⋯ menu.
-fn card_element(
-    store: &Entity<SettingsStore>,
-    card: Card,
-    selected: bool,
-    theme: &UiTheme,
-) -> AnyElement {
-    let store = store.clone();
+fn card_element(card: Card, selected: bool, theme: &UiTheme) -> AnyElement {
     let choice = card.choice.clone();
     let check = selected.then(|| {
         div()
@@ -710,7 +638,7 @@ fn card_element(
                     gpui_kit::transparent_black().into()
                 })
                 .hover(|style| style.bg(theme.colors.accent))
-                .on_click(move |_, _, cx| pick(&store, &choice, cx))
+                .on_click(move |_, _, cx| pick(&choice, cx))
                 .child(card.preview.render())
                 .child(
                     div()
@@ -743,21 +671,21 @@ fn card_element(
 }
 
 /// The Share ▾ menu's items: Copy style and Save to file….
-pub(super) fn share_items(store: &Entity<SettingsStore>) -> Vec<MenuItem> {
-    let (copy, file) = (store.clone(), store.clone());
+pub(super) fn share_items() -> Vec<MenuItem> {
     vec![
         MenuItem::new("preferences.style.share.copy", t!("prefs-styles-copy"))
             .icon(LucideIcon::Copy)
-            .on_click(move |_, _, cx| copy_style(&copy, cx)),
+            .on_click(|_, _, cx| copy_style(cx)),
         MenuItem::new("preferences.style.share.file", t!("prefs-styles-export"))
             .icon(LucideIcon::Download)
-            .on_click(move |_, _, cx| save_file(&file, cx)),
+            .on_click(|_, _, cx| save_file(cx)),
     ]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::SettingsStore;
 
     fn setup(cx: &mut gpui_kit::TestAppContext) -> Entity<SettingsStore> {
         cx.update(|cx| {
@@ -772,7 +700,7 @@ mod tests {
         cx.update(|cx| {
             let onyx = crate::mattermost_theme::BUILT_IN[4].1;
             cx.write_to_clipboard(ClipboardItem::new_string(onyx.into()));
-            paste_style(&store, cx);
+            paste_style(cx);
             let settings = store.read(cx).get();
             assert_eq!(settings.theme_source, ThemeSource::Custom);
             let theme = crate::mattermost_theme::Theme::built_in("Onyx").unwrap();
@@ -793,7 +721,7 @@ mod tests {
         cx.update(|window, cx| {
             let color = |hex: &str| parse_color(hex).unwrap();
             cx.write_to_clipboard(ClipboardItem::new_string(share::PASTED_THEME.into()));
-            paste_style(&store, cx);
+            paste_style(cx);
             crate::apply_theme(window, cx);
             let theme = UiTheme::read(cx).clone();
             assert_eq!(theme.mode, crate::ui::theme::ThemeMode::Dark);
@@ -808,19 +736,19 @@ mod tests {
 
             // Copy theme gives Mattermost's JSON back, and pasting that
             // saves the same theme again.
-            copy_style(&store, cx);
+            copy_style(cx);
             let copied = cx.read_from_clipboard().and_then(|item| item.text());
             let copied = copied.unwrap();
             assert!(!copied.contains("matty_style"));
             assert_eq!(Theme::parse(&copied), Theme::parse(share::PASTED_THEME));
-            paste_style(&store, cx);
+            paste_style(cx);
             let saved = store.read(cx).get().saved_styles.clone();
             assert_eq!(saved[1].name, "Imported theme 2");
             assert_eq!(saved[1].mattermost_theme, saved[0].mattermost_theme);
 
             // Editing it saves a Matty copy to edit, as for the account's
             // theme, and the pasted one stays as it was.
-            edit_style(&store, |style| style.with_accent(0.5, 0.1, 100.), cx);
+            edit_style(|style| style.with_accent(0.5, 0.1, 100.), cx);
             let settings = store.read(cx).get().clone();
             assert_eq!(settings.saved_styles.len(), 3);
             assert_eq!(settings.saved_styles[2].name, "Imported theme 2 copy");
@@ -845,24 +773,20 @@ mod tests {
                 ..SavedAccount::default()
             };
             let key = account.data_key();
-            store.update(cx, |store, cx| {
-                store.update(cx, |s| {
-                    s.account = Some(account);
-                    s.theme = ThemeChoice::Light;
-                })
+            settings::change(cx, |s| {
+                s.account = Some(account);
+                s.theme = ThemeChoice::Light;
             });
             cx.write_to_clipboard(ClipboardItem::new_string(share::PASTED_THEME.into()));
-            paste_style(&store, cx);
+            paste_style(cx);
             assert!(share::pasted_theme_shown(store.read(cx).get()));
             crate::toggle_dark_mode(cx);
             assert_eq!(store.read(cx).get().theme, ThemeChoice::Light);
 
             // This server takes a preset of its own, which shows instead:
             // light or dark switches again.
-            store.update(cx, |store, cx| {
-                store.update(cx, |s| {
-                    s.server_styles.insert(key.clone(), "harbor".into());
-                })
+            settings::change(cx, |s| {
+                s.server_styles.insert(key.clone(), "harbor".into());
             });
             let settings = store.read(cx).get();
             assert!(share::pasted_theme(settings).is_some());
@@ -875,10 +799,8 @@ mod tests {
             assert_eq!(UiTheme::read(cx).mode, crate::ui::theme::ThemeMode::Dark);
 
             // Back without it, the pasted theme decides again.
-            store.update(cx, |store, cx| {
-                store.update(cx, |s| {
-                    s.server_styles.remove(&key);
-                })
+            settings::change(cx, |s| {
+                s.server_styles.remove(&key);
             });
             assert!(share::pasted_theme_shown(store.read(cx).get()));
             crate::toggle_dark_mode(cx);
@@ -890,17 +812,17 @@ mod tests {
     fn copying_and_pasting_a_style_brings_it_back(cx: &mut gpui_kit::TestAppContext) {
         let store = setup(cx);
         cx.update(|cx| {
-            pick(&store, &Choice::Preset(Preset::Porcelain), cx);
-            edit_style(&store, |style| style.with_accent(0.6, 0.15, 30.), cx);
-            copy_style(&store, cx);
-            pick(&store, &Choice::Preset(Preset::Graphite), cx);
-            paste_style(&store, cx);
+            pick(&Choice::Preset(Preset::Porcelain), cx);
+            edit_style(|style| style.with_accent(0.6, 0.15, 30.), cx);
+            copy_style(cx);
+            pick(&Choice::Preset(Preset::Graphite), cx);
+            paste_style(cx);
             let back = store.read(cx).get().custom_style.unwrap();
             assert!((back.colors.accent_hue - 30.).abs() < 0.01);
             assert!((back.colors.accent_light - 0.6).abs() < 0.01);
             // Text that is not a style changes nothing.
             cx.write_to_clipboard(ClipboardItem::new_string("hello".into()));
-            paste_style(&store, cx);
+            paste_style(cx);
             assert_eq!(store.read(cx).get().custom_style, Some(back));
         });
     }
@@ -909,8 +831,8 @@ mod tests {
     fn editing_a_preset_saves_a_copy_and_then_edits_it(cx: &mut gpui_kit::TestAppContext) {
         let store = setup(cx);
         cx.update(|cx| {
-            pick(&store, &Choice::Preset(Preset::Graphite), cx);
-            edit_style(&store, |style| style.with_accent(0.5, 0.1, 100.), cx);
+            pick(&Choice::Preset(Preset::Graphite), cx);
+            edit_style(|style| style.with_accent(0.5, 0.1, 100.), cx);
             let names = |cx: &App| -> Vec<String> {
                 store
                     .read(cx)
@@ -926,13 +848,13 @@ mod tests {
                 Choice::Saved("Graphite copy".into())
             );
             // The copy changes in place now.
-            edit_style(&store, |style| style.with_accent(0.5, 0.1, 200.), cx);
+            edit_style(|style| style.with_accent(0.5, 0.1, 200.), cx);
             assert_eq!(names(cx), ["Graphite copy"]);
             let saved = store.read(cx).get().saved_styles[0].style;
             assert!((saved.colors.accent_hue - 200.).abs() < 0.01);
             // Graphite itself did not change.
-            pick(&store, &Choice::Preset(Preset::Graphite), cx);
-            edit_style(&store, |style| style, cx);
+            pick(&Choice::Preset(Preset::Graphite), cx);
+            edit_style(|style| style, cx);
             assert_eq!(names(cx), ["Graphite copy", "Graphite copy 2"]);
         });
     }
@@ -941,11 +863,11 @@ mod tests {
     fn renaming_and_deleting_follow_the_style_in_use(cx: &mut gpui_kit::TestAppContext) {
         let store = setup(cx);
         cx.update(|cx| {
-            new_style(&store, cx);
+            new_style(cx);
             let name = store.read(cx).get().selected_style.clone().unwrap();
-            rename(&store, &name, "Dusk", cx);
+            rename(&name, "Dusk", cx);
             assert_eq!(store.read(cx).get().selected_style.as_deref(), Some("Dusk"));
-            delete(&store, "Dusk", cx);
+            delete("Dusk", cx);
             let settings = store.read(cx).get();
             assert!(settings.saved_styles.is_empty());
             assert_eq!(chosen(settings), Choice::Preset(Preset::Graphite));
@@ -956,16 +878,14 @@ mod tests {
     fn a_pasted_style_brings_its_fonts(cx: &mut gpui_kit::TestAppContext) {
         let store = setup(cx);
         cx.update(|cx| {
-            store.update(cx, |store, cx| {
-                store.update(cx, |s| s.ui_font = Some("Inter".into()))
-            });
-            copy_style(&store, cx);
-            store.update(cx, |store, cx| store.update(cx, |s| s.ui_font = None));
-            paste_style(&store, cx);
+            settings::change(cx, |s| s.ui_font = Some("Inter".into()));
+            copy_style(cx);
+            settings::change(cx, |s| s.ui_font = None);
+            paste_style(cx);
             assert_eq!(store.read(cx).get().ui_font.as_deref(), Some("Inter"));
             // A Mattermost theme leaves the fonts alone.
             let denim = crate::mattermost_theme::BUILT_IN[0].1;
-            import_text(&store, Some(denim.into()), cx);
+            import_text(Some(denim.into()), cx);
             assert_eq!(store.read(cx).get().ui_font.as_deref(), Some("Inter"));
         });
     }

@@ -26,19 +26,6 @@ pub(crate) struct Extras {
     next_call: Cell<u64>,
 }
 
-impl Extras {
-    /// A view's own, for a fork: nothing open, no calls.
-    pub(crate) fn fresh() -> Self {
-        Self::default()
-    }
-
-    /// The channel changed.
-    pub(crate) fn clear(&mut self) {
-        self.bookmarks = None;
-        self.bindings = None;
-    }
-}
-
 impl Live {
     /// Sends a bookmark change the user made.
     pub fn bookmark(&self, ask: &BookmarkAsk) {
@@ -48,6 +35,7 @@ impl Live {
     /// Runs the App binding the user chose.
     pub fn run_app(&self, ask: &AppAsk) {
         let Some((binding, app_id)) = self
+            .view
             .extras
             .bindings
             .as_deref()
@@ -55,10 +43,10 @@ impl Live {
         else {
             return;
         };
-        let next = self.extras.next_call.get() + 1;
-        self.extras.next_call.set(next);
+        let next = self.view.extras.next_call.get() + 1;
+        self.view.extras.next_call.set(next);
         let call_id = format!("{}:{next}", self.me.0);
-        self.extras.calls.borrow_mut().insert(call_id.clone());
+        self.view.extras.calls.borrow_mut().insert(call_id.clone());
         let context = AppContext {
             app_id,
             location: ask.location.to_string(),
@@ -85,7 +73,8 @@ impl Live {
 
     /// Asks for the App bindings of the channel just opened.
     pub(super) fn ask_bindings(&mut self, channel_id: &str) {
-        self.extras.clear();
+        self.view.extras.bookmarks = None;
+        self.view.extras.bindings = None;
         self.send(Command::App(AppCommand::Bindings {
             channel_id: channel_id.to_owned(),
             team_id: self.team.clone().unwrap_or_default(),
@@ -94,8 +83,8 @@ impl Live {
 
     /// The bar for the open channel, where the server has bookmarks.
     pub(super) fn bookmarks_model(&self) -> Option<BookmarksModel> {
-        let open = self.open.as_ref()?;
-        let list = self.extras.bookmarks.as_deref()?;
+        let open = self.view.open.as_ref()?;
+        let list = self.view.extras.bookmarks.as_deref()?;
         Some(crate::bookmarks::model(&open.id, list, self.can_bookmark()))
     }
 
@@ -103,17 +92,14 @@ impl Live {
     /// but a guest, in a channel that is not archived, as Mattermost's
     /// default roles allow. The server has the last word.
     fn can_bookmark(&self) -> bool {
-        let archived = self.channel.as_ref().is_some_and(|c| c.delete_at != 0);
-        let guest = self
-            .users
-            .get(&self.me.0)
-            .is_some_and(|me| me.roles.split_whitespace().any(|r| r == "system_guest"));
+        let archived = self.view.channel.as_ref().is_some_and(|c| c.delete_at != 0);
+        let guest = self.my_roles().any(|role| role == "system_guest");
         !archived && !guest
     }
 
     /// The open channel's App bindings for the views.
     pub(super) fn channel_apps(&self) -> ChannelApps {
-        match (&self.open, self.extras.bindings.as_deref()) {
+        match (&self.view.open, self.view.extras.bindings.as_deref()) {
             (Some(open), Some(bindings)) => crate::apps::channel_apps(&open.id, bindings),
             (Some(open), None) => ChannelApps {
                 channel_id: open.id.clone(),
@@ -136,7 +122,7 @@ impl Live {
                 bookmarks,
             } => {
                 if self.is_open(channel_id) {
-                    self.extras.bookmarks = Some(bookmarks.clone());
+                    self.view.extras.bookmarks = Some(bookmarks.clone());
                     update.details = Some(self.current_details());
                 }
             }
@@ -145,12 +131,12 @@ impl Live {
                 bindings,
             } => {
                 if self.is_open(channel_id) {
-                    self.extras.bindings = Some(bindings.clone());
+                    self.view.extras.bindings = Some(bindings.clone());
                     update.details = Some(self.current_details());
                 }
             }
             ChangeSet::AppAnswered { call_id, answer } => {
-                if !self.extras.calls.borrow_mut().remove(call_id) {
+                if !self.view.extras.calls.borrow_mut().remove(call_id) {
                     return true;
                 }
                 match answer {
@@ -158,7 +144,7 @@ impl Live {
                     AppAnswer::Navigate { url, .. } => update.navigate = Some(url.clone().into()),
                     // A form carries the call on; its answer comes later.
                     AppAnswer::Form => {
-                        self.extras.calls.borrow_mut().insert(call_id.clone());
+                        self.view.extras.calls.borrow_mut().insert(call_id.clone());
                     }
                     AppAnswer::Done => {}
                 }
@@ -244,7 +230,15 @@ mod tests {
             post_id: None,
             root_id: None,
         });
-        let call_id = live.extras.calls.borrow().iter().next().unwrap().clone();
+        let call_id = live
+            .view
+            .extras
+            .calls
+            .borrow()
+            .iter()
+            .next()
+            .unwrap()
+            .clone();
         let (mut fork, _) = live.fork();
         let failed = ChangeSet::AppAnswered {
             call_id,
