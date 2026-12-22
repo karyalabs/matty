@@ -422,7 +422,7 @@ impl TeamsModel {
         cx: &mut Context<Self>,
     ) {
         let muted = muted_teams(cx);
-        self.teams = teams
+        let teams: Vec<Team> = teams
             .into_iter()
             .map(|mut team| {
                 team.any_unread = team.unread;
@@ -430,8 +430,12 @@ impl TeamsModel {
                 team
             })
             .collect();
-        self.current = current;
-        self.changed(cx);
+        // Every read channel, here or on another device, sends them again.
+        if self.teams != teams || self.current != current {
+            self.teams = teams;
+            self.current = current;
+            self.changed(cx);
+        }
     }
 
     /// Updates one team's unread mark and mention count.

@@ -1,0 +1,25 @@
+diff --git a/src/text_selection.rs b/src/text_selection.rs
+index ef6a325..256cb45 100644
+--- a/src/text_selection.rs
++++ b/src/text_selection.rs
+@@ -2147,7 +2147,8 @@ impl WindowSelectionState {
+ 
+     /// Finishes bookkeeping through a read of the window entity. Updating it
+     /// would invalidate every retained view that registered a participant.
+-    /// Returns whether one complete frame is needed to recover paint order.
++    /// Returns whether one complete frame is needed to recover paint order
++    /// for the selection there is.
+     fn finish_registrations(&self) -> bool {
+         let generation = self.frame_generation.get();
+         let mut participants = self.participants.borrow_mut();
+@@ -2170,7 +2171,9 @@ impl WindowSelectionState {
+             order.refresh_requested = false;
+             false
+         } else {
+-            let refresh = order.dirty && !order.refresh_requested;
++            // Only a selection reads the order. Without one the order stays
++            // dirty, and the first frame of the next selection asks.
++            let refresh = order.dirty && !order.refresh_requested && self.is_active();
+             order.refresh_requested |= refresh;
+             order.painted.clear();
+             refresh

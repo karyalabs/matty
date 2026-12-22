@@ -61,6 +61,9 @@ const MEMBERS_AT_OPEN: usize = 200;
 /// channel's loading rows.
 const OPEN_HOLD: std::time::Duration = std::time::Duration::from_millis(150);
 
+/// How long a landed picture waits for others before the windows redraw.
+const PICTURE_REFRESH: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// A switch to a channel whose posts sync hasn't sent yet. The previous
 /// channel stays on screen, header, messages and composer, rather than an
 /// empty transcript for the frame or two sync takes, and the new one
@@ -309,6 +312,8 @@ mod popouts;
 mod priority;
 mod quick_switch;
 mod recent_notifications;
+#[cfg(test)]
+mod redraw_tests;
 mod servers;
 pub(crate) mod settings_pages;
 mod settings_view;
@@ -650,6 +655,8 @@ pub struct MainWindow {
     split: split::Split,
     /// Guards the sidebar observer so hover/scroll notifies skip TalkedAt and next_unread.
     last_sidebar_version: u64,
+    /// The redraw that shows the pictures landed since the last one.
+    picture_refresh: Option<gpui_kit::Task<()>>,
     /// The link sync is finding, with the permalink's post (#85, #103).
     link_asked: Option<(matty_sync::LinkQuery, Option<SharedString>)>,
     /// The team whose public channels `~` asked for (Browse's list).
@@ -925,9 +932,7 @@ impl MainWindow {
             }
         }
         let channel = cx.new(|cx| ChannelView::new(initial, me, window, cx));
-        channel.update(cx, |channel, cx| {
-            channel.set_directory(directory.clone(), cx)
-        });
+        channel.update(cx, |channel, _| channel.set_directory(directory.clone()));
         let right_pane = cx.new(|cx| {
             let mut pane = RightPaneView::new(me, window, cx);
             pane.set_directory(directory.clone());
@@ -1406,6 +1411,7 @@ impl MainWindow {
                     this.sidebar_drawer_open = false;
                 }
                 let id = match event {
+                    SidebarEvent::ModelChanged => return this.sidebar_changed(cx),
                     SidebarEvent::Select(id) => id.clone(),
                     SidebarEvent::OpenThreads => {
                         // From the sidebar, every channel's threads.
@@ -1990,6 +1996,7 @@ impl MainWindow {
             sidebar_shown: false,
             split: split::Split::new(window, cx),
             last_sidebar_version: u64::MAX,
+            picture_refresh: None,
             interactive_dialog: cx.new(|_| crate::interactive_dialog::InteractiveDialogView::new()),
         };
         this.notifier
@@ -2010,34 +2017,8 @@ impl MainWindow {
             },
         )
         .detach();
-        cx.observe(&this.sidebar, |this, _, cx| {
-            let version = this.sidebar.read(cx).model_version();
-            if version == this.last_sidebar_version {
-                return;
-            }
-            this.last_sidebar_version = version;
-            this.update_badge(cx);
-            // The profile card says when a direct message last moved
-            // (#1860).
-            let talked = this
-                .sidebar
-                .read(cx)
-                .model()
-                .categories
-                .iter()
-                .flat_map(|category| category.rows.iter())
-                .filter_map(|row| {
-                    let person = row.person.clone()?;
-                    (matches!(row.kind, crate::sidebar::ChannelKind::Direct { .. })
-                        && row.active_at > 0)
-                        .then_some((person, row.active_at))
-                })
-                .collect();
-            crate::profile::TalkedAt::set(talked, cx);
-            // The end of the open channel offers the next unread (#1857).
-            this.offer_next_unread(cx);
-        })
-        .detach();
+        cx.observe(&this.sidebar, |this, _, cx| this.sidebar_changed(cx))
+            .detach();
         cx.observe(&this.teams_model, |this, _, cx| {
             this.update_badge(cx);
             this.offer_next_unread(cx);
@@ -4518,6 +4499,35 @@ impl MainWindow {
         self.slash_change(change, window, cx);
     }
 
+    /// What follows the sidebar's rows, each time they change.
+    fn sidebar_changed(&mut self, cx: &mut Context<Self>) {
+        let version = self.sidebar.read(cx).model_version();
+        if version == self.last_sidebar_version {
+            return;
+        }
+        self.last_sidebar_version = version;
+        self.update_badge(cx);
+        // The profile card says when a direct message last moved
+        // (#1860).
+        let talked = self
+            .sidebar
+            .read(cx)
+            .model()
+            .categories
+            .iter()
+            .flat_map(|category| category.rows.iter())
+            .filter_map(|row| {
+                let person = row.person.clone()?;
+                (matches!(row.kind, crate::sidebar::ChannelKind::Direct { .. })
+                    && row.active_at > 0)
+                    .then_some((person, row.active_at))
+            })
+            .collect();
+        crate::profile::TalkedAt::set(talked, cx);
+        // The end of the open channel offers the next unread (#1857).
+        self.offer_next_unread(cx);
+    }
+
     /// Shows what sync's latest change means for the window.
     fn apply_update(
         &mut self,
@@ -4853,7 +4863,7 @@ impl MainWindow {
                 let detail = self.threads.read(cx).detail().clone();
                 detail.update(cx, |pane, _| pane.set_directory(directory.clone()));
                 self.channel
-                    .update(cx, |channel, cx| channel.set_directory(directory, cx));
+                    .update(cx, |channel, _| channel.set_directory(directory));
             }
             // The demo opens on its first favorite, so it starts mid-story.
             if crate::demo()
@@ -5252,9 +5262,18 @@ impl MainWindow {
         }
         if update.avatars {
             // Pictures show in views MainWindow doesn't own (the Threads
-            // detail pane, open dialogs, pop-outs), and arrive rarely, so
-            // every window redraws.
-            cx.refresh_windows();
+            // detail pane, open dialogs, pop-outs), so every window redraws:
+            // once for those that land together, as when a channel opens.
+            self.picture_refresh.get_or_insert_with(|| {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(PICTURE_REFRESH).await;
+                    this.update(cx, |this, cx| {
+                        this.picture_refresh = None;
+                        cx.refresh_windows();
+                    })
+                    .ok();
+                })
+            });
         }
         if let Some(held) = update.deleting
             && crate::held_deletes::set(&held, cx)
@@ -12679,6 +12698,7 @@ impl MainWindow {
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::perf::drew(crate::perf::Drawn::Window);
         crate::decoded_images::frame_drawn(window, cx);
         let reduce_motion = self.settings.read(cx).get().reduce_motion;
         style::set_reduced_motion(reduce_motion, cx);

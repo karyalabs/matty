@@ -4974,6 +4974,10 @@ impl RightPaneView {
             self.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx);
             return;
         }
+        // Unless a page came back empty, there is nothing to draw again.
+        if **shown == thread && !self.loading_older {
+            return;
+        }
         // Replies before the one that was first came from an older page.
         let older = match shown.replies.first() {
             Some(first) => thread.replies.iter().position(|reply| reply.id == first.id),
@@ -6945,6 +6949,7 @@ impl RightPaneView {
                         div().into_any_element()
                     }
                     Some(reply) => {
+                        crate::perf::drew(crate::perf::Drawn::Reply);
                         let row = Self::post_row(
                             &view,
                             reply,
@@ -11743,6 +11748,7 @@ impl Render for ThreadTranscript {
         let Some(pane) = self.pane.upgrade() else {
             return div().into_any_element();
         };
+        crate::perf::drew(crate::perf::Drawn::Thread);
         pane.update(cx, |this, cx| this.thread_transcript_body(cx))
     }
 }
@@ -11818,6 +11824,7 @@ impl RightPaneView {
 
 impl Render for RightPaneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::perf::drew(crate::perf::Drawn::RightPane);
         self.composer_cap = style::composer_cap(window, self.previewing);
         self.watch_burns(cx);
         if std::mem::take(&mut self.clear_list_filter) {

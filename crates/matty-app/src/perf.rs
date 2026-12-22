@@ -42,6 +42,46 @@ use gpui_kit::{
     ParentElement as _, Render, ScrollEvent, Styled as _, Subscription, Window, canvas, div,
 };
 
+/// What [`drew`] counts: a view rendered, or one row of its list built.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Drawn {
+    Window,
+    Sidebar,
+    SidebarRow,
+    Channel,
+    Transcript,
+    Message,
+    RightPane,
+    Thread,
+    Reply,
+    Threads,
+}
+
+#[cfg(test)]
+thread_local! {
+    static DRAWN: std::cell::Cell<[usize; 10]> = const { std::cell::Cell::new([0; 10]) };
+}
+
+/// Counts one drawing of `what`, for the tests that say what a server event
+/// may redraw (`main_window::redraw_tests`). Outside tests it does nothing.
+#[inline(always)]
+pub(crate) fn drew(what: Drawn) {
+    #[cfg(test)]
+    DRAWN.with(|drawn| {
+        let mut counts = drawn.get();
+        counts[what as usize] += 1;
+        drawn.set(counts);
+    });
+    #[cfg(not(test))]
+    let _ = what;
+}
+
+/// The counts since the last call, in [`Drawn`]'s order.
+#[cfg(test)]
+pub(crate) fn take_drawn() -> [usize; 10] {
+    DRAWN.take()
+}
+
 /// The variable that turns the log on: the path of the file to write.
 pub const ENV: &str = "MATTY_PERF_LOG";
 

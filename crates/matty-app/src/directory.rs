@@ -312,8 +312,11 @@ impl BrowseView {
     }
 
     pub fn set_team_name(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.team_name = name.into();
-        cx.notify();
+        let name = name.into();
+        if self.team_name != name {
+            self.team_name = name;
+            cx.notify();
+        }
     }
 
     /// Opens the dialog with an empty search and the field focused.

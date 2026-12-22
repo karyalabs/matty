@@ -893,6 +893,9 @@ pub const DRAFTS_ID: &str = "~drafts";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SidebarEvent {
+    /// The model changed in nothing the sidebar draws (a row's last
+    /// activity, say), so there was no redraw to tell its observers.
+    ModelChanged,
     /// The user opened the Threads entry above the categories.
     OpenThreads,
     /// The user opened the Drafts entry above the categories.
@@ -1368,8 +1371,17 @@ impl SidebarView {
         typing: std::collections::HashMap<SharedString, Vec<SharedString>>,
         cx: &mut Context<Self>,
     ) {
-        if self.typing != typing {
-            self.typing = typing;
+        // The open channel says who is typing itself; its row does not.
+        let open = self.model.selected.as_ref();
+        let elsewhere = |typing: &std::collections::HashMap<SharedString, Vec<SharedString>>| {
+            typing.len() - usize::from(open.is_some_and(|id| typing.contains_key(id)))
+        };
+        let drawn = elsewhere(&self.typing) != elsewhere(&typing)
+            || typing
+                .iter()
+                .any(|(id, names)| open != Some(id) && self.typing.get(id) != Some(names));
+        self.typing = typing;
+        if drawn {
             cx.notify();
         }
     }
@@ -2166,12 +2178,16 @@ impl SidebarView {
 
     /// The team name in the header.
     pub fn set_team_name(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.team_name = name.into();
-        cx.notify();
+        let name = name.into();
+        if self.team_name != name {
+            self.team_name = name;
+            cx.notify();
+        }
     }
 
     /// Replaces the model, keeping the user's collapsed categories. Says
-    /// whether anything changed; an equal model does not redraw (#787).
+    /// whether anything changed; a model that draws the same does not
+    /// redraw (#787).
     pub fn set_model(&mut self, mut model: SidebarModel, cx: &mut Context<Self>) -> bool {
         name_rows(&mut model, &crate::user_notes::aliases(cx));
         tag_rows(&mut model, &crate::user_notes::tags(cx));
@@ -2183,9 +2199,30 @@ impl SidebarView {
         if model == self.model {
             return false;
         }
-        self.model = model;
+        let mut old = std::mem::replace(&mut self.model, model);
         self.model_changed();
-        cx.notify();
+        // Every message moves its channel's last activity and count of
+        // unread ones, which show only when the user asks for them.
+        let (times, counts) =
+            crate::settings::SettingsStore::try_global(cx).map_or((true, true), |store| {
+                let settings = store.read(cx).get();
+                (settings.sidebar_times, settings.sidebar_unread_counts)
+            });
+        let old_rows = old.categories.iter_mut().flat_map(|c| c.rows.iter_mut());
+        let rows = self.model.categories.iter().flat_map(|c| &c.rows);
+        for (old, new) in old_rows.zip(rows) {
+            if !times {
+                old.active_at = new.active_at;
+            }
+            if !counts {
+                old.unread_count = new.unread_count;
+            }
+        }
+        if old == self.model {
+            cx.emit(SidebarEvent::ModelChanged);
+        } else {
+            cx.notify();
+        }
         true
     }
 
@@ -3098,6 +3135,7 @@ impl SidebarView {
     }
 
     fn row(&self, row: &ChannelRow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        crate::perf::drew(crate::perf::Drawn::SidebarRow);
         let theme = UiTheme::read(cx).clone();
         let palette = Palette::read(cx);
         let selected = self.model.selected.as_ref() == Some(&row.id)
@@ -3854,6 +3892,7 @@ fn placed_index(full: &[SharedString], shown: &[SharedString], index: usize) -> 
 
 impl Render for SidebarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::perf::drew(crate::perf::Drawn::Sidebar);
         let theme = UiTheme::read(cx).clone();
         // Last frame's unread rows give this frame's pills; this frame
         // records them again as they paint.

@@ -1795,8 +1795,12 @@ impl Live {
             .shown
             .as_deref()
             .and_then(|old| patch(old, &model.posts));
+        if update.is_some() {
+            self.shown = Some(model.posts);
+            return update;
+        }
         self.shown = Some(model.posts.clone());
-        Some(update.unwrap_or_else(|| ChannelUpdate::Replace(Box::new(model))))
+        Some(ChannelUpdate::Replace(Box::new(model)))
     }
 
     /// Sends the open channel's row for `post_id` again as sync holds it,

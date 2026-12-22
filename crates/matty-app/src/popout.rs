@@ -875,7 +875,7 @@ impl PopOutView {
                     .then(|| crate::preview::channel(id))
                     .flatten();
                 let view = cx.new(|cx| ChannelView::new(model, me, window, cx));
-                view.update(cx, |view, cx| view.set_directory(directory, cx));
+                view.update(cx, |view, _| view.set_directory(directory));
                 cx.subscribe_in(&view, window, Self::channel_event).detach();
                 Content::Channel(view)
             }
@@ -1325,9 +1325,7 @@ impl PopOutView {
             self.open_with_sync(window, cx);
             let directory = self.live.as_ref().map(Live::directory).unwrap_or_default();
             match &self.content {
-                Content::Channel(view) => {
-                    view.update(cx, |view, cx| view.set_directory(directory, cx))
-                }
+                Content::Channel(view) => view.update(cx, |view, _| view.set_directory(directory)),
                 Content::Thread(pane) => pane.update(cx, |pane, _| pane.set_directory(directory)),
             }
             self.set_title(window, cx);
