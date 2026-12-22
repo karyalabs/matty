@@ -97,24 +97,13 @@ fn mode_row(settings: &Settings) -> Option<Item> {
             .actions(choices(
                 "welcome.theme",
                 label,
-                match settings.theme {
-                    ThemeChoice::System => "system",
-                    ThemeChoice::Light => "light",
-                    ThemeChoice::Dark => "dark",
-                },
                 &[
-                    ("system", t!("prefs-theme-system")),
-                    ("light", t!("prefs-theme-light")),
-                    ("dark", t!("prefs-theme-dark")),
+                    (ThemeChoice::System, "system", t!("prefs-theme-system")),
+                    (ThemeChoice::Light, "light", t!("prefs-theme-light")),
+                    (ThemeChoice::Dark, "dark", t!("prefs-theme-dark")),
                 ],
-                |value, cx| {
-                    let choice = match value {
-                        "light" => ThemeChoice::Light,
-                        "dark" => ThemeChoice::Dark,
-                        _ => ThemeChoice::System,
-                    };
-                    crate::settings::change(cx, |s| s.theme = choice);
-                },
+                &settings.theme,
+                |choice, cx| crate::settings::change(cx, |s| s.theme = choice),
             )),
     )
 }
