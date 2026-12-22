@@ -275,6 +275,9 @@ struct View {
     /// when it opened: the pane's "New messages" line goes above the first
     /// reply after it, as in Mattermost.
     thread_read_at: Option<i64>,
+    /// The thread the user sees while a change applies
+    /// ([`Live::apply_seeing`]).
+    seen_thread: Option<String>,
     /// The roots of the open channel's replies that its posts leave out,
     /// for the "Commented on" line (#123).
     reply_roots: Arc<[ServerPost]>,
@@ -3435,7 +3438,46 @@ impl Live {
         Some(posts.as_ref()?.first()?.channel_id.clone())
     }
 
-    /// The user read the thread under `root_id` in the Threads view.
+    /// [`Self::apply`], in a window where the user sees the thread under
+    /// `seen`: its new replies are read as they come, and never show as
+    /// unread.
+    pub fn apply_seeing(&mut self, change: &ChangeSet, seen: Option<&str>) -> Update {
+        self.view.seen_thread = seen.map(str::to_owned);
+        let update = self.apply(change);
+        self.view.seen_thread = None;
+        update
+    }
+
+    /// The user sees the thread under `root_id`: its new replies are read,
+    /// here at once and on the server.
+    pub fn see_thread(&mut self, root_id: &str) -> Update {
+        let mut update = Update::default();
+        if self.read_listed(root_id) {
+            update.threads = Some(self.threads_model());
+        }
+        update
+    }
+
+    /// Reads the thread under `root_id` when the list has it unread, in
+    /// the list too, ahead of sync's answer.
+    fn read_listed(&mut self, root_id: &str) -> bool {
+        let Some((threads, ..)) = &mut self.view.thread_list else {
+            return false;
+        };
+        let Some(at) = threads.iter().position(|thread| {
+            thread.id == root_id && (thread.unread_replies > 0 || thread.unread_mentions > 0)
+        }) else {
+            return false;
+        };
+        let mut read = threads.to_vec();
+        read[at].unread_replies = 0;
+        read[at].unread_mentions = 0;
+        *threads = Arc::from(read);
+        self.read_thread(root_id);
+        true
+    }
+
+    /// The user read the thread under `root_id`.
     pub fn read_thread(&self, root_id: &str) {
         if let Some(team_id) = self.team.clone() {
             self.send(Command::ReadThread {
@@ -5375,6 +5417,9 @@ impl Live {
                 failed,
             } if self.team.as_ref() == Some(team_id) => {
                 self.view.thread_list = Some((threads.clone(), roots.clone(), *more, *failed));
+                if let Some(seen) = self.view.seen_thread.take() {
+                    self.read_listed(&seen);
+                }
                 update.threads = Some(self.threads_model());
             }
             ChangeSet::Users(users) => {

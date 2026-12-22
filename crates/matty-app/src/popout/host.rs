@@ -360,6 +360,7 @@ impl WindowHost for PopOutView {
         match event {
             // A listing's own threads open and close in its window.
             RightPaneEvent::OpenThread(root) => {
+                self.kept_unread = false;
                 // Sync lets the listing go while its thread shows, as in
                 // the main window, so a refresh can't replace the thread.
                 if let Some(live) = self.live.as_mut() {

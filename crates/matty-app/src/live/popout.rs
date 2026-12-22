@@ -15,13 +15,15 @@ use std::sync::Arc;
 
 use matty_sync::{ChangeSet, Command, Request};
 
-use super::Live;
+use super::{Live, View};
 
 /// What a window holds open with the engine.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Held {
     Channel(String),
     Thread(String),
+    /// A team's followed threads.
+    ThreadList(String),
 }
 
 /// Which views (a [`Live`] and its forks, each with its own id) hold each
@@ -134,6 +136,15 @@ impl OpenViews {
         self.changed.borrow_mut().remove(post_id)
     }
 
+    /// Holds what another view already opened.
+    fn hold(&self, held: Held) {
+        self.held
+            .borrow_mut()
+            .entry(held)
+            .or_default()
+            .insert(self.me);
+    }
+
     /// The view closed: what it asked for is the main window's to say.
     fn left(&self) {
         if self.speaks() {
@@ -150,6 +161,8 @@ impl OpenViews {
             Command::CloseChannel { channel_id } => (Held::Channel(channel_id.clone()), false),
             Command::OpenThread { root_id } => (Held::Thread(root_id.clone()), true),
             Command::CloseThread { root_id } => (Held::Thread(root_id.clone()), false),
+            Command::OpenThreadList { team_id } => (Held::ThreadList(team_id.clone()), true),
+            Command::CloseThreadList { team_id } => (Held::ThreadList(team_id.clone()), false),
             _ => return true,
         };
         let mut all = self.held.borrow_mut();
@@ -180,16 +193,23 @@ impl Live {
             // The main window already asked about a status set by hand.
             reset_checked: true,
             views: self.views.fork(),
+            view: View {
+                // The engine follows the list for as long as a view holds it.
+                thread_list: self.view.thread_list.clone(),
+                ..View::default()
+            },
             #[cfg(test)]
             sent: Default::default(),
             ..self.clone()
         };
+        if let Some(team_id) = &fork.team {
+            fork.views.hold(Held::ThreadList(team_id.clone()));
+        }
         (fork, changes)
     }
 
-    /// The pop-out closed: its channel and thread stop, unless another
-    /// window still shows them. The team's Threads list is the main
-    /// window's, so it stays.
+    /// The pop-out closed: its channel, its thread and the team's Threads
+    /// list stop, unless another window still shows them.
     pub fn close_view(&mut self) {
         self.views.left();
         if let Some(row) = self.view.open.take() {
@@ -198,6 +218,9 @@ impl Live {
             });
         }
         self.close_thread();
+        if let Some(team_id) = self.team.take() {
+            self.send(Command::CloseThreadList { team_id });
+        }
     }
 
     /// The main window did what this one asked: a refusal shows here.

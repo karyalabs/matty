@@ -27,6 +27,9 @@ Fixed, Removed.
 - A new install's first anonymous usage count goes out an hour after the welcome card, as documented. A Matty left open sent it after about two.
 - On Linux, clicking a notification opens its message every time. With some notification services, Noctalia among them, most clicks did nothing.
 - On Wayland, clicking a notification brings Matty's window forward, where the notification service allows it. It opened the message but stayed behind the other windows.
+- A new reply in a thread you opened in **Threads** before shows on the **Threads** count and the app icon again. It showed nothing until you opened another thread there.
+- A thread counts as read only while you can see it: a reply that comes while Matty is in the background stays unread until you're back.
+- Opening a thread beside a channel marks it read, as in Mattermost. It stayed unread until you opened it in **Threads**.
 
 ## [1.1.0] - 2026-12-22
 
