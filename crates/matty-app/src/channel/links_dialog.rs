@@ -12,6 +12,7 @@ use gpui_kit::{
 
 use super::{Burn, ChannelView, Post, PostStatus};
 use crate::style::{self, TypeStyleExt as _, ghost_sm, id};
+use crate::surface::PostEvent;
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
@@ -270,7 +271,7 @@ impl ChannelView {
             .map(|model| links(&model.posts, cx))
             .unwrap_or_default();
         if found.is_empty() {
-            cx.emit(super::ChannelEvent::Notice(t!("chan-links-none")));
+            cx.emit(PostEvent::Notice(t!("chan-links-none")).into());
             return;
         }
         self.links_dialog.update(cx, |dialog, cx| {

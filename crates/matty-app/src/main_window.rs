@@ -40,6 +40,7 @@ use crate::sidebar::{SidebarEvent, SidebarModel, SidebarView, Step};
 use crate::style::{
     self, TypeStyleExt as _, ghost_icon, glyph, metrics, muted_icon, one_line, row, scaled,
 };
+use crate::surface::PostEvent;
 use crate::switcher::{Switcher, SwitcherEvent};
 use crate::teams::TeamsModel;
 use crate::threads::{ThreadsEvent, ThreadsModel, ThreadsView};
@@ -6674,7 +6675,7 @@ impl MainWindow {
         // screen, the sidebar has already moved on (`PendingOpen`).
         let here = view.read(cx).model().map(|model| model.id.clone());
         match event {
-            ChannelEvent::Offline(action) => self.say_offline(action, cx),
+            ChannelEvent::Post(PostEvent::Offline(action)) => self.say_offline(action, cx),
             ChannelEvent::OpenThread(post_id) => {
                 self.open_thread(post_id.clone(), cx);
                 self.right_pane.update(cx, |pane, cx| pane.focus_reply(cx));
@@ -6687,7 +6688,7 @@ impl MainWindow {
                     pane.focus_reply(cx);
                 });
             }
-            ChannelEvent::Notice(text) => {
+            ChannelEvent::Post(PostEvent::Notice(text)) => {
                 let text = text.clone();
                 self.toast("channel-notice", text, 4, cx);
             }
@@ -6712,7 +6713,9 @@ impl MainWindow {
                 }
             }
             ChannelEvent::OpenFiles => self.show_channel_files(cx),
-            ChannelEvent::OpenEditHistory(post) => self.show_edit_history(post, cx),
+            ChannelEvent::Post(PostEvent::OpenEditHistory(post)) => {
+                self.show_edit_history(post, cx)
+            }
             ChannelEvent::OpenInfo => self.show_channel_info(cx),
             ChannelEvent::SearchHere => {
                 if let Some(id) = here.clone() {
@@ -6800,26 +6803,28 @@ impl MainWindow {
             }
             ChannelEvent::SwapPanes => self.swap_panes(window, cx),
             ChannelEvent::ClosePane => self.close_main_pane(window, cx),
-            ChannelEvent::OpenDirect { user_id, .. } => {
+            ChannelEvent::Post(PostEvent::OpenDirect { user_id, .. }) => {
                 self.open_direct(user_id.clone(), window, cx)
             }
-            ChannelEvent::ReplyPrivately {
+            ChannelEvent::Post(PostEvent::ReplyPrivately {
                 user_id,
                 post,
                 quote,
-            } => self.reply_privately(user_id.clone(), post, quote, window, cx),
-            ChannelEvent::ViewProfile(profile) => {
+            }) => self.reply_privately(user_id.clone(), post, quote, window, cx),
+            ChannelEvent::Post(PostEvent::ViewProfile(profile)) => {
                 if let Some(live) = &self.live {
                     live.want_profile_attributes(&profile.user_id);
                 }
                 self.show_listing(RightPaneContent::Profile(profile.clone()), cx)
             }
-            ChannelEvent::ProfileShown(user_id) => {
+            ChannelEvent::Post(PostEvent::ProfileShown(user_id)) => {
                 if let Some(live) = &self.live {
                     live.want_profile_attributes(user_id);
                 }
             }
-            ChannelEvent::AddToChannel(profile) => self.pick_channel_for(profile, window),
+            ChannelEvent::Post(PostEvent::AddToChannel(profile)) => {
+                self.pick_channel_for(profile, window)
+            }
             ChannelEvent::Schedule {
                 text,
                 files,
@@ -6843,7 +6848,7 @@ impl MainWindow {
                     }
                 }
             }
-            ChannelEvent::OpenScheduled => self.show_scheduled(cx),
+            ChannelEvent::Post(PostEvent::OpenScheduled) => self.show_scheduled(cx),
             ChannelEvent::Send {
                 text,
                 files,
@@ -6895,16 +6900,16 @@ impl MainWindow {
                     });
                 }
             }
-            ChannelEvent::Acknowledge { post, acknowledged } => {
+            ChannelEvent::Post(PostEvent::Acknowledge { post, acknowledged }) => {
                 self.acknowledge(post, *acknowledged, cx)
             }
-            ChannelEvent::ToggleReaction { post, emoji } => {
+            ChannelEvent::Post(PostEvent::ToggleReaction { post, emoji }) => {
                 self.send(matty_sync::Command::ToggleReaction {
                     post_id: post.to_string(),
                     emoji_name: crate::transcript::emoji_name(emoji),
                 });
             }
-            ChannelEvent::Delete(post) => {
+            ChannelEvent::Post(PostEvent::Delete(post)) => {
                 if let Some(live) = &self.live {
                     live.send(crate::held_deletes::delete_command(
                         post,
@@ -6913,8 +6918,8 @@ impl MainWindow {
                     ));
                 }
             }
-            ChannelEvent::SaveDraft(save) => self.save_draft(save, cx),
-            ChannelEvent::PreviewLink(url) => {
+            ChannelEvent::Post(PostEvent::SaveDraft(save)) => self.save_draft(save, cx),
+            ChannelEvent::Post(PostEvent::PreviewLink(url)) => {
                 if let Some(live) = &self.live {
                     if !live.link_previews() {
                         return;
@@ -6958,7 +6963,7 @@ impl MainWindow {
                         .update(cx, |channel, cx| channel.focus_composer(window, cx));
                 }
             }
-            ChannelEvent::SuggestPeople(term) => {
+            ChannelEvent::Post(PostEvent::SuggestPeople(term)) => {
                 // The mistyped mention check (#1853) needs the whole
                 // member list: ask for it once as a mention is typed.
                 if let (Some(live), Some(channel)) = (&self.live, &here)
@@ -6981,12 +6986,12 @@ impl MainWindow {
                     });
                 }
             }
-            ChannelEvent::SaveEdit {
+            ChannelEvent::Post(PostEvent::SaveEdit {
                 post,
                 text,
                 file_ids,
                 uploads,
-            } => self.save_edit(post, text, file_ids.clone(), uploads, cx),
+            }) => self.save_edit(post, text, file_ids.clone(), uploads, cx),
             ChannelEvent::ToggleFavorite(favorite) => {
                 if let Some(id) = here.clone() {
                     self.set_favorite(id, *favorite, cx);
@@ -7122,24 +7127,32 @@ impl MainWindow {
                     });
                 }
             }
-            ChannelEvent::CopyLink(post) => self.copy_link(post, cx),
-            ChannelEvent::CopyTitledLink { post, text } => self.copy_titled_link(post, text, cx),
-            ChannelEvent::CopyTitledLinks(links) => self.copy_titled_links(links, cx),
-            ChannelEvent::OpenIssue { post, text } => self.open_issue(post, text, cx),
-            ChannelEvent::CopyQuote(quote) => self.copy_quote(quote, cx),
-            ChannelEvent::OpenLink(url) => self.open_message_link(url.clone(), window, cx),
+            ChannelEvent::Post(PostEvent::CopyLink(post)) => self.copy_link(post, cx),
+            ChannelEvent::Post(PostEvent::CopyTitledLink { post, text }) => {
+                self.copy_titled_link(post, text, cx)
+            }
+            ChannelEvent::Post(PostEvent::CopyTitledLinks(links)) => {
+                self.copy_titled_links(links, cx)
+            }
+            ChannelEvent::Post(PostEvent::OpenIssue { post, text }) => {
+                self.open_issue(post, text, cx)
+            }
+            ChannelEvent::Post(PostEvent::CopyQuote(quote)) => self.copy_quote(quote, cx),
+            ChannelEvent::Post(PostEvent::OpenLink(url)) => {
+                self.open_message_link(url.clone(), window, cx)
+            }
             ChannelEvent::Bookmark(ask) => {
                 if let Some(live) = &self.live {
                     live.bookmark(ask);
                 }
             }
-            ChannelEvent::App(ask) => {
+            ChannelEvent::Post(PostEvent::App(ask)) => {
                 if let Some(live) = &self.live {
                     live.run_app(ask);
                 }
             }
-            ChannelEvent::OpenInBrowser(post) => self.open_in_browser(post, cx),
-            ChannelEvent::MarkUnread(post) => self.mark_unread(post, cx),
+            ChannelEvent::Post(PostEvent::OpenInBrowser(post)) => self.open_in_browser(post, cx),
+            ChannelEvent::Post(PostEvent::MarkUnread(post)) => self.mark_unread(post, cx),
             ChannelEvent::MarkRead => {
                 self.mark_open_channel_read(cx);
             }
@@ -7216,7 +7229,7 @@ impl MainWindow {
             }
             // Sync picks these up in later changes; the view already
             // shows the change.
-            ChannelEvent::Upload { id, name, source } => {
+            ChannelEvent::Post(PostEvent::Upload { id, name, source }) => {
                 if let Some(channel) = here.clone() {
                     let job = crate::live::UploadJob::new(
                         channel.to_string(),
@@ -7226,24 +7239,24 @@ impl MainWindow {
                     self.start_upload(id.clone(), job, window, cx);
                 }
             }
-            ChannelEvent::CancelUpload(id) => {
+            ChannelEvent::Post(PostEvent::CancelUpload(id)) => {
                 if let Some(live) = &mut self.live {
                     live.cancel_upload(id);
                 }
             }
-            ChannelEvent::RetryUpload(id) => {
+            ChannelEvent::Post(PostEvent::RetryUpload(id)) => {
                 if let Some(job) = self.live.as_ref().and_then(|live| live.upload_job(id)) {
                     self.start_upload(id.clone(), job, window, cx);
                 }
             }
-            ChannelEvent::OpenFile(id) => self.download_file(id, cx),
+            ChannelEvent::Post(PostEvent::OpenFile(id)) => self.download_file(id, cx),
             ChannelEvent::SaveFile(id) => self.save_file(id, cx),
-            ChannelEvent::CopyPublicLink(id) => self.copy_public_link(id, cx),
-            ChannelEvent::CopyImage { file, preview } => {
+            ChannelEvent::Post(PostEvent::CopyPublicLink(id)) => self.copy_public_link(id, cx),
+            ChannelEvent::Post(PostEvent::CopyImage { file, preview }) => {
                 self.copy_file_image(file, preview.clone(), cx)
             }
-            ChannelEvent::CopyLoadedImage(image) => self.copy_image(image, cx),
-            ChannelEvent::ViewImages(ids) => {
+            ChannelEvent::Post(PostEvent::CopyLoadedImage(image)) => self.copy_image(image, cx),
+            ChannelEvent::Post(PostEvent::ViewImages(ids)) => {
                 let here = self
                     .live
                     .as_ref()
@@ -7253,7 +7266,7 @@ impl MainWindow {
                     view.update(cx, |view, cx| view.set_full_image(id, image, cx));
                 }
             }
-            ChannelEvent::ViewOriginal(id) => {
+            ChannelEvent::Post(PostEvent::ViewOriginal(id)) => {
                 let here = self
                     .live
                     .as_ref()
@@ -7263,12 +7276,12 @@ impl MainWindow {
                     view.update(cx, |view, cx| view.set_full_image(id, image, cx));
                 }
             }
-            ChannelEvent::Retry(post) => {
+            ChannelEvent::Post(PostEvent::Retry(post)) => {
                 self.send(matty_sync::Command::Retry {
                     pending_post_id: post.to_string(),
                 });
             }
-            ChannelEvent::Discard(post) => {
+            ChannelEvent::Post(PostEvent::Discard(post)) => {
                 crate::nudges::cancel(post, cx);
                 self.send(matty_sync::Command::Discard {
                     pending_post_id: post.to_string(),
@@ -7299,32 +7312,38 @@ impl MainWindow {
                     live.follow_thread(post, *following);
                 }
             }
-            ChannelEvent::Remind { post, at } => self.remind(post, *at, cx),
+            ChannelEvent::Post(PostEvent::Remind { post, at }) => self.remind(post, *at, cx),
             ChannelEvent::OpenPermalink { channel, post } => {
                 self.open_permalink(channel.clone(), post.clone(), window, cx);
             }
-            ChannelEvent::Slash(request) => self.slash(request, window, cx),
-            ChannelEvent::RemoveLinkPreview(post) => {
+            ChannelEvent::Post(PostEvent::Slash(request)) => self.slash(request, window, cx),
+            ChannelEvent::Post(PostEvent::RemoveLinkPreview(post)) => {
                 self.send(matty_sync::Request::RemoveLinkPreview {
                     post_id: post.to_string(),
                 });
             }
-            ChannelEvent::PostAction(choice) => {
+            ChannelEvent::Post(PostEvent::PostAction(choice)) => {
                 if let Some(live) = &mut self.live {
                     let update = live.run_post_action(choice);
                     self.apply_update(update, window, cx);
                 }
             }
-            ChannelEvent::DismissEphemeral(post) => {
+            ChannelEvent::Post(PostEvent::DismissEphemeral(post)) => {
                 if let Some(live) = &mut self.live {
                     let update = live.dismiss_ephemeral(post);
                     self.apply_update(update, window, cx);
                 }
             }
-            ChannelEvent::Forward(post) => self.start_forward(post.clone(), window, cx),
+            ChannelEvent::Post(PostEvent::Forward(post)) => {
+                self.start_forward(post.clone(), window, cx)
+            }
             ChannelEvent::ForwardMany(posts) => self.start_forward_many(posts, window, cx),
-            ChannelEvent::MoveThread(post) => self.start_move_thread(post.clone(), window, cx),
-            ChannelEvent::MoveMine(post) => self.start_move_mine(post.clone(), window, cx),
+            ChannelEvent::Post(PostEvent::MoveThread(post)) => {
+                self.start_move_thread(post.clone(), window, cx)
+            }
+            ChannelEvent::Post(PostEvent::MoveMine(post)) => {
+                self.start_move_mine(post.clone(), window, cx)
+            }
             ChannelEvent::MoveIntoThread { post, root } => {
                 self.move_into_thread(post.clone(), root.clone(), cx)
             }
@@ -7337,8 +7356,10 @@ impl MainWindow {
                 self.memo
                     .update(cx, |memo, cx| memo.open_for_channel(id, name, window, cx));
             }
-            ChannelEvent::Flag(target) => self.start_flag(target.clone(), window, cx),
-            ChannelEvent::Burn(request) => self.burn_request(request, window, cx),
+            ChannelEvent::Post(PostEvent::Flag(target)) => {
+                self.start_flag(target.clone(), window, cx)
+            }
+            ChannelEvent::Post(PostEvent::Burn(request)) => self.burn_request(request, window, cx),
         }
     }
 
@@ -7361,7 +7382,7 @@ impl MainWindow {
         }
         .or_else(|| self.live.as_ref().and_then(|live| live.thread_channel()));
         match event {
-            RightPaneEvent::OpenScheduled => self.show_scheduled(cx),
+            RightPaneEvent::Post(PostEvent::OpenScheduled) => self.show_scheduled(cx),
             RightPaneEvent::WaitingPutAway(root) => {
                 let root = root.clone();
                 self.show_notice(
@@ -7387,11 +7408,11 @@ impl MainWindow {
                     cx,
                 );
             }
-            RightPaneEvent::Notice(text) => {
+            RightPaneEvent::Post(PostEvent::Notice(text)) => {
                 let text = text.clone();
                 self.toast("channel-notice", text, 4, cx);
             }
-            RightPaneEvent::Offline(action) => self.say_offline(action, cx),
+            RightPaneEvent::Post(PostEvent::Offline(action)) => self.say_offline(action, cx),
             RightPaneEvent::Close if pane == self.threads.read(cx).detail() => {
                 self.close_thread_detail(cx);
             }
@@ -7444,12 +7465,16 @@ impl MainWindow {
             }
             RightPaneEvent::PopOut(root) => self.pop_out_pane_thread(pane, root, cx),
             RightPaneEvent::PopOutListing(listing) => self.pop_out_listing(*listing, cx),
-            RightPaneEvent::CopyLink(post) => self.copy_link(post, cx),
-            RightPaneEvent::CopyTitledLink { post, text } => self.copy_titled_link(post, text, cx),
-            RightPaneEvent::CopyTitledLinks(links) => self.copy_titled_links(links, cx),
+            RightPaneEvent::Post(PostEvent::CopyLink(post)) => self.copy_link(post, cx),
+            RightPaneEvent::Post(PostEvent::CopyTitledLink { post, text }) => {
+                self.copy_titled_link(post, text, cx)
+            }
+            RightPaneEvent::Post(PostEvent::CopyTitledLinks(links)) => {
+                self.copy_titled_links(links, cx)
+            }
             RightPaneEvent::SaveResults(saved) => self.save_search_results(saved, cx),
             RightPaneEvent::CopyChecklist(items) => self.copy_checklist(items, cx),
-            RightPaneEvent::CopyQuote(quote) => self.copy_quote(quote, cx),
+            RightPaneEvent::Post(PostEvent::CopyQuote(quote)) => self.copy_quote(quote, cx),
             RightPaneEvent::ContinueInChannel { channel, quote } => {
                 self.continue_in_channel(channel.clone(), quote, window, cx)
             }
@@ -7489,13 +7514,13 @@ impl MainWindow {
                     }
                 }
             }
-            RightPaneEvent::MarkUnread(post) => self.mark_unread(post, cx),
+            RightPaneEvent::Post(PostEvent::MarkUnread(post)) => self.mark_unread(post, cx),
             RightPaneEvent::ReadThread(root) => {
                 if let Some(live) = &self.live {
                     live.read_thread(root);
                 }
             }
-            RightPaneEvent::Acknowledge { post, acknowledged } => {
+            RightPaneEvent::Post(PostEvent::Acknowledge { post, acknowledged }) => {
                 self.acknowledge(post, *acknowledged, cx)
             }
             RightPaneEvent::SuggestAuthors(term) => {
@@ -7507,7 +7532,7 @@ impl MainWindow {
                     });
                 }
             }
-            RightPaneEvent::SuggestPeople(term) => {
+            RightPaneEvent::Post(PostEvent::SuggestPeople(term)) => {
                 if let Some(live) = &self.live {
                     live.send(matty_sync::Request::SuggestPeople {
                         term: term.to_string(),
@@ -7516,27 +7541,41 @@ impl MainWindow {
                     });
                 }
             }
-            RightPaneEvent::Forward(post) => self.start_forward(post.clone(), window, cx),
+            RightPaneEvent::Post(PostEvent::Forward(post)) => {
+                self.start_forward(post.clone(), window, cx)
+            }
             RightPaneEvent::SearchDay { channel, day } => self.search_day(channel, day, window, cx),
-            RightPaneEvent::OpenIssue { post, text } => self.open_issue(post, text, cx),
-            RightPaneEvent::MoveThread(post) => self.start_move_thread(post.clone(), window, cx),
-            RightPaneEvent::MoveMine(post) => self.start_move_mine(post.clone(), window, cx),
-            RightPaneEvent::Flag(target) => self.start_flag(target.clone(), window, cx),
-            RightPaneEvent::App(ask) => {
+            RightPaneEvent::Post(PostEvent::OpenIssue { post, text }) => {
+                self.open_issue(post, text, cx)
+            }
+            RightPaneEvent::Post(PostEvent::MoveThread(post)) => {
+                self.start_move_thread(post.clone(), window, cx)
+            }
+            RightPaneEvent::Post(PostEvent::MoveMine(post)) => {
+                self.start_move_mine(post.clone(), window, cx)
+            }
+            RightPaneEvent::Post(PostEvent::Flag(target)) => {
+                self.start_flag(target.clone(), window, cx)
+            }
+            RightPaneEvent::Post(PostEvent::App(ask)) => {
                 if let Some(live) = &self.live {
                     live.run_app(ask);
                 }
             }
-            RightPaneEvent::Remind { post, at } => self.remind(post, *at, cx),
+            RightPaneEvent::Post(PostEvent::Remind { post, at }) => self.remind(post, *at, cx),
             RightPaneEvent::SearchMore => {
                 if let Some(model) = self.live.as_mut().and_then(|live| live.search_more()) {
                     self.right_pane
                         .update(cx, |pane, cx| pane.set_search(model, window, cx));
                 }
             }
-            RightPaneEvent::OpenLink(url) => self.open_message_link(url.clone(), window, cx),
-            RightPaneEvent::OpenInBrowser(post) => self.open_in_browser(post, cx),
-            RightPaneEvent::Burn(request) => self.burn_request(request, window, cx),
+            RightPaneEvent::Post(PostEvent::OpenLink(url)) => {
+                self.open_message_link(url.clone(), window, cx)
+            }
+            RightPaneEvent::Post(PostEvent::OpenInBrowser(post)) => self.open_in_browser(post, cx),
+            RightPaneEvent::Post(PostEvent::Burn(request)) => {
+                self.burn_request(request, window, cx)
+            }
             // A channel info action names its channel. Those that open
             // something on the channel view run only while the view shows
             // that channel; a stale one does nothing.
@@ -7545,13 +7584,17 @@ impl MainWindow {
                     self.show_pinned(cx);
                 }
             }
-            RightPaneEvent::OpenEditHistory(post) => self.show_edit_history(post, cx),
+            RightPaneEvent::Post(PostEvent::OpenEditHistory(post)) => {
+                self.show_edit_history(post, cx)
+            }
             RightPaneEvent::RestoreVersion {
                 post,
                 text,
                 current,
             } => self.restore_version(post.clone(), text, current.clone(), cx),
-            RightPaneEvent::AddToChannel(profile) => self.pick_channel_for(profile, window),
+            RightPaneEvent::Post(PostEvent::AddToChannel(profile)) => {
+                self.pick_channel_for(profile, window)
+            }
             RightPaneEvent::OpenChannelFiles(id) => {
                 if self.shown_channel(cx).as_ref() == Some(id) {
                     self.show_channel_files(cx);
@@ -7627,21 +7670,21 @@ impl MainWindow {
                     live.load_members(channel_id);
                 }
             }
-            RightPaneEvent::OpenDirect { user_id, .. } => {
+            RightPaneEvent::Post(PostEvent::OpenDirect { user_id, .. }) => {
                 self.open_direct(user_id.clone(), window, cx)
             }
-            RightPaneEvent::ReplyPrivately {
+            RightPaneEvent::Post(PostEvent::ReplyPrivately {
                 user_id,
                 post,
                 quote,
-            } => self.reply_privately(user_id.clone(), post, quote, window, cx),
-            RightPaneEvent::ViewProfile(profile) => {
+            }) => self.reply_privately(user_id.clone(), post, quote, window, cx),
+            RightPaneEvent::Post(PostEvent::ViewProfile(profile)) => {
                 if let Some(live) = &self.live {
                     live.want_profile_attributes(&profile.user_id);
                 }
                 self.show_listing(RightPaneContent::Profile(profile.clone()), cx)
             }
-            RightPaneEvent::ProfileShown(user_id) => {
+            RightPaneEvent::Post(PostEvent::ProfileShown(user_id)) => {
                 if let Some(live) = &self.live {
                     live.want_profile_attributes(user_id);
                 }
@@ -7694,13 +7737,13 @@ impl MainWindow {
                 }
             }
             RightPaneEvent::Leave(channel) => self.leave_channel(channel.clone(), window, cx),
-            RightPaneEvent::OpenFile(id) => self.download_file(id, cx),
-            RightPaneEvent::CopyPublicLink(id) => self.copy_public_link(id, cx),
-            RightPaneEvent::CopyImage { file, preview } => {
+            RightPaneEvent::Post(PostEvent::OpenFile(id)) => self.download_file(id, cx),
+            RightPaneEvent::Post(PostEvent::CopyPublicLink(id)) => self.copy_public_link(id, cx),
+            RightPaneEvent::Post(PostEvent::CopyImage { file, preview }) => {
                 self.copy_file_image(file, preview.clone(), cx)
             }
-            RightPaneEvent::CopyLoadedImage(image) => self.copy_image(image, cx),
-            RightPaneEvent::ViewImages(ids) => {
+            RightPaneEvent::Post(PostEvent::CopyLoadedImage(image)) => self.copy_image(image, cx),
+            RightPaneEvent::Post(PostEvent::ViewImages(ids)) => {
                 let here = self
                     .live
                     .as_ref()
@@ -7710,7 +7753,7 @@ impl MainWindow {
                     pane.update(cx, |pane, cx| pane.set_full_image(&id, image, cx));
                 }
             }
-            RightPaneEvent::ViewOriginal(id) => {
+            RightPaneEvent::Post(PostEvent::ViewOriginal(id)) => {
                 let here = self
                     .live
                     .as_ref()
@@ -7720,8 +7763,8 @@ impl MainWindow {
                     pane.update(cx, |pane, cx| pane.set_full_image(&id, image, cx));
                 }
             }
-            RightPaneEvent::SaveDraft(save) => self.save_draft(save, cx),
-            RightPaneEvent::PreviewLink(url) => {
+            RightPaneEvent::Post(PostEvent::SaveDraft(save)) => self.save_draft(save, cx),
+            RightPaneEvent::Post(PostEvent::PreviewLink(url)) => {
                 if let Some(live) = &self.live {
                     if !live.link_previews() {
                         return;
@@ -7808,35 +7851,35 @@ impl MainWindow {
                 None,
                 cx,
             ),
-            RightPaneEvent::Upload { id, name, source } => {
+            RightPaneEvent::Post(PostEvent::Upload { id, name, source }) => {
                 if let Some(channel) = thread_channel.clone() {
                     let job =
                         crate::live::UploadJob::new(channel, name.to_string(), source.clone());
                     self.start_upload(id.clone(), job, window, cx);
                 }
             }
-            RightPaneEvent::CancelUpload(id) => {
+            RightPaneEvent::Post(PostEvent::CancelUpload(id)) => {
                 if let Some(live) = &mut self.live {
                     live.cancel_upload(id);
                 }
             }
-            RightPaneEvent::RetryUpload(id) => {
+            RightPaneEvent::Post(PostEvent::RetryUpload(id)) => {
                 if let Some(job) = self.live.as_ref().and_then(|live| live.upload_job(id)) {
                     self.start_upload(id.clone(), job, window, cx);
                 }
             }
-            RightPaneEvent::Retry(post) => {
+            RightPaneEvent::Post(PostEvent::Retry(post)) => {
                 self.send(matty_sync::Command::Retry {
                     pending_post_id: post.to_string(),
                 });
             }
-            RightPaneEvent::SaveEdit {
+            RightPaneEvent::Post(PostEvent::SaveEdit {
                 post,
                 text,
                 file_ids,
                 uploads,
-            } => self.save_edit(post, text, file_ids.clone(), uploads, cx),
-            RightPaneEvent::Delete(post) => {
+            }) => self.save_edit(post, text, file_ids.clone(), uploads, cx),
+            RightPaneEvent::Post(PostEvent::Delete(post)) => {
                 if let Some(live) = &self.live {
                     live.send(crate::held_deletes::delete_command(
                         post,
@@ -7845,13 +7888,13 @@ impl MainWindow {
                     ));
                 }
             }
-            RightPaneEvent::Discard(post) => {
+            RightPaneEvent::Post(PostEvent::Discard(post)) => {
                 crate::nudges::cancel(post, cx);
                 self.send(matty_sync::Command::Discard {
                     pending_post_id: post.to_string(),
                 });
             }
-            RightPaneEvent::ToggleReaction { post, emoji } => {
+            RightPaneEvent::Post(PostEvent::ToggleReaction { post, emoji }) => {
                 // Before #620 this fell through: a reaction from the
                 // thread pane never reached the server.
                 self.send(matty_sync::Command::ToggleReaction {
@@ -7875,19 +7918,19 @@ impl MainWindow {
                     live.load_older_replies(root);
                 }
             }
-            RightPaneEvent::Slash(request) => self.slash(request, window, cx),
-            RightPaneEvent::RemoveLinkPreview(post) => {
+            RightPaneEvent::Post(PostEvent::Slash(request)) => self.slash(request, window, cx),
+            RightPaneEvent::Post(PostEvent::RemoveLinkPreview(post)) => {
                 self.send(matty_sync::Request::RemoveLinkPreview {
                     post_id: post.to_string(),
                 });
             }
-            RightPaneEvent::PostAction(choice) => {
+            RightPaneEvent::Post(PostEvent::PostAction(choice)) => {
                 if let Some(live) = &mut self.live {
                     let update = live.run_post_action(choice);
                     self.apply_update(update, window, cx);
                 }
             }
-            RightPaneEvent::DismissEphemeral(post) => {
+            RightPaneEvent::Post(PostEvent::DismissEphemeral(post)) => {
                 if let Some(live) = &mut self.live {
                     let update = live.dismiss_ephemeral(post);
                     self.apply_update(update, window, cx);

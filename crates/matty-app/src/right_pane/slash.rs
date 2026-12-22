@@ -2,10 +2,11 @@
 
 use gpui_kit::{Context, SharedString, Window};
 
-use super::{RightPaneContent, RightPaneEvent, RightPaneView};
+use super::{RightPaneContent, RightPaneView};
 use crate::actions::{OpenSettings, ShowShortcuts};
 use crate::fields::TextEntity as _;
 use crate::slash::{Change, Line, Local, Place, Request};
+use crate::surface::PostEvent;
 
 impl RightPaneView {
     /// The open thread's channel and root.
@@ -24,11 +25,14 @@ impl RightPaneView {
         let asks = self.slash.typing(query, !self.offline);
         if let Some((channel_id, root_id)) = self.command_place() {
             for user_input in asks {
-                cx.emit(RightPaneEvent::Slash(Request::Suggest {
-                    channel_id: channel_id.clone(),
-                    root_id: root_id.clone(),
-                    user_input,
-                }));
+                cx.emit(
+                    PostEvent::Slash(Request::Suggest {
+                        channel_id: channel_id.clone(),
+                        root_id: root_id.clone(),
+                        user_input,
+                    })
+                    .into(),
+                );
             }
         }
         self.show_commands(query, cx);
@@ -44,11 +48,14 @@ impl RightPaneView {
         if let Some(user_input) = self.slash.line_typing(text, !self.offline)
             && let Some((channel_id, root_id)) = self.command_place()
         {
-            cx.emit(RightPaneEvent::Slash(Request::Suggest {
-                channel_id,
-                root_id,
-                user_input,
-            }));
+            cx.emit(
+                PostEvent::Slash(Request::Suggest {
+                    channel_id,
+                    root_id,
+                    user_input,
+                })
+                .into(),
+            );
         }
         crate::slash::show_line(&self.slash, &self.composer, cx);
     }
@@ -99,7 +106,7 @@ impl RightPaneView {
                         return true;
                     }
                 };
-                cx.emit(RightPaneEvent::Slash(request));
+                cx.emit(PostEvent::Slash(request).into());
                 true
             }
             Line::Server(command) => {
@@ -111,11 +118,14 @@ impl RightPaneView {
                     return true;
                 };
                 self.slash.started(&command);
-                cx.emit(RightPaneEvent::Slash(Request::Execute {
-                    channel_id,
-                    root_id,
-                    command,
-                }));
+                cx.emit(
+                    PostEvent::Slash(Request::Execute {
+                        channel_id,
+                        root_id,
+                        command,
+                    })
+                    .into(),
+                );
                 cx.notify();
                 true
             }
@@ -126,7 +136,7 @@ impl RightPaneView {
     fn clear_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self._draft_task = None;
         if let Some(cleared) = self.draft.sent(cx) {
-            cx.emit(RightPaneEvent::SaveDraft(cleared));
+            cx.emit(PostEvent::SaveDraft(cleared).into());
         }
         self.composer.set_text("", window, cx);
         self.draft_len = 0;
@@ -151,11 +161,14 @@ impl RightPaneView {
             }) => {
                 let (shown, next) = self.slash.suggested(user_input, suggestions);
                 if let Some(user_input) = next {
-                    cx.emit(RightPaneEvent::Slash(Request::Suggest {
-                        channel_id,
-                        root_id,
-                        user_input,
-                    }));
+                    cx.emit(
+                        PostEvent::Slash(Request::Suggest {
+                            channel_id,
+                            root_id,
+                            user_input,
+                        })
+                        .into(),
+                    );
                 }
                 if shown && let Some(query) = self.slash.query().map(str::to_owned) {
                     self.show_commands(&query, cx);
@@ -173,7 +186,7 @@ impl RightPaneView {
                     self.clear_command(window, cx);
                 }
                 if let Some(goto) = ran.goto {
-                    cx.emit(RightPaneEvent::OpenLink(goto));
+                    cx.emit(PostEvent::OpenLink(goto).into());
                 }
                 cx.notify();
             }

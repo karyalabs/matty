@@ -18,6 +18,7 @@ use crate::live::tests::{channel, section, team};
 use crate::popout::{Host, PopOutView, Target};
 use crate::right_pane::RightPaneEvent;
 use crate::settings::{SavedAccount, Settings};
+use crate::surface::PostEvent;
 
 const HERE: &str = "http://localhost";
 const ELSEWHERE: &str = "http://elsewhere";
@@ -653,7 +654,7 @@ fn a_refusal_is_said_once_where_the_user_acted(cx: &mut TestAppContext) {
             ("delete", "Couldn't delete the message."),
             ("pin message", "Couldn't pin the message."),
         ] {
-            emit(view, ChannelEvent::Retry("p1".into()), cx);
+            emit(view, ChannelEvent::Post(PostEvent::Retry("p1".into())), cx);
             let text = format!("{what} You don't have permission to do that.");
             assert_eq!(said(refusal(action), &text, cx), [place], "{action}");
         }

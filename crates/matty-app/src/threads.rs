@@ -19,6 +19,7 @@ use crate::style::{
     self, TypeStyleExt as _, col, ghost_sm, glyph, id, link_sm, link_xs, metrics, muted_icon,
     one_line, outline_sm, scaled,
 };
+use crate::surface::PostEvent;
 use crate::t;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
@@ -262,7 +263,7 @@ impl ThreadsView {
         .detach();
         let detail = cx.new(|cx| RightPaneView::new(me, window, cx));
         cx.subscribe(&detail, |this, _, event: &RightPaneEvent, _| {
-            if matches!(event, RightPaneEvent::MarkUnread(_)) {
+            if matches!(event, RightPaneEvent::Post(PostEvent::MarkUnread(_))) {
                 this.left_unread = true;
             }
         })

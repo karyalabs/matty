@@ -15,8 +15,9 @@ use std::collections::HashMap;
 use gpui_kit::{App, EntityId, Global, SharedString, WeakEntity};
 use matty_api::models::{AppBinding, location};
 
-use crate::channel::{ChannelEvent, ChannelView};
+use crate::channel::ChannelView;
 use crate::menu_commands;
+use crate::surface::PostEvent;
 use crate::ui::menu::MenuItem;
 
 /// One binding as a menu item or button: its label, where it is (the full
@@ -226,7 +227,7 @@ pub fn header_items(apps: &ChannelApps, view: &WeakEntity<ChannelView>) -> Vec<M
     };
     let view = view.clone();
     let run: Run = std::rc::Rc::new(move |ask, _, cx| {
-        view.update(cx, |_, cx| cx.emit(ChannelEvent::App(ask)))
+        view.update(cx, |_, cx| cx.emit(PostEvent::App(ask).into()))
             .ok();
     });
     menu_items(&apps.channel_header, &run, &ask, "channel.apps.", None)

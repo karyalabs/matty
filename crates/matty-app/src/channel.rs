@@ -50,6 +50,7 @@ use crate::style::{
     self, Palette, TypeStyleExt as _, actions_row, col, ghost_icon, ghost_sm, glyph, id, link_sm,
     link_xs, metrics, muted_icon, one_line, outline, outline_sm, row, scaled,
 };
+use crate::surface::PostEvent;
 use crate::t;
 use crate::ui::{
     alert_dialog::{alert_dialog_action, alert_dialog_cancel, alert_dialog_with},
@@ -3069,12 +3070,8 @@ pub enum UnreadPlace {
 /// What the channel view asks the window to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChannelEvent {
-    /// Offline, the user asked for this action (as sync names it), which
-    /// needs the server; nothing changed, and the window says so (#163).
-    Offline(&'static str),
-    /// The user typed `@` and this much of a name; sync asks the server who
-    /// matches and [`ChannelView::set_suggested`] takes the answer.
-    SuggestPeople(SharedString),
+    /// What the channel and the thread pane both ask.
+    Post(PostEvent),
     /// The user typed `~` before the team's other public channels came:
     /// the window asks for them, and [`OtherChannels`] keeps them.
     WantChannels,
@@ -3117,48 +3114,9 @@ pub enum ChannelEvent {
         /// Weeks running, a week apart, from `at` (#1784); 1 once.
         weeks: u8,
     },
-    /// "See all" on the composer's scheduled line: the Scheduled tab.
-    OpenScheduled,
-    /// The user picked, dropped or pasted a file; sync uploads it and
-    /// reports back through `set_upload_status`.
-    Upload {
-        id: SharedString,
-        name: SharedString,
-        source: UploadSource,
-    },
-    /// The draft has this link; sync asks the server for its preview and
-    /// the window hands it back through `set_link_preview`.
-    PreviewLink(SharedString),
-    /// The composer's draft changed, after a pause in typing, on leaving
-    /// the channel or on sending; sync stores it (#114).
-    SaveDraft(crate::composer_draft::DraftSave),
-    /// The user removed a file from the tray before sending.
-    CancelUpload(SharedString),
-    /// The user asked to upload a failed file again.
-    RetryUpload(SharedString),
-    /// The user clicked a file on a post; sync opens or downloads it.
-    OpenFile(SharedString),
     /// Save a file to the download folder without opening it, or show it
     /// there when it is saved already: a file bookmark's Download.
     SaveFile(SharedString),
-    /// The user asked for a file's public link, to copy.
-    CopyPublicLink(SharedString),
-    /// Copy image for a file: its original, full resolution, which may
-    /// have to be fetched; `preview` is the picture on screen, for the
-    /// preview data, which has no server to fetch from.
-    CopyImage {
-        file: SharedString,
-        preview: Option<Arc<gpui_kit::Image>>,
-    },
-    /// Copy image for a picture already here whole, such as a linked one.
-    CopyLoadedImage(Arc<gpui_kit::Image>),
-    /// The lightbox opened on these image files; sync fetches their full
-    /// size and the window hands them back through `set_full_image`.
-    ViewImages(Vec<SharedString>),
-    /// The lightbox draws this image file larger than the server's
-    /// preview; the window hands its original back through
-    /// `set_full_image`.
-    ViewOriginal(SharedString),
     /// The user asked to reply to this post in a thread.
     OpenThread(SharedString),
     /// "Reply with a saved reply" (#1727): the thread under `root`, with
@@ -3170,8 +3128,6 @@ pub enum ChannelEvent {
     /// "Open thread in new window" on a post: the thread under this root
     /// gets a window of its own (#222).
     OpenThreadWindow(SharedString),
-    /// A short notice for the window to show, such as "nothing to jump to".
-    Notice(SharedString),
     /// Hold this message until the direct message's other person comes
     /// online (#1641).
     HoldForOnline(SharedString),
@@ -3186,33 +3142,11 @@ pub enum ChannelEvent {
     /// Drop the newest message held here (#1641), which the composer
     /// took back.
     CancelHeld,
-    /// U on a selected post: unread from this post on (PLAN §4.2); sync
-    /// tells the server.
-    MarkUnread(SharedString),
     /// "Mark as read up to here" on the newest message: the whole channel.
     MarkRead,
     /// The user scrolled down to the newest message of a channel that
     /// waits for that before it is read (#1897).
     ReachedNewest,
-    /// "Copy link" on a post: the window puts its permalink on the
-    /// clipboard, since only sync knows the server and the team (#133).
-    CopyLink(SharedString),
-    /// "Copy link with text": the permalink as a Markdown link named by
-    /// the post's first line.
-    CopyTitledLink { post: SharedString, text: String },
-    /// "Open an issue" (#1876): the window fills the user's new-issue
-    /// link from the post's text and permalink.
-    OpenIssue { post: SharedString, text: String },
-    /// "Copy links" on the Select messages bar (#1627): one titled link
-    /// per picked post, in channel order.
-    CopyTitledLinks(Vec<(SharedString, String)>),
-    /// "Copy as quote" on a post: the window adds the permalink (#1530).
-    CopyQuote(QuoteCopy),
-    /// "Open in browser" on a post Matty cannot draw: the window opens its
-    /// permalink (#104).
-    OpenInBrowser(SharedString),
-    /// Reveal, burn now, or drop a burn-on-read post.
-    Burn(crate::burn::BurnRequest),
     /// The reader is near the top and needs an older page. Sync
     /// answers with `prepend_posts` and `set_history`. Fired once per page:
     /// the view marks itself loading until one of those arrives.
@@ -3235,14 +3169,8 @@ pub enum ChannelEvent {
     OpenPinned,
     /// The user asked for the channel's files.
     OpenFiles,
-    /// "View edit history" on one of the user's edited posts (#963).
-    OpenEditHistory(SharedString),
-    /// The user clicked a link or an entity chip in a message (#103).
-    OpenLink(SharedString),
     /// The user changed the channel's bookmarks (#226).
     Bookmark(crate::bookmarks::BookmarkAsk),
-    /// The user chose something an App added (#226).
-    App(crate::apps::AppAsk),
     /// The user asked for the channel info pane (header info button or the
     /// members count).
     OpenInfo,
@@ -3281,52 +3209,10 @@ pub enum ChannelEvent {
     MoveToCategory(SharedString),
     /// Move the channel to a new sidebar category, named in a dialog.
     NewCategory,
-    /// The user chose View profile on someone's profile card (#212).
-    ViewProfile(UserProfile),
-    /// A profile card opened: load the person's custom attributes.
-    ProfileShown(SharedString),
-    /// "Add to channel" on someone's profile card (#212).
-    AddToChannel(UserProfile),
-    /// "Reply privately" (#1502): the quote goes into a direct message
-    /// with the post's author, with a link back to the post.
-    ReplyPrivately {
-        user_id: SharedString,
-        post: SharedString,
-        quote: String,
-    },
-    /// The user chose Message on someone's profile card.
-    OpenDirect {
-        user_id: SharedString,
-        username: SharedString,
-        display_name: SharedString,
-    },
-    /// The user added or removed their reaction; the view already shows it.
-    ToggleReaction {
-        post: SharedString,
-        emoji: SharedString,
-    },
     /// Saved or unsaved a post; the view already shows it.
     ToggleSave(SharedString),
     /// Pinned or unpinned a post to the channel; the view already shows it.
     TogglePin(SharedString),
-    /// The user saved an edit; the view already shows the new text with
-    /// the "Edited" marker.
-    SaveEdit {
-        post: SharedString,
-        text: SharedString,
-        /// The ids of the post's files it keeps, when the edit removed or
-        /// added some.
-        file_ids: Option<Vec<String>>,
-        /// The upload ids of the files it adds.
-        uploads: Vec<SharedString>,
-    },
-    /// The user confirmed deleting their post; the view already removed it.
-    Delete(SharedString),
-    /// Retry a failed send; the view shows it pending again.
-    Retry(SharedString),
-    /// Delete on a send that never reached the server: sync drops it
-    /// from the outbox. The row is already gone.
-    Discard(SharedString),
     /// The user toggled following the thread under `post`.
     ToggleFollow { post: SharedString, following: bool },
     /// The user opened a quoted post: show it in its channel.
@@ -3334,17 +3220,9 @@ pub enum ChannelEvent {
         channel: SharedString,
         post: SharedString,
     },
-    /// The user wants to forward `post` to another channel (#213).
-    Forward(SharedString),
     /// The user wants to forward the messages picked in Select messages,
     /// oldest first, to one place (#1783).
     ForwardMany(Vec<SharedString>),
-    /// The user wants to move `post`'s thread to another channel, as
-    /// licensed servers allow.
-    MoveThread(SharedString),
-    /// The user wants their own message moved to another channel where the
-    /// server can't move threads (#1794): posted there, then deleted here.
-    MoveMine(SharedString),
     /// The user wants their own message `post` to become a reply in the
     /// thread just above it, `root` (#1895): posted there, then deleted.
     MoveIntoThread {
@@ -3359,25 +3237,6 @@ pub enum ChannelEvent {
     /// "Next unread" at the end of the channel (#1857): go where
     /// Alt+Shift+Down goes (#2168).
     OpenNextUnread,
-    /// The user wants to report `post` to the team's content reviewers.
-    Flag(crate::flag::FlagTarget),
-    /// The user pressed an interactive message's button or picked from its
-    /// menu (#211).
-    PostAction(crate::interactive::ActionChoice),
-    /// Take the link preview off the user's own post.
-    RemoveLinkPreview(SharedString),
-    /// A slash command needs the server or the window (#210).
-    Slash(crate::slash::Request),
-    /// The user acknowledged a post that asked for it, or took it back
-    /// (#220); sync shows it at once.
-    Acknowledge {
-        post: SharedString,
-        acknowledged: bool,
-    },
-    /// The user dismissed an ephemeral message (#211); the row is gone.
-    DismissEphemeral(SharedString),
-    /// The user asked to be reminded of `post` (#213).
-    Remind { post: SharedString, at: RemindAt },
     /// The user renamed the channel from its header menu; the view already
     /// shows the new name. `url` is a new handle for its address.
     Rename {
@@ -3444,6 +3303,12 @@ pub enum ChannelEvent {
     ClosePane,
 }
 
+impl From<PostEvent> for ChannelEvent {
+    fn from(event: PostEvent) -> Self {
+        Self::Post(event)
+    }
+}
+
 /// A post being edited in place: its own composer sits where the body was.
 struct Editing {
     post: SharedString,
@@ -3478,14 +3343,16 @@ impl MenuHost for ChannelView {
                 root: post.thread_root(),
                 text,
             },
-            Act::Forward => ChannelEvent::Forward(id),
+            Act::Forward => ChannelEvent::Post(PostEvent::Forward(id)),
             Act::Save => return self.toggle_save(id, cx),
-            Act::Unread => ChannelEvent::MarkUnread(id),
-            Act::Remind(at) => ChannelEvent::Remind { post: id, at },
+            Act::Unread => ChannelEvent::Post(PostEvent::MarkUnread(id)),
+            Act::Remind(at) => ChannelEvent::Post(PostEvent::Remind { post: id, at }),
             Act::RemindCustom => return self.pick_reminder(id, window, cx),
-            Act::CopyLink => ChannelEvent::CopyLink(id),
-            Act::CopyTitledLink(text) => ChannelEvent::CopyTitledLink { post: id, text },
-            Act::CopyQuote(quote) => ChannelEvent::CopyQuote(quote),
+            Act::CopyLink => ChannelEvent::Post(PostEvent::CopyLink(id)),
+            Act::CopyTitledLink(text) => {
+                ChannelEvent::Post(PostEvent::CopyTitledLink { post: id, text })
+            }
+            Act::CopyQuote(quote) => ChannelEvent::Post(PostEvent::CopyQuote(quote)),
             Act::Edit => return self.start_edit(id, window, cx),
             Act::Delete => return self.ask_delete(id, window, cx),
             Act::Retry => return self.retry(id, cx),
@@ -3497,7 +3364,7 @@ impl MenuHost for ChannelView {
             Act::ReplyPrivately => return self.reply_privately(&id, window, cx),
             Act::Insert(text) => return self.insert_text(text, window, cx),
             Act::PutBack(text) => return self.put_back(&text, window, cx),
-            Act::Notice(text) => ChannelEvent::Notice(text),
+            Act::Notice(text) => ChannelEvent::Post(PostEvent::Notice(text)),
             Act::Source { body, wide } => {
                 self.source_body = Some(body);
                 self.source_wide = wide;
@@ -3505,17 +3372,19 @@ impl MenuHost for ChannelView {
                 return cx.notify();
             }
             Act::SearchDay(day) => ChannelEvent::SearchDay(day),
-            Act::Search(query) => ChannelEvent::Slash(crate::slash::Request::Search(query)),
+            Act::Search(query) => {
+                ChannelEvent::Post(PostEvent::Slash(crate::slash::Request::Search(query)))
+            }
             Act::Select => return self.start_picking(id, window, cx),
             Act::SelectToNewest => return self.start_picking_to_newest(id, window, cx),
             Act::ReadToHere => return self.read_up_to(&id, cx),
-            Act::History => ChannelEvent::OpenEditHistory(id),
-            Act::OpenIssue(text) => ChannelEvent::OpenIssue { post: id, text },
-            Act::Move => ChannelEvent::MoveThread(post.thread_root()),
-            Act::MoveMine => ChannelEvent::MoveMine(id),
+            Act::History => ChannelEvent::Post(PostEvent::OpenEditHistory(id)),
+            Act::OpenIssue(text) => ChannelEvent::Post(PostEvent::OpenIssue { post: id, text }),
+            Act::Move => ChannelEvent::Post(PostEvent::MoveThread(post.thread_root())),
+            Act::MoveMine => ChannelEvent::Post(PostEvent::MoveMine(id)),
             Act::MoveIntoThread(root) => ChannelEvent::MoveIntoThread { post: id, root },
-            Act::Flag(target) => ChannelEvent::Flag(target),
-            Act::App(ask) => ChannelEvent::App(ask),
+            Act::Flag(target) => ChannelEvent::Post(PostEvent::Flag(target)),
+            Act::App(ask) => ChannelEvent::Post(PostEvent::App(ask)),
             Act::Tick => return tick_tasks::start(self, post, window, cx),
             // Picked again for the same person, it stops.
             Act::Spotlight(person, name) => {
@@ -3554,7 +3423,7 @@ impl tick_tasks::TickHost for ChannelView {
             return;
         }
         if body.chars().count() > self.max_post_size() {
-            cx.emit(ChannelEvent::Notice(t!("chan-tick-tasks-too-long")));
+            cx.emit(PostEvent::Notice(t!("chan-tick-tasks-too-long")).into());
             return;
         }
         self.mutate_post(
@@ -3565,12 +3434,15 @@ impl tick_tasks::TickHost for ChannelView {
             },
             cx,
         );
-        cx.emit(ChannelEvent::SaveEdit {
-            post,
-            text: body,
-            file_ids: None,
-            uploads: Vec::new(),
-        });
+        cx.emit(
+            PostEvent::SaveEdit {
+                post,
+                text: body,
+                file_ids: None,
+                uploads: Vec::new(),
+            }
+            .into(),
+        );
     }
 }
 
@@ -4071,7 +3943,7 @@ impl PostHost for ChannelView {
     }
 
     fn open_post_link(&mut self, url: SharedString, cx: &mut Context<Self>) {
-        cx.emit(ChannelEvent::OpenLink(url));
+        cx.emit(PostEvent::OpenLink(url).into());
     }
 
     fn confirm_link(
@@ -4105,11 +3977,11 @@ impl PostHost for ChannelView {
     }
 
     fn open_post_file(&mut self, file: SharedString, cx: &mut Context<Self>) {
-        cx.emit(ChannelEvent::OpenFile(file));
+        cx.emit(PostEvent::OpenFile(file).into());
     }
 
     fn copy_post_file_link(&mut self, file: SharedString, cx: &mut Context<Self>) {
-        cx.emit(ChannelEvent::CopyPublicLink(file));
+        cx.emit(PostEvent::CopyPublicLink(file).into());
     }
 
     fn copy_post_image(&mut self, file: SharedString, cx: &mut Context<Self>) {
@@ -4126,7 +3998,7 @@ impl PostHost for ChannelView {
                         _ => None,
                     })
             });
-        cx.emit(ChannelEvent::CopyImage { file, preview });
+        cx.emit(PostEvent::CopyImage { file, preview }.into());
     }
 
     fn open_file_menu(
@@ -4146,18 +4018,15 @@ impl PostHost for ChannelView {
     }
 
     fn open_in_browser(&mut self, post: SharedString, cx: &mut Context<Self>) {
-        cx.emit(ChannelEvent::OpenInBrowser(post));
+        cx.emit(PostEvent::OpenInBrowser(post).into());
     }
 
     fn reveal_post(&mut self, id: SharedString, cx: &mut Context<Self>) {
-        cx.emit(ChannelEvent::Burn(crate::burn::BurnRequest::Reveal(id)));
+        cx.emit(PostEvent::Burn(crate::burn::BurnRequest::Reveal(id)).into());
     }
 
     fn burn_post_now(&mut self, post: SharedString, mine: bool, cx: &mut Context<Self>) {
-        cx.emit(ChannelEvent::Burn(crate::burn::BurnRequest::Now {
-            post,
-            mine,
-        }));
+        cx.emit(PostEvent::Burn(crate::burn::BurnRequest::Now { post, mine }).into());
     }
 
     fn open_post_image(
@@ -4187,7 +4056,7 @@ impl PostHost for ChannelView {
     fn remove_link_preview(&mut self, post: SharedString, cx: &mut Context<Self>) {
         let key = "remove link preview"; // i18n-ignore: an offline key
         if !self.refused_offline(key, cx) {
-            cx.emit(ChannelEvent::RemoveLinkPreview(post));
+            cx.emit(PostEvent::RemoveLinkPreview(post).into());
         }
     }
 
@@ -4196,7 +4065,7 @@ impl PostHost for ChannelView {
         choice: crate::interactive::ActionChoice,
         cx: &mut Context<Self>,
     ) {
-        cx.emit(ChannelEvent::PostAction(choice));
+        cx.emit(PostEvent::PostAction(choice).into());
     }
 
     fn jump_to_post(&mut self, channel: SharedString, post: SharedString, cx: &mut Context<Self>) {
@@ -4231,7 +4100,7 @@ impl PostHost for ChannelView {
             .any(|upload| upload.id == file)
         {
             editing.added.remove(&file);
-            cx.emit(ChannelEvent::CancelUpload(file));
+            cx.emit(PostEvent::CancelUpload(file).into());
         } else {
             editing.removed.push(file);
         }
@@ -4240,7 +4109,7 @@ impl PostHost for ChannelView {
     }
 
     fn open_edit_history(&mut self, id: SharedString, cx: &mut Context<Self>) {
-        cx.emit(ChannelEvent::OpenEditHistory(id));
+        cx.emit(PostEvent::OpenEditHistory(id).into());
     }
 
     fn attach_edit_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4260,7 +4129,7 @@ impl PostHost for ChannelView {
             editing
                 .added
                 .set_status(&file, AttachmentStatus::Uploading(0.));
-            cx.emit(ChannelEvent::RetryUpload(file));
+            cx.emit(PostEvent::RetryUpload(file).into());
             self.notify_transcript(cx);
         }
     }
@@ -4515,8 +4384,12 @@ impl ChannelView {
                     use crate::bookmarks::BarEvent;
                     cx.emit(match event {
                         BarEvent::Ask(ask) => ChannelEvent::Bookmark(ask.clone()),
-                        BarEvent::OpenLink(url) => ChannelEvent::OpenLink(url.clone()),
-                        BarEvent::OpenFile(id) => ChannelEvent::OpenFile(id.clone()),
+                        BarEvent::OpenLink(url) => {
+                            ChannelEvent::Post(PostEvent::OpenLink(url.clone()))
+                        }
+                        BarEvent::OpenFile(id) => {
+                            ChannelEvent::Post(PostEvent::OpenFile(id.clone()))
+                        }
                         BarEvent::SaveFile(id) => ChannelEvent::SaveFile(id.clone()),
                     });
                 },
@@ -5242,7 +5115,7 @@ impl ChannelView {
             } else {
                 t!("notice-no-own-message-loaded")
             };
-            cx.emit(ChannelEvent::Notice(notice));
+            cx.emit(PostEvent::Notice(notice).into());
             return;
         };
         if self.jumped_from.is_none() {
@@ -5255,7 +5128,7 @@ impl ChannelView {
     /// for "Back".
     pub fn jump_to_new_messages(&mut self, cx: &mut Context<Self>) {
         let Some(divider) = self.rows.iter().position(|row| *row == Row::NewMessages) else {
-            cx.emit(ChannelEvent::Notice(t!("notice-no-new-messages")));
+            cx.emit(PostEvent::Notice(t!("notice-no-new-messages")).into());
             return;
         };
         if self.jumped_from.is_none() {
@@ -5285,11 +5158,11 @@ impl ChannelView {
             })
             .map(|candidate| candidate.id.clone());
         match next {
-            Some(next) => cx.emit(ChannelEvent::MarkUnread(next)),
+            Some(next) => cx.emit(PostEvent::MarkUnread(next).into()),
             None if self.history.at_end => cx.emit(ChannelEvent::MarkRead),
             // Newer messages exist but are not loaded: which one comes
             // next is not known here.
-            None => cx.emit(ChannelEvent::Notice(t!("notice-read-to-here-load"))),
+            None => cx.emit(PostEvent::Notice(t!("notice-read-to-here-load")).into()),
         }
     }
 
@@ -5595,7 +5468,7 @@ impl ChannelView {
     /// changes here, and asks the window to say so; `true` when refused.
     fn refused_offline(&self, action: &'static str, cx: &mut Context<Self>) -> bool {
         if self.offline {
-            cx.emit(ChannelEvent::Offline(action));
+            cx.emit(PostEvent::Offline(action).into());
         }
         self.offline
     }
@@ -5642,7 +5515,7 @@ impl ChannelView {
             |this| &mut this.burn_ticker,
             Self::revealed_burns,
             Self::redraw_burns,
-            |_, id, cx| cx.emit(ChannelEvent::Burn(crate::burn::BurnRequest::Expired(id))),
+            |_, id, cx| cx.emit(PostEvent::Burn(crate::burn::BurnRequest::Expired(id)).into()),
         );
     }
 
@@ -6529,11 +6402,14 @@ impl ChannelView {
         if selected.trim().is_empty() {
             selected = std::mem::take(&mut self.menu_selection);
         }
-        cx.emit(ChannelEvent::ReplyPrivately {
-            user_id,
-            post: id.to_string().into(),
-            quote: quote_source(&body, &selected),
-        });
+        cx.emit(
+            PostEvent::ReplyPrivately {
+                user_id,
+                post: id.to_string().into(),
+                quote: quote_source(&body, &selected),
+            }
+            .into(),
+        );
     }
 
     /// Puts a private reply's quote in the composer once its direct
@@ -6717,11 +6593,14 @@ impl ChannelView {
         let uploads = self.tray.add(sources);
         let taken = uploads.len();
         for upload in uploads {
-            cx.emit(ChannelEvent::Upload {
-                id: upload.id,
-                name: upload.name,
-                source: upload.source,
-            });
+            cx.emit(
+                PostEvent::Upload {
+                    id: upload.id,
+                    name: upload.name,
+                    source: upload.source,
+                }
+                .into(),
+            );
         }
         cx.notify();
         taken
@@ -6749,7 +6628,7 @@ impl ChannelView {
             // A file in another channel's draft.
             if let Some(save) = crate::composer_draft::DraftBook::set_upload_status(id, status, cx)
             {
-                cx.emit(ChannelEvent::SaveDraft(save));
+                cx.emit(PostEvent::SaveDraft(save).into());
             }
             return;
         }
@@ -6772,7 +6651,7 @@ impl ChannelView {
     fn remove_upload(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let due = self.tray.remove(id);
         self.schedule_draft_save(cx);
-        cx.emit(ChannelEvent::CancelUpload(id.clone()));
+        cx.emit(PostEvent::CancelUpload(id.clone()).into());
         if due {
             self.send_queued(window, cx);
         }
@@ -6789,11 +6668,14 @@ impl ChannelView {
             return;
         }
         for upload in editing.added.add(sources) {
-            cx.emit(ChannelEvent::Upload {
-                id: upload.id,
-                name: upload.name,
-                source: upload.source,
-            });
+            cx.emit(
+                PostEvent::Upload {
+                    id: upload.id,
+                    name: upload.name,
+                    source: upload.source,
+                }
+                .into(),
+            );
         }
         self.list.update(cx, |list, cx| list.remeasure(cx));
         self.notify_transcript(cx);
@@ -6801,7 +6683,7 @@ impl ChannelView {
 
     fn retry_upload(&mut self, id: &SharedString, cx: &mut Context<Self>) {
         self.tray.set_status(id, AttachmentStatus::Uploading(0.));
-        cx.emit(ChannelEvent::RetryUpload(id.clone()));
+        cx.emit(PostEvent::RetryUpload(id.clone()).into());
         cx.notify();
     }
 
@@ -6874,8 +6756,10 @@ impl ChannelView {
                         let view = view.clone();
                         Rc::new(move |cx: &mut App| {
                             let image = image.clone();
-                            view.update(cx, |_, cx| cx.emit(ChannelEvent::CopyLoadedImage(image)))
-                                .ok();
+                            view.update(cx, |_, cx| {
+                                cx.emit(PostEvent::CopyLoadedImage(image).into())
+                            })
+                            .ok();
                         }) as crate::post_row::MenuAction
                     }),
                 download: None,
@@ -6917,7 +6801,7 @@ impl ChannelView {
             .update(cx, |lightbox, cx| lightbox.set_images(images, index, cx));
         self.lightbox_handle.open(window, cx);
         if !files.is_empty() {
-            cx.emit(ChannelEvent::ViewImages(files));
+            cx.emit(PostEvent::ViewImages(files).into());
         }
         cx.notify();
     }
@@ -7078,7 +6962,7 @@ impl ChannelView {
             && self.original_asked.as_ref() != Some(id)
         {
             self.original_asked = Some(id.clone());
-            cx.emit(ChannelEvent::ViewOriginal(id.clone()));
+            cx.emit(PostEvent::ViewOriginal(id.clone()).into());
         }
         let actions: Vec<gpui_kit::AnyElement> = match self.lightbox_items.get(index).cloned() {
             Some(LightboxItem::File(id)) => {
@@ -7093,7 +6977,7 @@ impl ChannelView {
                             .aria_label(t!("chan-copy-public-link"))
                             .child(icon(LucideIcon::Link))
                             .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(ChannelEvent::CopyPublicLink(link.clone()));
+                                cx.emit(PostEvent::CopyPublicLink(link.clone()).into());
                             })),
                     ));
                 }
@@ -7105,7 +6989,7 @@ impl ChannelView {
                         .aria_label(t!("chan-download"))
                         .child(icon(LucideIcon::Download))
                         .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(ChannelEvent::OpenFile(id.clone()));
+                            cx.emit(PostEvent::OpenFile(id.clone()).into());
                         })),
                 ));
                 actions
@@ -7241,12 +7125,15 @@ impl ChannelView {
         let Some(upload) = self.tray.rename(&renamed.id, renamed.name.clone()) else {
             return;
         };
-        cx.emit(ChannelEvent::CancelUpload(renamed.id.clone()));
-        cx.emit(ChannelEvent::Upload {
-            id: upload.id,
-            name: upload.name,
-            source: upload.source,
-        });
+        cx.emit(PostEvent::CancelUpload(renamed.id.clone()).into());
+        cx.emit(
+            PostEvent::Upload {
+                id: upload.id,
+                name: upload.name,
+                source: upload.source,
+            }
+            .into(),
+        );
         self.schedule_draft_save(cx);
         cx.notify();
     }
@@ -7263,7 +7150,7 @@ impl ChannelView {
             .draft
             .switch(key, &self.composer, &mut self.tray, Some(window), cx);
         if let Some(left) = left {
-            cx.emit(ChannelEvent::SaveDraft(left));
+            cx.emit(PostEvent::SaveDraft(left).into());
         }
         let text = self.composer.read(cx).value(cx);
         self.draft_len = text.chars().count();
@@ -7294,7 +7181,7 @@ impl ChannelView {
 
     fn save_draft(&mut self, cx: &mut Context<Self>) {
         if let Some(save) = self.unsaved_draft(cx) {
-            cx.emit(ChannelEvent::SaveDraft(save));
+            cx.emit(PostEvent::SaveDraft(save).into());
         }
     }
 
@@ -7346,7 +7233,7 @@ impl ChannelView {
             cx.background_executor()
                 .timer(crate::draft_link::PAUSE)
                 .await;
-            this.update(cx, |_, cx| cx.emit(ChannelEvent::PreviewLink(url)))
+            this.update(cx, |_, cx| cx.emit(PostEvent::PreviewLink(url).into()))
                 .ok();
         }));
     }
@@ -7390,7 +7277,7 @@ impl ChannelView {
             }
             self._draft_task = None;
             if let Some(cleared) = self.draft.sent(cx) {
-                cx.emit(ChannelEvent::SaveDraft(cleared));
+                cx.emit(PostEvent::SaveDraft(cleared).into());
             }
             self.composer.set_text("", window, cx);
             self.draft_len = 0;
@@ -7421,15 +7308,18 @@ impl ChannelView {
                 },
                 cx,
             );
-            cx.emit(ChannelEvent::SaveEdit {
-                post: id,
-                text: body,
-                file_ids: None,
-                uploads: Vec::new(),
-            });
+            cx.emit(
+                PostEvent::SaveEdit {
+                    post: id,
+                    text: body,
+                    file_ids: None,
+                    uploads: Vec::new(),
+                }
+                .into(),
+            );
             self._draft_task = None;
             if let Some(cleared) = self.draft.sent(cx) {
-                cx.emit(ChannelEvent::SaveDraft(cleared));
+                cx.emit(PostEvent::SaveDraft(cleared).into());
             }
             self.composer.set_text("", window, cx);
             self.draft_len = 0;
@@ -7720,11 +7610,14 @@ impl ChannelView {
         }
         cx.set_global(NextMessage(watched));
         self.rebuild_header_menu(cx);
-        cx.emit(ChannelEvent::Notice(if on {
-            t!("chan-next-message-on")
-        } else {
-            t!("chan-next-message-off")
-        }));
+        cx.emit(
+            PostEvent::Notice(if on {
+                t!("chan-next-message-on")
+            } else {
+                t!("chan-next-message-off")
+            })
+            .into(),
+        );
     }
 
     fn watches_joins(&self, cx: &App) -> bool {
@@ -7743,11 +7636,14 @@ impl ChannelView {
         let watch = !self.watches_joins(cx);
         crate::settings::change(cx, |settings| settings.set_join_watch(&id, watch));
         self.rebuild_header_menu(cx);
-        cx.emit(ChannelEvent::Notice(if watch {
-            t!("chan-join-watch-on")
-        } else {
-            t!("chan-join-watch-off")
-        }));
+        cx.emit(
+            PostEvent::Notice(if watch {
+                t!("chan-join-watch-on")
+            } else {
+                t!("chan-join-watch-off")
+            })
+            .into(),
+        );
     }
 
     fn watches_header(&self, cx: &App) -> bool {
@@ -7766,11 +7662,14 @@ impl ChannelView {
         let watch = !self.watches_header(cx);
         crate::settings::change(cx, |settings| settings.set_header_watch(&id, watch));
         self.rebuild_header_menu(cx);
-        cx.emit(ChannelEvent::Notice(if watch {
-            t!("chan-header-watch-on")
-        } else {
-            t!("chan-header-watch-off")
-        }));
+        cx.emit(
+            PostEvent::Notice(if watch {
+                t!("chan-header-watch-on")
+            } else {
+                t!("chan-header-watch-off")
+            })
+            .into(),
+        );
     }
 
     /// Whether this channel stays unread when opened (#1852).
@@ -7790,11 +7689,14 @@ impl ChannelView {
         let keep = !self.keeps_unread(cx);
         crate::settings::change(cx, |settings| settings.set_keep_unread(&id, keep));
         self.rebuild_header_menu(cx);
-        cx.emit(ChannelEvent::Notice(if keep {
-            t!("chan-keep-unread-on")
-        } else {
-            t!("chan-keep-unread-off")
-        }));
+        cx.emit(
+            PostEvent::Notice(if keep {
+                t!("chan-keep-unread-on")
+            } else {
+                t!("chan-keep-unread-off")
+            })
+            .into(),
+        );
     }
 
     /// "Ask before I send here" (#1669): turns the question on or off
@@ -7806,11 +7708,14 @@ impl ChannelView {
         let guard = !self.guarded(cx);
         crate::settings::change(cx, |settings| settings.guard_channel(&id, guard));
         self.rebuild_header_menu(cx);
-        cx.emit(ChannelEvent::Notice(if guard {
-            t!("chan-guard-on")
-        } else {
-            t!("chan-guard-off")
-        }));
+        cx.emit(
+            PostEvent::Notice(if guard {
+                t!("chan-guard-on")
+            } else {
+                t!("chan-guard-off")
+            })
+            .into(),
+        );
     }
 
     /// Sends past the secret check (#1504): the attachment check, then the
@@ -8030,7 +7935,7 @@ impl ChannelView {
         }
         self._draft_task = None;
         if let Some(cleared) = self.draft.sent(cx) {
-            cx.emit(ChannelEvent::SaveDraft(cleared));
+            cx.emit(PostEvent::SaveDraft(cleared).into());
         }
         self.composer.set_text("", window, cx);
         self.draft_len = 0;
@@ -8094,7 +7999,7 @@ impl ChannelView {
     fn retry(&mut self, id: SharedString, cx: &mut Context<Self>) {
         let changed = self.mutate_post(&id, |post| post.status = PostStatus::Pending, cx);
         if changed {
-            cx.emit(ChannelEvent::Retry(id));
+            cx.emit(PostEvent::Retry(id).into());
         }
     }
 
@@ -8215,7 +8120,7 @@ impl ChannelView {
     fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(editing) = self.editing.take() {
             for upload in editing.added.uploads() {
-                cx.emit(ChannelEvent::CancelUpload(upload.id.clone()));
+                cx.emit(PostEvent::CancelUpload(upload.id.clone()).into());
             }
             self.composer
                 .update(cx, |composer, cx| composer.focus(window, cx));
@@ -8287,12 +8192,15 @@ impl ChannelView {
             },
             cx,
         );
-        cx.emit(ChannelEvent::SaveEdit {
-            post: id,
-            text: body,
-            file_ids,
-            uploads,
-        });
+        cx.emit(
+            PostEvent::SaveEdit {
+                post: id,
+                text: body,
+                file_ids,
+                uploads,
+            }
+            .into(),
+        );
         self.cancel_edit(window, cx);
     }
 
@@ -8323,7 +8231,7 @@ impl ChannelView {
     /// profiles may not cover, once per query.
     fn ask_people(&mut self, trigger: char, query: &str, cx: &mut Context<Self>) {
         if let Some(term) = self.people.ask(trigger, query) {
-            cx.emit(ChannelEvent::SuggestPeople(term.into()));
+            cx.emit(PostEvent::SuggestPeople(term.into()).into());
         }
     }
 
@@ -8562,7 +8470,7 @@ impl ChannelView {
             cx,
         );
         if changed {
-            cx.emit(ChannelEvent::ToggleReaction { post: id, emoji });
+            cx.emit(PostEvent::ToggleReaction { post: id, emoji }.into());
         }
     }
 
@@ -8680,7 +8588,7 @@ impl ChannelView {
         // The server counts characters, not bytes.
         let length = existing.chars().count() + lead.chars().count() + quotes.chars().count();
         if length > self.max_post_size() {
-            cx.emit(ChannelEvent::Notice(t!("notice-quote-too-long")));
+            cx.emit(PostEvent::Notice(t!("notice-quote-too-long")).into());
             return;
         }
         self.stop_picking(window, cx);
@@ -8716,10 +8624,7 @@ impl ChannelView {
         for id in &ids {
             self.toggle_save(id.clone(), cx);
         }
-        cx.emit(ChannelEvent::Notice(t!(
-            "notice-saved-picked",
-            count = ids.len()
-        )));
+        cx.emit(PostEvent::Notice(t!("notice-saved-picked", count = ids.len())).into());
         self.stop_picking(window, cx);
     }
 
@@ -8758,7 +8663,7 @@ impl ChannelView {
         if links.is_empty() {
             return;
         }
-        cx.emit(ChannelEvent::CopyTitledLinks(links));
+        cx.emit(PostEvent::CopyTitledLinks(links).into());
         self.stop_picking(window, cx);
     }
 
@@ -8780,7 +8685,7 @@ impl ChannelView {
             .cloned()
             .collect();
         let Some((first, rest)) = posts.split_first() else {
-            cx.emit(ChannelEvent::Notice(t!("chan-copy-new-none")));
+            cx.emit(PostEvent::Notice(t!("chan-copy-new-none")).into());
             return;
         };
         let text = thread_text(first, rest, 0, true, cx);
@@ -8798,7 +8703,7 @@ impl ChannelView {
         } else {
             t!("chan-copied-new-partial", count = count)
         };
-        cx.emit(ChannelEvent::Notice(notice));
+        cx.emit(PostEvent::Notice(notice).into());
     }
 
     /// Saves the picked messages as a Markdown file (#1831).
@@ -8817,7 +8722,7 @@ impl ChannelView {
             let saved = save_picked_file(&posts, cx);
             cx.spawn(async move |this, cx| {
                 if let Some(notice) = saved.await {
-                    this.update(cx, |_, cx| cx.emit(ChannelEvent::Notice(notice)))
+                    this.update(cx, |_, cx| cx.emit(PostEvent::Notice(notice).into()))
                         .ok();
                 }
             })
@@ -8984,7 +8889,7 @@ impl ChannelView {
         let status = model.posts[at].status;
         // Held for Undo (#1542): it stays, dimmed, until sync lets it go.
         if status == PostStatus::Sent && crate::held_deletes::waits(model.posts[at].mine, cx) {
-            cx.emit(ChannelEvent::Delete(id));
+            cx.emit(PostEvent::Delete(id).into());
             return;
         }
         model.posts.remove(at);
@@ -8995,9 +8900,9 @@ impl ChannelView {
         });
         self.set_model(Some(model), window, cx);
         match status {
-            PostStatus::Sent => cx.emit(ChannelEvent::Delete(id)),
-            PostStatus::Pending | PostStatus::Failed => cx.emit(ChannelEvent::Discard(id)),
-            PostStatus::Ephemeral => cx.emit(ChannelEvent::DismissEphemeral(id)),
+            PostStatus::Sent => cx.emit(PostEvent::Delete(id).into()),
+            PostStatus::Pending | PostStatus::Failed => cx.emit(PostEvent::Discard(id).into()),
+            PostStatus::Ephemeral => cx.emit(PostEvent::DismissEphemeral(id).into()),
         }
     }
 
@@ -9225,7 +9130,7 @@ impl ChannelView {
                     label: t!("meeting-join-here", provider = provider.name()),
                     run: Rc::new(move |_, cx| {
                         let url = url.clone();
-                        view.update(cx, |_, cx| cx.emit(ChannelEvent::OpenLink(url)))
+                        view.update(cx, |_, cx| cx.emit(PostEvent::OpenLink(url).into()))
                             .ok();
                     }),
                 },
@@ -9367,7 +9272,7 @@ impl ChannelView {
                     SharedString::from(label.clone()),
                     move |_, _, cx| {
                         let url = url.clone();
-                        weak.update(cx, |_, cx| cx.emit(ChannelEvent::OpenLink(url)))
+                        weak.update(cx, |_, cx| cx.emit(PostEvent::OpenLink(url).into()))
                             .ok();
                     },
                 )
@@ -10158,7 +10063,7 @@ impl ChannelView {
         )
         .on_click(ranges, move |index, _, cx| {
             if let Some(url) = urls.get(index).cloned() {
-                view.update(cx, |_, cx| cx.emit(ChannelEvent::OpenLink(url)))
+                view.update(cx, |_, cx| cx.emit(PostEvent::OpenLink(url).into()))
                     .ok();
             }
         });
@@ -11132,7 +11037,7 @@ impl ChannelView {
                 if profile.attributes.is_none() {
                     let (view, user_id) = (view.clone(), profile.user_id.clone());
                     cx.defer(move |cx| {
-                        view.update(cx, |_, cx| cx.emit(ChannelEvent::ProfileShown(user_id)))
+                        view.update(cx, |_, cx| cx.emit(PostEvent::ProfileShown(user_id).into()))
                             .ok();
                     });
                 }
@@ -11146,11 +11051,11 @@ impl ChannelView {
                     &profile,
                     ProfileActions {
                         on_message: Box::new(move |_, cx| {
-                            let event = ChannelEvent::OpenDirect {
+                            let event = ChannelEvent::Post(PostEvent::OpenDirect {
                                 user_id: message_profile.user_id.clone(),
                                 username: message_profile.username.clone(),
                                 display_name: message_profile.display_name.clone(),
-                            };
+                            });
                             message_view
                                 .update(cx, |this, cx| {
                                     close(this, cx);
@@ -11176,7 +11081,8 @@ impl ChannelView {
                                 .ok();
                         }),
                         on_view: Some(Box::new(move |_, cx| {
-                            let event = ChannelEvent::ViewProfile(view_profile.clone());
+                            let event =
+                                ChannelEvent::Post(PostEvent::ViewProfile(view_profile.clone()));
                             view_view
                                 .update(cx, |this, cx| {
                                     close(this, cx);
@@ -11192,7 +11098,9 @@ impl ChannelView {
                         }),
                         on_add_to_channel: (!own).then(|| -> crate::profile::ProfileAction {
                             Box::new(move |_, cx| {
-                                let event = ChannelEvent::AddToChannel(add_profile.clone());
+                                let event = ChannelEvent::Post(PostEvent::AddToChannel(
+                                    add_profile.clone(),
+                                ));
                                 add_view
                                     .update(cx, |this, cx| {
                                         close(this, cx);
@@ -11329,7 +11237,7 @@ impl ChannelView {
                         return;
                     }
                     let event = if alt {
-                        ChannelEvent::MarkUnread(unread.clone())
+                        ChannelEvent::Post(PostEvent::MarkUnread(unread.clone()))
                     } else if replies {
                         ChannelEvent::OpenThread(root.clone())
                     } else {
@@ -11414,7 +11322,7 @@ impl ChannelView {
                 "forward",
                 LucideIcon::Forward,
                 t!("chan-forward"),
-                move |_, _, cx| cx.emit(ChannelEvent::Forward(forward.clone())),
+                move |_, _, cx| cx.emit(PostEvent::Forward(forward.clone()).into()),
                 cx,
             ));
         }
@@ -11426,7 +11334,7 @@ impl ChannelView {
                 "copy-link",
                 LucideIcon::Link,
                 t!("chan-copy-link"),
-                move |_, _, cx| cx.emit(ChannelEvent::CopyLink(link.clone())),
+                move |_, _, cx| cx.emit(PostEvent::CopyLink(link.clone()).into()),
                 cx,
             ));
         }
@@ -11438,7 +11346,7 @@ impl ChannelView {
                 "unread",
                 LucideIcon::MailOpen,
                 t!("chan-mark-unread"),
-                move |_, _, cx| cx.emit(ChannelEvent::MarkUnread(unread.clone())),
+                move |_, _, cx| cx.emit(PostEvent::MarkUnread(unread.clone()).into()),
                 cx,
             ));
         }
@@ -12121,15 +12029,15 @@ impl ChannelView {
             "+" | "=" if keystroke.key == "+" || modifiers.shift => self.open_picker(Some(id), cx),
             "p" => self.toggle_pin(id, cx),
             "s" => self.toggle_save(id, cx),
-            "u" => cx.emit(ChannelEvent::MarkUnread(id)),
-            "f" => cx.emit(ChannelEvent::Forward(id)),
+            "u" => cx.emit(PostEvent::MarkUnread(id).into()),
+            "f" => cx.emit(PostEvent::Forward(id).into()),
             "t" if post.replies.is_some() => self.toggle_follow(id, cx),
             "c" => {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(post.body.to_string()))
             }
-            "l" => cx.emit(ChannelEvent::CopyLink(id)),
+            "l" => cx.emit(PostEvent::CopyLink(id).into()),
             "w" => match crate::nudges::toggle_default(&post, &self.place().channel, cx) {
-                Some(false) => cx.emit(ChannelEvent::Notice(t!("nudge-cancelled"))),
+                Some(false) => cx.emit(PostEvent::Notice(t!("nudge-cancelled")).into()),
                 Some(true) => {}
                 None => return false,
             },
@@ -13311,7 +13219,7 @@ impl ChannelView {
         if !std::ptr::eq(self.menus_for.as_ptr(), Rc::as_ptr(&channel)) {
             self.action_menus
                 .sync(&channel.posts, window, cx, |_, choice, cx| {
-                    cx.emit(ChannelEvent::PostAction(choice))
+                    cx.emit(PostEvent::PostAction(choice).into())
                 });
             self.menus_for = Rc::downgrade(&channel);
         }
@@ -15593,7 +15501,7 @@ mod tests {
         cx.update(|cx| {
             let asked = asked.clone();
             cx.subscribe(&view, move |_, event: &ChannelEvent, _| {
-                if let ChannelEvent::SuggestPeople(term) = event {
+                if let ChannelEvent::Post(PostEvent::SuggestPeople(term)) = event {
                     asked.borrow_mut().push(term.to_string());
                 }
             })
@@ -15729,7 +15637,9 @@ mod tests {
         cx.update(|cx| {
             let events = events.clone();
             cx.subscribe(&view, move |_, event: &ChannelEvent, _| {
-                if let ChannelEvent::SaveEdit { .. } | ChannelEvent::CancelUpload(_) = event {
+                if let ChannelEvent::Post(PostEvent::SaveEdit { .. })
+                | ChannelEvent::Post(PostEvent::CancelUpload(_)) = event
+                {
                     events.borrow_mut().push(event.clone());
                 }
             })
@@ -15766,12 +15676,12 @@ mod tests {
         });
         assert_eq!(
             *events.borrow(),
-            [ChannelEvent::SaveEdit {
+            [ChannelEvent::Post(PostEvent::SaveEdit {
                 post: "me:1".into(),
                 text: "Notes attached.".into(),
                 file_ids: Some(vec!["f2".to_owned()]),
                 uploads: vec!["edit-upload-1".into()],
-            }]
+            })]
         );
     }
 
@@ -15808,9 +15718,9 @@ mod tests {
             cx.subscribe(&view, move |_, event: &ChannelEvent, _| {
                 if matches!(
                     event,
-                    ChannelEvent::SaveEdit { .. }
-                        | ChannelEvent::Discard(_)
-                        | ChannelEvent::Delete(_)
+                    ChannelEvent::Post(PostEvent::SaveEdit { .. })
+                        | ChannelEvent::Post(PostEvent::Discard(_))
+                        | ChannelEvent::Post(PostEvent::Delete(_))
                 ) {
                     events.borrow_mut().push(event.clone());
                 }
@@ -15861,13 +15771,13 @@ mod tests {
         assert_eq!(
             *events.borrow(),
             [
-                ChannelEvent::SaveEdit {
+                ChannelEvent::Post(PostEvent::SaveEdit {
                     post: "me:1".into(),
                     text: "Pushing the fix tonight.".into(),
                     file_ids: None,
                     uploads: vec![],
-                },
-                ChannelEvent::Discard("me:1".into()),
+                }),
+                ChannelEvent::Post(PostEvent::Discard("me:1".into())),
             ]
         );
     }
@@ -15931,11 +15841,11 @@ mod tests {
         assert_eq!(
             *events.borrow(),
             [
-                ChannelEvent::Offline("add reaction"),
-                ChannelEvent::Offline("save message"),
-                ChannelEvent::Offline("pin message"),
-                ChannelEvent::Offline("delete"),
-                ChannelEvent::Offline("edit"),
+                ChannelEvent::Post(PostEvent::Offline("add reaction")),
+                ChannelEvent::Post(PostEvent::Offline("save message")),
+                ChannelEvent::Post(PostEvent::Offline("pin message")),
+                ChannelEvent::Post(PostEvent::Offline("delete")),
+                ChannelEvent::Post(PostEvent::Offline("edit")),
             ]
         );
 
@@ -15948,10 +15858,10 @@ mod tests {
         });
         assert_eq!(
             *events.borrow(),
-            [ChannelEvent::ToggleReaction {
+            [ChannelEvent::Post(PostEvent::ToggleReaction {
                 post: "p1".into(),
                 emoji: "👍".into(),
-            }]
+            })]
         );
     }
 
@@ -15986,7 +15896,8 @@ mod tests {
             cx.subscribe(&view, move |_, event: &ChannelEvent, _| {
                 if matches!(
                     event,
-                    ChannelEvent::ToggleReaction { .. } | ChannelEvent::Send { .. }
+                    ChannelEvent::Post(PostEvent::ToggleReaction { .. })
+                        | ChannelEvent::Send { .. }
                 ) {
                     events.borrow_mut().push(event.clone());
                 }
@@ -15994,10 +15905,10 @@ mod tests {
             .detach();
         });
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        let toggled = ChannelEvent::ToggleReaction {
+        let toggled = ChannelEvent::Post(PostEvent::ToggleReaction {
             post: "p1".into(),
             emoji: "👍".into(),
-        };
+        });
 
         for text in ["+:thumbsup:", "+:+1: ", "-:+1:", "-:thumbsup:"] {
             cx.update(|window, cx| view.update(cx, |view, cx| view.send(text.into(), window, cx)));
@@ -16445,7 +16356,7 @@ mod tests {
         cx.update(|window, cx| {
             let saves = saves.clone();
             cx.subscribe(&view, move |_, event: &ChannelEvent, _| {
-                if let ChannelEvent::SaveDraft(save) = event {
+                if let ChannelEvent::Post(PostEvent::SaveDraft(save)) = event {
                     saves
                         .borrow_mut()
                         .push((save.key.channel_id.to_string(), save.text.to_string()));
@@ -16851,7 +16762,7 @@ mod tests {
         cx.update(|window, cx| {
             let events = events.clone();
             cx.subscribe(&view, move |_, event: &ChannelEvent, _| match event {
-                ChannelEvent::PreviewLink(_) | ChannelEvent::Send { .. } => {
+                ChannelEvent::Post(PostEvent::PreviewLink(_)) | ChannelEvent::Send { .. } => {
                     events.borrow_mut().push(event.clone());
                 }
                 _ => {}
@@ -16881,7 +16792,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(
             events.borrow_mut().drain(..).collect::<Vec<_>>(),
-            [ChannelEvent::PreviewLink(url.into())]
+            [ChannelEvent::Post(PostEvent::PreviewLink(url.into()))]
         );
 
         // More words around the same link ask nothing more.
@@ -17059,7 +16970,7 @@ mod tests {
         cx.update(|_, cx| {
             let viewed = viewed.clone();
             cx.subscribe(&view, move |_, event: &ChannelEvent, _| {
-                if let ChannelEvent::ViewImages(ids) = event {
+                if let ChannelEvent::Post(PostEvent::ViewImages(ids)) = event {
                     viewed.borrow_mut().push(ids.clone());
                 }
             })

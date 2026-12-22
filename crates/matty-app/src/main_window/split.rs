@@ -24,6 +24,7 @@ use crate::popout::{Ask, PaneEvent, PopOutView};
 use crate::right_pane::RightPaneContent;
 use crate::settings::SplitPlace;
 use crate::style::TypeStyleExt as _;
+use crate::surface::PostEvent;
 use crate::ui::{
     resizable::{PaneLimits, Resizable},
     theme::UiTheme,
@@ -921,7 +922,9 @@ impl MainWindow {
         if let Some(view) = view {
             let post = SharedString::from(post.to_owned());
             view.update(cx, |_, cx| {
-                cx.emit(crate::channel::ChannelEvent::CopyLink(post))
+                cx.emit(crate::channel::ChannelEvent::Post(PostEvent::CopyLink(
+                    post,
+                )))
             });
         }
     }

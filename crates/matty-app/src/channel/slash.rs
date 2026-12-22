@@ -7,6 +7,7 @@ use crate::actions::{OpenSettings, ShowShortcuts};
 use crate::channel_settings::ChannelField;
 use crate::fields::TextEntity as _;
 use crate::slash::{Change, Line, Local, Place, Request};
+use crate::surface::PostEvent;
 
 impl ChannelView {
     fn channel_id(&self) -> Option<SharedString> {
@@ -19,11 +20,14 @@ impl ChannelView {
         let asks = self.slash.typing(query, !self.offline);
         if let Some(channel_id) = self.channel_id() {
             for user_input in asks {
-                cx.emit(ChannelEvent::Slash(Request::Suggest {
-                    channel_id: channel_id.clone(),
-                    root_id: SharedString::default(),
-                    user_input,
-                }));
+                cx.emit(
+                    PostEvent::Slash(Request::Suggest {
+                        channel_id: channel_id.clone(),
+                        root_id: SharedString::default(),
+                        user_input,
+                    })
+                    .into(),
+                );
             }
         }
         self.show_commands(query, cx);
@@ -39,11 +43,14 @@ impl ChannelView {
         if let Some(user_input) = self.slash.line_typing(text, !self.offline)
             && let Some(channel_id) = self.channel_id()
         {
-            cx.emit(ChannelEvent::Slash(Request::Suggest {
-                channel_id,
-                root_id: SharedString::default(),
-                user_input,
-            }));
+            cx.emit(
+                PostEvent::Slash(Request::Suggest {
+                    channel_id,
+                    root_id: SharedString::default(),
+                    user_input,
+                })
+                .into(),
+            );
         }
         crate::slash::show_line(&self.slash, &self.composer, cx);
     }
@@ -77,11 +84,14 @@ impl ChannelView {
                     return true;
                 };
                 self.slash.started(&command);
-                cx.emit(ChannelEvent::Slash(Request::Execute {
-                    channel_id,
-                    root_id: SharedString::default(),
-                    command,
-                }));
+                cx.emit(
+                    PostEvent::Slash(Request::Execute {
+                        channel_id,
+                        root_id: SharedString::default(),
+                        command,
+                    })
+                    .into(),
+                );
                 cx.notify();
                 true
             }
@@ -92,7 +102,7 @@ impl ChannelView {
     fn clear_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self._draft_task = None;
         if let Some(cleared) = self.draft.sent(cx) {
-            cx.emit(ChannelEvent::SaveDraft(cleared));
+            cx.emit(PostEvent::SaveDraft(cleared).into());
         }
         self.composer.set_text("", window, cx);
         self.draft_len = 0;
@@ -126,12 +136,12 @@ impl ChannelView {
                     });
                 }
             }
-            Local::Search(terms) => cx.emit(ChannelEvent::Slash(Request::Search(terms))),
-            Local::Status(presence) => cx.emit(ChannelEvent::Slash(Request::Status(presence))),
+            Local::Search(terms) => cx.emit(PostEvent::Slash(Request::Search(terms)).into()),
+            Local::Status(presence) => cx.emit(PostEvent::Slash(Request::Status(presence)).into()),
             Local::CollapsePreviews(collapsed) => {
-                cx.emit(ChannelEvent::Slash(Request::CollapsePreviews(collapsed)))
+                cx.emit(PostEvent::Slash(Request::CollapsePreviews(collapsed)).into())
             }
-            Local::SignOut => cx.emit(ChannelEvent::Slash(Request::SignOut)),
+            Local::SignOut => cx.emit(PostEvent::Slash(Request::SignOut).into()),
             Local::Code(_) => {}
         }
     }
@@ -154,11 +164,14 @@ impl ChannelView {
             }) => {
                 let (shown, next) = self.slash.suggested(user_input, suggestions);
                 if let Some(user_input) = next {
-                    cx.emit(ChannelEvent::Slash(Request::Suggest {
-                        channel_id,
-                        root_id: SharedString::default(),
-                        user_input,
-                    }));
+                    cx.emit(
+                        PostEvent::Slash(Request::Suggest {
+                            channel_id,
+                            root_id: SharedString::default(),
+                            user_input,
+                        })
+                        .into(),
+                    );
                 }
                 if shown && let Some(query) = self.slash.query().map(str::to_owned) {
                     self.show_commands(&query, cx);
@@ -176,7 +189,7 @@ impl ChannelView {
                     self.clear_command(window, cx);
                 }
                 if let Some(goto) = ran.goto {
-                    cx.emit(ChannelEvent::OpenLink(goto));
+                    cx.emit(PostEvent::OpenLink(goto).into());
                 }
                 cx.notify();
             }
@@ -212,7 +225,7 @@ mod tests {
         cx.update(|window, cx| {
             let events = events.clone();
             cx.subscribe(&view, move |_, event: &ChannelEvent, _| match event {
-                ChannelEvent::Slash(_) | ChannelEvent::Send { .. } => {
+                ChannelEvent::Post(PostEvent::Slash(_)) | ChannelEvent::Send { .. } => {
                     events.borrow_mut().push(event.clone())
                 }
                 _ => {}
@@ -263,11 +276,13 @@ mod tests {
         // As in Mattermost, each keystroke asks once.
         assert_eq!(
             events.borrow_mut().drain(..).collect::<Vec<_>>(),
-            ["/", "/s", "/sh"].map(|user_input| ChannelEvent::Slash(Request::Suggest {
-                channel_id: channel_id.clone(),
-                root_id: SharedString::default(),
-                user_input: user_input.into(),
-            }))
+            ["/", "/s", "/sh"].map(|user_input| ChannelEvent::Post(PostEvent::Slash(
+                Request::Suggest {
+                    channel_id: channel_id.clone(),
+                    root_id: SharedString::default(),
+                    user_input: user_input.into(),
+                }
+            )))
         );
         // The server's own commands join the list.
         let suggested = matty_sync::ChangeSet::CommandSuggestions {
@@ -306,11 +321,11 @@ mod tests {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         let execute = |command: &str| {
-            ChannelEvent::Slash(Request::Execute {
+            ChannelEvent::Post(PostEvent::Slash(Request::Execute {
                 channel_id: channel_id.clone(),
                 root_id: SharedString::default(),
                 command: command.into(),
-            })
+            }))
         };
         let sent: Vec<_> = events.borrow_mut().drain(..).collect();
         assert!(sent.contains(&execute("/me waves")), "{sent:?}");
@@ -363,7 +378,10 @@ mod tests {
         cx.update(|window, cx| {
             let asked = asked.clone();
             cx.subscribe(&view, move |_, event: &ChannelEvent, _| {
-                if let ChannelEvent::Slash(Request::Suggest { user_input, .. }) = event {
+                if let ChannelEvent::Post(PostEvent::Slash(Request::Suggest {
+                    user_input, ..
+                })) = event
+                {
                     asked.borrow_mut().push(user_input.clone());
                 }
             })
@@ -460,7 +478,9 @@ mod tests {
         cx.update(|window, cx| {
             let events = events.clone();
             cx.subscribe(&view, move |_, event: &ChannelEvent, _| match event {
-                ChannelEvent::Slash(_) | ChannelEvent::Send { .. } | ChannelEvent::Offline(_) => {
+                ChannelEvent::Post(PostEvent::Slash(_))
+                | ChannelEvent::Send { .. }
+                | ChannelEvent::Post(PostEvent::Offline(_)) => {
                     events.borrow_mut().push(event.clone())
                 }
                 _ => {}
@@ -475,7 +495,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(
             events.borrow_mut().drain(..).collect::<Vec<_>>(),
-            [ChannelEvent::Offline("run command")]
+            [ChannelEvent::Post(PostEvent::Offline("run command"))]
         );
         assert!(crate::offline::notice("run command").is_some());
         cx.update(|window, cx| {

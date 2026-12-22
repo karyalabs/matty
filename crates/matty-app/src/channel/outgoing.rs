@@ -17,6 +17,7 @@ use crate::menu_commands;
 use crate::priority::{Choice, Features};
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
 use crate::style::{actions_row, link_xs, muted_icon, one_line, outline, row};
+use crate::surface::PostEvent;
 use crate::t;
 use crate::ui::menu::MenuItem;
 
@@ -49,10 +50,13 @@ pub(super) fn remind_dialog(
         |this: &mut ChannelView, _, event: &ScheduleDialogEvent, cx| {
             let ScheduleDialogEvent::Confirm { at, .. } = event;
             if let Some(post) = this.remind_post.take() {
-                cx.emit(ChannelEvent::Remind {
-                    post,
-                    at: crate::channel::RemindAt::At(at / 1000),
-                });
+                cx.emit(
+                    PostEvent::Remind {
+                        post,
+                        at: crate::channel::RemindAt::At(at / 1000),
+                    }
+                    .into(),
+                );
             }
         },
     );
@@ -1465,7 +1469,7 @@ impl ChannelView {
         }
         self._draft_task = None;
         if let Some(cleared) = self.draft.sent(cx) {
-            cx.emit(ChannelEvent::SaveDraft(cleared));
+            cx.emit(PostEvent::SaveDraft(cleared).into());
         }
         self.composer.set_text("", window, cx);
         self.draft_len = 0;
@@ -1500,7 +1504,7 @@ impl ChannelView {
         let body: SharedString = body.to_string().into();
         self._draft_task = None;
         if let Some(cleared) = self.draft.sent(cx) {
-            cx.emit(ChannelEvent::SaveDraft(cleared));
+            cx.emit(PostEvent::SaveDraft(cleared).into());
         }
         self.composer.set_text("", window, cx);
         self.draft_len = 0;
@@ -1794,7 +1798,7 @@ impl ChannelView {
             &channel_id,
             "",
             move |_, cx| {
-                view.update(cx, |_, cx| cx.emit(ChannelEvent::OpenScheduled))
+                view.update(cx, |_, cx| cx.emit(PostEvent::OpenScheduled.into()))
                     .ok();
             },
             cx,
@@ -1808,7 +1812,7 @@ impl ChannelView {
         acknowledged: bool,
         cx: &mut Context<Self>,
     ) {
-        cx.emit(ChannelEvent::Acknowledge { post, acknowledged });
+        cx.emit(PostEvent::Acknowledge { post, acknowledged }.into());
     }
 
     /// Schedules what the composer holds for `at` (ms) and clears it, as a
@@ -1878,7 +1882,7 @@ impl ChannelView {
             }
             self._draft_task = None;
             if let Some(cleared) = self.draft.sent(cx) {
-                cx.emit(ChannelEvent::SaveDraft(cleared));
+                cx.emit(PostEvent::SaveDraft(cleared).into());
             }
             self.composer.set_text("", window, cx);
             self.draft_len = 0;
@@ -1900,7 +1904,7 @@ impl ChannelView {
             .collect();
         self._draft_task = None;
         if let Some(cleared) = self.draft.sent(cx) {
-            cx.emit(ChannelEvent::SaveDraft(cleared));
+            cx.emit(PostEvent::SaveDraft(cleared).into());
         }
         self.composer.set_text("", window, cx);
         self.draft_len = 0;
@@ -2493,7 +2497,9 @@ mod tests {
             cx.subscribe(&view, move |_, event: &ChannelEvent, _| match event {
                 ChannelEvent::Send { .. }
                 | ChannelEvent::Schedule { .. }
-                | ChannelEvent::Acknowledge { .. } => events.borrow_mut().push(event.clone()),
+                | ChannelEvent::Post(PostEvent::Acknowledge { .. }) => {
+                    events.borrow_mut().push(event.clone())
+                }
                 _ => {}
             })
             .detach();
@@ -2572,10 +2578,10 @@ mod tests {
         });
         assert_eq!(
             events.borrow().as_slice(),
-            [ChannelEvent::Acknowledge {
+            [ChannelEvent::Post(PostEvent::Acknowledge {
                 post: "p1".into(),
                 acknowledged: true
-            }]
+            })]
         );
     }
 

@@ -8,6 +8,7 @@ use super::{RightPaneContent, RightPaneEvent, RightPaneView};
 use crate::attachments::{PostFile, SendGate};
 use crate::fields::TextEntity as _;
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
+use crate::surface::PostEvent;
 use crate::ui::menu::MenuItem;
 
 /// The schedule dialog for the reply composer, already wired to it.
@@ -38,10 +39,13 @@ pub(super) fn remind_dialog(
         |this: &mut RightPaneView, _, event: &ScheduleDialogEvent, cx| {
             let ScheduleDialogEvent::Confirm { at, .. } = event;
             if let Some(post) = this.remind_post.take() {
-                cx.emit(RightPaneEvent::Remind {
-                    post,
-                    at: crate::channel::RemindAt::At(at / 1000),
-                });
+                cx.emit(
+                    PostEvent::Remind {
+                        post,
+                        at: crate::channel::RemindAt::At(at / 1000),
+                    }
+                    .into(),
+                );
             }
         },
     );
@@ -158,7 +162,7 @@ impl RightPaneView {
             .collect();
         self._draft_task = None;
         if let Some(cleared) = self.draft.sent(cx) {
-            cx.emit(RightPaneEvent::SaveDraft(cleared));
+            cx.emit(PostEvent::SaveDraft(cleared).into());
         }
         self.composer.set_text("", window, cx);
         self.draft_len = 0;

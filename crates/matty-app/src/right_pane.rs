@@ -37,6 +37,7 @@ use crate::style::{
     self, TypeStyleExt as _, col, ghost_icon, ghost_sm, glyph, id, link_sm, link_xs, metrics,
     muted_icon, one_line, outline, outline_sm, row, scaled,
 };
+use crate::surface::PostEvent;
 use crate::t;
 use crate::ui::{
     alert_dialog::alert_dialog,
@@ -775,10 +776,8 @@ pub enum PoppedListing {
 /// What the pane asks the window to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RightPaneEvent {
-    /// See all on the thread's scheduled-messages note.
-    OpenScheduled,
-    /// A short notice for the window to show, such as "nothing to jump to".
-    Notice(SharedString),
+    /// What the channel and the thread pane both ask.
+    Post(PostEvent),
     /// "Mark all handled" marked these mentions, for the window's Undo
     /// (#1715).
     MentionsHandled(Vec<String>),
@@ -806,16 +805,10 @@ pub enum RightPaneEvent {
         ids: Vec<SharedString>,
         partial: bool,
     },
-    /// Offline, the user asked for this action (as sync names it), which
-    /// needs the server; nothing changed, and the window says so (#163).
-    Offline(&'static str),
     Close,
     /// Expand in the header: the pane takes the channel's place, or goes
     /// back beside it.
     ToggleExpand,
-    /// The user confirmed deleting their sent reply; the pane already
-    /// dropped it.
-    Delete(SharedString),
     /// "Remove from channel" on a member in the channel info (#208).
     /// Every channel info action names the channel its pane showed when
     /// it was drawn: a menu can outlive the pane's channel.
@@ -842,23 +835,11 @@ pub enum RightPaneEvent {
         all: bool,
         query: SharedString,
     },
-    /// The reply composer typed `@` and this much of a name; sync asks
-    /// the server and [`RightPaneView::set_suggested`] takes the answer.
-    SuggestPeople(SharedString),
     /// Asks the server for people on the team whose name starts with this,
     /// for search's `from:`.
     SuggestAuthors(SharedString),
-    /// Message menu actions on a thread post, as in the channel (#213).
-    CopyLink(SharedString),
-    CopyTitledLink {
-        post: SharedString,
-        text: String,
-    },
-    /// "Copy links" on the Select messages bar (#1627).
-    CopyTitledLinks(Vec<(SharedString, String)>),
     /// "Copy as checklist" on Saved messages.
     CopyChecklist(Vec<crate::channel::ChecklistItem>),
-    CopyQuote(crate::channel::QuoteCopy),
     /// "Continue in the channel" (#1731): this reply quoted in its
     /// channel's composer.
     ContinueInChannel {
@@ -873,30 +854,15 @@ pub enum RightPaneEvent {
         post: SharedString,
         pinned: bool,
     },
-    Forward(SharedString),
     /// The rest of the message menu, as `ChannelEvent`'s of the same names.
     SearchDay {
         channel: SharedString,
         day: SharedString,
     },
-    OpenIssue {
-        post: SharedString,
-        text: String,
-    },
-    MoveThread(SharedString),
-    MoveMine(SharedString),
-    Flag(crate::flag::FlagTarget),
-    App(crate::apps::AppAsk),
-    /// Mark the channel unread from this reply on.
-    MarkUnread(SharedString),
     /// Mark the thread under this root read to its last reply (#1865).
     ReadThread(SharedString),
     /// Save the search results shown as a Markdown file (#1868).
     SaveResults(SavedResults),
-    Remind {
-        post: SharedString,
-        at: crate::channel::RemindAt,
-    },
     /// The user replied under `root`; the pane already shows the reply
     /// pending (PLAN §4.3).
     Reply {
@@ -921,39 +887,6 @@ pub enum RightPaneEvent {
         files: Vec<SharedString>,
         at: i64,
     },
-    /// A file went into the reply tray; sync uploads it to the thread's
-    /// channel and reports back through `set_upload_status`.
-    Upload {
-        id: SharedString,
-        name: SharedString,
-        source: UploadSource,
-    },
-    /// A file left the reply tray; sync stops its upload.
-    CancelUpload(SharedString),
-    /// The user asked to upload a failed reply file again.
-    RetryUpload(SharedString),
-    /// The reply draft has this link; sync asks the server for its
-    /// preview and calls `set_link_preview` (#188).
-    PreviewLink(SharedString),
-    /// The reply draft changed, after a pause in typing, on leaving the
-    /// thread or on sending; sync stores it (#114).
-    SaveDraft(crate::composer_draft::DraftSave),
-    /// Retry a reply that failed; the pane shows it pending again.
-    Retry(SharedString),
-    /// The user edited a reply waiting to send; it goes with this text
-    /// (#195).
-    SaveEdit {
-        post: SharedString,
-        text: SharedString,
-        /// The ids of the post's files it keeps, when the edit removed or
-        /// added some.
-        file_ids: Option<Vec<String>>,
-        /// The upload ids of the files it adds.
-        uploads: Vec<SharedString>,
-    },
-    /// The user discarded a reply the server never got; the row is
-    /// already gone and sync drops it from the outbox (#195).
-    Discard(SharedString),
     /// The user opened the thread under a listed root post.
     OpenThread(SharedString),
     /// The user went back from a thread to the listing it was opened from.
@@ -963,44 +896,13 @@ pub enum RightPaneEvent {
         root: SharedString,
         following: bool,
     },
-    /// The user acknowledged a post that asked for it, or took it back
-    /// (#220).
-    Acknowledge {
-        post: SharedString,
-        acknowledged: bool,
-    },
-    ToggleReaction {
-        post: SharedString,
-        emoji: SharedString,
-    },
     /// Jump to `post` in `channel` from a listing.
     Jump {
         channel: SharedString,
         post: SharedString,
     },
-    /// The user clicked a file on a post; sync opens or downloads it.
-    OpenFile(SharedString),
-    /// The user asked for a file's public link, to copy.
-    CopyPublicLink(SharedString),
-    /// Copy image for a file, as `ChannelEvent::CopyImage`.
-    CopyImage {
-        file: SharedString,
-        preview: Option<std::sync::Arc<gpui_kit::Image>>,
-    },
-    /// Copy image for a picture already here whole, as
-    /// `ChannelEvent::CopyLoadedImage`.
-    CopyLoadedImage(std::sync::Arc<gpui_kit::Image>),
-    /// The lightbox opened on these image files; the window hands their
-    /// full size back through `set_full_image`.
-    ViewImages(Vec<SharedString>),
-    /// The lightbox draws this image file larger than the server's
-    /// preview; the window hands its original back through
-    /// `set_full_image`.
-    ViewOriginal(SharedString),
     /// The channel info pane asked for the channel's pinned listing.
     OpenPinned(SharedString),
-    /// "View edit history" on one of the user's edited posts (#963).
-    OpenEditHistory(SharedString),
     /// "Restore" on an earlier version in the edit history (#963).
     RestoreVersion {
         post: SharedString,
@@ -1023,33 +925,6 @@ pub enum RightPaneEvent {
     ChannelTask(SharedString, crate::channel::ChannelTask),
     /// Unarchive on an archived channel's info.
     Unarchive(SharedString),
-    /// The user clicked a link or an entity chip in a message (#103).
-    /// A slash command in the reply composer needs the server or the
-    /// window (#210).
-    Slash(crate::slash::Request),
-    OpenLink(SharedString),
-    /// Open a post the client can't draw in the browser.
-    OpenInBrowser(SharedString),
-    /// Reveal, burn now, or drop a burn-on-read post.
-    Burn(crate::burn::BurnRequest),
-    /// View profile on a member's profile card; the window shows it here.
-    ViewProfile(UserProfile),
-    /// A profile card opened: load the person's custom attributes.
-    ProfileShown(SharedString),
-    /// "Add to channel" on a profile card or the profile pane (#212).
-    AddToChannel(UserProfile),
-    /// "Reply privately" (#1502) to a post in the thread.
-    ReplyPrivately {
-        user_id: SharedString,
-        post: SharedString,
-        quote: String,
-    },
-    /// Message on a member's profile card.
-    OpenDirect {
-        user_id: SharedString,
-        username: SharedString,
-        display_name: SharedString,
-    },
     /// Mention on a member's profile card; the window puts `@username `
     /// in the channel composer.
     Mention(SharedString),
@@ -1075,13 +950,12 @@ pub enum RightPaneEvent {
     /// "Open in new window" on Saved messages, Recent mentions, pinned
     /// messages or search results.
     PopOutListing(PoppedListing),
-    /// A button pressed or a menu option picked on an attachment in the
-    /// thread (#211); sync runs it as it does from the channel.
-    PostAction(crate::interactive::ActionChoice),
-    /// Take the link preview off the user's own post.
-    RemoveLinkPreview(SharedString),
-    /// The user dismissed an ephemeral reply; the pane already dropped it.
-    DismissEphemeral(SharedString),
+}
+
+impl From<PostEvent> for RightPaneEvent {
+    fn from(event: PostEvent) -> Self {
+        Self::Post(event)
+    }
 }
 
 /// Rows of the thread transcript before the replies: the root, the
@@ -1708,7 +1582,7 @@ impl RightPaneView {
                     "forward",
                     LucideIcon::Forward,
                     t!("chan-forward"),
-                    RightPaneEvent::Forward(id.clone()),
+                    RightPaneEvent::Post(PostEvent::Forward(id.clone())),
                 ));
             }
             if buttons.copy_link {
@@ -1716,7 +1590,7 @@ impl RightPaneView {
                     "copy-link",
                     LucideIcon::Link,
                     t!("chan-copy-link"),
-                    RightPaneEvent::CopyLink(id.clone()),
+                    RightPaneEvent::Post(PostEvent::CopyLink(id.clone())),
                 ));
             }
             if buttons.mark_unread {
@@ -1724,7 +1598,7 @@ impl RightPaneView {
                     "unread",
                     LucideIcon::MailOpen,
                     t!("chan-mark-unread"),
-                    RightPaneEvent::MarkUnread(id.clone()),
+                    RightPaneEvent::Post(PostEvent::MarkUnread(id.clone())),
                 ));
             }
             if buttons.pin {
@@ -1840,7 +1714,7 @@ impl RightPaneView {
                         Rc::new(move |cx: &mut App| {
                             let image = image.clone();
                             view.update(cx, |_, cx| {
-                                cx.emit(RightPaneEvent::CopyLoadedImage(image))
+                                cx.emit(PostEvent::CopyLoadedImage(image).into())
                             })
                             .ok();
                         }) as crate::post_row::MenuAction
@@ -1938,7 +1812,7 @@ impl PostHost for RightPaneView {
     }
 
     fn open_post_link(&mut self, url: SharedString, cx: &mut Context<Self>) {
-        cx.emit(RightPaneEvent::OpenLink(url));
+        cx.emit(PostEvent::OpenLink(url).into());
     }
 
     fn confirm_link(
@@ -1969,11 +1843,11 @@ impl PostHost for RightPaneView {
     }
 
     fn open_post_file(&mut self, file: SharedString, cx: &mut Context<Self>) {
-        cx.emit(RightPaneEvent::OpenFile(file));
+        cx.emit(PostEvent::OpenFile(file).into());
     }
 
     fn copy_post_file_link(&mut self, file: SharedString, cx: &mut Context<Self>) {
-        cx.emit(RightPaneEvent::CopyPublicLink(file));
+        cx.emit(PostEvent::CopyPublicLink(file).into());
     }
 
     fn copy_post_image(&mut self, file: SharedString, cx: &mut Context<Self>) {
@@ -1986,7 +1860,7 @@ impl PostHost for RightPaneView {
                     _ => None,
                 })
         });
-        cx.emit(RightPaneEvent::CopyImage { file, preview });
+        cx.emit(PostEvent::CopyImage { file, preview }.into());
     }
 
     fn open_file_menu(
@@ -2006,18 +1880,15 @@ impl PostHost for RightPaneView {
     }
 
     fn open_in_browser(&mut self, post: SharedString, cx: &mut Context<Self>) {
-        cx.emit(RightPaneEvent::OpenInBrowser(post));
+        cx.emit(PostEvent::OpenInBrowser(post).into());
     }
 
     fn reveal_post(&mut self, id: SharedString, cx: &mut Context<Self>) {
-        cx.emit(RightPaneEvent::Burn(crate::burn::BurnRequest::Reveal(id)));
+        cx.emit(PostEvent::Burn(crate::burn::BurnRequest::Reveal(id)).into());
     }
 
     fn burn_post_now(&mut self, post: SharedString, mine: bool, cx: &mut Context<Self>) {
-        cx.emit(RightPaneEvent::Burn(crate::burn::BurnRequest::Now {
-            post,
-            mine,
-        }));
+        cx.emit(PostEvent::Burn(crate::burn::BurnRequest::Now { post, mine }).into());
     }
 
     fn open_post_image(
@@ -2041,13 +1912,13 @@ impl PostHost for RightPaneView {
     }
 
     fn acknowledge_post(&mut self, post: SharedString, acknowledged: bool, cx: &mut Context<Self>) {
-        cx.emit(RightPaneEvent::Acknowledge { post, acknowledged });
+        cx.emit(PostEvent::Acknowledge { post, acknowledged }.into());
     }
 
     fn remove_link_preview(&mut self, post: SharedString, cx: &mut Context<Self>) {
         let key = "remove link preview"; // i18n-ignore: an offline key
         if !self.refused_offline(key, cx) {
-            cx.emit(RightPaneEvent::RemoveLinkPreview(post));
+            cx.emit(PostEvent::RemoveLinkPreview(post).into());
         }
     }
 
@@ -2098,7 +1969,7 @@ impl PostHost for RightPaneView {
             .any(|upload| upload.id == file)
         {
             editing.added.remove(&file);
-            cx.emit(RightPaneEvent::CancelUpload(file));
+            cx.emit(PostEvent::CancelUpload(file).into());
         } else {
             editing.removed.push(file);
         }
@@ -2107,7 +1978,7 @@ impl PostHost for RightPaneView {
     }
 
     fn open_edit_history(&mut self, id: SharedString, cx: &mut Context<Self>) {
-        cx.emit(RightPaneEvent::OpenEditHistory(id));
+        cx.emit(PostEvent::OpenEditHistory(id).into());
     }
 
     fn attach_edit_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2127,7 +1998,7 @@ impl PostHost for RightPaneView {
             editing
                 .added
                 .set_status(&file, AttachmentStatus::Uploading(0.));
-            cx.emit(RightPaneEvent::RetryUpload(file));
+            cx.emit(PostEvent::RetryUpload(file).into());
             self.notify_thread(cx);
         }
     }
@@ -2177,22 +2048,24 @@ impl MenuHost for RightPaneView {
                 self.reply_with(post.thread_root(), text.to_string(), cx);
                 return self.focus_reply(cx);
             }
-            Act::Forward => RightPaneEvent::Forward(id),
+            Act::Forward => RightPaneEvent::Post(PostEvent::Forward(id)),
             Act::Save => RightPaneEvent::SetSaved {
                 post: id,
                 saved: !post.saved,
             },
-            Act::Unread => RightPaneEvent::MarkUnread(id),
-            Act::Remind(at) => RightPaneEvent::Remind { post: id, at },
+            Act::Unread => RightPaneEvent::Post(PostEvent::MarkUnread(id)),
+            Act::Remind(at) => RightPaneEvent::Post(PostEvent::Remind { post: id, at }),
             Act::RemindCustom => {
                 self.remind_post = Some(id);
                 return self
                     .remind_dialog
                     .update(cx, |dialog, cx| dialog.open(None, None, window, cx));
             }
-            Act::CopyLink => RightPaneEvent::CopyLink(id),
-            Act::CopyTitledLink(text) => RightPaneEvent::CopyTitledLink { post: id, text },
-            Act::CopyQuote(quote) => RightPaneEvent::CopyQuote(quote),
+            Act::CopyLink => RightPaneEvent::Post(PostEvent::CopyLink(id)),
+            Act::CopyTitledLink(text) => {
+                RightPaneEvent::Post(PostEvent::CopyTitledLink { post: id, text })
+            }
+            Act::CopyQuote(quote) => RightPaneEvent::Post(PostEvent::CopyQuote(quote)),
             Act::Edit => return self.start_edit(id, window, cx),
             Act::Delete => return self.ask_discard(id, window, cx),
             Act::Retry => return self.retry(id, cx),
@@ -2214,7 +2087,7 @@ impl MenuHost for RightPaneView {
             Act::PutBack(text) => {
                 return crate::channel::put_back_into(&self.composer, &text, window, cx);
             }
-            Act::Notice(text) => RightPaneEvent::Notice(text),
+            Act::Notice(text) => RightPaneEvent::Post(PostEvent::Notice(text)),
             Act::Source { body, wide } => {
                 self.source_body = Some(body);
                 self.source_wide = wide;
@@ -2229,12 +2102,12 @@ impl MenuHost for RightPaneView {
             Act::Select => return self.start_picking(id, window, cx),
             Act::SelectToNewest => return self.start_picking_to_newest(id, window, cx),
             Act::ReadToHere => return self.read_up_to(&id, cx),
-            Act::History => RightPaneEvent::OpenEditHistory(id),
-            Act::OpenIssue(text) => RightPaneEvent::OpenIssue { post: id, text },
-            Act::Move => RightPaneEvent::MoveThread(post.thread_root()),
-            Act::MoveMine => RightPaneEvent::MoveMine(id),
-            Act::Flag(target) => RightPaneEvent::Flag(target),
-            Act::App(ask) => RightPaneEvent::App(ask),
+            Act::History => RightPaneEvent::Post(PostEvent::OpenEditHistory(id)),
+            Act::OpenIssue(text) => RightPaneEvent::Post(PostEvent::OpenIssue { post: id, text }),
+            Act::Move => RightPaneEvent::Post(PostEvent::MoveThread(post.thread_root())),
+            Act::MoveMine => RightPaneEvent::Post(PostEvent::MoveMine(id)),
+            Act::Flag(target) => RightPaneEvent::Post(PostEvent::Flag(target)),
+            Act::App(ask) => RightPaneEvent::Post(PostEvent::App(ask)),
             Act::Tick => return tick_tasks::start(self, post, window, cx),
             // The channel's.
             Act::Spotlight(..) | Act::MoveIntoThread(_) => return,
@@ -2281,7 +2154,7 @@ impl tick_tasks::TickHost for RightPaneView {
             return;
         }
         if body.chars().count() > crate::channel::DEFAULT_MAX_POST_SIZE {
-            cx.emit(RightPaneEvent::Notice(t!("chan-tick-tasks-too-long")));
+            cx.emit(PostEvent::Notice(t!("chan-tick-tasks-too-long")).into());
             return;
         }
         self.mutate_reply(
@@ -2292,12 +2165,15 @@ impl tick_tasks::TickHost for RightPaneView {
             },
             cx,
         );
-        cx.emit(RightPaneEvent::SaveEdit {
-            post,
-            text: body,
-            file_ids: None,
-            uploads: Vec::new(),
-        });
+        cx.emit(
+            PostEvent::SaveEdit {
+                post,
+                text: body,
+                file_ids: None,
+                uploads: Vec::new(),
+            }
+            .into(),
+        );
     }
 }
 
@@ -2319,11 +2195,14 @@ impl RightPaneView {
         if selected.trim().is_empty() {
             selected = std::mem::take(&mut self.menu_selection);
         }
-        cx.emit(RightPaneEvent::ReplyPrivately {
-            user_id,
-            post: id.clone(),
-            quote: crate::channel::quote_source(&body, &selected),
-        });
+        cx.emit(
+            PostEvent::ReplyPrivately {
+                user_id,
+                post: id.clone(),
+                quote: crate::channel::quote_source(&body, &selected),
+            }
+            .into(),
+        );
     }
 
     /// Quote: the post's Markdown, quoted, at the end of the reply box.
@@ -2651,7 +2530,7 @@ impl RightPaneView {
                 |this: &mut Self, _, event: &crate::channel::links_dialog::LinksEvent, cx| {
                     use crate::channel::links_dialog::LinksEvent;
                     match event {
-                        LinksEvent::Open(url) => cx.emit(RightPaneEvent::OpenLink(url.clone())),
+                        LinksEvent::Open(url) => cx.emit(PostEvent::OpenLink(url.clone()).into()),
                         LinksEvent::Jump(post) => {
                             if let Some(RightPaneContent::Thread(thread)) = &this.content {
                                 let root = thread.root.id.clone();
@@ -2743,7 +2622,7 @@ impl RightPaneView {
                     ComposerEvent::Autocomplete { trigger, query } => {
                         this.slash.closed();
                         if let Some(term) = this.people.ask(*trigger, query) {
-                            cx.emit(RightPaneEvent::SuggestPeople(term.into()));
+                            cx.emit(PostEvent::SuggestPeople(term.into()).into());
                         }
                         let suggestions = this.reply_suggestions(*trigger, query, cx);
                         composer
@@ -3106,7 +2985,7 @@ impl RightPaneView {
             .update(cx, |lightbox, cx| lightbox.set_images(images, index, cx));
         self.lightbox_handle.open(window, cx);
         if !files.is_empty() {
-            cx.emit(RightPaneEvent::ViewImages(files));
+            cx.emit(PostEvent::ViewImages(files).into());
         }
         cx.notify();
     }
@@ -3155,7 +3034,7 @@ impl RightPaneView {
             && self.original_asked.as_ref() != Some(id)
         {
             self.original_asked = Some(id.clone());
-            cx.emit(RightPaneEvent::ViewOriginal(id.clone()));
+            cx.emit(PostEvent::ViewOriginal(id.clone()).into());
         }
         if let Some(LightboxItem::Upload(id)) = self.lightbox_items.get(index).cloned() {
             let rename = self.tray.renamable(&id).then(|| {
@@ -3187,7 +3066,7 @@ impl RightPaneView {
             .on_click(cx.listener(|this, _, _, cx| {
                 let index = this.lightbox.read(cx).index();
                 match this.lightbox_items.get(index) {
-                    Some(LightboxItem::File(id)) => cx.emit(RightPaneEvent::OpenFile(id.clone())),
+                    Some(LightboxItem::File(id)) => cx.emit(PostEvent::OpenFile(id.clone()).into()),
                     Some(LightboxItem::Link(url)) => cx.open_url(url),
                     Some(LightboxItem::Upload(_)) | None => {}
                 }
@@ -3206,7 +3085,7 @@ impl RightPaneView {
                     .aria_label(t!("chan-copy-public-link"))
                     .child(glyph(LucideIcon::Link, 18., gpui_kit::white(), &theme))
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(RightPaneEvent::CopyPublicLink(id.clone()));
+                        cx.emit(PostEvent::CopyPublicLink(id.clone()).into());
                     }))
                     .into_any_element()
             });
@@ -3231,7 +3110,7 @@ impl RightPaneView {
             &thread.channel_id,
             &thread.root.id,
             move |_, cx| {
-                view.update(cx, |_, cx| cx.emit(RightPaneEvent::OpenScheduled))
+                view.update(cx, |_, cx| cx.emit(PostEvent::OpenScheduled.into()))
                     .ok();
             },
             cx,
@@ -3245,7 +3124,7 @@ impl RightPaneView {
             return;
         };
         match next_reply(thread, post) {
-            Some(next) => cx.emit(RightPaneEvent::MarkUnread(next)),
+            Some(next) => cx.emit(PostEvent::MarkUnread(next).into()),
             None => cx.emit(RightPaneEvent::ReadThread(thread.root.id.clone())),
         }
     }
@@ -3320,7 +3199,7 @@ impl RightPaneView {
             }
             self._draft_task = None;
             if let Some(cleared) = self.draft.sent(cx) {
-                cx.emit(RightPaneEvent::SaveDraft(cleared));
+                cx.emit(PostEvent::SaveDraft(cleared).into());
             }
             self.composer
                 .update(cx, |composer, cx| composer.set_value("", window, cx));
@@ -3348,15 +3227,18 @@ impl RightPaneView {
                 },
                 cx,
             );
-            cx.emit(RightPaneEvent::SaveEdit {
-                post: id,
-                text: body,
-                file_ids: None,
-                uploads: Vec::new(),
-            });
+            cx.emit(
+                PostEvent::SaveEdit {
+                    post: id,
+                    text: body,
+                    file_ids: None,
+                    uploads: Vec::new(),
+                }
+                .into(),
+            );
             self._draft_task = None;
             if let Some(cleared) = self.draft.sent(cx) {
-                cx.emit(RightPaneEvent::SaveDraft(cleared));
+                cx.emit(PostEvent::SaveDraft(cleared).into());
             }
             self.composer
                 .update(cx, |composer, cx| composer.set_value("", window, cx));
@@ -3528,7 +3410,7 @@ impl RightPaneView {
         }
         self._draft_task = None;
         if let Some(cleared) = self.draft.sent(cx) {
-            cx.emit(RightPaneEvent::SaveDraft(cleared));
+            cx.emit(PostEvent::SaveDraft(cleared).into());
         }
         self.composer
             .update(cx, |composer, cx| composer.set_value("", window, cx));
@@ -3589,11 +3471,14 @@ impl RightPaneView {
             return;
         }
         for upload in self.tray.add(sources) {
-            cx.emit(RightPaneEvent::Upload {
-                id: upload.id,
-                name: upload.name,
-                source: upload.source,
-            });
+            cx.emit(
+                PostEvent::Upload {
+                    id: upload.id,
+                    name: upload.name,
+                    source: upload.source,
+                }
+                .into(),
+            );
         }
         cx.notify();
     }
@@ -3620,7 +3505,7 @@ impl RightPaneView {
             // A file in another thread's draft.
             if let Some(save) = crate::composer_draft::DraftBook::set_upload_status(id, status, cx)
             {
-                cx.emit(RightPaneEvent::SaveDraft(save));
+                cx.emit(PostEvent::SaveDraft(save).into());
             }
             return;
         }
@@ -3643,7 +3528,7 @@ impl RightPaneView {
     fn remove_upload(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let due = self.tray.remove(id);
         self.schedule_draft_save(cx);
-        cx.emit(RightPaneEvent::CancelUpload(id.clone()));
+        cx.emit(PostEvent::CancelUpload(id.clone()).into());
         if due {
             self.send_queued(window, cx);
         }
@@ -3660,11 +3545,14 @@ impl RightPaneView {
             return;
         }
         for upload in editing.added.add(sources) {
-            cx.emit(RightPaneEvent::Upload {
-                id: upload.id,
-                name: upload.name,
-                source: upload.source,
-            });
+            cx.emit(
+                PostEvent::Upload {
+                    id: upload.id,
+                    name: upload.name,
+                    source: upload.source,
+                }
+                .into(),
+            );
         }
         self.list.update(cx, |list, cx| list.remeasure(cx));
         self.notify_thread(cx);
@@ -3672,7 +3560,7 @@ impl RightPaneView {
 
     fn retry_upload(&mut self, id: &SharedString, cx: &mut Context<Self>) {
         self.tray.set_status(id, AttachmentStatus::Uploading(0.));
-        cx.emit(RightPaneEvent::RetryUpload(id.clone()));
+        cx.emit(PostEvent::RetryUpload(id.clone()).into());
         cx.notify();
     }
 
@@ -3764,12 +3652,15 @@ impl RightPaneView {
         let Some(upload) = self.tray.rename(&renamed.id, renamed.name.clone()) else {
             return;
         };
-        cx.emit(RightPaneEvent::CancelUpload(renamed.id.clone()));
-        cx.emit(RightPaneEvent::Upload {
-            id: upload.id,
-            name: upload.name,
-            source: upload.source,
-        });
+        cx.emit(PostEvent::CancelUpload(renamed.id.clone()).into());
+        cx.emit(
+            PostEvent::Upload {
+                id: upload.id,
+                name: upload.name,
+                source: upload.source,
+            }
+            .into(),
+        );
         self.schedule_draft_save(cx);
         cx.notify();
     }
@@ -3787,7 +3678,7 @@ impl RightPaneView {
             cx.background_executor()
                 .timer(crate::draft_link::PAUSE)
                 .await;
-            this.update(cx, |_, cx| cx.emit(RightPaneEvent::PreviewLink(url)))
+            this.update(cx, |_, cx| cx.emit(PostEvent::PreviewLink(url).into()))
                 .ok();
         }));
     }
@@ -3828,7 +3719,7 @@ impl RightPaneView {
     fn retry(&mut self, id: SharedString, cx: &mut Context<Self>) {
         let changed = self.mutate_reply(&id, |post| post.status = PostStatus::Pending, cx);
         if changed {
-            cx.emit(RightPaneEvent::Retry(id));
+            cx.emit(PostEvent::Retry(id).into());
         }
     }
 
@@ -3839,7 +3730,7 @@ impl RightPaneView {
         };
         // The root goes, and its thread with it, once the server says so.
         if thread.root.id == id {
-            cx.emit(RightPaneEvent::Delete(id));
+            cx.emit(PostEvent::Delete(id).into());
             return;
         }
         let sent = thread
@@ -3849,7 +3740,7 @@ impl RightPaneView {
         let mine = thread.replies.iter().any(|post| post.id == id && post.mine);
         // Held for Undo (#1542): it stays, dimmed, until sync lets it go.
         if sent && crate::held_deletes::waits(mine, cx) {
-            cx.emit(RightPaneEvent::Delete(id));
+            cx.emit(PostEvent::Delete(id).into());
             return;
         }
         thread.remove_reply(&id);
@@ -3863,9 +3754,9 @@ impl RightPaneView {
         let content = self.content.clone();
         self.set_content(content, cx);
         cx.emit(if sent {
-            RightPaneEvent::Delete(id)
+            RightPaneEvent::Post(PostEvent::Delete(id))
         } else {
-            RightPaneEvent::Discard(id)
+            RightPaneEvent::Post(PostEvent::Discard(id))
         });
     }
 
@@ -3874,7 +3765,7 @@ impl RightPaneView {
     fn run_action(&mut self, choice: crate::interactive::ActionChoice, cx: &mut Context<Self>) {
         let key = "run action"; // i18n-ignore: an offline key
         if !self.refused_offline(key, cx) {
-            cx.emit(RightPaneEvent::PostAction(choice));
+            cx.emit(PostEvent::PostAction(choice).into());
         }
     }
 
@@ -3887,7 +3778,7 @@ impl RightPaneView {
         thread.remove_reply(&id);
         let content = self.content.clone();
         self.set_content(content, cx);
-        cx.emit(RightPaneEvent::DismissEphemeral(id));
+        cx.emit(PostEvent::DismissEphemeral(id).into());
     }
 
     /// The banner went to or from "You're offline" (#163).
@@ -3904,7 +3795,7 @@ impl RightPaneView {
     /// changes here, and asks the window to say so; `true` when refused.
     fn refused_offline(&self, action: &'static str, cx: &mut Context<Self>) -> bool {
         if self.offline {
-            cx.emit(RightPaneEvent::Offline(action));
+            cx.emit(PostEvent::Offline(action).into());
         }
         self.offline
     }
@@ -4044,7 +3935,7 @@ impl RightPaneView {
                 if profile.attributes.is_none() {
                     let (view, user_id) = (view.clone(), profile.user_id.clone());
                     cx.defer(move |cx| {
-                        view.update(cx, |_, cx| cx.emit(RightPaneEvent::ProfileShown(user_id)))
+                        view.update(cx, |_, cx| cx.emit(PostEvent::ProfileShown(user_id).into()))
                             .ok();
                     });
                 }
@@ -4076,11 +3967,11 @@ impl RightPaneView {
                     ProfileActions {
                         on_message: Box::new(move |_, cx| {
                             close(&message, cx);
-                            let event = RightPaneEvent::OpenDirect {
+                            let event = RightPaneEvent::Post(PostEvent::OpenDirect {
                                 user_id: message_profile.user_id.clone(),
                                 username: message_profile.username.clone(),
                                 display_name: message_profile.display_name.clone(),
-                            };
+                            });
                             message.update(cx, |_, cx| cx.emit(event)).ok();
                         }),
                         on_mention: Box::new(move |window, cx| {
@@ -4094,13 +3985,16 @@ impl RightPaneView {
                         }),
                         on_view: Some(Box::new(move |_, cx| {
                             close(&view_view, cx);
-                            let event = RightPaneEvent::ViewProfile(view_profile.clone());
+                            let event =
+                                RightPaneEvent::Post(PostEvent::ViewProfile(view_profile.clone()));
                             view_view.update(cx, |_, cx| cx.emit(event)).ok();
                         })),
                         on_add_to_channel: (!own).then(|| -> crate::profile::ProfileAction {
                             Box::new(move |_, cx| {
                                 close(&add, cx);
-                                let event = RightPaneEvent::AddToChannel(add_profile.clone());
+                                let event = RightPaneEvent::Post(PostEvent::AddToChannel(
+                                    add_profile.clone(),
+                                ));
                                 add.update(cx, |_, cx| cx.emit(event)).ok();
                             })
                         }),
@@ -4221,7 +4115,7 @@ impl RightPaneView {
     fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(editing) = self.editing.take() {
             for upload in editing.added.uploads() {
-                cx.emit(RightPaneEvent::CancelUpload(upload.id.clone()));
+                cx.emit(PostEvent::CancelUpload(upload.id.clone()).into());
             }
             self.composer
                 .update(cx, |composer, cx| composer.focus(window, cx));
@@ -4289,12 +4183,15 @@ impl RightPaneView {
             },
             cx,
         );
-        cx.emit(RightPaneEvent::SaveEdit {
-            post: id,
-            text: body,
-            file_ids,
-            uploads,
-        });
+        cx.emit(
+            PostEvent::SaveEdit {
+                post: id,
+                text: body,
+                file_ids,
+                uploads,
+            }
+            .into(),
+        );
         self.cancel_edit(window, cx);
     }
 
@@ -4384,7 +4281,7 @@ impl RightPaneView {
             cx,
         );
         if changed {
-            cx.emit(RightPaneEvent::ToggleReaction { post: id, emoji });
+            cx.emit(PostEvent::ToggleReaction { post: id, emoji }.into());
         }
     }
 
@@ -4660,7 +4557,7 @@ impl RightPaneView {
                 this.list.update(cx, |list, cx| list.remeasure(cx));
                 this.notify_thread(cx);
             },
-            |_, id, cx| cx.emit(RightPaneEvent::Burn(crate::burn::BurnRequest::Expired(id))),
+            |_, id, cx| cx.emit(PostEvent::Burn(crate::burn::BurnRequest::Expired(id)).into()),
         );
     }
 
@@ -4879,7 +4776,7 @@ impl RightPaneView {
             .draft
             .switch(key, &self.composer, &mut self.tray, window, cx);
         if let Some(left) = left {
-            cx.emit(RightPaneEvent::SaveDraft(left));
+            cx.emit(PostEvent::SaveDraft(left).into());
         }
         self.draft_len = self.composer.read(cx).value(cx).chars().count();
         cx.notify();
@@ -4906,7 +4803,7 @@ impl RightPaneView {
 
     fn save_draft(&mut self, cx: &mut Context<Self>) {
         if let Some(save) = self.unsaved_draft(cx) {
-            cx.emit(RightPaneEvent::SaveDraft(save));
+            cx.emit(PostEvent::SaveDraft(save).into());
         }
     }
 
@@ -5038,7 +4935,7 @@ impl RightPaneView {
             Some(index) => index + THREAD_HEAD,
             None if own(&thread.root) => 0,
             None => {
-                cx.emit(RightPaneEvent::Notice(t!("notice-no-own-reply")));
+                cx.emit(PostEvent::Notice(t!("notice-no-own-reply")).into());
                 return;
             }
         };
@@ -5064,7 +4961,7 @@ impl RightPaneView {
                     .update(cx, |list, cx| list.scroll_to_item(row, cx));
                 self.notify_thread(cx);
             }
-            None => cx.emit(RightPaneEvent::Notice(t!("notice-no-new-replies"))),
+            None => cx.emit(PostEvent::Notice(t!("notice-no-new-replies")).into()),
         }
     }
 
@@ -5294,26 +5191,26 @@ impl RightPaneView {
                 post: id,
                 saved: !post.saved,
             }),
-            "u" if sent => cx.emit(RightPaneEvent::MarkUnread(id)),
-            "f" if sent => cx.emit(RightPaneEvent::Forward(id)),
+            "u" if sent => cx.emit(PostEvent::MarkUnread(id).into()),
+            "f" if sent => cx.emit(PostEvent::Forward(id).into()),
             "t" => self.toggle_follow(cx),
             "c" => {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(post.body.to_string()))
             }
-            "l" if sent => cx.emit(RightPaneEvent::CopyLink(id)),
+            "l" if sent => cx.emit(PostEvent::CopyLink(id).into()),
             "w" => {
                 let Some(RightPaneContent::Thread(thread)) = &self.content else {
                     return false;
                 };
                 let channel = thread.channel_id.clone();
                 match crate::nudges::toggle_default(&post, &channel, cx) {
-                    Some(false) => cx.emit(RightPaneEvent::Notice(t!("nudge-cancelled"))),
+                    Some(false) => cx.emit(PostEvent::Notice(t!("nudge-cancelled")).into()),
                     Some(true) => {}
                     None => return false,
                 }
             }
             "o" => match crate::channel::first_web_link(&post, cx) {
-                Some(url) => cx.emit(RightPaneEvent::OpenLink(url)),
+                Some(url) => cx.emit(PostEvent::OpenLink(url).into()),
                 None => return false,
             },
             "h" if crate::channel::hideable(&post) => crate::hidden_users::hide_post(&id, true, cx),
@@ -5353,7 +5250,7 @@ impl RightPaneView {
             .collect();
         let found = crate::channel::links_dialog::links(&posts, cx);
         if found.is_empty() {
-            cx.emit(RightPaneEvent::Notice(t!("chan-links-none")));
+            cx.emit(PostEvent::Notice(t!("chan-links-none")).into());
             return;
         }
         // Earlier replies not loaded yet are not searched: say so.
@@ -5450,7 +5347,7 @@ impl RightPaneView {
         if links.is_empty() {
             return;
         }
-        cx.emit(RightPaneEvent::CopyTitledLinks(links));
+        cx.emit(PostEvent::CopyTitledLinks(links).into());
         self.stop_picking(window, cx);
     }
 
@@ -5473,10 +5370,7 @@ impl RightPaneView {
                 saved: true,
             });
         }
-        cx.emit(RightPaneEvent::Notice(t!(
-            "notice-saved-picked",
-            count = ids.len()
-        )));
+        cx.emit(PostEvent::Notice(t!("notice-saved-picked", count = ids.len())).into());
         self.stop_picking(window, cx);
     }
 
@@ -5488,7 +5382,7 @@ impl RightPaneView {
             let saved = crate::channel::save_picked_file(&posts, cx);
             cx.spawn(async move |this, cx| {
                 if let Some(notice) = saved.await {
-                    this.update(cx, |_, cx| cx.emit(RightPaneEvent::Notice(notice)))
+                    this.update(cx, |_, cx| cx.emit(PostEvent::Notice(notice).into()))
                         .ok();
                 }
             })
@@ -5528,7 +5422,7 @@ impl RightPaneView {
         // The server counts characters, not bytes.
         let length = existing.chars().count() + lead.chars().count() + quotes.chars().count();
         if length > crate::channel::DEFAULT_MAX_POST_SIZE {
-            cx.emit(RightPaneEvent::Notice(t!("notice-quote-too-long")));
+            cx.emit(PostEvent::Notice(t!("notice-quote-too-long")).into());
             return;
         }
         self.stop_picking(window, cx);
@@ -5829,7 +5723,7 @@ impl RightPaneView {
                 Some(Ok(file)) => t!("pane-save-thread-done", file = file),
                 Some(Err(())) => t!("pane-save-thread-failed"),
             };
-            this.update(cx, |_, cx| cx.emit(RightPaneEvent::Notice(notice)))
+            this.update(cx, |_, cx| cx.emit(PostEvent::Notice(notice).into()))
                 .ok();
         })
         .detach();
@@ -6379,7 +6273,7 @@ impl RightPaneView {
                             .ok();
                     } else if event.modifiers().alt {
                         view.update(cx, |_, cx| {
-                            cx.emit(RightPaneEvent::MarkUnread(unread.clone()))
+                            cx.emit(PostEvent::MarkUnread(unread.clone()).into())
                         })
                         .ok();
                     }
@@ -7301,7 +7195,7 @@ impl RightPaneView {
                                                         )
                                                     })
                                                     .collect();
-                                                cx.emit(RightPaneEvent::CopyTitledLinks(links))
+                                                cx.emit(PostEvent::CopyTitledLinks(links).into())
                                             })),
                                     ),
                             )
@@ -7804,7 +7698,7 @@ impl RightPaneView {
                                     move |file, _, cx| {
                                         file_view
                                             .update(cx, |_, cx| {
-                                                cx.emit(RightPaneEvent::OpenFile(file))
+                                                cx.emit(PostEvent::OpenFile(file).into())
                                             })
                                             .ok();
                                     },
@@ -10852,7 +10746,7 @@ impl RightPaneView {
                 if card_profile.attributes.is_none() {
                     let (view, user_id) = (message_view.clone(), card_profile.user_id.clone());
                     cx.defer(move |cx| {
-                        view.update(cx, |_, cx| cx.emit(RightPaneEvent::ProfileShown(user_id)))
+                        view.update(cx, |_, cx| cx.emit(PostEvent::ProfileShown(user_id).into()))
                             .ok();
                     });
                 }
@@ -10869,11 +10763,11 @@ impl RightPaneView {
                     ProfileActions {
                         on_message: Box::new(move |window, cx| {
                             close_message.update(cx, |state, cx| state.dismiss(window, cx));
-                            let event = RightPaneEvent::OpenDirect {
+                            let event = RightPaneEvent::Post(PostEvent::OpenDirect {
                                 user_id: message_profile.user_id.clone(),
                                 username: message_profile.username.clone(),
                                 display_name: message_profile.display_name.clone(),
-                            };
+                            });
                             message_view.update(cx, |_, cx| cx.emit(event)).ok();
                         }),
                         on_mention: Box::new(move |window, cx| {
@@ -10887,13 +10781,16 @@ impl RightPaneView {
                         }),
                         on_view: Some(Box::new(move |window, cx| {
                             close_view.update(cx, |state, cx| state.dismiss(window, cx));
-                            let event = RightPaneEvent::ViewProfile(view_profile.clone());
+                            let event =
+                                RightPaneEvent::Post(PostEvent::ViewProfile(view_profile.clone()));
                             view_view.update(cx, |_, cx| cx.emit(event)).ok();
                         })),
                         on_add_to_channel: (!own).then(|| -> crate::profile::ProfileAction {
                             Box::new(move |window, cx| {
                                 close_add.update(cx, |state, cx| state.dismiss(window, cx));
-                                let event = RightPaneEvent::AddToChannel(add_profile.clone());
+                                let event = RightPaneEvent::Post(PostEvent::AddToChannel(
+                                    add_profile.clone(),
+                                ));
                                 add_view.update(cx, |_, cx| cx.emit(event)).ok();
                             })
                         }),
@@ -11558,11 +11455,11 @@ impl Render for RightPaneView {
                     .child(div().fill_h().child(profile_pane(
                         &profile,
                         Box::new(move |_, cx| {
-                            let event = RightPaneEvent::OpenDirect {
+                            let event = RightPaneEvent::Post(PostEvent::OpenDirect {
                                 user_id: message_profile.user_id.clone(),
                                 username: message_profile.username.clone(),
                                 display_name: message_profile.display_name.clone(),
-                            };
+                            });
                             message_view.update(cx, |_, cx| cx.emit(event)).ok();
                         }),
                         Box::new(move |window, cx| {
@@ -11577,7 +11474,9 @@ impl Render for RightPaneView {
                             let (add_view, add_profile) =
                                 (cx.entity().downgrade(), profile.clone());
                             Box::new(move |_, cx| {
-                                let event = RightPaneEvent::AddToChannel(add_profile.clone());
+                                let event = RightPaneEvent::Post(PostEvent::AddToChannel(
+                                    add_profile.clone(),
+                                ));
                                 add_view.update(cx, |_, cx| cx.emit(event)).ok();
                             })
                         }),
@@ -12633,7 +12532,7 @@ mod tests {
         assert!(
             !events.borrow().is_empty()
                 && events.borrow().iter().all(
-                    |event| matches!(event, RightPaneEvent::ProfileShown(id) if *id == ada.user_id)
+                    |event| matches!(event, RightPaneEvent::Post(PostEvent::ProfileShown(id)) if *id == ada.user_id)
                 ),
             "a click on the avatar opens the card, which asks for the attributes: {:?}",
             events.borrow()
@@ -12648,7 +12547,7 @@ mod tests {
         draw(&mut cx);
         assert!(
             events.borrow().iter().any(
-                |event| matches!(event, RightPaneEvent::ProfileShown(id) if *id == ada.user_id)
+                |event| matches!(event, RightPaneEvent::Post(PostEvent::ProfileShown(id)) if *id == ada.user_id)
             ),
             "resting on the name opens the card too"
         );
@@ -12743,10 +12642,10 @@ mod tests {
         );
         assert_eq!(
             *events.borrow(),
-            [RightPaneEvent::ToggleReaction {
+            [RightPaneEvent::Post(PostEvent::ToggleReaction {
                 post: "r1".into(),
                 emoji: "👍".into()
-            }]
+            })]
         );
     }
 
@@ -12774,9 +12673,9 @@ mod tests {
         assert_eq!(
             *events.borrow(),
             [
-                RightPaneEvent::Offline("add reaction"),
-                RightPaneEvent::Offline("follow thread"),
-                RightPaneEvent::Offline("delete"),
+                RightPaneEvent::Post(PostEvent::Offline("add reaction")),
+                RightPaneEvent::Post(PostEvent::Offline("follow thread")),
+                RightPaneEvent::Post(PostEvent::Offline("delete")),
             ],
             "no page of older replies was asked for"
         );
@@ -12963,7 +12862,7 @@ mod tests {
                     event,
                     RightPaneEvent::SetPinned { .. }
                         | RightPaneEvent::SetSaved { .. }
-                        | RightPaneEvent::MarkUnread(_)
+                        | RightPaneEvent::Post(PostEvent::MarkUnread(_))
                 ) {
                     events.borrow_mut().push(event.clone());
                 }
@@ -12995,7 +12894,9 @@ mod tests {
         assert!(
             matches!(&events[1], RightPaneEvent::SetSaved { post, saved: true } if post == "r1")
         );
-        assert!(matches!(&events[2], RightPaneEvent::MarkUnread(post) if post == "root"));
+        assert!(
+            matches!(&events[2], RightPaneEvent::Post(PostEvent::MarkUnread(post)) if post == "root")
+        );
         assert_eq!(events.len(), 3);
     }
 
@@ -13025,14 +12926,16 @@ mod tests {
         draw(&mut cx);
         let events = events.borrow();
         let has = |wanted: RightPaneEvent| events.contains(&wanted);
-        assert!(has(RightPaneEvent::MarkUnread("r1".into())));
-        assert!(has(RightPaneEvent::Delete("root".into())));
-        assert!(has(RightPaneEvent::SaveEdit {
+        assert!(has(RightPaneEvent::Post(PostEvent::MarkUnread(
+            "r1".into()
+        ))));
+        assert!(has(RightPaneEvent::Post(PostEvent::Delete("root".into()))));
+        assert!(has(RightPaneEvent::Post(PostEvent::SaveEdit {
             post: "root".into(),
             text: "Changed.".into(),
             file_ids: None,
             uploads: Vec::new(),
-        }));
+        })));
     }
 
     /// #117, #118: the user's sent reply is edited in place, marked
@@ -13066,9 +12969,9 @@ mod tests {
             cx.subscribe(&view, move |_, event: &RightPaneEvent, _| {
                 if matches!(
                     event,
-                    RightPaneEvent::SaveEdit { .. }
-                        | RightPaneEvent::Delete(_)
-                        | RightPaneEvent::Discard(_)
+                    RightPaneEvent::Post(PostEvent::SaveEdit { .. })
+                        | RightPaneEvent::Post(PostEvent::Delete(_))
+                        | RightPaneEvent::Post(PostEvent::Discard(_))
                 ) {
                     events.borrow_mut().push(event.clone());
                 }
@@ -13100,8 +13003,12 @@ mod tests {
             })
         });
         let events = events.borrow();
-        assert!(matches!(&events[0], RightPaneEvent::SaveEdit { post, .. } if post == "r1"));
-        assert!(matches!(&events[1], RightPaneEvent::Delete(post) if post == "r1"));
+        assert!(
+            matches!(&events[0], RightPaneEvent::Post(PostEvent::SaveEdit { post, .. }) if post == "r1")
+        );
+        assert!(
+            matches!(&events[1], RightPaneEvent::Post(PostEvent::Delete(post)) if post == "r1")
+        );
         assert_eq!(events.len(), 2);
     }
 
@@ -13137,7 +13044,7 @@ mod tests {
         cx.update(|cx| {
             let events = events.clone();
             cx.subscribe(&view, move |_, event: &RightPaneEvent, _| {
-                if let RightPaneEvent::SaveEdit { .. } = event {
+                if let RightPaneEvent::Post(PostEvent::SaveEdit { .. }) = event {
                     events.borrow_mut().push(event.clone());
                 }
             })
@@ -13164,12 +13071,12 @@ mod tests {
         });
         assert_eq!(
             *events.borrow(),
-            [RightPaneEvent::SaveEdit {
+            [RightPaneEvent::Post(PostEvent::SaveEdit {
                 post: "r1".into(),
                 text: "Slides attached.".into(),
                 file_ids: Some(vec!["f1".to_owned()]),
                 uploads: vec!["thread-upload-edit-1".into()],
-            }]
+            })]
         );
     }
 
@@ -13209,7 +13116,8 @@ mod tests {
             cx.subscribe(&view, move |_, event: &RightPaneEvent, _| {
                 if matches!(
                     event,
-                    RightPaneEvent::SaveEdit { .. } | RightPaneEvent::Discard(_)
+                    RightPaneEvent::Post(PostEvent::SaveEdit { .. })
+                        | RightPaneEvent::Post(PostEvent::Discard(_))
                 ) {
                     events.borrow_mut().push(event.clone());
                 }
@@ -13271,13 +13179,13 @@ mod tests {
         assert_eq!(
             *events.borrow(),
             [
-                RightPaneEvent::SaveEdit {
+                RightPaneEvent::Post(PostEvent::SaveEdit {
                     post: "me:2".into(),
                     text: "Pushing the fix tonight.".into(),
                     file_ids: None,
                     uploads: vec![],
-                },
-                RightPaneEvent::Discard("me:1".into()),
+                }),
+                RightPaneEvent::Post(PostEvent::Discard("me:1".into())),
             ]
         );
     }
@@ -13300,7 +13208,7 @@ mod tests {
         cx.update(|_, cx| {
             let saves = saves.clone();
             cx.subscribe(&pane, move |_, event: &RightPaneEvent, _| {
-                if let RightPaneEvent::SaveDraft(save) = event {
+                if let RightPaneEvent::Post(PostEvent::SaveDraft(save)) = event {
                     saves
                         .borrow_mut()
                         .push((save.key.root_id.to_string(), save.text.to_string()));
@@ -13372,7 +13280,7 @@ mod tests {
         cx.update(|window, cx| {
             let events = events.clone();
             cx.subscribe(&pane, move |_, event: &RightPaneEvent, _| match event {
-                RightPaneEvent::PreviewLink(_) | RightPaneEvent::Reply { .. } => {
+                RightPaneEvent::Post(PostEvent::PreviewLink(_)) | RightPaneEvent::Reply { .. } => {
                     events.borrow_mut().push(event.clone());
                 }
                 _ => {}
@@ -13396,7 +13304,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(
             events.borrow_mut().drain(..).collect::<Vec<_>>(),
-            [RightPaneEvent::PreviewLink(url.into())],
+            [RightPaneEvent::Post(PostEvent::PreviewLink(url.into()))],
             "one ask for the link"
         );
 
@@ -13513,20 +13421,23 @@ mod tests {
         press(&mut cx);
         assert_eq!(
             *events.borrow(),
-            [RightPaneEvent::PostAction(
+            [RightPaneEvent::Post(PostEvent::PostAction(
                 crate::interactive::ActionChoice {
                     post_id: "r1".into(),
                     action_id: "go".into(),
                     selected: None,
                     cookie: "k1".into(),
                 }
-            )]
+            ))]
         );
         events.borrow_mut().clear();
         cx.update(|_, cx| view.update(cx, |pane, cx| pane.set_offline(true, cx)));
         draw(&mut cx);
         press(&mut cx);
-        assert_eq!(*events.borrow(), [RightPaneEvent::Offline("run action")]);
+        assert_eq!(
+            *events.borrow(),
+            [RightPaneEvent::Post(PostEvent::Offline("run action"))]
+        );
     }
 
     /// #211: dismissing an ephemeral reply drops it here and tells the
@@ -13553,7 +13464,9 @@ mod tests {
         assert_eq!(replies, 1);
         assert_eq!(
             *events.borrow(),
-            [RightPaneEvent::DismissEphemeral("e1".into())]
+            [RightPaneEvent::Post(PostEvent::DismissEphemeral(
+                "e1".into()
+            ))]
         );
     }
 

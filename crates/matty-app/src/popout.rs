@@ -43,6 +43,7 @@ use crate::send_online::Keep;
 use crate::settings::{PopOutPlace, SettingsChanged, SettingsStore, WindowGeometry};
 use crate::sidebar::ChannelKind;
 use crate::style::{self, TypeStyleExt as _};
+use crate::surface::PostEvent;
 use crate::t;
 use crate::ui::{
     markdown::selection_root,
@@ -1950,7 +1951,7 @@ impl PopOutView {
         let channel = self.target.channel().clone();
         // A newer edit here: the main window's Undo for the post must not
         // put an older text back over it.
-        if let ChannelEvent::SaveEdit { post, .. } = event {
+        if let ChannelEvent::Post(PostEvent::SaveEdit { post, .. }) = event {
             crate::edit_undo::superseded(post, cx);
         }
         match event {
@@ -1991,7 +1992,7 @@ impl PopOutView {
                 });
             }
             ChannelEvent::SwapPanes => return cx.emit(PaneEvent::Swap),
-            ChannelEvent::Slash(request) => return self.slash(request, cx),
+            ChannelEvent::Post(PostEvent::Slash(request)) => return self.slash(request, cx),
             ChannelEvent::HoldForOnline(text) => {
                 return self.keep_text(view, text, Keep::Online, window, cx);
             }
@@ -2032,8 +2033,8 @@ impl PopOutView {
             _ => {}
         }
         let ask = match event {
-            ChannelEvent::Offline(action) => Some(Ask::Offline(action)),
-            ChannelEvent::OpenLink(url) => Some(Ask::OpenLink(url.clone())),
+            ChannelEvent::Post(PostEvent::Offline(action)) => Some(Ask::Offline(action)),
+            ChannelEvent::Post(PostEvent::OpenLink(url)) => Some(Ask::OpenLink(url.clone())),
             ChannelEvent::OpenPinned => Some(Ask::Pinned(channel.clone())),
             ChannelEvent::OpenFiles => Some(Ask::Files(channel.clone())),
             ChannelEvent::OpenInfo => Some(Ask::Info(channel.clone())),
@@ -2043,22 +2044,26 @@ impl PopOutView {
             ChannelEvent::ThreadsHere => Some(Ask::ThreadsIn(channel.clone())),
             ChannelEvent::SavedHere => Some(Ask::SavedIn(channel.clone())),
             ChannelEvent::SearchDay(day) => Some(Ask::SearchDay(channel.clone(), day.clone())),
-            ChannelEvent::OpenDirect { user_id, .. } => Some(Ask::OpenDirect(user_id.clone())),
-            ChannelEvent::ReplyPrivately {
+            ChannelEvent::Post(PostEvent::OpenDirect { user_id, .. }) => {
+                Some(Ask::OpenDirect(user_id.clone()))
+            }
+            ChannelEvent::Post(PostEvent::ReplyPrivately {
                 user_id,
                 post,
                 quote,
-            } => Some(Ask::ReplyPrivately {
+            }) => Some(Ask::ReplyPrivately {
                 user_id: user_id.clone(),
                 post: post.clone(),
                 quote: quote.clone(),
             }),
-            ChannelEvent::ViewProfile(profile) => Some(Ask::ViewProfile(Box::new(profile.clone()))),
+            ChannelEvent::Post(PostEvent::ViewProfile(profile)) => {
+                Some(Ask::ViewProfile(Box::new(profile.clone())))
+            }
             ChannelEvent::OpenPermalink { channel, post } => Some(Ask::Show {
                 channel: channel.clone(),
                 post: Some(post.clone()),
             }),
-            ChannelEvent::Forward(post) => Some(Ask::Forward {
+            ChannelEvent::Post(PostEvent::Forward(post)) => Some(Ask::Forward {
                 channel: channel.clone(),
                 post: post.clone(),
             }),
@@ -2066,13 +2071,13 @@ impl PopOutView {
                 channel: channel.clone(),
                 posts: posts.clone(),
             }),
-            ChannelEvent::MoveThread(post) => Some(Ask::MoveThread(post.clone())),
-            ChannelEvent::MoveMine(post) => Some(Ask::MoveMine(post.clone())),
+            ChannelEvent::Post(PostEvent::MoveThread(post)) => Some(Ask::MoveThread(post.clone())),
+            ChannelEvent::Post(PostEvent::MoveMine(post)) => Some(Ask::MoveMine(post.clone())),
             ChannelEvent::MoveIntoThread { post, root } => Some(Ask::MoveIntoThread {
                 post: post.clone(),
                 root: root.clone(),
             }),
-            ChannelEvent::Burn(request) => Some(Ask::Burn(request.clone())),
+            ChannelEvent::Post(PostEvent::Burn(request)) => Some(Ask::Burn(request.clone())),
             ChannelEvent::Leave => Some(Ask::Leave(channel.clone())),
             ChannelEvent::Archive => Some(Ask::Archive(channel.clone())),
             ChannelEvent::CreateLike
@@ -2080,16 +2085,16 @@ impl PopOutView {
             | ChannelEvent::SetMuted(_)
             | ChannelEvent::MuteFor(_)
             | ChannelEvent::NewCategory
-            | ChannelEvent::AddToChannel(_)
+            | ChannelEvent::Post(PostEvent::AddToChannel(_))
             | ChannelEvent::PickAlsoSend
             | ChannelEvent::AlsoSend { .. }
-            | ChannelEvent::OpenScheduled
-            | ChannelEvent::OpenEditHistory(_)
+            | ChannelEvent::Post(PostEvent::OpenScheduled)
+            | ChannelEvent::Post(PostEvent::OpenEditHistory(_))
             | ChannelEvent::InvitePeople
             | ChannelEvent::ExtendGroup(_)
             | ChannelEvent::NotifyOnly(..)
             | ChannelEvent::RemindAbout(..)
-            | ChannelEvent::Flag(_)
+            | ChannelEvent::Post(PostEvent::Flag(_))
             | ChannelEvent::OpenNextUnread
             | ChannelEvent::WantChannels => Some(Ask::Channel {
                 view: view.clone(),
@@ -2101,12 +2106,14 @@ impl PopOutView {
             return self.ask(ask, cx);
         }
         match event {
-            ChannelEvent::CopyLink(post) => return self.copy_link(post, cx),
-            ChannelEvent::CopyTitledLink { post, text } => {
+            ChannelEvent::Post(PostEvent::CopyLink(post)) => return self.copy_link(post, cx),
+            ChannelEvent::Post(PostEvent::CopyTitledLink { post, text }) => {
                 return self.copy_titled_link(post, text, cx);
             }
-            ChannelEvent::CopyTitledLinks(links) => return self.copy_titled_links(links, cx),
-            ChannelEvent::CopyQuote(quote) => return self.copy_quote(quote, cx),
+            ChannelEvent::Post(PostEvent::CopyTitledLinks(links)) => {
+                return self.copy_titled_links(links, cx);
+            }
+            ChannelEvent::Post(PostEvent::CopyQuote(quote)) => return self.copy_quote(quote, cx),
             ChannelEvent::CopyChannelLink => {
                 let link = match &self.live {
                     Some(live) => live.channel_link(&channel),
@@ -2117,15 +2124,17 @@ impl PopOutView {
                 };
                 return self.copy_found_link(link, cx);
             }
-            ChannelEvent::OpenIssue { post, text } => return self.open_issue(post, text, cx),
-            ChannelEvent::OpenInBrowser(post) => {
+            ChannelEvent::Post(PostEvent::OpenIssue { post, text }) => {
+                return self.open_issue(post, text, cx);
+            }
+            ChannelEvent::Post(PostEvent::OpenInBrowser(post)) => {
                 if let Some(link) = self.permalink(post) {
                     cx.open_url(&link);
                 }
                 return;
             }
-            ChannelEvent::MarkUnread(post) => return self.mark_unread(post, cx),
-            ChannelEvent::Notice(text) => {
+            ChannelEvent::Post(PostEvent::MarkUnread(post)) => return self.mark_unread(post, cx),
+            ChannelEvent::Post(PostEvent::Notice(text)) => {
                 let text = text.clone();
                 return self.toasts.update(cx, |toasts, cx| {
                     toasts.push(
@@ -2145,18 +2154,26 @@ impl PopOutView {
                 self.kept_unread = false;
                 return;
             }
-            ChannelEvent::Remind { post, at } => return self.remind(post, *at, cx),
-            ChannelEvent::OpenFile(id) => return self.download_file(id, cx),
+            ChannelEvent::Post(PostEvent::Remind { post, at }) => {
+                return self.remind(post, *at, cx);
+            }
+            ChannelEvent::Post(PostEvent::OpenFile(id)) => return self.download_file(id, cx),
             ChannelEvent::SaveFile(id) => {
                 if crate::main_window::starts_save(id, cx) {
                     self.download_file(id, cx);
                 }
                 return;
             }
-            ChannelEvent::CopyPublicLink(id) => return self.copy_public_link(id, cx),
-            ChannelEvent::CopyImage { file, .. } => return self.copy_file_image(file, cx),
-            ChannelEvent::CopyLoadedImage(image) => return self.copy_image(image, cx),
-            ChannelEvent::Upload { id, name, source } => {
+            ChannelEvent::Post(PostEvent::CopyPublicLink(id)) => {
+                return self.copy_public_link(id, cx);
+            }
+            ChannelEvent::Post(PostEvent::CopyImage { file, .. }) => {
+                return self.copy_file_image(file, cx);
+            }
+            ChannelEvent::Post(PostEvent::CopyLoadedImage(image)) => {
+                return self.copy_image(image, cx);
+            }
+            ChannelEvent::Post(PostEvent::Upload { id, name, source }) => {
                 let job = crate::live::UploadJob::new(
                     channel.to_string(),
                     name.to_string(),
@@ -2164,7 +2181,7 @@ impl PopOutView {
                 );
                 return self.start_upload(id.clone(), job, window, cx);
             }
-            ChannelEvent::RetryUpload(id) => {
+            ChannelEvent::Post(PostEvent::RetryUpload(id)) => {
                 if let Some(job) = self.live.as_ref().and_then(|live| live.upload_job(id)) {
                     self.start_upload(id.clone(), job, window, cx);
                 }
@@ -2173,23 +2190,23 @@ impl PopOutView {
             _ => {}
         }
         let Some(live) = self.live.as_mut() else {
-            if let ChannelEvent::PreviewLink(url) = event {
+            if let ChannelEvent::Post(PostEvent::PreviewLink(url)) = event {
                 let card = crate::preview::link_card(url);
                 view.update(cx, |view, cx| view.set_link_preview(url, card, cx));
             }
             return;
         };
         match event {
-            ChannelEvent::PostAction(choice) => {
+            ChannelEvent::Post(PostEvent::PostAction(choice)) => {
                 let update = live.run_post_action(choice);
                 return self.apply_update(update, window, cx);
             }
-            ChannelEvent::DismissEphemeral(post) => {
+            ChannelEvent::Post(PostEvent::DismissEphemeral(post)) => {
                 let update = live.dismiss_ephemeral(post);
                 return self.apply_update(update, window, cx);
             }
             ChannelEvent::Bookmark(ask) => return live.bookmark(ask),
-            ChannelEvent::App(ask) => return live.run_app(ask),
+            ChannelEvent::Post(PostEvent::App(ask)) => return live.run_app(ask),
             // The user asked not to show others when they type.
             ChannelEvent::Typing { .. } if !crate::settings::get(cx).send_typing => {
                 return;
@@ -2287,39 +2304,45 @@ impl PopOutView {
                 collapsed_threads: live.threads_collapsed(),
             }
             .into(),
-            ChannelEvent::SuggestPeople(term) => matty_sync::Request::SuggestPeople {
-                term: term.to_string(),
-                team_id: live.team().map(str::to_string),
-                channel_id: Some(channel_id),
+            ChannelEvent::Post(PostEvent::SuggestPeople(term)) => {
+                matty_sync::Request::SuggestPeople {
+                    term: term.to_string(),
+                    team_id: live.team().map(str::to_string),
+                    channel_id: Some(channel_id),
+                }
+                .into()
             }
-            .into(),
-            ChannelEvent::PreviewLink(url) if live.link_previews() => {
+            ChannelEvent::Post(PostEvent::PreviewLink(url)) if live.link_previews() => {
                 matty_sync::Command::LoadLinkPreview {
                     url: url.to_string(),
                 }
             }
-            ChannelEvent::SaveDraft(save) => return live.save_draft(save),
-            ChannelEvent::CancelUpload(id) => return live.cancel_upload(id),
-            ChannelEvent::ViewImages(ids) => {
+            ChannelEvent::Post(PostEvent::SaveDraft(save)) => return live.save_draft(save),
+            ChannelEvent::Post(PostEvent::CancelUpload(id)) => return live.cancel_upload(id),
+            ChannelEvent::Post(PostEvent::ViewImages(ids)) => {
                 for (id, image) in live.full_images(ids) {
                     view.update(cx, |view, cx| view.set_full_image(id, image, cx));
                 }
                 return;
             }
-            ChannelEvent::ViewOriginal(id) => {
+            ChannelEvent::Post(PostEvent::ViewOriginal(id)) => {
                 for (id, image) in live.original_images(std::slice::from_ref(id)) {
                     view.update(cx, |view, cx| view.set_full_image(id, image, cx));
                 }
                 return;
             }
-            ChannelEvent::Acknowledge { post, acknowledged } => matty_sync::Command::Acknowledge {
-                post_id: post.to_string(),
-                acknowledged: *acknowledged,
-            },
-            ChannelEvent::ToggleReaction { post, emoji } => matty_sync::Command::ToggleReaction {
-                post_id: post.to_string(),
-                emoji_name: crate::transcript::emoji_name(emoji),
-            },
+            ChannelEvent::Post(PostEvent::Acknowledge { post, acknowledged }) => {
+                matty_sync::Command::Acknowledge {
+                    post_id: post.to_string(),
+                    acknowledged: *acknowledged,
+                }
+            }
+            ChannelEvent::Post(PostEvent::ToggleReaction { post, emoji }) => {
+                matty_sync::Command::ToggleReaction {
+                    post_id: post.to_string(),
+                    emoji_name: crate::transcript::emoji_name(emoji),
+                }
+            }
             ChannelEvent::ToggleSave(post) => {
                 let saved = !live.is_saved(post);
                 return live.set_saved(post, saved);
@@ -2339,23 +2362,23 @@ impl PopOutView {
             ChannelEvent::ToggleFollow { post, following } => {
                 return live.follow_thread(post, *following);
             }
-            ChannelEvent::SaveEdit {
+            ChannelEvent::Post(PostEvent::SaveEdit {
                 post,
                 text,
                 file_ids,
                 uploads,
-            } => matty_sync::Command::EditPost {
+            }) => matty_sync::Command::EditPost {
                 post_id: post.to_string(),
                 message: text.to_string(),
                 file_ids: live.edit_files(file_ids.clone(), uploads),
             },
-            ChannelEvent::Delete(post) => {
+            ChannelEvent::Post(PostEvent::Delete(post)) => {
                 crate::held_deletes::delete_command(post, live.post_is_mine(post), cx)
             }
-            ChannelEvent::Retry(post) => matty_sync::Command::Retry {
+            ChannelEvent::Post(PostEvent::Retry(post)) => matty_sync::Command::Retry {
                 pending_post_id: post.to_string(),
             },
-            ChannelEvent::Discard(post) => {
+            ChannelEvent::Post(PostEvent::Discard(post)) => {
                 crate::nudges::cancel(post, cx);
                 matty_sync::Command::Discard {
                     pending_post_id: post.to_string(),
@@ -2447,25 +2470,29 @@ impl PopOutView {
                 category_id: category.to_string(),
             },
             ChannelEvent::Unarchive => matty_sync::Request::UnarchiveChannel { channel_id }.into(),
-            ChannelEvent::RemoveLinkPreview(post) => matty_sync::Request::RemoveLinkPreview {
-                post_id: post.to_string(),
+            ChannelEvent::Post(PostEvent::RemoveLinkPreview(post)) => {
+                matty_sync::Request::RemoveLinkPreview {
+                    post_id: post.to_string(),
+                }
+                .into()
             }
-            .into(),
             ChannelEvent::GroupMembers(group_id) => matty_sync::Request::GroupMembers {
                 group_id: group_id.clone(),
             }
             .into(),
             ChannelEvent::FindNonMembers => return live.find_non_members(&channel_id),
-            ChannelEvent::ProfileShown(user_id) => return live.want_profile_attributes(user_id),
+            ChannelEvent::Post(PostEvent::ProfileShown(user_id)) => {
+                return live.want_profile_attributes(user_id);
+            }
             // Answered above, with or without sync.
             ChannelEvent::OpenThread(_)
             | ChannelEvent::OpenThreadWindow(_)
             | ChannelEvent::ReplyWith { .. }
             | ChannelEvent::SwapPanes
             | ChannelEvent::ClosePane
-            | ChannelEvent::Slash(_)
-            | ChannelEvent::Offline(_)
-            | ChannelEvent::OpenLink(_)
+            | ChannelEvent::Post(PostEvent::Slash(_))
+            | ChannelEvent::Post(PostEvent::Offline(_))
+            | ChannelEvent::Post(PostEvent::OpenLink(_))
             | ChannelEvent::OpenPinned
             | ChannelEvent::OpenFiles
             | ChannelEvent::OpenInfo
@@ -2475,16 +2502,16 @@ impl PopOutView {
             | ChannelEvent::ThreadsHere
             | ChannelEvent::SavedHere
             | ChannelEvent::SearchDay(_)
-            | ChannelEvent::OpenDirect { .. }
-            | ChannelEvent::ReplyPrivately { .. }
-            | ChannelEvent::ViewProfile(_)
+            | ChannelEvent::Post(PostEvent::OpenDirect { .. })
+            | ChannelEvent::Post(PostEvent::ReplyPrivately { .. })
+            | ChannelEvent::Post(PostEvent::ViewProfile(_))
             | ChannelEvent::OpenPermalink { .. }
-            | ChannelEvent::Forward(_)
+            | ChannelEvent::Post(PostEvent::Forward(_))
             | ChannelEvent::ForwardMany(_)
-            | ChannelEvent::MoveThread(_)
-            | ChannelEvent::MoveMine(_)
+            | ChannelEvent::Post(PostEvent::MoveThread(_))
+            | ChannelEvent::Post(PostEvent::MoveMine(_))
             | ChannelEvent::MoveIntoThread { .. }
-            | ChannelEvent::Burn(_)
+            | ChannelEvent::Post(PostEvent::Burn(_))
             | ChannelEvent::Leave
             | ChannelEvent::Archive
             | ChannelEvent::CreateLike
@@ -2492,47 +2519,47 @@ impl PopOutView {
             | ChannelEvent::SetMuted(_)
             | ChannelEvent::MuteFor(_)
             | ChannelEvent::NewCategory
-            | ChannelEvent::AddToChannel(_)
+            | ChannelEvent::Post(PostEvent::AddToChannel(_))
             | ChannelEvent::PickAlsoSend
             | ChannelEvent::AlsoSend { .. }
-            | ChannelEvent::OpenScheduled
-            | ChannelEvent::OpenEditHistory(_)
+            | ChannelEvent::Post(PostEvent::OpenScheduled)
+            | ChannelEvent::Post(PostEvent::OpenEditHistory(_))
             | ChannelEvent::InvitePeople
             | ChannelEvent::ExtendGroup(_)
             | ChannelEvent::NotifyOnly(..)
             | ChannelEvent::RemindAbout(..)
-            | ChannelEvent::Flag(_)
+            | ChannelEvent::Post(PostEvent::Flag(_))
             | ChannelEvent::OpenNextUnread
             | ChannelEvent::WantChannels
             | ChannelEvent::HoldForOnline(_)
             | ChannelEvent::HoldUntil { .. }
             | ChannelEvent::SetDraftAside(_)
             | ChannelEvent::CancelHeld
-            | ChannelEvent::CopyLink(_)
-            | ChannelEvent::CopyTitledLink { .. }
-            | ChannelEvent::CopyTitledLinks(_)
-            | ChannelEvent::CopyQuote(_)
+            | ChannelEvent::Post(PostEvent::CopyLink(_))
+            | ChannelEvent::Post(PostEvent::CopyTitledLink { .. })
+            | ChannelEvent::Post(PostEvent::CopyTitledLinks(_))
+            | ChannelEvent::Post(PostEvent::CopyQuote(_))
             | ChannelEvent::CopyChannelLink
-            | ChannelEvent::OpenIssue { .. }
-            | ChannelEvent::OpenInBrowser(_)
-            | ChannelEvent::MarkUnread(_)
+            | ChannelEvent::Post(PostEvent::OpenIssue { .. })
+            | ChannelEvent::Post(PostEvent::OpenInBrowser(_))
+            | ChannelEvent::Post(PostEvent::MarkUnread(_))
             | ChannelEvent::MarkRead
             | ChannelEvent::ReachedNewest
-            | ChannelEvent::Notice(_)
-            | ChannelEvent::Remind { .. }
-            | ChannelEvent::OpenFile(_)
+            | ChannelEvent::Post(PostEvent::Notice(_))
+            | ChannelEvent::Post(PostEvent::Remind { .. })
+            | ChannelEvent::Post(PostEvent::OpenFile(_))
             | ChannelEvent::SaveFile(_)
-            | ChannelEvent::CopyPublicLink(_)
-            | ChannelEvent::CopyImage { .. }
-            | ChannelEvent::CopyLoadedImage(_)
-            | ChannelEvent::Upload { .. }
-            | ChannelEvent::RetryUpload(_)
-            | ChannelEvent::PostAction(_)
-            | ChannelEvent::DismissEphemeral(_)
+            | ChannelEvent::Post(PostEvent::CopyPublicLink(_))
+            | ChannelEvent::Post(PostEvent::CopyImage { .. })
+            | ChannelEvent::Post(PostEvent::CopyLoadedImage(_))
+            | ChannelEvent::Post(PostEvent::Upload { .. })
+            | ChannelEvent::Post(PostEvent::RetryUpload(_))
+            | ChannelEvent::Post(PostEvent::PostAction(_))
+            | ChannelEvent::Post(PostEvent::DismissEphemeral(_))
             | ChannelEvent::Bookmark(_)
-            | ChannelEvent::App(_) => return,
+            | ChannelEvent::Post(PostEvent::App(_)) => return,
             // The server makes no previews.
-            ChannelEvent::PreviewLink(_) => return,
+            ChannelEvent::Post(PostEvent::PreviewLink(_)) => return,
         };
         live.send(command);
     }
@@ -2575,7 +2602,7 @@ impl PopOutView {
     ) {
         let channel = self.target.channel().clone();
         // As for the channel's edits: a newer one supersedes Undo.
-        if let RightPaneEvent::SaveEdit { post, .. } = event {
+        if let RightPaneEvent::Post(PostEvent::SaveEdit { post, .. }) = event {
             crate::edit_undo::superseded(post, cx);
         }
         // A listing's own threads open and close in its window.
@@ -2662,7 +2689,7 @@ impl PopOutView {
                     );
                 });
             }
-            RightPaneEvent::Notice(text) => {
+            RightPaneEvent::Post(PostEvent::Notice(text)) => {
                 let text = text.clone();
                 return self.toasts.update(cx, |toasts, cx| {
                     toasts.push(
@@ -2702,23 +2729,25 @@ impl PopOutView {
                 return;
             }
             RightPaneEvent::Close => return self.close(window, cx),
-            RightPaneEvent::Slash(request) => return self.slash(request, cx),
-            RightPaneEvent::Offline(action) => Some(Ask::Offline(action)),
-            RightPaneEvent::OpenLink(url) => Some(Ask::OpenLink(url.clone())),
-            RightPaneEvent::OpenDirect { user_id, .. } => Some(Ask::OpenDirect(user_id.clone())),
-            RightPaneEvent::ReplyPrivately {
+            RightPaneEvent::Post(PostEvent::Slash(request)) => return self.slash(request, cx),
+            RightPaneEvent::Post(PostEvent::Offline(action)) => Some(Ask::Offline(action)),
+            RightPaneEvent::Post(PostEvent::OpenLink(url)) => Some(Ask::OpenLink(url.clone())),
+            RightPaneEvent::Post(PostEvent::OpenDirect { user_id, .. }) => {
+                Some(Ask::OpenDirect(user_id.clone()))
+            }
+            RightPaneEvent::Post(PostEvent::ReplyPrivately {
                 user_id,
                 post,
                 quote,
-            } => Some(Ask::ReplyPrivately {
+            }) => Some(Ask::ReplyPrivately {
                 user_id: user_id.clone(),
                 post: post.clone(),
                 quote: quote.clone(),
             }),
-            RightPaneEvent::ViewProfile(profile) => {
+            RightPaneEvent::Post(PostEvent::ViewProfile(profile)) => {
                 Some(Ask::ViewProfile(Box::new(profile.clone())))
             }
-            RightPaneEvent::Forward(post) => Some(Ask::Forward {
+            RightPaneEvent::Post(PostEvent::Forward(post)) => Some(Ask::Forward {
                 channel: self
                     .live
                     .as_ref()
@@ -2729,13 +2758,15 @@ impl PopOutView {
             RightPaneEvent::SearchDay { channel, day } => {
                 Some(Ask::SearchDay(channel.clone(), day.clone()))
             }
-            RightPaneEvent::MoveThread(post) => Some(Ask::MoveThread(post.clone())),
-            RightPaneEvent::MoveMine(post) => Some(Ask::MoveMine(post.clone())),
+            RightPaneEvent::Post(PostEvent::MoveThread(post)) => {
+                Some(Ask::MoveThread(post.clone()))
+            }
+            RightPaneEvent::Post(PostEvent::MoveMine(post)) => Some(Ask::MoveMine(post.clone())),
             RightPaneEvent::Jump { channel, post } => Some(Ask::Show {
                 channel: channel.clone(),
                 post: Some(post.clone()),
             }),
-            RightPaneEvent::Burn(request) => Some(Ask::Burn(request.clone())),
+            RightPaneEvent::Post(PostEvent::Burn(request)) => Some(Ask::Burn(request.clone())),
             RightPaneEvent::ContinueInChannel { channel, quote } => Some(Ask::ContinueInChannel {
                 channel: channel.clone(),
                 quote: quote.clone(),
@@ -2753,10 +2784,10 @@ impl PopOutView {
                 return pane.update(cx, |pane, cx| pane.append_to_reply(&text, window, cx));
             }
             RightPaneEvent::Mention(_)
-            | RightPaneEvent::OpenScheduled
-            | RightPaneEvent::OpenEditHistory(_)
-            | RightPaneEvent::AddToChannel(_)
-            | RightPaneEvent::Flag(_)
+            | RightPaneEvent::Post(PostEvent::OpenScheduled)
+            | RightPaneEvent::Post(PostEvent::OpenEditHistory(_))
+            | RightPaneEvent::Post(PostEvent::AddToChannel(_))
+            | RightPaneEvent::Post(PostEvent::Flag(_))
             | RightPaneEvent::SaveResults(_) => Some(Ask::Pane {
                 pane: pane.clone(),
                 event: Box::new(event.clone()),
@@ -2767,11 +2798,13 @@ impl PopOutView {
             return self.ask(ask, cx);
         }
         match event {
-            RightPaneEvent::CopyLink(post) => return self.copy_link(post, cx),
-            RightPaneEvent::CopyTitledLink { post, text } => {
+            RightPaneEvent::Post(PostEvent::CopyLink(post)) => return self.copy_link(post, cx),
+            RightPaneEvent::Post(PostEvent::CopyTitledLink { post, text }) => {
                 return self.copy_titled_link(post, text, cx);
             }
-            RightPaneEvent::CopyTitledLinks(links) => return self.copy_titled_links(links, cx),
+            RightPaneEvent::Post(PostEvent::CopyTitledLinks(links)) => {
+                return self.copy_titled_links(links, cx);
+            }
             RightPaneEvent::CopyChecklist(items) => {
                 match crate::channel::checklist(items, |post| self.permalink(post)) {
                     Some(text) => {
@@ -2782,21 +2815,31 @@ impl PopOutView {
                 }
                 return;
             }
-            RightPaneEvent::CopyQuote(quote) => return self.copy_quote(quote, cx),
-            RightPaneEvent::OpenIssue { post, text } => return self.open_issue(post, text, cx),
-            RightPaneEvent::OpenInBrowser(post) => {
+            RightPaneEvent::Post(PostEvent::CopyQuote(quote)) => return self.copy_quote(quote, cx),
+            RightPaneEvent::Post(PostEvent::OpenIssue { post, text }) => {
+                return self.open_issue(post, text, cx);
+            }
+            RightPaneEvent::Post(PostEvent::OpenInBrowser(post)) => {
                 if let Some(link) = self.permalink(post) {
                     cx.open_url(&link);
                 }
                 return;
             }
-            RightPaneEvent::MarkUnread(post) => return self.mark_unread(post, cx),
-            RightPaneEvent::Remind { post, at } => return self.remind(post, *at, cx),
-            RightPaneEvent::OpenFile(id) => return self.download_file(id, cx),
-            RightPaneEvent::CopyPublicLink(id) => return self.copy_public_link(id, cx),
-            RightPaneEvent::CopyImage { file, .. } => return self.copy_file_image(file, cx),
-            RightPaneEvent::CopyLoadedImage(image) => return self.copy_image(image, cx),
-            RightPaneEvent::Upload { id, name, source } => {
+            RightPaneEvent::Post(PostEvent::MarkUnread(post)) => return self.mark_unread(post, cx),
+            RightPaneEvent::Post(PostEvent::Remind { post, at }) => {
+                return self.remind(post, *at, cx);
+            }
+            RightPaneEvent::Post(PostEvent::OpenFile(id)) => return self.download_file(id, cx),
+            RightPaneEvent::Post(PostEvent::CopyPublicLink(id)) => {
+                return self.copy_public_link(id, cx);
+            }
+            RightPaneEvent::Post(PostEvent::CopyImage { file, .. }) => {
+                return self.copy_file_image(file, cx);
+            }
+            RightPaneEvent::Post(PostEvent::CopyLoadedImage(image)) => {
+                return self.copy_image(image, cx);
+            }
+            RightPaneEvent::Post(PostEvent::Upload { id, name, source }) => {
                 let job = crate::live::UploadJob::new(
                     channel.to_string(),
                     name.to_string(),
@@ -2804,7 +2847,7 @@ impl PopOutView {
                 );
                 return self.start_upload(id.clone(), job, window, cx);
             }
-            RightPaneEvent::RetryUpload(id) => {
+            RightPaneEvent::Post(PostEvent::RetryUpload(id)) => {
                 if let Some(job) = self.live.as_ref().and_then(|live| live.upload_job(id)) {
                     self.start_upload(id.clone(), job, window, cx);
                 }
@@ -2813,7 +2856,7 @@ impl PopOutView {
             _ => {}
         }
         let Some(live) = self.live.as_mut() else {
-            if let RightPaneEvent::PreviewLink(url) = event {
+            if let RightPaneEvent::Post(PostEvent::PreviewLink(url)) = event {
                 let card = crate::preview::link_card(url);
                 pane.update(cx, |pane, cx| pane.set_link_preview(url, card, cx));
             }
@@ -2890,26 +2933,28 @@ impl PopOutView {
                 channel_id: None,
             }
             .into(),
-            RightPaneEvent::SuggestPeople(term) => matty_sync::Request::SuggestPeople {
-                term: term.to_string(),
-                team_id: live.team().map(str::to_string),
-                channel_id: live.thread_channel(),
+            RightPaneEvent::Post(PostEvent::SuggestPeople(term)) => {
+                matty_sync::Request::SuggestPeople {
+                    term: term.to_string(),
+                    team_id: live.team().map(str::to_string),
+                    channel_id: live.thread_channel(),
+                }
+                .into()
             }
-            .into(),
-            RightPaneEvent::PreviewLink(url) if live.link_previews() => {
+            RightPaneEvent::Post(PostEvent::PreviewLink(url)) if live.link_previews() => {
                 matty_sync::Command::LoadLinkPreview {
                     url: url.to_string(),
                 }
             }
-            RightPaneEvent::SaveDraft(save) => return live.save_draft(save),
-            RightPaneEvent::CancelUpload(id) => return live.cancel_upload(id),
-            RightPaneEvent::ViewImages(ids) => {
+            RightPaneEvent::Post(PostEvent::SaveDraft(save)) => return live.save_draft(save),
+            RightPaneEvent::Post(PostEvent::CancelUpload(id)) => return live.cancel_upload(id),
+            RightPaneEvent::Post(PostEvent::ViewImages(ids)) => {
                 for (id, image) in live.full_images(ids) {
                     pane.update(cx, |pane, cx| pane.set_full_image(&id, image, cx));
                 }
                 return;
             }
-            RightPaneEvent::ViewOriginal(id) => {
+            RightPaneEvent::Post(PostEvent::ViewOriginal(id)) => {
                 for (id, image) in live.original_images(std::slice::from_ref(id)) {
                     pane.update(cx, |pane, cx| pane.set_full_image(&id, image, cx));
                 }
@@ -2922,47 +2967,53 @@ impl PopOutView {
             }
             RightPaneEvent::LoadOlderReplies(root) => return live.load_older_replies(root),
             RightPaneEvent::ReadThread(root) => return live.read_thread(root),
-            RightPaneEvent::App(ask) => return live.run_app(ask),
-            RightPaneEvent::ProfileShown(user_id) => return live.want_profile_attributes(user_id),
-            RightPaneEvent::RemoveLinkPreview(post) => matty_sync::Request::RemoveLinkPreview {
-                post_id: post.to_string(),
+            RightPaneEvent::Post(PostEvent::App(ask)) => return live.run_app(ask),
+            RightPaneEvent::Post(PostEvent::ProfileShown(user_id)) => {
+                return live.want_profile_attributes(user_id);
             }
-            .into(),
-            RightPaneEvent::PostAction(choice) => {
+            RightPaneEvent::Post(PostEvent::RemoveLinkPreview(post)) => {
+                matty_sync::Request::RemoveLinkPreview {
+                    post_id: post.to_string(),
+                }
+                .into()
+            }
+            RightPaneEvent::Post(PostEvent::PostAction(choice)) => {
                 let update = live.run_post_action(choice);
                 return self.apply_update(update, window, cx);
             }
-            RightPaneEvent::DismissEphemeral(post) => {
+            RightPaneEvent::Post(PostEvent::DismissEphemeral(post)) => {
                 let update = live.dismiss_ephemeral(post);
                 return self.apply_update(update, window, cx);
             }
-            RightPaneEvent::Acknowledge { post, acknowledged } => {
+            RightPaneEvent::Post(PostEvent::Acknowledge { post, acknowledged }) => {
                 matty_sync::Command::Acknowledge {
                     post_id: post.to_string(),
                     acknowledged: *acknowledged,
                 }
             }
-            RightPaneEvent::ToggleReaction { post, emoji } => matty_sync::Command::ToggleReaction {
-                post_id: post.to_string(),
-                emoji_name: crate::transcript::emoji_name(emoji),
-            },
-            RightPaneEvent::SaveEdit {
+            RightPaneEvent::Post(PostEvent::ToggleReaction { post, emoji }) => {
+                matty_sync::Command::ToggleReaction {
+                    post_id: post.to_string(),
+                    emoji_name: crate::transcript::emoji_name(emoji),
+                }
+            }
+            RightPaneEvent::Post(PostEvent::SaveEdit {
                 post,
                 text,
                 file_ids,
                 uploads,
-            } => matty_sync::Command::EditPost {
+            }) => matty_sync::Command::EditPost {
                 post_id: post.to_string(),
                 message: text.to_string(),
                 file_ids: live.edit_files(file_ids.clone(), uploads),
             },
-            RightPaneEvent::Delete(post) => {
+            RightPaneEvent::Post(PostEvent::Delete(post)) => {
                 crate::held_deletes::delete_command(post, live.post_is_mine(post), cx)
             }
-            RightPaneEvent::Retry(post) => matty_sync::Command::Retry {
+            RightPaneEvent::Post(PostEvent::Retry(post)) => matty_sync::Command::Retry {
                 pending_post_id: post.to_string(),
             },
-            RightPaneEvent::Discard(post) => {
+            RightPaneEvent::Post(PostEvent::Discard(post)) => {
                 crate::nudges::cancel(post, cx);
                 matty_sync::Command::Discard {
                     pending_post_id: post.to_string(),
@@ -2977,47 +3028,47 @@ impl PopOutView {
             | RightPaneEvent::SearchMore
             | RightPaneEvent::WaitingPutAway(_)
             | RightPaneEvent::MentionsHandled(_)
-            | RightPaneEvent::Notice(_)
+            | RightPaneEvent::Post(PostEvent::Notice(_))
             | RightPaneEvent::CopyThreadEmails { .. }
             | RightPaneEvent::MentionPeople { .. }
             | RightPaneEvent::Close
-            | RightPaneEvent::Slash(_)
-            | RightPaneEvent::Offline(_)
-            | RightPaneEvent::OpenLink(_)
-            | RightPaneEvent::OpenDirect { .. }
-            | RightPaneEvent::ReplyPrivately { .. }
-            | RightPaneEvent::ViewProfile(_)
-            | RightPaneEvent::Forward(_)
+            | RightPaneEvent::Post(PostEvent::Slash(_))
+            | RightPaneEvent::Post(PostEvent::Offline(_))
+            | RightPaneEvent::Post(PostEvent::OpenLink(_))
+            | RightPaneEvent::Post(PostEvent::OpenDirect { .. })
+            | RightPaneEvent::Post(PostEvent::ReplyPrivately { .. })
+            | RightPaneEvent::Post(PostEvent::ViewProfile(_))
+            | RightPaneEvent::Post(PostEvent::Forward(_))
             | RightPaneEvent::SearchDay { .. }
-            | RightPaneEvent::OpenIssue { .. }
-            | RightPaneEvent::MoveThread(_)
-            | RightPaneEvent::MoveMine(_)
-            | RightPaneEvent::Flag(_)
+            | RightPaneEvent::Post(PostEvent::OpenIssue { .. })
+            | RightPaneEvent::Post(PostEvent::MoveThread(_))
+            | RightPaneEvent::Post(PostEvent::MoveMine(_))
+            | RightPaneEvent::Post(PostEvent::Flag(_))
             | RightPaneEvent::Jump { .. }
-            | RightPaneEvent::Burn(_)
+            | RightPaneEvent::Post(PostEvent::Burn(_))
             | RightPaneEvent::ContinueInChannel { .. }
             | RightPaneEvent::SaveMentionList { .. }
-            | RightPaneEvent::OpenScheduled
-            | RightPaneEvent::OpenEditHistory(_)
-            | RightPaneEvent::AddToChannel(_)
+            | RightPaneEvent::Post(PostEvent::OpenScheduled)
+            | RightPaneEvent::Post(PostEvent::OpenEditHistory(_))
+            | RightPaneEvent::Post(PostEvent::AddToChannel(_))
             | RightPaneEvent::Mention(_)
             | RightPaneEvent::SaveResults(_)
-            | RightPaneEvent::CopyLink(_)
-            | RightPaneEvent::CopyTitledLink { .. }
-            | RightPaneEvent::CopyTitledLinks(_)
+            | RightPaneEvent::Post(PostEvent::CopyLink(_))
+            | RightPaneEvent::Post(PostEvent::CopyTitledLink { .. })
+            | RightPaneEvent::Post(PostEvent::CopyTitledLinks(_))
             | RightPaneEvent::CopyChecklist(_)
-            | RightPaneEvent::CopyQuote(_)
-            | RightPaneEvent::OpenInBrowser(_)
-            | RightPaneEvent::MarkUnread(_)
-            | RightPaneEvent::Remind { .. }
-            | RightPaneEvent::OpenFile(_)
-            | RightPaneEvent::CopyPublicLink(_)
-            | RightPaneEvent::CopyImage { .. }
-            | RightPaneEvent::CopyLoadedImage(_)
-            | RightPaneEvent::Upload { .. }
-            | RightPaneEvent::RetryUpload(_) => return,
+            | RightPaneEvent::Post(PostEvent::CopyQuote(_))
+            | RightPaneEvent::Post(PostEvent::OpenInBrowser(_))
+            | RightPaneEvent::Post(PostEvent::MarkUnread(_))
+            | RightPaneEvent::Post(PostEvent::Remind { .. })
+            | RightPaneEvent::Post(PostEvent::OpenFile(_))
+            | RightPaneEvent::Post(PostEvent::CopyPublicLink(_))
+            | RightPaneEvent::Post(PostEvent::CopyImage { .. })
+            | RightPaneEvent::Post(PostEvent::CopyLoadedImage(_))
+            | RightPaneEvent::Post(PostEvent::Upload { .. })
+            | RightPaneEvent::Post(PostEvent::RetryUpload(_)) => return,
             // The server makes no previews.
-            RightPaneEvent::PreviewLink(_) => return,
+            RightPaneEvent::Post(PostEvent::PreviewLink(_)) => return,
             // The pane is in a window of its own already: nothing to expand
             // over, and it opens no second one.
             RightPaneEvent::ToggleExpand

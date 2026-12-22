@@ -114,6 +114,7 @@ pub mod source_view;
 #[cfg(not(target_family = "wasm"))]
 mod spelling;
 pub mod style;
+pub mod surface;
 pub mod switcher;
 pub mod team_members;
 pub mod team_settings;
