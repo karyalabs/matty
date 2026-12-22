@@ -396,7 +396,6 @@ chan-code = Code
 chan-show-formatting = Show formatting
 chan-hide-formatting = Hide formatting
 chan-preview = Preview
-chan-mention = Mention someone
 chan-send = Send
 # Under the composer, at its right end: opens the messaging help.
 chan-drop = Files go into the message you are writing.

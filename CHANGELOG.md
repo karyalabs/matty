@@ -17,6 +17,7 @@ Fixed, Removed.
 
 ### Changed
 
+- The message box shows fewer buttons: bold, italic, strikethrough, text style, link, code, quote, the two lists and priority. Code block, checklist, table, date, burn-on-read, preview, saved replies and help are behind **…** at the end of the bar. The **@** button is gone; type @ to mention someone. With the bar hidden, the command palette also saves, edits, pins and deletes saved replies.
 - A message's menu is shorter and the same everywhere: in a channel, in a thread, in split view, in a pop-out window, on right-click and from **More actions** on the hover toolbar. **Pin to channel** and **Reply with a saved reply** are now under **More**, and so is what was in **Copy and view options**: **Copy as**, **View source** and saving code or a table to a file. **P** still pins a selected message.
 - In a thread, what concerns the whole thread, such as **Copy thread** and **Links in this thread**, is under **More › This thread**.
 - **Settings** is shorter. Each page shows what most people change, and the rest of a card is behind **More options**, which says how many of its settings you changed. **Notifications** has six cards instead of nineteen. Nothing was removed, and search finds every setting; select a result's heading to go to it on its page.

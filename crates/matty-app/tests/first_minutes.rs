@@ -617,15 +617,19 @@ fn find_open(cx: &mut VisualTestContext) -> bool {
 #[gpui_kit::test]
 fn a_saved_reply_goes_into_the_composer_and_a_draft_can_be_saved(cx: &mut TestAppContext) {
     let mut cx = open(cx);
-    click(&mut cx, "Saved replies");
+    let replies = |cx: &mut VisualTestContext| {
+        click(cx, "More formatting options");
+        click(cx, "Saved replies");
+    };
+    replies(&mut cx);
     click(&mut cx, "Thanks, I'm on it!");
     assert_eq!(message(&mut cx), "Thanks, I'm on it!");
 
     cx.simulate_input(" Back at 3.");
     settle(&mut cx);
-    click(&mut cx, "Saved replies");
+    replies(&mut cx);
     click(&mut cx, "Save message as a reply");
-    click(&mut cx, "Saved replies");
+    replies(&mut cx);
     assert!(
         find(&mut cx, "Thanks, I'm on it! Back at 3.").is_some(),
         "the draft is a saved reply now"

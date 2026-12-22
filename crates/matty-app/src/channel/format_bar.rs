@@ -2169,9 +2169,10 @@ pub(crate) fn tool(
 type Edit = Rc<dyn Fn(&mut ComposerState, &mut Window, &mut Context<ComposerState>)>;
 
 /// The formatting bar's own controls on `composer`, in Mattermost's order
-/// (bold, italic, strikethrough, heading; link, code, quote; lists), then
-/// what Matty adds. The bar folds the highest ranks into "More formatting"
-/// first, keeping bold and italic longest, as the web app does. The
+/// (bold, italic, strikethrough, heading; link, code, quote; lists). What
+/// Matty adds is in "More formatting" at any width; short of room, the bar
+/// folds the highest ranks there too, keeping bold and italic longest, as
+/// the web app does. The
 /// channel's, the thread's and the edit composers share them (#683).
 pub(crate) fn format_tools(
     composer: &Entity<ComposerState>,
@@ -2271,6 +2272,7 @@ pub(crate) fn format_tools(
                 .into_any_element(),
             )
         })
+        .in_more()
     };
     let table_edit =
         |rank: u8,
@@ -2285,6 +2287,7 @@ pub(crate) fn format_tools(
                         .into_any_element()
                 })
             })
+            .in_more()
         };
     let renumber = {
         let composer = composer.clone();
@@ -2302,6 +2305,7 @@ pub(crate) fn format_tools(
                 .into_any_element()
             })
         })
+        .in_more()
     };
     let date = {
         let composer = composer.clone();
@@ -2313,6 +2317,7 @@ pub(crate) fn format_tools(
                 .into_any_element(),
             )
         })
+        .in_more()
     };
     vec![
         button(
@@ -2369,7 +2374,8 @@ pub(crate) fn format_tools(
             "Code block", // i18n-ignore: a keymap row label
             LucideIcon::SquareCode,
             Rc::new(inline(FENCE_OPEN, FENCE_CLOSE)),
-        ),
+        )
+        .in_more(),
         button(
             1,
             8,
@@ -2406,7 +2412,8 @@ pub(crate) fn format_tools(
             "", // No shortcut: the tooltip is the name alone.
             LucideIcon::ListChecks,
             Rc::new(lines(LineFormat::Tasks)),
-        ),
+        )
+        .in_more(),
         table,
         table_edit(
             17,

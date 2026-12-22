@@ -184,6 +184,7 @@ fn command_icon(id: &str) -> LucideIcon {
         "composer.burn" => LucideIcon::Flame,
         _ => match id.split('.').next().unwrap_or_default() {
             "post" | "thread" => LucideIcon::MessageSquare,
+            "saved-replies" => LucideIcon::MessageSquareText,
             "composer" => LucideIcon::Type,
             "priority" => LucideIcon::CircleExclamationPoint,
             "account" => LucideIcon::User,

@@ -12686,9 +12686,9 @@ impl ChannelView {
                         this.open_menu("composer.send", items, event.position, window, cx);
                     }),
                 );
-                // What Matty adds to the bar, after Mattermost's own
-                // formatting: priority and burn-on-read stay in sight
-                // longest, as the web app keeps its priority button.
+                // After Mattermost's formatting: priority, which stays in
+                // sight longest, as in the web app. The rest is in "More
+                // formatting"; the box's chips say what is on.
                 let view = cx.entity().downgrade();
                 let extra = |rank: u8,
                              build: fn(
@@ -12700,43 +12700,14 @@ impl ChannelView {
                         view.upgrade()?.update(cx, |this, cx| build(this, cx))
                     })
                 };
-                let mention = {
-                    let view = view.clone();
-                    composer_box::Tool::new(composer_box::EXTRAS, 15, move |_, cx| {
-                        let view = view.clone();
-                        Some(
-                            style::tipped(
-                                "composer.mention.tip",
-                                t!("chan-mention"),
-                                format_bar::tool(
-                                    "composer.mention",
-                                    t!("chan-mention"),
-                                    LucideIcon::AtSign,
-                                    UiTheme::read(cx),
-                                )
-                                .on_click(move |_, window, cx| {
-                                    view.update(cx, |this, cx| {
-                                        this.composer.update(cx, |composer, cx| {
-                                            composer.insert("@", window, cx);
-                                            composer.focus(window, cx);
-                                        })
-                                    })
-                                    .ok();
-                                }),
-                            )
-                            .into_any_element(),
-                        )
-                    })
-                };
                 let field =
                     composer_box::ComposerBox::new("composer", &self.composer, self.composer_cap)
                         .tools(format_bar::format_tools(&self.composer, &self.heading_menu))
                         .tools([
                             extra(2, Self::priority_button),
-                            extra(3, Self::burn_button),
+                            extra(3, Self::burn_button).in_more(),
                             composer_box::preview_tool(self.previewing),
-                            extra(14, Self::saved_replies_button),
-                            mention,
+                            extra(14, Self::saved_replies_button).in_more(),
                             composer_box::help_tool(),
                         ])
                         .header(self.priority_tag(cx))

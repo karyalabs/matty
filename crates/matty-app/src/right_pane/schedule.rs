@@ -2,11 +2,12 @@
 //! composer has it; see [`crate::scheduled`]. A scheduled reply goes to the
 //! thread's channel with its root, so it posts in the thread.
 
-use gpui_kit::{AnyElement, AppContext as _, Context, Entity, SharedString, Window};
+use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, SharedString, Window};
 
 use super::{RightPaneContent, RightPaneEvent, RightPaneView};
 use crate::attachments::{PostFile, SendGate};
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
+use crate::ui::menu::MenuItem;
 
 /// The schedule dialog for the reply composer, already wired to it.
 pub(super) fn schedule_dialog(
@@ -96,38 +97,43 @@ impl RightPaneView {
             "right-pane.saved-replies",
             move |at, window, cx| {
                 view.update(cx, |this, cx| {
-                    let draft = this.composer.read(cx).value(cx);
-                    let composer = this.composer.downgrade();
-                    let editor = this.reply_editor.downgrade();
-                    let place = match this.content.as_ref() {
-                        Some(RightPaneContent::Thread(thread)) => crate::saved_replies::Place {
-                            channel: thread.channel_id.to_string(),
-                            channel_name: thread.channel_name.to_string(),
-                            person: (!thread.root.mine).then(|| thread.root.author.to_string()),
-                        },
-                        _ => Default::default(),
-                    };
-                    let items = crate::saved_replies::menu_items(
-                        &draft,
-                        &place,
-                        move |text, window, cx| {
-                            composer
-                                .update(cx, |composer, cx| {
-                                    composer.insert(&text, window, cx);
-                                    composer.focus(window, cx);
-                                })
-                                .ok();
-                        },
-                        move |slot, window, cx| {
-                            editor
-                                .update(cx, |editor, cx| editor.open(slot, window, cx))
-                                .ok();
-                        },
-                        cx,
-                    );
+                    let items = this.saved_replies_items(cx);
                     this.open_menu("composer.saved-replies", items, at, window, cx);
                 })
                 .ok();
+            },
+            cx,
+        )
+    }
+
+    /// What the saved replies menu holds, for this thread and draft.
+    pub(super) fn saved_replies_items(&self, cx: &App) -> Vec<MenuItem> {
+        let draft = self.composer.read(cx).value(cx);
+        let composer = self.composer.downgrade();
+        let editor = self.reply_editor.downgrade();
+        let place = match self.content.as_ref() {
+            Some(RightPaneContent::Thread(thread)) => crate::saved_replies::Place {
+                channel: thread.channel_id.to_string(),
+                channel_name: thread.channel_name.to_string(),
+                person: (!thread.root.mine).then(|| thread.root.author.to_string()),
+            },
+            _ => Default::default(),
+        };
+        crate::saved_replies::menu_items(
+            &draft,
+            &place,
+            move |text, window, cx| {
+                composer
+                    .update(cx, |composer, cx| {
+                        composer.insert(&text, window, cx);
+                        composer.focus(window, cx);
+                    })
+                    .ok();
+            },
+            move |slot, window, cx| {
+                editor
+                    .update(cx, |editor, cx| editor.open(slot, window, cx))
+                    .ok();
             },
             cx,
         )

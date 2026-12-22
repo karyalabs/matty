@@ -19,6 +19,7 @@ use gpui_kit::{
 };
 use matty_api::models::Preference;
 
+use crate::menu_commands::act_in;
 use crate::style::{self, TypeStyleExt as _, metrics, scaled};
 use crate::t;
 use crate::ui::{
@@ -616,6 +617,9 @@ pub fn menu_items(
     let channel = place.channel.as_str();
     let pins = pinned(channel, &replies, cx);
     let (first, rest) = ordered(&replies, &pins);
+    // The palette lists each reply itself ([`palette`]) and finds the rest
+    // of the menu here, under its name.
+    let menu = t!("saved-replies");
     let mut items = Vec::new();
     let entry = |reply: &Reply| {
         let (insert, text, place) = (insert.clone(), reply.text.clone(), place.clone());
@@ -659,12 +663,20 @@ pub fn menu_items(
     } else {
         None
     };
-    let mut save = MenuItem::new("saved-replies.save", t!("saved-replies-save"))
-        .icon(LucideIcon::Plus)
-        .disabled(!can_save(&draft, cx));
+    let mut save = if can_save(&draft, cx) {
+        act_in(
+            &menu,
+            "saved-replies.save",
+            t!("saved-replies-save"),
+            move |_, _, cx| add(&draft, cx),
+        )
+    } else {
+        MenuItem::new("saved-replies.save", t!("saved-replies-save")).disabled(true)
+    }
+    .icon(LucideIcon::Plus);
     // The placeholders are only worth a mention while saving is possible.
     save = save.description(why_not.unwrap_or_else(|| t!("saved-replies-placeholders")));
-    items.push(save.on_click(move |_, _, cx| add(&draft, cx)));
+    items.push(save);
     // The user's own links for this channel (#1728), as titled links.
     let links = if channel.is_empty() {
         Vec::new()
@@ -682,12 +694,13 @@ pub fn menu_items(
                     .map(|(at, (label, url))| {
                         let insert = insert.clone();
                         let link = crate::channel::titled_link(&label, &url);
-                        MenuItem::new(
-                            gpui_kit::ElementId::Name(format!("saved-replies.my-link.{at}").into()),
+                        act_in(
+                            &t!("saved-replies-my-links"),
+                            format!("saved-replies.my-link.{at}"),
                             label,
+                            move |_, window, cx| insert(link.clone().into(), window, cx),
                         )
                         .description(url)
-                        .on_click(move |_, window, cx| insert(link.clone().into(), window, cx))
                     })
                     .collect::<Vec<_>>(),
             )
@@ -702,10 +715,14 @@ pub fn menu_items(
         let insert = insert.clone();
         let link = crate::channel::titled_link(&t!("saved-replies-meeting-title"), &url);
         items.push(
-            MenuItem::new("saved-replies.meeting", t!("saved-replies-meeting"))
-                .icon(LucideIcon::Video)
-                .description(url)
-                .on_click(move |_, window, cx| insert(link.clone().into(), window, cx)),
+            act_in(
+                &menu,
+                "saved-replies.meeting",
+                t!("saved-replies-meeting"),
+                move |_, window, cx| insert(link.clone().into(), window, cx),
+            )
+            .icon(LucideIcon::Video)
+            .description(url),
         );
     }
     // Sharing with a teammate (#1760): copy all as text to post, or add
@@ -718,24 +735,29 @@ pub fn menu_items(
     if !shared.is_empty() && editable(cx) {
         let count = shared.len();
         items.push(
-            MenuItem::new(
+            act_in(
+                &menu,
                 "saved-replies.paste",
                 t!("saved-replies-paste", count = count),
+                move |_, _, cx| add_shared(shared.clone(), cx),
             )
             .icon(LucideIcon::ClipboardPaste)
-            .description(t!("saved-replies-paste-hint"))
-            .on_click(move |_, _, cx| add_shared(shared.clone(), cx)),
+            .description(t!("saved-replies-paste-hint")),
         );
     }
     if !replies.is_empty() {
         let text = share_text(&replies);
         items.push(
-            MenuItem::new("saved-replies.copy", t!("saved-replies-copy"))
-                .icon(LucideIcon::Copy)
-                .description(t!("saved-replies-copy-hint"))
-                .on_click(move |_, _, cx| {
+            act_in(
+                &menu,
+                "saved-replies.copy",
+                t!("saved-replies-copy"),
+                move |_, _, cx| {
                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()))
-                }),
+                },
+            )
+            .icon(LucideIcon::Copy)
+            .description(t!("saved-replies-copy-hint")),
         );
     }
     if !replies.is_empty() && !channel.is_empty() {
@@ -749,12 +771,13 @@ pub fn menu_items(
                         let slot = reply.slot;
                         let on = pins.contains(&slot);
                         let channel = channel.to_owned();
-                        MenuItem::new(
-                            gpui_kit::ElementId::Name(format!("saved-replies.pin.{slot}").into()),
+                        act_in(
+                            &t!("saved-replies-pin"),
+                            format!("saved-replies.pin.{slot}"),
                             reply.title(),
+                            move |_, _, cx| pin(&channel, slot, !on, cx),
                         )
                         .checked(on)
-                        .on_click(move |_, _, cx| pin(&channel, slot, !on, cx))
                     })
                     .collect::<Vec<_>>(),
             )
@@ -770,11 +793,12 @@ pub fn menu_items(
                     .iter()
                     .map(|reply| {
                         let (slot, edit) = (reply.slot, edit.clone());
-                        MenuItem::new(
-                            gpui_kit::ElementId::Name(format!("saved-replies.edit.{slot}").into()),
+                        act_in(
+                            &t!("saved-replies-edit"),
+                            format!("saved-replies.edit.{slot}"),
                             reply.title(),
+                            move |_, window, cx| edit(slot, window, cx),
                         )
-                        .on_click(move |_, window, cx| edit(slot, window, cx))
                     })
                     .collect::<Vec<_>>(),
             )
@@ -788,14 +812,13 @@ pub fn menu_items(
                     .iter()
                     .map(|reply| {
                         let slot = reply.slot;
-                        MenuItem::new(
-                            gpui_kit::ElementId::Name(
-                                format!("saved-replies.delete.{slot}").into(),
-                            ),
+                        act_in(
+                            &t!("saved-replies-delete"),
+                            format!("saved-replies.delete.{slot}"),
                             reply.title(),
+                            move |_, _, cx| remove(slot, cx),
                         )
                         .destructive()
-                        .on_click(move |_, _, cx| remove(slot, cx))
                     })
                     .collect::<Vec<_>>(),
             )
@@ -825,7 +848,7 @@ pub fn reply_with_menu(
         .chain(&rest)
         .map(|reply| {
             let (pick, text, place) = (pick.clone(), reply.text.clone(), place.clone());
-            crate::menu_commands::act_in(
+            act_in(
                 &menu,
                 format!("saved-replies.reply-with.{}", reply.slot),
                 reply.title(),

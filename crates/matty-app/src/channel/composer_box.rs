@@ -3,8 +3,11 @@
 //! Send at its right end. Aa (Cmd/Ctrl+Alt+T) hides the bar, and the text
 //! then shares its row with those buttons while it fits beside them.
 //!
+//! The bar shows Mattermost's everyday tools and keeps the rest in "More
+//! formatting" at any width ([`Tool::in_more`]).
+//!
 //! Every choice is made in the frame that draws it: the bar folds what does
-//! not fit into "More formatting" once layout has given it its width, and
+//! not fit into the same menu once layout has given it its width, and
 //! the text's row is a wrapping flex row, so a thread opening beside the
 //! channel never draws the old layout first.
 
@@ -38,6 +41,7 @@ type Attach = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) struct Tool {
     group: u8,
     rank: u8,
+    tucked: bool,
     build: Build,
 }
 
@@ -52,8 +56,15 @@ impl Tool {
         Self {
             group,
             rank,
+            tucked: false,
             build: Rc::new(build),
         }
+    }
+
+    /// Kept in "More formatting" however wide the bar is.
+    pub(crate) fn in_more(mut self) -> Self {
+        self.tucked = true;
+        self
     }
 }
 
@@ -86,11 +97,11 @@ pub(crate) fn preview_tool(previewing: bool) -> Tool {
             .into_any_element(),
         )
     })
+    .in_more()
 }
 
-/// Help, last of what Matty adds and the first to fold into "More
-/// formatting": the messaging help, which had a row of its own under the
-/// box (#2156).
+/// Help, last in "More formatting": the messaging help, which had a row of
+/// its own under the box (#2156).
 pub(crate) fn help_tool() -> Tool {
     Tool::new(EXTRAS, 20, |_, cx| {
         Some(
@@ -110,6 +121,7 @@ pub(crate) fn help_tool() -> Tool {
             .into_any_element(),
         )
     })
+    .in_more()
 }
 
 /// The bar's spacing: each tool's width, the gap between items, and a
@@ -149,24 +161,22 @@ impl Spacing {
     }
 }
 
-/// Which of the tools, given as (group, rank) in their order, fit in
-/// `width`, as a mask. When not all fit, "More formatting" takes a slot,
-/// the highest ranks fold first, and the dividers between the groups left
-/// count too.
-fn fitting(tools: &[(u8, u8)], width: Pixels, spacing: Spacing) -> Vec<bool> {
+/// Which of the tools, given as (group, rank) in their order, show in
+/// `width`, as a mask. A rank of `None` never does. When any is left out,
+/// "More formatting" takes a slot, the highest ranks fold first, and the
+/// dividers between the groups left count too.
+fn fitting(tools: &[(u8, Option<u8>)], width: Pixels, spacing: Spacing) -> Vec<bool> {
     let groups: Vec<u8> = tools.iter().map(|(group, _)| *group).collect();
-    let all = vec![true; tools.len()];
-    if spacing.width(&groups, &all, false) <= width {
-        return all;
-    }
-    let mut order: Vec<usize> = (0..tools.len()).collect();
+    let mut order: Vec<usize> = (0..tools.len())
+        .filter(|&index| tools[index].1.is_some())
+        .collect();
     order.sort_by_key(|&index| tools[index].1);
-    for keep in (0..tools.len()).rev() {
+    for keep in (0..=order.len()).rev() {
         let mut shown = vec![false; tools.len()];
         for &index in order.iter().take(keep) {
             shown[index] = true;
         }
-        if keep == 0 || spacing.width(&groups, &shown, true) <= width {
+        if spacing.width(&groups, &shown, keep < tools.len()) <= width {
             return shown;
         }
     }
@@ -658,7 +668,7 @@ fn divider(theme: &UiTheme) -> gpui_kit::Div {
         .bg(theme.colors.input)
 }
 
-/// The formatting bar in `width`: the tools that fit, then "More
+/// The formatting bar in `width`: the everyday tools that fit, then "More
 /// formatting" holding the rest.
 fn format_row(
     id: &str,
@@ -673,9 +683,9 @@ fn format_row(
         .iter()
         .filter_map(|tool| (tool.build)(window, cx).map(|element| (tool, element)))
         .collect();
-    let ranked: Vec<(u8, u8)> = built
+    let ranked: Vec<(u8, Option<u8>)> = built
         .iter()
-        .map(|(tool, _)| (tool.group, tool.rank))
+        .map(|(tool, _)| (tool.group, (!tool.tucked).then_some(tool.rank)))
         .collect();
     let shown = fitting(&ranked, width, spacing);
     let mut row = div()
@@ -706,7 +716,7 @@ fn format_row(
     row.into_any_element()
 }
 
-/// "More formatting": the tools the bar has no room for, in a popover
+/// "More formatting": the tools the bar does not show, in a popover
 /// over the button, as the web app's hidden controls.
 fn more_formatting(
     id: &str,
@@ -758,7 +768,13 @@ fn more_formatting(
                     .debug_selector(|| "composer.format.more.content".into())
                     .flex()
                     .flex_wrap()
-                    .max_w(scaled(&theme, 28. * 6. + 4. * 5. + 12.))
+                    // Four to a row: what the bar never shows makes two.
+                    .max_w(
+                        scaled(&theme, 28. * 4.)
+                            + theme.space(0.5) * 3.
+                            + theme.space(3.)
+                            + style::hairline() * 2.,
+                    )
                     .gap(theme.space(0.5))
                     .p(theme.space(1.5))
                     .rounded(theme.radius.lg)
@@ -784,7 +800,13 @@ mod tests {
             divider: px(5.),
         };
         // Two groups: (0, 1) and (4, 2, 3) by rank.
-        let tools = [(0, 0), (0, 1), (1, 4), (1, 2), (1, 3)];
+        let tools = [
+            (0, Some(0)),
+            (0, Some(1)),
+            (1, Some(4)),
+            (1, Some(2)),
+            (1, Some(3)),
+        ];
         // 5 tools, 4 gaps, a divider and its gap: 140 + 8 + 5 + 2.
         assert_eq!(fitting(&tools, px(155.), spacing), vec![true; 5]);
         // Short of that, "More" and its divider take room too: rank 4
@@ -799,5 +821,24 @@ mod tests {
             vec![true, true, false, false, false]
         );
         assert_eq!(fitting(&tools, px(20.), spacing), vec![false; 5]);
+    }
+
+    #[test]
+    fn a_tool_kept_in_more_never_takes_room_in_the_bar() {
+        let spacing = Spacing {
+            tool: px(28.),
+            gap: px(2.),
+            divider: px(5.),
+        };
+        let tools = [(0, Some(0)), (0, None), (1, Some(1))];
+        assert_eq!(
+            fitting(&tools, px(1000.), spacing),
+            vec![true, false, true],
+            "however wide the bar is"
+        );
+        // Two tools and "More", two dividers, four gaps: 84 + 10 + 8. One
+        // pixel less and the higher rank joins the hidden one.
+        assert_eq!(fitting(&tools, px(102.), spacing), vec![true, false, true]);
+        assert_eq!(fitting(&tools, px(101.), spacing), vec![true, false, false]);
     }
 }

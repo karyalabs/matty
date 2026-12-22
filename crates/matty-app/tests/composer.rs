@@ -143,10 +143,6 @@ fn the_formatting_bar_sits_under_the_text_and_aa_or_its_keys_hide_it(cx: &mut Te
         aa.right() <= paperclip.left() && paperclip.right() <= send.left(),
         "Aa, then the paperclip, then Send, at the right end"
     );
-    assert!(
-        find(&mut cx, "More formatting options").is_none(),
-        "a wide box folds nothing"
-    );
 
     let insets = |cx: &mut VisualTestContext| {
         let frame = composer_box(cx);
@@ -271,10 +267,121 @@ fn hiding_the_bar_slides_the_text_down_with_the_box(cx: &mut TestAppContext) {
     assert_eq!(settled, inset);
 }
 
+/// The bar holds Mattermost's everyday tools, in its order, at any width;
+/// what Matty adds is one click away, and works from there.
+#[gpui_kit::test]
+fn a_wide_bar_keeps_the_rest_under_more(cx: &mut TestAppContext) {
+    let mut cx = open(cx, 1400.);
+    let bar = [
+        "Bold",
+        "Italic",
+        "Strikethrough",
+        "Text style",
+        "Link",
+        "Code",
+        "Quote",
+        "Bulleted list",
+        "Numbered list",
+        "Message priority",
+        "More formatting options",
+        "Hide formatting",
+        "Attach files",
+        "Emoji",
+        "Schedule message",
+        "Send",
+    ];
+    let lefts: Vec<f32> = bar
+        .iter()
+        .map(|label| f32::from(bounds(&mut cx, label).left()))
+        .collect();
+    assert!(lefts.is_sorted(), "{bar:?} in order: {lefts:?}");
+    let rest = [
+        "Code block",
+        "Checklist",
+        "Table",
+        "Insert a date",
+        "Burn-on-read",
+        "Preview",
+        "Saved replies",
+        "Messaging help",
+    ];
+    for label in rest {
+        assert!(find(&mut cx, label).is_none(), "{label} is not in the bar");
+    }
+    assert!(find(&mut cx, "Mention someone").is_none());
+    click(&mut cx, "More formatting options");
+    let places: Vec<(f32, f32)> = rest
+        .iter()
+        .map(|label| {
+            let at = bounds(&mut cx, label);
+            (f32::from(at.top()), f32::from(at.left()))
+        })
+        .collect();
+    assert!(places.is_sorted(), "{rest:?} in order: {places:?}");
+
+    // Armed from there, burn-on-read shows on the box, where it can be
+    // taken off.
+    assert!(cx.debug_bounds("composer.burn.chosen").is_none());
+    click(&mut cx, "Burn-on-read");
+    cx.simulate_keystrokes("escape");
+    settle(&mut cx);
+    let armed = |cx: &mut VisualTestContext| {
+        use gpui_kit::test::TestQueryExt as _;
+        cx.update(|window, _| {
+            window
+                .elements()
+                .iter()
+                .filter_map(|element| element.label().map(str::to_owned))
+                .any(|label| label.to_lowercase().contains("remove burn"))
+        })
+    };
+    assert!(armed(&mut cx), "the box says it burns");
+}
+
+/// With the bar off by Aa, the command palette still does what only the
+/// bar has buttons for.
+#[gpui_kit::test]
+fn with_the_bar_off_the_palette_has_its_tools(cx: &mut TestAppContext) {
+    let (main, mut cx) = open_main(cx, 1400.);
+    click(&mut cx, "Hide formatting");
+    click(&mut cx, "Message");
+    cx.simulate_input("On my way");
+    for pane in ["channel", "thread"] {
+        cx.dispatch_action(matty_app::actions::CommandPalette);
+        settle(&mut cx);
+        let ids: Vec<String> = cx
+            .update(|_, cx| matty_app::test_support::palette_commands(&main, cx))
+            .into_iter()
+            .map(|(id, ..)| id)
+            .collect();
+        let mut wanted = vec![
+            "composer.format.table",
+            "composer.format.tasks",
+            "composer.format.date",
+            "saved-replies.save",
+            "saved-replies.copy",
+        ];
+        if pane == "channel" {
+            wanted.extend(["priority.urgent", "priority.ack", "composer.burn"]);
+        }
+        for id in wanted {
+            assert!(ids.iter().any(|listed| listed == id), "{pane}: no {id}");
+        }
+        cx.simulate_keystrokes("escape");
+        settle(&mut cx);
+        // The same from a reply.
+        cx.simulate_keystrokes(&primary("a"));
+        cx.simulate_keystrokes("backspace");
+        cx.simulate_keystrokes("shift-up");
+        settle(&mut cx);
+        cx.simulate_input("On my way");
+    }
+}
+
 #[gpui_kit::test]
 fn a_narrow_box_folds_formatting_in_the_frame_it_narrows(cx: &mut TestAppContext) {
     let mut cx = open(cx, 1400.);
-    assert!(find(&mut cx, "More formatting options").is_none());
+    assert!(find(&mut cx, "Numbered list").is_some());
 
     cx.simulate_resize(size(px(760.), px(800.)));
     // One frame: the bar already fits the new width.
@@ -317,9 +424,6 @@ fn pressing_a_format_button_keeps_the_ring(cx: &mut TestAppContext) {
 fn the_reply_box_has_the_bar_and_help_opens_the_messaging_help(cx: &mut TestAppContext) {
     let (main, mut cx) = open_main(cx, 1400.);
     click(&mut cx, "Message");
-    // Help is the bar's last tool (#2156), the first to fold into More.
-    let help = bounds(&mut cx, "Messaging help").center();
-
     // Shift+Up in an empty composer replies to the newest message.
     cx.simulate_keystrokes("shift-up");
     settle(&mut cx);
@@ -334,8 +438,9 @@ fn the_reply_box_has_the_bar_and_help_opens_the_messaging_help(cx: &mut TestAppC
 
     cx.simulate_keystrokes("escape");
     settle(&mut cx);
-    let help = find(&mut cx, "Messaging help").map_or(help, |help| help.bounds().center());
-    click_at(&mut cx, help);
+    // Help is the last thing in More.
+    click(&mut cx, "More formatting options");
+    click(&mut cx, "Messaging help");
     assert!(cx.update(|_, cx| matty_app::test_support::messaging_help_open(&main, cx)));
 }
 

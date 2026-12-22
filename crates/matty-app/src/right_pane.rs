@@ -5909,6 +5909,11 @@ impl RightPaneView {
             &self.date_dialog,
             composer,
         ));
+        if editing.is_none() && crate::saved_replies::editable(cx) {
+            commands.extend(crate::menu_commands::record(|| {
+                self.saved_replies_items(cx)
+            }));
+        }
         Some((t!("palette-group-composer"), commands))
     }
 
@@ -7227,6 +7232,7 @@ impl RightPaneView {
                                             })
                                         },
                                     )
+                                    .in_more()
                                 },
                                 crate::channel::composer_box::help_tool(),
                             ])
