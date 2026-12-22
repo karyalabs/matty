@@ -2,6 +2,7 @@
 //! opens a list of them, each with Jump, Edit and Discard, and says which
 //! wait for the connection, which for their files and which failed.
 
+use crate::window_host::WindowHost as _;
 use gpui_icons::LucideIcon;
 use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,

@@ -32,7 +32,7 @@ use crate::ui::{
     tag::Tag,
     theme::UiTheme,
 };
-use matty_sync::GroupChange;
+use matty_sync::{GroupChange, Request};
 
 /// The signed-in server's mentionable groups and the ids of those the user
 /// is in; absent without a license.
@@ -488,12 +488,6 @@ pub fn handle_problem(
     None
 }
 
-/// What the editor asks of sync.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum GroupEditorEvent {
-    Save(Vec<GroupChange>),
-}
-
 /// Makes a custom group, or changes one: its name, `@name` and people, or
 /// archives it (#1068).
 pub struct GroupEditorView {
@@ -518,7 +512,7 @@ pub struct GroupEditorView {
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
 
-impl EventEmitter<GroupEditorEvent> for GroupEditorView {}
+impl EventEmitter<Request> for GroupEditorView {}
 
 impl GroupEditorView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -755,8 +749,8 @@ impl GroupEditorView {
             }
         };
         self.handle.close(window, cx);
-        if !changes.is_empty() {
-            cx.emit(GroupEditorEvent::Save(changes));
+        for change in changes {
+            cx.emit(Request::ChangeGroup(change));
         }
     }
 
@@ -771,9 +765,7 @@ impl GroupEditorView {
         }
         let group_id = group.id.clone();
         self.handle.close(window, cx);
-        cx.emit(GroupEditorEvent::Save(vec![GroupChange::Archive {
-            group_id,
-        }]));
+        cx.emit(Request::ChangeGroup(GroupChange::Archive { group_id }));
     }
 
     fn person_row(&self, person: &UserProfile, cx: &mut Context<Self>) -> impl IntoElement + use<> {

@@ -21,18 +21,7 @@ use crate::ui::{
     input::{InputEvent, InputState},
     theme::UiTheme,
 };
-
-/// What the dialog asks of sync.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum EmojiManagerEvent {
-    /// Add `name` from an image's bytes and file name.
-    Add {
-        name: String,
-        image: (Vec<u8>, String),
-    },
-    /// Remove the emoji with this id.
-    Delete(String),
-}
+use matty_sync::Request;
 
 /// The server's limit on an emoji image.
 const MAX_BYTES: usize = 512 * 1024;
@@ -102,7 +91,7 @@ pub struct EmojiManager {
     _subscriptions: Vec<Subscription>,
 }
 
-impl EventEmitter<EmojiManagerEvent> for EmojiManager {}
+impl EventEmitter<Request> for EmojiManager {}
 
 impl EmojiManager {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -249,7 +238,7 @@ impl EmojiManager {
         let Some(chosen) = self.chosen.take() else {
             return;
         };
-        cx.emit(EmojiManagerEvent::Add {
+        cx.emit(Request::AddEmoji {
             name: self.typed(cx),
             image: (chosen.bytes, chosen.file_name),
         });
@@ -260,7 +249,7 @@ impl EmojiManager {
     fn delete(&mut self, id: String, cx: &mut Context<Self>) {
         if self.confirming.as_deref() == Some(id.as_str()) {
             self.confirming = None;
-            cx.emit(EmojiManagerEvent::Delete(id));
+            cx.emit(Request::DeleteEmoji { emoji_id: id });
         } else {
             self.confirming = Some(id);
         }

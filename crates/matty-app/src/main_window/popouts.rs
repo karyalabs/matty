@@ -2,6 +2,7 @@
 //! (#222): what opens one, and what the pop-outs ask of the main window.
 //! The pop-outs themselves are [`crate::popout`].
 
+use crate::window_host::WindowHost as _;
 use gpui_kit::{Context, Entity, Focusable as _, SharedString, Window};
 
 use super::MainWindow;
@@ -204,20 +205,8 @@ impl MainWindow {
                     self.jump_in_channel(post, window, cx);
                 }
             }
-            Ask::OpenLink(url) => self.open_message_link(url, window, cx),
+            Ask::OpenLink(url) => self.open_link(&url, window, cx),
             Ask::OpenDirect(user_id) => self.open_direct(user_id, window, cx),
-            Ask::ReplyPrivately {
-                user_id,
-                post,
-                quote,
-            } => self.reply_privately(user_id, &post, &quote, window, cx),
-            Ask::ContinueInChannel { channel, quote } => {
-                self.continue_in_channel(channel, &quote, window, cx)
-            }
-            Ask::SaveMentionList { name, ids, partial } => {
-                self.offer_mention_list(&name, &ids, partial, window, cx)
-            }
-            Ask::ViewProfile(profile) => self.show_listing(RightPaneContent::Profile(*profile), cx),
             Ask::Pinned(channel) => {
                 self.open_channel(channel, window, cx);
                 self.show_pinned(cx);
@@ -226,12 +215,6 @@ impl MainWindow {
                 self.open_channel(channel, window, cx);
                 self.show_channel_info(cx);
             }
-            Ask::SearchIn(channel) => self.search_in(&channel, window, cx),
-            Ask::SearchMineIn(channel) => self.search_mine(Some(&channel), window, cx),
-            Ask::SearchMentionsIn(channel) => self.search_mentions(&channel, window, cx),
-            Ask::ThreadsIn(channel) => self.threads_in(&channel, cx),
-            Ask::SavedIn(channel) => self.show_saved_in(&channel, cx),
-            Ask::SearchDay(channel, day) => self.search_day(&channel, &day, window, cx),
             Ask::Files(channel) => {
                 self.open_channel(channel, window, cx);
                 self.show_channel_files(cx);
@@ -247,12 +230,6 @@ impl MainWindow {
                 self.open_channel(channel, window, cx);
                 self.start_forward_many(&posts, window, cx);
             }
-            Ask::MoveThread(post) => self.start_move_thread(post, window, cx),
-            Ask::MoveMine(post) => self.start_move_mine(post, window, cx),
-            Ask::MoveIntoThread { post, root } => self.move_into_thread(post, root, cx),
-            Ask::Burn(request) => self.burn_request(&request, window, cx),
-            Ask::Leave(channel) => self.leave_channel(channel, window, cx),
-            Ask::Archive(channel) => self.archive_channel(channel, window, cx),
             Ask::Offline(action) => self.say_offline(action, cx),
             Ask::Slash(request) => self.slash(&request, window, cx),
             Ask::Channel { view, event } => self.channel_event(&view, &event, window, cx),

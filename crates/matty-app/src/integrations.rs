@@ -14,7 +14,7 @@ use gpui_kit::{
 use matty_api::models::{
     Bot, CustomCommand, IncomingWebhook, OAuthApp, OutgoingOAuthConnection, OutgoingWebhook,
 };
-use matty_sync::IntegrationChange;
+use matty_sync::{IntegrationChange, Request};
 
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::priority::Features;
@@ -50,12 +50,6 @@ pub struct Integrations {
     pub secret: Option<String>,
     /// The connection just checked works.
     pub validated: bool,
-}
-
-/// What the dialog asks of sync.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum IntegrationsEvent {
-    Change(IntegrationChange),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,7 +244,7 @@ pub struct IntegrationsView {
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
 
-impl EventEmitter<IntegrationsEvent> for IntegrationsView {}
+impl EventEmitter<Request> for IntegrationsView {}
 
 impl IntegrationsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -754,7 +748,7 @@ impl IntegrationsView {
         self.making_token = true;
         self.error = None;
         self.refocus = true;
-        cx.emit(IntegrationsEvent::Change(
+        cx.emit(Request::ChangeIntegration(
             IntegrationChange::RegenerateAppSecret {
                 team_id: self.team_id.clone(),
                 app_id,
@@ -775,7 +769,7 @@ impl IntegrationsView {
         self.making_token = true;
         self.error = None;
         self.refocus = true;
-        cx.emit(IntegrationsEvent::Change(IntegrationChange::BotToken {
+        cx.emit(Request::ChangeIntegration(IntegrationChange::BotToken {
             team_id: self.team_id.clone(),
             user_id,
             description: t!("integrations-token-description", username = username).to_string(),
@@ -785,11 +779,13 @@ impl IntegrationsView {
 
     fn set_bot_active(&mut self, user_id: String, active: bool, cx: &mut Context<Self>) {
         self.refocus = true;
-        cx.emit(IntegrationsEvent::Change(IntegrationChange::SetBotActive {
-            team_id: self.team_id.clone(),
-            user_id,
-            active,
-        }));
+        cx.emit(Request::ChangeIntegration(
+            IntegrationChange::SetBotActive {
+                team_id: self.team_id.clone(),
+                user_id,
+                active,
+            },
+        ));
         cx.notify();
     }
 
@@ -848,7 +844,7 @@ impl IntegrationsView {
         }
         self.check = Check::Checking;
         self.error = None;
-        cx.emit(IntegrationsEvent::Change(
+        cx.emit(Request::ChangeIntegration(
             IntegrationChange::ValidateConnection {
                 team_id: self.team_id.clone(),
                 connection: self.typed_connection(cx),
@@ -1017,7 +1013,7 @@ impl IntegrationsView {
         self.making_token = false;
         self.mode = Mode::Saving;
         self.error = None;
-        cx.emit(IntegrationsEvent::Change(change));
+        cx.emit(Request::ChangeIntegration(change));
         cx.notify();
     }
 
@@ -1031,7 +1027,7 @@ impl IntegrationsView {
         self.confirm_delete = None;
         self.refocus = true;
         let team_id = self.team_id.clone();
-        cx.emit(IntegrationsEvent::Change(match self.kind {
+        cx.emit(Request::ChangeIntegration(match self.kind {
             Kind::Webhooks => IntegrationChange::DeleteWebhook {
                 team_id,
                 hook_id: id,
@@ -2050,8 +2046,8 @@ mod tests {
         let asked = std::rc::Rc::new(std::cell::Cell::new(0));
         cx.update(|cx| {
             let asked = asked.clone();
-            cx.subscribe(&view, move |_, event: &IntegrationsEvent, _| {
-                if let IntegrationsEvent::Change(IntegrationChange::RegenerateAppSecret {
+            cx.subscribe(&view, move |_, event: &Request, _| {
+                if let Request::ChangeIntegration(IntegrationChange::RegenerateAppSecret {
                     ..
                 }) = event
                 {

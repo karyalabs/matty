@@ -347,6 +347,14 @@ impl UploadJob {
 /// Who is typing in each channel, by name.
 pub type TypingByChannel = HashMap<SharedString, Vec<SharedString>>;
 
+/// Who is still typing in the open channel, in the open thread, and in each
+/// channel, for each where someone stopped.
+pub type TypingLeft = (
+    Option<Vec<SharedString>>,
+    Option<Vec<SharedString>>,
+    Option<TypingByChannel>,
+);
+
 /// How long a typing notice lasts without another.
 pub const TYPING_FOR: Duration = Duration::from_secs(5);
 
@@ -1558,6 +1566,28 @@ impl Live {
             }
         }
         (file_ids, local)
+    }
+
+    /// Schedules a message with these tray files for `at` (#220).
+    pub fn schedule(
+        &mut self,
+        channel_id: &str,
+        root_id: &str,
+        (text, files, at): (&str, &[SharedString], i64),
+        priority: Option<matty_api::models::PostPriority>,
+    ) {
+        let (file_ids, _) = self.take_files(files);
+        self.send(Command::Schedule(Box::new(
+            matty_api::models::ScheduledPost {
+                channel_id: channel_id.to_owned(),
+                root_id: root_id.to_owned(),
+                message: text.to_owned(),
+                file_ids,
+                scheduled_at: at,
+                metadata: matty_api::models::ScheduledMetadata { priority },
+                ..Default::default()
+            },
+        )));
     }
 
     /// Shows `row`'s channel: sync publishes its posts now and as they
@@ -2792,14 +2822,7 @@ impl Live {
 
     /// Drops typing notices older than [`TYPING_FOR`]; the names left in
     /// the channel and in the open thread, for each where any went.
-    pub fn expire_typing(
-        &mut self,
-        now: Instant,
-    ) -> (
-        Option<Vec<SharedString>>,
-        Option<Vec<SharedString>>,
-        Option<TypingByChannel>,
-    ) {
+    pub fn expire_typing(&mut self, now: Instant) -> TypingLeft {
         let fresh =
             |(_, since): &(String, Instant)| now.saturating_duration_since(*since) < TYPING_FOR;
         let (channel, thread) = (self.typing.len(), self.thread_typing.len());

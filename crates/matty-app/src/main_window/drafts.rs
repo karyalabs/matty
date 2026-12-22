@@ -3,6 +3,7 @@
 //! sync stores (this device, another one, the server's list) comes back
 //! into the book and the composer showing it.
 
+use crate::window_host::WindowHost as _;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -35,14 +36,6 @@ fn restore_deleted_draft(key: DraftKey, kept: Kept, cx: &mut App) -> Option<Draf
 }
 
 impl MainWindow {
-    /// A composer's draft changed: sync stores it and the sidebar follows.
-    pub(super) fn save_draft(&mut self, save: &DraftSave, cx: &mut Context<Self>) {
-        if let Some(live) = &self.live {
-            live.save_draft(save);
-        }
-        self.refresh_drafts(cx);
-    }
-
     /// The app is quitting: what was typed since the last save goes now.
     /// A split pane and a pop-out save their own.
     #[cfg(not(target_family = "wasm"))]
@@ -606,7 +599,7 @@ impl MainWindow {
         let mut drafts = drafts;
         // Then the ones set aside on this computer (#1886), newest first.
         if let Some(live) = &self.live
-            && let Some(account) = self.nudge_account(cx)
+            && let Some(account) = self.account_key(cx)
         {
             let aside = crate::settings::get(cx).drafts_aside.clone();
             drafts.extend(

@@ -2,6 +2,7 @@
 //! window (`Ask::Channel`): it is done for their channel, never the main
 //! pane's, and typed text is never lost.
 
+use crate::window_host::WindowHost as _;
 use std::sync::Arc;
 
 use gpui_kit::{

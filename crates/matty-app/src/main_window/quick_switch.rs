@@ -3,6 +3,7 @@
 //! channels opened lately and the other saved servers' channels; picking
 //! one from elsewhere switches team or server first.
 
+use crate::window_host::WindowHost as _;
 use gpui_kit::{Context, SharedString, Window};
 
 use super::{ConnectionState, MainWindow};
@@ -272,7 +273,7 @@ impl MainWindow {
                 self.move_draft(from.clone(), channel.clone(), window, cx)
             }
             SwitcherEvent::AddTo { user, channel } => self.add_to_channel(user, channel, cx),
-            SwitcherEvent::OpenLink(url) => self.open_message_link(url.clone(), window, cx),
+            SwitcherEvent::OpenLink(url) => self.open_link(url, window, cx),
         }
     }
 

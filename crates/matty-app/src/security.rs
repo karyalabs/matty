@@ -28,40 +28,7 @@ use crate::ui::{
     input::{InputEvent, InputState},
     theme::UiTheme,
 };
-
-/// What the Security dialog asks the server for.
-pub enum SecurityEvent {
-    ChangePassword {
-        current: String,
-        new: String,
-    },
-    SignOut {
-        session_id: String,
-    },
-    /// A new secret to set up multi-factor authentication with.
-    MfaSecret,
-    /// Turn multi-factor authentication on with `code`, or off.
-    SetMfa {
-        activate: bool,
-        code: String,
-    },
-    CreateToken {
-        description: String,
-    },
-    SetTokenActive {
-        token_id: String,
-        active: bool,
-    },
-    DeleteToken {
-        token_id: String,
-    },
-    /// Deactivate the user's own account, once they confirmed.
-    Deactivate,
-    /// Take back an OAuth 2.0 app's permission to act for the user.
-    Deauthorize {
-        client_id: String,
-    },
-}
+use matty_sync::Request;
 
 /// Where Deactivate account stands.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -107,7 +74,7 @@ enum Mfa {
     On,
 }
 
-impl EventEmitter<SecurityEvent> for SecurityView {}
+impl EventEmitter<Request> for SecurityView {}
 
 pub struct SecurityView {
     dialog: DialogHandle,
@@ -400,7 +367,7 @@ impl SecurityView {
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.deactivation = Deactivation::Busy;
-                            cx.emit(SecurityEvent::Deactivate);
+                            cx.emit(Request::DeactivateAccount);
                             cx.notify();
                         })),
                 )
@@ -533,7 +500,7 @@ impl SecurityView {
         }
         tokens.busy = true;
         tokens.error = None;
-        cx.emit(SecurityEvent::CreateToken { description });
+        cx.emit(Request::CreateAccessToken { description });
         cx.notify();
     }
 
@@ -546,7 +513,7 @@ impl SecurityView {
         cx.notify();
     }
 
-    fn token_action(&mut self, event: SecurityEvent, cx: &mut Context<Self>) {
+    fn token_action(&mut self, request: Request, cx: &mut Context<Self>) {
         let Some(tokens) = self.tokens.as_mut() else {
             return;
         };
@@ -555,7 +522,7 @@ impl SecurityView {
         }
         tokens.busy = true;
         tokens.error = None;
-        cx.emit(event);
+        cx.emit(request);
         cx.notify();
     }
 
@@ -643,7 +610,7 @@ impl SecurityView {
                                         let id = id.clone();
                                         move |this, _, _, cx| {
                                             this.token_action(
-                                                SecurityEvent::DeleteToken {
+                                                Request::RevokeAccessToken {
                                                     token_id: id.clone(),
                                                 },
                                                 cx,
@@ -668,7 +635,7 @@ impl SecurityView {
                                     let id = id.clone();
                                     move |this, _, _, cx| {
                                         this.token_action(
-                                            SecurityEvent::SetTokenActive {
+                                            Request::SetAccessTokenActive {
                                                 token_id: id.clone(),
                                                 active: !active,
                                             },
@@ -792,7 +759,7 @@ impl SecurityView {
         self.mfa = Some(Mfa::Starting);
         self.mfa_error = None;
         self.mfa_busy = true;
-        cx.emit(SecurityEvent::MfaSecret);
+        cx.emit(Request::MfaSecret);
         cx.notify();
     }
 
@@ -802,7 +769,7 @@ impl SecurityView {
             return;
         }
         self.mfa_busy = true;
-        cx.emit(SecurityEvent::SetMfa {
+        cx.emit(Request::SetMfa {
             activate: true,
             code,
         });
@@ -815,7 +782,7 @@ impl SecurityView {
         }
         self.mfa_busy = true;
         self.mfa_error = None;
-        cx.emit(SecurityEvent::SetMfa {
+        cx.emit(Request::SetMfa {
             activate: false,
             code: String::new(),
         });
@@ -969,7 +936,7 @@ impl SecurityView {
             return;
         }
         let (current, new, _) = self.typed(cx);
-        cx.emit(SecurityEvent::ChangePassword { current, new });
+        cx.emit(Request::ChangePassword { current, new });
     }
 
     fn password_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1110,7 +1077,7 @@ impl SecurityView {
                             ))
                             .on_click(cx.listener(
                                 move |_, _, _, cx| {
-                                    cx.emit(SecurityEvent::Deauthorize {
+                                    cx.emit(Request::DeauthorizeApp {
                                         client_id: client_id.clone(),
                                     });
                                 },
@@ -1171,7 +1138,7 @@ impl SecurityView {
                             )
                             .on_click(cx.listener(
                                 move |_, _, _, cx| {
-                                    cx.emit(SecurityEvent::SignOut {
+                                    cx.emit(Request::RevokeSession {
                                         session_id: session_id.clone(),
                                     });
                                 },
@@ -1308,10 +1275,10 @@ mod tests {
         let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         cx.update(|cx| {
             let events = events.clone();
-            cx.subscribe(&view, move |_, event: &SecurityEvent, _| {
+            cx.subscribe(&view, move |_, event: &Request, _| {
                 events.borrow_mut().push(match event {
-                    SecurityEvent::MfaSecret => "secret".to_owned(),
-                    SecurityEvent::SetMfa { activate, code } => format!("{activate} {code}"),
+                    Request::MfaSecret => "secret".to_owned(),
+                    Request::SetMfa { activate, code } => format!("{activate} {code}"),
                     _ => "other".to_owned(),
                 });
             })
@@ -1367,13 +1334,13 @@ mod tests {
         let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         cx.update(|cx| {
             let events = events.clone();
-            cx.subscribe(&view, move |_, event: &SecurityEvent, _| {
+            cx.subscribe(&view, move |_, event: &Request, _| {
                 events.borrow_mut().push(match event {
-                    SecurityEvent::CreateToken { description } => format!("create {description}"),
-                    SecurityEvent::SetTokenActive { token_id, active } => {
+                    Request::CreateAccessToken { description } => format!("create {description}"),
+                    Request::SetAccessTokenActive { token_id, active } => {
                         format!("active {token_id} {active}")
                     }
-                    SecurityEvent::DeleteToken { token_id } => format!("delete {token_id}"),
+                    Request::RevokeAccessToken { token_id } => format!("delete {token_id}"),
                     _ => "other".to_owned(),
                 });
             })
@@ -1415,7 +1382,7 @@ mod tests {
                 assert_eq!(tokens.created.as_ref().unwrap().token, "secret");
                 assert!(!tokens.creating);
                 view.token_action(
-                    SecurityEvent::SetTokenActive {
+                    Request::SetAccessTokenActive {
                         token_id: "t1".into(),
                         active: false,
                     },
@@ -1427,7 +1394,7 @@ mod tests {
                     Some("No permission.")
                 );
                 view.token_action(
-                    SecurityEvent::DeleteToken {
+                    Request::RevokeAccessToken {
                         token_id: "t1".into(),
                     },
                     cx,

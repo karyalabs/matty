@@ -22,7 +22,7 @@ use crate::actions::{
     ResetZoom, SavedMessages, Search, ShowShortcuts, ToggleRightPane, ToggleSidebar, UnreadsFilter,
     UploadFiles, ZoomIn, ZoomOut,
 };
-use crate::channel::{ChannelEvent, ChannelView};
+use crate::channel::ChannelView;
 use crate::confirm::Confirm;
 use crate::directory::{BrowseView, CreateChannelView, DirectoryEvent, NewMessageView};
 use crate::drafts::{DraftsEvent, DraftsModel, DraftsView};
@@ -30,8 +30,7 @@ use crate::fields::TextEntity as _;
 use crate::live::{ChannelUpdate, Live};
 use crate::login::{LoginEvent, LoginModel, LoginStep, LoginView, SignInMethods, SsoProvider};
 use crate::palette::{Palette, PaletteEvent};
-use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView, SearchModel};
-use crate::send_online::Keep;
+use crate::right_pane::{RightPaneContent, RightPaneView, SearchModel};
 use crate::settings::{
     LogLevel, RIGHT_PANE_MAX, RIGHT_PANE_MIN, RemoteImages, SIDEBAR_MAX, SIDEBAR_MIN,
     SettingsChanged, SettingsStore, WindowGeometry, ZOOM_STEP,
@@ -56,6 +55,7 @@ use crate::ui::{
     title_bar::{TitleBar, traffic_light_inset},
     toast::{Notice, ToastPlacement, ToastState},
 };
+use crate::window_host::{WindowHost as _, show_files, show_search};
 use layout::Layout;
 
 /// Channel info loads the member list as it opens up to this many members.
@@ -302,11 +302,15 @@ pub(crate) const PREVIEW_SERVER: &str = "https://chat.example.com";
 /// What a toast's Retry button runs.
 type Retry = Box<dyn Fn(&mut Window, &mut gpui_kit::App)>;
 
+/// Takes what was typed in a Settings text field.
+type SaveField = fn(&mut MainWindow, &mut Window, &mut Context<MainWindow>);
+
 mod app_badge;
 mod background;
 pub(crate) use background::start_early;
 mod drafts;
 mod font_menus;
+mod host;
 mod layout;
 mod open_items;
 mod other_servers;
@@ -754,35 +758,25 @@ impl MainWindow {
                 this.update_badge(cx);
                 this.notifier
                     .set_sound_style(store.read(cx).get().sound_style());
-                let names = store.read(cx).get().name_format;
-                let ask_images = store.read(cx).get().load_remote_images == RemoteImages::Ask;
-                let words = store.read(cx).get().channel_keywords.clone();
-                let image_sites = store.read(cx).get().image_sites.clone();
-                let dms_unset = store.read(cx).get().visible_dms_unset;
-                let count_wide = store.read(cx).get().badge_muted_channel_wide;
+                let settings = store.read(cx).get();
+                let names = settings.name_format;
+                let ask_images = settings.load_remote_images == RemoteImages::Ask;
+                let words = settings.channel_keywords.clone();
+                let image_sites = settings.image_sites.clone();
+                let dms_unset = settings.visible_dms_unset;
+                let count_wide = settings.badge_muted_channel_wide;
                 if let Some(live) = this.live.as_mut() {
-                    let update = live.set_names(names);
-                    this.apply_update(update, window, cx);
-                }
-                if let Some(live) = this.live.as_mut() {
-                    let update = live.set_date_style(crate::clock::date_style());
-                    this.apply_update(update, window, cx);
-                }
-                if let Some(live) = this.live.as_mut() {
-                    let update = live.set_dm_limit_unset(dms_unset);
-                    this.apply_update(update, window, cx);
-                }
-                if let Some(live) = this.live.as_mut() {
-                    let update = live.set_count_muted_wide(count_wide);
-                    this.apply_update(update, window, cx);
-                }
-                if let Some(live) = this.live.as_mut() {
-                    let update = live.set_channel_words(&words);
-                    this.apply_update(update, window, cx);
-                }
-                if let Some(live) = this.live.as_mut() {
-                    let update = live.set_ask_remote_images(ask_images, &image_sites);
-                    this.apply_update(update, window, cx);
+                    let updates = [
+                        live.set_names(names),
+                        live.set_date_style(crate::clock::date_style()),
+                        live.set_dm_limit_unset(dms_unset),
+                        live.set_count_muted_wide(count_wide),
+                        live.set_channel_words(&words),
+                        live.set_ask_remote_images(ask_images, &image_sites),
+                    ];
+                    for update in updates {
+                        this.apply_update(update, window, cx);
+                    }
                 } else if crate::preview::enabled() {
                     let images = cx.global::<crate::remote_images::RemoteImages>();
                     images.set_ask_first(ask_images);
@@ -968,11 +962,11 @@ impl MainWindow {
         let crash_prompt = cx.new(|cx| crate::crash::CrashPrompt::new(window, cx));
         let messaging_help = cx.new(|_| crate::messaging_help::MessagingHelpView::new());
         let welcome = cx.new(|_| crate::welcome::WelcomeView::new());
-        cx.subscribe_in(&team_settings, window, Self::on_team_settings_event)
-            .detach();
+        Self::relay(&team_settings, cx);
         let team_members = cx.new(|cx| crate::team_members::TeamMembersView::new(window, cx));
         cx.subscribe_in(&team_members, window, Self::on_team_members_event)
             .detach();
+        Self::relay(&team_members, cx);
         let user_groups = cx.new(|cx| crate::user_groups::UserGroupsView::new(window, cx));
         cx.subscribe_in(
             &user_groups,
@@ -1006,29 +1000,9 @@ impl MainWindow {
         )
         .detach();
         let group_editor = cx.new(|cx| crate::user_groups::GroupEditorView::new(window, cx));
-        cx.subscribe_in(
-            &group_editor,
-            window,
-            |this, _, event: &crate::user_groups::GroupEditorEvent, _, _| {
-                let crate::user_groups::GroupEditorEvent::Save(changes) = event;
-                if let Some(live) = &this.live {
-                    for change in changes {
-                        live.send(matty_sync::Request::ChangeGroup(change.clone()));
-                    }
-                }
-            },
-        )
-        .detach();
+        Self::relay(&group_editor, cx);
         let integrations = cx.new(|cx| crate::integrations::IntegrationsView::new(window, cx));
-        cx.subscribe_in(
-            &integrations,
-            window,
-            |this, _, event: &crate::integrations::IntegrationsEvent, _, _| {
-                let crate::integrations::IntegrationsEvent::Change(change) = event;
-                this.send(matty_sync::Request::ChangeIntegration(change.clone()));
-            },
-        )
-        .detach();
+        Self::relay(&integrations, cx);
         let new_message = cx.new(|cx| NewMessageView::new(window, cx));
         if crate::preview::enabled() {
             new_message.update(cx, |view, cx| {
@@ -1045,103 +1019,17 @@ impl MainWindow {
         )
         .detach();
         let emoji_manager = cx.new(|cx| crate::emoji_manager::EmojiManager::new(window, cx));
-        cx.subscribe(
-            &emoji_manager,
-            |this, _, event: &crate::emoji_manager::EmojiManagerEvent, _| {
-                use crate::emoji_manager::EmojiManagerEvent;
-                let Some(live) = &this.live else {
-                    return;
-                };
-                live.send(match event.clone() {
-                    EmojiManagerEvent::Add { name, image } => {
-                        matty_sync::Request::AddEmoji { name, image }
-                    }
-                    EmojiManagerEvent::Delete(emoji_id) => {
-                        matty_sync::Request::DeleteEmoji { emoji_id }
-                    }
-                });
-            },
-        )
-        .detach();
+        Self::relay(&emoji_manager, cx);
         let profile_editor = cx.new(|cx| crate::profile_editor::ProfileEditor::new(window, cx));
         let security = cx.new(|cx| crate::security::SecurityView::new(window, cx));
-        cx.subscribe(
-            &security,
-            |this, _, event: &crate::security::SecurityEvent, _| {
-                let Some(live) = &this.live else {
-                    return;
-                };
-                live.send(match event {
-                    crate::security::SecurityEvent::ChangePassword { current, new } => {
-                        matty_sync::Request::ChangePassword {
-                            current: current.clone(),
-                            new: new.clone(),
-                        }
-                    }
-                    crate::security::SecurityEvent::SignOut { session_id } => {
-                        matty_sync::Request::RevokeSession {
-                            session_id: session_id.clone(),
-                        }
-                    }
-                    crate::security::SecurityEvent::Deactivate => {
-                        matty_sync::Request::DeactivateAccount
-                    }
-                    crate::security::SecurityEvent::MfaSecret => matty_sync::Request::MfaSecret,
-                    crate::security::SecurityEvent::CreateToken { description } => {
-                        matty_sync::Request::CreateAccessToken {
-                            description: description.clone(),
-                        }
-                    }
-                    crate::security::SecurityEvent::SetTokenActive { token_id, active } => {
-                        matty_sync::Request::SetAccessTokenActive {
-                            token_id: token_id.clone(),
-                            active: *active,
-                        }
-                    }
-                    crate::security::SecurityEvent::DeleteToken { token_id } => {
-                        matty_sync::Request::RevokeAccessToken {
-                            token_id: token_id.clone(),
-                        }
-                    }
-                    crate::security::SecurityEvent::Deauthorize { client_id } => {
-                        matty_sync::Request::DeauthorizeApp {
-                            client_id: client_id.clone(),
-                        }
-                    }
-                    crate::security::SecurityEvent::SetMfa { activate, code } => {
-                        matty_sync::Request::SetMfa {
-                            activate: *activate,
-                            code: code.clone(),
-                        }
-                    }
-                });
-            },
-        )
-        .detach();
-        cx.subscribe(
-            &profile_editor,
-            |this, _, chosen: &crate::profile_editor::PictureChosen, _| {
-                this.send(matty_sync::Request::SetPicture {
-                    picture: chosen.0.clone(),
-                });
-            },
-        )
-        .detach();
+        Self::relay(&security, cx);
+        Self::relay(&profile_editor, cx);
         cx.subscribe(
             &profile_editor,
             |this, _, saved: &crate::profile_editor::AttributesSaved, _| {
                 if let Some(live) = &this.live {
                     live.own_profile_attributes(Some(saved.0.clone()));
                 }
-            },
-        )
-        .detach();
-        cx.subscribe(
-            &profile_editor,
-            |this, _, saved: &crate::profile_editor::ProfileSaved, _| {
-                this.send(matty_sync::Request::UpdateProfile {
-                    patch: saved.0.clone(),
-                });
             },
         )
         .detach();
@@ -1315,7 +1203,7 @@ impl MainWindow {
                             .live
                             .as_ref()
                             .and_then(|live| live.permalink(channel, root));
-                        return this.copy_to_clipboard(link, cx);
+                        return this.copy_found_link(link, cx);
                     }
                     _ => {}
                 }
@@ -1612,115 +1500,61 @@ impl MainWindow {
         })
         .detach();
         let preview_props = crate::preview::enabled().then(crate::preview::notify_props);
-        let keyword_input =
-            |list: matty_notify::KeywordList, window: &mut Window, cx: &mut Context<Self>| {
-                let input = cx.new(|cx| {
-                    InputState::new(window, cx).placeholder(crate::t!("prefs-keyword-placeholder"))
-                });
-                cx.subscribe_in(
-                    &input,
-                    window,
-                    move |this, _, event: &InputEvent, window, cx| {
-                        if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                            this.add_keywords(list, window, cx);
-                        }
-                    },
-                )
-                .detach();
-                input
-            };
-        let keywords = keyword_input(matty_notify::KeywordList::Mention, window, cx);
-        let highlight_keywords = keyword_input(matty_notify::KeywordList::Highlight, window, cx);
-        let muted_words = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::t!("prefs-muted-words-placeholder"))
-        });
-        cx.subscribe_in(
-            &muted_words,
-            window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                    this.add_muted_words(window, cx);
-                }
-            },
-        )
-        .detach();
-        let link_rules = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::t!("prefs-link-rules-placeholder"))
-        });
-        cx.subscribe_in(
-            &link_rules,
-            window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.add_link_rule(window, cx);
-                }
-            },
-        )
-        .detach();
-        let category_rules = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::t!("prefs-category-rules-placeholder"))
-        });
-        cx.subscribe_in(
-            &category_rules,
-            window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.add_category_rule(window, cx);
-                }
-            },
-        )
-        .detach();
-        let mention_lists = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::t!("prefs-mention-lists-placeholder"))
-        });
-        cx.subscribe_in(
-            &mention_lists,
-            window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.add_mention_list(window, cx);
-                }
-            },
-        )
-        .detach();
-        let auto_reply = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::t!("prefs-auto-reply-default"))
-        });
-        cx.subscribe_in(&auto_reply, window, |this, _, event: &InputEvent, _, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                this.save_auto_reply(cx);
-            }
-        })
-        .detach();
-        let meeting_link = cx.new(|cx| {
-            let mut input = InputState::new(window, cx).placeholder("https://"); // i18n-ignore
-            let link = crate::settings::get(cx).meeting_link.clone();
-            input.set_value(link, window, cx);
-            input
-        });
-        cx.subscribe_in(
-            &meeting_link,
-            window,
-            |this, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                    this.save_meeting_link(cx);
-                }
-            },
-        )
-        .detach();
-        let issue_link = cx.new(|cx| {
-            let mut input = InputState::new(window, cx)
-                .placeholder("https://github.com/org/repo/issues/new?title={title}&body={text}"); // i18n-ignore
-            let link = crate::settings::get(cx).issue_link.clone();
-            input.set_value(link, window, cx);
-            input
-        });
-        cx.subscribe_in(&issue_link, window, |this, _, event: &InputEvent, _, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                this.save_issue_link(cx);
-            }
-        })
-        .detach();
+        let mut field = |placeholder: SharedString, save: SaveField, on_blur: bool| {
+            Self::settings_field(placeholder, save, on_blur, window, cx)
+        };
+        let keyword_hint = crate::t!("prefs-keyword-placeholder");
+        let keywords = field(
+            keyword_hint.clone(),
+            |this, window, cx| this.add_keywords(matty_notify::KeywordList::Mention, window, cx),
+            true,
+        );
+        let highlight_keywords = field(
+            keyword_hint,
+            |this, window, cx| this.add_keywords(matty_notify::KeywordList::Highlight, window, cx),
+            true,
+        );
+        let muted_words = field(
+            crate::t!("prefs-muted-words-placeholder"),
+            Self::add_muted_words,
+            true,
+        );
+        let link_rules = field(
+            crate::t!("prefs-link-rules-placeholder"),
+            Self::add_link_rule,
+            false,
+        );
+        let category_rules = field(
+            crate::t!("prefs-category-rules-placeholder"),
+            Self::add_category_rule,
+            false,
+        );
+        let mention_lists = field(
+            crate::t!("prefs-mention-lists-placeholder"),
+            Self::add_mention_list,
+            false,
+        );
+        let auto_reply = field(
+            crate::t!("prefs-auto-reply-default"),
+            |this, _, cx| this.save_auto_reply(cx),
+            true,
+        );
+        let meeting_link = field(
+            "https://".into(), // i18n-ignore
+            |this, _, cx| this.save_meeting_link(cx),
+            true,
+        );
+        let issue_link = field(
+            "https://github.com/org/repo/issues/new?title={title}&body={text}".into(), // i18n-ignore
+            |this, _, cx| this.save_issue_link(cx),
+            true,
+        );
+        let (meeting, issue) = {
+            let settings = crate::settings::get(cx);
+            (settings.meeting_link.clone(), settings.issue_link.clone())
+        };
+        meeting_link.set_text(meeting, window, cx);
+        issue_link.set_text(issue, window, cx);
         // `MATTY_PREVIEW=expires`: the shown session expires a while after
         // launch, to see what each screen does then.
         if let Some(after) = crate::preview::expires_after() {
@@ -2015,6 +1849,41 @@ impl MainWindow {
                 .update(cx, |dialog, cx| dialog.open(request, &sources, window, cx));
         }
         this
+    }
+
+    /// Sends sync what a dialog asks it for.
+    fn relay<V: gpui_kit::EventEmitter<matty_sync::Request> + 'static>(
+        view: &Entity<V>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.subscribe(view, |this, _, request: &matty_sync::Request, _| {
+            this.send(request.clone());
+        })
+        .detach();
+    }
+
+    /// A text field in Settings, which `save` takes on Enter, and with
+    /// `on_blur` also when it is left.
+    fn settings_field(
+        placeholder: SharedString,
+        save: SaveField,
+        on_blur: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        cx.subscribe_in(
+            &input,
+            window,
+            move |this, _, event: &InputEvent, window, cx| {
+                let left = on_blur && matches!(event, InputEvent::Blur);
+                if left || matches!(event, InputEvent::PressEnter { .. }) {
+                    save(this, window, cx);
+                }
+            },
+        )
+        .detach();
+        input
     }
 
     /// Starts sync over `account`'s database and applies what it publishes.
@@ -2396,165 +2265,6 @@ impl MainWindow {
         }));
     }
 
-    /// Clears typing notices once they run out, checking again while
-    /// anyone is left.
-    /// Reads a tray file off the UI thread and hands its bytes to sync,
-    /// which reports progress back through [`Live`].
-    fn start_upload(
-        &mut self,
-        id: SharedString,
-        job: crate::live::UploadJob,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(live) = &mut self.live else {
-            return;
-        };
-        live.track_upload(&id, job.clone());
-        if live.is_offline() {
-            // Offline: the file waits here and goes with its post through
-            // the outbox, or uploads when the connection is back (#194).
-            match crate::attachments::keep_for_outbox(&id, &job.name, &job.source) {
-                Ok(path) => {
-                    live.queue_upload(&id, path);
-                    self.set_upload_queued(&id, window, cx);
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "could not keep a file to upload later");
-                    let failed = crate::attachments::AttachmentStatus::Failed;
-                    self.set_upload_status(&id, failed, window, cx);
-                }
-            }
-            return;
-        }
-        cx.spawn_in(window, async move |this, cx| {
-            let bytes = cx.background_spawn(async move { job.source.read() }).await;
-            this.update_in(cx, |this, window, cx| {
-                // Removed from the tray while it was being read.
-                let Some(live) = this
-                    .live
-                    .as_ref()
-                    .filter(|live| live.upload_job(&id).is_some())
-                else {
-                    return;
-                };
-                match bytes {
-                    Ok(bytes) => live.send(matty_sync::Command::Upload {
-                        upload_id: id.to_string(),
-                        channel_id: job.channel_id,
-                        file_name: job.name,
-                        bytes,
-                    }),
-                    Err(error) => {
-                        tracing::warn!(%error, "could not read a file to upload");
-                        let failed = crate::attachments::AttachmentStatus::Failed;
-                        this.set_upload_status(&id, failed, window, cx);
-                    }
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Hands a file's progress to the tray it came from: the channel's
-    /// or the thread reply's, by id.
-    fn set_upload_status(
-        &mut self,
-        id: &str,
-        status: crate::attachments::AttachmentStatus,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if id.starts_with(crate::right_pane::UPLOAD_PREFIX) {
-            self.right_pane.update(cx, |view, cx| {
-                view.set_upload_status(id, status, window, cx)
-            });
-        } else {
-            self.channel.update(cx, |view, cx| {
-                view.set_upload_status(id, status, window, cx)
-            });
-        }
-    }
-
-    /// Tells the tray a file waits for the connection (#194).
-    fn set_upload_queued(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if id.starts_with(crate::right_pane::UPLOAD_PREFIX) {
-            self.right_pane
-                .update(cx, |view, cx| view.set_upload_queued(id, window, cx));
-        } else {
-            self.channel
-                .update(cx, |view, cx| view.set_upload_queued(id, window, cx));
-        }
-    }
-
-    /// Saves a post's file to the download folder; it opens once saved
-    /// (see [`open_download`]). A file already saved this run opens again
-    /// from where it went, and one on its way is left to arrive (#151).
-    /// Downloads `file_id` without opening it, or shows it in its folder
-    /// when it is saved already.
-    fn save_file(&mut self, file_id: &SharedString, cx: &mut Context<Self>) {
-        if starts_save(file_id, cx) {
-            self.download_file(file_id, cx);
-        }
-    }
-
-    fn download_file(&mut self, file_id: &SharedString, cx: &mut Context<Self>) {
-        use crate::attachments::{Downloads, FileDownload};
-        match Downloads::get(cx, file_id) {
-            Some(FileDownload::Downloading { .. }) => return,
-            Some(FileDownload::Saved(path)) if path.exists() => {
-                let path = path.clone();
-                self.open_saved(path, cx);
-                return;
-            }
-            _ => {}
-        }
-        let Some(live) = &self.live else {
-            if let Some(name) = crate::preview::file_name(file_id) {
-                // Preview has no server: show the card and toast a finished
-                // download would.
-                crate::attachments::RecentDownloads::started(
-                    cx,
-                    file_id.clone(),
-                    name.clone().into(),
-                );
-                let path = download_folder(None).join(name);
-                self.set_download(file_id.clone(), FileDownload::Saved(path.clone()), cx);
-                self.push_download_toast(&path, cx);
-            }
-            return;
-        };
-        let Some(name) = live.file_name(file_id) else {
-            tracing::warn!(%file_id, "no such file on screen");
-            return;
-        };
-        let folder = download_folder(crate::settings::get(cx).download_folder.clone());
-        crate::attachments::RecentDownloads::started(cx, file_id.clone(), name.clone().into());
-        live.send(matty_sync::Command::Download {
-            file_id: file_id.to_string(),
-            folder,
-            name,
-        });
-        let starting = FileDownload::Downloading {
-            received: 0,
-            total: None,
-        };
-        self.set_download(file_id.clone(), starting, cx);
-    }
-
-    /// Records where a download is and redraws the cards that show it.
-    fn set_download(
-        &mut self,
-        file_id: SharedString,
-        state: crate::attachments::FileDownload,
-        cx: &mut Context<Self>,
-    ) {
-        crate::attachments::Downloads::set(cx, file_id, state);
-        self.channel.update(cx, |_, cx| cx.notify());
-        self.right_pane.update(cx, |_, cx| cx.notify());
-    }
-
     /// Opens a downloaded file: text and code in Matty's preview (#1002),
     /// anything else with the system.
     fn open_saved(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
@@ -2620,13 +2330,6 @@ impl MainWindow {
         }
     }
 
-    /// Asks sync for `command`; without a session there is nobody to ask.
-    pub(crate) fn send(&self, command: impl Into<matty_sync::Command>) {
-        if let Some(live) = &self.live {
-            live.send(command);
-        }
-    }
-
     /// Says `text` for `secs` seconds. A toast already up under `id` is
     /// replaced.
     pub(crate) fn toast(
@@ -2638,17 +2341,6 @@ impl MainWindow {
     ) {
         let notice = Notice::new(text).timeout(std::time::Duration::from_secs(secs));
         self.show_notice(id, notice, cx);
-    }
-
-    /// Shows `notice`, over any other toast with the same `id`.
-    pub(crate) fn show_notice(
-        &self,
-        id: impl Into<SharedString>,
-        notice: Notice,
-        cx: &mut Context<Self>,
-    ) {
-        self.toasts
-            .update(cx, |toasts, cx| toasts.push(id, notice, cx));
     }
 
     /// Tells the user a file was saved: the file name as the title, the
@@ -3406,32 +3098,6 @@ impl MainWindow {
         })
     }
 
-    /// Marks the channel unread from `post` on, here and on the server.
-    fn mark_unread(&mut self, post: &str, cx: &mut Context<Self>) {
-        if self.refused_offline("mark unread", cx) {
-            return;
-        }
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::MarkUnread {
-                post_id: post.to_string(),
-            });
-            if live.unread_in_thread(post) {
-                return;
-            }
-        }
-        // A reply in the thread pane may be from another channel than the
-        // open one.
-        let channel = self
-            .live
-            .as_ref()
-            .and_then(|live| live.post_channel(post))
-            .map(SharedString::from)
-            .or_else(|| self.shown_channel(cx));
-        if let Some(id) = channel {
-            self.show_unread(id, cx);
-        }
-    }
-
     /// Puts back the unread mark that "Mark as read" took (#1539).
     fn undo_read(&mut self, id: SharedString, since: i64, cx: &mut Context<Self>) {
         if self.refused_offline("mark unread", cx) {
@@ -3467,83 +3133,6 @@ impl MainWindow {
         }
     }
 
-    /// Asks the server to remind the user of a post, and says when.
-    fn remind(&mut self, post_id: &str, at: crate::channel::RemindAt, cx: &mut Context<Self>) {
-        if self.refused_offline("set reminder", cx) {
-            return;
-        }
-        let Some(live) = &self.live else {
-            if !crate::preview::enabled() {
-                self.push_error(
-                    "Couldn't set the reminder. Try again once you're connected.",
-                    cx,
-                );
-                return;
-            }
-            return self.reminder_set(at, cx);
-        };
-        live.remind(post_id, at);
-        self.reminder_set(at, cx);
-    }
-
-    fn reminder_set(&mut self, at: crate::channel::RemindAt, cx: &mut Context<Self>) {
-        self.toast("reminder", crate::popout::reminder_notice(at, cx), 4, cx);
-    }
-
-    /// A post's permalink in the open channel, or the preview's stand-in.
-    fn permalink(&self, post_id: &str) -> Option<String> {
-        let link = self.live.as_ref().and_then(|live| {
-            let channel = live
-                .post_channel(post_id)
-                .or_else(|| self.selected_channel.as_ref().map(|id| id.to_string()))?;
-            live.permalink(&channel, post_id)
-        });
-        link.or_else(|| {
-            crate::preview::enabled().then(|| format!("{PREVIEW_SERVER}/matty/pl/{post_id}"))
-        })
-    }
-
-    /// Opens a post Matty cannot draw in the web app (#104).
-    fn open_in_browser(&mut self, post_id: &str, cx: &mut Context<Self>) {
-        match self.permalink(post_id) {
-            Some(link) => cx.open_url(&link),
-            None => self.push_error_with(
-                "Couldn't open the message. Try again once you're connected.",
-                None,
-                cx,
-            ),
-        }
-    }
-
-    /// Puts a post's permalink on the clipboard and says so (#133).
-    /// Opens the user's new-issue link filled in from a post (#1876).
-    fn open_issue(&mut self, post_id: &str, text: &str, cx: &mut Context<Self>) {
-        let template = crate::settings::get(cx).issue_link.clone();
-        let link = self.permalink(post_id).unwrap_or_default();
-        if let Some(url) = crate::issue_link::new_issue_url(&template, text, &link) {
-            cx.open_url(&url);
-        }
-    }
-
-    fn copy_link(&mut self, post_id: &str, cx: &mut Context<Self>) {
-        let link = self.permalink(post_id);
-        let shown = self.shown_channel(cx);
-        // A private message's link, to ask before it goes elsewhere (#2035).
-        let private = self.live.as_ref().and_then(|live| {
-            let channel = live
-                .post_channel(post_id)
-                .or_else(|| shown.as_ref().map(|id| id.to_string()))?;
-            let name = live.private_channel_name(&channel)?;
-            Some((channel, name))
-        });
-        if let Some((channel, name)) = private {
-            crate::channel::remember_private_link(post_id, channel, name, cx);
-        }
-        self.copy_to_clipboard(link, cx);
-    }
-
-    /// Puts a post's permalink on the clipboard as a Markdown link named
-    /// by its first line.
     /// Palette commands for Matty itself (#1626): "Messages waiting for a
     /// reply" while any of this account's are.
     /// Keeps a shown notification for Recent notifications (#1635).
@@ -3904,31 +3493,6 @@ impl MainWindow {
         (!commands.is_empty()).then(|| (crate::t!("palette-group-matty"), commands))
     }
 
-    fn copy_titled_link(&mut self, post_id: &str, text: &str, cx: &mut Context<Self>) {
-        let link = self
-            .permalink(post_id)
-            .map(|link| crate::channel::titled_link(text, &link));
-        self.copy_to_clipboard(link, cx);
-    }
-
-    /// One titled link per line (#1627); none at all when any link is
-    /// missing (offline), rather than half a list.
-    fn copy_titled_links(&mut self, links: &[(SharedString, String)], cx: &mut Context<Self>) {
-        let lines: Option<Vec<String>> = links
-            .iter()
-            .map(|(post, text)| {
-                self.permalink(post)
-                    .map(|link| crate::channel::titled_link(text, &link))
-            })
-            .collect();
-        let Some(lines) = lines else {
-            self.copy_to_clipboard(None, cx);
-            return;
-        };
-        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(lines.join("\n")));
-        self.toast("copy-link", crate::t!("notice-links-copied"), 4, cx);
-    }
-
     /// Asks where to save the search results shown as Markdown (#1868)
     /// and says how it went. The web build shows no Save button.
     #[cfg_attr(target_family = "wasm", allow(unused_variables))]
@@ -3968,15 +3532,6 @@ impl MainWindow {
         }
     }
 
-    fn copy_checklist(&mut self, items: &[crate::channel::ChecklistItem], cx: &mut Context<Self>) {
-        let Some(text) = crate::channel::checklist(items, |post| self.permalink(post)) else {
-            self.copy_to_clipboard(None, cx);
-            return;
-        };
-        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
-        self.toast("copy-link", crate::t!("notice-checklist-copied"), 4, cx);
-    }
-
     /// Puts a post on the clipboard as a quote with its source (#1530).
     /// Without a link (offline, say) the quote still names who and when.
     /// Starts a new message in `channel` quoting a thread reply, so a
@@ -3995,27 +3550,6 @@ impl MainWindow {
         // A channel already on screen gets no new model to take the quote.
         self.channel
             .update(cx, |view, cx| view.take_private_reply(window, cx));
-    }
-
-    fn copy_quote(&mut self, quote: &crate::channel::QuoteCopy, cx: &mut Context<Self>) {
-        let link = self.permalink(&quote.post);
-        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-            quote.text(link.as_deref()),
-        ));
-        self.toast("copy-link", crate::t!("notice-quote-copied"), 4, cx);
-    }
-
-    /// Puts a channel's link on the clipboard and says so (#754).
-    fn copy_channel_link(&mut self, channel_id: &str, cx: &mut Context<Self>) {
-        let link = self
-            .live
-            .as_ref()
-            .and_then(|live| live.channel_link(channel_id))
-            .or_else(|| {
-                crate::preview::enabled()
-                    .then(|| format!("{PREVIEW_SERVER}/matty/channels/{channel_id}"))
-            });
-        self.copy_to_clipboard(link, cx);
     }
 
     /// A category's public channels as a Markdown list of links (#1743),
@@ -4037,86 +3571,6 @@ impl MainWindow {
             4,
             cx,
         );
-    }
-
-    /// Copy image for a file: its original, at full resolution, now when
-    /// Matty has it, else once sync has fetched it (`Update::copy_image`).
-    /// The preview data has no server, so its picture is the file.
-    fn copy_file_image(
-        &mut self,
-        file_id: &SharedString,
-        preview: Option<std::sync::Arc<gpui_kit::Image>>,
-        cx: &mut Context<Self>,
-    ) {
-        let image = match &mut self.live {
-            Some(live) => live.copy_original(file_id),
-            None => preview,
-        };
-        if let Some(image) = image {
-            self.copy_image(&image, cx);
-        }
-    }
-
-    /// Puts `image` on the clipboard, or says it couldn't.
-    fn copy_image(&self, image: &std::sync::Arc<gpui_kit::Image>, cx: &mut Context<Self>) {
-        let toasts = self.toasts.downgrade();
-        crate::post_row::copy_image(
-            image,
-            move |cx| {
-                toasts.update(cx, copy_image_failed).ok();
-            },
-            cx,
-        );
-    }
-
-    /// Asks the server for a file's public link; it's copied when it comes.
-    fn copy_public_link(&mut self, file_id: &SharedString, cx: &mut Context<Self>) {
-        if self.refused_offline("get a public link", cx) {
-            return;
-        }
-        if let Some(live) = &self.live {
-            self.asked_public_link = Some(file_id.clone());
-            live.send(matty_sync::Request::FileLink {
-                file_id: file_id.to_string(),
-            });
-        }
-    }
-
-    /// Copies `link` and says "Link copied", or says it couldn't.
-    fn copy_to_clipboard(&mut self, link: Option<String>, cx: &mut Context<Self>) {
-        let Some(link) = link else {
-            self.push_error_with(
-                "Couldn't copy the link. Try again once you're connected.",
-                None,
-                cx,
-            );
-            return;
-        };
-        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(link));
-        self.toast("copy-link", crate::t!("notice-link-copied"), 4, cx);
-    }
-
-    /// Offline (the banner says so), refuses an action that needs the
-    /// server and says so; `true` when refused (#163).
-    fn refused_offline(&mut self, action: &str, cx: &mut Context<Self>) -> bool {
-        let offline = self.connection == ConnectionState::Offline;
-        if offline {
-            self.say_offline(action, cx);
-        }
-        offline
-    }
-
-    /// "You're offline" and what did not happen, for an action that needs
-    /// the server; quiet for one the user did not ask for (#163).
-    fn say_offline(&mut self, action: &str, cx: &mut Context<Self>) {
-        let Some((title, text)) = crate::offline::notice(action) else {
-            return;
-        };
-        let notice = Notice::new(title)
-            .description(text)
-            .timeout(std::time::Duration::from_secs(8))
-            .cancel("Dismiss");
-        self.show_notice(format!("offline.{action}"), notice, cx);
     }
 
     /// Tells the user something failed, in one sentence, for eight seconds,
@@ -4180,37 +3634,6 @@ impl MainWindow {
             None => notice.cancel("Dismiss"),
         };
         self.show_notice(format!("error.{text}"), notice, cx);
-    }
-
-    fn expire_typing_later(&mut self, cx: &mut Context<Self>) {
-        self._typing_task = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(crate::live::TYPING_FOR / 2)
-                    .await;
-                let left = this.update(cx, |this, cx| {
-                    let live = this.live.as_mut()?;
-                    let (names, thread, elsewhere) = live.expire_typing(web_time::Instant::now());
-                    let left = live.is_typing();
-                    if let Some(typing) = elsewhere {
-                        this.sidebar
-                            .update(cx, |sidebar, cx| sidebar.set_typing(typing, cx));
-                    }
-                    if let Some(names) = names {
-                        this.channel
-                            .update(cx, |view, cx| view.set_typing(names, cx));
-                    }
-                    if let Some(names) = thread {
-                        this.right_pane
-                            .update(cx, |pane, cx| pane.set_typing(names, cx));
-                    }
-                    Some(left)
-                });
-                if !matches!(left, Ok(Some(true))) {
-                    break;
-                }
-            }
-        }));
     }
 
     fn apply(
@@ -4298,7 +3721,7 @@ impl MainWindow {
         if let Some((teams, current)) = update.teams.take() {
             self.show_rail_teams(teams, current, window, cx);
         }
-        if let Some(name) = update.team_name {
+        if let Some(name) = update.team_name.take() {
             self.browse
                 .update(cx, |browse, cx| browse.set_team_name(name.clone(), cx));
             self.sidebar
@@ -4441,7 +3864,7 @@ impl MainWindow {
             self.joining = Some(team);
             self.arrive_in_joined_team(window, cx);
         }
-        if let Some(channels) = update.directory {
+        if let Some(channels) = update.directory.take() {
             // `~` offers the public channels the user isn't in after their
             // own.
             let others: std::sync::Arc<[_]> = channels
@@ -4460,7 +3883,7 @@ impl MainWindow {
             self.browse
                 .update(cx, |browse, cx| browse.set_channels(channels, cx));
         }
-        if let Some((term, people)) = update.suggested {
+        if let Some((term, people)) = update.suggested.take() {
             self.channel.update(cx, |channel, cx| {
                 channel.set_suggested(term.clone(), people.clone(), cx)
             });
@@ -4474,11 +3897,11 @@ impl MainWindow {
             self.right_pane
                 .update(cx, |pane, cx| pane.set_suggested(term, people, cx));
         }
-        if let Some(post) = update.date_jump {
+        if let Some(post) = update.date_jump.take() {
             self.channel
                 .update(cx, |view, cx| view.date_found(post, window, cx));
         }
-        if let Some(teams) = update.convert_teams {
+        if let Some(teams) = update.convert_teams.take() {
             let current = self
                 .live
                 .as_ref()
@@ -4487,39 +3910,28 @@ impl MainWindow {
                 view.set_convert_teams(teams, current.as_deref(), cx)
             });
         }
-        if let Some(people) = update.addable {
+        if let Some(people) = update.addable.take() {
             self.channel
                 .update(cx, |view, cx| view.set_addable(people, cx));
         }
-        if let Some(people) = update.people {
+        if let Some(people) = update.people.take() {
             self.group_editor
                 .update(cx, |view, cx| view.set_people(people.clone(), cx));
             self.new_message
                 .update(cx, |view, cx| view.set_profiles(people, cx));
         }
         // Only while the pane still shows that kind of listing.
-        if let Some(files) = update.channel_files
+        if let Some(files) = update.channel_files.take()
             && self.right_pane_open
-            && let Some(RightPaneContent::ChannelFiles {
-                channel_name,
-                direct,
-                ..
-            }) = self.right_pane.read(cx).content()
         {
-            let content = RightPaneContent::ChannelFiles {
-                channel_name: channel_name.clone(),
-                direct: *direct,
-                files: Some(files),
-            };
-            self.right_pane
-                .update(cx, |pane, cx| pane.set_content(Some(content), cx));
+            show_files(&self.right_pane, files, cx);
         }
-        if let Some((id, posts)) = update.peeked {
+        if let Some((id, posts)) = update.peeked.take() {
             self.sidebar
                 .update(cx, |sidebar, cx| sidebar.set_peek(id, posts, cx));
         }
         // Unsaving, here or elsewhere, leaves a done mark behind.
-        if let Some(saved) = update.saved {
+        if let Some(saved) = update.saved.take() {
             let stale = crate::saved_done::stale(&saved, cx);
             if !stale.is_empty() {
                 crate::saved_done::set(&stale, false, cx);
@@ -4546,7 +3958,7 @@ impl MainWindow {
                 }
             }
         }
-        if let Some(listing) = update.listing
+        if let Some(listing) = update.listing.take()
             && self.right_pane_open
             && self.right_pane.read(cx).content().is_some_and(|shown| {
                 std::mem::discriminant(shown) == std::mem::discriminant(&listing)
@@ -4555,19 +3967,14 @@ impl MainWindow {
             self.right_pane
                 .update(cx, |pane, cx| pane.set_content(Some(listing), cx));
         }
-        // Only while the pane still shows that search.
-        if let Some(model) = update.search
-            && let Some(RightPaneContent::Search(shown)) = self.right_pane.read(cx).content()
-            && shown.query == model.query
-        {
-            self.right_pane
-                .update(cx, |pane, cx| pane.set_search(model, window, cx));
+        if let Some(model) = update.search.take() {
+            show_search(&self.right_pane, model, window, cx);
         }
-        if let Some(id) = update.join_failed {
+        if let Some(id) = update.join_failed.take() {
             self.browse
                 .update(cx, |browse, cx| browse.set_joined(&id, false, cx));
         }
-        if let Some(categories) = update.categories {
+        if let Some(categories) = update.categories.take() {
             if !self.sidebar_shown {
                 // Launch-to-sidebar time, read against "matty starting" (#54).
                 tracing::info!("first sidebar from sync shown");
@@ -4636,7 +4043,7 @@ impl MainWindow {
             self.open_first_channel(window, cx);
             self.open_pending_page(window, cx);
         }
-        match update.channel {
+        match update.channel.take() {
             Some(ChannelUpdate::Replace(model)) => {
                 // An open Channel info follows the channel, as the official
                 // one does: another channel, or this one archived or back.
@@ -4694,7 +4101,7 @@ impl MainWindow {
         // channel stays on screen: what sync says of the new one waits for
         // its model, which carries the rest of it.
         let pending = self.pending_open.is_some();
-        if let Some(history) = update.history {
+        if let Some(history) = update.history.take() {
             match &mut self.pending_open {
                 Some(pending) => pending.history = Some(history),
                 None => self.channel.update(cx, |view, cx| {
@@ -4703,36 +4110,36 @@ impl MainWindow {
                 }),
             }
         }
-        if let Some(failed) = update.posts_failed.filter(|_| !pending) {
+        if let Some(failed) = update.posts_failed.take().filter(|_| !pending) {
             self.channel
                 .update(cx, |view, cx| view.set_load_failed(failed, cx));
         }
-        if let Some(name) = update.renamed.filter(|_| !pending) {
+        if let Some(name) = update.renamed.take().filter(|_| !pending) {
             self.channel
                 .update(cx, |view, cx| view.rename(name, window, cx));
         }
-        if let Some(details) = update.details.filter(|_| !pending) {
+        if let Some(details) = update.details.take().filter(|_| !pending) {
             self.channel.update(cx, |view, cx| {
                 view.set_details(details, cx);
             });
             // Counts, purpose and header land after the switch.
             self.refresh_channel_info(cx);
         }
-        if let Some((muted, notifications)) = update.notifications.filter(|_| !pending) {
+        if let Some((muted, notifications)) = update.notifications.take().filter(|_| !pending) {
             self.channel.update(cx, |view, cx| {
                 view.set_notifications(muted, notifications, cx);
             });
         }
-        if let Some((fields, values)) = update.own_profile_attributes {
+        if let Some((fields, values)) = update.own_profile_attributes.take() {
             self.profile_editor.update(cx, |editor, cx| {
                 editor.set_attributes(&fields, &values, window, cx)
             });
         }
-        if let Some(profile) = update.profile_attributes {
+        if let Some(profile) = update.profile_attributes.take() {
             self.right_pane
                 .update(cx, |pane, cx| pane.refresh_profile(profile, cx));
         }
-        if let Some(profiles) = update.profiles {
+        if let Some(profiles) = update.profiles.take() {
             self.right_pane
                 .update(cx, |pane, cx| pane.set_profiles(profiles.clone(), cx));
             if !pending {
@@ -4740,7 +4147,7 @@ impl MainWindow {
                     .update(cx, |view, cx| view.set_profiles(profiles, cx));
             }
         }
-        if let Some(admins) = update.admins {
+        if let Some(admins) = update.admins.take() {
             self.right_pane
                 .update(cx, |pane, cx| pane.set_admins(admins.clone(), cx));
             if !pending {
@@ -4748,7 +4155,7 @@ impl MainWindow {
                     .update(cx, |view, cx| view.set_admins(admins, cx));
             }
         }
-        if let Some((id, image)) = update.full_image {
+        if let Some((id, image)) = update.full_image.take() {
             self.right_pane
                 .update(cx, |pane, cx| pane.set_full_image(&id, image.clone(), cx));
             self.threads
@@ -4759,32 +4166,16 @@ impl MainWindow {
             self.channel
                 .update(cx, |view, cx| view.set_full_image(id, image, cx));
         }
-        if let Some((file_id, state)) = update.download {
+        if let Some((file_id, state)) = update.download.take() {
             self.on_download(file_id, state, cx);
         }
-        if let Some(image) = update.copy_image {
-            self.copy_image(&image, cx);
-        }
-        if update.copy_failed {
-            self.toasts.update(cx, copy_image_failed);
-        }
-        if let Some((id, status)) = update.upload {
-            self.set_upload_status(&id, status, window, cx);
-        }
-        for id in update.resume_uploads {
-            if let Some(job) = self.live.as_ref().and_then(|live| live.upload_job(&id)) {
-                let sending = crate::attachments::AttachmentStatus::Uploading(0.);
-                self.set_upload_status(&id, sending, window, cx);
-                self.start_upload(id, job, window, cx);
-            }
-        }
-        if let Some(bytes) = update.max_file_size {
+        if let Some(bytes) = update.max_file_size.take() {
             self.channel
                 .update(cx, |view, _| view.set_max_file_size(bytes));
             self.right_pane
                 .update(cx, |view, _| view.set_max_file_size(bytes));
         }
-        if let Some(names) = update.typing.filter(|_| !pending) {
+        if let Some(names) = update.typing.take().filter(|_| !pending) {
             let someone = !names.is_empty();
             self.channel
                 .update(cx, |view, cx| view.set_typing(names, cx));
@@ -4792,7 +4183,7 @@ impl MainWindow {
                 self.expire_typing_later(cx);
             }
         }
-        if let Some(typing) = update.channel_typing {
+        if let Some(typing) = update.channel_typing.take() {
             let someone = !typing.is_empty();
             self.sidebar
                 .update(cx, |sidebar, cx| sidebar.set_typing(typing, cx));
@@ -4800,7 +4191,7 @@ impl MainWindow {
                 self.expire_typing_later(cx);
             }
         }
-        if let Some(names) = update.thread_typing {
+        if let Some(names) = update.thread_typing.take() {
             let someone = !names.is_empty();
             self.right_pane
                 .update(cx, |pane, cx| pane.set_typing(names, cx));
@@ -4808,26 +4199,26 @@ impl MainWindow {
                 self.expire_typing_later(cx);
             }
         }
-        if let Some(queued) = update.queued {
+        if let Some(queued) = update.queued.take() {
             self.queued = queued;
             cx.notify();
         }
-        if let Some(outbox) = update.outbox {
+        if let Some(outbox) = update.outbox.take() {
             self.set_outbox(outbox, cx);
         }
-        if let Some((display_name, username)) = update.me {
+        if let Some((display_name, username)) = update.me.take() {
             self.renamed(display_name, username, cx);
         }
-        if let Some(props) = update.notify_props {
+        if let Some(props) = update.notify_props.take() {
             self.show_auto_reply(&props, window, cx);
             self.notify_props = Some(props);
             cx.notify();
         }
-        if let Some(on) = update.highlight_keys {
+        if let Some(on) = update.highlight_keys.take() {
             self.highlight_keys = on;
             cx.notify();
         }
-        if let Some(threads) = update.collapsed_threads {
+        if let Some(threads) = update.collapsed_threads.take() {
             self.collapsed_threads = Some(threads);
             cx.notify();
         }
@@ -4876,7 +4267,7 @@ impl MainWindow {
                 }
             }
         }
-        if let Some(thread) = update.thread {
+        if let Some(thread) = update.thread.take() {
             if self.threads_open {
                 self.threads
                     .update(cx, |view, cx| view.set_thread(thread, cx));
@@ -4885,7 +4276,7 @@ impl MainWindow {
                     .update(cx, |pane, cx| pane.set_thread(thread, cx));
             }
         }
-        if let Some(model) = update.threads {
+        if let Some(model) = update.threads.take() {
             let (unread, mentions) = (model.unread(), model.mentions());
             let my_id: SharedString = self
                 .live
@@ -4903,7 +4294,7 @@ impl MainWindow {
                 sidebar.set_model(model, cx);
             });
         }
-        if let Some((url, card)) = update.link_preview {
+        if let Some((url, card)) = update.link_preview.take() {
             self.threads
                 .read(cx)
                 .detail()
@@ -4926,7 +4317,7 @@ impl MainWindow {
             cx.set_global(crate::account::ServerHelp(links));
             self.account.update(cx, |view, cx| view.refresh_items(cx));
         }
-        if let Some(features) = update.features {
+        if let Some(features) = update.features.take() {
             crate::priority::Features::set(features, cx);
             // The team menu offers Integrations only where the server has them.
             self.teams_model
@@ -4941,7 +4332,7 @@ impl MainWindow {
         if let Some(reacted) = update.reacted.take() {
             self.say_reacted(&reacted, window, cx);
         }
-        if let Some(arrival) = update.arrived {
+        if let Some(arrival) = update.arrived.take() {
             self.notify(&arrival, window, cx);
             if self.selected_channel.as_deref() == Some(arrival.event.channel_id.as_str()) {
                 self.view_later(window, cx);
@@ -4952,7 +4343,7 @@ impl MainWindow {
                 .update(cx, |view, cx| view.set_server_status(status, recent, cx));
         }
         if !update.online.is_empty()
-            && let Some(account) = self.nudge_account(cx)
+            && let Some(account) = self.account_key(cx)
         {
             let online = update.online.clone();
             self.send_held(
@@ -4963,12 +4354,12 @@ impl MainWindow {
         for user_id in &update.online {
             self.say_online(user_id, cx);
         }
-        if let Some((presence, dnd_end)) = update.own_presence {
+        if let Some((presence, dnd_end)) = update.own_presence.take() {
             self.account.update(cx, |view, cx| {
                 view.set_server_presence(presence, dnd_end, cx)
             });
         }
-        match update.reset_status {
+        match update.reset_status.take() {
             Some(crate::live::ResetStatus::Online) => self.go_online(cx),
             Some(crate::live::ResetStatus::Ask(presence)) => {
                 self.reset_from = presence;
@@ -4978,34 +4369,19 @@ impl MainWindow {
             }
             None => {}
         }
-        if let Some(loading) = update.account_loading {
+        if let Some(loading) = update.account_loading.take() {
             self.account
                 .update(cx, |account, cx| account.set_loading(loading, cx));
         }
-        if let Some(state) = update.connection {
+        if let Some(state) = update.connection.take() {
             self.set_connection(state, cx);
         }
-        if let Some(action) = update.offline_refused {
-            self.say_offline(action, cx);
-        }
+        self.apply_answers(&mut update, window, cx);
         if let Some(error) = update.action_refused {
             self.push_error(
                 crate::t!("notice-integration-refused", error = error.to_string()),
                 cx,
             );
-        }
-        if let Some(text) = update.refused.take() {
-            let notice = crate::offline::refused_toast(text.clone(), update.unsaved_edit.take());
-            self.show_notice(format!("error.{text}"), notice, cx);
-        }
-        if let Some((file_id, link)) = update.public_link.take()
-            && self.asked_public_link.as_deref() == Some(file_id.as_str())
-        {
-            self.asked_public_link = None;
-            self.copy_to_clipboard(Some(link), cx);
-        }
-        if let Some(url) = update.navigate.take() {
-            self.open_message_link(url, window, cx);
         }
         if let Some(id) = update.ready {
             self.open_channel(id, window, cx);
@@ -5855,14 +5231,6 @@ impl MainWindow {
     }
 
     /// Renames the sidebar row for `id` after a rename from the header.
-    /// Sends a channel's new name, header or purpose to the server.
-    fn patch_channel(&self, id: &str, patch: matty_api::ChannelPatch) {
-        self.send(matty_sync::Request::PatchChannel {
-            channel_id: id.to_owned(),
-            patch,
-        });
-    }
-
     fn rename_row(&mut self, id: &str, name: SharedString, cx: &mut Context<Self>) {
         let mut model = self.sidebar.read(cx).model().clone();
         for row in model.categories.iter_mut().flat_map(|c| c.rows.iter_mut()) {
@@ -6657,1243 +6025,6 @@ impl MainWindow {
                     && row.person.as_deref() == Some(user_id)
             })
             .map(|row| row.id.clone())
-    }
-
-    /// What a channel view asks for: the main pane's, or what a split pane
-    /// or pop-out leaves to the main window. It is about `view`'s channel,
-    /// never the main pane's.
-    fn channel_event(
-        &mut self,
-        view: &Entity<ChannelView>,
-        event: &ChannelEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // What the view shows, whose composer and messages the event
-        // came from: while a switch holds the previous channel on
-        // screen, the sidebar has already moved on (`PendingOpen`).
-        let here = view.read(cx).model().map(|model| model.id.clone());
-        match event {
-            ChannelEvent::Offline(action) => self.say_offline(action, cx),
-            ChannelEvent::OpenThread(post_id) => {
-                self.open_thread(post_id.clone(), cx);
-                self.right_pane.update(cx, |pane, cx| pane.focus_reply(cx));
-            }
-            ChannelEvent::OpenThreadWindow(root) => self.pop_out_thread(root.clone(), None, cx),
-            ChannelEvent::ReplyWith { root, text } => {
-                self.open_thread(root.clone(), cx);
-                self.right_pane.update(cx, |pane, cx| {
-                    pane.reply_with(root.clone(), text.to_string(), cx);
-                    pane.focus_reply(cx);
-                });
-            }
-            ChannelEvent::Notice(text) => {
-                let text = text.clone();
-                self.toast("channel-notice", text, 4, cx);
-            }
-            ChannelEvent::OpenPinned => self.show_pinned(cx),
-            ChannelEvent::HoldForOnline(text) => {
-                self.keep_text(view, text, Keep::Online, window, cx)
-            }
-            ChannelEvent::HoldUntil { text, at } => {
-                self.keep_text(view, text, Keep::Until(*at), window, cx)
-            }
-            ChannelEvent::SetDraftAside(text) => {
-                self.keep_text(view, text, Keep::Aside, window, cx)
-            }
-            ChannelEvent::SendHeldNow => {
-                if let Some(channel) = here.clone() {
-                    self.send_held(|held| held.channel_id == channel.as_ref(), cx);
-                }
-            }
-            ChannelEvent::CancelHeld => {
-                if let Some(channel) = &here {
-                    crate::send_online::drop_newest(channel, cx);
-                }
-            }
-            ChannelEvent::OpenFiles => self.show_channel_files(cx),
-            ChannelEvent::OpenEditHistory(post) => self.show_edit_history(post, cx),
-            ChannelEvent::OpenInfo => self.show_channel_info(cx),
-            ChannelEvent::SearchHere => {
-                if let Some(id) = here.clone() {
-                    self.search_in(&id, window, cx);
-                }
-            }
-            ChannelEvent::SearchMineHere => {
-                if let Some(id) = here.clone() {
-                    self.search_mine(Some(&id), window, cx);
-                }
-            }
-            ChannelEvent::SearchMentionsHere => {
-                if let Some(id) = here.clone() {
-                    self.search_mentions(&id, window, cx);
-                }
-            }
-            ChannelEvent::CreateLike => self.create_like(view, window, cx),
-            ChannelEvent::ThreadsHere => {
-                if let Some(id) = here.clone() {
-                    self.threads_in(&id, cx);
-                }
-            }
-            ChannelEvent::PickAlsoSend => {
-                if let Some(from) = here.clone() {
-                    self.also_from = Some(view.downgrade());
-                    let switcher = self.switcher.clone();
-                    window.on_next_frame(move |window, cx| {
-                        switcher
-                            .update(cx, |switcher, cx| switcher.open_also_send(from, window, cx));
-                    });
-                }
-            }
-            ChannelEvent::AlsoSend {
-                channel,
-                name,
-                text,
-                files,
-            } => self.send_also_to(channel.clone(), name.clone(), text.to_string(), *files, cx),
-            ChannelEvent::SavedHere => {
-                if let Some(id) = here.clone() {
-                    self.show_saved_in(&id, cx);
-                }
-            }
-            ChannelEvent::SearchDay(day) => {
-                if let Some(id) = here.clone() {
-                    self.search_day(&id, day, window, cx);
-                }
-            }
-            ChannelEvent::ManageMembers => {
-                self.show_info_of(view, cx);
-                if let Some(id) = here.clone() {
-                    self.right_pane
-                        .update(cx, |pane, cx| pane.manage_members(id, cx));
-                }
-            }
-            ChannelEvent::SetMuted(muted) => {
-                if let Some(id) = here.clone() {
-                    self.set_muted(id, *muted, cx);
-                    view.update(cx, |view, cx| view.set_muted(*muted, cx));
-                }
-            }
-            ChannelEvent::MuteFor(choice) => {
-                if let Some(id) = here.clone() {
-                    self.mute_for(id, *choice, cx);
-                    view.update(cx, |view, cx| view.set_muted(true, cx));
-                }
-            }
-            ChannelEvent::CopyChannelLink => {
-                if let Some(id) = here.clone() {
-                    self.copy_channel_link(&id, cx);
-                }
-            }
-            ChannelEvent::MoveToCategory(category_id) => {
-                if let (Some(id), Some(live)) = (here.clone(), &self.live) {
-                    live.send(matty_sync::Command::MoveToCategory {
-                        channel_ids: vec![id.to_string()],
-                        category_id: category_id.to_string(),
-                    });
-                }
-            }
-            ChannelEvent::NewCategory => {
-                let channel_id = here.clone();
-                self.categories
-                    .update(cx, |dialogs, cx| dialogs.create(channel_id, window, cx));
-            }
-            ChannelEvent::SwapPanes => self.swap_panes(window, cx),
-            ChannelEvent::ClosePane => self.close_main_pane(window, cx),
-            ChannelEvent::OpenDirect { user_id, .. } => {
-                self.open_direct(user_id.clone(), window, cx)
-            }
-            ChannelEvent::ReplyPrivately {
-                user_id,
-                post,
-                quote,
-            } => self.reply_privately(user_id.clone(), post, quote, window, cx),
-            ChannelEvent::ViewProfile(profile) => {
-                if let Some(live) = &self.live {
-                    live.want_profile_attributes(&profile.user_id);
-                }
-                self.show_listing(RightPaneContent::Profile(profile.clone()), cx)
-            }
-            ChannelEvent::ProfileShown(user_id) => {
-                if let Some(live) = &self.live {
-                    live.want_profile_attributes(user_id);
-                }
-            }
-            ChannelEvent::AddToChannel(profile) => self.pick_channel_for(profile, window),
-            ChannelEvent::Schedule {
-                text,
-                files,
-                at,
-                priority,
-                weeks,
-            } => {
-                if let Some(channel) = here.clone() {
-                    // The last first, so the toast names the first
-                    // time; files go with the first only, as one file
-                    // belongs to one post.
-                    for time in crate::scheduled::weekly(*at, *weeks).into_iter().rev() {
-                        let files: &[SharedString] = if time == *at { files } else { &[] };
-                        self.schedule_message(
-                            channel.to_string(),
-                            String::new(),
-                            (text, files, time),
-                            priority.clone(),
-                            cx,
-                        );
-                    }
-                }
-            }
-            ChannelEvent::OpenScheduled => self.show_scheduled(cx),
-            ChannelEvent::Send {
-                text,
-                files,
-                unfurl,
-                priority,
-                burn,
-                remind,
-            } => {
-                crate::edit_undo::dismiss(cx);
-                let held = match &here {
-                    Some(channel) if files.is_empty() => {
-                        self.hold_for_undo(channel.clone(), SharedString::default(), text, cx)
-                    }
-                    _ => String::new(),
-                };
-                // A reminder needs the id the message goes with.
-                let held = match (remind, &self.live, &here) {
-                    (Some(due), Some(live), Some(channel)) => {
-                        let held = if held.is_empty() {
-                            live.me_user()
-                                .map(|me| crate::nudges::pending_id(&me.id))
-                                .unwrap_or_default()
-                        } else {
-                            held
-                        };
-                        if !held.is_empty() {
-                            crate::nudges::arm_pending(&held, channel, "", text, *due, cx);
-                        }
-                        held
-                    }
-                    _ => held,
-                };
-                if let (Some(live), Some(channel)) = (&mut self.live, &here) {
-                    let (file_ids, local_files) = live.take_files(files);
-                    live.send(matty_sync::Command::SendPost {
-                        pending_post_id: held,
-                        channel_id: channel.to_string(),
-                        root_id: String::new(),
-                        message: text.to_string(),
-                        file_ids,
-                        local_files,
-                        props: crate::embeds::send_props(*unfurl),
-                        kind: if *burn {
-                            "burn_on_read".into()
-                        } else {
-                            String::new()
-                        },
-                        priority: priority.clone().map(Box::new),
-                    });
-                }
-            }
-            ChannelEvent::Acknowledge { post, acknowledged } => {
-                self.acknowledge(post, *acknowledged, cx)
-            }
-            ChannelEvent::ToggleReaction { post, emoji } => {
-                self.send(matty_sync::Command::ToggleReaction {
-                    post_id: post.to_string(),
-                    emoji_name: crate::transcript::emoji_name(emoji),
-                });
-            }
-            ChannelEvent::Delete(post) => {
-                if let Some(live) = &self.live {
-                    live.send(crate::held_deletes::delete_command(
-                        post,
-                        live.post_is_mine(post),
-                        cx,
-                    ));
-                }
-            }
-            ChannelEvent::SaveDraft(save) => self.save_draft(save, cx),
-            ChannelEvent::PreviewLink(url) => {
-                if let Some(live) = &self.live {
-                    if !live.link_previews() {
-                        return;
-                    }
-                    live.send(matty_sync::Command::LoadLinkPreview {
-                        url: url.to_string(),
-                    });
-                } else if crate::preview::enabled() {
-                    let card = crate::preview::link_card(url);
-                    view.update(cx, |view, cx| view.set_link_preview(url, card, cx));
-                }
-            }
-            ChannelEvent::Typing { root } => {
-                if !crate::settings::get(cx).send_typing {
-                    return;
-                }
-                if let (Some(live), Some(channel)) = (&self.live, &here) {
-                    live.send(matty_sync::Command::Typing {
-                        channel_id: channel.to_string(),
-                        parent_id: root.as_ref().map(ToString::to_string).unwrap_or_default(),
-                    });
-                }
-            }
-            ChannelEvent::WantChannels => {
-                if let Some(live) = &self.live
-                    && let Some(team) = live.team()
-                    && self.others_asked.as_deref() != Some(team)
-                {
-                    self.others_asked = Some(team.into());
-                    live.send(matty_sync::Command::Browse {
-                        team_id: team.to_string(),
-                    });
-                }
-            }
-            ChannelEvent::OpenNextUnread => {
-                self.step_unread(crate::sidebar::Step::Next, window, cx);
-                // The button would keep the focus and take the next Space
-                // as another press.
-                if !self.threads_open {
-                    self.channel
-                        .update(cx, |channel, cx| channel.focus_composer(window, cx));
-                }
-            }
-            ChannelEvent::SuggestPeople(term) => {
-                // The mistyped mention check (#1853) needs the whole
-                // member list: ask for it once as a mention is typed.
-                if let (Some(live), Some(channel)) = (&self.live, &here)
-                    && !live.members_loaded()
-                    && self.members_asked.as_ref() != Some(channel)
-                    && self
-                        .channel
-                        .read(cx)
-                        .model()
-                        .is_some_and(|model| model.members <= MEMBERS_AT_OPEN)
-                {
-                    self.members_asked = Some(channel.clone());
-                    live.load_members(channel);
-                }
-                if let (Some(live), Some(channel)) = (&self.live, &here) {
-                    live.send(matty_sync::Request::SuggestPeople {
-                        term: term.to_string(),
-                        team_id: live.team().map(str::to_string),
-                        channel_id: Some(channel.to_string()),
-                    });
-                }
-            }
-            ChannelEvent::SaveEdit {
-                post,
-                text,
-                file_ids,
-                uploads,
-            } => self.save_edit(post, text, file_ids.clone(), uploads, cx),
-            ChannelEvent::ToggleFavorite(favorite) => {
-                if let Some(id) = here.clone() {
-                    self.set_favorite(id, *favorite, cx);
-                }
-                self.refresh_channel_info(cx);
-            }
-            ChannelEvent::Rename { name, url } => {
-                let name = name.clone();
-                if let Some(id) = here.clone() {
-                    self.patch_channel(
-                        &id,
-                        matty_api::ChannelPatch {
-                            display_name: Some(name.to_string()),
-                            name: url.as_ref().map(ToString::to_string),
-                            ..Default::default()
-                        },
-                    );
-                    self.rename_row(&id, name, cx);
-                }
-                self.refresh_channel_info(cx);
-            }
-            ChannelEvent::SetHeader(text) => {
-                if let Some(id) = here.clone() {
-                    self.patch_channel(
-                        &id,
-                        matty_api::ChannelPatch {
-                            header: Some(text.to_string()),
-                            ..Default::default()
-                        },
-                    );
-                }
-                self.refresh_channel_info(cx);
-            }
-            ChannelEvent::SetPurpose(text) => {
-                if let Some(id) = here.clone() {
-                    self.patch_channel(
-                        &id,
-                        matty_api::ChannelPatch {
-                            purpose: Some(text.to_string()),
-                            ..Default::default()
-                        },
-                    );
-                }
-                self.refresh_channel_info(cx);
-            }
-            ChannelEvent::SetBanner(banner) => {
-                if let Some(id) = here.clone() {
-                    self.patch_channel(
-                        &id,
-                        matty_api::ChannelPatch {
-                            banner_info: Some(banner.clone()),
-                            ..Default::default()
-                        },
-                    );
-                }
-                self.refresh_channel_info(cx);
-            }
-            ChannelEvent::SetNotifications {
-                muted,
-                notifications,
-            } => {
-                // A mute chosen here replaces a timed one.
-                if let Some(id) = here.clone() {
-                    self.set_mute_end(&id, None, cx);
-                }
-                if let (Some(live), Some(id)) = (&self.live, &here) {
-                    live.send(matty_sync::Request::SetChannelNotifications {
-                        channel_id: id.to_string(),
-                        props: crate::live::notify_props(*muted, notifications),
-                    });
-                }
-                self.refresh_channel_info(cx);
-            }
-            ChannelEvent::ExtendGroup(people) => {
-                self.new_message(window, cx);
-                let people = people.clone();
-                self.new_message
-                    .update(cx, |view, cx| view.open_with(people, window, cx));
-            }
-            ChannelEvent::FindNonMembers => {
-                if let (Some(live), Some(channel)) = (&self.live, &here) {
-                    live.find_non_members(channel);
-                }
-            }
-            ChannelEvent::InvitePeople => self.invite_to_current_team(window, cx),
-            ChannelEvent::GroupMembers(group_id) => {
-                self.send(matty_sync::Request::GroupMembers {
-                    group_id: group_id.clone(),
-                });
-            }
-            ChannelEvent::AddMembers(people) => {
-                if let (Some(live), Some(id)) = (&self.live, &here) {
-                    live.send(matty_sync::Request::AddMembers {
-                        channel_id: id.to_string(),
-                        user_ids: people.iter().map(|p| p.user_id.to_string()).collect(),
-                    });
-                }
-                self.refresh_channel_info(cx);
-            }
-            // The page comes back through Live as a prepend and a
-            // `ChangeSet::History` (#352).
-            ChannelEvent::NearTop => {
-                if let (Some(live), Some(id)) = (&self.live, here.clone()) {
-                    live.send(matty_sync::Command::LoadOlder {
-                        channel_id: id.to_string(),
-                    });
-                }
-            }
-            ChannelEvent::NearBottom => {
-                if let (Some(live), Some(id)) = (&self.live, here.clone()) {
-                    live.send(matty_sync::Command::LoadNewer {
-                        channel_id: id.to_string(),
-                    });
-                }
-            }
-            ChannelEvent::LoadAgain => {
-                if let Some(live) = &self.live {
-                    live.load_again();
-                }
-            }
-            ChannelEvent::JumpMissing(post) => {
-                if let (Some(live), Some(id)) = (&self.live, here.clone()) {
-                    live.send(matty_sync::Command::LoadAround {
-                        channel_id: id.to_string(),
-                        post_id: post.to_string(),
-                    });
-                }
-            }
-            ChannelEvent::JumpLatest => {
-                if let (Some(live), Some(id)) = (&self.live, here.clone()) {
-                    live.send(matty_sync::Command::LoadLatest {
-                        channel_id: id.to_string(),
-                    });
-                }
-            }
-            ChannelEvent::CopyLink(post) => self.copy_link(post, cx),
-            ChannelEvent::CopyTitledLink { post, text } => self.copy_titled_link(post, text, cx),
-            ChannelEvent::CopyTitledLinks(links) => self.copy_titled_links(links, cx),
-            ChannelEvent::OpenIssue { post, text } => self.open_issue(post, text, cx),
-            ChannelEvent::CopyQuote(quote) => self.copy_quote(quote, cx),
-            ChannelEvent::OpenLink(url) => self.open_message_link(url.clone(), window, cx),
-            ChannelEvent::Bookmark(ask) => {
-                if let Some(live) = &self.live {
-                    live.bookmark(ask);
-                }
-            }
-            ChannelEvent::App(ask) => {
-                if let Some(live) = &self.live {
-                    live.run_app(ask);
-                }
-            }
-            ChannelEvent::OpenInBrowser(post) => self.open_in_browser(post, cx),
-            ChannelEvent::MarkUnread(post) => self.mark_unread(post, cx),
-            ChannelEvent::MarkRead => {
-                self.mark_open_channel_read(cx);
-            }
-            // Checked again after a moment: a channel can show its end for
-            // a frame before it scrolls to its New messages line.
-            ChannelEvent::ReachedNewest => self.view_later(window, cx),
-            ChannelEvent::Leave => {
-                if let Some(id) = here.clone() {
-                    self.leave_channel(id, window, cx);
-                }
-            }
-            ChannelEvent::Archive => {
-                if let Some(id) = here.clone() {
-                    self.archive_channel(id, window, cx);
-                }
-            }
-            ChannelEvent::Unarchive => {
-                if let (Some(live), Some(id)) = (&self.live, &here) {
-                    live.send(matty_sync::Request::UnarchiveChannel {
-                        channel_id: id.to_string(),
-                    });
-                }
-            }
-            ChannelEvent::ConvertToPrivate => {
-                if let (Some(live), Some(id)) = (&self.live, &here) {
-                    live.send(matty_sync::Request::ConvertToPrivate {
-                        channel_id: id.to_string(),
-                    });
-                }
-            }
-            ChannelEvent::JumpToDate {
-                days,
-                time_zone_offset,
-            } => {
-                if let (Some(live), Some(id)) = (&self.live, &here) {
-                    let team_id = live.team_of(id).or(live.team()).unwrap_or_default();
-                    live.send(matty_sync::Request::JumpToDate {
-                        team_id: team_id.to_string(),
-                        channel_id: id.to_string(),
-                        days: days.clone(),
-                        time_zone_offset: *time_zone_offset,
-                        collapsed_threads: live.threads_collapsed(),
-                    });
-                }
-            }
-            ChannelEvent::FindCommonTeams => {
-                if let (Some(live), Some(id)) = (&self.live, &here) {
-                    live.send(matty_sync::Request::CommonTeams {
-                        channel_id: id.to_string(),
-                    });
-                }
-            }
-            ChannelEvent::ConvertToPublic => {
-                if let (Some(live), Some(id)) = (&self.live, &here) {
-                    live.send(matty_sync::Request::ConvertToPublic {
-                        channel_id: id.to_string(),
-                    });
-                }
-            }
-            ChannelEvent::ConvertGroup { name, team_id } => {
-                if let (Some(live), Some(id)) = (&self.live, &here) {
-                    live.send(matty_sync::Request::ConvertGroup {
-                        channel_id: id.to_string(),
-                        team_id: team_id.to_string(),
-                        name: crate::directory::channel_handle(name),
-                        display_name: name.to_string(),
-                    });
-                }
-            }
-            ChannelEvent::Close => {
-                if let Some(id) = here.clone() {
-                    self.close_direct(id, window, cx);
-                }
-            }
-            // Sync picks these up in later changes; the view already
-            // shows the change.
-            ChannelEvent::Upload { id, name, source } => {
-                if let Some(channel) = here.clone() {
-                    let job = crate::live::UploadJob::new(
-                        channel.to_string(),
-                        name.to_string(),
-                        source.clone(),
-                    );
-                    self.start_upload(id.clone(), job, window, cx);
-                }
-            }
-            ChannelEvent::CancelUpload(id) => {
-                if let Some(live) = &mut self.live {
-                    live.cancel_upload(id);
-                }
-            }
-            ChannelEvent::RetryUpload(id) => {
-                if let Some(job) = self.live.as_ref().and_then(|live| live.upload_job(id)) {
-                    self.start_upload(id.clone(), job, window, cx);
-                }
-            }
-            ChannelEvent::OpenFile(id) => self.download_file(id, cx),
-            ChannelEvent::SaveFile(id) => self.save_file(id, cx),
-            ChannelEvent::CopyPublicLink(id) => self.copy_public_link(id, cx),
-            ChannelEvent::CopyImage { file, preview } => {
-                self.copy_file_image(file, preview.clone(), cx)
-            }
-            ChannelEvent::CopyLoadedImage(image) => self.copy_image(image, cx),
-            ChannelEvent::ViewImages(ids) => {
-                let here = self
-                    .live
-                    .as_ref()
-                    .map(|live| live.full_images(ids))
-                    .unwrap_or_default();
-                for (id, image) in here {
-                    view.update(cx, |view, cx| view.set_full_image(id, image, cx));
-                }
-            }
-            ChannelEvent::ViewOriginal(id) => {
-                let here = self
-                    .live
-                    .as_ref()
-                    .map(|live| live.original_images(std::slice::from_ref(id)))
-                    .unwrap_or_default();
-                for (id, image) in here {
-                    view.update(cx, |view, cx| view.set_full_image(id, image, cx));
-                }
-            }
-            ChannelEvent::Retry(post) => {
-                self.send(matty_sync::Command::Retry {
-                    pending_post_id: post.to_string(),
-                });
-            }
-            ChannelEvent::Discard(post) => {
-                crate::nudges::cancel(post, cx);
-                self.send(matty_sync::Command::Discard {
-                    pending_post_id: post.to_string(),
-                });
-            }
-            ChannelEvent::ToggleSave(post) => {
-                if let Some(live) = self.live.as_mut() {
-                    let saved = !live.is_saved(post);
-                    live.set_saved(post, saved);
-                }
-            }
-            ChannelEvent::TogglePin(post) => {
-                // The view has already flipped the post.
-                let pinned = self
-                    .channel
-                    .read(cx)
-                    .model()
-                    .and_then(|model| model.posts.iter().find(|shown| shown.id == *post))
-                    .map(|shown| shown.pinned);
-                if let Some(live) = &mut self.live
-                    && let Some(pinned) = pinned
-                {
-                    live.set_pinned(post, pinned);
-                }
-            }
-            ChannelEvent::ToggleFollow { post, following } => {
-                if let Some(live) = &self.live {
-                    live.follow_thread(post, *following);
-                }
-            }
-            ChannelEvent::Remind { post, at } => self.remind(post, *at, cx),
-            ChannelEvent::OpenPermalink { channel, post } => {
-                self.open_permalink(channel.clone(), post.clone(), window, cx);
-            }
-            ChannelEvent::Slash(request) => self.slash(request, window, cx),
-            ChannelEvent::RemoveLinkPreview(post) => {
-                self.send(matty_sync::Request::RemoveLinkPreview {
-                    post_id: post.to_string(),
-                });
-            }
-            ChannelEvent::PostAction(choice) => {
-                if let Some(live) = &mut self.live {
-                    let update = live.run_post_action(choice);
-                    self.apply_update(update, window, cx);
-                }
-            }
-            ChannelEvent::DismissEphemeral(post) => {
-                if let Some(live) = &mut self.live {
-                    let update = live.dismiss_ephemeral(post);
-                    self.apply_update(update, window, cx);
-                }
-            }
-            ChannelEvent::Forward(post) => self.start_forward(post.clone(), window, cx),
-            ChannelEvent::ForwardMany(posts) => self.start_forward_many(posts, window, cx),
-            ChannelEvent::MoveThread(post) => self.start_move_thread(post.clone(), window, cx),
-            ChannelEvent::MoveMine(post) => self.start_move_mine(post.clone(), window, cx),
-            ChannelEvent::MoveIntoThread { post, root } => {
-                self.move_into_thread(post.clone(), root.clone(), cx)
-            }
-            ChannelEvent::NotifyOnly(id, name) => {
-                self.toggle_notify_only(id.clone(), name.clone(), cx);
-                view.update(cx, |view, cx| view.rebuild_header_menu(cx));
-            }
-            ChannelEvent::RemindAbout(id, name) => {
-                let (id, name) = (id.clone(), name.clone());
-                self.memo
-                    .update(cx, |memo, cx| memo.open_for_channel(id, name, window, cx));
-            }
-            ChannelEvent::Flag(target) => self.start_flag(target.clone(), window, cx),
-            ChannelEvent::Burn(request) => self.burn_request(request, window, cx),
-        }
-    }
-
-    /// The right pane moves on from a thread: sync stops publishing it.
-    /// What the right pane, or the Threads view's thread beside its list,
-    /// asks for.
-    fn pane_event(
-        &mut self,
-        pane: &Entity<RightPaneView>,
-        event: &RightPaneEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // The channel of the thread the pane shows, which its composer and
-        // tray belong to: Threads can keep one thread on screen for a moment
-        // while sync opens the next (`threads::PendingThread`).
-        let thread_channel = match pane.read(cx).content() {
-            Some(RightPaneContent::Thread(thread)) => Some(thread.channel_id.to_string()),
-            _ => None,
-        }
-        .or_else(|| self.live.as_ref().and_then(|live| live.thread_channel()));
-        match event {
-            RightPaneEvent::OpenScheduled => self.show_scheduled(cx),
-            RightPaneEvent::WaitingPutAway(root) => {
-                let root = root.clone();
-                self.show_notice(
-                    "waiting-put-away",
-                    Notice::new(crate::t!("notice-waiting-put-away"))
-                        .action(crate::t!("notice-undo"), move |_, cx| {
-                            crate::right_pane::set_waiting_shown(&root, true, cx)
-                        })
-                        .timeout(std::time::Duration::from_secs(6)),
-                    cx,
-                );
-            }
-            RightPaneEvent::MentionsHandled(ids) => {
-                let ids = ids.clone();
-                let count = ids.len();
-                self.show_notice(
-                    "mentions-handled",
-                    Notice::new(crate::t!("pane-mentions-handled-all", count = count))
-                        .action(crate::t!("pane-undo"), move |_, cx| {
-                            crate::saved_done::set_mentions(&ids, false, cx)
-                        })
-                        .timeout(std::time::Duration::from_secs(8)),
-                    cx,
-                );
-            }
-            RightPaneEvent::Notice(text) => {
-                let text = text.clone();
-                self.toast("channel-notice", text, 4, cx);
-            }
-            RightPaneEvent::Offline(action) => self.say_offline(action, cx),
-            RightPaneEvent::Close if pane == self.threads.read(cx).detail() => {
-                self.close_thread_detail(cx);
-            }
-            RightPaneEvent::Close => {
-                self.leave_thread();
-                self.right_pane_open = false;
-                cx.notify();
-            }
-            RightPaneEvent::ToggleExpand => self.toggle_right_pane_expanded(cx),
-            RightPaneEvent::Search(query) => self.search(query.clone(), window, cx),
-            RightPaneEvent::SearchMine => self.search_mine(None, window, cx),
-            RightPaneEvent::CopyThreadEmails { ids, partial } => {
-                let Some(live) = self.live.as_ref() else {
-                    return;
-                };
-                let found = thread_emails(live, ids);
-                if !found.0.is_empty() {
-                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(found.0.join(", ")));
-                }
-                let text = thread_emails_notice(&found, *partial);
-                self.toast("channel-notice", text, 4, cx);
-            }
-            RightPaneEvent::MentionPeople { ids, partial } => {
-                let Some(live) = self.live.as_ref() else {
-                    return;
-                };
-                let notice = match thread_mentions(live, ids) {
-                    Some((text, cut)) => {
-                        pane.update(cx, |pane, cx| pane.append_to_reply(&text, window, cx));
-                        if cut {
-                            Some(crate::t!("notice-mention-cut"))
-                        } else {
-                            partial.then(|| crate::t!("notice-mention-loaded"))
-                        }
-                    }
-                    None => Some(crate::t!("notice-mention-nobody")),
-                };
-                if let Some(text) = notice {
-                    self.toast("channel-notice", text, 4, cx);
-                }
-            }
-            RightPaneEvent::SaveMentionList { name, ids, partial } => {
-                self.offer_mention_list(name, ids, *partial, window, cx);
-            }
-            RightPaneEvent::SearchScope { all, query } => {
-                if let Some(live) = self.live.as_mut() {
-                    live.set_search_all_teams(*all);
-                }
-                self.search(query.clone(), window, cx);
-            }
-            RightPaneEvent::PopOut(root) => self.pop_out_pane_thread(pane, root, cx),
-            RightPaneEvent::PopOutListing(listing) => self.pop_out_listing(*listing, cx),
-            RightPaneEvent::CopyLink(post) => self.copy_link(post, cx),
-            RightPaneEvent::CopyTitledLink { post, text } => self.copy_titled_link(post, text, cx),
-            RightPaneEvent::CopyTitledLinks(links) => self.copy_titled_links(links, cx),
-            RightPaneEvent::SaveResults(saved) => self.save_search_results(saved, cx),
-            RightPaneEvent::CopyChecklist(items) => self.copy_checklist(items, cx),
-            RightPaneEvent::CopyQuote(quote) => self.copy_quote(quote, cx),
-            RightPaneEvent::ContinueInChannel { channel, quote } => {
-                self.continue_in_channel(channel.clone(), quote, window, cx)
-            }
-            RightPaneEvent::SetSaved { post, saved } => {
-                let action = if *saved {
-                    "save message"
-                } else {
-                    "unsave message"
-                };
-                if !self.refused_offline(action, cx)
-                    && let Some(live) = self.live.as_mut()
-                {
-                    live.set_saved(post, *saved);
-                    let listed =
-                        matches!(pane.read(cx).content(), Some(RightPaneContent::Saved(_)));
-                    if !*saved && listed {
-                        self.offer_undo_listing(post.clone(), Listing::Saved, cx);
-                    }
-                }
-            }
-            RightPaneEvent::SetPinned { post, pinned } => {
-                let action = if *pinned {
-                    "pin message"
-                } else {
-                    "unpin message"
-                };
-                if !self.refused_offline(action, cx)
-                    && let Some(live) = self.live.as_mut()
-                {
-                    live.set_pinned(post, *pinned);
-                    let listed = matches!(
-                        pane.read(cx).content(),
-                        Some(RightPaneContent::Pinned { .. })
-                    );
-                    if !*pinned && listed {
-                        self.offer_undo_listing(post.clone(), Listing::Pinned, cx);
-                    }
-                }
-            }
-            RightPaneEvent::MarkUnread(post) => self.mark_unread(post, cx),
-            RightPaneEvent::ReadThread(root) => {
-                if let Some(live) = &self.live {
-                    live.read_thread(root);
-                }
-            }
-            RightPaneEvent::Acknowledge { post, acknowledged } => {
-                self.acknowledge(post, *acknowledged, cx)
-            }
-            RightPaneEvent::SuggestAuthors(term) => {
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Request::SuggestPeople {
-                        term: term.to_string(),
-                        team_id: live.team().map(str::to_string),
-                        channel_id: None,
-                    });
-                }
-            }
-            RightPaneEvent::SuggestPeople(term) => {
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Request::SuggestPeople {
-                        term: term.to_string(),
-                        team_id: live.team().map(str::to_string),
-                        channel_id: thread_channel.clone(),
-                    });
-                }
-            }
-            RightPaneEvent::Forward(post) => self.start_forward(post.clone(), window, cx),
-            RightPaneEvent::SearchDay { channel, day } => self.search_day(channel, day, window, cx),
-            RightPaneEvent::OpenIssue { post, text } => self.open_issue(post, text, cx),
-            RightPaneEvent::MoveThread(post) => self.start_move_thread(post.clone(), window, cx),
-            RightPaneEvent::MoveMine(post) => self.start_move_mine(post.clone(), window, cx),
-            RightPaneEvent::Flag(target) => self.start_flag(target.clone(), window, cx),
-            RightPaneEvent::App(ask) => {
-                if let Some(live) = &self.live {
-                    live.run_app(ask);
-                }
-            }
-            RightPaneEvent::Remind { post, at } => self.remind(post, *at, cx),
-            RightPaneEvent::SearchMore => {
-                if let Some(model) = self.live.as_mut().and_then(|live| live.search_more()) {
-                    self.right_pane
-                        .update(cx, |pane, cx| pane.set_search(model, window, cx));
-                }
-            }
-            RightPaneEvent::OpenLink(url) => self.open_message_link(url.clone(), window, cx),
-            RightPaneEvent::OpenInBrowser(post) => self.open_in_browser(post, cx),
-            RightPaneEvent::Burn(request) => self.burn_request(request, window, cx),
-            // A channel info action names its channel. Those that open
-            // something on the channel view run only while the view shows
-            // that channel; a stale one does nothing.
-            RightPaneEvent::OpenPinned(id) => {
-                if self.shown_channel(cx).as_ref() == Some(id) {
-                    self.show_pinned(cx);
-                }
-            }
-            RightPaneEvent::OpenEditHistory(post) => self.show_edit_history(post, cx),
-            RightPaneEvent::RestoreVersion {
-                post,
-                text,
-                current,
-            } => self.restore_version(post.clone(), text, current.clone(), cx),
-            RightPaneEvent::AddToChannel(profile) => self.pick_channel_for(profile, window),
-            RightPaneEvent::OpenChannelFiles(id) => {
-                if self.shown_channel(cx).as_ref() == Some(id) {
-                    self.show_channel_files(cx);
-                }
-            }
-            RightPaneEvent::CopyChannelLink(id) => self.copy_channel_link(id, cx),
-            RightPaneEvent::OpenChannelNotifications(id) => {
-                if let Some(view) = self.info_view(id, cx) {
-                    crate::popout::in_its_window(&view, window, cx, |window, cx| {
-                        view.update(cx, |view, cx| view.open_notifications(window, cx));
-                    });
-                }
-            }
-            RightPaneEvent::AddMembers(id) => {
-                if let Some(view) = self.info_view(id, cx) {
-                    crate::popout::in_its_window(&view, window, cx, |window, cx| {
-                        view.update(cx, |view, cx| view.open_add_members(window, cx));
-                    });
-                }
-            }
-            RightPaneEvent::EditChannel(id, field) => {
-                if let Some(view) = self.info_view(id, cx) {
-                    crate::popout::in_its_window(&view, window, cx, |window, cx| {
-                        view.update(cx, |view, cx| view.edit_channel(*field, window, cx));
-                    });
-                }
-            }
-            RightPaneEvent::ChannelTask(id, task) => {
-                if let Some(view) = self.info_view(id, cx) {
-                    crate::popout::in_its_window(&view, window, cx, |window, cx| {
-                        view.update(cx, |view, cx| view.run_task(*task, window, cx));
-                    });
-                }
-            }
-            // Those that tell the server go to the channel they name.
-            RightPaneEvent::Unarchive(id) => {
-                self.send(matty_sync::Request::UnarchiveChannel {
-                    channel_id: id.to_string(),
-                });
-            }
-            RightPaneEvent::RemoveMember {
-                channel_id,
-                user_id,
-            } => {
-                if let Some((profiles, admins)) = self
-                    .live
-                    .as_mut()
-                    .and_then(|live| live.remove_member(channel_id, user_id))
-                {
-                    self.set_members(profiles, admins, cx);
-                } else if let Some(view) = self.info_view(channel_id, cx)
-                    && let Some(mut profiles) =
-                        view.read(cx).model().map(|model| model.profiles.clone())
-                {
-                    // Another pane's channel: its own sync says so in a moment.
-                    profiles.retain(|profile| profile.user_id != *user_id);
-                    self.right_pane
-                        .update(cx, |pane, cx| pane.set_profiles(profiles.clone(), cx));
-                    view.update(cx, |view, cx| view.set_profiles(profiles, cx));
-                }
-            }
-            RightPaneEvent::SetChannelAdmin {
-                channel_id,
-                user_id,
-                admin,
-            } => {
-                if let Some(live) = &self.live {
-                    live.set_channel_admin(channel_id, user_id, *admin);
-                }
-            }
-            RightPaneEvent::LoadMembers(channel_id) => {
-                if let Some(live) = &self.live {
-                    live.load_members(channel_id);
-                }
-            }
-            RightPaneEvent::OpenDirect { user_id, .. } => {
-                self.open_direct(user_id.clone(), window, cx)
-            }
-            RightPaneEvent::ReplyPrivately {
-                user_id,
-                post,
-                quote,
-            } => self.reply_privately(user_id.clone(), post, quote, window, cx),
-            RightPaneEvent::ViewProfile(profile) => {
-                if let Some(live) = &self.live {
-                    live.want_profile_attributes(&profile.user_id);
-                }
-                self.show_listing(RightPaneContent::Profile(profile.clone()), cx)
-            }
-            RightPaneEvent::ProfileShown(user_id) => {
-                if let Some(live) = &self.live {
-                    live.want_profile_attributes(user_id);
-                }
-            }
-            RightPaneEvent::Mention(username) => {
-                let text = format!("@{username} ");
-                self.channel
-                    .update(cx, |channel, cx| channel.insert_text(text, window, cx));
-            }
-            RightPaneEvent::ToggleFavorite { channel, favorite } => {
-                self.set_favorite(channel.clone(), *favorite, cx);
-            }
-            RightPaneEvent::ToggleMute { channel, muted } => {
-                let muted = *muted;
-                self.set_mute_end(channel, None, cx);
-                self.send(matty_sync::Request::SetChannelNotifications {
-                    channel_id: channel.to_string(),
-                    props: std::collections::HashMap::from([(
-                        "mark_unread".to_string(),
-                        if muted { "mention" } else { "all" }.to_string(),
-                    )]),
-                });
-                if let Some(view) = self.info_view(channel, cx) {
-                    view.update(cx, |view, cx| view.set_muted(muted, cx));
-                }
-            }
-            RightPaneEvent::Jump { channel, post } => {
-                let root = self
-                    .live
-                    .as_ref()
-                    .and_then(|live| live.collapsed_root(post));
-                match root {
-                    // The channel shows roots only: go to the root and open
-                    // its thread, as the web app does.
-                    Some(root) => {
-                        let root: SharedString = root.into();
-                        self.open_permalink(channel.clone(), root.clone(), window, cx);
-                        self.open_thread(root, cx);
-                    }
-                    None => {
-                        // From the thread's own header: the thread stays
-                        // open beside its channel.
-                        let open = self.live.as_ref().and_then(|live| live.open_thread_root())
-                            == Some(post.as_ref());
-                        self.open_permalink(channel.clone(), post.clone(), window, cx);
-                        if open {
-                            self.open_thread(post.clone(), cx);
-                        }
-                    }
-                }
-            }
-            RightPaneEvent::Leave(channel) => self.leave_channel(channel.clone(), window, cx),
-            RightPaneEvent::OpenFile(id) => self.download_file(id, cx),
-            RightPaneEvent::CopyPublicLink(id) => self.copy_public_link(id, cx),
-            RightPaneEvent::CopyImage { file, preview } => {
-                self.copy_file_image(file, preview.clone(), cx)
-            }
-            RightPaneEvent::CopyLoadedImage(image) => self.copy_image(image, cx),
-            RightPaneEvent::ViewImages(ids) => {
-                let here = self
-                    .live
-                    .as_ref()
-                    .map(|live| live.full_images(ids))
-                    .unwrap_or_default();
-                for (id, image) in here {
-                    pane.update(cx, |pane, cx| pane.set_full_image(&id, image, cx));
-                }
-            }
-            RightPaneEvent::ViewOriginal(id) => {
-                let here = self
-                    .live
-                    .as_ref()
-                    .map(|live| live.original_images(std::slice::from_ref(id)))
-                    .unwrap_or_default();
-                for (id, image) in here {
-                    pane.update(cx, |pane, cx| pane.set_full_image(&id, image, cx));
-                }
-            }
-            RightPaneEvent::SaveDraft(save) => self.save_draft(save, cx),
-            RightPaneEvent::PreviewLink(url) => {
-                if let Some(live) = &self.live {
-                    if !live.link_previews() {
-                        return;
-                    }
-                    live.send(matty_sync::Command::LoadLinkPreview {
-                        url: url.to_string(),
-                    });
-                } else if crate::preview::enabled() {
-                    let card = crate::preview::link_card(url);
-                    pane.update(cx, |view, cx| view.set_link_preview(url, card, cx));
-                }
-            }
-            RightPaneEvent::Reply {
-                root,
-                text,
-                files,
-                unfurl,
-                remind,
-                to_channel,
-            } => {
-                crate::edit_undo::dismiss(cx);
-                let channel = thread_channel.clone();
-                let held = match &channel {
-                    Some(channel) if files.is_empty() => {
-                        self.hold_for_undo(channel.clone().into(), root.clone(), text, cx)
-                    }
-                    _ => String::new(),
-                };
-                // A reminder needs the id the reply goes with.
-                let held = match (remind, &self.live, &channel) {
-                    (Some(due), Some(live), Some(channel)) => {
-                        let held = if held.is_empty() {
-                            live.me_user()
-                                .map(|me| crate::nudges::pending_id(&me.id))
-                                .unwrap_or_default()
-                        } else {
-                            held
-                        };
-                        if !held.is_empty() {
-                            crate::nudges::arm_pending(&held, channel, root, text, *due, cx);
-                        }
-                        held
-                    }
-                    _ => held,
-                };
-                if let Some(live) = &mut self.live
-                    && let Some(channel_id) = thread_channel.clone()
-                {
-                    let (file_ids, local_files) = live.take_files(files);
-                    live.send(matty_sync::Command::SendPost {
-                        pending_post_id: held,
-                        channel_id,
-                        root_id: root.to_string(),
-                        message: text.to_string(),
-                        file_ids,
-                        local_files,
-                        props: crate::embeds::send_props(*unfurl),
-                        kind: String::new(),
-                        priority: None,
-                    });
-                }
-                // "Reply and send to the channel" (#2029): the same text, at
-                // the channel's top level.
-                if let (Some(name), Some(channel)) = (to_channel, channel) {
-                    self.send_also_to(
-                        channel.into(),
-                        name.clone(),
-                        text.to_string(),
-                        !files.is_empty(),
-                        cx,
-                    );
-                }
-            }
-            RightPaneEvent::Schedule {
-                channel,
-                root,
-                text,
-                files,
-                at,
-            } => self.schedule_message(
-                channel.to_string(),
-                root.to_string(),
-                (text, files, *at),
-                None,
-                cx,
-            ),
-            RightPaneEvent::Upload { id, name, source } => {
-                if let Some(channel) = thread_channel.clone() {
-                    let job =
-                        crate::live::UploadJob::new(channel, name.to_string(), source.clone());
-                    self.start_upload(id.clone(), job, window, cx);
-                }
-            }
-            RightPaneEvent::CancelUpload(id) => {
-                if let Some(live) = &mut self.live {
-                    live.cancel_upload(id);
-                }
-            }
-            RightPaneEvent::RetryUpload(id) => {
-                if let Some(job) = self.live.as_ref().and_then(|live| live.upload_job(id)) {
-                    self.start_upload(id.clone(), job, window, cx);
-                }
-            }
-            RightPaneEvent::Retry(post) => {
-                self.send(matty_sync::Command::Retry {
-                    pending_post_id: post.to_string(),
-                });
-            }
-            RightPaneEvent::SaveEdit {
-                post,
-                text,
-                file_ids,
-                uploads,
-            } => self.save_edit(post, text, file_ids.clone(), uploads, cx),
-            RightPaneEvent::Delete(post) => {
-                if let Some(live) = &self.live {
-                    live.send(crate::held_deletes::delete_command(
-                        post,
-                        live.post_is_mine(post),
-                        cx,
-                    ));
-                }
-            }
-            RightPaneEvent::Discard(post) => {
-                crate::nudges::cancel(post, cx);
-                self.send(matty_sync::Command::Discard {
-                    pending_post_id: post.to_string(),
-                });
-            }
-            RightPaneEvent::ToggleReaction { post, emoji } => {
-                // Before #620 this fell through: a reaction from the
-                // thread pane never reached the server.
-                self.send(matty_sync::Command::ToggleReaction {
-                    post_id: post.to_string(),
-                    emoji_name: crate::transcript::emoji_name(emoji),
-                });
-            }
-            RightPaneEvent::OpenThread(root) => self.open_thread(root.clone(), cx),
-            RightPaneEvent::Back => {
-                if let Some(live) = &mut self.live {
-                    live.close_thread();
-                }
-            }
-            RightPaneEvent::ToggleFollow { root, following } => {
-                if let Some(live) = &self.live {
-                    live.follow_thread(root, *following);
-                }
-            }
-            RightPaneEvent::LoadOlderReplies(root) => {
-                if let Some(live) = &self.live {
-                    live.load_older_replies(root);
-                }
-            }
-            RightPaneEvent::Slash(request) => self.slash(request, window, cx),
-            RightPaneEvent::RemoveLinkPreview(post) => {
-                self.send(matty_sync::Request::RemoveLinkPreview {
-                    post_id: post.to_string(),
-                });
-            }
-            RightPaneEvent::PostAction(choice) => {
-                if let Some(live) = &mut self.live {
-                    let update = live.run_post_action(choice);
-                    self.apply_update(update, window, cx);
-                }
-            }
-            RightPaneEvent::DismissEphemeral(post) => {
-                if let Some(live) = &mut self.live {
-                    let update = live.dismiss_ephemeral(post);
-                    self.apply_update(update, window, cx);
-                }
-            }
-        }
     }
 
     /// The right pane moves on: sync stops keeping its thread or listing.
@@ -9250,7 +7381,7 @@ impl MainWindow {
             let Some(url) = urls.get(index).cloned() else {
                 return;
             };
-            view.update(cx, |this, cx| this.open_message_link(url, window, cx))
+            view.update(cx, |this, cx| this.open_link(&url, window, cx))
                 .ok();
         });
         let text = announcement.text.clone();
@@ -9458,71 +7589,6 @@ impl MainWindow {
     /// Undo of marking it read (#1539).
     fn undo_read_point(&self, id: &SharedString, _cx: &gpui_kit::App) -> Option<i64> {
         self.live.as_ref()?.unread_since(id)
-    }
-
-    /// Sends an edit, then offers Undo beside the message
-    /// (`edit_undo`), which puts the text (and, when the edit changed
-    /// them, the files) back as the server had them.
-    fn save_edit(
-        &mut self,
-        post: &SharedString,
-        text: &SharedString,
-        file_ids: Option<Vec<String>>,
-        uploads: &[SharedString],
-        cx: &mut Context<Self>,
-    ) {
-        // A new edit is the user moving on from the last one's Undo.
-        crate::edit_undo::dismiss(cx);
-        let Some(live) = &mut self.live else {
-            if crate::preview::enabled() {
-                self.offer_preview_edit_undo(post, cx);
-            }
-            return;
-        };
-        let before = live.post_content(post);
-        let file_ids = live.edit_files(file_ids, uploads);
-        let files_changed = file_ids.is_some();
-        live.send(matty_sync::Command::EditPost {
-            post_id: post.to_string(),
-            message: text.to_string(),
-            file_ids: file_ids.clone(),
-        });
-        // A post still in the outbox has no server text to go back to.
-        let Some(before) = before else {
-            return;
-        };
-        if before.0 == text.as_ref() && !files_changed {
-            return;
-        }
-        // What this edit leaves on the server: its text, and its files when
-        // it changed them.
-        let saved = (
-            text.to_string(),
-            file_ids.unwrap_or_else(|| before.1.clone()),
-        );
-        let restore = matty_sync::Command::EditPost {
-            post_id: post.to_string(),
-            message: before.0.clone(),
-            file_ids: files_changed.then(|| before.1.clone()),
-        };
-        let view = cx.weak_entity();
-        let post_id = post.to_string();
-        crate::edit_undo::offer(
-            post.clone(),
-            move |cx| {
-                view.update(cx, |this, _| {
-                    let Some(live) = &this.live else {
-                        return;
-                    };
-                    let current = live.post_content(&post_id);
-                    if crate::edit_undo::may_restore(current.as_ref(), &before, &saved) {
-                        live.send(restore);
-                    }
-                })
-                .ok();
-            },
-            cx,
-        );
     }
 
     /// Undo for an edit in the preview, which has no server copy: the
@@ -9918,16 +7984,6 @@ impl MainWindow {
         })
     }
 
-    /// Checks again a second after a post arrives in the open channel, so a
-    /// burst of posts views the channel once.
-    fn view_later(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self._view_task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(VIEW_DEBOUNCE).await;
-            this.update_in(cx, |this, window, cx| this.view_if_seen(window, cx))
-                .ok();
-        }));
-    }
-
     /// Views the open channel when it shows unread posts the user can see:
     /// the window has focus, nothing covers the channel, and the list is at
     /// its newest post. Otherwise the unread mark and the pill stay.
@@ -10295,7 +8351,7 @@ impl MainWindow {
     /// notice a day from 08:00, with Turn off. In the app, since desktop
     /// notifications are what it holds.
     fn remind_dnd(&mut self, cx: &mut Context<Self>) {
-        let Some(data_key) = self.nudge_account(cx) else {
+        let Some(data_key) = self.account_key(cx) else {
             return;
         };
         let account = self.account.read(cx).account().clone();
@@ -10641,19 +8697,11 @@ impl MainWindow {
         dialog("memo", &handle, popup, window, cx)
     }
 
-    /// The account nudges belong to: the server and user signed in here.
-    fn nudge_account(&self, cx: &gpui_kit::App) -> Option<String> {
-        crate::settings::get(cx)
-            .account
-            .as_ref()
-            .map(|account| account.data_key())
-    }
-
     /// Looks for due nudges while any wait for this account, and stops
     /// when none do. The executor's clock stops while the computer
     /// sleeps, so it looks at least every 20 seconds by the wall clock.
     fn time_nudges(&mut self, cx: &mut Context<Self>) {
-        let account = self.nudge_account(cx);
+        let account = self.account_key(cx);
         let next = crate::settings::get(cx)
             .nudges
             .iter()
@@ -10691,7 +8739,7 @@ impl MainWindow {
 
     /// Waits for a reply to the post `request` names (#1525).
     fn arm_nudge(&mut self, request: crate::nudges::Request, cx: &mut Context<Self>) {
-        let Some(account) = self.nudge_account(cx) else {
+        let Some(account) = self.account_key(cx) else {
             return;
         };
         let Some(live) = &self.live else {
@@ -10758,7 +8806,7 @@ impl MainWindow {
         if event.author_id == arrival.me || event.system {
             return;
         }
-        let account = self.nudge_account(cx);
+        let account = self.account_key(cx);
         let answers = |nudge: &crate::nudges::Nudge| {
             Some(&nudge.account) == account.as_ref()
                 && crate::nudges::answers(
@@ -10779,7 +8827,7 @@ impl MainWindow {
     /// Sends the messages held for a time that has come (#1890).
     fn send_due_held(&mut self, cx: &mut Context<Self>) {
         let now = crate::channel::now_ms();
-        let Some(account) = self.nudge_account(cx) else {
+        let Some(account) = self.account_key(cx) else {
             return;
         };
         self.send_held(
@@ -10790,7 +8838,7 @@ impl MainWindow {
 
     fn fire_nudges(&mut self, cx: &mut Context<Self>) {
         let now = crate::channel::now_ms();
-        let Some(account) = self.nudge_account(cx) else {
+        let Some(account) = self.account_key(cx) else {
             return;
         };
         let is_due = |nudge: &crate::nudges::Nudge| nudge.account == account && nudge.due_ms <= now;
@@ -11158,36 +9206,10 @@ impl MainWindow {
         self.remember_notification(&notification);
     }
 
-    /// Keeps text `view`'s composer let go of, for `view`'s channel, or
-    /// puts it back.
-    fn keep_text(
-        &mut self,
-        view: &Entity<ChannelView>,
-        text: &SharedString,
-        how: Keep,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let account = self.nudge_account(cx);
-        let live = self.live.as_ref();
-        if let Some(notice) = crate::send_online::keep(view, text, how, account, live, window, cx) {
-            self.toast("kept-text", notice, 4, cx);
-        }
-        self.text_kept(cx);
-    }
-
-    /// Text was kept from this window or a pop-out: the timer for held
-    /// messages and the Drafts list follow.
-    pub(super) fn text_kept(&mut self, cx: &mut Context<Self>) {
-        self.watch_awaited(cx);
-        self.time_nudges(cx);
-        self.refresh_drafts(cx);
-    }
-
     /// Held messages (#1641) need their readers' comings online, whichever
     /// window held them.
     fn watch_awaited(&self, cx: &gpui_kit::App) {
-        if let (Some(live), Some(account)) = (&self.live, self.nudge_account(cx)) {
+        if let (Some(live), Some(account)) = (&self.live, self.account_key(cx)) {
             let ids = crate::send_online::awaited(&account, cx);
             if !ids.is_empty() {
                 live.send(matty_sync::Command::WatchUsers { ids });
@@ -11429,19 +9451,6 @@ impl MainWindow {
 
     // Links in messages and the switcher (#85, #103). `links::route`
     // decides where a link goes; these act on it.
-
-    /// Opens a link clicked in a message or pasted into the switcher.
-    fn open_message_link(
-        &mut self,
-        url: SharedString,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.go_to_link(&url, true, window, cx);
-        if crate::meetings::provider(&url).is_some() {
-            self.offer_meeting_status(cx);
-        }
-    }
 
     /// Joining a meeting from a message offers "In a meeting" for an hour
     /// (#1861), unless a custom status is already set or the user said not

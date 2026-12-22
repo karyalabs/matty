@@ -9,6 +9,7 @@
 //! into the local settings file: [`mirror`] takes what the server sent, and
 //! the setters here write both the file and the server's preference.
 
+use crate::window_host::WindowHost as _;
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{

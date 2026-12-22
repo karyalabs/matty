@@ -4,6 +4,7 @@
 //! over the same engine, so a switch shows the other server at once, from
 //! what its watch kept, with no new connection.
 
+use crate::window_host::WindowHost as _;
 use gpui_kit::{Context, Task, Window};
 use matty_sync::{ChangeSet, Command};
 

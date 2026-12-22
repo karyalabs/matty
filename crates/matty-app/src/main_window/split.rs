@@ -19,6 +19,7 @@ use gpui_kit::{
 
 use super::{Layout, MainWindow, SPLIT_HANDLE, Seen};
 use crate::actions::{ClosePane, FocusOtherPane, OpenInSplitView, SwapPanes};
+use crate::channel::ChannelEvent;
 use crate::live::Live;
 use crate::popout::{Ask, PaneEvent, PopOutView};
 use crate::right_pane::RightPaneContent;
@@ -912,17 +913,14 @@ impl MainWindow {
     }
 
     /// The second pane's channel view asks to copy `post`'s link.
-    pub(crate) fn split_copy_link_for_tests(&mut self, post: &str, cx: &mut Context<Self>) {
+    pub(crate) fn split_event_for_tests(&mut self, event: ChannelEvent, cx: &mut Context<Self>) {
         let view = self
             .split
             .pane
             .as_ref()
             .and_then(|pane| pane.read(cx).channel_view().cloned());
         if let Some(view) = view {
-            let post = SharedString::from(post.to_owned());
-            view.update(cx, |_, cx| {
-                cx.emit(crate::channel::ChannelEvent::CopyLink(post))
-            });
+            view.update(cx, |_, cx| cx.emit(event));
         }
     }
 }
