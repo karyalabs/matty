@@ -46,7 +46,7 @@ impl MainWindow {
                 .map(|place| format!(" in {place}")) // i18n-ignore: Markdown note
                 .unwrap_or_default()
         };
-        let settings = self.settings.read(cx).get().clone();
+        let settings = crate::settings::get(cx).clone();
         let account = settings
             .account
             .as_ref()

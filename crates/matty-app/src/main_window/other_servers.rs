@@ -54,7 +54,7 @@ impl MainWindow {
     ) -> bool {
         let saved = self.saved_addresses(cx);
         let saved: Vec<&str> = saved.iter().map(String::as_str).collect();
-        let shown = self.settings.read(cx).get().current_server();
+        let shown = crate::settings::get(cx).current_server();
         let Some(index) = server_links::message_link_server(url, shown, &saved) else {
             return false;
         };
@@ -70,7 +70,7 @@ impl MainWindow {
         if crate::preview::enabled() {
             return Vec::new();
         }
-        let settings = self.settings.read(cx).get();
+        let settings = crate::settings::get(cx);
         settings
             .servers
             .iter()
@@ -87,7 +87,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> bool {
         self.switch_server(index, window, cx);
-        let shown = self.settings.read(cx).get().current_server() == Some(index);
+        let shown = crate::settings::get(cx).current_server() == Some(index);
         if !shown || self.live.is_none() {
             tracing::info!(index, "a link's server could not be shown");
             return false;

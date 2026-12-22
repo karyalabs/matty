@@ -21,8 +21,8 @@ use crate::menu_commands::{self, Recording};
 use crate::settings::ClockFormat;
 use crate::sidebar::Presence;
 use crate::style::{
-    self, Palette, TypeStyleExt as _, actions_row, ghost, ghost_icon, metrics, muted_icon, outline,
-    primary, row, scaled,
+    self, Palette, TypeStyleExt as _, actions_row, ghost, ghost_icon, metrics, muted_icon,
+    one_line, outline, primary, row, scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -832,7 +832,7 @@ impl AccountView {
                         .text(style::META, theme.colors.sidebar_muted_foreground(), &theme)
                         .children(emoji)
                         .when_some((!line.is_empty()).then_some(line), |this, line| {
-                            this.child(div().min_w_0().truncate().child(line))
+                            this.child(one_line(line))
                         }),
                 ),
         )
@@ -1144,8 +1144,7 @@ impl AccountView {
     }
 }
 
-impl AccountView {
-}
+impl AccountView {}
 
 /// "Sign out of chat.example.com?", naming the signed-in server, or
 /// "Sign out of Matty?" when there is none on file.

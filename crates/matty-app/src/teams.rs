@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 
 use crate::menu_commands::{self, Recording};
-use crate::style::{self, TypeStyleExt as _, id, metrics, row, scaled};
+use crate::style::{self, TypeStyleExt as _, glyph, id, metrics, one_line, row, scaled};
 use crate::t;
 use crate::ui::{
     badge::Badge,
@@ -825,7 +825,7 @@ impl TeamsModel {
             .flex_1()
             .min_w_0()
             .child(server_tile(&name, TILE, true, cx))
-            .child(div().min_w_0().truncate().child(name.clone()))
+            .child(one_line(name.clone()))
             .child(
                 lucide(LucideIcon::ChevronDown)
                     .flex_shrink_0()
@@ -994,11 +994,12 @@ impl TeamsModel {
                     .on_click(move |_, _, cx| {
                         this.update(cx, |_, cx| cx.emit(TeamsEvent::Join)).ok();
                     })
-                    .child(
-                        lucide(LucideIcon::Plus)
-                            .size(scaled(&theme, metrics::ICON_SMALL))
-                            .text_color(theme.colors.sidebar_muted_foreground()),
-                    ),
+                    .child(glyph(
+                        LucideIcon::Plus,
+                        metrics::ICON_SMALL,
+                        theme.colors.sidebar_muted_foreground(),
+                        &theme,
+                    )),
             )
             .ml_auto()
             .into_any_element()

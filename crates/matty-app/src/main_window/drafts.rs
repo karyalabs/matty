@@ -214,21 +214,19 @@ impl MainWindow {
         let count = self.deleted_drafts.len();
         let deleted = self.deleted_drafts.clone();
         let view = cx.weak_entity();
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "undo-drafts",
-                Notice::new(crate::t!("drafts-deleted", count = count))
-                    // Its own copy: a hovered toast outlives the batch's
-                    // timer.
-                    .action(crate::t!("drafts-deleted-undo"), move |window, cx| {
-                        let deleted = deleted.clone();
-                        view.update(cx, |this, cx| this.undo_drafts(deleted, window, cx))
-                            .ok();
-                    })
-                    .timeout(UNDO_DRAFTS),
-                cx,
-            );
-        });
+        self.show_notice(
+            "undo-drafts",
+            Notice::new(crate::t!("drafts-deleted", count = count))
+                // Its own copy: a hovered toast outlives the batch's
+                // timer.
+                .action(crate::t!("drafts-deleted-undo"), move |window, cx| {
+                    let deleted = deleted.clone();
+                    view.update(cx, |this, cx| this.undo_drafts(deleted, window, cx))
+                        .ok();
+                })
+                .timeout(UNDO_DRAFTS),
+            cx,
+        );
         // The list goes with the toast.
         self._deleted_drafts_task = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(UNDO_DRAFTS).await;
@@ -338,19 +336,17 @@ impl MainWindow {
             .map(|row| row.name.to_string())
             .unwrap_or_default();
         let view = cx.weak_entity();
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "move-draft",
-                Notice::new(crate::t!("drafts-moved", channel = name))
-                    .action(crate::t!("drafts-open"), move |window, cx| {
-                        let to = to.clone();
-                        view.update(cx, |this, cx| this.open_channel(to, window, cx))
-                            .ok();
-                    })
-                    .timeout(std::time::Duration::from_secs(6)),
-                cx,
-            );
-        });
+        self.show_notice(
+            "move-draft",
+            Notice::new(crate::t!("drafts-moved", channel = name))
+                .action(crate::t!("drafts-open"), move |window, cx| {
+                    let to = to.clone();
+                    view.update(cx, |this, cx| this.open_channel(to, window, cx))
+                        .ok();
+                })
+                .timeout(std::time::Duration::from_secs(6)),
+            cx,
+        );
     }
 
     /// Check every attachment before consuming any upload jobs. Only a normal
@@ -612,7 +608,7 @@ impl MainWindow {
         if let Some(live) = &self.live
             && let Some(account) = self.nudge_account(cx)
         {
-            let aside = self.settings.read(cx).get().drafts_aside.clone();
+            let aside = crate::settings::get(cx).drafts_aside.clone();
             drafts.extend(
                 aside
                     .into_iter()

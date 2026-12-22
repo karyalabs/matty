@@ -293,7 +293,7 @@ impl MainWindow {
             }
         };
         let recent: Vec<Recent> = self.recent_notified.iter().cloned().collect();
-        let show_text = self.settings.read(cx).get().notification_text;
+        let show_text = crate::settings::get(cx).notification_text;
         dialog.update(cx, |dialog, cx| dialog.open(recent, show_text, window, cx));
         cx.notify();
     }
@@ -306,7 +306,7 @@ impl MainWindow {
         notification: &matty_notify::Notification,
         cx: &mut Context<Self>,
     ) {
-        let settings = self.settings.read(cx).get();
+        let settings = crate::settings::get(cx);
         if settings.mention_reminder_hours == 0 {
             return;
         }
@@ -354,7 +354,7 @@ impl MainWindow {
     /// least every 20 seconds, since the executor's clock stops while the
     /// computer sleeps.
     pub(super) fn time_mentions(&mut self, cx: &mut Context<Self>) {
-        let hours = self.settings.read(cx).get().mention_reminder_hours;
+        let hours = crate::settings::get(cx).mention_reminder_hours;
         let next = self
             .unanswered
             .iter()
@@ -381,7 +381,7 @@ impl MainWindow {
     /// One notification for every mention still unanswered, pointing at
     /// the oldest. Held, not dropped, while notifications are held.
     fn remind_mentions(&mut self, cx: &mut Context<Self>) {
-        let hours = self.settings.read(cx).get().mention_reminder_hours;
+        let hours = crate::settings::get(cx).mention_reminder_hours;
         let now = crate::channel::now_ms();
         // Handled ones need no reminder, now or later.
         for mention in &mut self.unanswered {
@@ -402,7 +402,7 @@ impl MainWindow {
         let Some(oldest) = due.first().map(|index| self.unanswered[*index].clone()) else {
             return;
         };
-        let body = if self.settings.read(cx).get().notification_text {
+        let body = if crate::settings::get(cx).notification_text {
             oldest.body.clone()
         } else {
             String::new()

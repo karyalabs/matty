@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable,
@@ -24,7 +24,7 @@ use super::settings_pages::{Section, section_list};
 use crate::actions::{self, CloseWindow, FocusSearch};
 use crate::fields::TextEntity as _;
 use crate::settings::{SettingsChanged, SettingsStore};
-use crate::style::{self, TypeStyleExt as _, col, metrics, muted_icon, row, scaled};
+use crate::style::{self, TypeStyleExt as _, col, glyph, metrics, muted_icon, row, scaled};
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
@@ -467,15 +467,16 @@ impl Render for SettingsView {
                         .aria_label(t!("prefs-sections"))
                         .size(ButtonSize::Icon)
                         .variant(ButtonVariant::Ghost)
-                        .child(
-                            lucide(if self.sections_open {
+                        .child(glyph(
+                            if self.sections_open {
                                 LucideIcon::X
                             } else {
                                 LucideIcon::Menu
-                            })
-                            .size(scaled(&theme, metrics::ICON))
-                            .text_color(theme.colors.foreground),
-                        )
+                            },
+                            metrics::ICON,
+                            theme.colors.foreground,
+                            &theme,
+                        ))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.sections_open = !this.sections_open;
                             cx.notify();

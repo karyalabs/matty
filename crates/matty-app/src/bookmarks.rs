@@ -29,7 +29,7 @@ use crate::t;
 use crate::ui::{
     attachment::{Attachment, AttachmentStatus},
     button::{Button, ButtonSize, ButtonVariant, style_button},
-    dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
+    dialog::{DialogHandle, dialog, dialog_popup},
     field::Field,
     input::{InputEvent, InputState},
     menu::{Menu, MenuItem, MenuState},
@@ -450,17 +450,17 @@ impl Render for BookmarkEditor {
                 t!("bookmark-emoji-link-hint")
             });
         col(&theme, 4.)
-            .child(
-                col(&theme, 1.)
-                    .child(dialog_title("bookmark.edit.title", cx).child(self.title()))
-                    .child(dialog_description("bookmark.edit.description", cx).child(
-                        if self.file.is_some() {
-                            t!("bookmark-file-hint")
-                        } else {
-                            t!("bookmark-hint")
-                        },
-                    )),
-            )
+            .child(crate::style::heading(
+                &theme,
+                "bookmark.edit",
+                self.title(),
+                if self.file.is_some() {
+                    t!("bookmark-file-hint")
+                } else {
+                    t!("bookmark-hint")
+                },
+                cx,
+            ))
             .when(!self.is_file(), |this| this.child(link_field))
             .children(self.file.as_ref().map(|file| {
                 let mut chip = Attachment::new("bookmark.edit.file", file.name.clone())

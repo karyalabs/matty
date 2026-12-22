@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::base::v_flex;
 use gpui_kit::{
     App, ImageSource, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -19,7 +19,7 @@ use matty_api::models::{EmbedKind, MessageAttachment, Post, PostImage};
 use serde_json::Value;
 
 use crate::attachments::PostFile;
-use crate::style::{col, id, row};
+use crate::style::{col, id, muted_icon, row};
 use crate::t;
 use crate::ui::attachment::Attachment;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
@@ -703,11 +703,7 @@ fn image_element(
             cx.stop_propagation();
             on_toggle(!collapsed, window, cx)
         })
-        .child(
-            lucide(icon)
-                .size(theme.space(3.5))
-                .text_color(theme.colors.muted_foreground),
-        );
+        .child(muted_icon(icon, 14., theme));
     let header = row(theme, 1.)
         .max_w(theme.space(120.))
         .child(

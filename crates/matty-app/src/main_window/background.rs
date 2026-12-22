@@ -150,7 +150,7 @@ impl MainWindow {
         if crate::preview::enabled() || crate::demo() {
             return;
         }
-        let servers = self.settings.read(cx).get().servers.clone();
+        let servers = crate::settings::get(cx).servers.clone();
         let saved = |key: &str| servers.iter().any(|server| server.data_key() == key);
         self.watches
             .running
@@ -236,23 +236,20 @@ impl MainWindow {
         };
         let app = matty_notify::AppState {
             dnd: watch.dnd(jiff::Timestamp::now().as_second())
-                || self.settings.read(cx).get().quiet_hours.holds_now()
-                || self
-                    .settings
-                    .read(cx)
-                    .get()
+                || crate::settings::get(cx).quiet_hours.holds_now()
+                || crate::settings::get(cx)
                     .server_paused(data_key, jiff::Timestamp::now().as_millisecond()),
             dnd_allowed: crate::people_lists::DndAllowed::people(cx),
-            show_preview: self.settings.read(cx).get().notification_text
+            show_preview: crate::settings::get(cx).notification_text
                 && !crate::user_notes::sharing(cx),
-            quiet_bots: self.settings.read(cx).get().quiet_bots,
-            keywords_ignored: self.settings.read(cx).get().keywords_ignored.clone(),
+            quiet_bots: crate::settings::get(cx).quiet_bots,
+            keywords_ignored: crate::settings::get(cx).keywords_ignored.clone(),
             ..matty_notify::AppState::default()
         };
         let app = super::sounds::with_local_sounds(app, cx);
         // Only quiet hours, which the summary watches for its end; this
         // server's own Do not disturb isn't.
-        if self.settings.read(cx).get().quiet_hours.holds_now()
+        if crate::settings::get(cx).quiet_hours.holds_now()
             && let Some(held) = crate::paused_summary::held(arrival, &app, data_key)
         {
             self.paused.hold(held);
@@ -260,7 +257,7 @@ impl MainWindow {
         let Some(mut notification) = arrival.decide(app) else {
             return;
         };
-        let settings = self.settings.read(cx).get();
+        let settings = crate::settings::get(cx);
         if let Some(server) = settings
             .servers
             .iter()
@@ -285,7 +282,7 @@ impl MainWindow {
         &self,
         cx: &Context<Self>,
     ) -> Vec<crate::switcher::ServerChannels> {
-        let settings = self.settings.read(cx).get();
+        let settings = crate::settings::get(cx);
         let current = settings.current_server();
         settings
             .servers
@@ -326,10 +323,7 @@ impl MainWindow {
         if self.is_shown(&data_key, cx) {
             return true;
         }
-        let index = self
-            .settings
-            .read(cx)
-            .get()
+        let index = crate::settings::get(cx)
             .servers
             .iter()
             .position(|server| server.data_key() == data_key);
@@ -368,9 +362,7 @@ impl MainWindow {
 
     /// Whether `data_key` names the server the window shows.
     pub(super) fn is_shown(&self, data_key: &str, cx: &Context<Self>) -> bool {
-        self.settings
-            .read(cx)
-            .get()
+        crate::settings::get(cx)
             .account
             .as_ref()
             .is_some_and(|account| account.data_key() == data_key)
@@ -398,7 +390,7 @@ impl MainWindow {
                 // The shown server's own sync asks to sign in again; another
                 // asks when the user switches to it.
                 if !self.is_shown(data_key, cx) {
-                    let settings = self.settings.read(cx).get();
+                    let settings = crate::settings::get(cx);
                     if let Some(account) = settings
                         .servers
                         .iter()

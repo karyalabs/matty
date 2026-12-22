@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::base::v_flex;
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, InteractiveElement as _,
@@ -19,14 +19,14 @@ use matty_sync::IntegrationChange;
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::priority::Features;
 use crate::style::{
-    self, TypeStyleExt as _, col, ghost_sm, id, metrics, muted_icon, outline, outline_sm, primary,
-    scaled,
+    self, TypeStyleExt as _, col, ghost_sm, glyph, id, metrics, muted_icon, outline, outline_sm,
+    primary, scaled,
 };
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     checkbox::Checkbox,
-    dialog::{DialogHandle, dialog_description, dialog_title},
+    dialog::DialogHandle,
     field::Field,
     input::{InputEvent, InputState},
     select::{Select, SelectEvent, SelectItem, SelectState},
@@ -1661,11 +1661,12 @@ impl IntegrationsView {
                     .on_click(cx.listener(|this, _, _, cx| this.validate(cx))),
             )
             .when(self.check == Check::Works, |row| {
-                row.child(
-                    lucide(LucideIcon::CircleCheck)
-                        .size(scaled(&theme, 15.))
-                        .text_color(theme.colors.foreground),
-                )
+                row.child(glyph(
+                    LucideIcon::CircleCheck,
+                    15.,
+                    theme.colors.foreground,
+                    &theme,
+                ))
             })
             .when_some(note, |row, note| {
                 row.child(div().text(style::META, color, &theme).child(note))
@@ -1972,11 +1973,13 @@ impl Render for IntegrationsView {
         );
         col(&theme, 4.)
             .track_focus(&self.focus)
-            .child(
-                col(&theme, 1.)
-                    .child(dialog_title("integrations.title", cx).child(title))
-                    .child(dialog_description("integrations.description", cx).child(description)),
-            )
+            .child(crate::style::heading(
+                &theme,
+                "integrations",
+                title,
+                description,
+                cx,
+            ))
             .when(self.mode == Mode::List, |column| {
                 column.child(tabs.on_change(cx.listener(
                     move |this, value: &SharedString, _, cx| {

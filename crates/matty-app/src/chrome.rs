@@ -159,15 +159,16 @@ pub fn panels(chrome: PaneChrome, separated: bool, cx: &App) -> Option<AnyElemen
                     window.dispatch_action(Box::new(actions::CloseRightPane), cx)
                 }
             })
-            .child(
-                lucide(glyph)
-                    .size(scaled(theme, metrics::ICON))
-                    .text_color(if pressed {
-                        theme.colors.accent_foreground
-                    } else {
-                        theme.colors.muted_foreground
-                    }),
-            );
+            .child(crate::style::glyph(
+                glyph,
+                metrics::ICON,
+                if pressed {
+                    theme.colors.accent_foreground
+                } else {
+                    theme.colors.muted_foreground
+                },
+                theme,
+            ));
         style::tipped(
             SharedString::from(format!("{id}.tooltip")),
             actions::tooltip_text(label, label),
@@ -540,15 +541,16 @@ fn nav_button(
         .aria_label(label)
         .disabled(!enabled)
         .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
-        .child(
-            lucide(glyph)
-                .size(scaled(theme, metrics::ICON))
-                .text_color(if on_page {
-                    theme.colors.muted_foreground
-                } else {
-                    theme.colors.sidebar_muted_foreground()
-                }),
-        );
+        .child(crate::style::glyph(
+            glyph,
+            metrics::ICON,
+            if on_page {
+                theme.colors.muted_foreground
+            } else {
+                theme.colors.sidebar_muted_foreground()
+            },
+            theme,
+        ));
     style::tipped(
         SharedString::from(format!("{id}.tooltip")),
         actions::tooltip_text(label, label),

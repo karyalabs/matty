@@ -2,14 +2,14 @@
 //! opens a list of them, each with Jump, Edit and Discard, and says which
 //! wait for the connection, which for their files and which failed.
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use super::MainWindow;
-use crate::style::{metrics, row, scaled};
+use crate::style::{glyph, metrics, row};
 use crate::t;
 use crate::ui::menu::MenuItem;
 use crate::ui::theme::UiTheme;
@@ -169,13 +169,11 @@ impl MainWindow {
                     .ok();
             });
         }
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                format!("outbox-discarded.{}", send.pending_post_id),
-                notice,
-                cx,
-            )
-        });
+        self.show_notice(
+            format!("outbox-discarded.{}", send.pending_post_id),
+            notice,
+            cx,
+        );
     }
 
     /// "2 messages waiting to send" in the connection banner: a link that
@@ -202,11 +200,12 @@ impl MainWindow {
                 .cursor_pointer()
                 // On the words alone: the menu inside takes the text style.
                 .child(div().underline().child(label))
-                .child(
-                    lucide(LucideIcon::ChevronDown)
-                        .size(scaled(theme, metrics::ICON_TINY))
-                        .text_color(color),
-                )
+                .child(glyph(
+                    LucideIcon::ChevronDown,
+                    metrics::ICON_TINY,
+                    color,
+                    theme,
+                ))
                 .on_click(
                     cx.listener(|this, event: &gpui_kit::ClickEvent, window, cx| {
                         this.open_outbox_menu(event.position(), window, cx)

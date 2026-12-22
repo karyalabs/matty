@@ -48,7 +48,7 @@ use crate::settings::{ClockFormat, MessageDisplay, SendKey, SettingsChanged, Set
 use crate::sidebar::{ChannelKind, ChannelRow};
 use crate::style::{
     self, Palette, TypeStyleExt as _, actions_row, col, ghost_icon, ghost_sm, glyph, id, link_sm,
-    link_xs, metrics, muted_icon, outline, outline_sm, row, scaled,
+    link_xs, metrics, muted_icon, one_line, outline, outline_sm, row, scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -211,11 +211,12 @@ pub fn task_marker(done: usize, total: usize, theme: &UiTheme) -> gpui_kit::AnyE
     };
     row(theme, 1.)
         .text(style::META, color, theme)
-        .child(
-            lucide(LucideIcon::ListChecks)
-                .size(scaled(theme, metrics::ICON_TINY))
-                .text_color(color),
-        )
+        .child(glyph(
+            LucideIcon::ListChecks,
+            metrics::ICON_TINY,
+            color,
+            theme,
+        ))
         .child(t!(
             "chan-tasks-done",
             done = done.to_string(),
@@ -5189,15 +5190,16 @@ impl ChannelView {
                         .rounded_full()
                         .shadow_md()
                         .aria_label(t!("chan-mentions-pill-label", count = count))
-                        .child(
-                            lucide(if above {
+                        .child(glyph(
+                            if above {
                                 LucideIcon::ArrowUp
                             } else {
                                 LucideIcon::ArrowDown
-                            })
-                            .size(theme.space(3.5))
-                            .text_color(theme.colors.secondary_foreground),
-                        )
+                            },
+                            14.,
+                            theme.colors.secondary_foreground,
+                            &theme,
+                        ))
                         .child(t!("chan-mentions-pill", count = count))
                         .on_click(cx.listener(|this, _, _, cx| this.next_mention(cx))),
                 ),
@@ -7013,11 +7015,7 @@ impl ChannelView {
             );
         }
         let theme = UiTheme::read(cx).clone();
-        let icon = |icon: LucideIcon| {
-            lucide(icon)
-                .size(theme.space(4.5))
-                .text_color(gpui_kit::white())
-        };
+        let icon = |icon: LucideIcon| glyph(icon, 18., gpui_kit::white(), &theme);
         // Test hooks for the buttons, which carry no selector of their own.
         let hook = |selector: &'static str, button: Button| {
             div()
@@ -10112,7 +10110,7 @@ impl ChannelView {
                 .bg(background)
                 .text_color(foreground)
                 .type_style(style::UI_STRONG, &theme)
-                .child(div().min_w_0().truncate().child(body))
+                .child(one_line(body))
                 .map(|banner| {
                     use crate::ui::tooltip::AnchoredTooltip as _;
                     banner.anchored_tooltip(move |_, cx| {
@@ -10515,11 +10513,12 @@ impl ChannelView {
             button
                 .bg(theme.colors.accent)
                 .text_color(theme.colors.accent_foreground)
-                .child(
-                    lucide(glyph)
-                        .size(scaled(&theme, metrics::ICON))
-                        .text_color(theme.colors.accent_foreground),
-                )
+                .child(crate::style::glyph(
+                    glyph,
+                    metrics::ICON,
+                    theme.colors.accent_foreground,
+                    &theme,
+                ))
         };
         // Members, pinned and files beside the name, as in Mattermost: each
         // opens its panel and shows pressed while it is open.
@@ -10715,15 +10714,16 @@ impl ChannelView {
                                     this.set_favorite(favorite, cx);
                                     cx.emit(ChannelEvent::ToggleFavorite(favorite));
                                 }))
-                                .child(
-                                    lucide(LucideIcon::Star)
-                                        .size(scaled(&theme, metrics::ICON_SMALL))
-                                        .text_color(if channel.favorite {
-                                            Palette::read(cx).away
-                                        } else {
-                                            muted
-                                        }),
-                                ),
+                                .child(glyph(
+                                    LucideIcon::Star,
+                                    metrics::ICON_SMALL,
+                                    if channel.favorite {
+                                        Palette::read(cx).away
+                                    } else {
+                                        muted
+                                    },
+                                    &theme,
+                                )),
                         ))
                     })
                     .children(counts)
@@ -10831,14 +10831,11 @@ impl ChannelView {
         // Keyboard users find the whole header in Channel info.
         .passive()
         .trigger(
-            div()
-                .min_w_0()
-                .truncate()
+            one_line(header_line(channel_id, &text, &theme, cx))
                 .pl(theme.space(2.))
                 .border_l(style::hairline())
                 .border_color(theme.colors.border)
-                .text(style::UI, muted, &theme)
-                .child(header_line(channel_id, &text, &theme, cx)),
+                .text(style::UI, muted, &theme),
         )
         .content(move |_, cx| {
             popover_popup("channel.header.card", t!("chan-header"), cx)
@@ -11457,13 +11454,7 @@ impl ChannelView {
                     .justify_center()
                     .child(muted_icon(LucideIcon::Bot, metrics::ICON_SMALL, &theme)),
             )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .muted(&theme)
-                    .child(label.clone()),
-            )
+            .child(one_line(label.clone()).muted(&theme))
             .child(
                 Button::new(id!(
                     "fold.{}",
@@ -11686,9 +11677,7 @@ impl ChannelView {
             // smaller, regular and quieter (but 4.5:1), on its baseline. In a
             // narrow pane it gives way first, so Follow stays on the row.
             .child(
-                div()
-                    .min_w_0()
-                    .truncate()
+                one_line(last)
                     .type_style(style::META, &theme)
                     .line_height(theme.text(style::UI_STRONG.line))
                     .relative()
@@ -11698,8 +11687,7 @@ impl ChannelView {
                         style::META.size,
                         cx,
                     ))
-                    .text_color(crate::contrast::thread_last_reply(&theme.colors))
-                    .child(last),
+                    .text_color(crate::contrast::thread_last_reply(&theme.colors)),
             )
             .child(
                 div()
@@ -12178,11 +12166,12 @@ impl ChannelView {
                 .py(theme.space(1.))
                 .bg(theme.colors.destructive.opacity(0.08))
                 .text(style::META, theme.colors.foreground, &theme)
-                .child(
-                    lucide(LucideIcon::CircleAlert)
-                        .size(scaled(&theme, metrics::ICON_SMALL))
-                        .text_color(theme.colors.destructive),
-                )
+                .child(glyph(
+                    LucideIcon::CircleAlert,
+                    metrics::ICON_SMALL,
+                    theme.colors.destructive,
+                    &theme,
+                ))
                 .child(
                     div()
                         .fill_w()
@@ -12418,10 +12407,13 @@ impl ChannelView {
                                 .color(theme.colors.primary_foreground)
                                 .into_any_element()
                         } else {
-                            lucide(LucideIcon::SendHorizontal)
-                                .size(scaled(&theme, metrics::ICON))
-                                .text_color(theme.colors.primary_foreground)
-                                .into_any_element()
+                            glyph(
+                                LucideIcon::SendHorizontal,
+                                metrics::ICON,
+                                theme.colors.primary_foreground,
+                                &theme,
+                            )
+                            .into_any_element()
                         }),
                 )
                 // Right-click: send and remind me if no reply (#1601).
@@ -13225,11 +13217,12 @@ impl ChannelView {
                         .shadow_md()
                         .bg(theme.colors.background)
                         .aria_label(t!("chan-jump-back"))
-                        .child(
-                            lucide(LucideIcon::ArrowLeft)
-                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                .text_color(theme.colors.foreground),
-                        )
+                        .child(glyph(
+                            LucideIcon::ArrowLeft,
+                            metrics::ICON_SMALL,
+                            theme.colors.foreground,
+                            &theme,
+                        ))
                         .child(t!("chan-jump-back"))
                         .on_click(cx.listener(|this, _, _, cx| this.jump_back(cx))),
                 ),
@@ -13430,7 +13423,7 @@ fn person_details(person: &crate::profile::UserProfile, cx: &App) -> Option<gpui
                         scaled(&theme, metrics::ICON_SMALL),
                         cx,
                     ))
-                    .child(div().min_w_0().truncate().child(status.text.clone()))
+                    .child(one_line(status.text.clone()))
             }))
             .children(time.map(|time| {
                 row(&theme, 1.)
@@ -13441,7 +13434,7 @@ fn person_details(person: &crate::profile::UserProfile, cx: &App) -> Option<gpui
             .children(
                 // Gives way first when the bar is narrow, rather than
                 // running under the buttons on the right.
-                last_online.map(|label| div().min_w_0().truncate().child(label)),
+                last_online.map(|label| one_line(label)),
             ),
     )
 }
@@ -13587,11 +13580,12 @@ fn dm_notes(
             .when(dnd, |notes| {
                 notes.child(
                     line()
-                        .child(
-                            lucide(LucideIcon::CircleMinus)
-                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                .text_color(theme.colors.destructive),
-                        )
+                        .child(glyph(
+                            LucideIcon::CircleMinus,
+                            metrics::ICON_SMALL,
+                            theme.colors.destructive,
+                            &theme,
+                        ))
                         .child(t!("chan-dm-dnd", name = person.display_name.to_string())),
                 )
             })
@@ -13644,7 +13638,7 @@ pub(crate) fn typing_line(names: &[SharedString], cx: &App) -> gpui_kit::Div {
         .px(theme.space(4.))
         .muted(theme)
         .when(crate::settings::get(cx).show_typing, |line| {
-            line.child(div().min_w_0().truncate().child(typing_text(names)))
+            line.child(one_line(typing_text(names)))
         })
 }
 

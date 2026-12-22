@@ -11,10 +11,7 @@ use gpui_kit::{
 
 use crate::style::{self, TypeStyleExt as _, col, outline, primary};
 use crate::t;
-use crate::ui::{
-    dialog::{DialogHandle, dialog_description, dialog_title},
-    theme::UiTheme,
-};
+use crate::ui::{dialog::DialogHandle, theme::UiTheme};
 
 gpui_kit::actions!(
     matty,
@@ -322,11 +319,13 @@ impl Render for AboutView {
                 }))
         };
         col(&theme, 4.)
-            .child(
-                col(&theme, 1.)
-                    .child(dialog_title("about.title", cx).child(t!("about-title")))
-                    .child(dialog_description("about.description", cx).child(t!("about-detail"))),
-            )
+            .child(crate::style::heading(
+                &theme,
+                "about",
+                t!("about-title"),
+                t!("about-detail"),
+                cx,
+            ))
             .child(
                 col(&theme, 5.)
                     .id("about.body")

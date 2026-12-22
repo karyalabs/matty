@@ -13,7 +13,7 @@ use crate::fields::TextEntity as _;
 use crate::style::{col, outline, primary};
 use crate::t;
 use crate::ui::{
-    dialog::{DialogHandle, dialog_description, dialog_title},
+    dialog::DialogHandle,
     field::Field,
     input::{InputEvent, Textarea, TextareaState},
     select::{Select, SelectEvent, SelectItem, SelectState},
@@ -213,13 +213,13 @@ impl Render for FlagView {
             comment = comment.error(t!("flag-comment-missing"));
         }
         col(&theme, 3.)
-            .child(
-                col(&theme, 1.)
-                    .child(dialog_title("flag.title", cx).child(t!("flag-title")))
-                    .child(
-                        dialog_description("flag.description", cx).child(t!("flag-description")),
-                    ),
-            )
+            .child(crate::style::heading(
+                &theme,
+                "flag",
+                t!("flag-title"),
+                t!("flag-description"),
+                cx,
+            ))
             .children(preview)
             .child(reason)
             .child(comment)

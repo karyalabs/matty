@@ -3,7 +3,7 @@
 //! browser's or an editor's find does. The channel view hosts one over
 //! its transcript, and the thread pane one over its thread (#1498).
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _,
     Subscription, Window, div,
@@ -17,7 +17,7 @@ use gpui_kit::base::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 
 use crate::fields::TextEntity as _;
-use crate::style::{self, TypeStyleExt as _, ghost_icon, id, metrics, scaled};
+use crate::style::{self, TypeStyleExt as _, ghost_icon, glyph, id, metrics, scaled};
 use crate::t;
 use crate::ui::{
     input::{Input, InputEvent, InputState},
@@ -359,15 +359,16 @@ pub fn bar<H: FindHost>(
                 view.update(cx, |this, cx| set_options(this, set(options), cx))
                     .ok();
             })
-            .child(
-                lucide(glyph)
-                    .size(scaled(&theme, metrics::ICON))
-                    .text_color(if on {
-                        theme.colors.accent_foreground
-                    } else {
-                        theme.colors.muted_foreground
-                    }),
-            )
+            .child(crate::style::glyph(
+                glyph,
+                metrics::ICON,
+                if on {
+                    theme.colors.accent_foreground
+                } else {
+                    theme.colors.muted_foreground
+                },
+                &theme,
+            ))
             .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tip.clone(), cx));
         // A click hands typing back to the field, as an editor's find
         // does; from the keyboard the toggle keeps focus.
@@ -400,15 +401,16 @@ pub fn bar<H: FindHost>(
                     .on_change(move |_, _, cx| {
                         view.update(cx, |this, cx| toggle_listing(this, cx)).ok();
                     })
-                    .child(
-                        lucide(LucideIcon::List)
-                            .size(scaled(&theme, metrics::ICON))
-                            .text_color(if listing {
-                                theme.colors.accent_foreground
-                            } else {
-                                theme.colors.muted_foreground
-                            }),
-                    )
+                    .child(glyph(
+                        LucideIcon::List,
+                        metrics::ICON,
+                        if listing {
+                            theme.colors.accent_foreground
+                        } else {
+                            theme.colors.muted_foreground
+                        },
+                        &theme,
+                    ))
                     .anchored_tooltip(move |_, cx| {
                         crate::ui::tooltip::text_tooltip(tip.clone(), cx)
                     }),

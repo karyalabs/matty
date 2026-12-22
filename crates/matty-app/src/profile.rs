@@ -3,7 +3,7 @@
 //! people do from there: message them or mention them. "View profile"
 //! opens the same in the right pane.
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::{
     App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
@@ -11,7 +11,8 @@ use gpui_kit::{
 
 use crate::sidebar::Presence;
 use crate::style::{
-    self, Palette, TypeStyleExt as _, col, ghost_icon, id, metrics, muted_icon, row, scaled,
+    self, Palette, TypeStyleExt as _, col, ghost_icon, glyph, id, metrics, muted_icon, one_line,
+    row, scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -582,11 +583,12 @@ fn find_messages(
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Sm)
             .aria_label(t!("profile-find-messages"))
-            .child(
-                lucide(LucideIcon::Search)
-                    .size(scaled(&theme, metrics::ICON))
-                    .text_color(theme.colors.foreground),
-            )
+            .child(glyph(
+                LucideIcon::Search,
+                metrics::ICON,
+                theme.colors.foreground,
+                &theme,
+            ))
             .child(t!("profile-find-messages"))
             .on_click(move |_, window, cx| {
                 let channel = channel.as_ref().and_then(|channel| channel(cx));
@@ -615,11 +617,12 @@ fn add_to_channel(id: &SharedString, on_add: ProfileAction, cx: &App) -> Button 
         .variant(ButtonVariant::Ghost)
         .size(ButtonSize::Sm)
         .aria_label(t!("profile-add-to-channel"))
-        .child(
-            lucide(LucideIcon::UserPlus)
-                .size(scaled(&theme, metrics::ICON))
-                .text_color(theme.colors.foreground),
-        )
+        .child(glyph(
+            LucideIcon::UserPlus,
+            metrics::ICON,
+            theme.colors.foreground,
+            &theme,
+        ))
         .child(t!("profile-add-to-channel"))
         .on_click(move |_, window, cx| on_add(window, cx))
 }
@@ -690,19 +693,20 @@ fn copy_button(
                 })
                 .detach();
             })
-            .child(
-                lucide(if copied {
+            .child(glyph(
+                if copied {
                     LucideIcon::Check
                 } else {
                     LucideIcon::Copy
-                })
-                .size(scaled(&theme, metrics::ICON_SMALL))
-                .text_color(if copied {
+                },
+                metrics::ICON_SMALL,
+                if copied {
                     theme.colors.success
                 } else {
                     theme.colors.muted_foreground
-                }),
-            ),
+                },
+                &theme,
+            )),
     )
 }
 
@@ -836,13 +840,7 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
                         .flex()
                         .gap(theme.space(1.5))
                         .type_style(style::UI, &theme)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(theme.colors.foreground)
-                                .child(status.text.clone()),
-                        )
+                        .child(one_line(status.text.clone()).text_color(theme.colors.foreground))
                         .children(until.map(|until| {
                             div()
                                 .flex_shrink_0()
@@ -969,11 +967,12 @@ fn buttons(
                     .size(ButtonSize::Sm)
                     .aria_label(t!("profile-edit-title"))
                     .flex_1()
-                    .child(
-                        lucide(LucideIcon::Pencil)
-                            .size(scaled(&theme, metrics::ICON))
-                            .text_color(theme.colors.primary_foreground),
-                    )
+                    .child(glyph(
+                        LucideIcon::Pencil,
+                        metrics::ICON,
+                        theme.colors.primary_foreground,
+                        &theme,
+                    ))
                     .child(t!("profile-edit-title"))
                     .on_click(move |_, window, cx| on_mention(window, cx)),
             )
@@ -983,11 +982,12 @@ fn buttons(
                     .size(ButtonSize::Sm)
                     .aria_label(t!("profile-message-yourself"))
                     .flex_1()
-                    .child(
-                        lucide(LucideIcon::MessageSquare)
-                            .size(scaled(&theme, metrics::ICON))
-                            .text_color(theme.colors.foreground),
-                    )
+                    .child(glyph(
+                        LucideIcon::MessageSquare,
+                        metrics::ICON,
+                        theme.colors.foreground,
+                        &theme,
+                    ))
                     .child(t!("profile-message"))
                     .on_click(move |_, window, cx| on_message(window, cx)),
             );
@@ -1002,11 +1002,12 @@ fn buttons(
                 .size(ButtonSize::Sm)
                 .aria_label(t!("profile-message"))
                 .flex_1()
-                .child(
-                    lucide(LucideIcon::MessageSquare)
-                        .size(scaled(&theme, metrics::ICON))
-                        .text_color(theme.colors.primary_foreground),
-                )
+                .child(glyph(
+                    LucideIcon::MessageSquare,
+                    metrics::ICON,
+                    theme.colors.primary_foreground,
+                    &theme,
+                ))
                 .child(t!("profile-message"))
                 .on_click(move |_, window, cx| on_message(window, cx)),
         )
@@ -1016,11 +1017,12 @@ fn buttons(
                 .size(ButtonSize::Sm)
                 .aria_label(t!("profile-mention"))
                 .flex_1()
-                .child(
-                    lucide(LucideIcon::AtSign)
-                        .size(scaled(&theme, metrics::ICON))
-                        .text_color(theme.colors.foreground),
-                )
+                .child(glyph(
+                    LucideIcon::AtSign,
+                    metrics::ICON,
+                    theme.colors.foreground,
+                    &theme,
+                ))
                 .child(t!("profile-mention"))
                 .on_click(move |_, window, cx| on_mention(window, cx)),
         )

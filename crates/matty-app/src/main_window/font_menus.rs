@@ -138,7 +138,7 @@ impl MainWindow {
     /// Shows the families the theme uses in the menus, as after a font
     /// file chose itself.
     fn show_fonts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let settings = self.settings.read(cx).get().clone();
+        let settings = crate::settings::get(cx).clone();
         for (role, state) in [
             (Role::Interface, self.ui_font.clone()),
             (Role::Code, self.code_font.clone()),
@@ -229,7 +229,7 @@ impl MainWindow {
                 view.update(cx, |this, cx| this.scan_fonts(handle, cx)).ok();
             });
         }
-        let settings = self.settings.read(cx).get().clone();
+        let settings = crate::settings::get(cx).clone();
         let missing = fonts::chosen(&settings, cx).missing;
         let note = |text: SharedString, color| div().text(style::META, color, &theme).child(text);
         let menu = |state: &Entity<SelectState>, label: SharedString| {

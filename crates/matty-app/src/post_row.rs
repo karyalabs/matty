@@ -18,7 +18,9 @@ use crate::channel::{
     queued, queued_marker, quick_reaction_buttons, reaction_tooltip,
 };
 use crate::interactive::{ActionChoice, Menus};
-use crate::style::{self, TypeStyleExt as _, ghost_icon, id, link_sm, outline_sm, row};
+use crate::style::{
+    self, TypeStyleExt as _, ghost_icon, glyph, id, link_sm, muted_icon, outline_sm, row,
+};
 use crate::t;
 use crate::ui::menu::MenuItem;
 use crate::ui::{
@@ -577,11 +579,12 @@ pub(crate) fn post_message<H: PostHost>(
                     .size(ButtonSize::Sm)
                     .child(
                         style::row(&theme, 1.5)
-                            .child(
-                                gpui_icons::lucide(LucideIcon::Video)
-                                    .size(style::scaled(&theme, style::metrics::ICON_SMALL))
-                                    .text_color(theme.colors.foreground),
-                            )
+                            .child(glyph(
+                                LucideIcon::Video,
+                                style::metrics::ICON_SMALL,
+                                theme.colors.foreground,
+                                &theme,
+                            ))
                             .child(provider.join_label()),
                     )
                     .on_click(move |_, _, cx| {
@@ -778,11 +781,12 @@ fn waiting_marker<H: PostHost>(id: &str, due_ms: i64, theme: &UiTheme, cx: &App)
         tip,
         row(theme, 1.)
             .text(style::META, muted, theme)
-            .child(
-                gpui_icons::lucide(LucideIcon::AlarmClock)
-                    .size(style::scaled(theme, style::metrics::ICON_TINY))
-                    .text_color(muted),
-            )
+            .child(glyph(
+                LucideIcon::AlarmClock,
+                style::metrics::ICON_TINY,
+                muted,
+                theme,
+            ))
             .child(t!("nudge-marker")),
     )
     .into_any_element()
@@ -801,11 +805,7 @@ fn edit_tool(
         id!("{prefix}.{name}.tip"),
         label.clone(),
         ghost_icon(id!("{prefix}.{name}"), label)
-            .child(
-                gpui_icons::lucide(icon)
-                    .size(style::scaled(theme, style::metrics::ICON_SMALL))
-                    .text_color(theme.colors.muted_foreground),
-            )
+            .child(muted_icon(icon, style::metrics::ICON_SMALL, theme))
             .on_click(on_click),
     )
     .into_any_element()

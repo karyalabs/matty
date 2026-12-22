@@ -10,7 +10,9 @@ use gpui_kit::{
     div, prelude::FluentBuilder as _,
 };
 
-use crate::style::{self, TypeStyleExt as _, ghost_icon, id, metrics, muted_icon, scaled};
+use crate::style::{
+    self, TypeStyleExt as _, ghost_icon, glyph, id, metrics, muted_icon, one_line, scaled,
+};
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
@@ -664,15 +666,16 @@ impl DraftsView {
                                         ButtonVariant::Ghost
                                     })
                                     .aria_label(label)
-                                    .child(
-                                        lucide(LucideIcon::Search)
-                                            .size(scaled(&theme, metrics::ICON))
-                                            .text_color(if open {
-                                                theme.colors.foreground
-                                            } else {
-                                                theme.colors.muted_foreground
-                                            }),
-                                    )
+                                    .child(glyph(
+                                        LucideIcon::Search,
+                                        metrics::ICON,
+                                        if open {
+                                            theme.colors.foreground
+                                        } else {
+                                            theme.colors.muted_foreground
+                                        },
+                                        &theme,
+                                    ))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_filter(window, cx)
                                     })),
@@ -811,13 +814,11 @@ impl MessageRow<'_> {
                                     .size(scaled(theme, metrics::ICON_SMALL))
                                     .text_color(muted),
                             )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text(style::UI_STRONG, theme.colors.foreground, theme)
-                                    .child(destination),
-                            ),
+                            .child(one_line(destination).text(
+                                style::UI_STRONG,
+                                theme.colors.foreground,
+                                theme,
+                            )),
                     )
                     .child(
                         div()
@@ -924,11 +925,12 @@ impl Render for DraftsView {
                             .button(
                                 InputGroupButton::new("drafts.filter.clear")
                                     .aria_label(t!("drafts-filter-clear"))
-                                    .child(
-                                        lucide(LucideIcon::X)
-                                            .size(scaled(&theme, metrics::ICON_SMALL))
-                                            .text_color(theme.colors.foreground),
-                                    )
+                                    .child(glyph(
+                                        LucideIcon::X,
+                                        metrics::ICON_SMALL,
+                                        theme.colors.foreground,
+                                        &theme,
+                                    ))
                                     .on_click(cx.listener(move |_, _, window, cx| {
                                         input.update(cx, |input, cx| {
                                             input.set_value("", window, cx);

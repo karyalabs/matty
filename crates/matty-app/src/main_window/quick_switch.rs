@@ -183,21 +183,19 @@ impl MainWindow {
             priority: None,
         });
         let view = cx.weak_entity();
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "switcher-sent",
-                Notice::new(crate::t!("switcher-sent", name = name.to_string()))
-                    .action(crate::t!("switcher-sent-open"), move |window, cx| {
-                        let channel = channel.clone();
-                        view.update(cx, |this, cx| {
-                            this.open_in_focused_pane(channel, window, cx)
-                        })
-                        .ok();
+        self.show_notice(
+            "switcher-sent",
+            Notice::new(crate::t!("switcher-sent", name = name.to_string()))
+                .action(crate::t!("switcher-sent-open"), move |window, cx| {
+                    let channel = channel.clone();
+                    view.update(cx, |this, cx| {
+                        this.open_in_focused_pane(channel, window, cx)
                     })
-                    .timeout(std::time::Duration::from_secs(8)),
-                cx,
-            );
-        });
+                    .ok();
+                })
+                .timeout(std::time::Duration::from_secs(8)),
+            cx,
+        );
     }
 
     pub(super) fn on_switcher_event(
@@ -300,14 +298,12 @@ impl MainWindow {
             .find(|row| &row.id == channel)
             .map(|row| row.name.clone())
             .unwrap_or_else(|| "the channel".into());
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                format!("add-to.{}.{channel}", user.user_id),
-                crate::ui::toast::Notice::new(format!("Added {} to #{name}", user.display_name))
-                    .timeout(std::time::Duration::from_secs(4)),
-                cx,
-            );
-        });
+        self.show_notice(
+            format!("add-to.{}.{channel}", user.user_id),
+            crate::ui::toast::Notice::new(format!("Added {} to #{name}", user.display_name))
+                .timeout(std::time::Duration::from_secs(4)),
+            cx,
+        );
     }
 
     /// Shows the server with rail key `server`, then its `channel`: at

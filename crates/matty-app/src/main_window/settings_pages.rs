@@ -988,9 +988,9 @@ impl MainWindow {
         preferences: impl FnOnce(&Settings) -> Vec<Preference>,
         cx: &mut Context<Self>,
     ) {
-        let before = self.settings.read(cx).get().clone();
+        let before = crate::settings::get(cx).clone();
         crate::settings::change(cx, change);
-        let after = self.settings.read(cx).get().clone();
+        let after = crate::settings::get(cx).clone();
         if after == before {
             return;
         }
@@ -1044,7 +1044,7 @@ impl MainWindow {
         let Some(format) = features.names else {
             return;
         };
-        if self.settings.read(cx).get().name_format != format {
+        if crate::settings::get(cx).name_format != format {
             crate::settings::change(cx, |s| s.name_format = format);
         }
     }
@@ -1071,7 +1071,7 @@ impl MainWindow {
         // out; writing settings reapplies the theme.
         if changed || !signed_in {
             let value = ServerThemes::current_value(cx).map(str::to_owned);
-            if value != self.settings.read(cx).get().mattermost_theme {
+            if value != crate::settings::get(cx).mattermost_theme {
                 crate::settings::change(cx, |s| s.mattermost_theme = value);
             }
         }
@@ -1426,7 +1426,7 @@ impl MainWindow {
         let theme = UiTheme::read(cx).clone();
         let label = t!("prefs-muted-words");
         let view = cx.entity().downgrade();
-        let settings = self.settings.read(cx).get();
+        let settings = crate::settings::get(cx);
         let choices: Vec<(&'static str, SharedString)> = vec![
             ("0", t!("prefs-muted-words-for-good")),
             ("24", t!("prefs-muted-words-for-day")),
@@ -1573,7 +1573,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Group {
-        let settings = self.settings.read(cx).get().clone();
+        let settings = crate::settings::get(cx).clone();
         let account = settings
             .account
             .as_ref()
@@ -1928,7 +1928,7 @@ impl MainWindow {
             .cloned()
             .collect();
         if crate::hidden_users::set_words(words, cx) {
-            let hours = self.settings.read(cx).get().muted_word_hours;
+            let hours = crate::settings::get(cx).muted_word_hours;
             if hours > 0 && !added.is_empty() {
                 let end = crate::channel::now_ms() + i64::from(hours) * 3_600_000;
                 crate::settings::change(cx, |s| {
@@ -1948,7 +1948,7 @@ impl MainWindow {
     /// not on the list, as before the lists load, is left to a later look.
     pub(super) fn expire_muted_words(&mut self, cx: &mut Context<Self>) {
         let now = crate::channel::now_ms();
-        let ends = &self.settings.read(cx).get().muted_word_ends;
+        let ends = &crate::settings::get(cx).muted_word_ends;
         if !ends.iter().any(|(_, end)| *end <= now) {
             return;
         }
@@ -1977,7 +1977,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Row> {
-        let quiet = self.settings.read(cx).get().quiet_hours;
+        let quiet = crate::settings::get(cx).quiet_hours;
         let theme = UiTheme::read(cx).clone();
         let label = t!("prefs-quiet-hours-label");
         let schedule = Row::new("preferences.quiet-hours", label.clone())
@@ -1995,7 +1995,7 @@ impl MainWindow {
         if !quiet.on {
             return vec![schedule];
         }
-        let clock = self.settings.read(cx).get().clock;
+        let clock = crate::settings::get(cx).clock;
         let hours: Vec<(&'static str, SharedString)> = crate::quiet_hours::HOURS
             .iter()
             .map(|value| {
@@ -2065,7 +2065,7 @@ impl MainWindow {
 
     /// Screen sharing's part in quiet time.
     fn sharing_rows(&self, cx: &App) -> [Row; 2] {
-        let (settings, usual) = (self.settings.read(cx).get(), Settings::default());
+        let (settings, usual) = (crate::settings::get(cx), Settings::default());
         [
             self.local_row(
                 "preferences.sharing-quiet",
@@ -2181,7 +2181,7 @@ impl MainWindow {
     ) -> Row {
         Row::new(id, title.clone()).description(detail).control(
             Switch::new(id!("{id}.switch"))
-                .checked((switch.is)(self.settings.read(cx).get()))
+                .checked((switch.is)(crate::settings::get(cx)))
                 .aria_label(title)
                 .on_change(cx.listener(move |this, &on, _, cx| this.set_switch(switch, on, cx))),
         )
@@ -2222,7 +2222,7 @@ impl MainWindow {
                 ),
             ];
         }
-        let settings = self.settings.read(cx).get().clone();
+        let settings = crate::settings::get(cx).clone();
         let download_folder = settings
             .download_folder
             .clone()
@@ -2386,7 +2386,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Vec<Group> {
         let theme = UiTheme::read(cx).clone();
-        let settings = self.settings.read(cx).get().clone();
+        let settings = crate::settings::get(cx).clone();
         let display = selects.get(
             "preferences.display",
             &[
@@ -3112,7 +3112,7 @@ impl MainWindow {
     /// What the user typed in for messages to use: their meeting link,
     /// their lists of people, and links for issue keys.
     fn links_group(&self, cx: &mut Context<Self>) -> Group {
-        let settings = self.settings.read(cx).get();
+        let settings = crate::settings::get(cx);
         let (issue_link, rules) = (
             !settings.issue_link.is_empty(),
             !settings.link_rules.is_empty(),
@@ -3345,7 +3345,7 @@ impl MainWindow {
     fn mention_list_rows(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let theme = UiTheme::read(cx).clone();
         let label = t!("prefs-mention-lists");
-        let lists = self.settings.read(cx).get().mention_lists.clone();
+        let lists = crate::settings::get(cx).mention_lists.clone();
         let labels: Vec<String> = lists
             .iter()
             .map(crate::settings::MentionList::label)
@@ -3409,7 +3409,7 @@ impl MainWindow {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
-        let kept = self.settings.read(cx).get().mention_lists.clone();
+        let kept = crate::settings::get(cx).mention_lists.clone();
         let Some(added) = crate::settings::MentionList::shared(&text, &kept) else {
             self.push_error(t!("prefs-mention-lists-invalid").to_string(), cx);
             return;
@@ -3433,7 +3433,7 @@ impl MainWindow {
             self.push_error(t!("prefs-mention-lists-invalid").to_string(), cx);
             return;
         };
-        let lists = &self.settings.read(cx).get().mention_lists;
+        let lists = &crate::settings::get(cx).mention_lists;
         let replaces = lists.iter().any(|kept| kept.name == list.name);
         if !replaces && lists.len() >= crate::settings::MENTION_LISTS_MAX {
             self.push_error(t!("prefs-mention-lists-full").to_string(), cx);
@@ -3449,7 +3449,7 @@ impl MainWindow {
 
     /// Which buttons a message's hover toolbar holds (#1663).
     fn hover_button_rows(&self, cx: &App) -> Vec<Row> {
-        let buttons = self.settings.read(cx).get().hover_buttons;
+        let buttons = crate::settings::get(cx).hover_buttons;
         type Write = fn(&mut Settings, bool);
         let rows: [(&'static str, &'static str, SharedString, bool, Write); 6] = [
             (
@@ -3519,7 +3519,7 @@ impl MainWindow {
     fn link_rule_rows(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let theme = UiTheme::read(cx).clone();
         let label = t!("prefs-link-rules");
-        let rules = self.settings.read(cx).get().link_rules.clone();
+        let rules = crate::settings::get(cx).link_rules.clone();
         let labels: Vec<String> = rules.iter().map(crate::settings::LinkRule::label).collect();
         let store = self.settings.clone();
         let kept = Row::new("preferences.link-rules", label.clone())
@@ -3567,7 +3567,7 @@ impl MainWindow {
     fn category_rules_row(&self, cx: &mut Context<Self>) -> Row {
         let theme = UiTheme::read(cx).clone();
         let label = t!("prefs-category-rules");
-        let rules = self.settings.read(cx).get().category_rules.clone();
+        let rules = crate::settings::get(cx).category_rules.clone();
         let labels: Vec<String> = rules
             .iter()
             .map(crate::settings::CategoryRule::label)
@@ -3603,7 +3603,7 @@ impl MainWindow {
             self.push_error(t!("prefs-category-rules-invalid").to_string(), cx);
             return;
         };
-        let rules = &self.settings.read(cx).get().category_rules;
+        let rules = &crate::settings::get(cx).category_rules;
         let replaces = rules.iter().any(|kept| kept.prefix == rule.prefix);
         if !replaces && rules.len() >= crate::settings::CATEGORY_RULES_MAX {
             self.push_error(t!("prefs-category-rules-full").to_string(), cx);
@@ -3652,7 +3652,7 @@ impl MainWindow {
             self.push_error(t!("prefs-link-rules-invalid").to_string(), cx);
             return false;
         };
-        let rules = &self.settings.read(cx).get().link_rules;
+        let rules = &crate::settings::get(cx).link_rules;
         let kept = rules
             .iter()
             .filter(|kept| !added.iter().any(|rule| rule.prefix == kept.prefix))
@@ -3853,7 +3853,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Vec<Group> {
         let theme = UiTheme::read(cx).clone();
-        let local = self.settings.read(cx).get().clone();
+        let local = crate::settings::get(cx).clone();
         let usual = Settings::default();
         let dnd = self.dnd_row(cx).account().also(t!("prefs-status"));
         let dnd_reply = self
@@ -4326,7 +4326,7 @@ impl MainWindow {
                 );
             }
             if features.email_batching && on("email", true) {
-                let interval = self.settings.read(cx).get().email_interval;
+                let interval = crate::settings::get(cx).email_interval;
                 let how_often = selects.get(
                     "preferences.email-interval",
                     &[
@@ -4505,7 +4505,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Vec<Group> {
         let theme = UiTheme::read(cx).clone();
-        let settings = self.settings.read(cx).get().clone();
+        let settings = crate::settings::get(cx).clone();
         let level = selects.get(
             "preferences.log-detail",
             &super::LOG_LEVELS.map(|(_, value, label)| (value, SharedString::from(label))),
@@ -4592,9 +4592,9 @@ impl MainWindow {
                             "preferences.reset-appearance.button",
                             t!("prefs-reset-button"),
                         )
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_click(cx.listener(|_, _, _, cx| {
                             // At once, with Undo (#2145).
-                            let before = this.settings.read(cx).get().clone();
+                            let before = crate::settings::get(cx).clone();
                             crate::settings::change(cx, reset_appearance);
                             super::style_library::say_with_undo(
                                 t!("prefs-reset-appearance-done"),
@@ -5260,7 +5260,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Vec<Group> {
         let theme = UiTheme::read(cx).clone();
-        let settings = self.settings.read(cx).get().clone();
+        let settings = crate::settings::get(cx).clone();
         let store = self.settings.clone();
         let theme_value: SharedString = match settings.theme {
             ThemeChoice::System => "system",
@@ -5599,7 +5599,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Group {
         let theme = UiTheme::read(cx).clone();
-        let settings = self.settings.read(cx).get().clone();
+        let settings = crate::settings::get(cx).clone();
         let usual = Settings::default();
         let dm_value = match settings.visible_dms {
             10 => "10",
@@ -5745,7 +5745,7 @@ impl MainWindow {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Group> {
-        let settings = self.settings.read(cx).get().clone();
+        let settings = crate::settings::get(cx).clone();
         let main = cx.entity().downgrade();
         let model = self.teams_model.read(cx);
         let unread: Vec<_> = model.servers().to_vec();
@@ -5987,15 +5987,9 @@ impl MainWindow {
         key: &SharedString,
         cx: &mut Context<Self>,
     ) -> Entity<MenuState> {
-        let paused = self
-            .settings
-            .read(cx)
-            .get()
-            .server_paused(key, jiff::Timestamp::now().as_millisecond());
-        let style = self
-            .settings
-            .read(cx)
-            .get()
+        let paused =
+            crate::settings::get(cx).server_paused(key, jiff::Timestamp::now().as_millisecond());
+        let style = crate::settings::get(cx)
             .server_styles
             .get(key.as_ref())
             .cloned();

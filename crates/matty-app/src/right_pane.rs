@@ -34,8 +34,8 @@ use crate::profile::{ProfileActions, UserProfile, profile_card, profile_pane};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
 use crate::sidebar::{ChannelKind, Presence};
 use crate::style::{
-    self, TypeStyleExt as _, col, ghost_icon, ghost_sm, id, link_sm, link_xs, metrics, muted_icon,
-    outline, outline_sm, row, scaled,
+    self, TypeStyleExt as _, col, ghost_icon, ghost_sm, glyph, id, link_sm, link_xs, metrics,
+    muted_icon, one_line, outline, outline_sm, row, scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -3156,11 +3156,7 @@ impl RightPaneView {
                     .size(ButtonSize::Icon)
                     .variant(ButtonVariant::Ghost)
                     .aria_label(t!("file-rename-title"))
-                    .child(
-                        lucide(LucideIcon::Pencil)
-                            .size(theme.space(4.5))
-                            .text_color(gpui_kit::white()),
-                    )
+                    .child(glyph(LucideIcon::Pencil, 18., gpui_kit::white(), &theme))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.lightbox_handle.close(window, cx);
                         this.ask_new_name(&id, window, cx);
@@ -3180,11 +3176,7 @@ impl RightPaneView {
             .size(ButtonSize::Icon)
             .variant(ButtonVariant::Ghost)
             .aria_label(t!("pane-download"))
-            .child(
-                lucide(LucideIcon::Download)
-                    .size(theme.space(4.5))
-                    .text_color(gpui_kit::white()),
-            )
+            .child(glyph(LucideIcon::Download, 18., gpui_kit::white(), &theme))
             .on_click(cx.listener(|this, _, _, cx| {
                 let index = this.lightbox.read(cx).index();
                 match this.lightbox_items.get(index) {
@@ -3205,11 +3197,7 @@ impl RightPaneView {
                     .size(ButtonSize::Icon)
                     .variant(ButtonVariant::Ghost)
                     .aria_label(t!("chan-copy-public-link"))
-                    .child(
-                        lucide(LucideIcon::Link)
-                            .size(theme.space(4.5))
-                            .text_color(gpui_kit::white()),
-                    )
+                    .child(glyph(LucideIcon::Link, 18., gpui_kit::white(), &theme))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(RightPaneEvent::CopyPublicLink(id.clone()));
                     }))
@@ -5151,13 +5139,9 @@ impl RightPaneView {
         if self.offline && !self.loading_older {
             // Not a spinner that never ends: what is cached shows, and the
             // rest when the connection is back (#163).
-            row.child(
-                lucide(LucideIcon::WifiOff)
-                    .size(theme.space(3.5))
-                    .text_color(theme.colors.muted_foreground),
-            )
-            .child(t!("pane-older-offline"))
-            .into_any_element()
+            row.child(muted_icon(LucideIcon::WifiOff, 14., &theme))
+                .child(t!("pane-older-offline"))
+                .into_any_element()
         } else if thread.failed_older {
             row.child(t!("pane-older-failed"))
                 .child(
@@ -5964,13 +5948,7 @@ impl RightPaneView {
                                 .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
                         ))
                     })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text(style::TITLE, theme.colors.foreground, &theme)
-                            .child(title),
-                    )
+                    .child(one_line(title).text(style::TITLE, theme.colors.foreground, &theme))
                     .children(subtitle.map(|text| {
                         div()
                             .id("right-pane.place")
@@ -6429,11 +6407,7 @@ impl RightPaneView {
                 .px(theme.space(4.))
                 .pt(theme.space(2.))
                 .muted(&theme)
-                .child(
-                    lucide(LucideIcon::Hourglass)
-                        .size(theme.space(3.5))
-                        .text_color(theme.colors.muted_foreground),
-                )
+                .child(muted_icon(LucideIcon::Hourglass, 14., &theme))
                 .child(t!("pane-waiting-on", names = names.join(", ")))
                 // The next step: ask them again, by name, where a reply
                 // can be written.
@@ -6459,11 +6433,7 @@ impl RightPaneView {
                         "right-pane.waiting-dismiss",
                         t!("pane-waiting-dismiss-label", names = names.join(", ")),
                     )
-                    .child(
-                        lucide(LucideIcon::X)
-                            .size(theme.space(3.5))
-                            .text_color(theme.colors.muted_foreground),
-                    )
+                    .child(muted_icon(LucideIcon::X, 14., &theme))
                     .on_click(move |_, _, cx| {
                         set_waiting_shown(&root, false, cx);
                         // A mis-click can be undone (#1624).
@@ -6895,10 +6865,13 @@ impl RightPaneView {
                     .color(theme.colors.primary_foreground)
                     .into_any_element()
             } else {
-                lucide(LucideIcon::SendHorizontal)
-                    .size(scaled(&theme, metrics::ICON))
-                    .text_color(theme.colors.primary_foreground)
-                    .into_any_element()
+                glyph(
+                    LucideIcon::SendHorizontal,
+                    metrics::ICON,
+                    theme.colors.primary_foreground,
+                    &theme,
+                )
+                .into_any_element()
             });
         let chips: Vec<Attachment> = self
             .tray
@@ -7228,11 +7201,14 @@ impl RightPaneView {
                         .pt(theme.space(2.))
                         .flex_wrap()
                         .justify_between()
-                        .child(div().min_w_0().truncate().muted(&theme).child(t!(
-                            "pane-search-count",
-                            count = shown.len(),
-                            query = model.query.to_string(),
-                        )))
+                        .child(
+                            one_line(t!(
+                                "pane-search-count",
+                                count = shown.len(),
+                                query = model.query.to_string(),
+                            ))
+                            .muted(&theme),
+                        )
                         .when(!shown.is_empty(), |row| {
                             row.child(
                                 h_flex()
@@ -7757,12 +7733,7 @@ impl RightPaneView {
                                                 },
                                             ),
                                         )
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .truncate()
-                                                .child(format!("· {}", found.day)),
-                                        ),
+                                        .child(one_line(format!("· {}", found.day))),
                                 )
                                 .child(
                                     link_xs(
@@ -8015,11 +7986,12 @@ impl RightPaneView {
                     .child(
                         row(&theme, 1.)
                             .text_color(theme.colors.link())
-                            .child(
-                                lucide(LucideIcon::MessageSquare)
-                                    .size(scaled(&theme, metrics::ICON_SMALL))
-                                    .text_color(theme.colors.link()),
-                            )
+                            .child(glyph(
+                                LucideIcon::MessageSquare,
+                                metrics::ICON_SMALL,
+                                theme.colors.link(),
+                                &theme,
+                            ))
                             .child(t!("chan-replies", count = summary.count)),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -8205,11 +8177,7 @@ impl RightPaneView {
                         .button(
                             InputGroupButton::new("right-pane.filter.clear")
                                 .aria_label(t!("pane-filter-clear"))
-                                .child(
-                                    lucide(LucideIcon::X)
-                                        .size(theme.space(3.5))
-                                        .text_color(theme.colors.foreground),
-                                )
+                                .child(glyph(LucideIcon::X, 14., theme.colors.foreground, theme))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.list_filter.update(cx, |input, cx| {
                                         input.set_value("", window, cx);
@@ -8584,11 +8552,7 @@ impl RightPaneView {
                             .when(!model.query.is_empty(), |row| {
                                 row.child(
                                     ghost_icon("right-pane.search-reset", t!("pane-search-reset"))
-                                        .child(
-                                            lucide(LucideIcon::X)
-                                                .size(theme.space(4.))
-                                                .text_color(muted),
-                                        )
+                                        .child(glyph(LucideIcon::X, 16., muted, &theme))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.search
                                                 .update(cx, |input, cx| input.focus(window, cx));
@@ -9334,26 +9298,21 @@ impl RightPaneView {
                             .child(
                                 style::row(&theme, 2.)
                                     .min_w_0()
-                                    .child(
-                                        lucide(if is_pinned {
+                                    .child(glyph(
+                                        if is_pinned {
                                             LucideIcon::Pin
                                         } else {
                                             LucideIcon::Clock
-                                        })
-                                        .size(theme.space(4.))
-                                        .text_color(muted),
-                                    )
+                                        },
+                                        16.,
+                                        muted,
+                                        &theme,
+                                    ))
                                     .map(|label| match &name {
                                         // The name, then the query it runs (#1884).
                                         Some(name) => label
                                             .child(div().flex_shrink_0().child(name.clone()))
-                                            .child(
-                                                div()
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .text_color(muted)
-                                                    .child(query.clone()),
-                                            ),
+                                            .child(one_line(query.clone()).text_color(muted)),
                                         None => label.child(div().truncate().child(query.clone())),
                                     }),
                             )
@@ -9368,11 +9327,7 @@ impl RightPaneView {
                             id!("right-pane.{list}.{index}.name"),
                             t!("pane-search-name"),
                         )
-                        .child(
-                            lucide(LucideIcon::Pencil)
-                                .size(theme.space(3.5))
-                                .text_color(muted),
-                        )
+                        .child(glyph(LucideIcon::Pencil, 14., muted, &theme))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.start_naming(rename.clone(), window, cx)
                         }))
@@ -9397,15 +9352,16 @@ impl RightPaneView {
                                 t!("pane-search-pin")
                             },
                         )
-                        .child(
-                            lucide(if is_pinned {
+                        .child(glyph(
+                            if is_pinned {
                                 LucideIcon::PinOff
                             } else {
                                 LucideIcon::Pin
-                            })
-                            .size(theme.space(3.5))
-                            .text_color(muted),
-                        )
+                            },
+                            14.,
+                            muted,
+                            &theme,
+                        ))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             let toggle = toggle.clone();
                             crate::settings::change(cx, |settings| {
@@ -9727,11 +9683,12 @@ impl RightPaneView {
             // header and purpose are edited.
             div().flex_none().child(
                 ghost_icon(id!("{group}.edit"), label)
-                    .child(
-                        lucide(LucideIcon::Pencil)
-                            .size(scaled(&theme, metrics::ICON_SMALL))
-                            .text_color(muted),
-                    )
+                    .child(glyph(
+                        LucideIcon::Pencil,
+                        metrics::ICON_SMALL,
+                        muted,
+                        &theme,
+                    ))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(RightPaneEvent::EditChannel(edited.clone(), field))
                     })),
@@ -9910,11 +9867,12 @@ impl RightPaneView {
                 .aria_label(text.clone())
                 .child(
                     row(&theme, 1.5)
-                        .child(
-                            lucide(glyph)
-                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                .text_color(if on { theme.colors.foreground } else { muted }),
-                        )
+                        .child(crate::style::glyph(
+                            glyph,
+                            metrics::ICON_SMALL,
+                            if on { theme.colors.foreground } else { muted },
+                            &theme,
+                        ))
                         .child(text),
                 )
         };
@@ -10043,11 +10001,12 @@ impl RightPaneView {
                         .child(
                             row(&theme, 1.5)
                                 .text_color(theme.colors.destructive)
-                                .child(
-                                    lucide(LucideIcon::LogOut)
-                                        .size(scaled(&theme, metrics::ICON_SMALL))
-                                        .text_color(theme.colors.destructive),
-                                )
+                                .child(glyph(
+                                    LucideIcon::LogOut,
+                                    metrics::ICON_SMALL,
+                                    theme.colors.destructive,
+                                    &theme,
+                                ))
                                 .child(t!("pane-leave")),
                         )
                         .on_click(move |_, window, cx| leave.open(window, cx)),
@@ -10268,11 +10227,12 @@ impl RightPaneView {
                                 .aria_label(t!("pane-add-members"))
                                 .child(
                                     style::row(&theme, 1.)
-                                        .child(
-                                            lucide(LucideIcon::UserPlus)
-                                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                                .text_color(theme.colors.foreground),
-                                        )
+                                        .child(glyph(
+                                            LucideIcon::UserPlus,
+                                            metrics::ICON_SMALL,
+                                            theme.colors.foreground,
+                                            &theme,
+                                        ))
                                         .child(t!("pane-add")),
                                 )
                                 .on_click(cx.listener({
@@ -10581,15 +10541,16 @@ impl RightPaneView {
                             .border_1()
                             .border_color(theme.colors.border)
                             .text(style::META, color, theme)
-                            .child(
-                                lucide(if time.late {
+                            .child(glyph(
+                                if time.late {
                                     LucideIcon::Moon
                                 } else {
                                     LucideIcon::Sun
-                                })
-                                .size(scaled(theme, metrics::ICON_TINY))
-                                .text_color(muted),
-                            )
+                                },
+                                metrics::ICON_TINY,
+                                muted,
+                                theme,
+                            ))
                             .child(t!(
                                 "pane-local-time",
                                 time = clock.format(time.minutes),
@@ -10602,11 +10563,12 @@ impl RightPaneView {
                     h_flex()
                         .gap(theme.space(1.))
                         .text(style::META, muted, theme)
-                        .child(
-                            lucide(LucideIcon::Briefcase)
-                                .size(scaled(theme, metrics::ICON_TINY))
-                                .text_color(muted),
-                        )
+                        .child(glyph(
+                            LucideIcon::Briefcase,
+                            metrics::ICON_TINY,
+                            muted,
+                            theme,
+                        ))
                         .child(match hours {
                             Some((start, end)) => t!(
                                 "pane-work-hours",
@@ -10751,21 +10713,13 @@ impl RightPaneView {
                         theme.colors.background,
                         cx,
                     ))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text(style::UI, theme.colors.foreground, &theme)
-                            .child(row_profile.display_name.clone()),
-                    )
+                    .child(one_line(row_profile.display_name.clone()).text(
+                        style::UI,
+                        theme.colors.foreground,
+                        &theme,
+                    ))
                     .children(crate::profile::note_mark(&row_profile.user_id, cx))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .muted(&theme)
-                            .child(format!("@{}", row_profile.username)),
-                    )
+                    .child(one_line(format!("@{}", row_profile.username)).muted(&theme))
                     .when(managing && (roles || removable), |row| {
                         let (menu_view, menu_profile) = (role_view, role_profile);
                         let menu_channel = role_channel;

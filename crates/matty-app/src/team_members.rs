@@ -12,12 +12,13 @@ use gpui_kit::{
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::profile::UserProfile;
 use crate::style::{
-    self, TypeStyleExt as _, col, ghost_icon, ghost_sm, id, metrics, muted_icon, outline, scaled,
+    self, TypeStyleExt as _, col, ghost_icon, ghost_sm, id, metrics, muted_icon, one_line, outline,
+    scaled,
 };
 use crate::t;
 use crate::ui::{
     badge::{Badge, BadgeVariant},
-    dialog::{DialogHandle, dialog_description, dialog_title},
+    dialog::DialogHandle,
     input::{Input, InputEvent, InputState},
     theme::UiTheme,
 };
@@ -247,13 +248,7 @@ impl TeamMembersView {
                     .text(style::UI, theme.colors.foreground, &theme)
                     .child(profile.display_name.clone()),
             )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .muted(&theme)
-                    .child(format!("@{username}")),
-            )
+            .child(one_line(format!("@{username}")).muted(&theme))
             .when(person.admin, |row| {
                 row.child(
                     Badge::new(t!("pane-admin"))
@@ -355,11 +350,13 @@ impl Render for TeamMembersView {
             t!("team-members-title", team = self.team_name.to_string())
         };
         col(&theme, 4.)
-            .child(
-                col(&theme, 1.)
-                    .child(dialog_title("team-members.title", cx).child(title))
-                    .child(dialog_description("team-members.description", cx).child(description)),
-            )
+            .child(crate::style::heading(
+                &theme,
+                "team-members",
+                title,
+                description,
+                cx,
+            ))
             .child(Input::new(&self.search).aria_label(t!("directory-search-people")))
             .child(
                 col(&theme, 0.5)

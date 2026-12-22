@@ -9,11 +9,7 @@ use gpui_kit::{
 
 use crate::style::{self, TypeStyleExt as _, col, outline, primary};
 use crate::t;
-use crate::ui::{
-    dialog::{DialogHandle, dialog_description, dialog_title},
-    markdown::markdown,
-    theme::UiTheme,
-};
+use crate::ui::{dialog::DialogHandle, markdown::markdown, theme::UiTheme};
 
 /// Larger files open with the system instead.
 pub const MAX_BYTES: u64 = 512 * 1024;
@@ -457,28 +453,28 @@ impl Render for FilePreviewView {
                 })
         });
         col(&theme, 3.)
-            .child(
-                col(&theme, 1.)
-                    .child(dialog_title("file-preview.title", cx).child(self.name.clone()))
-                    .child(dialog_description("file-preview.description", cx).child(
-                        if self.table && !self.code {
-                            match (self.rows_cut, self.columns_cut) {
-                                (Some(rows), true) => {
-                                    t!("file-preview-table-cut", rows = rows, columns = MAX_COLUMNS)
-                                }
-                                (Some(rows), false) => t!("file-preview-rows-cut", rows = rows),
-                                (None, true) => {
-                                    t!("file-preview-columns-cut", columns = MAX_COLUMNS)
-                                }
-                                (None, false) => t!("file-preview-detail"),
-                            }
-                        } else if self.cut {
-                            t!("file-preview-cut", lines = MAX_LINES)
-                        } else {
-                            t!("file-preview-detail")
-                        },
-                    )),
-            )
+            .child(crate::style::heading(
+                &theme,
+                "file-preview",
+                self.name.clone(),
+                if self.table && !self.code {
+                    match (self.rows_cut, self.columns_cut) {
+                        (Some(rows), true) => {
+                            t!("file-preview-table-cut", rows = rows, columns = MAX_COLUMNS)
+                        }
+                        (Some(rows), false) => t!("file-preview-rows-cut", rows = rows),
+                        (None, true) => {
+                            t!("file-preview-columns-cut", columns = MAX_COLUMNS)
+                        }
+                        (None, false) => t!("file-preview-detail"),
+                    }
+                } else if self.cut {
+                    t!("file-preview-cut", lines = MAX_LINES)
+                } else {
+                    t!("file-preview-detail")
+                },
+                cx,
+            ))
             .child(
                 div()
                     .id("file-preview.body")

@@ -31,7 +31,7 @@ impl MainWindow {
         if let Some(Destination::Server(index)) = destination {
             self.switch_server(index, window, cx);
             // A server whose session is gone asks to sign in instead.
-            if self.settings.read(cx).get().current_server() == Some(index) {
+            if crate::settings::get(cx).current_server() == Some(index) {
                 self.triage_on_load = Some(step);
                 return;
             }

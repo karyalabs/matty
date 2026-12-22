@@ -199,17 +199,12 @@ impl MainWindow {
             &crate::clock::now(),
             crate::settings::ClockFormat::current(cx),
         );
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "scheduled",
-                crate::ui::toast::Notice::new(format!(
-                    "Message scheduled for {}",
-                    when.to_lowercase()
-                ))
+        self.show_notice(
+            "scheduled",
+            crate::ui::toast::Notice::new(format!("Message scheduled for {}", when.to_lowercase()))
                 .timeout(std::time::Duration::from_secs(4)),
-                cx,
-            );
-        });
+            cx,
+        );
     }
 
     /// "See all" above a composer: the Scheduled tab of Drafts.

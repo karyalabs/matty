@@ -16,7 +16,7 @@ use crate::fields::TextEntity as _;
 use crate::menu_commands;
 use crate::priority::{Choice, Features};
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
-use crate::style::{actions_row, link_xs, muted_icon, outline, row};
+use crate::style::{actions_row, link_xs, muted_icon, one_line, outline, row};
 use crate::t;
 use crate::ui::menu::MenuItem;
 
@@ -1273,7 +1273,7 @@ impl ChannelView {
     pub(super) fn reach_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::style::{TypeStyleExt as _, metrics};
         use gpui_icons::LucideIcon;
-        use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, div};
+        use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _};
         let channel = self.model.as_ref()?;
         if !matches!(
             channel.kind,
@@ -1327,7 +1327,7 @@ impl ChannelView {
                 .pb(theme.space(1.5))
                 .muted(theme)
                 .child(muted_icon(LucideIcon::Bell, metrics::ICON_TINY, theme))
-                .child(div().min_w_0().truncate().child(line))
+                .child(one_line(line))
                 .into_any_element(),
         )
     }
@@ -1339,7 +1339,7 @@ impl ChannelView {
         use crate::style::{TypeStyleExt as _, metrics};
 
         use gpui_icons::LucideIcon;
-        use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, div};
+        use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _};
         let channel = self.model.as_ref()?;
         if !matches!(channel.kind, super::ChannelKind::Direct { .. }) || self.draft_len == 0 {
             return None;
@@ -1384,7 +1384,7 @@ impl ChannelView {
                 .pb(theme.space(1.5))
                 .muted(theme)
                 .child(muted_icon(LucideIcon::Clock, metrics::ICON_TINY, theme))
-                .child(div().min_w_0().truncate().child(line))
+                .child(one_line(line))
                 .child(
                     link_xs("composer.time-hint.add", crate::t!("chan-time-add")).on_click(
                         move |_, window, cx| {
@@ -1775,7 +1775,7 @@ impl ChannelView {
                         .flex_shrink_0()
                         .text_color(theme.colors.muted_foreground),
                 )
-                .child(gpui_kit::div().min_w_0().truncate().child(first))
+                .child(one_line(first))
                 .anchored_tooltip(move |_, cx| {
                     crate::ui::tooltip::text_tooltip(note.clone().into(), cx)
                 })

@@ -114,7 +114,7 @@ impl MainWindow {
     /// Updates the app icon badge (#141); signed out, the sidebar is
     /// loading and the badge clears.
     pub(super) fn update_badge(&mut self, cx: &mut Context<Self>) {
-        let settings = self.settings.read(cx).get();
+        let settings = crate::settings::get(cx);
         let (count_wide, unread_dot) = (settings.badge_muted_channel_wide, settings.unread_badge);
         let rail = self.teams_model.read(cx);
         let sidebar = self.sidebar.read(cx).model();
@@ -169,10 +169,7 @@ impl MainWindow {
         if servers.is_empty() {
             return;
         }
-        let shown_key = self
-            .settings
-            .read(cx)
-            .get()
+        let shown_key = crate::settings::get(cx)
             .account
             .as_ref()
             .map(crate::settings::SavedAccount::data_key);

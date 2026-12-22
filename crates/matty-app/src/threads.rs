@@ -16,8 +16,8 @@ use crate::fields::TextEntity as _;
 use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView, ThreadModel};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
 use crate::style::{
-    self, TypeStyleExt as _, col, ghost_sm, id, link_sm, link_xs, metrics, muted_icon, outline_sm,
-    scaled,
+    self, TypeStyleExt as _, col, ghost_sm, glyph, id, link_sm, link_xs, metrics, muted_icon,
+    one_line, outline_sm, scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -914,7 +914,7 @@ impl ThreadsView {
                     metrics::ICON_SMALL,
                     &theme,
                 ))
-                .child(div().min_w_0().truncate().child(t!(
+                .child(one_line(t!(
                     "threads-quiet-count",
                     count = count,
                     days = QUIET_DAYS
@@ -1551,11 +1551,12 @@ impl ThreadsView {
                             .variant(ButtonVariant::Outline)
                             .size(ButtonSize::IconSm)
                             .aria_label(t!("threads-options"))
-                            .child(
-                                lucide(LucideIcon::Ellipsis)
-                                    .size(scaled(&theme, metrics::ICON_SMALL))
-                                    .text_color(theme.colors.foreground),
-                            )
+                            .child(glyph(
+                                LucideIcon::Ellipsis,
+                                metrics::ICON_SMALL,
+                                theme.colors.foreground,
+                                &theme,
+                            ))
                             .opens_menu()
                             .on_click(cx.listener(
                                 move |this, event: &gpui_kit::ClickEvent, window, cx| {
@@ -1858,13 +1859,7 @@ fn root_preview(
                 )
                 .flex_shrink_0(),
             )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(theme.colors.foreground)
-                    .child(file.name.clone()),
-            )
+            .child(one_line(file.name.clone()).text_color(theme.colors.foreground))
             .child(
                 div()
                     .flex_shrink_0()

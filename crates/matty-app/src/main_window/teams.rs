@@ -239,7 +239,7 @@ impl MainWindow {
             && !self.sidebar.read(cx).model().categories.is_empty()
             && let Some(live) = &self.live
         {
-            let settings = self.settings.read(cx).get();
+            let settings = crate::settings::get(cx);
             let saved = settings.opens_on.get(&self.shown_server(cx));
             if let Some(row) = saved
                 .and_then(|id| live.row(id))
@@ -291,7 +291,7 @@ impl MainWindow {
         live: &mut crate::live::Live,
         cx: &gpui_kit::App,
     ) {
-        let Some(last) = self.settings.read(cx).get().last_places.get(server) else {
+        let Some(last) = crate::settings::get(cx).last_places.get(server) else {
             return;
         };
         if !last.team.is_empty() {
@@ -541,7 +541,7 @@ mod tests {
         view: &gpui_kit::Entity<super::MainWindow>,
         cx: &mut gpui_kit::VisualTestContext,
     ) -> crate::settings::Settings {
-        view.update(cx, |this, cx| this.settings.read(cx).get().clone())
+        view.update(cx, |_, cx| crate::settings::get(cx).clone())
     }
 
     fn signed_in() -> crate::settings::Settings {

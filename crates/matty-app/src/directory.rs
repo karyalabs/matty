@@ -1,7 +1,7 @@
 //! Browse channels (PLAN §3 M1 "Finding people and channels"): the team's
 //! public channels in a dialog, with search and Join.
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
@@ -14,7 +14,7 @@ use crate::profile::UserProfile;
 use crate::sidebar::Presence;
 use crate::style::{
     self, Palette, TypeStyleExt as _, actions_row, col, ghost, glyph, id, link_sm, metrics,
-    muted_icon, outline, outline_sm, primary, scaled,
+    muted_icon, one_line, outline, outline_sm, primary, scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -526,11 +526,12 @@ impl BrowseView {
                                     style::row(&theme, 0.5)
                                         .flex_shrink_0()
                                         .text(style::META, muted, &theme)
-                                        .child(
-                                            lucide(LucideIcon::BellOff)
-                                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                                .text_color(muted),
-                                        )
+                                        .child(glyph(
+                                            LucideIcon::BellOff,
+                                            metrics::ICON_SMALL,
+                                            muted,
+                                            &theme,
+                                        ))
                                         .child(t!("browse-muted")),
                                 )
                             })
@@ -539,11 +540,12 @@ impl BrowseView {
                                     style::row(&theme, 0.5)
                                         .flex_shrink_0()
                                         .text(style::META, theme.colors.success, &theme)
-                                        .child(
-                                            lucide(LucideIcon::Check)
-                                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                                .text_color(theme.colors.success),
-                                        )
+                                        .child(glyph(
+                                            LucideIcon::Check,
+                                            metrics::ICON_SMALL,
+                                            theme.colors.success,
+                                            &theme,
+                                        ))
                                         .child(t!("browse-joined")),
                                 )
                             }),
@@ -1167,20 +1169,12 @@ impl NewMessageView {
             .child(
                 v_flex()
                     .fill_w()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text(style::UI_STRONG, theme.colors.foreground, &theme)
-                            .child(profile.display_name.clone()),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .muted(&theme)
-                            .child(format!("@{username}")),
-                    ),
+                    .child(one_line(profile.display_name.clone()).text(
+                        style::UI_STRONG,
+                        theme.colors.foreground,
+                        &theme,
+                    ))
+                    .child(one_line(format!("@{username}")).muted(&theme)),
             )
             .when(!compact, |row| {
                 row.when_some(profile.position.clone(), |row, position| {
@@ -1244,11 +1238,13 @@ impl Render for NewMessageView {
             t!("new-message-group-room", count = GROUP_MAX_OTHERS - count)
         };
         col(&theme, 4.)
-            .child(
-                col(&theme, 1.)
-                    .child(dialog_title("new-message.title", cx).child(t!("new-message-title")))
-                    .child(dialog_description("new-message.description", cx).child(note)),
-            )
+            .child(crate::style::heading(
+                &theme,
+                "new-message",
+                t!("new-message-title"),
+                note,
+                cx,
+            ))
             .when(count > 0, |this| this.child(self.picked(cx)))
             .child(Input::new(&self.search).aria_label(t!("directory-search-people")))
             .child(directory_virtual_list(
@@ -1937,13 +1933,7 @@ impl AddMembersView {
                 14.,
                 &theme,
             ))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text(style::UI, theme.colors.foreground, &theme)
-                    .child(name.clone()),
-            )
+            .child(one_line(name.clone()).text(style::UI, theme.colors.foreground, &theme))
     }
 
     /// The team's invite link, once the server answered.
@@ -2099,21 +2089,15 @@ impl AddMembersView {
                             .centered()
                             .child(muted_icon(LucideIcon::ListChecks, 14., &theme)),
                     )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text(
-                                style::UI,
-                                if count > 0 {
-                                    theme.colors.foreground
-                                } else {
-                                    theme.colors.muted_foreground
-                                },
-                                &theme,
-                            )
-                            .child(label),
-                    ),
+                    .child(one_line(label).text(
+                        style::UI,
+                        if count > 0 {
+                            theme.colors.foreground
+                        } else {
+                            theme.colors.muted_foreground
+                        },
+                        &theme,
+                    )),
             )
             .when(!missing.is_empty(), |list| {
                 list.child(
@@ -2166,13 +2150,7 @@ impl AddMembersView {
                     .text(style::UI, theme.colors.foreground, &theme)
                     .child(group.display_name.clone()),
             )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .muted(&theme)
-                    .child(format!("@{}", group.name)),
-            )
+            .child(one_line(format!("@{}", group.name)).muted(&theme))
             .child(div().flex_1())
             .child(div().flex_shrink_0().muted(&theme).child(if pending {
                 t!("add-members-group-finding")
@@ -2327,20 +2305,12 @@ impl AddMembersView {
                         &profile.user_id,
                         cx,
                     ))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text(style::UI, theme.colors.foreground, &theme)
-                            .child(profile.display_name.clone()),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .muted(&theme)
-                            .child(format!("@{username}")),
-                    ),
+                    .child(one_line(profile.display_name.clone()).text(
+                        style::UI,
+                        theme.colors.foreground,
+                        &theme,
+                    ))
+                    .child(one_line(format!("@{username}")).muted(&theme)),
             )
             .child(
                 div()
@@ -2382,20 +2352,12 @@ impl AddMembersView {
                 &profile.user_id,
                 cx,
             ))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text(style::UI, theme.colors.foreground, &theme)
-                    .child(profile.display_name.clone()),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .muted(&theme)
-                    .child(format!("@{username}")),
-            )
+            .child(one_line(profile.display_name.clone()).text(
+                style::UI,
+                theme.colors.foreground,
+                &theme,
+            ))
+            .child(one_line(format!("@{username}")).muted(&theme))
     }
 }
 
@@ -2517,11 +2479,13 @@ impl Render for AddMembersView {
             )
         };
         col(&theme, 4.)
-            .child(
-                col(&theme, 1.)
-                    .child(dialog_title("add-members.title", cx).child(title))
-                    .child(dialog_description("add-members.description", cx).child(description)),
-            )
+            .child(crate::style::heading(
+                &theme,
+                "add-members",
+                title,
+                description,
+                cx,
+            ))
             .when(
                 team.as_ref().is_some_and(|team| !team.channels.is_empty()),
                 |dialog| dialog.child(self.invite_as(as_guest, cx)),
@@ -3104,14 +3068,13 @@ impl Render for JoinTeamView {
             }
         }
         col(&theme, 4.)
-            .child(
-                col(&theme, 1.)
-                    .child(dialog_title("join-team.title", cx).child(t!("teams-join-title")))
-                    .child(
-                        dialog_description("join-team.description", cx)
-                            .child(t!("teams-join-description", server = server)),
-                    ),
-            )
+            .child(crate::style::heading(
+                &theme,
+                "join-team",
+                t!("teams-join-title"),
+                t!("teams-join-description", server = server),
+                cx,
+            ))
             .when(searchable, |body| {
                 body.child(Input::new(&self.search).aria_label(t!("teams-join-search")))
             })

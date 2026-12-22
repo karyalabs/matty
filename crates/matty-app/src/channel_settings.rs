@@ -13,14 +13,15 @@ use gpui_kit::{
 use crate::channel::{ChannelNotifications, NotifyLevel};
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{
-    self, TypeStyleExt as _, actions_row, col, ghost, id, metrics, outline, primary, row, scaled,
+    self, TypeStyleExt as _, actions_row, col, ghost, id, metrics, one_line, outline, primary, row,
+    scaled,
 };
 use crate::t;
 use crate::ui::{
     alert::{Alert, AlertVariant},
     collapsible::collapsible,
     color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState, ColorSwatch, Oklch},
-    dialog::{DialogHandle, dialog_description, dialog_title},
+    dialog::DialogHandle,
     field::Field,
     input::{Input, InputEvent, InputState},
     input_group::{InputGroup, InputGroupAddon, InputGroupText},
@@ -422,14 +423,13 @@ impl Render for ChannelEditView {
             input = input.description(count);
         }
         col(&theme, 4.)
-            .child(
-                col(&theme, 1.)
-                    .child(dialog_title("channel.edit.title", cx).child(field.title()))
-                    .child(
-                        dialog_description("channel.edit.description", cx)
-                            .child(field.description()),
-                    ),
-            )
+            .child(crate::style::heading(
+                &theme,
+                "channel.edit",
+                field.title(),
+                field.description(),
+                cx,
+            ))
             .child(input)
             .children(self.url_field(&theme, cx))
             .children(self.header_preview(&theme, cx))
@@ -670,7 +670,7 @@ impl BannerView {
                         .bg(background)
                         .text_color(foreground)
                         .type_style(style::UI_STRONG, theme)
-                        .child(div().min_w_0().truncate().child(plain)),
+                        .child(one_line(plain)),
                 )
                 .into_any_element(),
         )
@@ -706,17 +706,13 @@ impl Render for BannerView {
         });
         let switch_title = t!("channel-banner-enable");
         col(&theme, 4.)
-            .child(
-                col(&theme, 1.)
-                    .child(
-                        dialog_title("channel.banner-edit.title", cx)
-                            .child(t!("channel-banner-title")),
-                    )
-                    .child(
-                        dialog_description("channel.banner-edit.description", cx)
-                            .child(t!("channel-banner-description")),
-                    ),
-            )
+            .child(crate::style::heading(
+                &theme,
+                "channel.banner-edit",
+                t!("channel-banner-title"),
+                t!("channel-banner-description"),
+                cx,
+            ))
             .child(
                 row(&theme, 4.)
                     .justify_between()
@@ -1325,19 +1321,16 @@ impl Render for NotificationsView {
             );
         col(&theme, 5.)
             .fill_h()
-            .child(
-                col(&theme, 1.)
-                    .child(
-                        dialog_title("channel.notifications.title", cx)
-                            .child(t!("channel-notifications-title")),
-                    )
-                    .child(
-                        dialog_description("channel.notifications.description", cx).child(t!(
-                            "channel-notifications-description",
-                            channel = self.channel.to_string()
-                        )),
-                    ),
-            )
+            .child(crate::style::heading(
+                &theme,
+                "channel.notifications",
+                t!("channel-notifications-title"),
+                t!(
+                    "channel-notifications-description",
+                    channel = self.channel.to_string()
+                ),
+                cx,
+            ))
             .child(
                 col(&theme, 5.)
                     .id("channel.notifications.body")

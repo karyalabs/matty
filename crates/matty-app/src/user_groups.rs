@@ -17,14 +17,15 @@ use matty_api::models::Group;
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::profile::UserProfile;
 use crate::style::{
-    self, TypeStyleExt as _, col, id, metrics, muted_icon, outline, outline_sm, primary, scaled,
+    self, TypeStyleExt as _, col, id, metrics, muted_icon, one_line, outline, outline_sm, primary,
+    scaled,
 };
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonVariant},
     checkbox::Checkbox,
     composer::ComposerSuggestion,
-    dialog::{DialogHandle, dialog_description, dialog_title},
+    dialog::DialogHandle,
     field::Field,
     input::{Input, InputEvent, InputState},
     tabs::{Tab, Tabs},
@@ -260,13 +261,7 @@ impl UserGroupsView {
                     .text(style::UI, theme.colors.foreground, &theme)
                     .child(group.display_name.clone()),
             )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .muted(&theme)
-                    .child(format!("@{}", group.name)),
-            )
+            .child(one_line(format!("@{}", group.name)).muted(&theme))
             .child(div().flex_1())
             .child(
                 div()
@@ -356,14 +351,13 @@ impl Render for UserGroupsView {
         let any_archived =
             !UserGroups::archived(cx).is_empty() || self.showing == Showing::Archived;
         col(&theme, 4.)
-            .child(
-                col(&theme, 1.)
-                    .child(dialog_title("user-groups.title", cx).child(t!("user-groups-title")))
-                    .child(
-                        dialog_description("user-groups.description", cx)
-                            .child(t!("user-groups-description")),
-                    ),
-            )
+            .child(crate::style::heading(
+                &theme,
+                "user-groups",
+                t!("user-groups-title"),
+                t!("user-groups-description"),
+                cx,
+            ))
             .child(
                 Tabs::new("user-groups.tabs")
                     .aria_label(t!("user-groups-title"))
@@ -823,13 +817,7 @@ impl GroupEditorView {
                     .text(style::UI, theme.colors.foreground, &theme)
                     .child(person.display_name.clone()),
             )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .muted(&theme)
-                    .child(format!("@{username}")),
-            )
+            .child(one_line(format!("@{username}")).muted(&theme))
     }
 }
 
@@ -889,11 +877,13 @@ impl Render for GroupEditorView {
             .collect();
         let nobody = self.tried && self.picked.is_empty();
         col(&theme, 4.)
-            .child(
-                col(&theme, 1.)
-                    .child(dialog_title("group-editor.title", cx).child(title))
-                    .child(dialog_description("group-editor.description", cx).child(description)),
-            )
+            .child(crate::style::heading(
+                &theme,
+                "group-editor",
+                title,
+                description,
+                cx,
+            ))
             .child(name_field)
             .child(handle_field)
             .child(

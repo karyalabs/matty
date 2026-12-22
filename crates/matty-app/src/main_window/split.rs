@@ -496,10 +496,7 @@ impl MainWindow {
             return;
         }
         self.split.restored = Some(server.clone());
-        let saved = self
-            .settings
-            .read(cx)
-            .get()
+        let saved = crate::settings::get(cx)
             .splits
             .iter()
             .find(|place| place.server == server)
@@ -722,7 +719,7 @@ impl MainWindow {
                 super::channel_pane(&self.channel)
             };
         }
-        let settings = self.settings.read(cx).get();
+        let settings = crate::settings::get(cx);
         let server = self.split_server();
         let ratio = settings
             .splits

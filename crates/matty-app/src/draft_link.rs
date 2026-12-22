@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 
 use crate::embeds::{LinkCard, first_link};
-use crate::style::id;
+use crate::style::{id, muted_icon};
 
 /// How long typing pauses before the draft's link is asked about.
 pub const PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
@@ -104,11 +104,11 @@ impl DraftLink {
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)
                     .aria_label(crate::t!("embed-use-title-label"))
-                    .child(
-                        gpui_icons::lucide(gpui_icons::LucideIcon::Link)
-                            .size(crate::style::scaled(&theme, crate::style::metrics::ICON))
-                            .text_color(theme.colors.muted_foreground),
-                    )
+                    .child(muted_icon(
+                        gpui_icons::LucideIcon::Link,
+                        crate::style::metrics::ICON,
+                        &theme,
+                    ))
                     .child(crate::t!("embed-use-title"))
                     .on_click(on_title),
             )

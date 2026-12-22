@@ -11,7 +11,7 @@ use crate::actions::{format_keys, shortcut_for};
 use crate::style::{self, TypeStyleExt as _, col, primary};
 use crate::t;
 use crate::ui::{
-    dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
+    dialog::{DialogHandle, dialog, dialog_popup},
     markdown::markdown,
     scroll_area::ScrollArea,
     theme::UiTheme,
@@ -183,14 +183,13 @@ impl Render for MessagingHelpView {
             .ok();
         });
         col(&theme, 3.)
-            .child(
-                col(&theme, 1.)
-                    .child(dialog_title("messaging-help.title", cx).child(t!("help-title")))
-                    .child(
-                        dialog_description("messaging-help.description", cx)
-                            .child(t!("help-description")),
-                    ),
-            )
+            .child(crate::style::heading(
+                &theme,
+                "messaging-help",
+                t!("help-title"),
+                t!("help-description"),
+                cx,
+            ))
             .child(pages)
             // A ScrollArea, as Settings' pages: a bare scrolling div draws
             // no scrollbar, so a long page gave no sign there was more.

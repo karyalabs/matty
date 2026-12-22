@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ui::avatar::Avatar;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
+use crate::ui::dialog::{dialog_description, dialog_title};
 use crate::ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
@@ -536,6 +537,27 @@ pub fn actions_row(theme: &UiTheme) -> Div {
         .justify_end()
         .gap(theme.space(2.))
         .pt(theme.space(2.))
+}
+
+/// Text on one line that ends in an ellipsis where it doesn't fit.
+#[track_caller]
+pub fn one_line(text: impl IntoElement) -> Div {
+    div().min_w_0().truncate().child(text)
+}
+
+/// A dialog's title over the line that explains it, `{dialog}.title` and
+/// `{dialog}.description` by id.
+#[track_caller]
+pub fn heading(
+    theme: &UiTheme,
+    dialog: &str,
+    title: impl IntoElement,
+    description: impl IntoElement,
+    cx: &App,
+) -> Div {
+    col(theme, 1.)
+        .child(dialog_title(id!("{dialog}.title"), cx).child(title))
+        .child(dialog_description(id!("{dialog}.description"), cx).child(description))
 }
 
 /// `icon` in `color`, `size` px wide at zoom 1.

@@ -40,10 +40,7 @@ impl MainWindow {
         if self.start_live(account, window, cx) {
             return true;
         }
-        let opens_on = self
-            .settings
-            .read(cx)
-            .get()
+        let opens_on = crate::settings::get(cx)
             .opens_on
             .get(&account.data_key())
             .cloned();
@@ -185,7 +182,7 @@ impl MainWindow {
             }
             return;
         }
-        let settings = self.settings.read(cx).get();
+        let settings = crate::settings::get(cx);
         if settings.current_server() == Some(index) {
             return;
         }
@@ -234,7 +231,7 @@ impl MainWindow {
         if crate::preview::enabled() {
             return;
         }
-        let settings = self.settings.read(cx).get();
+        let settings = crate::settings::get(cx);
         let Some(account) = settings.servers.get(index).cloned() else {
             return;
         };
@@ -356,7 +353,7 @@ impl MainWindow {
             let current = self.teams_model.read(cx).current_server().or(Some(0));
             (servers, current)
         } else {
-            let settings = self.settings.read(cx).get();
+            let settings = crate::settings::get(cx);
             let count_wide = settings.badge_muted_channel_wide;
             let current = settings.current_server();
             let servers = settings
@@ -423,14 +420,11 @@ impl MainWindow {
                 } else {
                     crate::t!("teams-unmuted", team = name.to_string())
                 };
-                self.toasts.update(cx, |toasts, cx| {
-                    toasts.push(
-                        "team-muted",
-                        crate::ui::toast::Notice::new(text)
-                            .timeout(std::time::Duration::from_secs(4)),
-                        cx,
-                    );
-                });
+                self.show_notice(
+                    "team-muted",
+                    crate::ui::toast::Notice::new(text).timeout(std::time::Duration::from_secs(4)),
+                    cx,
+                );
                 self.update_badge(cx);
             }
         }
@@ -441,7 +435,7 @@ impl MainWindow {
     /// link. From Settings, Settings closes so the dialog is in front.
     pub(super) fn join_team(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let url = {
-            let settings = self.settings.read(cx).get();
+            let settings = crate::settings::get(cx);
             settings
                 .current_server()
                 .and_then(|index| settings.servers.get(index))

@@ -6,14 +6,14 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::{
     App, Context, ElementId, Entity, ExternalPaths, Image, ImageFormat, ImageSource,
     InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
-use crate::style::{self, TypeStyleExt as _, col, id, muted_icon, scaled};
+use crate::style::{self, TypeStyleExt as _, col, glyph, id, muted_icon};
 use crate::t;
 pub use crate::ui::attachment::AttachmentStatus;
 use crate::ui::{
@@ -1200,10 +1200,13 @@ pub fn upload_tray(
     };
     let notice = tray.notice().cloned().map(|notice| {
         line(
-            lucide(LucideIcon::CircleExclamationPoint)
-                .size(scaled(&theme, 14.))
-                .text_color(theme.colors.destructive)
-                .into_any_element(),
+            glyph(
+                LucideIcon::CircleExclamationPoint,
+                14.,
+                theme.colors.destructive,
+                &theme,
+            )
+            .into_any_element(),
             notice,
             theme.colors.destructive,
         )

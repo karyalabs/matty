@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 
 use crate::menu_commands;
-use crate::style::{self, Palette, TypeStyleExt as _, id, metrics, outline_sm, scaled};
+use crate::style::{self, Palette, TypeStyleExt as _, glyph, id, metrics, outline_sm, scaled};
 use crate::t;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
@@ -2322,11 +2322,12 @@ impl SidebarView {
             .px(theme.space(2.))
             .text(style::TITLE, theme.colors.sidebar_foreground, &theme)
             .child(self.team_name.clone())
-            .child(
-                lucide(LucideIcon::ChevronDown)
-                    .size(scaled(&theme, metrics::ICON_SMALL))
-                    .text_color(theme.colors.sidebar_muted_foreground()),
-            )
+            .child(glyph(
+                LucideIcon::ChevronDown,
+                metrics::ICON_SMALL,
+                theme.colors.sidebar_muted_foreground(),
+                &theme,
+            ))
     }
 
     /// The server button (docs/specs/sidebar-places-and-switching.md §6),
@@ -2350,11 +2351,12 @@ impl SidebarView {
         let loading = self.model.loading;
         let button_theme = theme.clone();
         let compose = Menu::new(&self.menu, t!("sidebar-new"))
-            .trigger(
-                lucide(LucideIcon::SquarePen)
-                    .size(scaled(&theme, metrics::ICON))
-                    .text_color(theme.colors.sidebar_muted_foreground()),
-            )
+            .trigger(glyph(
+                LucideIcon::SquarePen,
+                metrics::ICON,
+                theme.colors.sidebar_muted_foreground(),
+                &theme,
+            ))
             .trigger_style_with(move |button| {
                 style_button(
                     button.aria_label(t!("sidebar-new-label")).disabled(loading),
@@ -2479,15 +2481,16 @@ impl SidebarView {
             .on_change(|_, window, cx| {
                 window.dispatch_action(Box::new(crate::actions::UnreadsFilter), cx)
             })
-            .child(
-                lucide(LucideIcon::ListFilter)
-                    .size(scaled(&theme, metrics::ICON))
-                    .text_color(if on {
-                        theme.colors.sidebar_foreground
-                    } else {
-                        quiet
-                    }),
-            )
+            .child(glyph(
+                LucideIcon::ListFilter,
+                metrics::ICON,
+                if on {
+                    theme.colors.sidebar_foreground
+                } else {
+                    quiet
+                },
+                &theme,
+            ))
             .when(waiting, |toggle| {
                 toggle.child(
                     div()
@@ -2526,11 +2529,12 @@ impl SidebarView {
             .on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(crate::actions::ToggleSidebar), cx)
             })
-            .child(
-                lucide(LucideIcon::X)
-                    .size(scaled(&theme, metrics::ICON))
-                    .text_color(theme.colors.sidebar_muted_foreground()),
-            );
+            .child(glyph(
+                LucideIcon::X,
+                metrics::ICON,
+                theme.colors.sidebar_muted_foreground(),
+                &theme,
+            ));
         crate::ui::title_bar::window_drag_area(
             "sidebar.drawer-top.drag",
             h_flex()
@@ -2566,11 +2570,12 @@ impl SidebarView {
             .on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(crate::actions::OpenSettings), cx)
             })
-            .child(
-                lucide(LucideIcon::SlidersHorizontal)
-                    .size(scaled(&theme, metrics::ICON))
-                    .text_color(theme.colors.sidebar_muted_foreground()),
-            );
+            .child(glyph(
+                LucideIcon::SlidersHorizontal,
+                metrics::ICON,
+                theme.colors.sidebar_muted_foreground(),
+                &theme,
+            ));
         style::row(&theme, 0.5)
             .h(scaled(&theme, 48.))
             .w_full()
@@ -2623,15 +2628,16 @@ impl SidebarView {
             scroll.set_offset(offset);
             cx.notify();
         }))
-        .child(
-            lucide(if up {
+        .child(glyph(
+            if up {
                 LucideIcon::ArrowUp
             } else {
                 LucideIcon::ArrowDown
-            })
-            .size(scaled(&theme, metrics::ICON_TINY))
-            .text_color(theme.colors.primary_foreground),
-        )
+            },
+            metrics::ICON_TINY,
+            theme.colors.primary_foreground,
+            &theme,
+        ))
         .child(label);
         div().centered().h(scaled(&theme, PILL_ROOM)).child(pill)
     }
@@ -2864,11 +2870,12 @@ impl SidebarView {
                     .type_style(style::META, &theme)
                     .on_click(cx.listener(|this, _, _, cx| this.set_unreads_only(false, cx)))
                     .child(t!("sidebar-unread-only"))
-                    .child(
-                        lucide(LucideIcon::X)
-                            .size(scaled(&theme, metrics::ICON_TINY))
-                            .text_color(theme.colors.secondary_foreground),
-                    ),
+                    .child(glyph(
+                        LucideIcon::X,
+                        metrics::ICON_TINY,
+                        theme.colors.secondary_foreground,
+                        &theme,
+                    )),
             )
     }
 
@@ -2908,11 +2915,12 @@ impl SidebarView {
         div()
             .size(scaled(theme, metrics::ROW_SLOT))
             .centered()
-            .child(
-                lucide(LucideIcon::Pencil)
-                    .size(scaled(theme, metrics::ICON))
-                    .text_color(theme.colors.sidebar_muted_foreground()),
-            )
+            .child(glyph(
+                LucideIcon::Pencil,
+                metrics::ICON,
+                theme.colors.sidebar_muted_foreground(),
+                theme,
+            ))
     }
 
     /// The icon slot: `#` and lock for channels, an avatar with a presence
@@ -3137,9 +3145,12 @@ impl SidebarView {
                     .child(
                         // Still, not pulsing: an animation would redraw the
                         // window every frame for as long as anyone types.
-                        lucide(LucideIcon::MessageCircleMore)
-                            .size(scaled(&theme, metrics::ICON_SMALL))
-                            .text_color(theme.colors.sidebar_foreground.opacity(0.7)),
+                        glyph(
+                            LucideIcon::MessageCircleMore,
+                            metrics::ICON_SMALL,
+                            theme.colors.sidebar_foreground.opacity(0.7),
+                            &theme,
+                        ),
                     )
                     .into_any_element(),
             );
@@ -3210,11 +3221,12 @@ impl SidebarView {
             t!("sidebar-row-options", name = row.name.to_string()),
             cx,
         )
-        .child(
-            lucide(LucideIcon::Ellipsis)
-                .size(scaled(&theme, metrics::ICON_SMALL))
-                .text_color(theme.colors.sidebar_muted_foreground()),
-        )
+        .child(glyph(
+            LucideIcon::Ellipsis,
+            metrics::ICON_SMALL,
+            theme.colors.sidebar_muted_foreground(),
+            &theme,
+        ))
         .opens_menu()
         .on_click(
             cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
@@ -3306,11 +3318,12 @@ impl SidebarView {
                     div()
                         .size(scaled(&theme, metrics::ROW_SLOT))
                         .centered()
-                        .child(
-                            lucide(glyph)
-                                .size(scaled(&theme, metrics::ICON))
-                                .text_color(theme.colors.sidebar_muted_foreground()),
-                        ),
+                        .child(crate::style::glyph(
+                            glyph,
+                            metrics::ICON,
+                            theme.colors.sidebar_muted_foreground(),
+                            &theme,
+                        )),
                 )
                 .type_style(if strong { style::UI_STRONG } else { style::UI }, &theme);
             if selected {
@@ -3454,16 +3467,19 @@ impl SidebarView {
                 // The chevron turns from right to down as the category opens
                 // (DESIGN.md §1 motion), snapping under reduced motion.
                 // Unreads does not collapse; its blank keeps the name in line.
-                lucide(LucideIcon::ChevronRight)
-                    .size(scaled(&theme, metrics::ICON_TINY))
-                    .text_color(if category.kind == CategoryKind::Unreads {
+                glyph(
+                    LucideIcon::ChevronRight,
+                    metrics::ICON_TINY,
+                    if category.kind == CategoryKind::Unreads {
                         gpui_kit::transparent_black().into()
                     } else {
                         theme.colors.sidebar_muted_foreground()
-                    })
-                    .with_transformation(gpui_kit::Transformation::rotate(gpui_kit::radians(
-                        turn * std::f32::consts::FRAC_PI_2,
-                    ))),
+                    },
+                    &theme,
+                )
+                .with_transformation(gpui_kit::Transformation::rotate(
+                    gpui_kit::radians(turn * std::f32::consts::FRAC_PI_2),
+                )),
             )
             .child(div().truncate().child(category.name.clone()))
             .when(unread > 0, |trigger| {
@@ -3491,11 +3507,12 @@ impl SidebarView {
             sidebar_menu_action(id, label, cx)
                 .w(scaled(&theme, 22.))
                 .h(scaled(&theme, 22.))
-                .child(
-                    lucide(glyph)
-                        .size(scaled(&theme, metrics::ICON_SMALL))
-                        .text_color(theme.colors.sidebar_muted_foreground()),
-                )
+                .child(crate::style::glyph(
+                    glyph,
+                    metrics::ICON_SMALL,
+                    theme.colors.sidebar_muted_foreground(),
+                    &theme,
+                ))
         };
         let options_id = category.id.clone();
         let options = ghost(

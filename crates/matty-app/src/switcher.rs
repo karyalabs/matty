@@ -3,7 +3,7 @@
 //! their channels (#90) and, on request, other servers' channels (#206).
 //! Typing filters by name and keyword; Enter opens the highlighted row.
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::InteractiveElement as _;
 use gpui_kit::base::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 
 use crate::sidebar::{ChannelKind, Presence, SidebarModel};
-use crate::style::{self, TypeStyleExt as _, id, row};
+use crate::style::{self, TypeStyleExt as _, id, muted_icon, row};
 use crate::t;
 use crate::ui::{
     badge::Badge,
@@ -1051,11 +1051,11 @@ impl Switcher {
                     .gap(theme.space(2.))
                     .font_weight(gpui_kit::FontWeight::NORMAL)
                     .aria_label(t!("switcher-search"))
-                    .child(
-                        lucide(LucideIcon::TextSearch)
-                            .size(style::scaled(theme, style::metrics::ICON))
-                            .text_color(theme.colors.muted_foreground),
-                    )
+                    .child(muted_icon(
+                        LucideIcon::TextSearch,
+                        style::metrics::ICON,
+                        theme,
+                    ))
                     .child(div().flex_1().text_left().child(t!("switcher-search")))
                     .when_some(keys.filter(|_| !gpui_kit::is_mobile()), |button, keys| {
                         button.child(crate::ui::kbd::Kbd::new(keys))

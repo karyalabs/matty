@@ -4,7 +4,7 @@
 //! server advertises. The view owns the fields; the window owns what
 //! happens on submit, because reaching the server is sync's job.
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
@@ -795,11 +795,14 @@ impl LoginView {
                 .gap(theme.space(2.))
                 .text(style::META, theme.colors.destructive, &theme)
                 .child(
-                    lucide(LucideIcon::CircleExclamationPoint)
-                        .size(scaled(&theme, 14.))
-                        .text_color(theme.colors.destructive)
-                        .flex_shrink_0()
-                        .mt(theme.space(0.5)),
+                    glyph(
+                        LucideIcon::CircleExclamationPoint,
+                        14.,
+                        theme.colors.destructive,
+                        &theme,
+                    )
+                    .flex_shrink_0()
+                    .mt(theme.space(0.5)),
                 )
                 // Wraps inside the card instead of running past it.
                 .child(div().fill_w().child(error))
@@ -1214,11 +1217,12 @@ impl LoginView {
                 this.model.error = None;
                 cx.emit(LoginEvent::Sso(provider));
             }))
-            .child(
-                lucide(LucideIcon::ExternalLink)
-                    .size(scaled(&theme, 14.))
-                    .text_color(theme.colors.primary_foreground),
-            )
+            .child(glyph(
+                LucideIcon::ExternalLink,
+                14.,
+                theme.colors.primary_foreground,
+                &theme,
+            ))
             .child(t!("login-retry"));
         style::col(&theme, 4.)
             .children(self.scheme_notice(cx))

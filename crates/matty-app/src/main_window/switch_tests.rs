@@ -341,10 +341,8 @@ fn a_draft_set_aside_during_a_held_switch_belongs_to_the_channel_on_screen(
     });
     cx.run_until_parked();
     let (channel, at) = view
-        .update(cx, |this, cx| {
-            this.settings
-                .read(cx)
-                .get()
+        .update(cx, |_, cx| {
+            crate::settings::get(cx)
                 .drafts_aside
                 .last()
                 .map(|draft| (draft.channel_id.clone(), draft.at))

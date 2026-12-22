@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::{
     AnyElement, App, Global, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
     div, prelude::FluentBuilder as _,
@@ -14,7 +14,7 @@ use gpui_kit::{
 use matty_api::models::{PostMetadata, PostPriority};
 
 use crate::menu_commands;
-use crate::style::{self, TypeStyleExt as _, ghost_icon, id, metrics, row, scaled};
+use crate::style::{self, TypeStyleExt as _, ghost_icon, glyph, id, metrics, one_line, row};
 use crate::t;
 use crate::ui::{
     badge::{Badge, BadgeVariant},
@@ -564,19 +564,20 @@ pub fn ack_bar(
         } else {
             label.clone()
         })
-        .child(
-            lucide(if acked {
+        .child(glyph(
+            if acked {
                 LucideIcon::CircleCheck
             } else {
                 LucideIcon::Check
-            })
-            .size(scaled(&theme, metrics::ICON_SMALL))
-            .text_color(if acked {
+            },
+            metrics::ICON_SMALL,
+            if acked {
                 theme.colors.primary
             } else {
                 theme.colors.foreground
-            }),
-        )
+            },
+            &theme,
+        ))
         .label(label)
         .disabled(!sent || (acked && !undo))
         .on_click(move |_, window, cx| on_ack(!acked, window, cx));
@@ -603,13 +604,7 @@ pub fn ack_bar(
             .child(style::tipped(id!("post.{post_id}.ack.tip"), tip, button))
             .children(people)
             .when(!shown.waiting.is_empty(), |bar| {
-                bar.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .muted(&theme)
-                        .child(waiting_text(&shown.waiting)),
-                )
+                bar.child(one_line(waiting_text(&shown.waiting)).muted(&theme))
             })
             .into_any_element(),
     )
@@ -714,11 +709,12 @@ pub fn composer_button(
             id!("{id}.tip"),
             t!("priority-heading"),
             ghost_icon(id, t!("priority-heading"))
-                .child(
-                    lucide(LucideIcon::CircleExclamationPoint)
-                        .size(scaled(theme, metrics::ICON_SMALL))
-                        .text_color(color),
-                )
+                .child(glyph(
+                    LucideIcon::CircleExclamationPoint,
+                    metrics::ICON_SMALL,
+                    color,
+                    theme,
+                ))
                 .opens_menu()
                 .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
                     on_open(event.position(), window, cx)
