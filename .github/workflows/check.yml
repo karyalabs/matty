@@ -75,9 +75,14 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        env:
+          # Our machines keep target/, so they rebuild only what changed.
+          CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
       - name: cargo test --workspace (after merge only)
         if: github.event_name != 'pull_request'
         run: cargo test --workspace --locked
+        env:
+          CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
       - name: Plain-Rust crates do not depend on GPUI
         run: scripts/check-no-gpui.sh
       - name: The app never opens the database itself
@@ -106,7 +111,11 @@ jobs:
       - name: The app icon compiles with actool
         run: scripts/macos-icon "$RUNNER_TEMP/icon"
       - run: cargo clippy --workspace --all-targets --locked --features matty/runtime_shaders -- -D warnings
+        env:
+          CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
       - run: cargo test --workspace --locked --features matty/runtime_shaders
+        env:
+          CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
 
   deny:
     # About a minute on GitHub's machines. The action runs in a root container,

@@ -53,6 +53,9 @@ jobs:
         with:
           shared-key: linux
       - run: cargo test --workspace --locked
+        env:
+          # The same as check.yml, whose build output this job starts from.
+          CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
 
   macos:
     runs-on: ${{ fromJSON(vars.KARYA_MACOS_RUNNER || '"macos-15"') }}
@@ -72,6 +75,9 @@ jobs:
         with:
           shared-key: macos
       - run: cargo test --workspace --locked --features matty/runtime_shaders
+        env:
+          # The same as check.yml, whose build output this job starts from.
+          CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
       - run: cargo build --release --locked -p matty --features runtime_shaders
       - run: target/release/matty --version
       - name: The development app bundle builds and verifies

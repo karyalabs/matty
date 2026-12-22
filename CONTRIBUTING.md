@@ -4,6 +4,9 @@ The plan of record is [docs/PLAN.md](docs/PLAN.md). Work is tracked as GitHub
 issues: one roadmap issue per milestone, epics under it, and tasks under each
 epic. Pick a task, link it from your pull request with "Closes #N".
 
+[docs/dev-loop.md](docs/dev-loop.md) has the quick ways to see an edit and to
+run the tests it touches.
+
 ## Pull requests
 
 - Keep each pull request to one task.
