@@ -11,7 +11,7 @@ old address, `matty.karyalabs.dev`, redirects every path to the same one under
 | --- | --- |
 | `public/` | The pages, styles, script and fonts. `{{NAME}}` placeholders are filled by the build. |
 | `build.mjs` | Writes `dist/`: copies `public/` into `dist/matty/`, renders the guide, fills in the newest release, and fetches the screenshots. |
-| `guide/` | The user guide, one Markdown page per area, served at `/matty/guide/<page>/`. `guide.mjs` renders it; its Markdown subset is in that file's header, and the build fails on anything outside it or a link to a guide page that doesn't exist. Update the guide in the same pull request as a change people would look up. |
+| `guide/` | The user guide, one Markdown page per area, served at `/matty/guide/<page>/`. `guide.mjs` renders it; its Markdown subset is in that file's header, and the build fails on anything outside it or a link to a guide page that doesn't exist. Update the guide in the same pull request as a change people would look up. The live site shows the latest release's guide, so the update goes out with the release that has the change. |
 | `worker.js` | Answers what no file matches: `/matty/download/<kind>`, `/matty/api/downloads`, the 404 page and the old host's redirect, plus the download counter. |
 | `wrangler.jsonc` | The Worker and its routes. |
 

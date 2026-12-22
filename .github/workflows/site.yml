@@ -38,6 +38,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # The guide describes the version people have, not what is on master
+      # for the next one: it changes with a release. A pull request builds
+      # its own.
+      - name: Take the guide of the latest release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          git fetch --depth 1 origin "refs/tags/$tag"
+          rm -r site/guide
+          git checkout FETCH_HEAD -- site/guide
+          echo "The guide is $tag's."
       - name: Build
         env:
           GITHUB_TOKEN: ${{ github.token }}
