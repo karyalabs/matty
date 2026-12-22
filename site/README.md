@@ -53,6 +53,12 @@ wouldn't send gets 400. `/matty/api/usage` returns the rows, and
 badge for the launch, fetched by the Worker and kept for five minutes, so the
 vote count stays current and browsers never contact Product Hunt.
 
+The 3D blocks on the landing page are shared by the Karya Labs sites and come
+from `karyalabs.dev/stage/1/stage.js` (`karyalabs/karyalabs.dev`, `src/stage/`,
+which documents the `data-stage` attributes). `main.js` loads them when the page
+is idle, and never with reduced motion. A local build has no such file, so the
+page shows its still version there.
+
 The site has no cookies, no analytics and no third-party requests (`/matty/stats`
 also reads the public GitHub releases API from the browser).
 
