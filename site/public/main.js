@@ -88,6 +88,47 @@
     seen.observe(race);
   }
 
+  // The 3D blocks: 1,024 of them build the logo, then fly to each screenshot
+  // and assemble it. The code is shared by the Karya Labs sites and served from
+  // karyalabs.dev/stage/ (karyalabs/karyalabs.dev, src/stage). It loads once the
+  // page is idle, and not with reduced motion, data saving or no WebGL 2;
+  // without it every picture is simply there.
+  const motion = document.querySelector("[data-motion]");
+  if (motion && !matchMedia("(prefers-reduced-motion: reduce)").matches && "WebGL2RenderingContext" in window) {
+    const KEY = "karya-motion";
+    const meter = document.querySelector("[data-meter]");
+    let stage = null;
+    const wanted = () => { try { return localStorage.getItem(KEY) !== "off"; } catch { return true; } };
+    const show = (on) => {
+      motion.hidden = false;
+      motion.setAttribute("aria-pressed", String(on));
+      motion.querySelector("span").textContent = on ? "Motion on" : "Motion off";
+      meter.hidden = !on;
+    };
+    const start = async () => {
+      try { stage = (await import("/stage/1/stage.js")).start(); } catch { return; }
+      show(true);
+    };
+    if (!wanted()) show(false);
+    else if (!navigator.connection?.saveData) {
+      const soon = () => (window.requestIdleCallback ? requestIdleCallback(start, { timeout: 1200 }) : setTimeout(start, 200));
+      if (document.readyState === "complete") soon();
+      else addEventListener("load", soon, { once: true });
+    }
+    motion.addEventListener("click", () => {
+      try { localStorage.setItem(KEY, stage ? "off" : "on"); } catch { /* The choice lasts for this page. */ }
+      if (stage) { stage.stop(); stage = null; show(false); } else start();
+    });
+    let shown = 0;
+    document.addEventListener("stage:frame", ({ detail: s }) => {
+      const now = performance.now();
+      if (now - shown < 180 && !s.asleep) return;
+      shown = now;
+      const text = `${s.blocks.toLocaleString("en")} blocks, ${s.calls} draw ${s.calls === 1 ? "call" : "calls"}, ${s.script.toFixed(1)} ms of script a frame. ${s.asleep ? "Asleep until you move." : "Drawing."}`;
+      if (meter.textContent !== text) meter.textContent = text;
+    });
+  }
+
   if (!os) return;
   const button = document.querySelector("[data-primary]");
   const label = document.querySelector("[data-primary-label]");

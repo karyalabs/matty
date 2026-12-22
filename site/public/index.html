@@ -22,7 +22,7 @@
 <link rel="stylesheet" href="/matty/styles.css?v={{BUILD}}">
 <script src="/matty/main.js?v={{BUILD}}" defer></script>
 </head>
-<body>
+<body class="home">
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="nav">
@@ -47,29 +47,33 @@
 <main id="main">
 
 <section class="hero">
-  <!-- Matty's logo, enlarged until it crops. -->
-  <svg class="arches" viewBox="0 0 100 60" preserveAspectRatio="xMaxYMax slice" aria-hidden="true"><path class="a" d="M30 60V36a24 24 0 0 1 48 0v24z"/><path class="b" d="M56 60V36a24 24 0 0 1 48 0v24z"/><path class="c" d="M56 60V36a24 24 0 0 1 11-20.18A24 24 0 0 1 78 36v24z"/></svg>
   <div class="wrap hero-copy">
-    <p class="eyebrow">{{VERSION}} is out · <a href="https://github.com/karyalabs/matty/blob/master/CHANGELOG.md">What’s new</a></p>
-    <h1>Mattermost, at native speed.</h1>
-    <p class="lede">Matty is a fast, native Mattermost client for macOS, Linux, Windows and the web. One small process, no browser inside. It opens in a fraction of a second and keeps working offline.</p>
-    <div class="cta" data-cta>
+    <p class="eyebrow" data-stage-clear>{{VERSION}} is out · <a href="https://github.com/karyalabs/matty/blob/master/CHANGELOG.md">What’s new</a></p>
+    <h1 data-stage-clear>Mattermost, at native speed.</h1>
+    <p class="lede" data-stage-clear>Matty is a fast, native Mattermost client for macOS, Linux, Windows and the web. One small process, no browser inside. It opens in a fraction of a second and keeps working offline.</p>
+    <div class="cta" data-cta data-stage-clear>
       <a class="btn primary" href="#download" data-primary>
         <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
         <span data-primary-label>Download Matty</span>
       </a>
       <a class="btn" href="https://demo.karyalabs.dev/matty/">Try the demo in your browser</a>
     </div>
-    <p class="fine" data-primary-note>Free and open source. For macOS, Linux and Windows, or <a href="/matty/app/">open it in your browser</a>.</p>
+    <p class="fine" data-primary-note data-stage-clear>Free and open source. For macOS, Linux and Windows, or <a href="/matty/app/">open it in your browser</a>.</p>
     <a class="ph" href="https://www.producthunt.com/products/matty-2">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="/matty/badge/product-hunt-dark.svg">
         <img src="/matty/badge/product-hunt-light.svg" width="250" height="54" alt="Matty, featured on Product Hunt">
       </picture>
     </a>
+    <!-- The switch and its reading belong to the 3D blocks; main.js shows them when those run. -->
+    <div class="motion" data-stage-clear>
+      <button type="button" data-motion aria-pressed="true" hidden><i aria-hidden="true"></i><span>Motion on</span></button>
+      <p data-meter aria-hidden="true" hidden></p>
+    </div>
   </div>
+  <div class="solid hero-solid" data-stage="solid" data-stage-tilt="-12 -26 3"><svg class="art" viewBox="14 24 72 52" data-stage-own aria-hidden="true"><path d="M16 74V50a22 22 0 0 1 44 0v24z" fill="currentColor"/><path d="M40 74V50a22 22 0 0 1 44 0v24z" fill="#FF4F7B"/><path d="M40 74V50a22 22 0 0 1 10-18.44A22 22 0 0 1 60 50v24z" fill="#3D1C7A"/></svg></div>
   <div class="wrap shot-wrap">
-    <figure class="shot hero-shot">
+    <figure class="shot hero-shot" data-stage="flat" data-stage-flight="#ff4f7b,#3d1c7a,#2238c9,#ff4f7b">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="/matty/img/channel-dark-1200.webp 1200w, /matty/img/channel-dark-2400.webp 2400w" sizes="(min-width: 1180px) 1120px, 100vw">
         <img src="/matty/img/channel-light-1200.webp" srcset="/matty/img/channel-light-1200.webp 1200w, /matty/img/channel-light-2400.webp 2400w" sizes="(min-width: 1180px) 1120px, 100vw" width="2400" height="1600" alt="Matty showing the #general channel of a sample workspace, with threads, reactions and a code block" fetchpriority="high">
@@ -78,11 +82,11 @@
   </div>
 </section>
 
-<section class="speed" id="speed">
+<section class="speed ch" id="speed">
   <div class="wrap">
-    <h2>Light on your machine.</h2>
-    <p class="section-lede">Matty is written in Rust on GPUI, the GPU-accelerated framework behind the Zed editor. Measured against Mattermost Desktop 6.3.2 on the same server, with Matty on the slower Mac.</p>
-    <div class="race" data-race>
+    <h2 data-stage-clear>Light on your machine.</h2>
+    <p class="section-lede" data-stage-clear>Matty is written in Rust on GPUI, the GPU-accelerated framework behind the Zed editor. Measured against Mattermost Desktop 6.3.2 on the same server, with Matty on the slower Mac.</p>
+    <div class="race" data-race data-stage-clear>
       <ul>
         <li>
           <h3>First window</h3>
@@ -105,8 +109,18 @@
         <button type="button" class="btn" data-slow="10">10× slower</button>
       </div>
     </div>
+    <div class="memory">
+      <div class="memory-copy">
+        <h3 data-stage-clear>181 MB, not 832.</h3>
+        <p>That is the memory each app holds once it has started. <span class="cubes">Here, every cube is one megabyte.</span></p>
+      </div>
+      <figure class="cubes-chart">
+        <div class="solid" data-stage="solid" data-stage-shape="bars:181,832" data-stage-tilt="14 -24 0" data-stage-flight="#3d5afe,#8a8a90"></div>
+        <svg class="squares" viewBox="0 0 100 45" aria-hidden="true"><rect class="us" x="15" y="24" width="21" height="21" rx="1"/><rect x="52.500" width="45" height="45" rx="1"/></svg>
+        <figcaption><span><b>181 MB</b>Matty</span><span><b>832 MB</b>Mattermost Desktop</span></figcaption>
+      </figure>
+    </div>
     <dl class="stats">
-      <div><dt>Memory after start</dt><dd><b>181 MB</b><span>Desktop uses 832 MB</span></dd></div>
       <div><dt>Processes</dt><dd><b>1</b><span>Desktop runs 10</span></dd></div>
       <div><dt>CPU while idle</dt><dd><b>0.1%</b><span>Desktop uses 2.9%</span></dd></div>
     </dl>
@@ -114,62 +128,70 @@
   </div>
 </section>
 
-<section class="features" id="features">
+<section class="feature ch pink" id="features">
   <div class="wrap">
-    <h2>Everything you do in Mattermost, quicker.</h2>
-
-    <article class="feature">
-      <div class="copy">
-        <h3>Peek before you switch</h3>
-        <p>Rest on an unread channel to read what is new, then mark it read or open it. Pills point at unreads above and below, and a hidden sidebar slides in from the edge.</p>
-      </div>
-      <figure class="shot">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="/matty/img/peek-dark-1200.webp 1200w, /matty/img/peek-dark-2400.webp 2400w" sizes="(min-width: 900px) 720px, 100vw">
-          <img src="/matty/img/peek-light-1200.webp" srcset="/matty/img/peek-light-1200.webp 1200w, /matty/img/peek-light-2400.webp 2400w" sizes="(min-width: 900px) 720px, 100vw" width="2400" height="1600" loading="lazy" alt="A peek card over the sidebar showing unread messages in town-square">
-        </picture>
+    <div class="copy">
+      <h2 data-stage-clear>Peek before you switch</h2>
+      <p data-stage-clear>Rest on an unread channel to read what is new, then mark it read or open it. Pills point at unreads above and below, and a hidden sidebar slides in from the edge.</p>
+    </div>
+    <figure class="shot" data-stage="flat" data-stage-flight="#111114,#3d1c7a,#ffffff,#3d5afe">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="/matty/img/peek-dark-1200.webp 1200w, /matty/img/peek-dark-2400.webp 2400w" sizes="(min-width: 1000px) 62vw, calc(100vw - 32px)">
+        <img src="/matty/img/peek-light-1200.webp" srcset="/matty/img/peek-light-1200.webp 1200w, /matty/img/peek-light-2400.webp 2400w" sizes="(min-width: 1000px) 62vw, calc(100vw - 32px)" width="2400" height="1600" loading="lazy" alt="A peek card over the sidebar showing unread messages in town-square">
+      </picture>
       </figure>
-    </article>
+  </div>
+</section>
 
-    <article class="feature flip">
-      <div class="copy">
-        <h3>Threads beside the channel</h3>
-        <p>Reply and follow without losing your place. Collapsed reply threads, following, and every thread you are in, in one view with an Unread filter.</p>
-      </div>
-      <figure class="shot">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="/matty/img/thread-dark-1200.webp 1200w, /matty/img/thread-dark-2400.webp 2400w" sizes="(min-width: 900px) 720px, 100vw">
-          <img src="/matty/img/thread-light-1200.webp" srcset="/matty/img/thread-light-1200.webp 1200w, /matty/img/thread-light-2400.webp 2400w" sizes="(min-width: 900px) 720px, 100vw" width="2400" height="1600" loading="lazy" alt="A thread open beside its channel">
-        </picture>
+<section class="feature ch violet">
+  <div class="wrap">
+    <div class="copy">
+      <h2 data-stage-clear>Threads beside the channel</h2>
+      <p data-stage-clear>Reply and follow without losing your place. Collapsed reply threads, following, and every thread you are in, in one view with an Unread filter.</p>
+    </div>
+    <figure class="shot" data-stage="flat" data-stage-flight="#ff4f7b,#3d5afe,#7a52d8,#ff4f7b">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="/matty/img/thread-dark-1200.webp 1200w, /matty/img/thread-dark-2400.webp 2400w" sizes="(min-width: 1000px) 62vw, calc(100vw - 32px)">
+        <img src="/matty/img/thread-light-1200.webp" srcset="/matty/img/thread-light-1200.webp 1200w, /matty/img/thread-light-2400.webp 2400w" sizes="(min-width: 1000px) 62vw, calc(100vw - 32px)" width="2400" height="1600" loading="lazy" alt="A thread open beside its channel">
+      </picture>
       </figure>
-    </article>
+  </div>
+</section>
 
-    <article class="feature">
-      <div class="copy">
-        <h3>Jump anywhere</h3>
-        <p>Press <kbd>Ctrl</kbd> <kbd>K</kbd>, or <kbd>⌘</kbd> <kbd>K</kbd> on a Mac, to find any channel or person across teams and servers, unreads first. Mattermost’s keyboard shortcuts work too.</p>
-      </div>
-      <figure class="shot">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="/matty/img/switcher-dark-1200.webp 1200w, /matty/img/switcher-dark-2400.webp 2400w" sizes="(min-width: 900px) 720px, 100vw">
-          <img src="/matty/img/switcher-light-1200.webp" srcset="/matty/img/switcher-light-1200.webp 1200w, /matty/img/switcher-light-2400.webp 2400w" sizes="(min-width: 900px) 720px, 100vw" width="2400" height="1600" loading="lazy" alt="The quick switcher listing unread channels across teams">
-        </picture>
+<section class="feature ch blue">
+  <div class="wrap">
+    <div class="copy">
+      <h2 data-stage-clear>Jump anywhere</h2>
+      <p data-stage-clear>Press <kbd>Ctrl</kbd> <kbd>K</kbd>, or <kbd>⌘</kbd> <kbd>K</kbd> on a Mac, to find any channel or person across teams and servers, unreads first. Mattermost’s keyboard shortcuts work too.</p>
+    </div>
+    <figure class="shot" data-stage="flat" data-stage-flight="#ff4f7b,#3d1c7a,#2238c9,#ff4f7b">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="/matty/img/switcher-dark-1200.webp 1200w, /matty/img/switcher-dark-2400.webp 2400w" sizes="(min-width: 1000px) 62vw, calc(100vw - 32px)">
+        <img src="/matty/img/switcher-light-1200.webp" srcset="/matty/img/switcher-light-1200.webp 1200w, /matty/img/switcher-light-2400.webp 2400w" sizes="(min-width: 1000px) 62vw, calc(100vw - 32px)" width="2400" height="1600" loading="lazy" alt="The quick switcher listing unread channels across teams">
+      </picture>
       </figure>
-    </article>
+  </div>
+</section>
 
-    <article class="feature wide">
-      <div class="copy">
-        <h3>Make it yours</h3>
-        <p>Seven built-in themes, each with a light and a dark mode, or build your own from an accent color, a tint and a corner shape. Matty works every color out from contrast rules, so text stays readable. Bring your own fonts, and share a theme as a snippet.</p>
-      </div>
-      <figure class="shot">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="/matty/img/themes-dark-1200.webp 1200w, /matty/img/themes-dark-2400.webp 2400w" sizes="(min-width: 1180px) 1104px, 100vw">
-          <img src="/matty/img/themes-light-1200.webp" srcset="/matty/img/themes-light-1200.webp 1200w, /matty/img/themes-light-2400.webp 2400w" sizes="(min-width: 1180px) 1104px, 100vw" width="2400" height="808" loading="lazy" alt="Eight Matty windows, one in each built-in theme and one made in the theme editor">
-        </picture>
+<section class="feature ch night">
+  <div class="wrap">
+    <div class="copy">
+      <h2 data-stage-clear>Make it yours</h2>
+      <p data-stage-clear>Seven built-in themes, each with a light and a dark mode, or build your own from an accent color, a tint and a corner shape. Matty works every color out from contrast rules, so text stays readable. Bring your own fonts, and share a theme as a snippet.</p>
+    </div>
+    <figure class="shot" data-stage="flat" data-stage-flight="#3d5afe,#ff4f7b,#1fa463,#e07a45">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="/matty/img/themes-dark-1200.webp 1200w, /matty/img/themes-dark-2400.webp 2400w" sizes="(min-width: 1440px) 1376px, calc(100vw - 32px)">
+        <img src="/matty/img/themes-light-1200.webp" srcset="/matty/img/themes-light-1200.webp 1200w, /matty/img/themes-light-2400.webp 2400w" sizes="(min-width: 1440px) 1376px, calc(100vw - 32px)" width="2400" height="808" loading="lazy" alt="Eight Matty windows, one in each built-in theme and one made in the theme editor">
+      </picture>
       </figure>
-    </article>
+  </div>
+</section>
 
+<section class="more ch">
+  <div class="wrap">
+    <h2 data-stage-clear>Everything you do in Mattermost, quicker.</h2>
+    <div class="solid more-solid" data-stage="solid" data-stage-tilt="-12 -26 3" data-stage-flight="#3d5afe,#ff4f7b,#3d1c7a,#3d5afe"><svg class="art" viewBox="14 24 72 52" data-stage-own aria-hidden="true"><path d="M16 74V50a22 22 0 0 1 44 0v24z" fill="currentColor"/><path d="M40 74V50a22 22 0 0 1 44 0v24z" fill="#FF4F7B"/><path d="M40 74V50a22 22 0 0 1 10-18.44A22 22 0 0 1 60 50v24z" fill="#3D1C7A"/></svg></div>
     <ul class="grid">
       <li><h3>Offline first</h3><p>Channels you have opened read from a local cache. Messages you send offline wait in an outbox and go out in order.</p></li>
       <li><h3>Every way to sign in</h3><p>Password, MFA or single sign-on with GitLab, Google, Office 365, OpenID or SAML. Several teams and servers at once.</p></li>
@@ -181,9 +203,9 @@
   </div>
 </section>
 
-<section class="download" id="download">
+<section class="download ch" id="download">
   <div class="wrap">
-    <h2>Get Matty</h2>
+    <h2>Get Matty.</h2>
     <p class="section-lede">Version {{VERSION}}, released {{DATE}}. {{STATUS}}</p>
     <div class="platforms">
       <article class="platform" data-os="mac">
