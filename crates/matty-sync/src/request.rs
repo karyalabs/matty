@@ -9,7 +9,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::commands::{BROWSE_PAGES, PAGE, PEOPLE_PAGES, pages};
 use crate::load::Loaded;
-use crate::{ChangeSet, Command};
+use crate::{ChangeSet, Command, Integrations};
 
 /// How many of a channel's files Channel files lists, newest first.
 const CHANNEL_FILES: u32 = 100;
@@ -1782,69 +1782,62 @@ impl Request {
                 let team_id = change.team_id().to_owned();
                 // A secret shows once, with the lists.
                 let mut secret = None;
-                let mut validated = false;
-                let created = match change {
+                let mut created = None;
+                let validated = matches!(change, IntegrationChange::ValidateConnection { .. });
+                match change {
                     IntegrationChange::CreateWebhook {
                         channel_id,
                         display_name,
                         description,
                         ..
-                    } => Some(
-                        client
+                    } => {
+                        let hook = client
                             .create_incoming_webhook(&channel_id, &display_name, &description)
-                            .await?
-                            .id,
-                    ),
+                            .await?;
+                        created = Some(hook.id);
+                    }
                     IntegrationChange::DeleteWebhook { hook_id, .. } => {
                         client.delete_incoming_webhook(&hook_id).await?;
-                        None
                     }
                     IntegrationChange::CreateCommand(command) => {
-                        Some(client.create_command(&command).await?.id)
+                        created = Some(client.create_command(&command).await?.id);
                     }
                     IntegrationChange::DeleteCommand { command_id, .. } => {
                         client.delete_command(&command_id).await?;
-                        None
                     }
                     IntegrationChange::UpdateWebhook(hook) => {
                         client.update_incoming_webhook(&hook).await?;
-                        None
                     }
                     IntegrationChange::UpdateCommand(command) => {
                         client.update_command(&command).await?;
-                        None
                     }
                     IntegrationChange::CreateOutgoing(hook) => {
-                        Some(client.create_outgoing_webhook(&hook).await?.id)
+                        created = Some(client.create_outgoing_webhook(&hook).await?.id);
                     }
                     IntegrationChange::UpdateOutgoing(hook) => {
                         client.update_outgoing_webhook(&hook).await?;
-                        None
                     }
                     IntegrationChange::DeleteOutgoing { hook_id, .. } => {
                         client.delete_outgoing_webhook(&hook_id).await?;
-                        None
                     }
                     IntegrationChange::CreateBot {
                         username,
                         display_name,
                         description,
                         ..
-                    } => Some(
-                        client
+                    } => {
+                        let bot = client
                             .create_bot(&username, &display_name, &description)
-                            .await?
-                            .user_id,
-                    ),
+                            .await?;
+                        created = Some(bot.user_id);
+                    }
                     IntegrationChange::UpdateBot { bot, .. } => {
                         client.patch_bot(&bot).await?;
-                        None
                     }
                     IntegrationChange::SetBotActive {
                         user_id, active, ..
                     } => {
                         client.set_bot_active(&user_id, active).await?;
-                        None
                     }
                     IntegrationChange::BotToken {
                         user_id,
@@ -1853,62 +1846,44 @@ impl Request {
                     } => {
                         let token = client.create_access_token(&user_id, &description).await?;
                         secret = Some(token.token);
-                        None
                     }
                     IntegrationChange::CreateApp { app, .. } => {
                         let made = client.create_oauth_app(&app).await?;
                         secret = Some(made.client_secret);
-                        Some(made.id)
+                        created = Some(made.id);
                     }
                     IntegrationChange::UpdateApp { app, .. } => {
                         client.update_oauth_app(&app).await?;
-                        None
                     }
                     IntegrationChange::DeleteApp { app_id, .. } => {
                         client.delete_oauth_app(&app_id).await?;
-                        None
                     }
                     IntegrationChange::RegenerateAppSecret { app_id, .. } => {
                         let app = client.regenerate_oauth_secret(&app_id).await?;
                         secret = Some(app.client_secret);
-                        None
                     }
-                    IntegrationChange::CreateConnection {
-                        team_id,
-                        connection,
-                    } => {
+                    // Nothing to show once, so the list comes back.
+                    IntegrationChange::CreateConnection { connection, .. } => {
                         client
                             .create_outgoing_oauth_connection(&team_id, &connection)
                             .await?;
-                        // Nothing to show once, so the list comes back.
-                        None
                     }
-                    IntegrationChange::UpdateConnection {
-                        team_id,
-                        connection,
-                    } => {
+                    IntegrationChange::UpdateConnection { connection, .. } => {
                         client
                             .update_outgoing_oauth_connection(&team_id, &connection)
                             .await?;
-                        None
                     }
-                    IntegrationChange::ValidateConnection {
-                        team_id,
-                        connection,
-                    } => {
+                    IntegrationChange::ValidateConnection { connection, .. } => {
                         client
                             .validate_outgoing_oauth_connection(&team_id, &connection)
                             .await?;
-                        validated = true;
-                        None
                     }
                     IntegrationChange::DeleteConnection { connection_id, .. } => {
                         client
                             .delete_outgoing_oauth_connection(&connection_id)
                             .await?;
-                        None
                     }
-                };
+                }
                 Some(integrations(client, team_id, created, secret, validated).await?)
             }
             Self::GroupMembers { group_id } => Some(group_members(client, group_id).await?),
@@ -2238,18 +2213,20 @@ async fn integrations(
         (Err(error), Err(_), Err(_), Err(_), Err(_), Err(_)) => return Err(error),
         (hooks, ..) => hooks.unwrap_or_default(),
     };
-    Ok(Loaded::change(ChangeSet::Integrations {
-        team_id,
-        hooks: hooks.into(),
-        commands: commands.unwrap_or_default().into(),
-        outgoing: outgoing.unwrap_or_default().into(),
-        bots: bots.unwrap_or_default().into(),
-        apps: apps.unwrap_or_default().into(),
-        connections: connections.unwrap_or_default().into(),
-        created,
-        secret,
-        validated,
-    }))
+    Ok(Loaded::change(ChangeSet::Integrations(Arc::new(
+        Integrations {
+            team_id,
+            hooks: hooks.into(),
+            commands: commands.unwrap_or_default().into(),
+            outgoing: outgoing.unwrap_or_default().into(),
+            bots: bots.unwrap_or_default().into(),
+            apps: apps.unwrap_or_default().into(),
+            connections: connections.unwrap_or_default().into(),
+            created,
+            secret,
+            validated,
+        },
+    ))))
 }
 
 /// A team's people and which of them are its admins, for Team members

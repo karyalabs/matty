@@ -7,6 +7,7 @@ use crate::later::Later as _;
 use crate::window_host::WindowHost as _;
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::{App, Context, SharedString, Window};
 
@@ -15,9 +16,11 @@ use crate::surface::PostHost as _;
 use crate::ui::toast::Notice;
 
 /// How long "Draft deleted · Undo" stays.
-const UNDO_DRAFTS: std::time::Duration = std::time::Duration::from_secs(8);
+const UNDO_DRAFTS: Duration = Duration::from_secs(8);
 use crate::composer_draft::{DraftBook, DraftKey, DraftSave, Kept};
 use crate::drafts::{Draft, DraftsModel};
+use crate::sidebar::ChannelKind;
+use crate::{clock, drafts, settings, t, threads, transcript};
 
 /// The book drops empty drafts, so even an entry with only files is newer work.
 fn restore_deleted_draft(key: DraftKey, kept: Kept, cx: &mut App) -> Option<DraftSave> {
@@ -207,10 +210,10 @@ impl MainWindow {
         });
         self.show_notice(
             "undo-drafts",
-            Notice::new(crate::t!("drafts-deleted", count = count))
+            Notice::new(t!("drafts-deleted", count = count))
                 // Its own copy: a hovered toast outlives the batch's
                 // timer.
-                .action(crate::t!("drafts-deleted-undo"), undo)
+                .action(t!("drafts-deleted-undo"), undo)
                 .timeout(UNDO_DRAFTS),
             cx,
         );
@@ -260,7 +263,7 @@ impl MainWindow {
             return;
         };
         if !moving.uploads.is_empty() {
-            self.toast("move-draft", crate::t!("drafts-move-files"), 6, cx);
+            self.toast("move-draft", t!("drafts-move-files"), 6, cx);
             return;
         }
         let there = DraftBook::get(cx, &target).unwrap_or_default();
@@ -322,9 +325,9 @@ impl MainWindow {
         });
         self.show_notice(
             "move-draft",
-            Notice::new(crate::t!("drafts-moved", channel = name))
-                .action(crate::t!("drafts-open"), open)
-                .timeout(std::time::Duration::from_secs(6)),
+            Notice::new(t!("drafts-moved", channel = name))
+                .action(t!("drafts-open"), open)
+                .timeout(Duration::from_secs(6)),
             cx,
         );
     }
@@ -362,7 +365,7 @@ impl MainWindow {
                 .as_ref()
                 .is_some_and(|live| !live.can_take_files(&files, scheduling))
         {
-            self.toast("draft-files", crate::t!("chan-draft-files-pending"), 6, cx);
+            self.toast("draft-files", t!("chan-draft-files-pending"), 6, cx);
             return None;
         }
         Some((key, files))
@@ -438,17 +441,12 @@ impl MainWindow {
         if !self.channel.read(cx).draft_files_match(&key, &[])
             || DraftBook::get(cx, &key).is_some_and(|kept| !kept.uploads.is_empty())
         {
-            self.toast(
-                "restore-aside",
-                crate::t!("chan-restore-aside-files"),
-                6,
-                cx,
-            );
+            self.toast("restore-aside", t!("chan-restore-aside-files"), 6, cx);
             return;
         }
         let mut taken = None;
-        crate::settings::change(cx, |settings| {
-            taken = crate::drafts::take_aside(&mut settings.drafts_aside, at)
+        settings::change(cx, |settings| {
+            taken = drafts::take_aside(&mut settings.drafts_aside, at)
         });
         let Some(taken) = taken else {
             self.refresh_drafts(cx);
@@ -458,7 +456,7 @@ impl MainWindow {
         if let Some(current) = DraftBook::get(cx, &key)
             && !current.text.trim().is_empty()
         {
-            crate::drafts::put_aside(
+            drafts::put_aside(
                 taken.account.clone(),
                 taken.channel_id.clone(),
                 current.text.to_string(),
@@ -469,7 +467,7 @@ impl MainWindow {
             key.clone(),
             Kept {
                 text: taken.message.clone().into(),
-                update_at: crate::clock::now().timestamp().as_millisecond(),
+                update_at: clock::now().timestamp().as_millisecond(),
                 ..Kept::default()
             },
             cx,
@@ -492,8 +490,8 @@ impl MainWindow {
             return;
         };
         let mut taken = None;
-        crate::settings::change(cx, |settings| {
-            taken = crate::drafts::take_aside(&mut settings.drafts_aside, at)
+        settings::change(cx, |settings| {
+            taken = drafts::take_aside(&mut settings.drafts_aside, at)
         });
         if send && let Some(taken) = taken {
             self.send_text(&taken.channel_id, &taken.message);
@@ -545,8 +543,8 @@ impl MainWindow {
         let mut away = 0;
         let sidebar = self.sidebar.read(cx).model();
         let clock = crate::settings::ClockFormat::current(cx);
-        let zone = crate::clock::zone();
-        let now = crate::clock::now();
+        let zone = clock::zone();
+        let now = clock::now();
         let today = now.date();
         let now_ms = now.timestamp().as_millisecond();
         let drafts = all
@@ -558,12 +556,10 @@ impl MainWindow {
                 };
                 let direct = matches!(
                     row.kind,
-                    crate::sidebar::ChannelKind::Direct { .. }
-                        | crate::sidebar::ChannelKind::Group { .. }
+                    ChannelKind::Direct { .. } | ChannelKind::Group { .. }
                 );
-                let (minutes, day, _) = crate::transcript::when(kept.update_at, &zone, today);
-                let stale =
-                    kept.uploads.is_empty() && crate::drafts::is_stale(kept.update_at, now_ms);
+                let (minutes, day, _) = transcript::when(kept.update_at, &zone, today);
+                let stale = kept.uploads.is_empty() && drafts::is_stale(kept.update_at, now_ms);
                 if !self.shown_drafts.contains(&key) {
                     away += 1;
                 }
@@ -575,7 +571,7 @@ impl MainWindow {
                     thread_root,
                     body: kept.text,
                     // As Mattermost's Drafts says it: "6 days ago".
-                    updated: crate::threads::ago(kept.update_at, &now)
+                    updated: threads::ago(kept.update_at, &now)
                         .unwrap_or_else(|| format!("{day} {}", clock.format(minutes)).into()),
                     stale,
                     aside: None,
@@ -588,7 +584,7 @@ impl MainWindow {
         if let Some(live) = &self.live
             && let Some(account) = self.account_key(cx)
         {
-            let aside = crate::settings::get(cx).drafts_aside.clone();
+            let aside = settings::get(cx).drafts_aside.clone();
             drafts.extend(
                 aside
                     .into_iter()
@@ -598,17 +594,16 @@ impl MainWindow {
                         let row = live.row(&aside.channel_id)?;
                         let direct = matches!(
                             row.kind,
-                            crate::sidebar::ChannelKind::Direct { .. }
-                                | crate::sidebar::ChannelKind::Group { .. }
+                            ChannelKind::Direct { .. } | ChannelKind::Group { .. }
                         );
-                        let (minutes, day, _) = crate::transcript::when(aside.at, &zone, today);
+                        let (minutes, day, _) = transcript::when(aside.at, &zone, today);
                         Some(Draft {
                             channel_id: aside.channel_id.into(),
                             channel_name: row.name,
                             direct,
                             thread_root: None,
                             body: aside.message.into(),
-                            updated: crate::threads::ago(aside.at, &now).unwrap_or_else(|| {
+                            updated: threads::ago(aside.at, &now).unwrap_or_else(|| {
                                 format!("{day} {}", clock.format(minutes)).into()
                             }),
                             stale: false,
@@ -630,7 +625,7 @@ impl MainWindow {
 
     fn set_draft_marks(
         &mut self,
-        drafted: std::collections::HashSet<SharedString>,
+        drafted: HashSet<SharedString>,
         count: usize,
         cx: &mut Context<Self>,
     ) {

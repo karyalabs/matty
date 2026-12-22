@@ -19,7 +19,7 @@ use crate::t;
 use crate::ui::{
     alert::{Alert, AlertVariant},
     button::{Button, ButtonSize, ButtonVariant, style_button},
-    field::{Field, field_title},
+    field::{Field, FieldControl, field_title},
     input::{Input, InputEvent, InputState},
     input_group::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton},
     otp_field::{OtpEvent, OtpField, OtpState},
@@ -129,30 +129,28 @@ impl SignInMethods {
     }
 }
 
+/// A server that answered, and how it lets people sign in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Answered {
+    pub name: SharedString,
+    pub methods: SignInMethods,
+}
+
 /// Which step the card shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum LoginStep {
     /// Asking for the server URL.
+    #[default]
     Server,
     /// The server answered; asking how to sign in.
-    Methods {
-        server_name: SharedString,
-        methods: SignInMethods,
-    },
+    Methods(Answered),
     /// The password was right and the account uses multi-factor
     /// authentication: asking for the code. Back returns to `Methods`.
-    Mfa {
-        server_name: SharedString,
-        methods: SignInMethods,
-    },
-    /// The browser is open at `provider`'s sign-in; Matty waits for the
+    Mfa(Answered),
+    /// The browser is open at the provider's sign-in; Matty waits for the
     /// `mattermost://` hand-off (#75). An error here (a timeout or a
     /// failed hand-off) offers Retry.
-    Browser {
-        server_name: SharedString,
-        methods: SignInMethods,
-        provider: SsoProvider,
-    },
+    Browser(Answered, SsoProvider),
 }
 
 /// Why a sign-in did not go through, as the card needs to know it.
@@ -169,35 +167,25 @@ pub enum SignInFailure {
 }
 
 impl LoginStep {
-    /// The methods step this one came from, for Cancel.
-    pub fn back_to_methods(&self) -> LoginStep {
+    /// The server this step is about, once it has answered.
+    fn answered(&self) -> Option<&Answered> {
         match self {
-            LoginStep::Browser {
-                server_name,
-                methods,
-                ..
-            } => LoginStep::Methods {
-                server_name: server_name.clone(),
-                methods: methods.clone(),
-            },
-            other => other.clone(),
+            Self::Server => None,
+            Self::Methods(server) | Self::Mfa(server) | Self::Browser(server, _) => Some(server),
         }
+    }
+
+    /// The methods step this one came from, for Back and Cancel.
+    pub fn back_to_methods(&self) -> LoginStep {
+        self.answered().cloned().map_or(Self::Server, Self::Methods)
     }
 
     /// Waiting for `provider` in the browser, from the methods step (or
     /// from waiting already, for Retry). The server step stays put.
     pub fn to_browser(&self, provider: SsoProvider) -> LoginStep {
-        match self.back_to_methods() {
-            LoginStep::Methods {
-                server_name,
-                methods,
-            } => LoginStep::Browser {
-                server_name,
-                methods,
-                provider,
-            },
-            other => other,
-        }
+        self.answered()
+            .cloned()
+            .map_or(Self::Server, |server| Self::Browser(server, provider))
     }
 }
 
@@ -212,7 +200,7 @@ pub enum ErrorAt {
 }
 
 /// Everything the card draws besides what the person typed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LoginModel {
     pub step: LoginStep,
     /// A request is in flight; the primary button shows a spinner.
@@ -236,28 +224,17 @@ impl LoginModel {
     pub fn sign_in_failed(&mut self, failure: SignInFailure) {
         self.busy = false;
         self.error_at = match (&failure, &self.step) {
-            (SignInFailure::WrongPassword(_), LoginStep::Methods { .. }) => ErrorAt::Password,
-            (SignInFailure::BadToken(_), LoginStep::Methods { .. }) => ErrorAt::Token,
+            (SignInFailure::WrongPassword(_), LoginStep::Methods(_)) => ErrorAt::Password,
+            (SignInFailure::BadToken(_), LoginStep::Methods(_)) => ErrorAt::Token,
             _ => ErrorAt::Form,
         };
         self.error = match (failure, &self.step) {
-            (
-                SignInFailure::MfaRequired,
-                LoginStep::Methods {
-                    server_name,
-                    methods,
-                },
-            ) => {
-                self.step = LoginStep::Mfa {
-                    server_name: server_name.clone(),
-                    methods: methods.clone(),
-                };
+            (SignInFailure::MfaRequired, LoginStep::Methods(server)) => {
+                self.step = LoginStep::Mfa(server.clone());
                 None
             }
-            (SignInFailure::MfaRequired, LoginStep::Mfa { .. }) => Some(t!("login-mfa-wrong")),
-            (SignInFailure::MfaRequired, LoginStep::Server | LoginStep::Browser { .. }) => {
-                Some(t!("login-mfa-needed"))
-            }
+            (SignInFailure::MfaRequired, LoginStep::Mfa(_)) => Some(t!("login-mfa-wrong")),
+            (SignInFailure::MfaRequired, _) => Some(t!("login-mfa-needed")),
             (
                 SignInFailure::WrongPassword(message)
                 | SignInFailure::BadToken(message)
@@ -269,29 +246,9 @@ impl LoginModel {
 
     /// Leaves the code step for the password form, keeping what was typed.
     pub fn back_to_methods(&mut self) {
-        if let LoginStep::Mfa {
-            server_name,
-            methods,
-        } = &self.step
-        {
-            self.step = LoginStep::Methods {
-                server_name: server_name.clone(),
-                methods: methods.clone(),
-            };
+        if let LoginStep::Mfa(_) = &self.step {
+            self.step = self.step.back_to_methods();
             self.error = None;
-        }
-    }
-}
-
-impl Default for LoginModel {
-    fn default() -> Self {
-        Self {
-            step: LoginStep::Server,
-            busy: false,
-            error: None,
-            error_at: ErrorAt::Form,
-            notice: None,
-            adding: false,
         }
     }
 }
@@ -432,15 +389,13 @@ impl LoginView {
         let code = cx.new(|cx| OtpState::new(MFA_CODE_LEN, window, cx));
         let mut subscriptions = Vec::new();
         // The last digit submits, as the code step has nothing else to fill.
-        subscriptions.push(cx.subscribe_in(
-            &code,
-            window,
-            |this, _, event: &OtpEvent, window, cx| {
+        subscriptions.push(
+            cx.subscribe_in(&code, window, |this, _, event: &OtpEvent, _, cx| {
                 if let OtpEvent::Complete = event {
-                    this.submit(Submit::Code, window, cx);
+                    this.submit(Submit::Code, cx);
                 }
-            },
-        ));
+            }),
+        );
         for (state, submit) in [
             (&server, Submit::Server),
             (&login_id, Submit::Password),
@@ -450,9 +405,9 @@ impl LoginView {
             subscriptions.push(cx.subscribe_in(
                 state,
                 window,
-                move |this, _, event: &InputEvent, window, cx| {
+                move |this, _, event: &InputEvent, _, cx| {
                     if let InputEvent::PressEnter { .. } = event {
-                        this.submit(submit, window, cx);
+                        this.submit(submit, cx);
                     }
                 },
             ));
@@ -528,8 +483,8 @@ impl LoginView {
             if normalize_server_url(&self.server_url(cx)).as_deref() != Ok(url.as_str()) {
                 model.step = LoginStep::Server;
                 model.error = None;
-            } else if let LoginStep::Methods { server_name, .. } = &model.step {
-                self.remember_server(&url, server_name, cx);
+            } else if let LoginStep::Methods(server) = &model.step {
+                self.remember_server(&url, &server.name, cx);
             }
         }
         let step_changed = model.step != self.model.step;
@@ -558,7 +513,7 @@ impl LoginView {
             }
             self.picked_ldap = false;
         }
-        let on_code = matches!(self.model.step, LoginStep::Mfa { .. });
+        let on_code = matches!(self.model.step, LoginStep::Mfa(_));
         if on_code && (step_changed || (self.model.error.is_some() && !self.model.busy)) {
             self.code
                 .update(cx, |code, cx| code.set_value("", window, cx));
@@ -602,25 +557,21 @@ impl LoginView {
     fn step_focus(&self, cx: &App) -> FocusHandle {
         match &self.model.step {
             LoginStep::Server => self.server.read(cx).focus_handle(cx),
-            LoginStep::Methods { methods, .. } if methods.password || methods.ldap => {
+            LoginStep::Methods(at) if at.methods.password || at.methods.ldap => {
                 self.login_id.read(cx).focus_handle(cx)
             }
-            LoginStep::Methods { methods, .. } if !methods.sso.is_empty() && !self.model.busy => {
+            LoginStep::Methods(at) if !at.methods.sso.is_empty() && !self.model.busy => {
                 self.first_provider.clone()
             }
-            LoginStep::Mfa { .. } => self.code.read(cx).focus_handle(cx),
-            LoginStep::Methods { .. } | LoginStep::Browser { .. } => self.focus.clone(),
+            LoginStep::Mfa(_) => self.code.read(cx).focus_handle(cx),
+            LoginStep::Methods(_) | LoginStep::Browser(..) => self.focus.clone(),
         }
     }
 
     /// The password sign-in for what is typed, with `mfa_token` if given.
     fn password_sign_in(&self, mfa_token: Option<String>, cx: &App) -> PasswordSignIn {
-        let ldap_only = match &self.model.step {
-            LoginStep::Methods { methods, .. } | LoginStep::Mfa { methods, .. } => {
-                methods.ldap_only(self.picked_ldap)
-            }
-            LoginStep::Server | LoginStep::Browser { .. } => false,
-        };
+        let ldap_only = (self.model.step.answered())
+            .is_some_and(|server| server.methods.ldap_only(self.picked_ldap));
         PasswordSignIn {
             login_id: self.login_id.typed(cx),
             password: self.password.read(cx).value().to_string(),
@@ -650,7 +601,7 @@ impl LoginView {
         if self.model.step != LoginStep::Server || self.model.busy {
             return;
         }
-        let typed = self.server.read(cx).value().to_string();
+        let typed = self.server_url(cx);
         if typed.trim().is_empty() {
             return;
         }
@@ -671,7 +622,7 @@ impl LoginView {
     /// Fills in `address` and checks it, as Continue does.
     pub fn check_server(&mut self, address: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.prefill_server(address, window, cx);
-        self.submit(Submit::Server, window, cx);
+        self.submit(Submit::Server, cx);
     }
 
     /// The URL as typed, for the window to keep across steps.
@@ -679,29 +630,25 @@ impl LoginView {
         self.server.read(cx).value().to_string()
     }
 
-    fn submit(&mut self, submit: Submit, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit(&mut self, submit: Submit, cx: &mut Context<Self>) {
         if self.model.busy {
             return;
         }
+        self.model.error = None;
         self.model.error_at = ErrorAt::Form;
         match submit {
-            Submit::Server => {
-                let typed = self.server.read(cx).value().to_string();
-                match normalize_server_url(&typed) {
-                    Ok(url) => {
-                        self.model.error = None;
-                        self.checking = Some(url.clone());
-                        cx.emit(LoginEvent::CheckServer(url));
-                    }
-                    Err(message) => self.model.error = Some(message),
+            Submit::Server => match normalize_server_url(&self.server_url(cx)) {
+                Ok(url) => {
+                    self.checking = Some(url.clone());
+                    cx.emit(LoginEvent::CheckServer(url));
                 }
-            }
+                Err(message) => self.model.error = Some(message),
+            },
             Submit::Password => {
                 let sign_in = self.password_sign_in(None, cx);
                 if sign_in.login_id.is_empty() || sign_in.password.is_empty() {
                     self.model.error = Some(t!("login-password-missing"));
                 } else {
-                    self.model.error = None;
                     cx.emit(LoginEvent::SignIn(sign_in));
                 }
             }
@@ -710,7 +657,6 @@ impl LoginView {
                 if code.len() < MFA_CODE_LEN {
                     self.model.error = Some(t!("login-code-short", digits = MFA_CODE_LEN));
                 } else {
-                    self.model.error = None;
                     cx.emit(LoginEvent::SignIn(self.password_sign_in(Some(code), cx)));
                 }
             }
@@ -720,12 +666,10 @@ impl LoginView {
                     self.model.error = Some(t!("login-token-missing"));
                     self.model.error_at = ErrorAt::Token;
                 } else {
-                    self.model.error = None;
                     cx.emit(LoginEvent::Token(token));
                 }
             }
         }
-        let _ = window;
         cx.notify();
     }
 
@@ -744,7 +688,7 @@ impl LoginView {
             .w_full()
             .disabled(busy)
             .aria_label(label.clone())
-            .on_click(cx.listener(move |this, _, window, cx| this.submit(submit, window, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.submit(submit, cx)))
             .when(busy, |button| {
                 button
                     .child(Spinner::new(id!("{id}.spinner")).color(theme.colors.primary_foreground))
@@ -778,6 +722,14 @@ impl LoginView {
                             })),
                     ),
             )
+    }
+
+    /// `field` with the error under it, if it shows at `at`.
+    fn with_error<C: FieldControl>(&self, field: Field<C>, at: ErrorAt) -> Field<C> {
+        match self.error_for(at) {
+            Some(error) => field.error(error),
+            None => field,
+        }
     }
 
     /// The error, if it shows at `at`.
@@ -870,7 +822,7 @@ impl LoginView {
             .aria_label(t!("login-connect-to", server = server.name.to_string()))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.server.set_text(url.clone(), window, cx);
-                this.submit(Submit::Server, window, cx);
+                this.submit(Submit::Server, cx);
             }))
             .child(glyph(LucideIcon::Server, 14., muted, &theme).flex_shrink_0())
             .child(
@@ -900,8 +852,7 @@ impl LoginView {
 
     fn methods_step(
         &self,
-        server_name: &SharedString,
-        methods: &SignInMethods,
+        Answered { name, methods }: &Answered,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
@@ -920,7 +871,7 @@ impl LoginView {
                         div()
                             .truncate()
                             .text(style::UI_STRONG, theme.colors.foreground, &theme)
-                            .child(server_name.clone()),
+                            .child(name.clone()),
                     ),
             )
             .child(
@@ -945,15 +896,13 @@ impl LoginView {
                 .child(
                     style::col(&theme, 3.)
                         .child(Field::new("login.login-id", &self.login_id).label(login_label))
-                        .child({
-                            let field =
+                        .child(
+                            self.with_error(
                                 Field::from_control("login.password", self.password_input(cx))
-                                    .label(t!("login-password"));
-                            match self.error_for(ErrorAt::Password) {
-                                Some(error) => field.error(error),
-                                None => field,
-                            }
-                        })
+                                    .label(t!("login-password")),
+                                ErrorAt::Password,
+                            ),
+                        )
                         .children(
                             methods
                                 .forgot_password
@@ -1053,15 +1002,14 @@ impl LoginView {
                     col.child(
                         style::col(&theme, 3.)
                             .w_full()
-                            .child({
-                                let field = Field::new("login.token", &self.token)
-                                    .label(t!("login-token"))
-                                    .description(t!("login-token-hint"));
-                                match self.error_for(ErrorAt::Token) {
-                                    Some(error) => field.error(error),
-                                    None => field,
-                                }
-                            })
+                            .child(
+                                self.with_error(
+                                    Field::new("login.token", &self.token)
+                                        .label(t!("login-token"))
+                                        .description(t!("login-token-hint")),
+                                    ErrorAt::Token,
+                                ),
+                            )
                             .child(self.primary(
                                 "login.token-sign-in",
                                 t!("login-token-sign-in"),
@@ -1289,10 +1237,7 @@ impl LoginView {
 
     /// Why the card is up, on the steps where the person starts.
     fn notice(&self) -> Option<impl IntoElement + use<>> {
-        let starting = matches!(
-            self.model.step,
-            LoginStep::Server | LoginStep::Methods { .. }
-        );
+        let starting = matches!(self.model.step, LoginStep::Server | LoginStep::Methods(_));
         self.model
             .notice
             .clone()
@@ -1307,19 +1252,18 @@ impl LoginView {
                 (t!("login-add-title"), t!("login-address-hint"))
             }
             LoginStep::Server => (t!("login-connect-title"), t!("login-address-hint")),
-            LoginStep::Methods { methods, .. } => (
-                methods
-                    .title
+            LoginStep::Methods(server) => (
+                (server.methods.title)
                     .clone()
                     .unwrap_or_else(|| t!("login-sign-in-title")),
                 SharedString::default(),
             ),
-            LoginStep::Mfa { .. } => (t!("login-mfa-title"), t!("login-mfa-hint")),
-            LoginStep::Browser { .. } if self.model.error.is_some() => (
+            LoginStep::Mfa(_) => (t!("login-mfa-title"), t!("login-mfa-hint")),
+            LoginStep::Browser(..) if self.model.error.is_some() => (
                 t!("login-browser-failed-title"),
                 t!("login-browser-failed-hint"),
             ),
-            LoginStep::Browser { .. } => (
+            LoginStep::Browser(..) => (
                 t!("login-browser-waiting-title"),
                 t!("login-browser-waiting-hint"),
             ),
@@ -1352,29 +1296,18 @@ impl Render for LoginView {
         let theme = UiTheme::read(cx).clone();
         let body = match self.model.step.clone() {
             LoginStep::Server => self.server_step(cx).into_any_element(),
-            LoginStep::Methods {
-                server_name,
-                methods,
-            } => self
-                .methods_step(&server_name, &methods, cx)
-                .into_any_element(),
-            LoginStep::Mfa { server_name, .. } => {
-                self.mfa_step(&server_name, cx).into_any_element()
+            LoginStep::Methods(server) => self.methods_step(&server, cx).into_any_element(),
+            LoginStep::Mfa(server) => self.mfa_step(&server.name, cx).into_any_element(),
+            LoginStep::Browser(server, provider) => {
+                let name = server.methods.sso_name(provider);
+                self.browser_step(&server.name, (provider, name), cx)
+                    .into_any_element()
             }
-            LoginStep::Browser {
-                server_name,
-                provider,
-                methods,
-            } => self
-                .browser_step(&server_name, (provider, methods.sso_name(provider)), cx)
-                .into_any_element(),
         };
         let narrow = window.viewport_size().width < scaled(&theme, 520.);
         let (title, hint) = self.hero_text();
         let brand = match &self.model.step {
-            LoginStep::Methods { methods, .. } | LoginStep::Mfa { methods, .. } => {
-                methods.brand.clone()
-            }
+            LoginStep::Methods(server) | LoginStep::Mfa(server) => server.methods.brand.clone(),
             _ => None,
         };
         let (image, description) = match brand {
@@ -1478,28 +1411,31 @@ mod tests {
 
     fn methods(password: bool, ldap: bool) -> SignInMethods {
         SignInMethods {
-            sso_names: Vec::new(),
-            brand: None,
-            title: None,
             password,
             ldap,
-            sso: Vec::new(),
-            forgot_password: None,
-            sign_up: None,
+            ..SignInMethods::default()
+        }
+    }
+
+    fn server(methods: SignInMethods) -> Answered {
+        Answered {
+            name: "chat.example.com".into(),
+            methods,
+        }
+    }
+
+    fn with_sso(sso: &[SsoProvider]) -> SignInMethods {
+        SignInMethods {
+            sso: sso.to_vec(),
+            ..methods(true, false)
         }
     }
 
     fn at_methods() -> LoginModel {
         LoginModel {
-            step: LoginStep::Methods {
-                server_name: "chat.example.com".into(),
-                methods: methods(true, false),
-            },
+            step: LoginStep::Methods(server(methods(true, false))),
             busy: true,
-            error: None,
-            error_at: ErrorAt::Form,
-            notice: None,
-            adding: false,
+            ..LoginModel::default()
         }
     }
 
@@ -1526,13 +1462,7 @@ mod tests {
     fn an_mfa_answer_moves_to_the_code_step_and_back_keeps_the_server() {
         let mut model = at_methods();
         model.sign_in_failed(SignInFailure::MfaRequired);
-        assert_eq!(
-            model.step,
-            LoginStep::Mfa {
-                server_name: "chat.example.com".into(),
-                methods: methods(true, false),
-            }
-        );
+        assert_eq!(model.step, LoginStep::Mfa(server(methods(true, false))));
         assert!(!model.busy);
         assert_eq!(model.error, None);
 
@@ -1552,7 +1482,7 @@ mod tests {
         model.sign_in_failed(SignInFailure::MfaRequired);
         model.busy = true;
         model.sign_in_failed(SignInFailure::MfaRequired);
-        assert!(matches!(model.step, LoginStep::Mfa { .. }));
+        assert!(matches!(model.step, LoginStep::Mfa(_)));
         assert!(!model.busy);
         assert!(
             model
@@ -1562,7 +1492,7 @@ mod tests {
         );
 
         model.sign_in_failed(SignInFailure::Message("Locked.".into()));
-        assert!(matches!(model.step, LoginStep::Mfa { .. }));
+        assert!(matches!(model.step, LoginStep::Mfa(_)));
         assert_eq!(model.error, Some("Locked.".into()));
     }
 
@@ -1570,7 +1500,7 @@ mod tests {
     fn other_failures_stay_on_the_password_form() {
         let mut model = at_methods();
         model.sign_in_failed(SignInFailure::Message("Wrong password.".into()));
-        assert!(matches!(model.step, LoginStep::Methods { .. }));
+        assert!(matches!(model.step, LoginStep::Methods(_)));
         assert_eq!(model.error, Some("Wrong password.".into()));
     }
 
@@ -1647,35 +1577,15 @@ mod tests {
 
     #[test]
     fn browser_step_goes_back_to_the_same_methods() {
-        let methods = LoginStep::Methods {
-            server_name: "chat.example.com".into(),
-            methods: SignInMethods {
-                sso_names: Vec::new(),
-                brand: None,
-                title: None,
-                password: true,
-                ldap: false,
-                sso: vec![SsoProvider::GitLab, SsoProvider::Saml],
-                forgot_password: None,
-                sign_up: None,
-            },
-        };
+        let methods =
+            LoginStep::Methods(server(with_sso(&[SsoProvider::GitLab, SsoProvider::Saml])));
         let waiting = methods.to_browser(SsoProvider::Saml);
-        assert!(matches!(
-            waiting,
-            LoginStep::Browser {
-                provider: SsoProvider::Saml,
-                ..
-            }
-        ));
+        assert!(matches!(waiting, LoginStep::Browser(_, SsoProvider::Saml)));
         assert_eq!(waiting.back_to_methods(), methods);
         // Retry keeps waiting on the provider asked for.
         assert!(matches!(
             waiting.to_browser(SsoProvider::GitLab),
-            LoginStep::Browser {
-                provider: SsoProvider::GitLab,
-                ..
-            }
+            LoginStep::Browser(_, SsoProvider::GitLab)
         ));
         assert_eq!(
             LoginStep::Server.to_browser(SsoProvider::GitLab),
@@ -1798,25 +1708,11 @@ mod tests {
 
     fn waiting_for_gitlab() -> LoginModel {
         LoginModel {
-            step: LoginStep::Browser {
-                server_name: "chat.example.com".into(),
-                methods: SignInMethods {
-                    sso_names: Vec::new(),
-                    brand: None,
-                    title: None,
-                    password: true,
-                    ldap: false,
-                    sso: vec![SsoProvider::GitLab],
-                    forgot_password: None,
-                    sign_up: None,
-                },
-                provider: SsoProvider::GitLab,
-            },
-            busy: false,
-            error: None,
-            error_at: ErrorAt::Form,
-            notice: None,
-            adding: false,
+            step: LoginStep::Browser(
+                server(with_sso(&[SsoProvider::GitLab])),
+                SsoProvider::GitLab,
+            ),
+            ..LoginModel::default()
         }
     }
 
@@ -1893,10 +1789,7 @@ mod tests {
         let mut sso = methods(false, false);
         sso.sso = vec![SsoProvider::Google, SsoProvider::GitLab];
         card.set_model(LoginModel {
-            step: LoginStep::Methods {
-                server_name: "chat.example.com".into(),
-                methods: sso,
-            },
+            step: LoginStep::Methods(server(sso)),
             ..LoginModel::default()
         });
         card.press("enter");
@@ -2007,10 +1900,10 @@ mod tests {
         card.type_text("chat.example.com");
         card.press("enter");
         card.set_model(LoginModel {
-            step: LoginStep::Methods {
-                server_name: "Example Chat".into(),
+            step: LoginStep::Methods(Answered {
+                name: "Example Chat".into(),
                 methods: methods(true, false),
-            },
+            }),
             ..LoginModel::default()
         });
         let recent = card

@@ -108,6 +108,13 @@ pub(super) struct PageSelect {
 /// And the style chosen for the server (#1694).
 pub(super) type MenuPlace = (usize, usize, bool, bool, Option<String>);
 
+/// A rename dialog's field, filled with the name as it opens.
+#[derive(Default)]
+pub(super) struct NameField {
+    pub(super) input: Option<(Entity<InputState>, Subscription)>,
+    pub(super) filled: bool,
+}
+
 /// What the pages keep while Settings is open: the selects drawn, by id,
 /// and the confirmations Advanced opens.
 pub(super) struct PageSelects {
@@ -125,11 +132,9 @@ pub(super) struct PageSelects {
     pub(super) remove_server: DialogHandle,
     pub(super) sign_out: DialogHandle,
     pub(super) server_action: Rc<std::cell::Cell<Option<usize>>>,
-    /// "Rename {server}", with its name field and the server it was
-    /// filled for while open.
+    /// "Rename {server}", with its name field.
     pub(super) rename_server: DialogHandle,
-    pub(super) server_name_input: Option<(Entity<InputState>, Subscription)>,
-    pub(super) server_name_for: Option<usize>,
+    pub(super) server_name: NameField,
     /// Each saved server's ⋯ menu, by its key, with what its items were
     /// built for.
     pub(super) server_menus: HashMap<SharedString, (Entity<MenuState>, MenuPlace)>,
@@ -143,9 +148,7 @@ pub(super) struct PageSelects {
     pub(super) style_target: Rc<std::cell::RefCell<Option<String>>>,
     pub(super) rename_style: DialogHandle,
     pub(super) delete_style: DialogHandle,
-    pub(super) rename_input: Option<(Entity<InputState>, Subscription)>,
-    /// The style the name field was filled for, while Rename is open.
-    pub(super) rename_for: Option<String>,
+    pub(super) style_name: NameField,
     /// Each saved style's ⋯ menu, by name.
     pub(super) style_menus: HashMap<String, Entity<MenuState>>,
     /// Appearance's Share ▾ menu.
@@ -170,8 +173,7 @@ impl Default for PageSelects {
             sign_out: DialogHandle::new(false),
             server_action: Rc::default(),
             rename_server: DialogHandle::new(false),
-            server_name_input: None,
-            server_name_for: None,
+            server_name: NameField::default(),
             server_menus: HashMap::new(),
             leave_team: DialogHandle::new(false),
             team_action: Rc::default(),
@@ -179,8 +181,7 @@ impl Default for PageSelects {
             style_target: Rc::default(),
             rename_style: DialogHandle::new(false),
             delete_style: DialogHandle::new(false),
-            rename_input: None,
-            rename_for: None,
+            style_name: NameField::default(),
             style_menus: HashMap::new(),
             share_menu: None,
             accent_hex: None,

@@ -11,7 +11,7 @@ use gpui_kit::{
 use super::settings_pages::choices;
 use super::style_preview::{self, Look};
 use crate::contrast::{self, Kind};
-use crate::settings::{Settings, SettingsStore};
+use crate::settings::{self, Settings};
 use crate::style::col;
 use crate::style::{
     Greys, Radius, StyleSpec, TypeStyleExt as _,
@@ -53,23 +53,21 @@ struct AccentPicker(Entity<ColorPickerState>);
 
 impl Global for AccentPicker {}
 
-fn accent_picker(store: &Entity<SettingsStore>, cx: &mut App) -> Entity<ColorPickerState> {
+fn accent_picker(cx: &mut App) -> Entity<ColorPickerState> {
     if let Some(picker) = cx.try_global::<AccentPicker>() {
         return picker.0.clone();
     }
-    let (lightness, chroma, hue) = super::style_library::shown(store.read(cx).get(), cx)
+    let (lightness, chroma, hue) = super::style_library::shown(settings::get(cx), cx)
         .0
         .accent();
     let picker = cx.new(|cx| ColorPickerState::new(Oklch::new(lightness, chroma, hue), cx));
-    let store = store.clone();
     cx.subscribe(&picker, move |_, event, cx| {
         let ColorPickerEvent::Change(color) = *event;
-        let (now, _) = super::style_library::shown(store.read(cx).get(), cx);
+        let (now, _) = super::style_library::shown(settings::get(cx), cx);
         if now.accent() == (color.lightness, color.chroma, color.hue) {
             return;
         }
         super::style_library::edit_style(
-            &store,
             |spec| spec.with_accent(color.lightness, color.chroma, color.hue),
             cx,
         );
@@ -88,7 +86,7 @@ pub(super) fn accent_hex(settings: &Settings, cx: &App) -> String {
 /// Makes `typed` the accent when it is a whole hex color, such as
 /// `#1f5fd0` or `1F5FD0`; anything else, such as a color half typed, is
 /// left alone.
-pub(super) fn set_accent_hex(store: &Entity<SettingsStore>, typed: &str, cx: &mut App) {
+pub(super) fn set_accent_hex(typed: &str, cx: &mut App) {
     let digits = typed.trim().trim_start_matches('#').to_ascii_lowercase();
     if digits.len() != 6 {
         return;
@@ -97,12 +95,11 @@ pub(super) fn set_accent_hex(store: &Entity<SettingsStore>, typed: &str, cx: &mu
     let Some(color) = crate::mattermost_theme::parse_color(&hex) else {
         return;
     };
-    if accent_hex(store.read(cx).get(), cx) == hex {
+    if accent_hex(settings::get(cx), cx) == hex {
         return;
     }
     let picked = Oklch::from_rgba(color);
-    edit(
-        store,
+    super::style_library::edit_style(
         |spec| spec.with_accent(picked.lightness, picked.chroma, picked.hue),
         cx,
     );
@@ -137,12 +134,6 @@ impl StyleCard {
     pub(super) fn render(self) -> Div {
         style_preview::thumbnail(&self.0, 92.)
     }
-}
-
-/// Changes the style on screen, saving a copy first when it is a preset
-/// or the Mattermost theme.
-fn edit(store: &Entity<SettingsStore>, change: impl FnOnce(StyleSpec) -> StyleSpec, cx: &mut App) {
-    super::style_library::edit_style(store, change, cx);
 }
 
 /// What the contrast rules found for a theme, over light and dark.
@@ -239,24 +230,20 @@ pub(super) struct Editor {
 }
 
 /// Changes the style on screen with `set`, given what was picked.
-fn editing<T: 'static>(
-    store: &Entity<SettingsStore>,
-    set: fn(&mut StyleSpec, T),
-) -> impl Fn(T, &mut App) + use<T> {
-    let store = store.clone();
+fn editing<T: 'static>(set: fn(&mut StyleSpec, T)) -> impl Fn(T, &mut App) + use<T> {
     move |picked, cx| {
         let change = |mut spec| {
             set(&mut spec, picked);
             spec
         };
-        edit(&store, change, cx);
+        super::style_library::edit_style(change, cx);
     }
 }
 
-pub(super) fn editor(store: &Entity<SettingsStore>, cx: &mut App) -> Editor {
+pub(super) fn editor(cx: &mut App) -> Editor {
     let theme = UiTheme::read(cx).clone();
-    let spec = super::style_library::shown(store.read(cx).get(), cx).0;
-    let picker = accent_picker(store, cx);
+    let spec = super::style_library::shown(settings::get(cx), cx).0;
+    let picker = accent_picker(cx);
     let swatches = SWATCHES.map(|(key, lightness, chroma, hue)| {
         ColorSwatch::new(
             crate::i18n::text(key, &[]),
@@ -273,7 +260,7 @@ pub(super) fn editor(store: &Entity<SettingsStore>, cx: &mut App) -> Editor {
             (Greys::Tinted, "tinted", t!("prefs-greys-tinted")),
         ],
         &spec.greys(),
-        editing(store, |spec, greys| *spec = spec.with_greys(greys)),
+        editing(|spec, greys| *spec = spec.with_greys(greys)),
     );
     let sidebar = choices(
         "preferences.sidebar-fill",
@@ -285,7 +272,7 @@ pub(super) fn editor(store: &Entity<SettingsStore>, cx: &mut App) -> Editor {
             (Sidebar::Accent, "accent", t!("prefs-sidebar-fill-accent")),
         ],
         &spec.colors.sidebar,
-        editing(store, |spec, sidebar| spec.colors.sidebar = sidebar),
+        editing(|spec, sidebar| spec.colors.sidebar = sidebar),
     );
     let contrast = choices(
         "preferences.contrast",
@@ -299,7 +286,7 @@ pub(super) fn editor(store: &Entity<SettingsStore>, cx: &mut App) -> Editor {
             (Contrast::High, "high", t!("prefs-contrast-high")),
         ],
         &spec.colors.contrast,
-        editing(store, |spec, contrast| spec.colors.contrast = contrast),
+        editing(|spec, contrast| spec.colors.contrast = contrast),
     );
     let corners = choices(
         "preferences.corners",
@@ -310,7 +297,7 @@ pub(super) fn editor(store: &Entity<SettingsStore>, cx: &mut App) -> Editor {
             (Radius::Round, "round", t!("prefs-corners-round")),
         ],
         &spec.radius,
-        editing(store, |spec, radius| spec.radius = radius),
+        editing(|spec, radius| spec.radius = radius),
     );
     let readability = Readability::of(&spec);
     let accent = col(&theme, 2.)

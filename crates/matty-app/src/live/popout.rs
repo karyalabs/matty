@@ -177,123 +177,12 @@ impl Live {
     pub fn fork(&self) -> (Self, async_channel::Receiver<ChangeSet>) {
         let changes = self.sync.subscribe();
         let fork = Self {
-            sync: self.sync.clone(),
-            team: self.team.clone(),
-            teams: self.teams.clone(),
-            server: self.server.clone(),
-            sections: self.sections.clone(),
-            channel_index: Default::default(),
-            switcher_rows: Default::default(),
-            early: None,
-            recent: Vec::new(),
+            // The main window already asked about a status set by hand.
+            reset_checked: true,
+            views: self.views.fork(),
             #[cfg(test)]
             sent: Default::default(),
-            presence: self.presence.clone(),
-            last_active: self.last_active.clone(),
-            attributes: self.attributes.clone(),
-            asked_attributes: Default::default(),
-            profile_attributes: self.profile_attributes,
-            my_groups: self.my_groups.clone(),
-            out_of_office: self.out_of_office,
-            me: self.me.clone(),
-            // The main window already asked about a status set by hand.
-            manual_status: self.manual_status,
-            auto_reset: self.auto_reset,
-            reset_checked: true,
-            prefs: self.prefs.clone(),
-            notify_props: self.notify_props.clone(),
-            users: self.users.clone(),
-            open: None,
-            posts: None,
-            max_post_size: self.max_post_size,
-            move_threads: self.move_threads.clone(),
-            content_flagging: self.content_flagging,
-            shared_channel_dms: self.shared_channel_dms,
-            dms_within_team: self.dms_within_team,
-            unshared: self.unshared.clone(),
-            primary_team: self.primary_team.clone(),
-            first_team: None,
-            synced_profile: self.synced_profile,
-            server_features: self.server_features,
-            me_guest: self.me_guest,
-            flagging: self.flagging.clone(),
-            asked_flagging: self.asked_flagging.clone(),
-            thread: None,
-            recent_threads: Vec::new(),
-            thread_pages: (false, false),
-            thread_read_at: None,
-            reply_roots: Arc::from([]),
-            thread_list: None,
-            threads_choice: self.threads_choice,
-            threads_on: self.threads_on,
-            link_previews: self.link_previews,
-            dm_limit: self.dm_limit,
-            dm_limit_chosen: self.dm_limit_chosen,
-            dm_limit_unset: self.dm_limit_unset,
-            unread_section: self.unread_section,
-            unread_section_chosen: self.unread_section_chosen,
-            unread_section_default: self.unread_section_default,
-            kept_unread: None,
-            archived: self.archived.clone(),
-            join_leave: self.join_leave,
-            join_leave_chosen: self.join_leave_chosen,
-            join_leave_default: self.join_leave_default,
-            guest_tags: self.guest_tags,
-            team_admins: self.team_admins.clone(),
-            names: self.names,
-            date_style: self.date_style,
-            count_muted_wide: self.count_muted_wide,
-            channel_words: self.channel_words.clone(),
-            offline: self.offline,
-            socket: self.socket.clone(),
-            load_failed: self.load_failed,
-            zone: self.zone.clone(),
-            shown: None,
-            unread_since: None,
-            viewed_before: None,
-            posts_failed: false,
-            shown_unread: None,
-            failed: Default::default(),
-            queued: self.queued.clone(),
-            outbox: self.outbox.clone(),
-            channel: None,
-            member: None,
-            stats: None,
-            known_stats: self.known_stats.clone(),
-            members: None,
-            extras: super::extras::Extras::fresh(),
-            typing: Vec::new(),
-            thread_typing: Vec::new(),
-            channel_typing: HashMap::new(),
-            ready: None,
-            search: None,
-            search_page: (0, false, false),
-            search_files: Arc::from(Vec::new()),
-            search_all_teams: false,
-            channel_files: None,
-            listing: None,
-            saved: self.saved.clone(),
-            uploads: HashMap::new(),
-            thumbnails: self.thumbnails.clone(),
-            asked_thumbnails: self.asked_thumbnails.clone(),
-            missing_images: self.missing_images.clone(),
-            originals: self.originals.clone(),
-            copying: std::collections::HashSet::new(),
-            roles: self.roles.clone(),
-            asked_roles: self.asked_roles.clone(),
-            team_roles: self.team_roles.clone(),
-            asked_team_roles: self.asked_team_roles,
-            site_name: self.site_name.clone(),
-            channel_banners: self.channel_banners,
-            remote_images: self.remote_images.clone(),
-            full_images: self.full_images.clone(),
-            avatars: self.avatars.clone(),
-            emoji_images: self.emoji_images.clone(),
-            team_icons: self.team_icons.clone(),
-            custom_emoji: self.custom_emoji.clone(),
-            channel_names: self.channel_names.clone(),
-            views: self.views.fork(),
-            interactive: Default::default(),
+            ..self.clone()
         };
         (fork, changes)
     }
@@ -303,7 +192,7 @@ impl Live {
     /// window's, so it stays.
     pub fn close_view(&mut self) {
         self.views.left();
-        if let Some(row) = self.open.take() {
+        if let Some(row) = self.view.open.take() {
             self.send(Command::CloseChannel {
                 channel_id: row.id.to_string(),
             });
@@ -317,7 +206,7 @@ impl Live {
     }
 
     /// The shown team's channels, for `~` in a pop-out's composer.
-    pub fn directory(&self) -> std::sync::Arc<[crate::sidebar::ChannelRow]> {
+    pub fn directory(&self) -> Arc<[crate::sidebar::ChannelRow]> {
         self.shown_categories()
             .unwrap_or_default()
             .into_iter()
@@ -327,7 +216,7 @@ impl Live {
 
     /// The channel this view shows, if any.
     pub fn open_channel_id(&self) -> Option<&str> {
-        self.open.as_ref().map(|row| row.id.as_ref())
+        self.view.open.as_ref().map(|row| row.id.as_ref())
     }
 }
 

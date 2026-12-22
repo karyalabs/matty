@@ -5,13 +5,17 @@
 //! what its watch kept, with no new connection.
 
 use crate::window_host::WindowHost as _;
-use gpui_kit::{Context, Task, Window};
-use matty_sync::{ChangeSet, Command};
+use gpui_kit::{App, Context, Task, Window};
+use matty_sync::{ChangeSet, Command, SyncHandle};
 
 use super::MainWindow;
 use crate::live::Live;
 use crate::settings::SavedAccount;
+use crate::switcher::ServerChannels;
 use crate::watch::{Heard, ServerWatch};
+use crate::{live, preview, secrets, settings};
+use jiff::Timestamp;
+use matty_notify::AppState;
 
 /// The saved servers' engines.
 #[derive(Default)]
@@ -69,14 +73,14 @@ impl Watches {
 /// that server.
 struct EarlySync {
     key: String,
-    sync: matty_sync::SyncHandle,
+    sync: SyncHandle,
 }
 
 impl gpui_kit::Global for EarlySync {}
 
 /// Starts the engine of the server the window will open at launch.
-pub(crate) fn start_early(cx: &mut gpui_kit::App) {
-    if crate::preview::enabled() || cx.has_global::<EarlySync>() {
+pub(crate) fn start_early(cx: &mut App) {
+    if preview::enabled() || cx.has_global::<EarlySync>() {
         return;
     }
     let Some(account) = crate::settings::SettingsStore::global(cx)
@@ -84,8 +88,8 @@ pub(crate) fn start_early(cx: &mut gpui_kit::App) {
     else {
         return;
     };
-    let path = crate::live::database_path(&account);
-    match matty_sync::spawn_at(path, crate::live::media_dir(&account)) {
+    let path = live::database_path(&account);
+    match matty_sync::spawn_at(path, live::media_dir(&account)) {
         Ok(sync) => cx.set_global(EarlySync {
             key: account.data_key(),
             sync,
@@ -96,7 +100,7 @@ pub(crate) fn start_early(cx: &mut gpui_kit::App) {
 }
 
 /// The engine [`start_early`] started for `key`, once.
-fn take_early(key: &str, cx: &mut gpui_kit::App) -> Option<matty_sync::SyncHandle> {
+fn take_early(key: &str, cx: &mut App) -> Option<SyncHandle> {
     if cx.try_global::<EarlySync>()?.key != key {
         return None;
     }
@@ -116,10 +120,10 @@ impl MainWindow {
         let key = account.data_key();
         self.watches.idle.remove(&key);
         if self.watches.get(&key).is_none() {
-            let path = crate::live::database_path(account);
+            let path = live::database_path(account);
             let started = match take_early(&key, cx) {
                 Some(sync) => Ok(sync),
-                None => matty_sync::spawn_at(path, crate::live::media_dir(account)),
+                None => matty_sync::spawn_at(path, live::media_dir(account)),
             };
             match started {
                 Ok(sync) => self.follow(sync, account, cx),
@@ -148,10 +152,10 @@ impl MainWindow {
     /// Starts an engine for each saved server that has none and a session
     /// to connect with, and stops those of servers no longer saved.
     pub(super) fn watch_servers(&mut self, cx: &mut Context<Self>) {
-        if crate::preview::enabled() || crate::demo() {
+        if preview::enabled() || crate::demo() {
             return;
         }
-        let servers = crate::settings::get(cx).servers.clone();
+        let servers = settings::get(cx).servers.clone();
         let saved = |key: &str| servers.iter().any(|server| server.data_key() == key);
         self.watches
             .running
@@ -175,7 +179,7 @@ impl MainWindow {
         let client = if crate::offline() {
             None
         } else {
-            let Some(token) = crate::secrets::load(account) else {
+            let Some(token) = secrets::load(account) else {
                 return false;
             };
             let Ok(client) = matty_api::Client::new(&account.server) else {
@@ -183,8 +187,8 @@ impl MainWindow {
             };
             Some(client.with_token(token))
         };
-        let path = crate::live::database_path(account);
-        let sync = match matty_sync::spawn_at(path, crate::live::media_dir(account)) {
+        let path = live::database_path(account);
+        let sync = match matty_sync::spawn_at(path, live::media_dir(account)) {
             Ok(sync) => sync,
             Err(error) => {
                 tracing::warn!(%error, "could not start a saved server's sync");
@@ -202,12 +206,7 @@ impl MainWindow {
         true
     }
 
-    fn follow(
-        &mut self,
-        sync: matty_sync::SyncHandle,
-        account: &SavedAccount,
-        cx: &mut Context<Self>,
-    ) {
+    fn follow(&mut self, sync: SyncHandle, account: &SavedAccount, cx: &mut Context<Self>) {
         let (watch, changes) = ServerWatch::new(sync, account);
         let key = account.data_key();
         let task = cx.spawn(async move |this, cx| {
@@ -235,22 +234,20 @@ impl MainWindow {
         let Some(watch) = self.watches.get(data_key) else {
             return;
         };
-        let app = matty_notify::AppState {
-            dnd: watch.dnd(jiff::Timestamp::now().as_second())
-                || crate::settings::get(cx).quiet_hours.holds_now()
-                || crate::settings::get(cx)
-                    .server_paused(data_key, jiff::Timestamp::now().as_millisecond()),
+        let app = AppState {
+            dnd: watch.dnd(Timestamp::now().as_second())
+                || settings::get(cx).quiet_hours.holds_now()
+                || settings::get(cx).server_paused(data_key, Timestamp::now().as_millisecond()),
             dnd_allowed: crate::people_lists::DndAllowed::people(cx),
-            show_preview: crate::settings::get(cx).notification_text
-                && !crate::user_notes::sharing(cx),
-            quiet_bots: crate::settings::get(cx).quiet_bots,
-            keywords_ignored: crate::settings::get(cx).keywords_ignored.clone(),
-            ..matty_notify::AppState::default()
+            show_preview: settings::get(cx).notification_text && !crate::user_notes::sharing(cx),
+            quiet_bots: settings::get(cx).quiet_bots,
+            keywords_ignored: settings::get(cx).keywords_ignored.clone(),
+            ..AppState::default()
         };
         let app = super::sounds::with_local_sounds(app, cx);
         // Only quiet hours, which the summary watches for its end; this
         // server's own Do not disturb isn't.
-        if crate::settings::get(cx).quiet_hours.holds_now()
+        if settings::get(cx).quiet_hours.holds_now()
             && let Some(held) = crate::paused_summary::held(arrival, &app, data_key)
         {
             self.paused.hold(held);
@@ -258,7 +255,7 @@ impl MainWindow {
         let Some(mut notification) = arrival.decide(app) else {
             return;
         };
-        let settings = crate::settings::get(cx);
+        let settings = settings::get(cx);
         if let Some(server) = settings
             .servers
             .iter()
@@ -279,11 +276,8 @@ impl MainWindow {
 
     /// The channels the other saved servers' caches hold, for the
     /// switcher's "Search all servers" (#206), keyed as the rail keys them.
-    pub(super) fn other_server_channels(
-        &self,
-        cx: &Context<Self>,
-    ) -> Vec<crate::switcher::ServerChannels> {
-        let settings = crate::settings::get(cx);
+    pub(super) fn other_server_channels(&self, cx: &Context<Self>) -> Vec<ServerChannels> {
+        let settings = settings::get(cx);
         let current = settings.current_server();
         settings
             .servers
@@ -293,7 +287,7 @@ impl MainWindow {
             .filter_map(|(_, server)| {
                 let key = server.data_key();
                 let watch = self.watches.get(&key)?;
-                Some(crate::switcher::ServerChannels {
+                Some(ServerChannels {
                     key: key.into(),
                     name: server.label().to_owned().into(),
                     channels: watch.switcher_channels(),
@@ -324,7 +318,7 @@ impl MainWindow {
         if self.is_shown(&data_key, cx) {
             return true;
         }
-        let index = crate::settings::get(cx)
+        let index = settings::get(cx)
             .servers
             .iter()
             .position(|server| server.data_key() == data_key);
@@ -339,10 +333,10 @@ impl MainWindow {
     /// for its automatic Away: the shown one through the window's sync,
     /// the rest through their watches.
     pub(super) fn report_activity(&self, active: bool, cx: &Context<Self>) {
-        self.send(matty_sync::Command::Activity { active });
+        self.send(Command::Activity { active });
         for running in &self.watches.running {
             if !self.is_shown(running.watch.data_key(), cx) {
-                running.watch.send(matty_sync::Command::Activity { active });
+                running.watch.send(Command::Activity { active });
             }
         }
     }
@@ -355,7 +349,7 @@ impl MainWindow {
         cx: &Context<Self>,
     ) {
         self.send(change());
-        if !crate::settings::get(cx).status_everywhere {
+        if !settings::get(cx).status_everywhere {
             return;
         }
         for running in &self.watches.running {
@@ -367,7 +361,7 @@ impl MainWindow {
 
     /// Whether `data_key` names the server the window shows.
     pub(super) fn is_shown(&self, data_key: &str, cx: &Context<Self>) -> bool {
-        crate::settings::get(cx)
+        settings::get(cx)
             .account
             .as_ref()
             .is_some_and(|account| account.data_key() == data_key)
@@ -395,13 +389,13 @@ impl MainWindow {
                 // The shown server's own sync asks to sign in again; another
                 // asks when the user switches to it.
                 if !self.is_shown(data_key, cx) {
-                    let settings = crate::settings::get(cx);
+                    let settings = settings::get(cx);
                     if let Some(account) = settings
                         .servers
                         .iter()
                         .find(|server| server.data_key() == data_key)
                     {
-                        crate::secrets::delete(account);
+                        secrets::delete(account);
                     }
                     self.watches.idle.insert(data_key.to_owned());
                 }

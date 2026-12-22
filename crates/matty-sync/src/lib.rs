@@ -38,8 +38,8 @@ pub use apps::{AppAnswer, AppCommand, DIALOG_URL as APP_DIALOG_URL, DYNAMIC as A
 pub use bookmarks::{BookmarkCommand, MAX_BOOKMARKS};
 pub use bridge::{SyncHandle, spawn, spawn_at, spawn_demo};
 pub use change::{
-    Arrived, ChangeSet, CommandError, Connection, DownloadState, ImageSize, LinkAnswer, LinkQuery,
-    Listing, POSTS_WINDOW, Picture, Reacted, UploadState,
+    Arrived, ChangeSet, CommandError, Connection, DownloadState, ImageSize, Integrations,
+    LinkAnswer, LinkQuery, Listing, POSTS_WINDOW, Picture, Reacted, UploadState,
 };
 pub use engine::Command;
 /// Where an account's database lives.
