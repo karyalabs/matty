@@ -27,7 +27,7 @@ show that the hand-written files do not: the server sends an action's
 `cookie` only on ephemeral posts, never on stored ones, and it answers every
 action and command run with a fresh `trigger_id`, dialog or not.
 
-`tests/fixtures.rs` decodes every `v*/` file with the model named for it in
+`tests/suite/fixtures.rs` decodes every `v*/` file with the model named for it in
 its table, encodes it again, and fails when a value changes, which is how an
 enum value Matty does not know shows up, or when a file has no model listed.
 Fields Matty does not read are only printed (`--nocapture`). It also fails on

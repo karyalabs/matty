@@ -8,7 +8,7 @@ the sidebar, the message list and the composer.
 
 ## What CI already checks
 
-`crates/matty-app/tests/accessible_surfaces.rs` opens each surface below
+`crates/matty-app/tests/suite/accessible_surfaces.rs` opens each surface below
 over the preview fixtures and fails if any interactive element in any open
 window has no accessible name. A name is what a screen reader should say,
 so the **Expect** column quotes those names. CI can't tell what a screen

@@ -1,0 +1,146 @@
+//! Starting a direct or group message from New message over the preview
+//! fixtures: clicking a person, or Enter on a search, closes the dialog and
+//! opens the conversation (matty#955); ticking several people and Go opens
+//! their group message.
+#![allow(clippy::unwrap_used)]
+
+use crate::common::{self, drew, middle, placed};
+use gpui_kit::{Modifiers, VisualTestContext};
+
+fn open_new_message(cx: &mut gpui_kit::TestAppContext) -> VisualTestContext {
+    let mut cx = common::main_window(cx, "1");
+    cx.run_until_parked();
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
+    cx.run_until_parked();
+    let open = middle(&mut cx, "New message in Direct messages");
+    cx.simulate_click(open, Modifiers::none());
+    cx.run_until_parked();
+    assert!(drew(&mut cx, "Search people"), "the dialog opened");
+    cx
+}
+
+/// The sidebar marks the open conversation.
+fn shows_conversation_with(cx: &mut VisualTestContext, name: &str) -> bool {
+    placed(cx)
+        .iter()
+        .any(|(label, _)| label.starts_with(name) && label.ends_with("current destination"))
+}
+
+#[gpui_kit::test]
+fn clicking_a_person_opens_their_direct_message(cx: &mut gpui_kit::TestAppContext) {
+    let mut cx = open_new_message(cx);
+    // The dialog avatar draws after the same name in the transcript.
+    let at = middle(&mut cx, "Lena Fischer");
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!drew(&mut cx, "Search people"), "the dialog closed");
+    assert!(shows_conversation_with(&mut cx, "Lena Fischer"));
+}
+
+#[gpui_kit::test]
+fn enter_messages_the_first_match(cx: &mut gpui_kit::TestAppContext) {
+    let mut cx = open_new_message(cx);
+    let search = middle(&mut cx, "Search people");
+    cx.simulate_click(search, Modifiers::none());
+    cx.simulate_input("lena");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(!drew(&mut cx, "Search people"), "the dialog closed");
+    assert!(shows_conversation_with(&mut cx, "Lena Fischer"));
+}
+
+fn click(cx: &mut VisualTestContext, name: &str) {
+    let at = middle(cx, name);
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn ticking_people_and_go_opens_their_group_message(cx: &mut gpui_kit::TestAppContext) {
+    let mut cx = open_new_message(cx);
+    click(&mut cx, "Add Lena Fischer to the group");
+    assert!(
+        drew(&mut cx, "Search people"),
+        "ticking keeps the dialog open"
+    );
+    // Once a group is being picked, a click on the row ticks too.
+    let drawn = placed(&mut cx);
+    let search = drawn
+        .iter()
+        .position(|(label, _)| label == "Search people")
+        .unwrap();
+    let (_, sam) = drawn[search + 1..]
+        .iter()
+        .find(|(label, _)| label == "Sam Okafor")
+        .cloned()
+        .unwrap();
+    cx.simulate_click(sam, Modifiers::none());
+    cx.run_until_parked();
+    assert!(drew(&mut cx, "Search people"), "the row ticked Sam");
+    assert!(drew(&mut cx, "Remove Lena Fischer"), "Lena shows as picked");
+    assert!(drew(&mut cx, "Remove Sam Okafor"), "Sam shows as picked");
+    click(&mut cx, "Message 2 people");
+    assert!(!drew(&mut cx, "Search people"), "the dialog closed");
+    assert!(shows_conversation_with(&mut cx, "Lena Fischer, Sam Okafor"));
+}
+
+#[gpui_kit::test]
+fn enter_ticks_the_first_match_then_opens_the_group(cx: &mut gpui_kit::TestAppContext) {
+    let mut cx = open_new_message(cx);
+    click(&mut cx, "Add Jonas Weber to the group");
+    click(&mut cx, "Search people");
+    cx.simulate_input("priya");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(drew(&mut cx, "Remove Priya Nair"), "Enter ticked Priya");
+    assert!(drew(&mut cx, "Search people"), "the dialog is still open");
+    // The search emptied, so Enter now starts the conversation.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(!drew(&mut cx, "Search people"), "the dialog closed");
+    assert!(shows_conversation_with(&mut cx, "Jonas Weber, Priya Nair"));
+}
+
+#[gpui_kit::test]
+fn removing_the_last_tick_returns_to_one_click_messages(cx: &mut gpui_kit::TestAppContext) {
+    let mut cx = open_new_message(cx);
+    click(&mut cx, "Add Sam Okafor to the group");
+    click(&mut cx, "Remove Sam Okafor");
+    assert!(!drew(&mut cx, "Remove Sam Okafor"));
+    click(&mut cx, "Search people");
+    cx.simulate_input("lena");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(!drew(&mut cx, "Search people"), "the dialog closed");
+    assert!(shows_conversation_with(&mut cx, "Lena Fischer"));
+}
+
+#[gpui_kit::test]
+fn add_members_on_a_group_starts_a_bigger_one(cx: &mut gpui_kit::TestAppContext) {
+    let mut cx = open_new_message(cx);
+    click(&mut cx, "Add Lena Fischer to the group");
+    click(&mut cx, "Add Sam Okafor to the group");
+    click(&mut cx, "Message 2 people");
+    assert!(shows_conversation_with(&mut cx, "Lena Fischer, Sam Okafor"));
+    click(&mut cx, "Channel menu");
+    // The menu scrolls in gpuicn 0.15.1. Reveal the last group actions
+    // before clicking, since the label query also finds clipped rows.
+    cx.simulate_keystrokes("end");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    click(&mut cx, "Add members…");
+    assert!(drew(&mut cx, "Search people"), "New message opened");
+    assert!(
+        drew(&mut cx, "Remove Lena Fischer"),
+        "the members come ticked"
+    );
+    assert!(
+        drew(&mut cx, "Remove Sam Okafor"),
+        "the members come ticked"
+    );
+    click(&mut cx, "Add Jonas Weber to the group");
+    click(&mut cx, "Message 3 people");
+    assert!(shows_conversation_with(
+        &mut cx,
+        "Lena Fischer, Sam Okafor, Jonas Weber"
+    ));
+}

@@ -445,7 +445,7 @@ A shortcut in this table works wherever focus is in the window: with the
 caret in the composer or a reply, on a sidebar row, or on the window itself.
 A text field's own editing keys and the toolkit's global keys do not take it
 away, and a row that names Shift with a symbol key (Cmd+Shift+.) is bound in
-every form a platform reports it. `tests/keymap_reach.rs` presses every row
+every form a platform reports it. `tests/suite/keymap_reach.rs` presses every row
 from each of those places.
 Alt+Up/Down switch channels everywhere except inside a multi-line composer
 draft on macOS, where they keep their text-navigation meaning. Before M1,
