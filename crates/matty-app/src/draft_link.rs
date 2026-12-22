@@ -90,7 +90,7 @@ impl DraftLink {
     /// title" while its link stands bare in the draft.
     pub fn preview(
         &self,
-        id: &'static str,
+        id: SharedString,
         cx: &App,
         on_remove: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         on_title: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,

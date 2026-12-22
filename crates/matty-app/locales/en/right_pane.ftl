@@ -21,7 +21,6 @@ pane-open-in-window = Open in new window
 pane-expand = Expand
 pane-collapse = Collapse
 pane-close = Close
-pane-download = Download
 pane-message-actions = Message actions
 pane-jump = Jump
 pane-loading = Loading…
@@ -32,8 +31,6 @@ pane-reply-placeholder = Reply to this thread…
 pane-reply = Reply
 # Sends the reply into the thread and the same text to its channel (#2029).
 pane-reply-to-channel = Reply and send to the channel
-pane-attach = Attach files
-pane-emoji = Emoji
 pane-drop = Files go into your reply.
 pane-replies = { $count ->
         [one] { $count } reply
@@ -268,11 +265,6 @@ pane-member = Member
 pane-manage = Manage
 pane-manage-done = Done
 pane-leave-this-channel = this channel
-pane-leave-title = Leave { $name }?
-pane-leave-description = You stop receiving its messages and it leaves your sidebar. You can join again later.
-pane-leave-description-private = You stop receiving its messages and it leaves your sidebar. This channel is private: to come back, someone in it has to add you again.
-pane-leave-mute-instead = Mute instead
-pane-leave-cancel = Cancel
 # Your private note on a channel (#1526).
 pane-note-add = Add a private note
 pane-mine-title = Only for me

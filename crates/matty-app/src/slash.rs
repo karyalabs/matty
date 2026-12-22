@@ -661,7 +661,7 @@ pub fn sync_command(live: &crate::live::Live, request: &Request) -> Option<matty
 }
 
 /// The refusal above the composer, as the server worded it.
-pub fn error_line(id: &'static str, error: Option<&SharedString>, cx: &App) -> Option<AnyElement> {
+pub fn error_line(id: SharedString, error: Option<&SharedString>, cx: &App) -> Option<AnyElement> {
     let error = error?;
     let theme = UiTheme::read(cx).clone();
     Some(

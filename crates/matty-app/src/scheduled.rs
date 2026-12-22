@@ -287,7 +287,7 @@ pub fn menu_items(
 /// server does not allow scheduling, unless the composer can hold the
 /// message on this computer instead (`local`, #1890).
 pub fn composer_button(
-    id: &'static str,
+    id: gpui_kit::ElementId,
     enabled: bool,
     local: bool,
     on_open: impl Fn(gpui_kit::Point<gpui_kit::Pixels>, &mut Window, &mut App) + 'static,

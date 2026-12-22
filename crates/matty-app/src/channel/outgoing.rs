@@ -7,7 +7,6 @@ use gpui_kit::{AnyElement, Context, IntoElement as _, ParentElement as _, Shared
 use super::{
     ChannelCommand, ChannelEvent, ChannelView, Post, PostKind, PostStatus, format_bar, jump_date,
 };
-use crate::attachments::{PostFile, SendGate};
 use crate::confirm::Confirm;
 use crate::menu_commands;
 use crate::priority::{Choice, Features};
@@ -976,108 +975,6 @@ impl ChannelView {
         )
     }
 
-    /// "Schedule message" beside Send: the presets and "Custom time…".
-    pub(super) fn schedule_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // A scheduled post goes as a regular one.
-        if self.burn {
-            return None;
-        }
-        let view = cx.entity().downgrade();
-        let teammate = self.model.as_ref().and_then(|model| model.person.clone());
-        // Without the server's scheduling, the message waits here (#1890).
-        let local = !crate::priority::Features::read(cx).scheduled;
-        crate::scheduled::composer_button(
-            "composer.schedule",
-            self.can_send() && self.draft_len > 0 && !(local && !self.tray.is_empty()),
-            true,
-            move |at, window, cx| {
-                let pick = view.clone();
-                let items = crate::scheduled::menu_items(
-                    move |time, window, cx| {
-                        pick.update(cx, |this, cx| match time {
-                            Some(time) => this.schedule(time, window, cx),
-                            None => this
-                                .schedule_dialog
-                                .update(cx, |dialog, cx| dialog.open(None, None, window, cx)),
-                        })
-                        .ok();
-                    },
-                    teammate.as_deref(),
-                    cx,
-                );
-                view.update(cx, |this, cx| {
-                    let mut items = items;
-                    if local {
-                        items.insert(
-                            1,
-                            crate::ui::menu::MenuItem::label(
-                                "schedule.local",
-                                crate::t!("chan-send-later-local"),
-                            ),
-                        );
-                    }
-                    items.push(crate::ui::menu::MenuItem::separator());
-                    items.push(
-                        crate::ui::menu::MenuItem::submenu(
-                            "composer.send-remind",
-                            crate::t!("nudge-send-and-remind"),
-                            this.send_and_remind_items(false, cx),
-                        )
-                        .icon(gpui_icons::LucideIcon::Clock),
-                    );
-                    items.extend(this.send_online_item(cx));
-                    items.extend(this.also_send_item(cx));
-                    items.extend(this.set_aside_item(cx));
-                    this.open_menu("composer.schedule", items, at, window, cx)
-                })
-                .ok();
-            },
-            cx,
-        )
-    }
-
-    /// The composer's saved replies button: its menu puts a reply at the
-    /// cursor or saves what the composer holds as one.
-    pub(super) fn saved_replies_row(&self, cx: &mut Context<Self>) -> Option<MenuItem> {
-        crate::saved_replies::composer_menu(|| self.saved_replies_items(cx), cx)
-    }
-
-    fn saved_replies_items(&self, cx: &gpui_kit::App) -> Vec<MenuItem> {
-        let draft = self.composer.read(cx).value(cx);
-        let composer = self.composer.downgrade();
-        let editor = self.reply_editor.downgrade();
-        let place = self
-            .model
-            .as_ref()
-            .map(|model| crate::saved_replies::Place {
-                channel: model.id.to_string(),
-                channel_name: model.name.to_string(),
-                person: model
-                    .person
-                    .as_ref()
-                    .map(|person| person.display_name.to_string()),
-            })
-            .unwrap_or_default();
-        crate::saved_replies::menu_items(
-            &draft,
-            &place,
-            move |text, window, cx| {
-                composer
-                    .update(cx, |composer, cx| {
-                        composer.insert(&text, window, cx);
-                        composer.focus(window, cx);
-                    })
-                    .ok();
-            },
-            move |slot, window, cx| {
-                editor
-                    .update(cx, |editor, cx| editor.open(slot, window, cx))
-                    .ok();
-            },
-            cx,
-        )
-    }
-
     /// "Message scheduled for …" or "2 scheduled messages in this channel"
     /// above the composer, with See all.
     /// Who sending the draft notifies, above the composer of a channel
@@ -1631,22 +1528,14 @@ impl ChannelView {
             cx.notify();
             return;
         }
-        if self.tray.request_send(true) != SendGate::Now {
-            cx.notify();
+        let Some(files) = self.take_files(true, cx) else {
             return;
-        }
-        let files: Vec<SharedString> = self
-            .tray
-            .take()
-            .into_iter()
-            .map(PostFile::from_upload)
-            .map(|file| file.id)
-            .collect();
-        self.clear_draft(window, cx);
+        };
+        self.clear_sent(&body, window, cx);
         let priority = self.take_priority(cx);
         cx.emit(ChannelEvent::Schedule {
             text: body,
-            files,
+            files: files.into_iter().map(|file| file.id).collect(),
             at,
             priority,
             weeks: std::mem::replace(&mut self.schedule_weeks, 1),

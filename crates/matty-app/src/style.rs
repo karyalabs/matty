@@ -749,6 +749,17 @@ pub fn centered_empty(
         .child(empty_state(glyph, title, description, cx))
 }
 
+/// The row at the end of a list that says more is loading, or that it
+/// could not be loaded.
+pub fn more_row(theme: &UiTheme) -> gpui_kit::Div {
+    div()
+        .centered()
+        .gap(theme.space(2.))
+        .py(theme.space(3.))
+        .text_size(theme.text(12.))
+        .text_color(theme.colors.muted_foreground)
+}
+
 /// Wraps `child` so hovering it shows `tip` (DESIGN.md §5: every icon-only
 /// button has a tooltip, with its shortcut when there is one). `id` must be
 /// unique within the window; the wrapper sizes to its child.

@@ -1455,6 +1455,11 @@ fn table_around(value: &str, caret: usize) -> Option<(Vec<(usize, &str)>, usize)
     if in_code(value, caret) {
         return None;
     }
+    table_lines(value, caret)
+}
+
+/// [`table_around`], in code too.
+fn table_lines(value: &str, caret: usize) -> Option<(Vec<(usize, &str)>, usize)> {
     let mut start = 0;
     let rows: Vec<(usize, &str)> = value
         .split('\n')
@@ -1859,46 +1864,10 @@ pub(crate) fn table_tab(
     back: bool,
 ) -> Option<(Option<RowInsert>, Range<usize>)> {
     let caret = selection.start;
-    let rows: Vec<(usize, &str)> = {
-        let mut start = 0;
-        value
-            .split('\n')
-            .map(|line| {
-                let row = (start, line);
-                start += line.len() + 1;
-                row
-            })
-            .collect()
-    };
-    let here = rows.iter().rposition(|(start, _)| *start <= caret)?;
-    let is_row = |line: &str| line.trim_start().starts_with('|');
-    if !is_row(rows[here].1) {
-        return None;
-    }
-    let first = rows[..here]
+    let (rows, here) = table_lines(value, caret)?;
+    let cells: Vec<Range<usize>> = rows
         .iter()
-        .rposition(|(_, line)| !is_row(line))
-        .map_or(0, |index| index + 1);
-    let last = rows[here..]
-        .iter()
-        .position(|(_, line)| !is_row(line))
-        .map_or(rows.len(), |index| here + index)
-        - 1;
-    // A lone line of pipes is not a table.
-    if first == last {
-        return None;
-    }
-    let delimiter = |line: &str| {
-        let cells = table_cells(line, 0);
-        !cells.is_empty()
-            && cells.iter().all(|cell| {
-                let cell = line[cell.clone()].trim();
-                !cell.is_empty() && cell.trim_matches(':').chars().all(|c| c == '-')
-            })
-    };
-    let cells: Vec<Range<usize>> = rows[first..=last]
-        .iter()
-        .filter(|(_, line)| !delimiter(line))
+        .filter(|(_, line)| !is_delimiter(line))
         .flat_map(|(start, line)| table_cells(line, *start))
         .collect();
     let current = match cells
@@ -1936,7 +1905,7 @@ pub(crate) fn table_tab(
     if let Some(next) = cells.get(current + 1) {
         return Some((None, text_of(next)));
     }
-    let (start, line) = rows[last];
+    let (start, line) = *rows.last()?;
     let columns = table_cells(line, 0).len().max(1);
     let at = start + line.len();
     let row = format!("\n{}|", "|  ".repeat(columns));
@@ -2321,7 +2290,7 @@ fn table_label(composer: &ComposerState, cx: &App) -> SharedString {
 /// is on and it holds something: the same Markdown pipeline the transcript
 /// draws a sent post with. `id` names the box; its body is `<id>.body`.
 pub(crate) fn preview_box(
-    id: &'static str,
+    id: SharedString,
     height: gpui_kit::Pixels,
     previewing: bool,
     composer: &Entity<ComposerState>,
@@ -2338,7 +2307,7 @@ pub(crate) fn preview_box(
     {
         Some(
             div()
-                .id(id)
+                .id(id.clone())
                 .mb(theme.space(2.))
                 .px(theme.space(3.))
                 .py(theme.space(2.))

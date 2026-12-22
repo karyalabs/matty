@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui_kit::{Focusable as _, VisualTestContext};
+use gpui_kit::VisualTestContext;
 
 use super::*;
 use crate::channel::{ChannelEvent, ChannelView};

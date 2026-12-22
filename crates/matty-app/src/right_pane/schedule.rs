@@ -2,94 +2,12 @@
 //! composer has it; see [`crate::scheduled`]. A scheduled reply goes to the
 //! thread's channel with its root, so it posts in the thread.
 
-use gpui_kit::{AnyElement, App, Context, SharedString, Window};
+use gpui_kit::{Context, SharedString, Window};
 
 use super::{RightPaneContent, RightPaneEvent, RightPaneView};
-use crate::attachments::{PostFile, SendGate};
 use crate::surface::PostHost as _;
-use crate::ui::menu::MenuItem;
 
 impl RightPaneView {
-    /// "Schedule message" beside Reply: the presets and "Custom time…".
-    /// `None` while the server does not allow scheduling.
-    pub(super) fn schedule_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let view = cx.entity().downgrade();
-        crate::scheduled::composer_button(
-            "right-pane.schedule",
-            self.draft_len > 0 && self.tray.gate(true) == SendGate::Now,
-            false,
-            move |at, window, cx| {
-                let pick = view.clone();
-                let items = crate::scheduled::menu_items(
-                    move |time, window, cx| {
-                        pick.update(cx, |this, cx| match time {
-                            Some(time) => this.schedule(time, window, cx),
-                            None => this
-                                .schedule_dialog
-                                .update(cx, |dialog, cx| dialog.open(None, None, window, cx)),
-                        })
-                        .ok();
-                    },
-                    None,
-                    cx,
-                );
-                view.update(cx, |this, cx| {
-                    let mut items = items;
-                    items.push(crate::ui::menu::MenuItem::separator());
-                    items.push(
-                        crate::ui::menu::MenuItem::submenu(
-                            "right-pane.send-remind",
-                            crate::t!("nudge-send-and-remind"),
-                            this.send_and_remind_items(false, cx),
-                        )
-                        .icon(gpui_icons::LucideIcon::Clock),
-                    );
-                    this.open_menu("composer.schedule", items, at, window, cx)
-                })
-                .ok();
-            },
-            cx,
-        )
-    }
-
-    /// Saved replies in the reply box's menu, as the channel composer's.
-    pub(super) fn saved_replies_row(&self, cx: &App) -> Option<MenuItem> {
-        crate::saved_replies::composer_menu(|| self.saved_replies_items(cx), cx)
-    }
-
-    /// What the saved replies menu holds, for this thread and draft.
-    pub(super) fn saved_replies_items(&self, cx: &App) -> Vec<MenuItem> {
-        let draft = self.composer.read(cx).value(cx);
-        let composer = self.composer.downgrade();
-        let editor = self.reply_editor.downgrade();
-        let place = match self.content.as_ref() {
-            Some(RightPaneContent::Thread(thread)) => crate::saved_replies::Place {
-                channel: thread.channel_id.to_string(),
-                channel_name: thread.channel_name.to_string(),
-                person: (!thread.root.mine).then(|| thread.root.author.to_string()),
-            },
-            _ => Default::default(),
-        };
-        crate::saved_replies::menu_items(
-            &draft,
-            &place,
-            move |text, window, cx| {
-                composer
-                    .update(cx, |composer, cx| {
-                        composer.insert(&text, window, cx);
-                        composer.focus(window, cx);
-                    })
-                    .ok();
-            },
-            move |slot, window, cx| {
-                editor
-                    .update(cx, |editor, cx| editor.open(slot, window, cx))
-                    .ok();
-            },
-            cx,
-        )
-    }
-
     /// Schedules the reply the composer holds for `at` (ms) and clears it,
     /// as replying does. Blank text or files still uploading stay in the
     /// composer.
@@ -106,25 +24,15 @@ impl RightPaneView {
         if body.is_empty() {
             return;
         }
-        if self.tray.request_send(true) != SendGate::Now {
-            cx.notify();
+        let Some(files) = self.take_files(true, cx) else {
             return;
-        }
-        let files: Vec<SharedString> = self
-            .tray
-            .take()
-            .into_iter()
-            .map(PostFile::from_upload)
-            .map(|file| file.id)
-            .collect();
-        self.clear_draft(window, cx);
-        self.link.sent(&body);
-        self._link_task = None;
+        };
+        self.clear_sent(&body, window, cx);
         cx.emit(RightPaneEvent::Schedule {
             channel,
             root,
             text: body,
-            files,
+            files: files.into_iter().map(|file| file.id).collect(),
             at,
         });
         cx.notify();

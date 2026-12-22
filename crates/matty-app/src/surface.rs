@@ -11,16 +11,19 @@ use std::sync::Arc;
 use gpui_icons::LucideIcon;
 use gpui_kit::base::h_flex;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, ClipboardEntry, Context, Div, Entity, EventEmitter,
-    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Bounds, ClipboardEntry, ClipboardItem, Context, Div, Entity,
+    EventEmitter, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyContext,
+    Keystroke, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 
-use crate::attachments::{AttachmentStatus, PostFile, Upload, UploadSource, UploadTray};
+use crate::actions;
+use crate::attachments::{AttachmentStatus, PostFile, SendGate, Upload, UploadSource, UploadTray};
 use crate::channel::{
-    self, Post, PostKind, PostReaction, PostStatus, QuoteCopy, RemindAt, Remote, edit_composer,
-    format_bar, links_dialog, tick_tasks, waiting_to_send,
+    self, Post, PostKind, PostReaction, PostStatus, QuoteCopy, RemindAt, Remote, composer_box,
+    edit_composer, format_bar, jump_date::JumpDateDialog, links_dialog, tick_tasks,
+    waiting_to_send,
 };
 use crate::composer_draft::{DraftBook, DraftKey, DraftSave};
 use crate::confirm::Confirm;
@@ -31,11 +34,12 @@ use crate::gifs::{ComposerGifs, ComposerGifsEvent};
 use crate::post_menu::{self, Act};
 use crate::post_row::{self, LightboxMenu, MenuAction};
 use crate::profile::{ProfileAction, ProfileActions, UserProfile, profile_card};
+use crate::saved_replies;
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
 use crate::sidebar::ChannelRow;
 use crate::slash::{Change, Line, Local, Place, Request};
-use crate::style::{self, TypeStyleExt as _, ghost_sm, glyph, id, outline_sm};
+use crate::style::{self, TypeStyleExt as _, ghost_sm, glyph, id, metrics, outline_sm};
 use crate::t;
 use crate::ui::{
     attachment::Attachment,
@@ -45,8 +49,9 @@ use crate::ui::{
     emoji_picker::{EmojiPickerEvent, EmojiPickerState},
     lightbox::{LightboxImage, LightboxState, lightbox},
     menu::{MenuItem, MenuState},
-    message_list::MessageListState,
+    message_list::{MessageList, MessageListState},
     popover::hover_popover,
+    spinner::Spinner,
     theme::UiTheme,
 };
 
@@ -730,6 +735,8 @@ pub(crate) trait PostHost:
     const NAME: &'static str;
     /// The id of the dialog that renames a tray file.
     const FILE_RENAME: &'static str;
+    /// What the ids of the composer's parts start with.
+    const COMPOSER: &'static str;
     /// What the ids of the tray's uploads and their chips start with, and
     /// those of the edit box's uploads.
     const UPLOADS: &'static str;
@@ -745,6 +752,8 @@ pub(crate) trait PostHost:
     fn post_mut(&mut self, id: &str) -> Option<&mut Post>;
     /// Draws the posts again.
     fn notify_posts(&mut self, cx: &mut Context<Self>);
+    /// The post on row `row`.
+    fn row_post(&self, row: usize) -> Option<&Post>;
     /// Selects the row of post `id`, if it has one, and focuses the posts.
     fn select_post(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>);
     /// Selects the newest post, from Shift+Tab in the composer.
@@ -887,6 +896,33 @@ pub(crate) trait PostHost:
     fn note_reaction(&self, _emoji: &str, _cx: &mut Context<Self>) {}
     /// Notes that the menu of `post` opens, from its hover bar or not.
     fn note_menu(&mut self, _post: &Post, _from_bar: bool) {}
+    /// A key only this view takes on the selected post; whether it did.
+    fn own_key(
+        &mut self,
+        _post: &Post,
+        _keystroke: &Keystroke,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> bool {
+        false
+    }
+    /// The place a saved reply's `{channel}` and `{name}` stand for.
+    fn reply_place(&self) -> saved_replies::Place;
+    /// More ways to send, under "Send and remind me".
+    fn more_sends(&self, _cx: &mut Context<Self>) -> Vec<MenuItem> {
+        Vec::new()
+    }
+    /// "Schedule message" beside Send, through [`Self::schedule_menu`].
+    fn schedule_button(&self, cx: &mut Context<Self>) -> Option<AnyElement>;
+    /// The view's own items for that menu.
+    fn more_schedules(&self, _items: &mut Vec<MenuItem>, _cx: &mut Context<Self>) {}
+    /// What a right-click on Send offers; nothing with nothing to send.
+    fn send_menu(&self, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        if self.draft_len == 0 {
+            return Vec::new();
+        }
+        self.send_and_remind_items(true, cx)
+    }
 
     // The posts.
 
@@ -2212,9 +2248,8 @@ pub(crate) trait PostHost:
             Line::Local(local) => self.run_local(local, window, cx),
             Line::Server(command) => {
                 // One at a time: Enter again while it runs does nothing.
-                if self.slash.running().is_some() || self.refused_offline("run command", cx)
-                // i18n-ignore: an offline key
-                {
+                let action = "run command"; // i18n-ignore: an offline key
+                if self.slash.running().is_some() || self.refused_offline(action, cx) {
                     return true;
                 }
                 if let Some((channel_id, root_id)) = self.place_ids() {
@@ -2430,6 +2465,415 @@ pub(crate) trait PostHost:
             return;
         }
         self.schedule_unchecked(at, window, cx);
+    }
+
+    // The keys and clicks on the rows.
+
+    /// `list` with the selected row, and what a click or a key does there.
+    fn selecting(&self, list: MessageList, cx: &mut Context<Self>) -> MessageList {
+        let view = cx.entity().downgrade();
+        list.track_focus(&self.list_focus)
+            .selected(self.selection)
+            .on_select(cx.listener(|this, &index, window, cx| this.select_row(index, window, cx)))
+            .on_key(move |event, selected, window, cx| {
+                view.update(cx, |this, cx| {
+                    this.selection_key(&event.keystroke, selected, window, cx)
+                })
+                .unwrap_or(false)
+            })
+    }
+
+    /// Single keys on the selected post, as in Discord, listed in the
+    /// shortcut sheet from [`actions::MESSAGE_KEYS`]. Keys with a modifier
+    /// are left to the keymap. Returns whether the key was used.
+    fn selection_key(
+        &mut self,
+        keystroke: &Keystroke,
+        selected: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let modifiers = keystroke.modifiers;
+        if modifiers.control || modifiers.platform || modifiers.alt {
+            return false;
+        }
+        let Some(post) = selected.and_then(|row| self.row_post(row)).cloned() else {
+            return false;
+        };
+        let place = self.menu_place(&post, cx);
+        let sent = post.status == PostStatus::Sent;
+        let act = match keystroke.key.as_str() {
+            // Some keyboards report the capital with Shift.
+            "r" | "R" if modifiers.shift => Act::ThreadWindow,
+            "u" | "U" if modifiers.shift => Act::ReadToHere,
+            "r" => Act::Reply,
+            "e" if channel::editable_now(&post, cx) || waiting_to_send(&post, self.away) => {
+                self.selection = None;
+                Act::Edit
+            }
+            "delete" | "backspace" if channel::deletable(&post, self.away, place.delete_others) => {
+                Act::Delete
+            }
+            "p" if sent => Act::Pin,
+            "s" if sent => Act::Save,
+            "u" if sent => Act::Unread,
+            "f" if sent => Act::Forward,
+            "t" if post.replies.is_some() || place.at == post_menu::At::Thread => Act::Follow,
+            "l" if sent => Act::CopyLink,
+            "q" if place.write && channel::quotable(&post) => {
+                self.selection = None;
+                Act::Quote
+            }
+            "w" => match crate::nudges::toggle_default(&post, &place.channel, cx) {
+                Some(false) => Act::Notice(t!("nudge-cancelled")),
+                Some(true) => {
+                    self.notify_posts(cx);
+                    return true;
+                }
+                None => return false,
+            },
+            "c" => {
+                cx.write_to_clipboard(ClipboardItem::new_string(post.body.to_string()));
+                self.notify_posts(cx);
+                return true;
+            }
+            "o" => {
+                let Some(url) = channel::first_web_link(&post, cx) else {
+                    return false;
+                };
+                self.open_post_link(url, cx);
+                return true;
+            }
+            "h" if channel::hideable(&post) => {
+                crate::hidden_users::hide_post(&post.id, true, cx);
+                self.notify_posts(cx);
+                return true;
+            }
+            _ if self.picking.is_none() && crate::pointer_menu::is_menu_key(keystroke) => {
+                let at = crate::pointer_menu::at_row(self.selected_at, cx);
+                post_menu::open(self, &post, Vec::new(), false, at, window, cx);
+                return true;
+            }
+            _ => return self.own_key(&post, keystroke, window, cx),
+        };
+        self.menu_act(&post, act, window, cx);
+        self.notify_posts(cx);
+        true
+    }
+
+    /// Marks `post` a moment, as a permalink to it does.
+    fn tint(&mut self, post: SharedString, cx: &mut Context<Self>) {
+        self.permalink = Some(post);
+        self._permalink_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(4))
+                .await;
+            this.update(cx, |this, cx| {
+                this.permalink = None;
+                this.notify_posts(cx);
+            })
+            .ok();
+        }));
+        self.notify_posts(cx);
+    }
+
+    // The composer's box.
+
+    /// The area of the composer, whose shortcuts in `actions::bindings()`
+    /// do their work here.
+    fn compose_area(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let mut key = KeyContext::new_with_defaults(cx.platform_info().os);
+        key.add(actions::COMPOSER);
+        // Up and Shift+Up mean the last message only from the text itself,
+        // not in a menu of the box.
+        let text = self.composer.read(cx).focus_handle(cx);
+        if self.draft_len == 0 && text.contains_focused(window, cx) {
+            key.add("empty");
+        }
+        div()
+            .key_context(key)
+            .on_action(
+                cx.listener(|this, _: &actions::EditLastMessage, window, cx| {
+                    if let Some(id) = this.last_own_post() {
+                        this.start_edit(id, window, cx);
+                    }
+                }),
+            )
+            .on_action(cx.listener(|this, _: &actions::UndoEdit, window, cx| {
+                this.undo_edit_here(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &actions::UploadFiles, window, cx| {
+                this.choose_files(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &actions::TogglePreview, _, cx| {
+                this.previewing = !this.previewing;
+                cx.notify();
+            }))
+            .on_action(
+                cx.listener(|this, _: &actions::PastePlainText, window, cx| {
+                    format_bar::paste_plain(&this.composer, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &actions::PasteAsQuote, window, cx| {
+                format_bar::paste_quote(&this.composer, window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &actions::ToggleEmojiPicker, window, cx| {
+                    let features = crate::priority::Features::read(cx);
+                    if !features.no_emoji_picker || features.gifs {
+                        this.show_composer_picker(!this.picker_open, window, cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &actions::PreviousSentMessage, window, cx| {
+                    this.sent_message_key(true, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &actions::NextSentMessage, window, cx| {
+                    this.sent_message_key(false, window, cx)
+                }),
+            )
+            .on_action(|_: &actions::ToggleFormatting, _, cx| composer_box::toggle_format_bar(cx))
+            .flex_shrink_0()
+            .pt(UiTheme::read(cx).space(1.))
+    }
+
+    fn show_composer_picker(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if open {
+            self.open_picker(None, cx);
+        } else {
+            self.close_picker(window, cx);
+        }
+    }
+
+    /// What shows above the composer for its draft: the link's preview, the
+    /// files, the formatted text and a refused command.
+    fn over_composer(&self, cx: &mut Context<Self>) -> [Option<AnyElement>; 4] {
+        let part = |part: &str| SharedString::from(format!("{}.{part}", Self::COMPOSER));
+        let chips = self
+            .tray
+            .uploads()
+            .iter()
+            .map(|upload| self.upload_chip(upload, cx))
+            .collect();
+        [
+            self.link.preview(
+                part("link-preview"),
+                cx,
+                cx.listener(|this, _, _, cx| {
+                    this.link.remove();
+                    cx.notify();
+                }),
+                cx.listener(|this, _, window, cx| {
+                    if let Some((range, titled)) = this.link.titled() {
+                        format_bar::replace_range(&this.composer, range, titled, window, cx);
+                        this.composer
+                            .update(cx, |composer, cx| composer.focus(window, cx));
+                    }
+                }),
+            ),
+            crate::attachments::upload_tray(Self::COMPOSER, &self.tray, chips, cx)
+                .map(|tray| tray.into_any_element()),
+            format_bar::preview_box(
+                part("preview"),
+                self.composer_cap,
+                self.previewing,
+                &self.composer,
+                cx,
+            )
+            .map(|preview| preview.into_any_element()),
+            crate::slash::error_line(part("command-error"), self.slash.error(), cx),
+        ]
+    }
+
+    /// The composer: its formatting tools, then `extra`, the emoji picker,
+    /// Schedule and Send, named `label` and pressed only when `ready`.
+    fn composer_box(
+        &self,
+        dates: &Entity<JumpDateDialog>,
+        extra: Vec<composer_box::Tool>,
+        label: SharedString,
+        ready: bool,
+        cx: &mut Context<Self>,
+    ) -> composer_box::ComposerBox {
+        let theme = UiTheme::read(cx).clone();
+        let color = theme.colors.primary_foreground;
+        let send_on = crate::settings::get(cx).send_on;
+        let emoji = channel::composer_emoji(
+            &self.picker,
+            &self.gifs,
+            self.picker_target.is_some(),
+            self.picker_open && self.picker_at.is_none(),
+            cx.listener(|this, open: &bool, window, cx| {
+                this.show_composer_picker(*open, window, cx)
+            }),
+            cx,
+        );
+        let send = style::tipped(
+            id!("{}.send.tip", Self::COMPOSER),
+            actions::send_tooltip(&label, send_on),
+            Button::new(id!("{}.send", Self::COMPOSER))
+                .variant(ButtonVariant::Default)
+                .size(ButtonSize::IconSm)
+                .aria_label(label)
+                .disabled(!ready)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let text = this.composer.read(cx).value(cx);
+                    this.send(text, window, cx)
+                }))
+                .child(if self.tray.is_queued() {
+                    Spinner::new(id!("{}.send.spinner", Self::COMPOSER))
+                        .color(color)
+                        .into_any_element()
+                } else {
+                    glyph(LucideIcon::SendHorizontal, metrics::ICON, color, &theme)
+                        .into_any_element()
+                }),
+        )
+        // Right-click: send and remind me if no reply (#1601).
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                let items = this.send_menu(cx);
+                if !items.is_empty() {
+                    this.open_menu("composer.send", items, event.position, window, cx);
+                }
+            }),
+        );
+        let view = cx.entity().downgrade();
+        composer_box::ComposerBox::new(Self::COMPOSER, &self.composer, self.composer_cap)
+            .tools(format_bar::format_tools(
+                &self.composer,
+                &self.heading_menu,
+                dates,
+            ))
+            .tools(extra)
+            .tools([
+                composer_box::Tool::in_menu(composer_box::Section::Message, move |cx| {
+                    let view = view.upgrade()?;
+                    saved_replies::composer_menu(|| view.read(cx).saved_replies_items(cx), cx)
+                }),
+                composer_box::preview_tool(self.previewing),
+                composer_box::help_tool(),
+            ])
+            .attach(cx.listener(|this, _, window, cx| this.choose_files(window, cx)))
+            .trailing(emoji)
+            .trailing(self.schedule_button(cx))
+            .trailing(Some(send))
+    }
+
+    /// What the saved replies menu holds for this place and draft: a reply
+    /// goes in at the cursor, and what is typed can be saved as one.
+    fn saved_replies_items(&self, cx: &App) -> Vec<MenuItem> {
+        let draft = self.composer.read(cx).value(cx);
+        let composer = self.composer.downgrade();
+        let editor = self.reply_editor.downgrade();
+        saved_replies::menu_items(
+            &draft,
+            &self.reply_place(),
+            move |text, window, cx| {
+                composer
+                    .update(cx, |composer, cx| {
+                        composer.insert(&text, window, cx);
+                        composer.focus(window, cx);
+                    })
+                    .ok();
+            },
+            move |slot, window, cx| {
+                editor
+                    .update(cx, |editor, cx| editor.open(slot, window, cx))
+                    .ok();
+            },
+            cx,
+        )
+    }
+
+    /// "Send and remind me if no reply", and when (#1601).
+    fn send_and_remind_items(&self, heading: bool, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let view = cx.entity().downgrade();
+        let mut items =
+            crate::nudges::send_menu_items(Self::COMPOSER, heading, move |due, window, cx| {
+                view.update(cx, |this, cx| {
+                    this.remind_next = Some(due);
+                    let text = this.composer.read(cx).value(cx);
+                    this.send(text, window, cx)
+                })
+                .ok();
+            });
+        items.extend(self.more_sends(cx));
+        items
+    }
+
+    /// The button of "Schedule message": the presets, a time of
+    /// `teammate`'s morning, and "Custom time…". `None` while the server
+    /// does not allow scheduling, unless it can wait here, `local`.
+    fn schedule_menu(
+        &self,
+        enabled: bool,
+        local: bool,
+        teammate: Option<Box<UserProfile>>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let view = cx.entity().downgrade();
+        crate::scheduled::composer_button(
+            id!("{}.schedule", Self::COMPOSER),
+            enabled,
+            local,
+            move |at, window, cx| {
+                let pick = view.clone();
+                let mut items = crate::scheduled::menu_items(
+                    move |time, window, cx| {
+                        pick.update(cx, |this, cx| match time {
+                            Some(time) => this.schedule(time, window, cx),
+                            None => this
+                                .schedule_dialog
+                                .update(cx, |dialog, cx| dialog.open(None, None, window, cx)),
+                        })
+                        .ok();
+                    },
+                    teammate.as_deref(),
+                    cx,
+                );
+                view.update(cx, |this, cx| {
+                    items.push(MenuItem::separator());
+                    items.push(
+                        MenuItem::submenu(
+                            id!("{}.send-remind", Self::COMPOSER),
+                            t!("nudge-send-and-remind"),
+                            this.send_and_remind_items(false, cx),
+                        )
+                        .icon(LucideIcon::Clock),
+                    );
+                    this.more_schedules(&mut items, cx);
+                    this.open_menu("composer.schedule", items, at, window, cx)
+                })
+                .ok();
+            },
+            cx,
+        )
+    }
+
+    // Sending.
+
+    /// The composer's files, for a post on its way. `None` holds it back
+    /// until they are up, or while there is nothing to send.
+    fn take_files(&mut self, typed: bool, cx: &mut Context<Self>) -> Option<Vec<PostFile>> {
+        if self.tray.request_send(typed) != SendGate::Now {
+            cx.notify();
+            return None;
+        }
+        let files = self.tray.take().into_iter().map(PostFile::from_upload);
+        Some(files.collect())
+    }
+
+    /// Empties the composer once `body` went; whether its link shows a
+    /// preview.
+    fn clear_sent(&mut self, body: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.clear_draft(window, cx);
+        self._link_task = None;
+        self.link.sent(body)
     }
 
     // The dialogs both have.

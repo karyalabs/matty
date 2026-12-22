@@ -599,13 +599,8 @@ impl ThreadsView {
             return None;
         }
         let theme = UiTheme::read(cx).clone();
-        let row = div()
-            .centered()
-            .gap(theme.space(2.))
+        let row = style::more_row(&theme)
             .px(theme.space(3.))
-            .py(theme.space(3.))
-            .text_size(theme.text(12.))
-            .text_color(theme.colors.muted_foreground)
             .debug_selector(|| "threads.more".into());
         Some(if self.model.failed {
             row.child(t!("threads-more-failed"))
