@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Fixed
+
+- On Linux with Wayland, dragging text from one app to another across Matty's window no longer cancels the drag on Sway and other wlroots desktops.
+
 ## [1.1.0] - 2026-12-22
 
 Matty is simpler to use. Menus, Settings and the message box show what most people need first, and everything else is a few letters away in the command palette (Cmd/Ctrl+Shift+P).
