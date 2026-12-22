@@ -559,6 +559,64 @@ pub(crate) fn header_menu_icon(id: &str) -> Option<LucideIcon> {
     })
 }
 
+/// What changes a channel as a whole, offered at the end of Channel info
+/// and in the command palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChannelTask {
+    Banner,
+    CreateLike,
+    Convert,
+    ConvertGroup,
+    Archive,
+}
+
+impl ChannelTask {
+    /// The ones this user may do in `channel`, in order.
+    pub fn of(channel: &ChannelModel) -> Vec<Self> {
+        let rights = &channel.rights;
+        match channel.kind {
+            ChannelKind::Public | ChannelKind::Private => [
+                (Self::Banner, rights.banner && channel.banner.is_some()),
+                (Self::CreateLike, true),
+                (Self::Convert, rights.convert),
+                (Self::Archive, rights.archive),
+            ]
+            .into_iter()
+            .filter_map(|(task, may)| may.then_some(task))
+            .collect(),
+            ChannelKind::Group { .. } => vec![Self::ConvertGroup],
+            ChannelKind::Direct { .. } => Vec::new(),
+        }
+    }
+
+    fn menu_id(self) -> &'static str {
+        match self {
+            Self::Banner => "channel.menu.banner",
+            Self::CreateLike => "channel.menu.create-like",
+            Self::Convert => "channel.menu.convert",
+            Self::ConvertGroup => "channel.menu.convert-group",
+            Self::Archive => "channel.menu.archive",
+        }
+    }
+
+    pub(crate) fn icon(self) -> Option<LucideIcon> {
+        header_menu_icon(self.menu_id())
+    }
+
+    pub(crate) fn label(self, channel: Option<&ChannelModel>) -> SharedString {
+        match self {
+            Self::Banner => t!("chan-menu-banner"),
+            Self::CreateLike => t!("chan-menu-create-like"),
+            Self::Convert if channel.is_some_and(|c| c.kind == ChannelKind::Private) => {
+                t!("chan-menu-convert-public")
+            }
+            Self::Convert => t!("chan-menu-convert"),
+            Self::ConvertGroup => t!("chan-menu-convert-group"),
+            Self::Archive => t!("chan-menu-archive"),
+        }
+    }
+}
+
 /// The icon a Save or Unsave item shows, as the hover bar's button.
 pub(crate) fn save_icon(saved: bool) -> LucideIcon {
     if saved {
@@ -9436,7 +9494,8 @@ impl ChannelView {
         let rights = model.map(|m| m.rights).unwrap_or_default();
         let favorite = model.is_some_and(|m| m.favorite);
         let muted = model.is_some_and(|m| m.muted);
-        // The official client's first block: info, favorite, mute, link.
+        // The official client's first block: info, favorite, mute,
+        // notifications, link.
         let mut items = vec![
             emit("channel.menu.info", t!("chan-info"), ChannelEvent::OpenInfo),
             emit(
@@ -9490,6 +9549,11 @@ impl ChannelView {
                 )
                 .icon(LucideIcon::BellOff)
             },
+            listed(
+                "channel.menu.notifications",
+                t!("chan-menu-notifications"),
+                on_view(Self::open_notifications),
+            ),
             emit(
                 "channel.menu.copy-link",
                 t!("chan-copy-link"),
@@ -9517,7 +9581,7 @@ impl ChannelView {
         find.extend(self.my_links_menu(&view, cx));
         // While there is a New messages line (#1637).
         if model.is_some_and(|model| model.first_unread.is_some()) {
-            items.push(listed(
+            find.push(listed(
                 "channel.menu.copy-new",
                 t!("chan-copy-new"),
                 on_view(Self::copy_new),
@@ -9556,20 +9620,12 @@ impl ChannelView {
                 ChannelEvent::SavedHere,
             ));
         }
+        items.push(MenuItem::separator());
         items.push(
             MenuItem::submenu("channel.menu.find", t!("chan-menu-find"), find)
                 .icon(LucideIcon::Search),
         );
-        // As in Mattermost, right after the first block.
         items.extend(model.and_then(|model| self.move_to_menu(model, cx)));
-        items.extend([
-            MenuItem::separator(),
-            listed(
-                "channel.menu.notifications",
-                t!("chan-menu-notifications"),
-                on_view(Self::open_notifications),
-            ),
-        ]);
         let alerts = vec![
             listed(
                 "channel.menu.next-message",
@@ -9631,10 +9687,6 @@ impl ChannelView {
                 on_view(Self::toggle_guard),
             ),
         ];
-        items.push(
-            MenuItem::submenu("channel.menu.alerts", t!("chan-menu-alerts"), alerts)
-                .icon(LucideIcon::BellRing),
-        );
         let mut shown = vec![
             {
                 let opens = model.and_then(|model| {
@@ -9749,37 +9801,32 @@ impl ChannelView {
                 on_view(Self::toggle_changes),
             ));
         }
+        // How this conversation looks, then what it tells the user.
+        shown.push(MenuItem::separator());
+        shown.extend(alerts);
         items.push(
-            MenuItem::submenu("channel.menu.shown", t!("chan-menu-shown"), shown)
+            MenuItem::submenu("channel.menu.view", t!("chan-menu-view"), shown)
                 .icon(LucideIcon::Eye),
         );
         items.push(MenuItem::separator());
-        // Anyone in a conversation may set its header.
-        if !is_channel || rights.edit {
+        let group = model.is_some_and(|m| matches!(m.kind, ChannelKind::Group { .. }));
+        // Anyone in a conversation may set its header, and Mattermost offers
+        // it here.
+        if !is_channel {
             items.push(edit(
                 "channel.menu.header",
                 t!("chan-menu-header"),
                 ChannelField::Header,
             ));
         }
-        if model.is_some_and(|m| matches!(m.kind, ChannelKind::Group { .. })) {
+        if group || is_channel && rights.members {
             items.push(listed(
                 "channel.menu.add-members",
                 t!("chan-menu-add-members"),
                 on_view(Self::open_add_members),
             ));
         }
-        if model.is_some_and(|m| matches!(m.kind, ChannelKind::Group { .. })) {
-            items.push(MenuItem::separator());
-            items.push(edit(
-                "channel.menu.convert-group",
-                t!("chan-menu-convert-group"),
-                ChannelField::ConvertGroup,
-            ));
-        }
-        if let Some(model) = model.filter(|_| !is_channel) {
-            let group = matches!(model.kind, ChannelKind::Group { .. });
-            items.push(MenuItem::separator());
+        if model.is_some() && !is_channel {
             items.push(emit(
                 "channel.menu.close",
                 if group {
@@ -9790,92 +9837,79 @@ impl ChannelView {
                 ChannelEvent::Close,
             ));
         }
-        if is_channel {
-            if rights.edit {
-                items.push(edit(
+        if is_channel && rights.leave {
+            let leave = self.leave.clone();
+            items.push(
+                listed(
+                    "channel.menu.leave",
+                    t!("chan-menu-leave"),
+                    Rc::new(move |window, cx| leave.open(window, cx)),
+                )
+                .destructive(),
+            );
+        }
+        // Changing the channel itself is Channel info's; the palette finds
+        // each of these too.
+        if is_channel && rights.edit {
+            for (id, label, field) in [
+                (
+                    "channel.menu.header",
+                    t!("chan-menu-header"),
+                    ChannelField::Header,
+                ),
+                (
                     "channel.menu.purpose",
                     t!("chan-menu-purpose"),
                     ChannelField::Purpose,
-                ));
-                items.push(edit(
+                ),
+                (
                     "channel.menu.rename",
                     t!("chan-menu-rename"),
                     ChannelField::Name,
-                ));
+                ),
+            ] {
+                edit(id, label, field);
             }
-            if rights.banner && model.is_some_and(|model| model.banner.is_some()) {
-                items.push(listed(
-                    "channel.menu.banner",
-                    t!("chan-menu-banner"),
-                    on_view(Self::edit_banner),
-                ));
-            }
-            if rights.edit || rights.banner {
-                items.push(MenuItem::separator());
-            }
-            if rights.members {
-                items.push(listed(
-                    "channel.menu.add-members",
-                    t!("chan-menu-add-members"),
-                    on_view(Self::open_add_members),
-                ));
-            }
-            if rights.members || rights.roles {
-                items.push(emit(
-                    "channel.menu.manage-members",
-                    t!("chan-menu-manage-members"),
-                    ChannelEvent::ManageMembers,
-                ));
-            }
-            items.push(emit(
-                "channel.menu.create-like",
-                t!("chan-menu-create-like"),
-                ChannelEvent::CreateLike,
-            ));
-            let dialog = |handle: &DialogHandle| {
-                let handle = handle.clone();
-                Rc::new(move |window: &mut Window, cx: &mut App| handle.open(window, cx))
-                    as CommandRun
-            };
-            if rights.leave {
-                items.push(
-                    listed(
-                        "channel.menu.leave",
-                        t!("chan-menu-leave"),
-                        dialog(&self.leave),
-                    )
-                    .destructive(),
-                );
-            }
-            let convert = rights
-                .convert
-                .then(|| model.map(|m| m.kind.clone()))
-                .flatten();
-            if convert.is_some() || rights.archive {
-                items.push(MenuItem::separator());
-            }
-            if let Some(kind) = convert {
-                let label = if kind == ChannelKind::Private {
-                    t!("chan-menu-convert-public")
-                } else {
-                    t!("chan-menu-convert")
-                };
-                items.push(listed("channel.menu.convert", label, dialog(&self.convert)));
-            }
-            if rights.archive {
-                items.push(
-                    listed(
-                        "channel.menu.archive",
-                        t!("chan-menu-archive"),
-                        dialog(&self.archive),
-                    )
-                    .destructive(),
-                );
-            }
+        }
+        if is_channel && (rights.members || rights.roles) {
+            emit(
+                "channel.menu.manage-members",
+                t!("chan-menu-manage-members"),
+                ChannelEvent::ManageMembers,
+            );
+        }
+        for task in model.map(ChannelTask::of).unwrap_or_default() {
+            let view = view.clone();
+            listed(
+                task.menu_id(),
+                task.label(model),
+                Rc::new(move |window, cx| {
+                    view.update(cx, |this, cx| this.run_task(task, window, cx))
+                        .ok();
+                }),
+            );
         }
         self.commands = recording.finish();
         self.header_menu
             .update(cx, |menu, cx| menu.set_items(items, cx));
+    }
+
+    /// Starts one of Channel info's tasks here, where its dialog is.
+    pub fn run_task(&mut self, task: ChannelTask, window: &mut Window, cx: &mut Context<Self>) {
+        let offered = self
+            .model
+            .as_ref()
+            .is_some_and(|model| ChannelTask::of(model).contains(&task));
+        if !offered {
+            return;
+        }
+        match task {
+            ChannelTask::Banner => self.edit_banner(window, cx),
+            ChannelTask::CreateLike => cx.emit(ChannelEvent::CreateLike),
+            ChannelTask::Convert => self.convert.open(window, cx),
+            ChannelTask::ConvertGroup => self.edit_channel(ChannelField::ConvertGroup, window, cx),
+            ChannelTask::Archive => self.archive.open(window, cx),
+        }
     }
 
     pub fn edit_channel(
@@ -17517,6 +17551,33 @@ mod tests {
     /// The header's Channel actions and Channel menu buttons close their
     /// menu on a second click, in the main window, where the header also
     /// drags the window.
+    #[test]
+    fn channel_info_offers_only_what_the_user_may_do() {
+        let mut channel = crate::preview::channel("general").unwrap();
+        channel.rights = ChannelRights {
+            archive: false,
+            convert: false,
+            banner: false,
+            ..ChannelRights::default()
+        };
+        channel.banner = Some(matty_api::models::ChannelBanner::default());
+        assert_eq!(ChannelTask::of(&channel), [ChannelTask::CreateLike]);
+        channel.rights.archive = true;
+        channel.rights.convert = true;
+        channel.rights.banner = true;
+        assert_eq!(
+            ChannelTask::of(&channel),
+            [
+                ChannelTask::Banner,
+                ChannelTask::CreateLike,
+                ChannelTask::Convert,
+                ChannelTask::Archive
+            ]
+        );
+        channel.banner = None;
+        assert!(!ChannelTask::of(&channel).contains(&ChannelTask::Banner));
+    }
+
     #[gpui_kit::test]
     fn header_menus_close_on_a_second_click(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::MouseButton;

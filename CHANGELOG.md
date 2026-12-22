@@ -17,6 +17,8 @@ Fixed, Removed.
 
 ### Changed
 
+- The channel menu is shorter. Renaming a channel, its header, purpose and banner, managing members, converting, archiving and **New channel like this** are in **Channel info**, whose pencils are always in view now, and in the command palette. **Alerts and reminders** and **View options** are one submenu, **View and alerts**, and **Copy new messages** is under **Find in here**.
+- **Channel info** doesn't offer to leave a channel nobody can leave, such as Town Square.
 - The sidebar has one field, **Search or jump…**, for channels, people and messages. It opens the quick switcher, which has **Search messages** under its list, or **Search messages for “…”** once you type. **Ctrl+K** and **Ctrl+Shift+F** work as before, and **Ctrl+Shift+F** in the switcher searches for what you typed there.
 - The unread filter's button has a dot while a mention or a direct message is waiting, and is a calm grey instead of black while it's on.
 - **Next unread** (Alt+Shift+Down, and the line at the end of a channel) finishes this team before it moves to another team or server: the channels below, then the ones above, then Threads. What you keep unread is visited once, so it doesn't hold you there. The line is quieter, and its key is in its tooltip.

@@ -7849,6 +7849,13 @@ impl MainWindow {
                     });
                 }
             }
+            RightPaneEvent::ChannelTask(id, task) => {
+                if let Some(view) = self.info_view(id, cx) {
+                    crate::popout::in_its_window(&view, window, cx, |window, cx| {
+                        view.update(cx, |view, cx| view.run_task(*task, window, cx));
+                    });
+                }
+            }
             // Those that tell the server go to the channel they name.
             RightPaneEvent::Unarchive(id) => {
                 if let Some(live) = &self.live {

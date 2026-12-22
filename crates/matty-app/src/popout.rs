@@ -3012,6 +3012,7 @@ impl PopOutView {
             | RightPaneEvent::OpenChannelNotifications(_)
             | RightPaneEvent::AddMembers(_)
             | RightPaneEvent::EditChannel(..)
+            | RightPaneEvent::ChannelTask(..)
             | RightPaneEvent::Unarchive(_)
             | RightPaneEvent::RemoveMember { .. }
             | RightPaneEvent::SetChannelAdmin { .. }

@@ -1012,6 +1012,8 @@ pub enum RightPaneEvent {
     /// "Add a channel purpose" or "Add a channel header" in the channel
     /// info, where it has none.
     EditChannel(SharedString, crate::channel_settings::ChannelField),
+    /// Convert, archive and the rest of what changes this channel.
+    ChannelTask(SharedString, crate::channel::ChannelTask),
     /// Unarchive on an archived channel's info.
     Unarchive(SharedString),
     /// The user clicked a link or an entity chip in a message (#103).
@@ -10095,24 +10097,22 @@ impl RightPaneView {
                 ChannelField::Purpose => t!("pane-edit-purpose"),
                 _ => t!("pane-edit-header"),
             };
-            div()
-                .flex_none()
-                .invisible()
-                .group_hover(group, |style| style.visible())
-                .child(
-                    Button::new(gpui_kit::ElementId::Name(format!("{group}.edit").into()))
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::IconSm)
-                        .aria_label(label)
-                        .child(
-                            lucide(LucideIcon::Pencil)
-                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                .text_color(muted),
-                        )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(RightPaneEvent::EditChannel(edited.clone(), field))
-                        })),
-                )
+            // Always in view: this is where a channel is renamed and its
+            // header and purpose are edited.
+            div().flex_none().child(
+                Button::new(gpui_kit::ElementId::Name(format!("{group}.edit").into()))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::IconSm)
+                    .aria_label(label)
+                    .child(
+                        lucide(LucideIcon::Pencil)
+                            .size(scaled(&theme, metrics::ICON_SMALL))
+                            .text_color(muted),
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(RightPaneEvent::EditChannel(edited.clone(), field))
+                    })),
+            )
         };
         let person = match channel.kind {
             ChannelKind::Direct { .. } => channel.person.as_deref().cloned(),
@@ -10430,6 +10430,7 @@ impl RightPaneView {
             });
         let note = crate::user_notes::editable(cx).then(|| Self::channel_note(channel, &theme, cx));
         let only_for_me = Self::only_for_me(channel, &theme, cx);
+        let tasks = Self::channel_tasks(channel, &theme, cx);
         // Leaving sits on its own line, away from the toggles.
         div()
             .flex()
@@ -10439,7 +10440,8 @@ impl RightPaneView {
             .child(actions)
             .children(note)
             .children(only_for_me)
-            .when(kind_icon.is_some(), |actions| {
+            .children(tasks)
+            .when(kind_icon.is_some() && channel.rights.leave, |actions| {
                 actions.child(
                     Button::new("info.leave")
                         .variant(ButtonVariant::Ghost)
@@ -10461,6 +10463,49 @@ impl RightPaneView {
                         .on_click(move |_, window, cx| leave.open(window, cx)),
                 )
             })
+    }
+
+    /// What changes the channel as a whole, one to a line, as Mattermost's
+    /// channel settings have them; only what this user may do.
+    fn channel_tasks(
+        channel: &ChannelModel,
+        theme: &UiTheme,
+        cx: &mut Context<Self>,
+    ) -> Vec<Button> {
+        crate::channel::ChannelTask::of(channel)
+            .into_iter()
+            .map(|task| {
+                let id = channel.id.clone();
+                let color = if task == crate::channel::ChannelTask::Archive {
+                    theme.colors.destructive
+                } else {
+                    theme.colors.foreground
+                };
+                let label = task.label(Some(channel));
+                Button::new(gpui_kit::ElementId::Name(
+                    format!("info.task.{task:?}").into(),
+                ))
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .aria_label(label.clone())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(1.5))
+                        .text_color(color)
+                        .children(task.icon().map(|glyph| {
+                            lucide(glyph)
+                                .size(scaled(theme, metrics::ICON_SMALL))
+                                .text_color(color)
+                        }))
+                        .child(label),
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(RightPaneEvent::ChannelTask(id.clone(), task))
+                }))
+            })
+            .collect()
     }
 
     fn channel_info_members_header(

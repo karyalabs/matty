@@ -591,16 +591,22 @@ machine falls back to Plex, and Settings says so.
   and in thread replies (`design-30`).
   Every change applies as it is made; there is no Save button.
 - **Channel menu** (PLAN §3 M1 channel management): the channel name in
-  the header is a gpuicn `Menu` trigger with a chevron: "Edit header…",
-  "Edit purpose…", "Rename channel…" and "Leave channel…" (`design-31`);
-  conversations with people only get the header. The three edits share
+  the header is a gpuicn `Menu` trigger with a chevron, in three groups:
+  Channel info, Add to favorites, Mute channel ▸, Notifications…, Copy
+  link | Find in here ▸, Move to ▸, View and alerts ▸ | Add members…,
+  Leave channel…. What changes the channel itself is in Channel info, for
+  those who may: a pencil beside the name, purpose and header, Manage at
+  the members, and at the end Channel banner…, New channel like this…,
+  Convert to private channel… and Archive channel…. The command palette
+  lists all of them. Conversations with people keep Edit header… and Close
+  in the menu. The three edits share
   one dialog (`channel_settings.rs`): a title and one line on where the
   text shows, a `Field` prefilled with the current value, a live
   "67 / 1024" count that turns into the field error past Mattermost's
   limit, Enter saves. Leave uses the same alert dialog as the info pane
   and lands on the first remaining public channel.
-- **Notifications** per channel (PLAN §3 M1): the first entry
-  of the channel menu opens a dialog with four controls: "Notify me
+- **Notifications** per channel (PLAN §3 M1): Notifications…
+  in the channel menu opens a dialog with four controls: "Notify me
   about" (Use my default, with what that is in brackets, All new messages,
   Mentions and direct messages, Nothing), Mute channel, Replies in threads
   I follow, and Sound. The rest, such as the phone's own level, ignoring

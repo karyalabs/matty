@@ -334,6 +334,81 @@ fn every_channel_account_and_server_item_is_in_the_palette(cx: &mut TestAppConte
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The channel menu is short: what changes the channel itself is in Channel
+/// info, and still a palette command.
+#[gpui_kit::test]
+fn the_channel_menu_leaves_changing_the_channel_to_its_info(cx: &mut TestAppContext) {
+    let (view, mut cx) = open(cx);
+    let cx = &mut cx;
+    cx.dispatch_action(actions::FocusComposer);
+    draw(cx);
+    let rows = listed(&view, cx);
+    click("Channel menu", MouseButton::Left, cx);
+    assert_eq!(
+        top_level(cx),
+        [
+            "info",
+            "favorite",
+            "mute",
+            "notifications",
+            "copy-link",
+            "find",
+            // Then Move to, on a server that sent its categories.
+            "view",
+            "add-members",
+            "leave"
+        ]
+    );
+    press("escape", cx);
+    for id in [
+        "header",
+        "purpose",
+        "rename",
+        "manage-members",
+        "create-like",
+        "convert",
+        "archive",
+    ] {
+        assert!(rows.contains_key(&format!("channel.menu.{id}")), "{id}");
+    }
+
+    // Each of them is in Channel info, on screen without a hover, and opens
+    // what the menu opened.
+    for button in [
+        "Rename channel",
+        "Add a channel purpose",
+        "Edit channel header",
+        "Convert to private channel…",
+        "Archive channel…",
+    ] {
+        click("Channel info", MouseButton::Left, cx);
+        click(button, MouseButton::Left, cx);
+        assert!(!dialogs(cx).is_empty(), "{button} opens a dialog");
+        press("escape", cx);
+        assert!(dialogs(cx).is_empty(), "{button}: Escape closes it");
+        click("Close", MouseButton::Left, cx);
+    }
+}
+
+/// The labels of the dialogs on screen.
+fn dialogs(cx: &mut VisualTestContext) -> Vec<String> {
+    use gpui_kit::test::TestQueryExt as _;
+    draw(cx);
+    cx.update(|window, _| {
+        window
+            .elements()
+            .into_iter()
+            .filter(|element| {
+                matches!(
+                    element.role(),
+                    Some(gpui_kit::Role::Dialog | gpui_kit::Role::AlertDialog)
+                )
+            })
+            .map(|element| element.label().unwrap_or_default().to_owned())
+            .collect()
+    })
+}
+
 /// What the element labelled `label` holds.
 fn value(label: &str, cx: &mut VisualTestContext) -> String {
     use gpui_kit::test::TestQueryExt as _;
