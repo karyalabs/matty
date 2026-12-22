@@ -553,8 +553,6 @@ pub const LINK_RULES_MAX: usize = 20;
 /// At most this many sites without previews; the oldest goes first.
 pub const PREVIEW_MUTED_MAX: usize = 100;
 
-/// The lowercase host of a web link, without a leading `www.`, which
-/// names the site its previews are muted by.
 /// Whether `host` is `site` or one of its subdomains. Hosts compare whole
 /// labels, so `example.com` spares `notexample.com`.
 pub fn on_site(host: &str, site: &str) -> bool {
@@ -564,6 +562,8 @@ pub fn on_site(host: &str, site: &str) -> bool {
             .is_some_and(|rest| rest.ends_with('.'))
 }
 
+/// The lowercase host of a web link, without a leading `www.`, which
+/// names the site its previews are muted by.
 pub fn preview_host(url: &str) -> Option<String> {
     let url = url::Url::parse(url).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -663,640 +663,486 @@ impl Default for HoverButtons {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default = "Settings::before_1_1")]
-pub struct Settings {
-    pub window: Option<WindowGeometry>,
-    pub sidebar_width: f32,
-    pub right_pane_width: f32,
-    pub theme: ThemeChoice,
+/// The settings, each declared once: its type, what a new install starts
+/// with where that isn't the type's own default, and `local` when it
+/// belongs to one computer ([`Settings::take_local`]).
+macro_rules! settings {
+    (@default) => { Default::default() };
+    (@default $value:expr) => { $value };
+    (@local $to:tt $from:ident $field:ident) => { $to.$field = $from.$field.clone() };
+    ($($(#[$meta:meta])* $field:ident: $type:ty $(= $default:expr)? $(, $local:ident)?;)*) => {
+        #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+        #[serde(default = "Settings::before_1_1")]
+        pub struct Settings {
+            $($(#[$meta])* pub $field: $type,)*
+        }
+
+        impl Default for Settings {
+            fn default() -> Self {
+                Self {
+                    $($field: settings!(@default $($default)?),)*
+                }
+            }
+        }
+
+        impl Settings {
+            /// Copies from `from` what belongs to one computer: its windows,
+            /// folders and login item, its servers and accounts, what it keeps
+            /// about their messages and places, and the copies of account
+            /// preferences, which the server owns and sends back on sign-in.
+            fn take_local(&mut self, from: &Self) {
+                // A settings file from elsewhere never turns the count back on.
+                self.usage_count &= from.usage_count;
+                $($(settings!(@$local self from $field);)?)*
+            }
+        }
+    };
+}
+
+settings! {
+    window: Option<WindowGeometry>, local;
+    sidebar_width: f32 = SIDEBAR_DEFAULT;
+    right_pane_width: f32 = RIGHT_PANE_DEFAULT;
+    theme: ThemeChoice;
     /// One of Matty's presets or the account's Mattermost theme (#214).
-    pub theme_source: ThemeSource,
+    theme_source: ThemeSource;
     /// Whether this file has been past the move back to Graphite as the
     /// default. Betas 10 to 13 defaulted to the Mattermost theme and wrote
     /// it to every file, so a file without this flag goes back to Graphite
     /// once (#727). Missing in old files, so `false` there.
     #[serde(default)]
-    pub graphite_default_restored: bool,
+    graphite_default_restored: bool = true, local;
     /// The Mattermost theme last shown, as the server's preference value,
     /// so Matty starts in it before sync connects (#214). Dropped on
     /// signing out.
-    pub mattermost_theme: Option<String>,
+    mattermost_theme: Option<String>, local;
     /// The person's own style, used when [`theme_source`](Self::theme_source)
     /// is [`ThemeSource::Custom`] (#705). Kept when they switch away, so
     /// switching back finds it.
-    pub custom_style: Option<crate::style::StyleSpec>,
+    custom_style: Option<crate::style::StyleSpec>;
     /// The interface and reading font family, or `None` for IBM Plex Sans
     /// (#706). Applies to every style.
-    pub ui_font: Option<String>,
+    ui_font: Option<String>;
     /// The code font family, or `None` for IBM Plex Mono (#706).
-    pub code_font: Option<String>,
+    code_font: Option<String>;
     /// Styles the person saved under a name, in the order they saved them,
     /// at most [`SAVED_MAX`](crate::style::share::SAVED_MAX) (#707).
-    pub saved_styles: Vec<crate::style::share::SavedStyle>,
+    saved_styles: Vec<crate::style::share::SavedStyle>;
     /// The saved style in use, by name, while
     /// [`theme_source`](Self::theme_source) is [`ThemeSource::Custom`]:
     /// editing the style edits it in place (#733).
-    pub selected_style: Option<String>,
-    pub text_scale: f32,
+    selected_style: Option<String>;
+    text_scale: f32 = 1.;
     /// Window zoom from Cmd+= / Cmd+- / Cmd+0, scaling text and spacing.
-    pub zoom: f32,
-    pub launch_at_login: bool,
+    zoom: f32 = 1.;
+    launch_at_login: bool, local;
     /// Opening at login leaves the window minimized (hidden on macOS), as
     /// the Mattermost desktop app's "Launch app minimized" does.
-    pub launch_minimized: bool,
-    pub close_to_tray: bool,
+    launch_minimized: bool, local;
+    close_to_tray: bool, local;
     /// A notification while Matty is in the background also bounces its
     /// Dock icon (macOS) or flashes its taskbar button (Windows), as the
     /// Mattermost desktop app does.
-    pub get_attention: bool,
+    get_attention: bool = true;
     /// A notification when someone reacts to the user's message (#1495).
-    pub reaction_notifications: bool,
+    reaction_notifications: bool = true;
     /// Desktop notifications pause on a schedule.
-    pub quiet_hours: crate::quiet_hours::QuietHours,
+    quiet_hours: crate::quiet_hours::QuietHours;
     /// The app icon's badge shows a dot for unread messages without a
     /// mention, as the Mattermost desktop app's "Show red badge … to
     /// indicate unread messages" does; off, it shows mention counts only.
-    pub unread_badge: bool,
+    unread_badge: bool = true;
     /// The app icon's badge counts `@channel`, `@all` and `@here` in muted
     /// channels too; off, only mentions of the user by name count there.
-    pub badge_muted_channel_wide: bool,
+    badge_muted_channel_wide: bool;
     /// The line under the composer says who is typing; off, as with the
     /// official client's "Disable 'User is typing…' messages", it stays
     /// empty.
-    pub show_typing: bool,
+    show_typing: bool = true;
     /// The user's own messages get a faint background (#1645), to find
     /// their side of a long exchange at a glance.
-    pub tint_own: bool,
+    tint_own: bool;
     /// Each author's job title beside their name in a channel (#1705).
-    pub show_positions: bool,
+    show_positions: bool;
     /// Sidebar rows end with when the channel last had a message (#1699),
     /// as mail lists do.
-    pub sidebar_times: bool,
+    sidebar_times: bool;
     /// Unread rows end with how many messages are new, in place of the
     /// dot (#1879).
-    pub sidebar_unread_counts: bool,
+    sidebar_unread_counts: bool;
     /// A channel opened with more new messages than fit stays unread until
     /// the user scrolls down to its newest message (#1897).
-    pub read_at_bottom: bool,
+    read_at_bottom: bool;
     /// The end of a channel offers the next unread one (#1857); off, it
     /// ends at the newest message, and only the shortcut goes on.
-    pub next_unread_link: bool,
+    next_unread_link: bool = true;
     /// Once a day, read threads quiet for a month are unfollowed (#1899).
-    pub auto_unfollow_quiet: bool,
+    auto_unfollow_quiet: bool;
     /// The day that last happened, as `YYYY-MM-DD`.
-    pub quiet_unfollowed_on: String,
+    quiet_unfollowed_on: String;
     /// Threads brought back with Undo, never unfollowed by themselves
     /// again, newest last.
-    pub keep_followed: Vec<String>,
+    keep_followed: Vec<String>;
     /// Search results leave out messages from muted channels.
-    pub search_hide_muted: bool,
+    search_hide_muted: bool;
     /// Search and Recent mentions leave out bots and integrations until
     /// the user turns it off (#2045).
-    pub search_no_bots: bool,
+    search_no_bots: bool;
     /// Search shows one result per thread until the user turns it off
     /// (#2045).
-    pub search_per_thread: bool,
+    search_per_thread: bool;
     /// Bots and webhooks notify only when they name the user or write to
     /// them directly.
-    pub quiet_bots: bool,
+    quiet_bots: bool;
     /// Servers whose desktop notifications are paused on this computer,
     /// by data key, each until a time in milliseconds ([`i64::MAX`] until
     /// turned back on).
-    pub paused_servers: std::collections::BTreeMap<String, i64>,
+    paused_servers: std::collections::BTreeMap<String, i64>, local;
     /// The message hover toolbar's buttons (#1663).
-    pub hover_buttons: HoverButtons,
+    hover_buttons: HoverButtons;
     /// Collapsing a sidebar category hides its unread channels too, as
     /// the official client's "Collapse category with unread channels".
-    pub collapse_unreads: bool,
-    pub cache_size_mb: u32,
-    pub download_folder: Option<PathBuf>,
-    pub update_channel: UpdateChannel,
+    collapse_unreads: bool;
+    cache_size_mb: u32 = 500;
+    download_folder: Option<PathBuf>, local;
+    update_channel: UpdateChannel = UpdateChannel::for_this_build();
     /// The Matty version that last ran here, so an update can say what is
     /// new once (#1775). `None` before the first launch that kept it.
-    pub last_version: Option<String>,
+    last_version: Option<String>, local;
     /// Status changes go to every signed-in server, not only the shown
     /// one (#1785). On this computer.
-    pub status_everywhere: bool,
+    status_everywhere: bool, local;
     /// The sound for direct messages and for marked people, by Mattermost
     /// sound name (#1791); `None` plays the usual one. On this computer.
-    pub direct_sound: Option<String>,
-    pub vip_sound: Option<String>,
+    direct_sound: Option<String>, local;
+    vip_sound: Option<String>, local;
     /// Notifications play the Mattermost apps' own sound files instead of
     /// the computer's sounds, for ears trained on them. On this computer.
-    pub mattermost_sounds: bool,
+    mattermost_sounds: bool, local;
     /// Checks for updates on its own every few hours, as the desktop
     /// app's "Automatically check for updates". Off, only Check now does.
-    pub check_updates_automatically: bool,
+    check_updates_automatically: bool = true;
     /// Sends the anonymous usage count once a day (docs/usage-count.md,
     /// `matty_update::usage`).
-    pub usage_count: bool,
+    usage_count: bool = true;
     /// The two dates the usage count keeps, and whether the person was
     /// told about it. On this computer.
-    pub usage: matty_update::usage::UsageState,
-    pub log_level: LogLevel,
-    pub load_remote_images: RemoteImages,
-    pub clock: ClockFormat,
+    usage: matty_update::usage::UsageState, local;
+    log_level: LogLevel;
+    load_remote_images: RemoteImages;
+    // What Mattermost shows an account that never chose: sync keeps
+    // the clock with the account.
+    clock: ClockFormat = ClockFormat::TwelveHour;
     /// How dates read (#2042).
-    pub date_style: crate::clock::DateStyle,
+    // Only on this computer, so as where the computer says it is.
+    date_style: crate::clock::DateStyle = region_date_style(crate::i18n::requested().as_deref().unwrap_or(""));
     /// The day weeks start on (#1752).
-    pub week_start: WeekStart,
+    week_start: WeekStart;
     /// Enter sends by default; Ctrl+Enter for people who write in paragraphs.
-    pub send_on: SendKey,
+    send_on: SendKey;
     /// Seconds a sent message waits, with Undo, before it goes; 0 sends at
     /// once (#1489).
-    pub undo_send: u8,
+    undo_send: u8;
     /// Asks before a message that mentions an attachment goes without
     /// one (#1492).
-    pub attachment_check: bool,
+    attachment_check: bool = true;
     /// Seconds a deleted message waits, dimmed with Undo, before it goes;
     /// 0 deletes at once (#1542).
-    pub undo_delete: u8,
+    undo_delete: u8;
     /// Asks before the same message goes twice in a row (#1537).
-    pub duplicate_check: bool,
+    duplicate_check: bool = true;
     /// Asks "Did you mean @…?" before a mention that nearly names a
     /// member goes (#1853).
-    pub mention_check: bool,
+    mention_check: bool = true;
     /// Joining a meeting from a message offers "In a meeting" (#1861).
-    pub meeting_status_offer: bool,
+    meeting_status_offer: bool = true;
     /// Asks before a reply wakes a thread quiet for a month (#1810).
-    pub quiet_thread_check: bool,
+    quiet_thread_check: bool;
     /// Pasted links lose their tracking parameters (#1505).
-    pub clean_links: bool,
+    clean_links: bool = true;
     /// Pasted code goes in as a fenced code block (#1544).
-    pub paste_code_blocks: bool,
+    paste_code_blocks: bool = true;
     /// Issue keys such as `PROJ-123` that show as links (#1507).
-    pub link_rules: Vec<LinkRule>,
+    link_rules: Vec<LinkRule>;
     /// The user's own meeting room (Zoom, Meet, Teams…), for "Insert my
     /// meeting link" (#1739); empty when not set.
-    pub meeting_link: String,
+    meeting_link: String;
     /// The tracker's new-issue address for "Open an issue" (#1876), with
     /// `{title}`, `{text}` and `{link}`; empty when not set.
-    pub issue_link: String,
+    issue_link: String;
     /// Rules that file new channels into categories by name (#1682).
-    pub category_rules: Vec<CategoryRule>,
+    category_rules: Vec<CategoryRule>;
     /// The user's own lists of people to mention at once (#1693).
-    pub mention_lists: Vec<MentionList>,
+    mention_lists: Vec<MentionList>;
     /// A built-in style for one saved server, by its data key, over the
     /// style chosen for every server (#1694).
-    pub server_styles: std::collections::BTreeMap<String, String>,
+    server_styles: std::collections::BTreeMap<String, String>, local;
     /// Channels the rules have filed, oldest first, so a channel the user
     /// moves back is left where they put it (#1682).
-    pub category_ruled: Vec<String>,
+    category_ruled: Vec<String>, local;
     /// Sites whose links show no preview card or image, lowercase hosts
     /// (#1522).
-    pub preview_muted_sites: Vec<String>,
+    preview_muted_sites: Vec<String>;
     /// Sites whose pictures load even with "Load remote images: Ask",
     /// lowercase hosts (#1774).
-    pub image_sites: Vec<String>,
+    image_sites: Vec<String>;
     /// The user's messages waiting for a reply (#1525).
-    pub nudges: Vec<crate::nudges::Nudge>,
+    nudges: Vec<crate::nudges::Nudge>, local;
     /// "Remind me in a while" (#1700): lines to show when their time
     /// comes, on this computer.
-    pub memos: Vec<crate::memos::Memo>,
+    memos: Vec<crate::memos::Memo>;
     /// Direct messages waiting for their reader to come online (#1641).
-    pub held_for_online: Vec<crate::send_online::HeldMessage>,
+    held_for_online: Vec<crate::send_online::HeldMessage>, local;
     /// Drafts set aside from their composers (#1886), oldest first.
-    pub drafts_aside: Vec<crate::drafts::AsideDraft>,
+    drafts_aside: Vec<crate::drafts::AsideDraft>, local;
     /// When the W key's reply reminder comes due, by
     /// [`crate::nudges::After::key`] (#1625).
-    pub nudge_default: String,
+    nudge_default: String = "tomorrow".into();
     /// Hours after which a mention not yet handled is brought up again
     /// once (#1691); 0 never does.
-    pub mention_reminder_hours: u32,
+    mention_reminder_hours: u32;
     /// How long a newly muted word stays muted, in hours; 0 for good
     /// (#1819).
-    pub muted_word_hours: u32,
+    muted_word_hours: u32;
     /// Muted words that come off the list by themselves: the word and
     /// when, in ms (#1819).
-    pub muted_word_ends: Vec<(String, i64)>,
+    muted_word_ends: Vec<(String, i64)>;
     /// The unanswered reminder covers direct and group messages too,
     /// until the user writes back there (#1815).
-    pub direct_reminder: bool,
+    direct_reminder: bool;
     /// A question the user sends gets the default reply reminder (#2039).
-    pub remind_questions: bool,
+    remind_questions: bool;
     /// While on Do not disturb, the first direct message from each
     /// person gets one automatic answer (#2041).
-    pub dnd_reply: bool,
+    dnd_reply: bool;
     /// Asks before a message that looks like it holds a key or token
     /// goes (#1504).
-    pub secret_check: bool,
+    secret_check: bool = true;
     /// One notification sums up what Do not disturb or quiet hours held
     /// back, when they end (#1509).
-    pub paused_summary: bool,
+    paused_summary: bool = true;
     /// One notification sums up what arrived while the computer sat idle
     /// half an hour or more, when the user is back (#1795).
-    pub away_summary: bool,
+    away_summary: bool = true;
     /// Screen sharing mode holds notifications back, summed up when it
     /// ends (#1813).
-    pub sharing_quiet: bool,
+    sharing_quiet: bool = true;
     /// Screen sharing mode hides direct and group messages in the
     /// sidebar (#1822).
-    pub sharing_hides_direct: bool,
+    sharing_hides_direct: bool = true;
     /// Notifications quote the message; off, they say only who wrote
     /// and where, for sharing a screen (#1600).
-    pub notification_text: bool,
+    // Hidden for screen sharing here; another computer's file must not
+    // show it again.
+    notification_text: bool = true, local;
     /// Others see when the user is typing; off, Matty sends no typing
     /// events, while still showing other people's.
-    pub send_typing: bool,
+    send_typing: bool = true, local;
     /// The composer's formatting bar is hidden (Aa, Cmd/Ctrl+Alt+T), as
     /// Mattermost's "advanced_text_editor" preference. Shown by default
     /// (#219); the earlier `format_bar` key, off by default, is dropped so
     /// everyone starts from the new default.
-    pub hide_formatting: bool,
+    hide_formatting: bool;
     /// Misspelled words in drafts get a wavy underline, as the desktop
     /// app's "Check spelling" does.
-    pub check_spelling: bool,
+    check_spelling: bool = true;
     /// The installed dictionary to check with (`en_GB`), or `None` for the
     /// system language, as the desktop app's spell checker languages.
-    pub spelling_language: Option<String>,
+    spelling_language: Option<String>;
     /// Words added with "Add to Dictionary": never underlined.
-    pub dictionary: Vec<String>,
+    dictionary: Vec<String>;
     /// The statuses kept as presets in the status dialog (#1834).
-    pub status_presets: Vec<StatusPreset>,
-    pub display: MessageDisplay,
+    status_presets: Vec<StatusPreset>;
+    display: MessageDisplay;
     /// How people's names read in messages, threads and profiles.
-    pub name_format: NameFormat,
+    name_format: NameFormat, local;
     /// Turns off the eases on panes, banners and disclosures (DESIGN.md §1)
     /// and holds animated emoji still; the OS reduced-motion setting does
     /// the same on its own.
-    pub reduce_motion: bool,
+    reduce_motion: bool;
     /// Link previews start collapsed: the account's `collapse_previews`
     /// display setting (#187).
-    pub collapse_previews: bool,
+    collapse_previews: bool, local;
     /// Website link previews show at all: the account's
     /// `display_settings/link_previews` (#998).
-    #[serde(default = "yes")]
-    pub link_previews: bool,
+    link_previews: bool = true, local;
     /// Joins and leaves show: the account's `advanced_settings/join_leave`
     /// (#967).
-    pub join_leave: bool,
+    join_leave: bool = true, local;
     /// Seconds between notification emails: the account's
     /// `notifications/email_interval` (#999); 30 is immediately.
-    #[serde(default = "email_interval")]
-    pub email_interval: u32,
+    email_interval: u32 = 30, local;
     /// How many direct messages the sidebar shows: the account's
     /// `sidebar_settings/limit_visible_dms_gms` (#966); 10000 is "All".
-    pub visible_dms: usize,
+    visible_dms: usize = 40, local;
     /// How many show while the account never chose: 40, as in Mattermost,
     /// and 20 where Matty was used before it said 40.
-    pub visible_dms_unset: usize,
+    visible_dms_unset: usize = 40, local;
     /// Unread channels gather in their own section at the top of the
     /// sidebar: the account's `sidebar_settings/show_unread_section`
     /// (#966).
-    pub unread_section: bool,
+    unread_section: bool, local;
     /// A message's hover bar offers recent emoji as one-click reactions:
     /// the account's `display_settings/one_click_reactions_enabled`.
-    #[serde(default = "yes")]
-    pub quick_reactions: bool,
+    quick_reactions: bool = true, local;
     /// Avatars on messages show their author's availability: the
     /// account's `display_settings/availability_status_on_posts`.
-    #[serde(default = "yes")]
-    pub avatar_status: bool,
+    avatar_status: bool = true, local;
     /// Names in compact messages take a color of their own: the
     /// account's `display_settings/colorize_usernames`.
-    #[serde(default = "yes")]
-    pub colorize_names: bool,
+    colorize_names: bool = true, local;
     /// A message from the last hour shows "12 min" for its time (#1805);
     /// on this computer.
-    pub relative_times: bool,
+    relative_times: bool, local;
     /// Shift+Esc asks before it marks the whole team read; off once the
     /// user ticks "Don't ask me again".
-    #[serde(default = "yes")]
-    pub ask_mark_all_read: bool,
+    ask_mark_all_read: bool = true;
     /// Welcome to Matty has been shown on this computer.
-    #[serde(default)]
-    pub welcome_seen: bool,
+    welcome_seen: bool, local;
     /// An unread channel opens at its newest message rather than at the
     /// "New messages" line: the account's
     /// `advanced_settings/unread_scroll_position` is `start_from_newest`.
-    #[serde(default)]
-    pub open_at_newest: bool,
+    open_at_newest: bool, local;
     /// A click on a message opens its thread: the account's
     /// `display_settings/click_to_reply`.
-    #[serde(default = "yes")]
-    pub click_to_reply: bool,
+    click_to_reply: bool = true, local;
     /// Messages and the composer keep to a centered column: the account's
     /// `display_settings/channel_display_mode` is `centered`.
-    #[serde(default)]
-    pub centered: bool,
+    centered: bool, local;
     /// Messages render their Markdown: the account's
     /// `advanced_settings/formatting`. Off, they show as typed.
-    #[serde(default = "yes")]
-    pub formatting: bool,
+    formatting: bool = true, local;
     /// Emoticons such as `:)` show as emoji: the account's
     /// `display_settings/render_emoticons_as_emoji`.
-    #[serde(default = "yes")]
-    pub emoticons: bool,
+    emoticons: bool = true, local;
     /// Drafts sync to the server and the user's other devices: the
     /// account's `advanced_settings/sync_drafts`.
-    #[serde(default = "yes")]
-    pub sync_drafts: bool,
+    sync_drafts: bool = true, local;
     /// Posts whose previews the user opened or closed against
     /// [`collapse_previews`](Self::collapse_previews), oldest first, at most
     /// [`PREVIEW_CHOICES`].
-    pub preview_choices: Vec<PreviewChoice>,
+    preview_choices: Vec<PreviewChoice>, local;
     /// The server shown now, one of [`servers`](Self::servers).
-    pub account: Option<SavedAccount>,
+    account: Option<SavedAccount>, local;
     /// Every server signed in to, in rail order (#206).
-    pub servers: Vec<SavedAccount>,
+    servers: Vec<SavedAccount>, local;
     /// Servers whose check went through, newest first.
-    pub recent_servers: Vec<RecentServer>,
+    recent_servers: Vec<RecentServer>, local;
     /// The channel last shown on each server, by account
     /// [`data_key`](SavedAccount::data_key): sync fetches its posts with the
     /// account at the next launch, before the sidebar has picked it.
-    pub opens_on: std::collections::BTreeMap<String, String>,
+    opens_on: std::collections::BTreeMap<String, String>, local;
     /// Where the user last was on each server, by account
     /// [`data_key`](SavedAccount::data_key): the next launch opens there.
-    pub last_places: std::collections::BTreeMap<String, ServerPlaces>,
+    last_places: std::collections::BTreeMap<String, ServerPlaces>, local;
     /// The last searches, newest first, at most [`RECENT_SEARCHES`] (#129).
-    pub recent_searches: Vec<String>,
+    recent_searches: Vec<String>, local;
     /// Who the user mentioned lately, as (account, username), newest last,
     /// at most [`RECENT_MENTIONS`] (#1892).
-    pub recent_mentions: Vec<(String, String)>,
+    recent_mentions: Vec<(String, String)>, local;
     /// The palette's last picks, newest first, by their stable value (a
     /// keymap row's English label or a menu id), at most
     /// [`crate::palette::RECENT`] (#1714).
-    pub recent_commands: Vec<String>,
+    recent_commands: Vec<String>;
     /// Searches pinned above the recent ones, at most [`PINNED_SEARCHES`]
     /// (#1590); they never rotate out, and a full list takes no more.
-    pub pinned_searches: Vec<String>,
+    pinned_searches: Vec<String>, local;
     /// The names the user gave pinned searches, as (query, name) (#1884).
-    pub search_names: Vec<(String, String)>,
+    search_names: Vec<(String, String)>, local;
     /// Messages the user hid on this device, oldest first, at most
     /// [`HIDDEN_POSTS`] (#1566).
-    pub hidden_posts: Vec<String>,
+    hidden_posts: Vec<String>, local;
     /// Channels where a message waits for "Send here?" before it goes,
     /// by channel id (#1669).
-    pub guarded_channels: Vec<String>,
+    guarded_channels: Vec<String>, local;
     /// Asks before each message in a channel with guests or shared with
     /// another organization (#1812).
-    pub guard_outside: bool,
+    guard_outside: bool, local;
     /// Channels where the user turned that question off (#1812).
-    pub unguarded_channels: Vec<String>,
+    unguarded_channels: Vec<String>, local;
     /// Channels that stay unread when opened, until marked read, by
     /// channel id (#1852).
-    pub keep_unread: Vec<String>,
+    keep_unread: Vec<String>;
     /// Channels whose header changes notify, by channel id (#2032).
-    pub header_watch: Vec<String>,
+    header_watch: Vec<String>;
     /// Channels where someone joining notifies, by channel id (#2036).
-    pub join_watch: Vec<String>,
+    join_watch: Vec<String>;
     /// Teams muted for the user, by id (#1855): no unread mark, and only
     /// mentions notify.
-    pub muted_teams: Vec<String>,
+    muted_teams: Vec<String>;
     /// For a while only this channel notifies (#1898): its id, its name,
     /// and when that ends, in Unix milliseconds.
-    pub notify_only: Option<(String, String, i64)>,
+    notify_only: Option<(String, String, i64)>;
     /// Channels where the user's keywords don't notify, by channel id
     /// (#1672).
-    pub keywords_ignored: Vec<String>,
+    keywords_ignored: Vec<String>, local;
     /// Channels that notify at most once every
     /// [`crate::main_window::NOTIFY_SPACING_MINUTES`], by channel id
     /// (#1711).
-    pub notify_spaced: Vec<String>,
+    notify_spaced: Vec<String>;
     /// Followed threads whose replies don't notify, by root post id,
     /// newest last, at most [`MUTED_THREADS`] (#1720).
-    pub muted_threads: Vec<String>,
+    muted_threads: Vec<String>;
     /// Channels whose bot and integration posts the user hid, by channel
     /// id (#1678).
-    pub integrations_hidden: Vec<String>,
+    integrations_hidden: Vec<String>, local;
     /// Channels whose join and leave messages the user hid, by channel
     /// id (#1722).
-    pub activity_hidden: Vec<String>,
+    activity_hidden: Vec<String>, local;
     /// Channels whose header, purpose and name change notes the user hid,
     /// by channel id (#1758); their own changes still show.
-    pub changes_hidden: Vec<String>,
+    changes_hidden: Vec<String>, local;
     /// Categories muted for a while on this computer (#1763): the
     /// category id and when its mute ends, in Unix milliseconds.
-    pub category_mutes: Vec<(String, i64)>,
+    category_mutes: Vec<(String, i64)>, local;
     /// Words that notify the user in one channel only (#1769), by
     /// channel id; on this computer.
-    pub channel_keywords: Vec<(String, Vec<String>)>,
+    channel_keywords: Vec<(String, Vec<String>)>, local;
     /// Where an unread channel opens, by channel id, over
     /// `open_at_newest` (#1773): true at the newest message, false where
     /// the user left off. On this computer.
-    pub opens_at: Vec<(String, bool)>,
+    opens_at: Vec<(String, bool)>, local;
     /// How messages show in one channel, by channel id, over `display`
     /// (#1804). On this computer.
-    pub display_here: Vec<(String, MessageDisplay)>,
+    display_here: Vec<(String, MessageDisplay)>, local;
     /// People whose channel messages don't notify on this computer, by
     /// user id (#1740); their direct messages and mentions still do.
-    pub quiet_people: Vec<String>,
+    quiet_people: Vec<String>, local;
     /// The day (`YYYY-MM-DD`) this computer last said which saved
     /// messages were due (#1744), so it says so once a day.
-    pub due_told_on: String,
+    due_told_on: String, local;
     /// Since when Do not disturb with no end has been on, as (account,
     /// ms), and the day it was last pointed out (#1893).
-    pub dnd_since: Option<(String, i64)>,
-    pub dnd_told_on: String,
+    dnd_since: Option<(String, i64)>, local;
+    dnd_told_on: String, local;
     /// Channels whose private note shows above the message box, by
     /// channel id (#1732).
-    pub notes_on_composer: Vec<String>,
+    notes_on_composer: Vec<String>, local;
     /// Channels whose link previews start collapsed, whatever
     /// [`collapse_previews`](Self::collapse_previews) says, by channel id
     /// (#1718).
-    pub previews_collapsed_in: Vec<String>,
+    previews_collapsed_in: Vec<String>;
     /// Saved replies pinned to a channel, first in its picker: channel id
     /// to the replies' slots, in the order pinned (#1681).
-    pub reply_pins: std::collections::BTreeMap<String, Vec<i64>>,
+    reply_pins: std::collections::BTreeMap<String, Vec<i64>>, local;
     /// Threads whose "Waiting on" line the user put away, by root id,
     /// oldest first, at most [`WAITING_DISMISSED`] (#1619). An edit that
     /// names new people does not bring the line back: the user said the
     /// thread needs no answer.
-    pub waiting_dismissed: Vec<String>,
+    waiting_dismissed: Vec<String>, local;
     /// Emoji picked, most used first and the latest first among equals,
     /// at most [`EMOJI_USAGE`] (#209). Names are in the default tone.
-    pub emoji_usage: Vec<EmojiUse>,
+    emoji_usage: Vec<EmojiUse>, local;
     /// The picker's skin tone, 0 the lightest; `None` is the default
     /// yellow (#209).
-    pub skin_tone: Option<usize>,
+    skin_tone: Option<usize>;
     /// Channels and threads in their own windows (#222).
-    pub popouts: Vec<PopOutPlace>,
+    popouts: Vec<PopOutPlace>, local;
     /// Split view's second pane, one per server (#222).
-    pub splits: Vec<SplitPlace>,
+    splits: Vec<SplitPlace>, local;
     /// Keys written by another Matty version, kept as they were.
     #[serde(flatten)]
-    pub unknown: serde_json::Map<String, serde_json::Value>,
-}
-
-fn email_interval() -> u32 {
-    30
-}
-
-fn yes() -> bool {
-    true
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            window: None,
-            sidebar_width: SIDEBAR_DEFAULT,
-            right_pane_width: RIGHT_PANE_DEFAULT,
-            theme: ThemeChoice::System,
-            theme_source: ThemeSource::Matty,
-            graphite_default_restored: true,
-            mattermost_theme: None,
-            custom_style: None,
-            ui_font: None,
-            code_font: None,
-            saved_styles: Vec::new(),
-            selected_style: None,
-            text_scale: 1.,
-            zoom: 1.,
-            launch_at_login: false,
-            launch_minimized: false,
-            close_to_tray: false,
-            get_attention: true,
-            reaction_notifications: true,
-            quiet_hours: crate::quiet_hours::QuietHours::default(),
-            unread_badge: true,
-            badge_muted_channel_wide: false,
-            show_typing: true,
-            tint_own: false,
-            show_positions: false,
-            sidebar_times: false,
-            sidebar_unread_counts: false,
-            read_at_bottom: false,
-            next_unread_link: true,
-            auto_unfollow_quiet: false,
-            quiet_unfollowed_on: String::new(),
-            keep_followed: Vec::new(),
-            search_hide_muted: false,
-            search_no_bots: false,
-            search_per_thread: false,
-            quiet_bots: false,
-            paused_servers: std::collections::BTreeMap::new(),
-            hover_buttons: HoverButtons::default(),
-            collapse_unreads: false,
-            cache_size_mb: 500,
-            download_folder: None,
-            update_channel: UpdateChannel::for_this_build(),
-            last_version: None,
-            status_everywhere: false,
-            direct_sound: None,
-            vip_sound: None,
-            mattermost_sounds: false,
-            check_updates_automatically: true,
-            usage_count: true,
-            usage: matty_update::usage::UsageState::default(),
-            log_level: LogLevel::Info,
-            load_remote_images: RemoteImages::Always,
-            // What Mattermost shows an account that never chose: sync keeps
-            // the clock with the account.
-            clock: ClockFormat::TwelveHour,
-            // Only on this computer, so as where the computer says it is.
-            date_style: region_date_style(crate::i18n::requested().as_deref().unwrap_or("")),
-            week_start: WeekStart::System,
-            send_on: SendKey::Enter,
-            hide_formatting: false,
-            undo_send: 0,
-            attachment_check: true,
-            undo_delete: 0,
-            duplicate_check: true,
-            mention_check: true,
-            meeting_status_offer: true,
-            quiet_thread_check: false,
-            clean_links: true,
-            paste_code_blocks: true,
-            link_rules: Vec::new(),
-            meeting_link: String::new(),
-            issue_link: String::new(),
-            category_rules: Vec::new(),
-            mention_lists: Vec::new(),
-            server_styles: std::collections::BTreeMap::new(),
-            category_ruled: Vec::new(),
-            preview_muted_sites: Vec::new(),
-            image_sites: Vec::new(),
-            nudges: Vec::new(),
-            memos: Vec::new(),
-            held_for_online: Vec::new(),
-            drafts_aside: Vec::new(),
-            nudge_default: "tomorrow".into(),
-            mention_reminder_hours: 0,
-            muted_word_hours: 0,
-            muted_word_ends: Vec::new(),
-            direct_reminder: false,
-            remind_questions: false,
-            dnd_reply: false,
-            secret_check: true,
-            paused_summary: true,
-            away_summary: true,
-            sharing_quiet: true,
-            sharing_hides_direct: true,
-            notification_text: true,
-            send_typing: true,
-            check_spelling: true,
-            spelling_language: None,
-            dictionary: Vec::new(),
-            status_presets: Vec::new(),
-            display: MessageDisplay::Standard,
-            name_format: NameFormat::NicknameFullName,
-            reduce_motion: false,
-            collapse_previews: false,
-            link_previews: true,
-            email_interval: 30,
-            join_leave: true,
-            unread_section: false,
-            quick_reactions: true,
-            avatar_status: true,
-            colorize_names: true,
-            relative_times: false,
-            ask_mark_all_read: true,
-            welcome_seen: false,
-            open_at_newest: false,
-            click_to_reply: true,
-            centered: false,
-            formatting: true,
-            emoticons: true,
-            sync_drafts: true,
-            visible_dms: 40,
-            visible_dms_unset: 40,
-            preview_choices: Vec::new(),
-            account: None,
-            servers: Vec::new(),
-            recent_servers: Vec::new(),
-            opens_on: Default::default(),
-            last_places: Default::default(),
-            recent_searches: Vec::new(),
-            recent_mentions: Vec::new(),
-            recent_commands: Vec::new(),
-            pinned_searches: Vec::new(),
-            search_names: Vec::new(),
-            hidden_posts: Vec::new(),
-            guarded_channels: Vec::new(),
-            guard_outside: false,
-            unguarded_channels: Vec::new(),
-            keep_unread: Vec::new(),
-            header_watch: Vec::new(),
-            join_watch: Vec::new(),
-            muted_teams: Vec::new(),
-            notify_only: None,
-            keywords_ignored: Vec::new(),
-            integrations_hidden: Vec::new(),
-            activity_hidden: Vec::new(),
-            changes_hidden: Vec::new(),
-            category_mutes: Vec::new(),
-            channel_keywords: Vec::new(),
-            opens_at: Vec::new(),
-            display_here: Vec::new(),
-            quiet_people: Vec::new(),
-            due_told_on: String::new(),
-            dnd_since: None,
-            dnd_told_on: String::new(),
-            notes_on_composer: Vec::new(),
-            notify_spaced: Vec::new(),
-            muted_threads: Vec::new(),
-            previews_collapsed_in: Vec::new(),
-            reply_pins: std::collections::BTreeMap::new(),
-            waiting_dismissed: Vec::new(),
-            emoji_usage: Vec::new(),
-            skin_tone: None,
-            popouts: Vec::new(),
-            splits: Vec::new(),
-            unknown: serde_json::Map::new(),
-        }
-    }
+    unknown: serde_json::Map<String, serde_json::Value>, local;
 }
 
 /// How many searches the Search pane offers again.
@@ -1323,15 +1169,43 @@ pub struct EmojiUse {
 /// How many picked emoji [`Settings::emoji_usage`] remembers.
 pub const EMOJI_USAGE: usize = 100;
 
+/// Whether `list` has `id`.
+fn listed(list: &[String], id: &str) -> bool {
+    list.iter().any(|kept| kept == id)
+}
+
+/// Puts `id` last in `list`, once, or takes it out.
+fn list(list: &mut Vec<String>, id: &str, on: bool) {
+    list.retain(|kept| kept != id);
+    if on {
+        list.push(id.to_owned());
+    }
+}
+
+/// Drops the oldest of `list`, its first, past `most`.
+fn keep_newest<T>(list: &mut Vec<T>, most: usize) {
+    list.drain(..list.len().saturating_sub(most));
+}
+
+/// What `choices` holds for `id`.
+fn chosen<'a, T>(choices: &'a [(String, T)], id: &str) -> Option<&'a T> {
+    let mut choices = choices.iter();
+    choices.find_map(|(kept, choice)| (kept == id).then_some(choice))
+}
+
+/// Sets what `choices` holds for `id`, or forgets it.
+fn choose<T>(choices: &mut Vec<(String, T)>, id: &str, choice: Option<T>) {
+    choices.retain(|(kept, _)| kept != id);
+    choices.extend(choice.map(|choice| (id.to_owned(), choice)));
+}
+
 impl Settings {
     /// Keeps `roots` followed from now on (#1899), the newest 200.
     pub fn keep_followed(&mut self, roots: &[gpui_kit::SharedString]) {
         for root in roots {
-            self.keep_followed.retain(|kept| kept != root.as_ref());
-            self.keep_followed.push(root.to_string());
+            list(&mut self.keep_followed, root, true);
         }
-        let extra = self.keep_followed.len().saturating_sub(KEEP_FOLLOWED);
-        self.keep_followed.drain(..extra);
+        keep_newest(&mut self.keep_followed, KEEP_FOLLOWED);
     }
 
     /// The channel that alone notifies right now (#1898), if any.
@@ -1375,45 +1249,33 @@ impl Settings {
     /// Puts away the "Waiting on" line of the thread `root_id`; past
     /// [`WAITING_DISMISSED`] the oldest comes back.
     pub fn dismiss_waiting(&mut self, root_id: &str) {
-        if self.waiting_dismissed.iter().any(|id| id == root_id) {
-            return;
+        if !listed(&self.waiting_dismissed, root_id) {
+            self.waiting_dismissed.push(root_id.to_owned());
+            keep_newest(&mut self.waiting_dismissed, WAITING_DISMISSED);
         }
-        self.waiting_dismissed.push(root_id.to_owned());
-        let over = self
-            .waiting_dismissed
-            .len()
-            .saturating_sub(WAITING_DISMISSED);
-        self.waiting_dismissed.drain(..over);
     }
 
     /// Shows the "Waiting on" line of the thread `root_id` again (#1624).
     pub fn show_waiting(&mut self, root_id: &str) {
-        self.waiting_dismissed.retain(|id| id != root_id);
+        list(&mut self.waiting_dismissed, root_id, false);
     }
 
     /// Hides the message `post_id` on this device, or shows it again;
     /// past [`HIDDEN_POSTS`] the oldest comes back.
     pub fn hide_post(&mut self, post_id: &str, hide: bool) {
-        self.hidden_posts.retain(|id| id != post_id);
-        if hide {
-            self.hidden_posts.push(post_id.to_owned());
-            let over = self.hidden_posts.len().saturating_sub(HIDDEN_POSTS);
-            self.hidden_posts.drain(..over);
-        }
+        list(&mut self.hidden_posts, post_id, hide);
+        keep_newest(&mut self.hidden_posts, HIDDEN_POSTS);
     }
 
     /// When the category `id`'s mute ends, if it was muted for a while
     /// (#1763).
     pub fn category_mute_end(&self, id: &str) -> Option<i64> {
-        self.category_mutes
-            .iter()
-            .find(|(category, _)| category == id)
-            .map(|(_, until)| *until)
+        chosen(&self.category_mutes, id).copied()
     }
 
     /// Whether a message to `channel_id` asks before it goes (#1669).
     pub fn guards(&self, channel_id: &str) -> bool {
-        self.guarded_channels.iter().any(|id| id == channel_id)
+        listed(&self.guarded_channels, channel_id)
     }
 
     /// Whether a message to `channel_id` asks before it goes, counting
@@ -1421,60 +1283,44 @@ impl Settings {
     /// it has guests or is shared with another organization.
     pub fn guards_in(&self, channel_id: &str, outside: bool) -> bool {
         self.guards(channel_id)
-            || (self.guard_outside
-                && outside
-                && !self.unguarded_channels.iter().any(|id| id == channel_id))
+            || (self.guard_outside && outside && !listed(&self.unguarded_channels, channel_id))
     }
 
     /// Asks before sending to `channel_id`, or stops asking; stopping
     /// also overrides the rule for channels others can read (#1812).
     pub fn guard_channel(&mut self, channel_id: &str, guard: bool) {
-        self.guarded_channels.retain(|id| id != channel_id);
-        self.unguarded_channels.retain(|id| id != channel_id);
-        if guard {
-            self.guarded_channels.push(channel_id.to_owned());
-        } else {
-            self.unguarded_channels.push(channel_id.to_owned());
-        }
+        list(&mut self.guarded_channels, channel_id, guard);
+        list(&mut self.unguarded_channels, channel_id, !guard);
     }
 
     /// Whether opening `channel_id` leaves it unread (#1852).
     pub fn keeps_unread(&self, channel_id: &str) -> bool {
-        self.keep_unread.iter().any(|id| id == channel_id)
+        listed(&self.keep_unread, channel_id)
     }
 
     /// Keeps `channel_id` unread when opened, or stops (#1852).
     pub fn set_keep_unread(&mut self, channel_id: &str, keep: bool) {
-        self.keep_unread.retain(|id| id != channel_id);
-        if keep {
-            self.keep_unread.push(channel_id.to_owned());
-        }
+        list(&mut self.keep_unread, channel_id, keep);
     }
 
     /// Whether a header change in `channel_id` notifies (#2032).
     pub fn watches_header(&self, channel_id: &str) -> bool {
-        self.header_watch.iter().any(|id| id == channel_id)
+        listed(&self.header_watch, channel_id)
     }
 
     /// Whether someone joining `channel_id` notifies (#2036).
     pub fn watches_joins(&self, channel_id: &str) -> bool {
-        self.join_watch.iter().any(|id| id == channel_id)
+        listed(&self.join_watch, channel_id)
     }
 
     /// Notifies about people joining `channel_id`, or stops (#2036).
     pub fn set_join_watch(&mut self, channel_id: &str, watch: bool) {
-        self.join_watch.retain(|id| id != channel_id);
-        if watch {
-            self.join_watch.push(channel_id.to_owned());
-        }
+        list(&mut self.join_watch, channel_id, watch);
     }
 
     /// Notifies about header changes in `channel_id`, or stops (#2032).
     pub fn set_header_watch(&mut self, channel_id: &str, watch: bool) {
-        self.header_watch.retain(|id| id != channel_id);
-        if watch {
-            self.header_watch.push(channel_id.to_owned());
-        }
+        list(&mut self.header_watch, channel_id, watch);
     }
 
     /// The saved replies pinned to `channel_id`, in the order pinned.
@@ -1508,67 +1354,43 @@ impl Settings {
     /// Mutes or unmutes the thread under `root_id`; the oldest mutes go
     /// first past [`MUTED_THREADS`].
     pub fn mute_thread(&mut self, root_id: &str, muted: bool) {
-        self.muted_threads.retain(|id| id != root_id);
-        if muted {
-            self.muted_threads.push(root_id.to_owned());
-            let extra = self.muted_threads.len().saturating_sub(MUTED_THREADS);
-            self.muted_threads.drain(..extra);
-        }
+        list(&mut self.muted_threads, root_id, muted);
+        keep_newest(&mut self.muted_threads, MUTED_THREADS);
     }
 
     /// `channel_id` notifies at most once in a while, or for every message
     /// again.
     pub fn space_notifications(&mut self, channel_id: &str, on: bool) {
-        self.notify_spaced.retain(|id| id != channel_id);
-        if on {
-            self.notify_spaced.push(channel_id.to_owned());
-        }
+        list(&mut self.notify_spaced, channel_id, on);
     }
 
-    /// Keywords stop notifying in `channel_id`, or notify there again.
     /// Where `channel_id` opens when unread (#1773): `Some(true)` at the
     /// newest message, `Some(false)` where the user left off, `None` as
     /// `open_at_newest` says.
     pub fn opens_at_newest(&self, channel_id: &str) -> Option<bool> {
-        self.opens_at
-            .iter()
-            .find(|(channel, _)| channel == channel_id)
-            .map(|(_, newest)| *newest)
+        chosen(&self.opens_at, channel_id).copied()
     }
 
     /// Sets where `channel_id` opens; `None` follows the default again.
     pub fn set_opens_at(&mut self, channel_id: &str, newest: Option<bool>) {
-        self.opens_at.retain(|(channel, _)| channel != channel_id);
-        if let Some(newest) = newest {
-            self.opens_at.push((channel_id.to_owned(), newest));
-        }
+        choose(&mut self.opens_at, channel_id, newest);
     }
 
     /// How messages show in `channel_id` (#1804); `None` follows
     /// `display`.
     pub fn display_in(&self, channel_id: &str) -> Option<MessageDisplay> {
-        self.display_here
-            .iter()
-            .find(|(channel, _)| channel == channel_id)
-            .map(|(_, display)| *display)
+        chosen(&self.display_here, channel_id).copied()
     }
 
     /// Sets how messages show in `channel_id`; `None` follows `display`.
     pub fn set_display_in(&mut self, channel_id: &str, display: Option<MessageDisplay>) {
-        self.display_here
-            .retain(|(channel, _)| channel != channel_id);
-        if let Some(display) = display {
-            self.display_here.push((channel_id.to_owned(), display));
-        }
+        choose(&mut self.display_here, channel_id, display);
     }
 
     /// The words that notify the user in `channel_id` only (#1769).
     pub fn channel_words(&self, channel_id: &str) -> Vec<String> {
-        self.channel_keywords
-            .iter()
-            .find(|(channel, _)| channel == channel_id)
-            .map(|(_, words)| words.clone())
-            .unwrap_or_default()
+        let words = chosen(&self.channel_keywords, channel_id);
+        words.cloned().unwrap_or_default()
     }
 
     /// Sets the words that notify the user in `channel_id` only, from
@@ -1585,18 +1407,13 @@ impl Settings {
                 words.push(word.to_owned());
             }
         }
-        self.channel_keywords
-            .retain(|(channel, _)| channel != channel_id);
-        if !words.is_empty() {
-            self.channel_keywords.push((channel_id.to_owned(), words));
-        }
+        let words = (!words.is_empty()).then_some(words);
+        choose(&mut self.channel_keywords, channel_id, words);
     }
 
+    /// Keywords stop notifying in `channel_id`, or notify there again.
     pub fn ignore_keywords(&mut self, channel_id: &str, ignore: bool) {
-        self.keywords_ignored.retain(|id| id != channel_id);
-        if ignore {
-            self.keywords_ignored.push(channel_id.to_owned());
-        }
+        list(&mut self.keywords_ignored, channel_id, ignore);
     }
 
     /// Puts `query` first among the recent searches, once, ignoring case.
@@ -1723,90 +1540,6 @@ impl Settings {
         imported.sanitize()
     }
 
-    /// Copies from `from` what belongs to one computer: its windows,
-    /// folders and login item, its servers and accounts, what it keeps
-    /// about their messages and places, and the copies of account
-    /// preferences, which the server owns and sends back on sign-in.
-    fn take_local(&mut self, from: &Self) {
-        self.welcome_seen = from.welcome_seen;
-        self.graphite_default_restored = from.graphite_default_restored;
-        self.window = from.window;
-        self.download_folder = from.download_folder.clone();
-        self.launch_at_login = from.launch_at_login;
-        self.launch_minimized = from.launch_minimized;
-        self.close_to_tray = from.close_to_tray;
-        self.account = from.account.clone();
-        self.servers = from.servers.clone();
-        self.recent_servers = from.recent_servers.clone();
-        self.opens_on = from.opens_on.clone();
-        self.last_places = from.last_places.clone();
-        self.recent_searches = from.recent_searches.clone();
-        self.recent_mentions = from.recent_mentions.clone();
-        self.paused_servers = from.paused_servers.clone();
-        self.pinned_searches = from.pinned_searches.clone();
-        self.search_names = from.search_names.clone();
-        self.hidden_posts = from.hidden_posts.clone();
-        self.guarded_channels = from.guarded_channels.clone();
-        self.guard_outside = from.guard_outside;
-        self.unguarded_channels = from.unguarded_channels.clone();
-        self.keywords_ignored = from.keywords_ignored.clone();
-        self.integrations_hidden = from.integrations_hidden.clone();
-        self.activity_hidden = from.activity_hidden.clone();
-        self.changes_hidden = from.changes_hidden.clone();
-        self.category_mutes = from.category_mutes.clone();
-        self.channel_keywords = from.channel_keywords.clone();
-        self.opens_at = from.opens_at.clone();
-        self.display_here = from.display_here.clone();
-        self.last_version = from.last_version.clone();
-        self.usage = from.usage;
-        // A settings file from elsewhere never turns the count back on.
-        self.usage_count = from.usage_count && self.usage_count;
-        self.status_everywhere = from.status_everywhere;
-        self.direct_sound = from.direct_sound.clone();
-        self.vip_sound = from.vip_sound.clone();
-        self.mattermost_sounds = from.mattermost_sounds;
-        self.quiet_people = from.quiet_people.clone();
-        self.due_told_on = from.due_told_on.clone();
-        self.dnd_since = from.dnd_since.clone();
-        self.dnd_told_on = from.dnd_told_on.clone();
-        self.notes_on_composer = from.notes_on_composer.clone();
-        self.reply_pins = from.reply_pins.clone();
-        self.server_styles = from.server_styles.clone();
-        self.category_ruled = from.category_ruled.clone();
-        self.waiting_dismissed = from.waiting_dismissed.clone();
-        self.preview_choices = from.preview_choices.clone();
-        self.emoji_usage = from.emoji_usage.clone();
-        self.nudges = from.nudges.clone();
-        self.held_for_online = from.held_for_online.clone();
-        self.drafts_aside = from.drafts_aside.clone();
-        self.popouts = from.popouts.clone();
-        self.splits = from.splits.clone();
-        self.unknown = from.unknown.clone();
-        self.mattermost_theme = from.mattermost_theme.clone();
-        self.name_format = from.name_format;
-        self.collapse_previews = from.collapse_previews;
-        self.link_previews = from.link_previews;
-        self.join_leave = from.join_leave;
-        self.email_interval = from.email_interval;
-        self.visible_dms = from.visible_dms;
-        self.visible_dms_unset = from.visible_dms_unset;
-        self.unread_section = from.unread_section;
-        self.quick_reactions = from.quick_reactions;
-        self.avatar_status = from.avatar_status;
-        self.colorize_names = from.colorize_names;
-        self.relative_times = from.relative_times;
-        self.open_at_newest = from.open_at_newest;
-        self.click_to_reply = from.click_to_reply;
-        self.centered = from.centered;
-        self.formatting = from.formatting;
-        self.emoticons = from.emoticons;
-        self.sync_drafts = from.sync_drafts;
-        // Hidden for screen sharing here; another computer's file must not
-        // show it again.
-        self.notification_text = from.notification_text;
-        self.send_typing = from.send_typing;
-    }
-
     /// Clamps values a hand-edited file could put out of range.
     fn sanitize(mut self) -> Self {
         let clamp = |value: f32, min: f32, max: f32, default: f32| {
@@ -1841,8 +1574,7 @@ impl Settings {
             }
             self.graphite_default_restored = true;
         }
-        let extra = self.preview_choices.len().saturating_sub(PREVIEW_CHOICES);
-        self.preview_choices.drain(..extra);
+        keep_newest(&mut self.preview_choices, PREVIEW_CHOICES);
         self
     }
 
@@ -1861,8 +1593,7 @@ impl Settings {
     /// Whether previews in `channel_id` start collapsed (#1718).
     pub fn previews_collapsed_by_default(&self, channel_id: Option<&str>) -> bool {
         self.collapse_previews
-            || channel_id
-                .is_some_and(|id| self.previews_collapsed_in.iter().any(|other| other == id))
+            || channel_id.is_some_and(|id| listed(&self.previews_collapsed_in, id))
     }
 
     /// Whether links to `url`'s site show no preview: its host, or one it
@@ -1880,27 +1611,16 @@ impl Settings {
     /// Always loads, or again asks before loading, pictures from `host`'s
     /// site (#1774).
     pub fn trust_images(&mut self, host: &str, trusted: bool) {
-        let host = host.to_lowercase();
-        self.image_sites.retain(|site| *site != host);
-        if trusted && !host.is_empty() {
-            self.image_sites.push(host);
-            let extra = self.image_sites.len().saturating_sub(PREVIEW_MUTED_MAX);
-            self.image_sites.drain(..extra);
-        }
+        let on = trusted && !host.is_empty();
+        list(&mut self.image_sites, &host.to_lowercase(), on);
+        keep_newest(&mut self.image_sites, PREVIEW_MUTED_MAX);
     }
 
     /// Stops or restarts previews of links to `host`'s site.
     pub fn mute_previews(&mut self, host: &str, muted: bool) {
-        let host = host.to_lowercase();
-        self.preview_muted_sites.retain(|site| *site != host);
-        if muted && !host.is_empty() {
-            self.preview_muted_sites.push(host);
-            let extra = self
-                .preview_muted_sites
-                .len()
-                .saturating_sub(PREVIEW_MUTED_MAX);
-            self.preview_muted_sites.drain(..extra);
-        }
+        let on = muted && !host.is_empty();
+        list(&mut self.preview_muted_sites, &host.to_lowercase(), on);
+        keep_newest(&mut self.preview_muted_sites, PREVIEW_MUTED_MAX);
     }
 
     /// Remembers that the user collapsed or expanded `post_id`'s previews.
@@ -1914,8 +1634,7 @@ impl Settings {
                 collapsed,
             });
         }
-        let extra = self.preview_choices.len().saturating_sub(PREVIEW_CHOICES);
-        self.preview_choices.drain(..extra);
+        keep_newest(&mut self.preview_choices, PREVIEW_CHOICES);
     }
 }
 
