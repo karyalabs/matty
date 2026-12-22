@@ -22,7 +22,8 @@ impl Render for Root {
 fn a_search_finds_what_a_person_means(cx: &mut TestAppContext) {
     cx.update(|cx| {
         test_support::init(cx);
-        matty_app::preview::set("1".into());
+        // The same in every test here: the first value set in a process stays.
+        matty_app::preview::set("servers".into());
     });
     let window = cx.add_window(|window, cx| Root(test_support::main_window(window, cx)));
     let mut cx = VisualTestContext::from_window(window.into(), cx);
@@ -58,7 +59,7 @@ fn every_setting_is_found_by_its_title(cx: &mut TestAppContext) {
     use matty_app::settings::{MessageDisplay, RemoteImages, SettingsStore};
     cx.update(|cx| {
         test_support::init(cx);
-        matty_app::preview::set("1".into());
+        matty_app::preview::set("servers".into());
         // The rows that show only then.
         SettingsStore::global(cx).update(cx, |store, cx| {
             store.update(cx, |s| {
@@ -88,7 +89,7 @@ fn a_found_setting_opens_the_fold_it_is_in(cx: &mut TestAppContext) {
     use gpui_kit::test::TestQueryExt as _;
     cx.update(|cx| {
         test_support::init(cx);
-        matty_app::preview::set("1".into());
+        matty_app::preview::set("servers".into());
     });
     let window = cx.add_window(|window, cx| Root(test_support::main_window(window, cx)));
     let mut cx = VisualTestContext::from_window(window.into(), cx);
@@ -193,7 +194,7 @@ fn many_channels_with_choices_are_not_changed_options(cx: &mut TestAppContext) {
     use gpui_kit::test::TestQueryExt as _;
     cx.update(|cx| {
         test_support::init(cx);
-        matty_app::preview::set("1".into());
+        matty_app::preview::set("servers".into());
         matty_app::settings::SettingsStore::global(cx).update(cx, |store, cx| {
             store.update(cx, |s| {
                 s.keywords_ignored = (0..9).map(|n| format!("channel{n}")).collect();
