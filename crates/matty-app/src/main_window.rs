@@ -6608,7 +6608,7 @@ impl MainWindow {
                 .map(|team| team.name.clone())
         });
         let badge = self.badge.unwrap_or_default();
-        let title = badge::page_title(badge, channel.as_deref(), team.as_deref());
+        let title = crate::badge::page_title(badge, channel.as_deref(), team.as_deref());
         let Some(document) = web_sys::window().and_then(|window| window.document()) else {
             return;
         };
@@ -6617,7 +6617,7 @@ impl MainWindow {
         }
         // The tab's icon gets the web app's dot too; the page's own icon
         // comes back when nothing waits.
-        let icon = badge::favicon(badge).unwrap_or_else(|| "favicon.svg".to_owned());
+        let icon = crate::badge::favicon(badge).unwrap_or_else(|| "favicon.svg".to_owned());
         // The address follows the open channel, once a channel the address
         // named at load has opened.
         if self.web_path.is_none()
