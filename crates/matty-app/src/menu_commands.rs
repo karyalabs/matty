@@ -82,20 +82,16 @@ pub fn act_as(
 /// or a keymap label). The one list of what a menu holds that the palette
 /// does not list under the item's own id; each is dropped only while its
 /// row is there ([`same_as`]).
-const SAME_AS: [(&str, &str); 19] = [
+const SAME_AS: [(&str, &str); 15] = [
     // The keymap's rows, with their keys.
     ("account.preferences", "Settings"), // i18n-ignore: keymap row labels
-    ("teams.app.settings", "Settings"),  // i18n-ignore: keymap row labels
     ("account.help.shortcuts", "Keyboard shortcuts"), // i18n-ignore: keymap row labels
-    ("teams.app.shortcuts", "Keyboard shortcuts"), // i18n-ignore: keymap row labels
     ("teams.app.quit", "Quit Matty"),    // i18n-ignore: keymap row labels
     ("sidebar.row.split", "Open in split view"), // i18n-ignore: keymap row labels
     ("sidebar.row.pop-out", "Open in new window"), // i18n-ignore: keymap row labels
     // Signed out, too.
     ("account.help.about", "app.about"),
-    ("teams.app.about", "app.about"),
     // In both the account's menu and the server's.
-    ("teams.app.report", "account.help.report-matty"),
     ("teams.add-server", "account.add-server"),
     // In both the open channel's own menu and its sidebar row's.
     ("sidebar.row.read", "channel.mark-read"),

@@ -332,9 +332,6 @@ pub struct TeamsModel {
     /// The teams whose tabs did not fit, and their menu.
     more: Entity<MenuState>,
     hidden: Vec<SharedString>,
-    /// This build updates itself, so the server menu offers Check for
-    /// updates.
-    updates_itself: bool,
 }
 
 impl EventEmitter<TeamsEvent> for TeamsModel {}
@@ -378,20 +375,9 @@ impl TeamsModel {
             team_menu,
             more,
             hidden: Vec::new(),
-            updates_itself: false,
         };
         this.refresh_menu(cx);
         this
-    }
-
-    /// Whether this build updates itself; the server menu offers Check for
-    /// updates only then, the way it is offered nowhere a package manager
-    /// or the web page brings new versions.
-    pub fn set_updates_itself(&mut self, updates_itself: bool, cx: &mut Context<Self>) {
-        if self.updates_itself != updates_itself {
-            self.updates_itself = updates_itself;
-            self.refresh_menu(cx);
-        }
     }
 
     /// The server menu's items, for the command palette.
@@ -642,8 +628,8 @@ impl TeamsModel {
 
     /// Rebuilds the menus: the server menu lists servers only, then adding
     /// a server, joining a team (when the server has one team, so there are
-    /// no tabs to join from) and managing servers (spec §6), then the app's
-    /// own items ([`app_items`]); the More menu lists the teams whose tabs
+    /// no tabs to join from) and managing servers (spec §6), then Quit
+    /// ([`app_items`]); the More menu lists the teams whose tabs
     /// do not fit (spec §7).
     pub fn refresh_menu(&mut self, cx: &mut Context<Self>) {
         let recording = Recording::start();
@@ -793,9 +779,7 @@ impl TeamsModel {
             )
             .icon(LucideIcon::Server),
         );
-        if !cfg!(target_os = "macos") {
-            items.extend(app_items(self.updates_itself));
-        }
+        items.extend(app_items());
         self.commands = recording.finish();
         self.menu.update(cx, |menu, cx| menu.set_items(items, cx));
         self.refresh_more(cx);
@@ -1087,97 +1071,27 @@ impl TeamsModel {
     }
 }
 
-/// The app's own items, after the server's: About, Settings, Help (the
-/// shortcuts, the logs, a problem report, updates) and Quit. The macOS
-/// menu bar holds them there; Linux, Windows and the browser draw no menu
-/// bar, so the server menu in the window's top-left corner offers them, as
-/// the Mattermost desktop app's menu in that corner does. The browser has
-/// no logs folder, no update to install and nothing to quit.
-fn app_items(updates_itself: bool) -> Vec<MenuItem> {
-    use crate::actions;
-    let run = |action: fn() -> Box<dyn gpui_kit::Action>| {
-        move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
-            window.dispatch_action(action(), cx)
-        }
-    };
-    // The shortcut the keymap row labelled `label` has, as the menu bar shows.
-    let keys = |item: MenuItem, label: &str| match actions::keys_for(label) {
-        Some(keys) => item.shortcut(keys),
-        None => item,
-    };
-    let desktop = !cfg!(target_family = "wasm");
-    // About and Settings stay in sight; help and troubleshooting go under
-    // Help, as in the account menu, to keep the server menu short.
-    let mut help = vec![keys(
-        menu_commands::act(
-            "teams.app.shortcuts",
-            t!("keymap-keyboard-shortcuts"),
-            run(|| Box::new(actions::ShowShortcuts)),
-        )
-        .icon(LucideIcon::Keyboard),
-        "Keyboard shortcuts", // i18n-ignore: a keymap row's label
-    )];
-    if desktop {
-        help.push(
-            menu_commands::act(
-                "teams.app.logs",
-                t!("menu-open-logs"),
-                run(|| Box::new(crate::menu::OpenLogs)),
-            )
-            .icon(LucideIcon::FolderOpen),
-        );
+/// Quit, after the server's items. The macOS menu bar holds it there; Linux
+/// and Windows draw no menu bar, so the server menu in the window's top-left
+/// corner offers it, as the Mattermost desktop app's menu in that corner
+/// does. Settings, About and Help are in the account menu. The browser has
+/// nothing to quit.
+fn app_items() -> Vec<MenuItem> {
+    if cfg!(any(target_os = "macos", target_family = "wasm")) {
+        return Vec::new();
     }
-    help.push(
-        menu_commands::act(
-            "teams.app.report",
-            t!("menu-report-problem"),
-            run(|| Box::new(crate::menu::ReportProblem)),
-        )
-        .icon(LucideIcon::Bug),
-    );
-    if updates_itself && desktop {
-        help.push(
-            menu_commands::act(
-                "teams.app.check-updates",
-                t!("menu-check-updates"),
-                run(|| Box::new(crate::menu::CheckForUpdates)),
-            )
-            .icon(LucideIcon::RefreshCw),
-        );
-    }
-    let mut items = vec![
+    let quit = menu_commands::act("teams.app.quit", t!("menu-quit"), |_, window, cx| {
+        window.dispatch_action(Box::new(crate::menu::Quit), cx)
+    })
+    .icon(LucideIcon::Power);
+    let keys = crate::actions::keys_for("Quit Matty"); // i18n-ignore: a keymap row's label
+    vec![
         MenuItem::separator(),
-        menu_commands::act(
-            "teams.app.about",
-            t!("about-menu"),
-            run(|| Box::new(crate::about::ShowAbout)),
-        )
-        .icon(LucideIcon::Info),
-        keys(
-            menu_commands::act(
-                "teams.app.settings",
-                t!("menu-dialog-item", name = t!("keymap-settings").to_string()),
-                run(|| Box::new(actions::OpenSettings)),
-            )
-            .icon(LucideIcon::Settings2),
-            "Settings", // i18n-ignore: a keymap row's label
-        ),
-        MenuItem::submenu("teams.app.help", t!("menu-help"), help)
-            .icon(LucideIcon::CircleQuestionMark),
-    ];
-    if desktop {
-        items.push(MenuItem::separator());
-        items.push(keys(
-            menu_commands::act(
-                "teams.app.quit",
-                t!("menu-quit"),
-                run(|| Box::new(crate::menu::Quit)),
-            )
-            .icon(LucideIcon::Power),
-            "Quit Matty", // i18n-ignore: a keymap row's label
-        ));
-    }
-    items
+        match keys {
+            Some(keys) => quit.shortcut(keys),
+            None => quit,
+        },
+    ]
 }
 
 /// "View members", or "Manage members" for a team admin, as the web app.
@@ -1511,15 +1425,9 @@ mod tests {
                 .filter_map(|element| element.label().map(str::to_owned))
                 .collect()
         });
-        // The eight server controls precede the app items. macOS puts
-        // the latter in the system menu, and the browser has no Quit.
-        let app = if cfg!(target_os = "macos") {
-            0
-        } else if cfg!(target_family = "wasm") {
-            3
-        } else {
-            4
-        };
+        // The eight server controls precede Quit. macOS has it in the menu
+        // bar, and the browser has none.
+        let app = usize::from(!cfg!(any(target_os = "macos", target_family = "wasm")));
         assert_eq!(labels.len(), 8 + app, "{labels:?}");
         assert!(labels.iter().any(|label| label == "Team"), "{labels:?}");
         for page in ["Manage members", "Team settings\u{2026}", "System Console"] {

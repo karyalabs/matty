@@ -1235,7 +1235,7 @@ impl MainWindow {
             updater.read(cx).status(),
             crate::updater::UpdateStatus::Unsupported
         );
-        teams_model.update(cx, |teams, cx| teams.set_updates_itself(updates_itself, cx));
+        account.update(cx, |view, cx| view.set_updates_itself(updates_itself, cx));
         let drafts_model = if crate::preview::enabled() {
             crate::preview::drafts()
         } else {

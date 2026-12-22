@@ -17,6 +17,7 @@ Fixed, Removed.
 
 ### Changed
 
+- On Linux and Windows the server menu is about servers, and **Quit Matty**. **Settings**, with its key, **About Matty**, the logs folder and **Check for updates** are in your account menu, the last three under **Help**.
 - **Recent mentions** opens on the recent ones, without a count of what is left to answer. The tabs **Recent** and **Handled (N)** appear once you mark one. Mentions you marked before stay marked.
 - The channel menu is shorter. Renaming a channel, its header, purpose and banner, managing members, converting, archiving and **New channel like this** are in **Channel info**, whose pencils are always in view now, and in the command palette. **Alerts and reminders** and **View options** are one submenu, **View and alerts**, and **Copy new messages** is under **Find in here**.
 - **Channel info** doesn't offer to leave a channel nobody can leave, such as Town Square.

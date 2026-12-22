@@ -3,8 +3,9 @@
 //! from the keymap row in [`actions::bindings`], so the menu and the
 //! shortcut always do the same thing and macOS shows the keys beside the
 //! item. Linux and Windows have no app menu bar; GPUI keeps the menus there
-//! without drawing them, and the sidebar's server menu offers the app's
-//! own items instead (`teams::app_items`).
+//! without drawing them, so the account menu has Settings and Help (with
+//! About, the logs and updates) and the server menu has Quit
+//! (`teams::app_items`).
 
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{Action, App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};

@@ -153,6 +153,8 @@ pub struct AccountView {
     /// Do not disturb was turned on with the status, so clearing the
     /// status turns it off again.
     paused_by_status: bool,
+    /// This build updates itself, so Help offers Check for updates.
+    updates_itself: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -231,10 +233,21 @@ impl AccountView {
             focus_status_input: false,
             status_pauses: false,
             paused_by_status: false,
+            updates_itself: false,
             _subscriptions: subscriptions,
         };
         this.refresh_items(cx);
         this
+    }
+
+    /// Whether this build updates itself; Help offers Check for updates
+    /// only then, not where a package manager or the web page brings new
+    /// versions.
+    pub fn set_updates_itself(&mut self, updates_itself: bool, cx: &mut Context<Self>) {
+        if self.updates_itself != updates_itself {
+            self.updates_itself = updates_itself;
+            self.refresh_items(cx);
+        }
     }
 
     pub fn account(&self) -> &Account {
@@ -616,16 +629,19 @@ impl AccountView {
                 .icon(LucideIcon::Users),
             );
         }
-        items.push(
-            menu_commands::act(
-                "account.preferences",
-                t!("account-preferences"),
-                |_, window, cx| {
-                    window.dispatch_action(Box::new(OpenSettings), cx);
-                },
-            )
-            .icon(LucideIcon::Settings),
-        );
+        let settings = menu_commands::act(
+            "account.preferences",
+            t!("account-preferences"),
+            |_, window, cx| {
+                window.dispatch_action(Box::new(OpenSettings), cx);
+            },
+        )
+        .icon(LucideIcon::Settings);
+        let keys = crate::actions::keys_for("Settings"); // i18n-ignore: a keymap row's label
+        items.push(match keys {
+            Some(keys) => settings.shortcut(keys),
+            None => settings,
+        });
         items.push(MenuItem::separator());
         items.push(
             menu_commands::act(
@@ -639,7 +655,7 @@ impl AccountView {
         );
         // Help left the sidebar footer for this menu
         // (docs/specs/sidebar-places-and-switching.md §5).
-        items.push(help_item(cx));
+        items.push(help_item(self.updates_itself, cx));
         let sign_out = self.sign_out.clone();
         items.push(
             menu_commands::act(
@@ -1417,8 +1433,10 @@ impl gpui_kit::Global for ServerHelp {}
 
 /// Help: messaging help, the keyboard shortcuts, and where the server's
 /// admin set them, its own help, problem report, terms and privacy pages,
-/// as the official client's Help menu offers them.
-fn help_item(cx: &App) -> MenuItem {
+/// as the official client's Help menu offers them. The macOS menu bar has
+/// the logs folder and Check for updates; Linux and Windows draw no menu
+/// bar, so they are here. The browser has neither.
+fn help_item(updates_itself: bool, cx: &App) -> MenuItem {
     let shortcuts = |id: &'static str, label: SharedString| {
         menu_commands::act(id, label, |_, window, cx| {
             window.dispatch_action(Box::new(crate::actions::ShowShortcuts), cx);
@@ -1465,6 +1483,30 @@ fn help_item(cx: &App) -> MenuItem {
         )
         .icon(LucideIcon::Bug),
     ];
+    if !cfg!(any(target_os = "macos", target_family = "wasm")) {
+        items.push(
+            menu_commands::act(
+                "account.help.logs",
+                t!("menu-open-logs"),
+                |_, window, cx| {
+                    window.dispatch_action(Box::new(crate::menu::OpenLogs), cx);
+                },
+            )
+            .icon(LucideIcon::FolderOpen),
+        );
+        if updates_itself {
+            items.push(
+                menu_commands::act(
+                    "account.help.check-updates",
+                    t!("menu-check-updates"),
+                    |_, window, cx| {
+                        window.dispatch_action(Box::new(crate::menu::CheckForUpdates), cx);
+                    },
+                )
+                .icon(LucideIcon::RefreshCw),
+            );
+        }
+    }
     if any_link {
         items.push(MenuItem::separator());
     }

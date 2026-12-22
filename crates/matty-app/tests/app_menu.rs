@@ -1,8 +1,8 @@
-//! The app's own items in the sidebar's server menu, for Linux and Windows,
-//! which draw no menu bar: About Matty opens a dialog whose Copy button
-//! copies this build's and every server's details, the command palette
-//! and the account menu's Help open it too, and Quit Matty quits, from the
-//! menu, from Ctrl+Q and from the command palette, also while "Keep running
+//! The app's own items on Linux and Windows, which draw no menu bar: the
+//! account menu has Settings with its key and Help, whose About Matty opens
+//! a dialog whose Copy button copies this build's and every server's
+//! details (the command palette opens it too), and Quit Matty quits, from
+//! the server menu, from Ctrl+Q and from the command palette, also while "Keep running
 //! when closed" keeps Matty running after its window closes.
 #![allow(clippy::unwrap_used)]
 #![cfg(not(target_os = "macos"))]
@@ -53,6 +53,30 @@ fn click(cx: &mut VisualTestContext, label: &str) {
     cx.run_until_parked();
 }
 
+/// Opens the account menu and rests the pointer on its Help.
+fn open_account_help(cx: &mut VisualTestContext) {
+    let drawn = labels(cx);
+    // The footer's account button, below any message author of that name.
+    let (_, account) = drawn
+        .iter()
+        .filter(|(label, _)| label == "Arya, online")
+        .max_by(|a, b| a.1.y.partial_cmp(&b.1.y).unwrap())
+        .unwrap_or_else(|| panic!("no account button: {drawn:?}"))
+        .clone();
+    cx.simulate_click(account, Modifiers::none());
+    cx.run_until_parked();
+    let drawn = labels(cx);
+    let (_, help) = drawn
+        .iter()
+        .find(|(label, _)| label == "Help")
+        .unwrap_or_else(|| panic!("no Help: {drawn:?}"))
+        .clone();
+    cx.simulate_mouse_move(help, None, Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+}
+
 /// The main window over the preview's three servers, with a count of the
 /// Quit actions that reach the app instead of quitting the test.
 fn open(cx: &mut gpui_kit::TestAppContext) -> (VisualTestContext, Rc<Cell<usize>>) {
@@ -71,43 +95,33 @@ fn open(cx: &mut gpui_kit::TestAppContext) -> (VisualTestContext, Rc<Cell<usize>
 }
 
 #[gpui_kit::test]
-fn the_server_menu_opens_about_matty_and_copies_its_details(cx: &mut gpui_kit::TestAppContext) {
+fn the_account_menu_opens_about_matty_and_copies_its_details(cx: &mut gpui_kit::TestAppContext) {
     let (mut cx, _) = open(cx);
+    // The server menu keeps to servers and Quit.
     click(&mut cx, "Matty Community");
     let drawn: Vec<String> = labels(&mut cx).into_iter().map(|(l, _)| l).collect();
-    for expected in [
-        "About Matty\u{2026}",
-        "Settings\u{2026}",
-        "Help",
-        "Quit Matty",
-    ] {
-        assert!(
-            drawn.iter().any(|label| label.starts_with(expected)),
-            "{expected} did not draw: {drawn:?}"
-        );
+    let has = |drawn: &[String], label: &str| drawn.iter().any(|l| l.starts_with(label));
+    assert!(has(&drawn, "Quit Matty"), "{drawn:?}");
+    for moved in ["About Matty", "Settings\u{2026}"] {
+        assert!(!has(&drawn, moved), "{moved} is still there: {drawn:?}");
     }
-    // Help holds the rest, once the pointer rests on it.
-    let (_, help) = labels(&mut cx)
-        .into_iter()
-        .find(|(label, _)| label == "Help")
-        .unwrap_or_else(|| panic!("no Help: {drawn:?}"));
-    cx.simulate_mouse_move(help, None, Modifiers::none());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
+    assert!(!drawn.iter().any(|label| label == "Help"), "{drawn:?}");
+    cx.simulate_keystrokes("escape");
     cx.run_until_parked();
+
+    open_account_help(&mut cx);
     let drawn: Vec<String> = labels(&mut cx).into_iter().map(|(l, _)| l).collect();
-    for expected in ["Keyboard shortcuts", "Open logs folder", "Report a problem"] {
-        assert!(
-            drawn.iter().any(|label| label.starts_with(expected)),
-            "{expected} did not draw under Help: {drawn:?}"
-        );
+    for expected in [
+        "Settings\u{2026}",
+        "Keyboard shortcuts",
+        "Report a problem with Matty",
+        "Open logs folder",
+        "About Matty\u{2026}",
+    ] {
+        assert!(has(&drawn, expected), "no {expected}: {drawn:?}");
     }
     // The preview updates nothing itself, as a package manager's build.
-    assert!(
-        !drawn
-            .iter()
-            .any(|label| label.starts_with("Check for updates"))
-    );
+    assert!(!has(&drawn, "Check for updates"));
 
     click(&mut cx, "About Matty\u{2026}");
     let drawn: Vec<String> = labels(&mut cx).into_iter().map(|(l, _)| l).collect();
@@ -146,37 +160,6 @@ fn the_server_menu_opens_about_matty_and_copies_its_details(cx: &mut gpui_kit::T
     assert!(
         drawn.iter().any(|label| label == "Copy details"),
         "the palette did not open About Matty: {drawn:?}"
-    );
-
-    // So does the account menu's Help, under the same name.
-    click(&mut cx, "Close");
-    let drawn = labels(&mut cx);
-    // The footer's account button, below any message author of that name.
-    let (_, account) = drawn
-        .iter()
-        .filter(|(label, _)| label == "Arya, online")
-        .max_by(|a, b| a.1.y.partial_cmp(&b.1.y).unwrap())
-        .unwrap_or_else(|| panic!("no account button: {drawn:?}"))
-        .clone();
-    cx.simulate_click(account, Modifiers::none());
-    cx.run_until_parked();
-    // Help opens its submenu once the pointer rests on it.
-    let drawn = labels(&mut cx);
-    let (_, help) = drawn
-        .iter()
-        .find(|(label, _)| label == "Help")
-        .unwrap_or_else(|| panic!("no Help: {drawn:?}"))
-        .clone();
-    cx.simulate_mouse_move(help, None, Modifiers::none());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    cx.run_until_parked();
-    labels(&mut cx);
-    click(&mut cx, "About Matty\u{2026}");
-    let drawn: Vec<String> = labels(&mut cx).into_iter().map(|(l, _)| l).collect();
-    assert!(
-        drawn.iter().any(|label| label == "Copy details"),
-        "Help did not open About Matty: {drawn:?}"
     );
 }
 
