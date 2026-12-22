@@ -2248,7 +2248,7 @@ impl Engine {
         Some(channel_id)
     }
 
-    /// Starts saving a file; it reports back as [`Loaded::Download`].
+    /// Starts saving a file; it reports back as [`ChangeSet::Download`].
     fn download(
         &self,
         file_id: String,
@@ -2532,7 +2532,7 @@ impl Engine {
     }
 
     /// Asks GIPHY for a page of GIFs with the server's key; it comes back
-    /// as [`Loaded::Gifs`].
+    /// as [`ChangeSet::Gifs`].
     fn gifs(&mut self, query: String, offset: u32, lang: String, dirty: &mut Dirty) {
         let key = self
             .capabilities
@@ -4318,7 +4318,7 @@ impl Engine {
             .map(|at| changes.remove(at));
         let conn = self.store.conn();
         let mut unexplained = Vec::new();
-        let user_id = posts::cursor(conn, ME_KEY).ok().flatten();
+        let user_id = self.me.clone();
         let mode = match cached_crt(conn) {
             Ok(true) => UnreadMode::CollapsedThreads,
             _ => UnreadMode::AllPosts,

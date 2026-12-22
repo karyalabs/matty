@@ -2252,9 +2252,6 @@ async fn integrations(
     }))
 }
 
-/// Loads a team the user just joined as the initial load would, then says
-/// it is joined. The `added_to_team` event may load it too; the store takes
-/// the same rows twice.
 /// A team's people and which of them are its admins, for Team members
 /// (#988).
 async fn team_people(client: &Client, team_id: String) -> Result<Loaded, ApiError> {
@@ -2279,6 +2276,9 @@ async fn team_people(client: &Client, team_id: String) -> Result<Loaded, ApiErro
     }))
 }
 
+/// Loads a team the user just joined as the initial load would, then says
+/// it is joined. The `added_to_team` event may load it too; the store takes
+/// the same rows twice.
 async fn joined_team(
     client: &Client,
     user_id: &str,
@@ -2297,7 +2297,6 @@ async fn joined_team(
     Ok(Some(Loaded::change(ChangeSet::TeamJoined { team_id })))
 }
 
-/// Makes the call and sends its result back.
 /// Whether the user must accept `terms` first, as the official client
 /// decides: they never accepted these terms (an admin's edit makes new
 /// ones), or their acceptance is older than `re_acceptance_days`.
@@ -2347,6 +2346,16 @@ async fn group_members(client: &Client, group_id: String) -> Result<Loaded, ApiE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A log line may print a request, so it never says what is in it.
+    #[test]
+    fn debug_shows_the_action_only() {
+        let password = Request::ChangePassword {
+            current: "old secret".into(),
+            new: "new secret".into(),
+        };
+        assert_eq!(format!("{password:?}"), "Request(change your password)");
+    }
 
     #[test]
     fn terms_are_needed_until_accepted_and_again_once_too_old() {

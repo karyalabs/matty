@@ -85,8 +85,7 @@ pub(crate) fn confirm(
     }
     dirty.channels.insert(post.channel_id.clone());
     dirty.outbox.insert(post.channel_id.clone());
-    dirty.all_teams = true;
-    dirty.unreads = true;
+    crate::events::touch_channel(conn, &post.channel_id, dirty)?;
     if !post.root_id.is_empty() {
         dirty.threads.insert(post.root_id.clone());
     }
@@ -399,6 +398,16 @@ mod tests {
             message: "hello".into(),
             ..Post::default()
         }
+    }
+
+    /// A sent post moves its own team's sidebar and no other's.
+    #[test]
+    fn a_confirmed_send_touches_its_team_only() {
+        let store = setup();
+        let mut dirty = Dirty::default();
+        confirm(store.conn(), "me:1", &server_post(), Some(ME), &mut dirty).unwrap();
+        assert!(dirty.teams.iter().eq(["t"]) && !dirty.all_teams);
+        assert!(dirty.unreads);
     }
 
     proptest! {

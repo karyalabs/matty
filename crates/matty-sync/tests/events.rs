@@ -569,6 +569,27 @@ async fn users_statuses_and_preferences() {
     );
 }
 
+/// The sidebars go again only for someone in them, not for each status set
+/// on a busy server.
+#[tokio::test]
+async fn a_user_update_sends_the_sidebars_they_are_in() {
+    let sidebars = async |id: &str| {
+        let user = User {
+            id: id.into(),
+            username: "ada".into(),
+            nickname: "Countess".into(),
+            ..User::default()
+        };
+        let (seen, ..) = run(vec![event(WsEvent::UserUpdated(Box::new(user)))]).await;
+        assert!(seen.iter().any(|c| matches!(c, ChangeSet::Users(_))));
+        seen.iter()
+            .filter(|c| matches!(c, ChangeSet::Sidebar { .. }))
+            .count()
+    };
+    assert_eq!(sidebars("u2").await, 1, "a direct message is with them");
+    assert_eq!(sidebars("u3").await, 0, "nothing in the sidebar is theirs");
+}
+
 #[tokio::test]
 async fn teams_and_categories() {
     let (seen, store, _dir) = run(vec![
