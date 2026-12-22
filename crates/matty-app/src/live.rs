@@ -159,6 +159,10 @@ pub struct Live {
     /// How many direct and group messages the sidebar shows (#619), from
     /// the user's `sidebar_settings/limit_visible_dms_gms`.
     dm_limit: usize,
+    /// The account's own number, if it chose one.
+    dm_limit_chosen: Option<usize>,
+    /// The number while it has not, from settings.
+    dm_limit_unset: usize,
     /// The archived channels Browse listed, to open by (#965).
     archived: HashMap<String, ChannelRow>,
     /// Whether unread channels gather in an Unreads section (#966), from
@@ -1287,6 +1291,8 @@ impl Live {
                 threads_on: None,
                 link_previews: true,
                 dm_limit: DM_LIMIT,
+                dm_limit_chosen: None,
+                dm_limit_unset: DM_LIMIT,
                 unread_section: false,
                 unread_section_chosen: None,
                 unread_section_default: false,
@@ -3326,6 +3332,18 @@ impl Live {
         if count != self.count_muted_wide {
             self.count_muted_wide = count;
             update.teams = Some(self.rail_teams());
+        }
+        update
+    }
+
+    /// How many direct messages show while the account never chose.
+    pub fn set_dm_limit_unset(&mut self, limit: usize) -> Update {
+        self.dm_limit_unset = limit;
+        let limit = self.dm_limit_chosen.unwrap_or(limit);
+        let mut update = Update::default();
+        if limit != self.dm_limit {
+            self.dm_limit = limit;
+            update.categories = self.shown_categories();
         }
         update
     }
@@ -5984,7 +6002,8 @@ impl Live {
                         .map(|p| p.value == "true"),
                 );
                 self.check_reset(&mut update);
-                let limit = dm_limit(preferences);
+                self.dm_limit_chosen = dm_limit(preferences);
+                let limit = self.dm_limit_chosen.unwrap_or(self.dm_limit_unset);
                 self.unread_section_chosen = preferences
                     .iter()
                     .find(|p| p.category == "sidebar_settings" && p.name == "show_unread_section")
@@ -6392,17 +6411,16 @@ const UNREADS_ID: &str = "matty-unreads";
 
 /// How many direct and group messages the sidebar shows when the user has
 /// not chosen, as in the web app.
-const DM_LIMIT: usize = 20;
+const DM_LIMIT: usize = 40;
 
 /// The user's "Number of direct messages to show": a number, with the web
-/// app's "All" stored as a large one.
-fn dm_limit(preferences: &[matty_api::models::Preference]) -> usize {
+/// app's "All" stored as a large one; `None` while they never chose.
+fn dm_limit(preferences: &[matty_api::models::Preference]) -> Option<usize> {
     preferences
         .iter()
         .find(|p| p.category == "sidebar_settings" && p.name == "limit_visible_dms_gms")
         .and_then(|p| p.value.trim().parse().ok())
         .filter(|limit| *limit > 0)
-        .unwrap_or(DM_LIMIT)
 }
 
 /// Which of a Direct messages category's conversations show (#619), in
@@ -7284,11 +7302,11 @@ pub(crate) mod tests {
             value: value.into(),
             ..Default::default()
         };
-        assert_eq!(dm_limit(&[]), 20);
-        assert_eq!(dm_limit(&[pref("40")]), 40);
-        assert_eq!(dm_limit(&[pref("10000")]), 10_000);
-        assert_eq!(dm_limit(&[pref("lots")]), 20);
-        assert_eq!(dm_limit(&[pref("0")]), 20);
+        assert_eq!(dm_limit(&[]), None);
+        assert_eq!(dm_limit(&[pref("40")]), Some(40));
+        assert_eq!(dm_limit(&[pref("10000")]), Some(10_000));
+        assert_eq!(dm_limit(&[pref("lots")]), None);
+        assert_eq!(dm_limit(&[pref("0")]), None);
     }
 
     pub(crate) fn team(id: &str) -> TeamWithUnreads {

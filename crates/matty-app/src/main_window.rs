@@ -746,6 +746,7 @@ impl MainWindow {
                 let ask_images = store.read(cx).get().load_remote_images == RemoteImages::Ask;
                 let words = store.read(cx).get().channel_keywords.clone();
                 let image_sites = store.read(cx).get().image_sites.clone();
+                let dms_unset = store.read(cx).get().visible_dms_unset;
                 let count_wide = store.read(cx).get().badge_muted_channel_wide;
                 if let Some(live) = this.live.as_mut() {
                     let update = live.set_names(names);
@@ -753,6 +754,10 @@ impl MainWindow {
                 }
                 if let Some(live) = this.live.as_mut() {
                     let update = live.set_date_style(crate::clock::date_style());
+                    this.apply_update(update, window, cx);
+                }
+                if let Some(live) = this.live.as_mut() {
+                    let update = live.set_dm_limit_unset(dms_unset);
                     this.apply_update(update, window, cx);
                 }
                 if let Some(live) = this.live.as_mut() {
@@ -2312,6 +2317,7 @@ impl MainWindow {
         // Nothing is on screen yet, so the update has nothing to show.
         self.recall_places(&account.data_key(), &mut live, cx);
         let _ = live.set_names(self.settings.read(cx).get().name_format);
+        let _ = live.set_dm_limit_unset(self.settings.read(cx).get().visible_dms_unset);
         let _ = live.set_count_muted_wide(self.settings.read(cx).get().badge_muted_channel_wide);
         let _ = live.set_channel_words(&self.settings.read(cx).get().channel_keywords);
         let _ = live.set_ask_remote_images(

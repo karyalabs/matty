@@ -585,7 +585,10 @@ machine falls back to Plex, and Settings says so.
   apply before sync connects; a preference the account never set leaves
   the local choice alone. The clock applies to every time Matty prints:
   post headers, gutter times, "Last reply", the Threads list
-  (`design-18`); 24-hour is the default.
+  (`design-18`). A new install starts with what Mattermost shows an account
+  that never chose, a 12-hour clock and 40 direct messages, and writes dates
+  as the computer's region does. Someone with a settings file from before
+  keeps 24-hour, 20 and the month first (`Settings::before_1_1`).
   "Send messages with" picks Enter (default; Shift+Enter for a new line),
   Ctrl+Enter (Cmd+Enter on macOS; Enter then starts a new line) or "Enter,
   but not in code": inside a code block opened with ``` and not yet

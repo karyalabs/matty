@@ -6845,6 +6845,13 @@ mod tests {
         let expected = Settings {
             zoom: 1.,
             tint_own: false,
+            // The defaults a new install starts with, not the ones a file
+            // from before them keeps.
+            clock: settings.clock,
+            date_style: settings.date_style,
+            quiet_thread_check: false,
+            visible_dms: 40,
+            visible_dms_unset: 40,
             ..before
         };
         assert_eq!(settings, expected);

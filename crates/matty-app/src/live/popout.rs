@@ -225,6 +225,8 @@ impl Live {
             threads_on: self.threads_on,
             link_previews: self.link_previews,
             dm_limit: self.dm_limit,
+            dm_limit_chosen: self.dm_limit_chosen,
+            dm_limit_unset: self.dm_limit_unset,
             unread_section: self.unread_section,
             unread_section_chosen: self.unread_section_chosen,
             unread_section_default: self.unread_section_default,

@@ -282,17 +282,34 @@ pub fn region_first_day(locale: &str) -> u8 {
     const SATURDAY: &[&str] = &[
         "AE", "AF", "BH", "DJ", "DZ", "EG", "IQ", "IR", "JO", "KW", "LY", "OM", "QA", "SD", "SY",
     ];
-    let locale = locale.split(['.', '@']).next().unwrap_or("");
-    let region = locale
-        .split(['-', '_'])
-        .skip(1)
-        .find(|part| part.len() == 2 && part.chars().all(|c| c.is_ascii_alphabetic()))
-        .map(str::to_ascii_uppercase);
-    match region.as_deref() {
+    match region(locale).as_deref() {
         Some(region) if SUNDAY.contains(&region) => 0,
         Some(region) if SATURDAY.contains(&region) => 6,
         _ => 1,
     }
+}
+
+/// How dates read where a locale's region is: the month first in the places
+/// listed and where the locale names no region, else the day.
+pub fn region_date_style(locale: &str) -> crate::clock::DateStyle {
+    const MONTH: &[&str] = &[
+        "AS", "CA", "CN", "FM", "GU", "HU", "JP", "KP", "KR", "LT", "MH", "MN", "MP", "PH", "PR",
+        "PW", "TW", "UM", "US", "VI",
+    ];
+    match region(locale).as_deref() {
+        Some(region) if !MONTH.contains(&region) => crate::clock::DateStyle::DayFirst,
+        _ => crate::clock::DateStyle::MonthFirst,
+    }
+}
+
+/// The two-letter region a locale names, in capitals: "US" of "en_US.UTF-8".
+fn region(locale: &str) -> Option<String> {
+    let locale = locale.split(['.', '@']).next().unwrap_or("");
+    locale
+        .split(['-', '_'])
+        .skip(1)
+        .find(|part| part.len() == 2 && part.chars().all(|c| c.is_ascii_alphabetic()))
+        .map(str::to_ascii_uppercase)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -642,7 +659,7 @@ impl Default for HoverButtons {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default = "Settings::before_1_1")]
 pub struct Settings {
     pub window: Option<WindowGeometry>,
     pub sidebar_width: f32,
@@ -916,6 +933,9 @@ pub struct Settings {
     /// How many direct messages the sidebar shows: the account's
     /// `sidebar_settings/limit_visible_dms_gms` (#966); 10000 is "All".
     pub visible_dms: usize,
+    /// How many show while the account never chose: 40, as in Mattermost,
+    /// and 20 where Matty was used before it said 40.
+    pub visible_dms_unset: usize,
     /// Unread channels gather in their own section at the top of the
     /// sidebar: the account's `sidebar_settings/show_unread_section`
     /// (#966).
@@ -1157,8 +1177,11 @@ impl Default for Settings {
             usage: matty_update::usage::UsageState::default(),
             log_level: LogLevel::Info,
             load_remote_images: RemoteImages::Always,
-            clock: ClockFormat::TwentyFourHour,
-            date_style: crate::clock::DateStyle::MonthFirst,
+            // What Mattermost shows an account that never chose: sync keeps
+            // the clock with the account.
+            clock: ClockFormat::TwelveHour,
+            // Only on this computer, so as where the computer says it is.
+            date_style: region_date_style(crate::i18n::requested().as_deref().unwrap_or("")),
             week_start: WeekStart::System,
             send_on: SendKey::Enter,
             hide_formatting: false,
@@ -1168,7 +1191,7 @@ impl Default for Settings {
             duplicate_check: true,
             mention_check: true,
             meeting_status_offer: true,
-            quiet_thread_check: true,
+            quiet_thread_check: false,
             clean_links: true,
             paste_code_blocks: true,
             link_rules: Vec::new(),
@@ -1222,7 +1245,8 @@ impl Default for Settings {
             formatting: true,
             emoticons: true,
             sync_drafts: true,
-            visible_dms: 20,
+            visible_dms: 40,
+            visible_dms_unset: 40,
             preview_choices: Vec::new(),
             account: None,
             servers: Vec::new(),
@@ -1659,6 +1683,20 @@ impl Settings {
         }
     }
 
+    /// The defaults Matty 1.0 had, for someone who used it before: what a
+    /// settings file does not say, and what a file that cannot be read gets.
+    /// [`Settings::default`] is what a new install starts with.
+    pub fn before_1_1() -> Self {
+        Self {
+            clock: ClockFormat::TwentyFourHour,
+            date_style: crate::clock::DateStyle::MonthFirst,
+            quiet_thread_check: true,
+            visible_dms: 20,
+            visible_dms_unset: 20,
+            ..Self::default()
+        }
+    }
+
     /// The settings another computer can take (#1587): everything but
     /// what [`take_local`](Self::take_local) keeps to this one.
     pub fn portable(&self) -> Self {
@@ -1739,6 +1777,7 @@ impl Settings {
         self.join_leave = from.join_leave;
         self.email_interval = from.email_interval;
         self.visible_dms = from.visible_dms;
+        self.visible_dms_unset = from.visible_dms_unset;
         self.unread_section = from.unread_section;
         self.quick_reactions = from.quick_reactions;
         self.avatar_status = from.avatar_status;
@@ -1978,6 +2017,8 @@ fn parse(bytes: &[u8]) -> Result<Settings, serde_json::Error> {
 }
 
 /// Reads settings from `path`, without the values this version cannot read.
+/// No file means a new install, which starts with today's defaults; anyone
+/// with a file keeps the ones they had ([`Settings::before_1_1`]).
 /// A file that is not JSON is renamed to
 /// `settings.json.corrupt-<unix seconds>` so the user's data is not lost.
 pub fn load(path: &Path) -> (Settings, Loaded) {
@@ -1992,7 +2033,7 @@ pub fn load(path: &Path) -> (Settings, Loaded) {
         }
         Err(error) => {
             tracing::warn!(path = %path.display(), %error, "could not read settings; changes are not saved");
-            return (Settings::default(), Loaded::Unreadable);
+            return (Settings::before_1_1(), Loaded::Unreadable);
         }
     };
     match parse(&bytes) {
@@ -2019,7 +2060,7 @@ pub fn load(path: &Path) -> (Settings, Loaded) {
             if let Err(error) = moved {
                 tracing::warn!(%error, "could not move the corrupt settings aside");
             }
-            (Settings::default(), Loaded::Corrupt(aside))
+            (Settings::before_1_1(), Loaded::Corrupt(aside))
         }
     }
 }
@@ -2112,7 +2153,9 @@ impl SettingsStore {
     fn init_for(path: Option<PathBuf>, preview: bool, cx: &mut App) -> Entity<Self> {
         let (mut settings, loaded) = path
             .as_deref()
-            .map_or_else(|| (Settings::default(), Loaded::Missing), load);
+            // Kept in memory only (tests): nothing drawn hangs on the
+            // computer's region.
+            .map_or_else(|| (Settings::before_1_1(), Loaded::Missing), load);
         // The real file is still there: defaults must not replace it.
         let path = path.filter(|_| loaded != Loaded::Unreadable);
         let kept_places = preview.then(|| {
@@ -2978,12 +3021,75 @@ mod tests {
     }
 
     #[test]
+    fn only_a_new_install_gets_the_new_defaults() {
+        let said = |s: &Settings| {
+            (
+                s.clock,
+                s.quiet_thread_check,
+                s.visible_dms,
+                s.visible_dms_unset,
+            )
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let old = (ClockFormat::TwentyFourHour, true, 20, 20);
+        let new = (ClockFormat::TwelveHour, false, 40, 40);
+
+        // No file: new, and still so once it is written.
+        let (fresh, _) = load(&path);
+        assert_eq!(said(&fresh), new);
+        save(&path, &fresh).unwrap();
+        assert_eq!(said(&load(&path).0), new);
+
+        // Files written before, whether they name the settings or not.
+        let before = serde_json::json!({
+            "theme": "dark",
+            "clock": "twenty_four_hour",
+            "date_style": "month_first",
+            "quiet_thread_check": true,
+            "visible_dms": 20,
+        });
+        for file in [r#"{"theme":"dark"}"#.to_owned(), before.to_string()] {
+            std::fs::write(&path, file).unwrap();
+            let (kept, loaded) = load(&path);
+            assert_eq!(loaded, Loaded::Read);
+            assert_eq!(said(&kept), old);
+            assert_eq!(kept.date_style, crate::clock::DateStyle::MonthFirst);
+        }
+
+        // What someone chose stays chosen, and one value this version
+        // cannot read takes nothing else along.
+        std::fs::write(&path, r#"{"clock":"twelve_hour","visible_dms":"many"}"#).unwrap();
+        assert_eq!(
+            said(&load(&path).0),
+            (ClockFormat::TwelveHour, true, 20, 20)
+        );
+    }
+
+    #[test]
+    fn dates_follow_the_region() {
+        use crate::clock::DateStyle::{DayFirst, MonthFirst};
+        for (locale, style) in [
+            ("en_US.UTF-8", MonthFirst),
+            ("en-GB", DayFirst),
+            ("de_DE@euro", DayFirst),
+            ("zh-Hant-TW", MonthFirst),
+            ("fr-CA", MonthFirst),
+            ("en", MonthFirst),
+            ("C", MonthFirst),
+            ("", MonthFirst),
+        ] {
+            assert_eq!(region_date_style(locale), style, "{locale}");
+        }
+    }
+
+    #[test]
     fn corrupt_file_is_moved_aside_and_defaults_are_used() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         std::fs::write(&path, b"{ not json").unwrap();
         let (settings, loaded) = load(&path);
-        assert_eq!(settings, Settings::default());
+        assert_eq!(settings, Settings::before_1_1());
         let Loaded::Corrupt(aside) = loaded else {
             panic!("expected the corrupt file to be moved aside");
         };
