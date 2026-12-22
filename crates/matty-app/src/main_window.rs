@@ -27,6 +27,7 @@ use crate::confirm::Confirm;
 use crate::directory::{BrowseView, CreateChannelView, DirectoryEvent, NewMessageView};
 use crate::drafts::{DraftsEvent, DraftsModel, DraftsView};
 use crate::fields::TextEntity as _;
+use crate::later::Later as _;
 use crate::live::{ChannelUpdate, Live};
 use crate::login::{LoginEvent, LoginModel, LoginStep, LoginView, SignInMethods, SsoProvider};
 use crate::palette::{Palette, PaletteEvent};
@@ -301,6 +302,10 @@ pub(crate) const PREVIEW_SERVER: &str = "https://chat.example.com";
 
 /// What a toast's Retry button runs.
 type Retry = Box<dyn Fn(&mut Window, &mut gpui_kit::App)>;
+
+/// How long a dialog waits for the menu or switcher it was picked in to
+/// close and hand focus back.
+const MENU_CLOSED: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// Takes what was typed in a Settings text field.
 type SaveField = fn(&mut MainWindow, &mut Window, &mut Context<MainWindow>);
@@ -1271,189 +1276,8 @@ impl MainWindow {
         let requests = crate::popout::requests(cx);
         cx.subscribe_in(&requests, window, Self::popout_request)
             .detach();
-        cx.subscribe_in(
-            &sidebar,
-            window,
-            |this, _, event: &SidebarEvent, window, cx| {
-                // Picking a place to go closes the narrow-window drawer.
-                if matches!(
-                    event,
-                    SidebarEvent::Select(_) | SidebarEvent::OpenThreads | SidebarEvent::OpenDrafts
-                ) {
-                    this.sidebar_drawer_open = false;
-                }
-                let id = match event {
-                    SidebarEvent::ModelChanged => return this.sidebar_changed(cx),
-                    SidebarEvent::Select(id) => id.clone(),
-                    SidebarEvent::OpenThreads => {
-                        // From the sidebar, every channel's threads.
-                        this.threads
-                            .update(cx, |threads, cx| threads.set_channel(None, cx));
-                        return this.show_threads(cx);
-                    }
-                    SidebarEvent::OpenDrafts => return this.show_drafts(cx),
-                    SidebarEvent::BrowseChannels => return this.browse_channels(window, cx),
-                    SidebarEvent::NewMessage => return this.new_message(window, cx),
-                    SidebarEvent::CreateChannel => return this.open_create_channel(window, cx),
-                    SidebarEvent::InvitePeople => return this.invite_to_current_team(window, cx),
-                    SidebarEvent::Peek(id) => {
-                        if crate::preview::enabled() {
-                            let posts = this.preview_posts(id, cx).into_owned();
-                            let id = id.clone();
-                            return this
-                                .sidebar
-                                .update(cx, |sidebar, cx| sidebar.set_peek(id, posts, cx));
-                        }
-                        this.send(matty_sync::Command::Peek {
-                            channel_id: id.to_string(),
-                        });
-                        return;
-                    }
-                    SidebarEvent::MarkRead(id) => {
-                        let undo = this.undo_read_point(id, cx);
-                        this.send(matty_sync::Command::ViewChannel {
-                            channel_id: id.to_string(),
-                            prev_channel_id: String::new(),
-                        });
-                        let id = id.clone();
-                        this.sidebar
-                            .update(cx, |sidebar, cx| sidebar.mark_read(&id, cx));
-                        return this.offer_undo_read(id, undo, cx);
-                    }
-                    SidebarEvent::MarkUnread(id) => {
-                        return this.mark_channel_unread(id.clone(), cx);
-                    }
-                    SidebarEvent::SetFavorite { id, favorite } => {
-                        return this.set_favorite(id.clone(), *favorite, cx);
-                    }
-                    SidebarEvent::SetMuted { id, muted } => {
-                        return this.set_muted(id.clone(), *muted, cx);
-                    }
-                    SidebarEvent::MuteFor { id, choice } => {
-                        return this.mute_for(id.clone(), *choice, cx);
-                    }
-                    SidebarEvent::Leave(id) => return this.leave_channel(id.clone(), window, cx),
-                    SidebarEvent::PopOut(id) => return this.pop_out_channel(id.clone(), cx),
-                    SidebarEvent::CopyLink(id) => return this.copy_channel_link(id, cx),
-                    SidebarEvent::CopyChannelList(rows) => {
-                        return this.copy_channel_list(rows, cx);
-                    }
-                    SidebarEvent::SearchCategory(ids) => {
-                        return this.search_category(ids, window, cx);
-                    }
-                    SidebarEvent::CopyId(id) => {
-                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(id.to_string()));
-                        return this.toast("copy-id", crate::t!("notice-id-copied"), 4, cx);
-                    }
-                    SidebarEvent::AddMembers(id) => {
-                        if this.selected_channel.as_ref() != Some(id) {
-                            this.open_channel(id.clone(), window, cx);
-                        }
-                        let id = id.clone();
-                        return this
-                            .channel
-                            .update(cx, |view, cx| view.add_members_to(id, window, cx));
-                    }
-                    SidebarEvent::OpenInSplit(id) => {
-                        return this.open_in_split(id.clone(), window, cx);
-                    }
-                    SidebarEvent::Close(id) => return this.close_direct(id.clone(), window, cx),
-                    SidebarEvent::CloseRead(ids) => {
-                        this.closing_read = ids.clone();
-                        this.close_read_dialog.open(window, cx);
-                        return cx.notify();
-                    }
-                    SidebarEvent::NewCategory { channel_id } => {
-                        let channel_id = channel_id.clone();
-                        return this
-                            .categories
-                            .update(cx, |dialogs, cx| dialogs.create(channel_id, window, cx));
-                    }
-                    SidebarEvent::RenameCategory { id, name } => {
-                        let (id, name) = (id.clone(), name.clone());
-                        return this
-                            .categories
-                            .update(cx, |dialogs, cx| dialogs.rename(id, &name, window, cx));
-                    }
-                    SidebarEvent::DeleteCategory { id, name } => {
-                        let (id, name) = (id.clone(), name.clone());
-                        return this
-                            .categories
-                            .update(cx, |dialogs, cx| dialogs.delete(id, name, window, cx));
-                    }
-                    SidebarEvent::MoveCategory { id, up } => {
-                        this.send(matty_sync::Command::MoveCategory {
-                            category_id: id.to_string(),
-                            up: *up,
-                        });
-                        return;
-                    }
-                    SidebarEvent::MuteCategory { id, muted } => {
-                        this.mute_category(id, *muted, None, cx);
-                        return;
-                    }
-                    SidebarEvent::MuteCategoryFor { id, choice } => {
-                        let until = choice.until(&crate::clock::now());
-                        this.mute_category(id, true, until, cx);
-                        return;
-                    }
-                    SidebarEvent::MarkCategoryRead(ids) => {
-                        let ids = ids.clone();
-                        return this.view_channels(&ids);
-                    }
-                    SidebarEvent::SortCategory { id, sorting } => {
-                        this.send(matty_sync::Command::SortCategory {
-                            category_id: id.to_string(),
-                            sorting: sorting.server_name().to_owned(),
-                        });
-                        return;
-                    }
-                    SidebarEvent::MoveChannel {
-                        category_id,
-                        channel_id,
-                        up,
-                    } => {
-                        this.send(matty_sync::Command::MoveChannel {
-                            category_id: category_id.to_string(),
-                            channel_id: channel_id.to_string(),
-                            up: *up,
-                        });
-                        return;
-                    }
-                    SidebarEvent::PlaceCategory { id, index } => {
-                        this.send(matty_sync::Command::PlaceCategory {
-                            category_id: id.to_string(),
-                            index: *index,
-                        });
-                        return;
-                    }
-                    SidebarEvent::PlaceChannel {
-                        channel_id,
-                        category_id,
-                        index,
-                    } => {
-                        this.send(matty_sync::Command::PlaceChannel {
-                            channel_id: channel_id.to_string(),
-                            category_id: category_id.to_string(),
-                            index: *index,
-                        });
-                        return;
-                    }
-                    SidebarEvent::MoveToCategory {
-                        channel_ids,
-                        category_id,
-                    } => {
-                        this.send(matty_sync::Command::MoveToCategory {
-                            channel_ids: channel_ids.iter().map(ToString::to_string).collect(),
-                            category_id: category_id.to_string(),
-                        });
-                        return;
-                    }
-                };
-                this.open_in_focused_pane(id, window, cx);
-            },
-        )
-        .detach();
+        cx.subscribe_in(&sidebar, window, Self::on_sidebar_event)
+            .detach();
         let forward = cx.new(|cx| crate::forward::ForwardView::new(window, cx));
         cx.subscribe(
             &forward,
@@ -1558,16 +1382,12 @@ impl MainWindow {
         // `MATTY_PREVIEW=expires`: the shown session expires a while after
         // launch, to see what each screen does then.
         if let Some(after) = crate::preview::expires_after() {
-            cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor().timer(after).await;
-                this.update_in(cx, |this, window, cx| {
-                    let expired = crate::live::Update {
-                        expired: true,
-                        ..Default::default()
-                    };
-                    this.apply_update(expired, window, cx)
-                })
-                .ok();
+            cx.after_in(after, window, move |this, window, cx| {
+                let expired = crate::live::Update {
+                    expired: true,
+                    ..Default::default()
+                };
+                this.apply_update(expired, window, cx)
             })
             .detach();
         }
@@ -1849,6 +1669,109 @@ impl MainWindow {
                 .update(cx, |dialog, cx| dialog.open(request, &sources, window, cx));
         }
         this
+    }
+
+    fn on_sidebar_event(
+        &mut self,
+        _: &Entity<SidebarView>,
+        event: &SidebarEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Picking a place to go closes the narrow-window drawer.
+        if matches!(
+            event,
+            SidebarEvent::Select(_) | SidebarEvent::OpenThreads | SidebarEvent::OpenDrafts
+        ) {
+            self.sidebar_drawer_open = false;
+        }
+        match event {
+            SidebarEvent::ModelChanged => self.sidebar_changed(cx),
+            SidebarEvent::Select(id) => self.open_in_focused_pane(id.clone(), window, cx),
+            SidebarEvent::OpenThreads => {
+                // From the sidebar, every channel's threads.
+                self.threads
+                    .update(cx, |threads, cx| threads.set_channel(None, cx));
+                self.show_threads(cx);
+            }
+            SidebarEvent::OpenDrafts => self.show_drafts(cx),
+            SidebarEvent::BrowseChannels => self.browse_channels(window, cx),
+            SidebarEvent::NewMessage => self.new_message(window, cx),
+            SidebarEvent::CreateChannel => self.open_create_channel(window, cx),
+            SidebarEvent::InvitePeople => self.invite_to_current_team(window, cx),
+            // The demo's messages are here already.
+            SidebarEvent::Sync(matty_sync::Command::Peek { channel_id })
+                if crate::preview::enabled() =>
+            {
+                let id = SharedString::from(channel_id.clone());
+                let posts = self.preview_posts(&id, cx).into_owned();
+                self.sidebar
+                    .update(cx, |sidebar, cx| sidebar.set_peek(id, posts, cx));
+            }
+            SidebarEvent::Sync(command) => self.send(command.clone()),
+            SidebarEvent::MarkRead(id) => {
+                let undo = self.undo_read_point(id, cx);
+                self.send(matty_sync::Command::ViewChannel {
+                    channel_id: id.to_string(),
+                    prev_channel_id: String::new(),
+                });
+                let id = id.clone();
+                self.sidebar
+                    .update(cx, |sidebar, cx| sidebar.mark_read(&id, cx));
+                self.offer_undo_read(id, undo, cx);
+            }
+            SidebarEvent::MarkUnread(id) => self.mark_channel_unread(id.clone(), cx),
+            SidebarEvent::SetFavorite { id, favorite } => {
+                self.set_favorite(id.clone(), *favorite, cx)
+            }
+            SidebarEvent::SetMuted { id, muted } => self.set_muted(id.clone(), *muted, cx),
+            SidebarEvent::MuteFor { id, choice } => self.mute_for(id.clone(), *choice, cx),
+            SidebarEvent::Leave(id) => self.leave_channel(id.clone(), window, cx),
+            SidebarEvent::PopOut(id) => self.pop_out_channel(id.clone(), cx),
+            SidebarEvent::CopyLink(id) => self.copy_channel_link(id, cx),
+            SidebarEvent::CopyChannelList(rows) => self.copy_channel_list(rows, cx),
+            SidebarEvent::SearchCategory(ids) => self.search_category(ids, window, cx),
+            SidebarEvent::CopyId(id) => {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(id.to_string()));
+                self.toast("copy-id", crate::t!("notice-id-copied"), 4, cx);
+            }
+            SidebarEvent::AddMembers(id) => {
+                if self.selected_channel.as_ref() != Some(id) {
+                    self.open_channel(id.clone(), window, cx);
+                }
+                let id = id.clone();
+                self.channel
+                    .update(cx, |view, cx| view.add_members_to(id, window, cx));
+            }
+            SidebarEvent::OpenInSplit(id) => self.open_in_split(id.clone(), window, cx),
+            SidebarEvent::Close(id) => self.close_direct(id.clone(), window, cx),
+            SidebarEvent::CloseRead(ids) => {
+                self.closing_read = ids.clone();
+                self.close_read_dialog.open(window, cx);
+                cx.notify();
+            }
+            SidebarEvent::NewCategory { channel_id } => {
+                let channel_id = channel_id.clone();
+                self.categories
+                    .update(cx, |dialogs, cx| dialogs.create(channel_id, window, cx));
+            }
+            SidebarEvent::RenameCategory { id, name } => {
+                let (id, name) = (id.clone(), name.clone());
+                self.categories
+                    .update(cx, |dialogs, cx| dialogs.rename(id, &name, window, cx));
+            }
+            SidebarEvent::DeleteCategory { id, name } => {
+                let (id, name) = (id.clone(), name.clone());
+                self.categories
+                    .update(cx, |dialogs, cx| dialogs.delete(id, name, window, cx));
+            }
+            SidebarEvent::MuteCategory { id, muted } => self.mute_category(id, *muted, None, cx),
+            SidebarEvent::MuteCategoryFor { id, choice } => {
+                let until = choice.until(&crate::clock::now());
+                self.mute_category(id, true, until, cx);
+            }
+            SidebarEvent::MarkCategoryRead(ids) => self.view_channels(ids),
+        }
     }
 
     /// Sends sync what a dialog asks it for.
@@ -2635,16 +2558,11 @@ impl MainWindow {
         let forward = self.forward.clone();
         let more = std::mem::take(&mut self.forward_more);
         // After the switcher has closed and handed focus back.
-        cx.spawn_in(window, async move |_, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(200))
-                .await;
-            forward
-                .update_in(cx, |view, window, cx| {
-                    view.open(post, to, name, note, window, cx);
-                    view.set_more(more, cx);
-                })
-                .ok();
+        cx.after_in(MENU_CLOSED, window, move |_, window, cx| {
+            forward.update(cx, |view, cx| {
+                view.open(post, to, name, note, window, cx);
+                view.set_more(more, cx);
+            })
         })
         .detach();
     }
@@ -2675,16 +2593,11 @@ impl MainWindow {
             .unwrap_or_else(|| ("the other server".into(), "the channel".into()));
         let forward = self.forward.clone();
         let more = std::mem::take(&mut self.forward_more);
-        cx.spawn_in(window, async move |_, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(200))
-                .await;
-            forward
-                .update_in(cx, |view, window, cx| {
-                    view.open_on_server(post, to, name, server, server_name, window, cx);
-                    view.set_more(more, cx);
-                })
-                .ok();
+        cx.after_in(MENU_CLOSED, window, move |_, window, cx| {
+            forward.update(cx, |view, cx| {
+                view.open_on_server(post, to, name, server, server_name, window, cx);
+                view.set_more(more, cx);
+            })
         })
         .detach();
     }
@@ -2980,11 +2893,8 @@ impl MainWindow {
         });
         // After the switcher has closed and handed focus back.
         let handle = self.move_thread_dialog.clone();
-        cx.spawn_in(window, async move |_, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(200))
-                .await;
-            cx.update(|window, cx| handle.open(window, cx)).ok();
+        cx.after_in(MENU_CLOSED, window, move |_, window, cx| {
+            handle.open(window, cx)
         })
         .detach();
     }
@@ -4395,13 +4305,9 @@ impl MainWindow {
             // detail pane, open dialogs, pop-outs), so every window redraws:
             // once for those that land together, as when a channel opens.
             self.picture_refresh.get_or_insert_with(|| {
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(PICTURE_REFRESH).await;
-                    this.update(cx, |this, cx| {
-                        this.picture_refresh = None;
-                        cx.refresh_windows();
-                    })
-                    .ok();
+                cx.after(PICTURE_REFRESH, move |this, cx| {
+                    this.picture_refresh = None;
+                    cx.refresh_windows();
                 })
             });
         }
@@ -4991,10 +4897,8 @@ impl MainWindow {
             self.pending_open = Some(PendingOpen {
                 id: model.id.clone(),
                 history: None,
-                _timeout: cx.spawn_in(window, async move |this, cx| {
-                    cx.background_executor().timer(OPEN_HOLD).await;
-                    this.update_in(cx, |this, window, cx| this.end_pending_open(window, cx))
-                        .ok();
+                _timeout: cx.after_in(OPEN_HOLD, window, move |this, window, cx| {
+                    this.end_pending_open(window, cx)
                 }),
             });
         } else {
@@ -5394,11 +5298,9 @@ impl MainWindow {
         // The executor's clock stops while the computer sleeps, so the
         // wall clock is read again at least once a minute.
         let wait = (first - crate::channel::now_ms()).clamp(0, 60_000) as u64;
-        self.mute_timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(wait))
-                .await;
-            this.update(cx, |this, cx| {
+        self.mute_timer = Some(cx.after(
+            std::time::Duration::from_millis(wait),
+            move |this, cx| {
                 let now = crate::channel::now_ms();
                 let ended: Vec<SharedString> = cx
                     .try_global::<MuteExpiries>()
@@ -5424,9 +5326,8 @@ impl MainWindow {
                     this.mute_category(&id, false, None, cx);
                 }
                 this.time_next_unmute(cx);
-            })
-            .ok();
-        }));
+            },
+        ));
     }
 
     /// Closes a direct or group conversation: the row goes and the next
@@ -7259,10 +7160,7 @@ impl MainWindow {
 
     /// Looks at the banner again after `after`, on the app's clock.
     fn banner_later(&mut self, after: std::time::Duration, cx: &mut Context<Self>) {
-        self.banner_timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(after).await;
-            this.update(cx, |this, cx| this.update_banner(cx)).ok();
-        }));
+        self.banner_timer = Some(cx.after(after, move |this, cx| this.update_banner(cx)));
     }
 
     /// The offline banner's Retry now: the socket redials at once and the
@@ -7672,20 +7570,14 @@ impl MainWindow {
                                 this.resaving = Some((post.to_string(), note, done));
                                 // A save the server refused leaves
                                 // nothing to wait for.
-                                cx.spawn(async move |this, cx| {
-                                    cx.background_executor()
-                                        .timer(std::time::Duration::from_secs(30))
-                                        .await;
-                                    this.update(cx, |this, _| {
-                                        if this
-                                            .resaving
-                                            .as_ref()
-                                            .is_some_and(|(id, _, _)| *id == *post)
-                                        {
-                                            this.resaving = None;
-                                        }
-                                    })
-                                    .ok();
+                                cx.after(std::time::Duration::from_secs(30), move |this, _| {
+                                    if this
+                                        .resaving
+                                        .as_ref()
+                                        .is_some_and(|(id, _, _)| *id == *post)
+                                    {
+                                        this.resaving = None;
+                                    }
                                 })
                                 .detach();
                             }
@@ -8425,10 +8317,8 @@ impl MainWindow {
         crate::settings::change(cx, |settings| {
             settings.notify_only = Some((channel.to_string(), name.to_string(), until))
         });
-        self._notify_only_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(NOTIFY_ONLY).await;
-            this.update(cx, |this, cx| this.end_notify_only(cx)).ok();
-        }));
+        self._notify_only_task =
+            Some(cx.after(NOTIFY_ONLY, move |this, cx| this.end_notify_only(cx)));
         self.channel
             .update(cx, |channel, cx| channel.rebuild_header_menu(cx));
         let until_label = crate::timed_mute::until_label(
@@ -8522,16 +8412,13 @@ impl MainWindow {
             return;
         };
         let wait = (next - crate::channel::now_ms()).clamp(0, 20_000) as u64;
-        self.memo_timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(wait))
-                .await;
-            this.update(cx, |this, cx| {
+        self.memo_timer = Some(cx.after(
+            std::time::Duration::from_millis(wait),
+            move |this, cx| {
                 this.fire_memos(cx);
                 this.time_memos(cx);
-            })
-            .ok();
-        }));
+            },
+        ));
     }
 
     /// Puts `ids` into Settings' mention list field under `name`
@@ -8724,17 +8611,14 @@ impl MainWindow {
             return;
         };
         let wait = (next - crate::channel::now_ms()).clamp(0, 20_000) as u64;
-        self.nudge_timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(wait))
-                .await;
-            this.update(cx, |this, cx| {
+        self.nudge_timer = Some(cx.after(
+            std::time::Duration::from_millis(wait),
+            move |this, cx| {
                 this.fire_nudges(cx);
                 this.send_due_held(cx);
                 this.time_nudges(cx);
-            })
-            .ok();
-        }));
+            },
+        ));
     }
 
     /// Waits for a reply to the post `request` names (#1525).

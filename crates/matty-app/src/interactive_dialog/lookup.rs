@@ -14,6 +14,7 @@ use matty_api::models::DialogElement;
 use serde_json::Value;
 
 use super::{Control, InteractiveDialogEvent, InteractiveDialogView};
+use crate::later::Later as _;
 use crate::ui::input::InputEvent;
 use crate::ui::select::{SelectItem, SelectState};
 
@@ -174,11 +175,7 @@ impl InteractiveDialogView {
             return;
         }
         let field = field.to_owned();
-        lookup._ask = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PAUSE).await;
-            this.update(cx, |this, cx| this.ask_lookup(&field, query, cx))
-                .ok();
-        }));
+        lookup._ask = Some(cx.after(PAUSE, move |this, cx| this.ask_lookup(&field, query, cx)));
     }
 
     /// Asks sync for `field`'s options for `query`.

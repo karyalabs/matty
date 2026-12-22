@@ -23,6 +23,7 @@ use super::MainWindow;
 use super::settings_pages::{Section, section_list};
 use crate::actions::{self, CloseWindow, FocusSearch};
 use crate::fields::TextEntity as _;
+use crate::later::Later as _;
 use crate::settings::{SettingsChanged, SettingsStore};
 use crate::style::{self, TypeStyleExt as _, col, glyph, metrics, muted_icon, row, scaled};
 use crate::t;
@@ -327,14 +328,10 @@ impl SettingsView {
                 window.refresh();
             }
         }));
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(ARRIVE).await;
-            this.update(cx, |this, _| {
-                if this.selects.goto.as_ref() == Some(&id) {
-                    this.selects.goto = None;
-                }
-            })
-            .ok();
+        cx.after(ARRIVE, move |this, _| {
+            if this.selects.goto.as_ref() == Some(&id) {
+                this.selects.goto = None;
+            }
         })
         .detach();
         // The heading pressed is gone; keys go on in Settings.

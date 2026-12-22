@@ -9,6 +9,7 @@ use super::{
 };
 use crate::attachments::{AttachmentStatus, Downloads, FileDownload};
 use crate::channel::{ChannelEvent, ChannelView};
+use crate::later::Later as _;
 use crate::live::{Live, TypingLeft};
 use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView};
 use crate::send_online::Keep;
@@ -99,10 +100,8 @@ impl WindowHost for PopOutView {
     }
 
     fn view_later(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self._view_task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(VIEW_DEBOUNCE).await;
-            this.update_in(cx, |this, window, cx| this.view_if_seen(window, cx))
-                .ok();
+        self._view_task = Some(cx.after_in(VIEW_DEBOUNCE, window, move |this, window, cx| {
+            this.view_if_seen(window, cx)
         }));
     }
 

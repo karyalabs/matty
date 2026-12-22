@@ -3,6 +3,7 @@
 //! sync stores (this device, another one, the server's list) comes back
 //! into the book and the composer showing it.
 
+use crate::later::Later as _;
 use crate::window_host::WindowHost as _;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -186,19 +187,13 @@ impl MainWindow {
             },
             cx,
         );
-        self.offer_undo_drafts(key, kept, window, cx);
+        self.offer_undo_drafts(key, kept, cx);
     }
 
     /// "Draft deleted · Undo" (#1570): Mattermost's Delete is final, and
     /// Delete all (#1564) takes every draft at once. Deletes in the same
     /// few seconds share one toast, which brings them all back.
-    fn offer_undo_drafts(
-        &mut self,
-        key: DraftKey,
-        kept: Kept,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn offer_undo_drafts(&mut self, key: DraftKey, kept: Kept, cx: &mut Context<Self>) {
         if kept.text.trim().is_empty() && kept.uploads.is_empty() {
             return;
         }
@@ -221,10 +216,8 @@ impl MainWindow {
             cx,
         );
         // The list goes with the toast.
-        self._deleted_drafts_task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(UNDO_DRAFTS).await;
-            this.update(cx, |this, _| this.deleted_drafts.clear()).ok();
-        }));
+        self._deleted_drafts_task =
+            Some(cx.after(UNDO_DRAFTS, |this, _| this.deleted_drafts.clear()));
     }
 
     /// Undo on "Draft deleted" restores each draft that hasn't been replaced.

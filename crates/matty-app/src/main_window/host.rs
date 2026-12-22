@@ -8,6 +8,7 @@ use super::{
 };
 use crate::attachments::{Downloads, FileDownload, RecentDownloads};
 use crate::channel::{ChannelEvent, ChannelView, RemindAt};
+use crate::later::Later as _;
 use crate::live::{Live, TypingLeft};
 use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView};
 use crate::ui::toast::{Notice, ToastState};
@@ -204,10 +205,8 @@ impl WindowHost for MainWindow {
     /// Checks again a second after a post arrives in the open channel, so a
     /// burst of posts views the channel once.
     fn view_later(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self._view_task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(VIEW_DEBOUNCE).await;
-            this.update_in(cx, |this, window, cx| this.view_if_seen(window, cx))
-                .ok();
+        self._view_task = Some(cx.after_in(VIEW_DEBOUNCE, window, move |this, window, cx| {
+            this.view_if_seen(window, cx)
         }));
     }
 
