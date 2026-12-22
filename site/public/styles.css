@@ -83,7 +83,13 @@ kbd { display: inline-block; min-width: 1.6em; padding: 0 6px; text-align: cente
 .nav nav { display: flex; gap: 4px; }
 .nav nav a { color: var(--muted); text-decoration: none; font-size: 15px; font-weight: 500; padding: 6px 10px; border-radius: 8px; }
 .nav nav a:hover { color: var(--fg); background: var(--sunken); }
-@media (max-width: 560px) { .nav nav a:not(.gh):not([href="#download"]) { display: none; } }
+.nav nav { align-items: center; }
+.nav nav a.star { display: inline-flex; align-items: center; gap: 7px; margin-left: 8px; padding: 6px 12px; white-space: nowrap; color: var(--fg); background: var(--surface); border: 1px solid var(--line-strong); }
+.nav nav a.star:hover { background: var(--surface); border-color: var(--faint); }
+.star .i { width: 17px; height: 17px; }
+.star:hover .i, .thanks .btn:hover .i { fill: currentColor; }
+@media (max-width: 380px) { .star .long { display: none; } }
+@media (max-width: 640px) { .nav nav a:not(.gh):not([href="#download"]) { display: none; } }
 
 /* Buttons */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 10px 18px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); font: 500 16px/1.2 inherit; font-family: inherit; text-decoration: none; transition: background .15s, border-color .15s, transform .15s; }
@@ -171,6 +177,23 @@ section { padding: 96px 0; }
 .oss-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px 48px; }
 .oss h2 { font-size: clamp(24px, 3vw, 32px); }
 .oss p { color: var(--muted); margin-top: 10px; max-width: 40em; }
+
+/* The line after a download starts */
+.thanks { position: fixed; z-index: 6; left: 16px; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); display: flex; justify-content: center; pointer-events: none; }
+.thanks-card { pointer-events: auto; position: relative; display: flex; align-items: center; gap: 20px; max-width: 680px; padding: 14px 52px 14px 20px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow); animation: thanks-in .25s ease-out; }
+.thanks-card[hidden] { display: none; }
+.thanks p { font-size: 15px; line-height: 1.45; color: var(--muted); }
+.thanks b { font-weight: 600; color: var(--fg); }
+.thanks .btn { flex: none; font-size: 15px; }
+.thanks button { position: absolute; top: 50%; right: 8px; translate: 0 -50%; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+.thanks button:hover { color: var(--fg); background: var(--sunken); }
+@keyframes thanks-in { from { opacity: 0; transform: translateY(12px); } }
+@media (prefers-reduced-motion: reduce) { .thanks-card { animation: none; } }
+@media (max-width: 560px) {
+  .thanks-card { flex-direction: column; align-items: stretch; gap: 12px; padding: 16px; }
+  .thanks p { padding-right: 32px; }
+  .thanks button { top: 8px; translate: none; }
+}
 
 /* Footer */
 .foot { border-top: 1px solid var(--line); padding: 36px 0 48px; }

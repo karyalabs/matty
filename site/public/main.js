@@ -41,6 +41,22 @@
   addEventListener("scroll", onScroll, { passive: true });
   onScroll();
 
+  // Once a download is on its way, ask for a star, once per visit to the page.
+  // The click itself is left alone, and nothing is stored or sent.
+  const thanks = document.querySelector("[data-thanks-card]");
+  if (thanks) {
+    let asked = false;
+    document.addEventListener("click", (event) => {
+      const link = event.target.closest('a[href*="/matty/download/"]');
+      if (!link || asked || link.pathname.endsWith("/checksums")) return;
+      asked = true;
+      setTimeout(() => { thanks.hidden = false; }, 800);
+    });
+    thanks.addEventListener("click", (event) => {
+      if (event.target.closest("a, button")) thanks.hidden = true;
+    });
+  }
+
   if (!os) return;
   const button = document.querySelector("[data-primary]");
   const label = document.querySelector("[data-primary-label]");

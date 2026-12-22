@@ -36,7 +36,7 @@
       <a href="#speed">Speed</a>
       <a href="#download">Download</a>
       <a href="/matty/guide/">Guide</a>
-      <a href="https://github.com/karyalabs/matty" class="gh">GitHub</a>
+      <a href="https://github.com/karyalabs/matty" class="gh star" aria-label="Star on GitHub"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 2.63 5.33 5.88.85-4.26 4.15 1.01 5.86L12 16.92l-5.26 2.77 1.01-5.86-4.26-4.15 5.88-.85Z"/></svg><span>Star<span class="long"> on GitHub</span></span></a>
     </nav>
   </div>
 </header>
@@ -219,5 +219,14 @@
     <p class="legal">Matty is an unofficial client, not made or endorsed by Mattermost, Inc. Mattermost is a trademark of Mattermost, Inc. This site sets no cookies and runs no analytics; it only counts downloads.</p>
   </div>
 </footer>
+
+<!-- main.js shows this once a download has been clicked. -->
+<div class="thanks" role="status" data-thanks>
+  <div class="thanks-card" data-thanks-card hidden>
+    <p><b>Your download is starting.</b> If you like Matty, a star on GitHub helps other people find it.</p>
+    <a class="btn" href="https://github.com/karyalabs/matty" target="_blank" rel="noopener"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 2.63 5.33 5.88.85-4.26 4.15 1.01 5.86L12 16.92l-5.26 2.77 1.01-5.86-4.26-4.15 5.88-.85Z"/></svg>Star on GitHub</a>
+    <button type="button" aria-label="Dismiss" data-thanks-close><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+  </div>
+</div>
 </body>
 </html>
