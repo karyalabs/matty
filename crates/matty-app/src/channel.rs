@@ -3779,6 +3779,9 @@ pub struct ChannelView {
     mention_hops_for: Option<SharedString>,
     /// Hops whose message came on screen during the last frame.
     seen_hops: Rc<std::cell::RefCell<Vec<SharedString>>>,
+    /// [`Self::mentions_beside_next_unread`] as of this frame, for the row
+    /// the list draws.
+    mentions_beside: bool,
     /// Where the transcript was drawn, to tell when a hop shows.
     transcript_bounds: Rc<std::cell::Cell<gpui_kit::Bounds<Pixels>>>,
     /// Where the link under the pointer goes, over the line under the
@@ -4775,6 +4778,7 @@ impl ChannelView {
             mention_hops: Vec::new(),
             mention_hops_for: None,
             seen_hops: Rc::default(),
+            mentions_beside: false,
             transcript_bounds,
             link_status,
             shown_posts: false,
@@ -5206,26 +5210,23 @@ impl ChannelView {
         }
     }
 
-    /// "2 mentions ↓" at the bottom right of the transcript while unread
-    /// mentions are off screen (#1513).
+    /// Whether the mentions pill goes beside Next unread, in the
+    /// transcript's last row, rather than floating at the bottom: they
+    /// would have the same place there.
+    fn mentions_beside_next_unread(&self, cx: &App) -> bool {
+        self.history.at_end
+            && self.first_load == FirstLoad::Fine
+            && !self.list.read(cx).is_scrolled_up()
+            && self.offered_unread(cx).is_some()
+    }
+
+    /// "2 mentions ↓" at the bottom of the transcript while unread mentions
+    /// are off screen (#1513), unless it is beside Next unread.
     fn mentions_pill(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        if self.compact(UiTheme::read(cx)) {
+        if self.mentions_beside {
             return None;
         }
-        let next = self.mention_hops.first()?;
-        let model = self.model.as_ref()?;
         let theme = UiTheme::read(cx).clone();
-        let top = self.list.read(cx).logical_scroll_top().item_ix;
-        let above = post_row(model, &self.rows, next).is_some_and(|row| row < top);
-        let count = self.mention_hops.len();
-        // The rows tell which mentions came on screen as they lay out, after
-        // this renders: the pill shows only if one is still off screen, so
-        // a channel opened with its one mention in view never flashes it.
-        let (hops, seen) = (self.mention_hops.clone(), self.seen_hops.clone());
-        let off_screen = move || {
-            let seen = seen.borrow();
-            hops.iter().any(|hop| !seen.contains(hop))
-        };
         // One set with Jump to latest (#2149): the same pill, centred, and
         // just above it while it shows.
         let jump_shows = !self.history.at_end || self.list.read(cx).is_scrolled_up();
@@ -5234,34 +5235,70 @@ impl ChannelView {
         } else {
             theme.space(3.)
         };
+        let place = div()
+            .absolute()
+            .bottom(bottom)
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center();
+        let next = self.mention_hops.first()?;
+        let top = self.list.read(cx).logical_scroll_top().item_ix;
+        let above = post_row(self.model.as_ref()?, &self.rows, next).is_some_and(|row| row < top);
+        self.mentions_button(place, above, cx)
+    }
+
+    /// The mentions pill in `place`, which must not take room, its arrow
+    /// up when the next mention is `above`; `None` with no unread mention to
+    /// go to. A row draws it, so it can't ask the list, which is drawing.
+    fn mentions_button(
+        &self,
+        place: gpui_kit::Div,
+        above: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<PaintWhen> {
+        if self.compact(UiTheme::read(cx)) {
+            return None;
+        }
+        let count = self.mention_hops.len();
+        if count == 0 {
+            return None;
+        }
+        let theme = UiTheme::read(cx).clone();
+        // The rows tell which mentions came on screen as they lay out, after
+        // this renders: the pill shows only if one is still off screen, so
+        // a channel opened with its one mention in view never flashes it.
+        let (hops, seen) = (self.mention_hops.clone(), self.seen_hops.clone());
+        let off_screen = move || {
+            let seen = seen.borrow();
+            hops.iter().any(|hop| !seen.contains(hop))
+        };
+        let button = Button::new("channel.next-mention")
+            .variant(ButtonVariant::Secondary)
+            .size(ButtonSize::Sm)
+            .rounded_full()
+            .shadow_md()
+            .aria_label(t!("chan-mentions-pill-label", count = count))
+            .child(
+                lucide(if above {
+                    LucideIcon::ArrowUp
+                } else {
+                    LucideIcon::ArrowDown
+                })
+                .size(theme.space(3.5))
+                .text_color(theme.colors.secondary_foreground),
+            )
+            .child(t!("chan-mentions-pill", count = count))
+            .on_click(cx.listener(|this, _, _, cx| this.next_mention(cx)));
         Some(PaintWhen::new(
             off_screen,
-            div()
-                .absolute()
-                .bottom(bottom)
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(
-                    Button::new("channel.next-mention")
-                        .variant(ButtonVariant::Secondary)
-                        .size(ButtonSize::Sm)
-                        .rounded_full()
-                        .shadow_md()
-                        .aria_label(t!("chan-mentions-pill-label", count = count))
-                        .child(
-                            lucide(if above {
-                                LucideIcon::ArrowUp
-                            } else {
-                                LucideIcon::ArrowDown
-                            })
-                            .size(theme.space(3.5))
-                            .text_color(theme.colors.secondary_foreground),
-                        )
-                        .child(t!("chan-mentions-pill", count = count))
-                        .on_click(cx.listener(|this, _, _, cx| this.next_mention(cx))),
-                ),
+            // A click on it is not also one on the message under it.
+            place.child(
+                div()
+                    .debug_selector(|| "channel.mentions".into())
+                    .block_mouse_except_scroll()
+                    .child(button),
+            ),
         ))
     }
 
@@ -5798,6 +5835,13 @@ impl ChannelView {
         });
     }
 
+    /// The next unread channel, unless the reader turned its link off.
+    fn offered_unread(&self, cx: &App) -> Option<&NextUnread> {
+        let shown =
+            SettingsStore::try_global(cx).is_none_or(|store| store.read(cx).get().next_unread_link);
+        self.next_unread.as_ref().filter(|_| shown)
+    }
+
     /// The bottom row of the transcript: nothing while it runs to the newest
     /// post, otherwise the newer page's progress.
     fn newer_row(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -5809,11 +5853,9 @@ impl ChannelView {
             .filter(|load| *load != FirstLoad::Fine);
         if self.history.at_end && first_load.is_none() {
             // Read to the end: the next unread channel, one click on
-            // (#1857), unless the reader turned the link off.
-            let shown = SettingsStore::try_global(cx)
-                .is_none_or(|store| store.read(cx).get().next_unread_link);
+            // (#1857).
             let end = div().debug_selector(|| "channel.end".into());
-            let Some(next) = self.next_unread.clone().filter(|_| shown) else {
+            let Some(next) = self.offered_unread(cx).cloned() else {
                 return end.into_any_element();
             };
             let name = next.name.to_string();
@@ -5831,6 +5873,17 @@ impl ChannelView {
                     )
                 }
             };
+            // Next to the button, which stays centred with or without it.
+            let beside = self.mentions_beside.then(|| {
+                let place = div()
+                    .absolute()
+                    .top_0()
+                    .right(gpui_kit::relative(1.))
+                    .mr(theme.space(2.));
+                // At the end of the channel, so up is the only way.
+                self.mentions_button(place, true, cx)
+            });
+            let beside = beside.flatten();
             return end
                 .flex()
                 .justify_center()
@@ -5840,19 +5893,25 @@ impl ChannelView {
                     "channel.next-unread.tip",
                     // i18n-ignore: keymap action name
                     actions::tooltip_text(&t!("chan-next-unread-tip"), "Next unread channel"),
-                    Button::new("channel.next-unread")
-                        .variant(ButtonVariant::Secondary)
-                        .size(ButtonSize::Sm)
-                        .aria_label(label.clone())
+                    div()
+                        .debug_selector(|| "channel.next-unread".into())
+                        .relative()
+                        .when_some(beside, |row, pill| row.child(pill))
                         .child(
-                            lucide(LucideIcon::ArrowDown)
-                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                .text_color(theme.colors.muted_foreground),
-                        )
-                        .child(label)
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(ChannelEvent::OpenNextUnread);
-                        })),
+                            Button::new("channel.next-unread")
+                                .variant(ButtonVariant::Secondary)
+                                .size(ButtonSize::Sm)
+                                .aria_label(label.clone())
+                                .child(
+                                    lucide(LucideIcon::ArrowDown)
+                                        .size(scaled(&theme, metrics::ICON_SMALL))
+                                        .text_color(theme.colors.muted_foreground),
+                                )
+                                .child(label)
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.emit(ChannelEvent::OpenNextUnread);
+                                })),
+                        ),
                 ))
                 .into_any_element();
         }
@@ -13651,6 +13710,7 @@ impl ChannelView {
         }
         self.watch_sends(cx);
         self.prune_seen_mentions();
+        self.mentions_beside = self.mentions_beside_next_unread(cx);
         let trying = self.first_load == FirstLoad::Trying;
         if (channel.loading || trying) && channel.posts.is_empty() {
             Self::loading(cx).into_any_element()
@@ -15057,6 +15117,134 @@ mod tests {
         assert_eq!(end(cx), px(0.), "turned off, it takes no room");
         set(true, cx);
         assert!(end(cx) > px(20.), "and comes back");
+    }
+
+    /// At the newest message with an unread mention further up, the pill
+    /// for it is beside Next unread, clear of it and of the last message,
+    /// and in the middle without it.
+    #[gpui_kit::test]
+    fn the_mentions_pill_keeps_clear_of_next_unread(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let mut general = crate::preview::channel("general").unwrap();
+        general.posts = (0..60)
+            .map(|ix| Post {
+                // Off screen where the channel opens, and at its end.
+                mentions_me: ix == 30,
+                ..post(&format!("p{ix}"), "Today")
+            })
+            .collect();
+        general.first_unread = Some(1);
+        let (view, cx) = cx.add_window_view(|window, cx| ChannelView::new(None, "me", window, cx));
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.set_model(Some(general), window, cx);
+                view.set_next_unread(
+                    Some(NextUnread {
+                        name: "random".into(),
+                        mentions: 0,
+                        place: UnreadPlace::Channel,
+                    }),
+                    cx,
+                );
+            });
+            window.draw(cx).clear(cx);
+            view.read(cx)
+                .list
+                .clone()
+                .update(cx, |list, cx| list.scroll_to_end(cx));
+        });
+        let drawn = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            cx.debug_bounds("channel.mentions").expect("the pill")
+        };
+        let pill = drawn(cx);
+        let next = cx.debug_bounds("channel.next-unread").expect("Next unread");
+        assert!(
+            pill.right() < next.left() && pill.left() > px(0.),
+            "the pill {pill:?} is not beside Next unread {next:?}"
+        );
+        assert_eq!(pill.top(), next.top(), "in one row");
+        cx.update(|_, cx| {
+            SettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(cx, |s| s.next_unread_link = false)
+            })
+        });
+        let alone = drawn(cx);
+        assert!(alone.center().x > pill.right(), "back in the middle");
+        assert!(cx.debug_bounds("channel.next-unread").is_none());
+    }
+
+    /// The pill over a message with a picture: a click goes to the mention
+    /// and doesn't open the picture as well.
+    #[gpui_kit::test]
+    fn a_click_on_the_mentions_pill_reaches_nothing_under_it(cx: &mut gpui_kit::TestAppContext) {
+        let (view, cx) = lightbox_view(cx);
+        let mut channel = crate::preview::channel("general").unwrap();
+        let picture = channel
+            .posts
+            .iter()
+            .find(|post| !post.files.is_empty())
+            .expect("a post with pictures")
+            .clone();
+        channel.posts = (0..60)
+            .map(|ix| Post {
+                id: format!("p{ix}").into(),
+                mentions_me: ix > 30,
+                ..picture.clone()
+            })
+            .collect();
+        channel.first_unread = Some(1);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| view.set_model(Some(channel), window, cx));
+        });
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+        };
+        let is_open = |cx: &mut gpui_kit::VisualTestContext| {
+            view.read_with(cx, |view, _| view.lightbox_handle.is_open())
+        };
+        let mut over_a_picture = 0;
+        // Each height puts another part of a message under the pill.
+        for height in (500..800).step_by(50) {
+            cx.simulate_resize(gpui_kit::size(px(700.), px(height as f32)));
+            view.update(cx, |view, cx| {
+                view.list.update(cx, |list, cx| list.scroll_to_item(5, cx))
+            });
+            draw(cx);
+            let pill = cx.debug_bounds("channel.mentions").expect("the pill");
+            // Just beside the pill, to know what is there.
+            cx.simulate_click(
+                gpui_kit::point(pill.left() - px(6.), pill.center().y),
+                Default::default(),
+            );
+            draw(cx);
+            if !is_open(cx) {
+                continue;
+            }
+            over_a_picture += 1;
+            cx.simulate_keystrokes("escape");
+            draw(cx);
+            assert!(!is_open(cx));
+            let hops = view.read_with(cx, |view, _| view.mention_hops.len());
+            let pill = cx.debug_bounds("channel.mentions").expect("the pill");
+            cx.simulate_click(pill.center(), Default::default());
+            draw(cx);
+            assert!(!is_open(cx), "the picture under the pill opened");
+            let left = view.read_with(cx, |view, _| view.mention_hops.len());
+            assert!(left < hops, "the click went to the mention");
+        }
+        assert!(over_a_picture > 0, "no picture came under the pill");
     }
 
     #[test]
