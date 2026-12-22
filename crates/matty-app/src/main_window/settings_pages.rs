@@ -33,9 +33,10 @@ use crate::t;
 use crate::ui::{
     alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
     button::{Button, ButtonSize, ButtonVariant, style_button},
+    collapsible::collapsible,
     dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
     input::{Input, InputEvent, InputState},
-    item::{Item, ItemGroup, ItemSize},
+    item::{Item, ItemGroup, ItemSeparator, ItemSize, ItemVariant},
     kbd::Kbd,
     menu::{Menu, MenuItem, MenuState},
     select::Select,
@@ -51,6 +52,10 @@ use crate::ui::{
 const DISPLAY: &str = "display_settings";
 const ADVANCED: &str = "advanced_settings";
 const SIDEBAR: &str = "sidebar_settings";
+
+/// How many channels and people with choices of their own show before the
+/// rest fold.
+const OWN_CHOICES_SHOWN: usize = 4;
 
 /// The cache size limits Advanced offers, in MB.
 const CACHE_SIZES: [u32; 4] = [250, 500, 1000, 2000];
@@ -221,6 +226,16 @@ fn plain_keys(keys: &str) -> String {
         .replace(['+', '-', ' '], "")
 }
 
+impl Kept {
+    fn text(self) -> Option<SharedString> {
+        match self {
+            Self::AsCard => None,
+            Self::Here => Some(t!("prefs-kept-here")),
+            Self::Account => Some(t!("prefs-synced")),
+        }
+    }
+}
+
 /// Other words people search for a row or a card by, in lower case.
 fn words(id: &str) -> Option<SharedString> {
     Some(match id {
@@ -254,6 +269,27 @@ pub(super) struct Row {
     pub(super) small: bool,
     /// The key it shows, for the search: "ctrl-k".
     keys: SharedString,
+    /// What else the search finds it by: the name of the card it was in
+    /// before cards were merged, such as "App icon".
+    also: SharedString,
+    /// Where it is kept, when that is not what its card says.
+    kept: Kept,
+    /// Behind the card's "More options": few people change it.
+    rare: bool,
+    /// It differs from its default, which "More options" counts.
+    changed: bool,
+}
+
+/// Where a row's setting is kept, marked when its card says otherwise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Kept {
+    /// As the card says.
+    #[default]
+    AsCard,
+    /// On this computer, in a synced card.
+    Here,
+    /// With the Mattermost account, in a card of this computer's settings.
+    Account,
 }
 
 impl Row {
@@ -267,7 +303,37 @@ impl Row {
             stacked: false,
             small: false,
             keys: SharedString::default(),
+            also: SharedString::default(),
+            kept: Kept::AsCard,
+            rare: false,
+            changed: false,
         }
+    }
+
+    /// Folds the row behind its card's "More options", which says how many
+    /// of its rows are `changed` from their defaults.
+    pub(super) fn rare(mut self, changed: bool) -> Self {
+        self.rare = true;
+        self.changed = changed;
+        self
+    }
+
+    /// Marks a setting of this computer in a synced card.
+    pub(super) fn local(mut self) -> Self {
+        self.kept = Kept::Here;
+        self
+    }
+
+    /// Marks a setting of the account in a card of this computer's.
+    pub(super) fn account(mut self) -> Self {
+        self.kept = Kept::Account;
+        self
+    }
+
+    /// Another name the search finds the row by.
+    pub(super) fn also(mut self, name: SharedString) -> Self {
+        self.also = name;
+        self
     }
 
     /// A shortcut, drawn as `kbd` and found by `keys`.
@@ -316,21 +382,75 @@ impl Row {
                     .is_some_and(|options| options.contains(query))
             })
             || words(&self.id).is_some_and(|words| words.contains(query))
+            || self.also.to_lowercase().contains(query)
             || {
                 let query = plain_keys(query);
                 !query.is_empty() && plain_keys(&self.keys).contains(&query)
             }
     }
 
-    fn render(self) -> Item {
+    fn render(mut self, theme: &UiTheme) -> Item {
+        let kept = self.kept;
+        let mark = kept_mark(&self.id, kept, theme);
+        let (mut control, mut under) = (self.control.take(), None);
+        if let Some(mark) = mark {
+            // Beside the control, or under the copy where the control has a
+            // line of its own.
+            if self.stacked {
+                under = Some(mark);
+            } else {
+                control = Some(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(3.))
+                        .child(mark)
+                        .children(control)
+                        .into_any_element(),
+                );
+            }
+        }
         Item::new(self.id)
             .title(self.title)
             .when_some(self.media, |item, media| item.media(media))
             .when_some(self.description, |item, d| item.description(d))
-            .when_some(self.control, |item, control| item.actions(control))
+            .when_some(control, |item, control| item.actions(control))
             .stacked(self.stacked)
             .when(self.small, |item| item.size(ItemSize::Sm))
+            .children(under.map(|mark| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(1.))
+                    .pt(theme.space(0.5))
+                    .type_style(style::META, theme)
+                    .text_color(theme.colors.muted_foreground)
+                    .child(mark)
+                    .children(kept.text())
+            }))
     }
+}
+
+/// The small icon that says a row is kept elsewhere than its card says:
+/// a screen for this computer, a cloud for the account.
+fn kept_mark(id: &SharedString, kept: Kept, theme: &UiTheme) -> Option<AnyElement> {
+    let tip = kept.text()?;
+    let icon = match kept {
+        Kept::Here => LucideIcon::Monitor,
+        Kept::AsCard | Kept::Account => LucideIcon::Cloud,
+    };
+    Some(
+        style::tipped(
+            SharedString::from(format!("{id}.kept")),
+            tip.clone(),
+            lucide(icon)
+                .size(scaled(theme, metrics::ICON_TINY))
+                .text_color(theme.colors.muted_foreground),
+        )
+        .role(gpui_kit::Role::Image)
+        .aria_label(tip)
+        .into_any_element(),
+    )
 }
 
 /// A labelled card of rows, with anything that goes under the card.
@@ -344,8 +464,11 @@ pub(super) struct Group {
     /// Rows drag to reorder, reported as `(from, to)` with `to` counted
     /// after the row has left `from`.
     pub(super) reorder: Option<Reorder>,
+    /// Goes to the card on its page, from a search result.
+    go: Option<Go>,
 }
 
+type Go = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 type Reorder = std::rc::Rc<dyn Fn(usize, usize, &mut Window, &mut App)>;
 
 impl Group {
@@ -357,6 +480,7 @@ impl Group {
             rows: Vec::new(),
             after: None,
             reorder: None,
+            go: None,
         }
     }
 
@@ -432,36 +556,150 @@ fn group_label(label: SharedString, tag: &GroupTag, theme: &UiTheme) -> Div {
         }))
 }
 
+/// What a card needs to draw its "More options": which are open, and what
+/// to redraw when one opens or closes. Without it, as in search results,
+/// every row shows.
+#[derive(Clone)]
+struct Folds {
+    open: super::settings_view::OpenFolds,
+    view: gpui_kit::WeakEntity<MainWindow>,
+}
+
+/// A row's place in the page, watched while Settings goes to it.
+type Watched = Option<(SharedString, super::settings_view::Arrive)>;
+
+fn arriving(id: &SharedString, watched: &Watched, element: impl IntoElement) -> AnyElement {
+    use gpui_kit::base::ElementExt as _;
+    match watched {
+        Some((target, arrive)) if target == id => {
+            let arrive = arrive.clone();
+            div()
+                .on_prepaint(move |bounds, window, cx| arrive(bounds, window, cx))
+                .child(element)
+                .into_any_element()
+        }
+        _ => element.into_any_element(),
+    }
+}
+
 /// One group: its label row, then its card.
-fn render_group(mut group: Group, narrow: bool, theme: &UiTheme) -> Div {
+fn render_group(
+    mut group: Group,
+    folds: Option<&Folds>,
+    watched: &Watched,
+    narrow: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let theme = UiTheme::read(cx).clone();
     if narrow {
         for row in &mut group.rows {
             row.stacked |= row.control.is_some();
         }
     }
+    let group_id = group.id.clone();
     let card = match group.reorder {
         Some(reorder) if group.rows.len() > 1 => Some(sortable_card(
             group.id,
             group.label.clone(),
             group.rows,
             reorder,
-            theme,
+            &theme,
         )),
         _ => (!group.rows.is_empty()).then(|| {
-            let mut card = ItemGroup::new(group.id);
-            for row in group.rows {
-                card = card.child(row.render());
+            let (rare, shown): (Vec<Row>, Vec<Row>) = group
+                .rows
+                .into_iter()
+                .partition(|row| folds.is_some() && row.rare);
+            let mut card = ItemGroup::new(group.id.clone());
+            for row in shown {
+                card = card.child(arriving(&row.id.clone(), watched, row.render(&theme)));
+            }
+            if let Some(folds) = folds
+                && !rare.is_empty()
+            {
+                card = card.child(more_options(
+                    &group.id,
+                    &group.label,
+                    rare,
+                    folds,
+                    watched,
+                    window,
+                    cx,
+                ));
             }
             card.into_any_element()
         }),
     };
-    div()
+    let label = match group.go {
+        Some(go) => group_link(&group_id, group.label, go),
+        None => group_label(group.label, &group.tag, &theme),
+    };
+    let whole = div()
         .flex()
         .flex_col()
         .gap(theme.space(2.))
-        .child(group_label(group.label, &group.tag, theme))
+        .child(label)
         .children(card)
-        .children(group.after.map(|after| div().flex().child(after)))
+        .children(group.after.map(|after| div().flex().child(after)));
+    arriving(&group_id, watched, whole)
+}
+
+/// A card's rare rows behind "More options", closed until asked for. It
+/// says how many of them the user has changed.
+fn more_options(
+    group: &SharedString,
+    label: &SharedString,
+    rows: Vec<Row>,
+    folds: &Folds,
+    watched: &Watched,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let id = SharedString::from(format!("{group}.more"));
+    let open = folds.open.borrow().contains(group);
+    let changed = rows.iter().filter(|row| row.changed).count();
+    let trigger = {
+        let (folds, group) = (folds.clone(), group.clone());
+        style::more_options_trigger(id.clone(), label, open, changed, cx)
+            .px(gpui_kit::px(16.))
+            .rounded_none()
+            .on_click(move |_, _, cx| {
+                {
+                    let mut open = folds.open.borrow_mut();
+                    if !open.remove(&group) {
+                        open.insert(group.clone());
+                    }
+                }
+                folds.view.update(cx, |_, cx| cx.notify()).ok();
+            })
+    };
+    let mut list =
+        ItemGroup::new(SharedString::from(format!("{id}.rows"))).variant(ItemVariant::Default);
+    if open {
+        let theme = &UiTheme::read(cx).clone();
+        for row in rows {
+            list = list.child(arriving(&row.id.clone(), watched, row.render(theme)));
+        }
+    }
+    div().flex().flex_col().child(trigger).child(
+        collapsible(SharedString::from(format!("{id}.region")), open, window, cx)
+            .child(ItemSeparator::new())
+            .child(list),
+    )
+}
+
+/// A search result's heading, which goes to the card on its page.
+fn group_link(id: &SharedString, label: SharedString, go: Go) -> Div {
+    div().flex().child(
+        Button::new(SharedString::from(format!("{id}.go")))
+            .variant(ButtonVariant::Link)
+            .size(ButtonSize::Sm)
+            .px(gpui_kit::px(0.))
+            .aria_label(t!("settings-search-go", place = label.to_string()))
+            .label(label)
+            .on_click(move |_, window, cx| go(window, cx)),
+    )
 }
 
 /// A card whose rows drag into a new order, drawn like an `ItemGroup`.
@@ -480,7 +718,7 @@ fn sortable_card(
         let preview_id = SharedString::from(format!("{}.preview", row.id));
         // The row is built once per frame with its live controls; the drag
         // preview, drawn later from the same closure, gets a plain copy.
-        let item = std::cell::RefCell::new(Some(row.render()));
+        let item = std::cell::RefCell::new(Some(row.render(theme)));
         SortableRow::new(
             drag_id,
             title.clone(),
@@ -532,7 +770,7 @@ const PAGE_MAX_WIDTH: f32 = 760.;
 fn render_page(
     title: SharedString,
     summary: Option<SharedString>,
-    groups: impl IntoIterator<Item = Div>,
+    groups: impl IntoIterator<Item = AnyElement>,
     narrow: bool,
     theme: &UiTheme,
 ) -> Div {
@@ -570,6 +808,16 @@ fn render_page(
     // Centred in a wide window (the web page, a maximised window) rather
     // than stretched across it.
     div().w_full().flex().justify_center().child(page)
+}
+
+/// Opens the "More options" that holds `row`, if one does.
+fn open_fold_of(row: &SharedString, groups: &[Group], folds: &super::settings_view::OpenFolds) {
+    let holder = groups
+        .iter()
+        .find(|group| group.rows.iter().any(|r| r.rare && r.id == *row));
+    if let Some(group) = holder {
+        folds.borrow_mut().insert(group.id.clone());
+    }
 }
 
 // Mirroring the account's settings (#156, #157).
@@ -1124,14 +1372,24 @@ impl MainWindow {
         let theme = UiTheme::read(cx).clone();
         let narrow = window.viewport_size().width < scaled(&theme, 480.);
         let groups = self.settings_groups(section, selects, window, cx);
+        if let Some(row) = selects.goto.as_ref() {
+            open_fold_of(row, &groups, &selects.folds);
+        }
+        let watched = selects.goto.clone().zip(selects.arrive.clone());
+        let folds = Folds {
+            open: selects.folds.clone(),
+            view: cx.entity().downgrade(),
+        };
         let extra = self.settings_extra(section, window, cx);
         let dialogs = self.settings_dialogs(selects, window, cx);
+        let groups: Vec<AnyElement> = groups
+            .into_iter()
+            .map(|group| render_group(group, Some(&folds), &watched, narrow, window, cx))
+            .collect();
         render_page(
             section.label(),
             Some(section.summary()),
-            groups
-                .into_iter()
-                .map(|group| render_group(group, narrow, &theme)),
+            groups,
             narrow,
             &theme,
         )
@@ -1151,32 +1409,26 @@ impl MainWindow {
     ) -> AnyElement {
         let theme = UiTheme::read(cx).clone();
         let query = query.to_lowercase();
-        let mut cards = Vec::new();
         let narrow = window.viewport_size().width < scaled(&theme, 480.);
-        for section in Section::ALL {
-            let label = section.label();
-            let whole = label.to_lowercase().contains(&query);
-            for mut group in self.settings_groups(section, selects, window, cx) {
-                // A card that matches shows whole, with what is under it,
-                // such as the themes to pick from.
-                if !(whole
-                    || group.label.to_lowercase().contains(&query)
-                    || words(&group.id).is_some_and(|words| words.contains(&query)))
-                {
-                    group.rows.retain(|row| row.matches(&query));
-                    group.after = None;
-                    group.reorder = None;
-                }
-                if group.rows.is_empty() && group.after.is_none() {
-                    continue;
-                }
-                group.label = t!(
-                    "settings-search-place",
-                    section = label.to_string(),
-                    card = group.label.to_string()
-                );
-                cards.push(render_group(group, narrow, &theme));
-            }
+        let go = selects.go.clone();
+        let mut cards = Vec::new();
+        for (section, mut group) in self.found_groups(&query, selects, window, cx) {
+            // The first row found is the one to show there; a card found by
+            // its own name shows from its top.
+            let named = group.label.to_lowercase().contains(&query);
+            let target = match group.rows.first() {
+                Some(row) if !named => row.id.clone(),
+                _ => group.id.clone(),
+            };
+            group.label = t!(
+                "settings-search-place",
+                section = section.label().to_string(),
+                card = group.label.to_string()
+            );
+            group.go = go.clone().map(|go| -> Go {
+                std::rc::Rc::new(move |window, cx| go(section, target.clone(), window, cx))
+            });
+            cards.push(render_group(group, None, &None, narrow, window, cx));
         }
         let dialogs = self.settings_dialogs(selects, window, cx);
         if cards.is_empty() {
@@ -1198,6 +1450,68 @@ impl MainWindow {
         render_page(t!("settings-search-results"), None, cards, narrow, &theme)
             .child(dialogs)
             .into_any_element()
+    }
+
+    /// The cards with what `query`, in lower case, finds, each with its
+    /// section and only the rows that match, whether they are folded on
+    /// their page or not.
+    fn found_groups(
+        &mut self,
+        query: &str,
+        selects: &mut PageSelects,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<(Section, Group)> {
+        let mut found = Vec::new();
+        for section in Section::ALL {
+            let whole = section.label().to_lowercase().contains(query);
+            for mut group in self.settings_groups(section, selects, window, cx) {
+                // A card that matches shows whole, with what is under it,
+                // such as the themes to pick from.
+                if !(whole
+                    || group.label.to_lowercase().contains(query)
+                    || words(&group.id).is_some_and(|words| words.contains(query)))
+                {
+                    group.rows.retain(|row| row.matches(query));
+                    group.after = None;
+                    group.reorder = None;
+                }
+                if !group.rows.is_empty() || group.after.is_some() {
+                    found.push((section, group));
+                }
+            }
+        }
+        found
+    }
+
+    /// How many rows the pages have, how many of them are folded, and the
+    /// ones the search doesn't find by their own title.
+    pub(crate) fn unfound_settings_for_tests(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (usize, usize, Vec<String>) {
+        let selects = &mut PageSelects::default();
+        let (mut rows, mut folded, mut unfound) = (0, 0, Vec::new());
+        for section in Section::ALL {
+            let titles: Vec<(SharedString, SharedString, bool)> = self
+                .settings_groups(section, selects, window, cx)
+                .into_iter()
+                .flat_map(|group| group.rows)
+                .map(|row| (row.id, row.title, row.rare))
+                .collect();
+            for (id, title, rare) in titles {
+                rows += 1;
+                folded += usize::from(rare);
+                let found = self.found_groups(&title.to_lowercase(), selects, window, cx);
+                if !found.iter().any(|(place, group)| {
+                    *place == section && group.rows.iter().any(|row| row.id == id)
+                }) {
+                    unfound.push(format!("{title} ({id})")); // i18n-ignore
+                }
+            }
+        }
+        (rows, folded, unfound)
     }
 
     /// The groups of `section`, as data.
@@ -1233,12 +1547,12 @@ impl MainWindow {
     }
 
     /// Muted words (#1493): posts that hold one fold and don't notify.
-    fn muted_words_group(
+    fn muted_words_rows(
         &self,
         selects: &mut PageSelects,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Group {
+    ) -> [Row; 2] {
         let theme = UiTheme::read(cx).clone();
         let label = t!("prefs-muted-words");
         let view = cx.entity().downgrade();
@@ -1253,6 +1567,7 @@ impl MainWindow {
             .map(|(key, _)| *key)
             .find(|key| *key == settings.muted_word_hours.to_string())
             .unwrap_or("0");
+        let for_a_while = settings.muted_word_hours != 0;
         let ends = muted_word_ends_label(&settings.muted_word_ends, cx);
         let lasting = selects.get(
             "preferences.muted-words.for",
@@ -1269,74 +1584,71 @@ impl MainWindow {
         );
         let store = self.settings.clone();
         let for_label = t!("prefs-muted-words-for");
-        Group::new("preferences.muted-words", label.clone())
-            .synced()
-            .row(
-                Row::new("preferences.muted-words", label.clone())
-                    .description(t!("prefs-muted-words-detail"))
-                    .stacked()
-                    .control(keyword_editor(
-                        "preferences.muted-words",
-                        label,
-                        &self.muted_words,
-                        crate::hidden_users::words(cx),
-                        move |word, cx| {
-                            let word = word.to_lowercase();
-                            let mut words = crate::hidden_users::words(cx);
-                            words.retain(|kept| *kept != word);
-                            crate::hidden_users::set_words(words, cx);
-                            store.update(cx, |store, cx| {
-                                store.update(cx, |s| {
-                                    s.muted_word_ends.retain(|(kept, _)| *kept != word)
-                                })
-                            });
-                            view.update(cx, |_, cx| cx.notify()).ok();
-                        },
-                        &theme,
-                    )),
-            )
-            .row(
-                Row::new("preferences.muted-words.for", for_label.clone())
-                    .description(ends.unwrap_or_else(|| t!("prefs-muted-words-for-detail")))
-                    .control(select(&lasting, for_label, &theme)),
-            )
+        let kept = crate::hidden_users::words(cx);
+        [
+            Row::new("preferences.muted-words", label.clone())
+                .description(t!("prefs-muted-words-detail"))
+                .stacked()
+                .rare(!kept.is_empty())
+                .control(keyword_editor(
+                    "preferences.muted-words",
+                    label,
+                    &self.muted_words,
+                    kept,
+                    move |word, cx| {
+                        let word = word.to_lowercase();
+                        let mut words = crate::hidden_users::words(cx);
+                        words.retain(|kept| *kept != word);
+                        crate::hidden_users::set_words(words, cx);
+                        store.update(cx, |store, cx| {
+                            store
+                                .update(cx, |s| s.muted_word_ends.retain(|(kept, _)| *kept != word))
+                        });
+                        view.update(cx, |_, cx| cx.notify()).ok();
+                    },
+                    &theme,
+                )),
+            Row::new("preferences.muted-words.for", for_label.clone())
+                .description(ends.unwrap_or_else(|| t!("prefs-muted-words-for-detail")))
+                .control(select(&lasting, for_label, &theme))
+                .local()
+                .rare(for_a_while),
+        ]
     }
 
     /// Hidden people and messages (#1574): what the user hid, and a way
     /// back that doesn't mean finding each card or row again.
     /// Hidden people need the synced preferences; hidden messages are this
     /// computer's and show without them.
-    fn hidden_groups(&self, people: bool, cx: &mut Context<Self>) -> Vec<Group> {
-        let mut groups = Vec::new();
+    fn hidden_rows(&self, people: bool, cx: &mut Context<Self>) -> Vec<Row> {
+        let mut rows = Vec::new();
         if people {
-            groups.push(self.hidden_people_group(cx));
+            rows.push(self.hidden_people_row(cx));
         }
         let posts = crate::hidden_users::hidden_posts(cx);
         if posts > 0 {
             let label = t!("prefs-hidden-messages");
-            groups.push(
-                Group::new("preferences.hidden-messages", label.clone())
-                    .note(t!("prefs-this-computer"))
-                    .row(
-                        Row::new("preferences.hidden-messages", label)
-                            .description(t!("prefs-hidden-messages-detail", count = posts))
-                            .control(
-                                Button::new("preferences.hidden-messages.show")
-                                    .variant(ButtonVariant::Outline)
-                                    .size(ButtonSize::Sm)
-                                    .label(t!("prefs-hidden-messages-show"))
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        crate::hidden_users::show_all_posts(cx);
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
+            rows.push(
+                Row::new("preferences.hidden-messages", label)
+                    .description(t!("prefs-hidden-messages-detail", count = posts))
+                    .control(
+                        Button::new("preferences.hidden-messages.show")
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Sm)
+                            .label(t!("prefs-hidden-messages-show"))
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                crate::hidden_users::show_all_posts(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .local()
+                    .rare(true),
             );
         }
-        groups
+        rows
     }
 
-    fn hidden_people_group(&self, cx: &mut Context<Self>) -> Group {
+    fn hidden_people_row(&self, cx: &mut Context<Self>) -> Row {
         let theme = UiTheme::read(cx).clone();
         let view = cx.entity().downgrade();
         let people: Vec<(String, SharedString)> = crate::hidden_users::people(cx)
@@ -1358,13 +1670,13 @@ impl MainWindow {
             })
             .collect();
         let label = t!("prefs-hidden-people");
-        let mut row = Row::new("preferences.hidden-people", label.clone()).description(
-            if people.is_empty() {
+        let mut row = Row::new("preferences.hidden-people", label)
+            .rare(!people.is_empty())
+            .description(if people.is_empty() {
                 t!("prefs-hidden-people-none")
             } else {
                 t!("prefs-hidden-people-detail")
-            },
-        );
+            });
         if !people.is_empty() {
             let tags = people.into_iter().map(|(id, name)| {
                 let view = view.clone();
@@ -1389,9 +1701,7 @@ impl MainWindow {
                     .children(tags),
             );
         }
-        Group::new("preferences.hidden-people", label)
-            .synced()
-            .row(row)
+        row
     }
 
     /// The messages waiting for a reply (#1594): what "Remind me if no
@@ -1460,27 +1770,23 @@ impl MainWindow {
             window,
             cx,
         );
-        let mut group = Group::new("preferences.reply-reminders", t!("prefs-reminders"))
+        let usual = Settings::default();
+        let group = Group::new("preferences.reply-reminders", t!("prefs-reminders-card"))
             .note(t!("prefs-this-computer"))
-            .row(
-                Row::new(
-                    "preferences.reply-reminders.default",
-                    t!("prefs-reminders-default"),
-                )
-                .description(t!("prefs-reminders-default-detail"))
-                .control(select(&default, t!("prefs-reminders-default"), &theme)),
-            )
-            .row({
-                let questions = t!("prefs-remind-questions");
-                Row::new("preferences.reply-reminders.questions", questions.clone())
-                    .description(t!("prefs-remind-questions-detail"))
-                    .control(self.local_switch(
-                        "preferences.reply-reminders.questions.switch",
-                        questions,
-                        settings.remind_questions,
-                        |s, v| s.remind_questions = v,
-                    ))
-            })
+            .row(self.local_row(
+                "preferences.paused-summary",
+                t!("prefs-paused-summary"),
+                t!("prefs-paused-summary-detail"),
+                settings.paused_summary,
+                |s, v| s.paused_summary = v,
+            ))
+            .row(self.local_row(
+                "preferences.away-summary",
+                t!("prefs-away-summary"),
+                t!("prefs-away-summary-detail"),
+                settings.away_summary,
+                |s, v| s.away_summary = v,
+            ))
             .row(
                 Row::new(
                     "preferences.reply-reminders.mentions",
@@ -1489,19 +1795,39 @@ impl MainWindow {
                 .description(t!("prefs-mention-reminder-detail"))
                 .control(select(&mentions, t!("prefs-mention-reminder"), &theme)),
             );
-        if settings.mention_reminder_hours > 0 {
-            let direct = t!("prefs-direct-reminder");
-            group = group.row(
-                Row::new("preferences.reply-reminders.direct", direct.clone())
-                    .description(t!("prefs-direct-reminder-detail"))
-                    .control(self.local_switch(
-                        "preferences.reply-reminders.direct.switch",
-                        direct,
-                        settings.direct_reminder,
-                        |s, v| s.direct_reminder = v,
-                    )),
+        let mut group = if settings.mention_reminder_hours > 0 {
+            group.row(self.local_row(
+                "preferences.reply-reminders.direct",
+                t!("prefs-direct-reminder"),
+                t!("prefs-direct-reminder-detail"),
+                settings.direct_reminder,
+                |s, v| s.direct_reminder = v,
+            ))
+        } else {
+            group
+        };
+        group = group
+            .row(
+                Row::new(
+                    "preferences.reply-reminders.default",
+                    t!("prefs-reminders-default"),
+                )
+                .description(t!("prefs-reminders-default-detail"))
+                .control(select(&default, t!("prefs-reminders-default"), &theme))
+                .also(t!("prefs-reminders"))
+                .rare(settings.nudge_default != usual.nudge_default),
+            )
+            .row(
+                self.local_row(
+                    "preferences.reply-reminders.questions",
+                    t!("prefs-remind-questions"),
+                    t!("prefs-remind-questions-detail"),
+                    settings.remind_questions,
+                    |s, v| s.remind_questions = v,
+                )
+                .also(t!("prefs-reminders"))
+                .rare(settings.remind_questions != usual.remind_questions),
             );
-        }
         for nudge in settings
             .nudges
             .iter()
@@ -1529,6 +1855,7 @@ impl MainWindow {
                     SharedString::from(format!("preferences.reply-reminders.{post}")),
                     excerpt,
                 )
+                .also(t!("prefs-reminders"))
                 .description({
                     let line = if place.is_empty() {
                         t!("prefs-reminders-when", when = when.to_string())
@@ -1620,7 +1947,7 @@ impl MainWindow {
     /// The names the user gave sidebar rows for themselves (#1593), each
     /// with the real name and a way to drop it; a row the user is no
     /// longer in says so.
-    fn aliases_group(&self, cx: &mut Context<Self>) -> Group {
+    fn aliases_row(&self, cx: &mut Context<Self>) -> Row {
         let theme = UiTheme::read(cx).clone();
         let view = cx.entity().downgrade();
         let mut aliases: Vec<(String, SharedString)> = crate::user_notes::aliases(cx)
@@ -1645,12 +1972,11 @@ impl MainWindow {
             .collect();
         aliases.sort_by_key(|a| a.1.to_lowercase());
         let label = t!("prefs-aliases");
-        let mut row =
-            Row::new("preferences.aliases", label.clone()).description(if aliases.is_empty() {
-                t!("prefs-aliases-none")
-            } else {
-                t!("prefs-aliases-detail")
-            });
+        let mut row = Row::new("preferences.aliases", label).description(if aliases.is_empty() {
+            t!("prefs-aliases-none")
+        } else {
+            t!("prefs-aliases-detail")
+        });
         if !aliases.is_empty() {
             let tags = aliases.into_iter().map(|(id, name)| {
                 let view = view.clone();
@@ -1675,12 +2001,12 @@ impl MainWindow {
                     .children(tags),
             );
         }
-        Group::new("preferences.aliases", label).synced().row(row)
+        row
     }
 
     /// The color tags the user put on sidebar rows (#1598), each named
     /// with its row and color, and a way to take it off.
-    fn color_tags_group(&self, cx: &mut Context<Self>) -> Group {
+    fn color_tags_row(&self, cx: &mut Context<Self>) -> Row {
         let theme = UiTheme::read(cx).clone();
         let view = cx.entity().downgrade();
         let mut tagged: Vec<(String, crate::sidebar::ColorTag, SharedString)> =
@@ -1714,12 +2040,11 @@ impl MainWindow {
             (order, tag.2.to_lowercase())
         });
         let label = t!("prefs-color-tags");
-        let mut row =
-            Row::new("preferences.color-tags", label.clone()).description(if tagged.is_empty() {
-                t!("prefs-color-tags-none")
-            } else {
-                t!("prefs-color-tags-detail")
-            });
+        let mut row = Row::new("preferences.color-tags", label).description(if tagged.is_empty() {
+            t!("prefs-color-tags-none")
+        } else {
+            t!("prefs-color-tags-detail")
+        });
         if !tagged.is_empty() {
             let tags =
                 tagged.into_iter().map(|(id, color, name)| {
@@ -1747,9 +2072,7 @@ impl MainWindow {
                     .children(tags),
             );
         }
-        Group::new("preferences.color-tags", label)
-            .synced()
-            .row(row)
+        row
     }
 
     /// Adds what the muted-words field holds, split at commas (#1493).
@@ -1816,70 +2139,30 @@ impl MainWindow {
     }
 
     /// Quiet hours (#1486): this computer's notification schedule.
-    fn quiet_hours_group(
+    fn quiet_hours_rows(
         &mut self,
         selects: &mut PageSelects,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Group {
+    ) -> Vec<Row> {
         let quiet = self.settings.read(cx).get().quiet_hours;
         let theme = UiTheme::read(cx).clone();
         let label = t!("prefs-quiet-hours-label");
-        let group = Group::new("preferences.quiet-hours", t!("prefs-quiet-hours"))
-            .note(t!("prefs-this-computer"))
-            .row(
-                Row::new("preferences.quiet-hours", label.clone())
-                    .description(if quiet.on && quiet.holds_now() {
-                        t!("prefs-quiet-hours-now")
-                    } else {
-                        t!("prefs-quiet-hours-detail")
-                    })
-                    .control(self.local_switch(
-                        "preferences.quiet-hours.switch",
-                        label,
-                        quiet.on,
-                        |s, v| s.quiet_hours.on = v,
-                    )),
-            );
-        let summary = t!("prefs-paused-summary");
-        // Do not disturb pauses too, so it shows with quiet hours off.
-        let summary = Row::new("preferences.paused-summary", summary.clone())
-            .description(t!("prefs-paused-summary-detail"))
+        let schedule = Row::new("preferences.quiet-hours", label.clone())
+            .also(t!("prefs-quiet-hours"))
+            .description(if quiet.on && quiet.holds_now() {
+                t!("prefs-quiet-hours-now")
+            } else {
+                t!("prefs-quiet-hours-detail")
+            })
             .control(self.local_switch(
-                "preferences.paused-summary.switch",
-                summary,
-                self.settings.read(cx).get().paused_summary,
-                |s, v| s.paused_summary = v,
-            ));
-        let away = t!("prefs-away-summary");
-        let away = Row::new("preferences.away-summary", away.clone())
-            .description(t!("prefs-away-summary-detail"))
-            .control(self.local_switch(
-                "preferences.away-summary.switch",
-                away,
-                self.settings.read(cx).get().away_summary,
-                |s, v| s.away_summary = v,
-            ));
-        let sharing = t!("prefs-sharing-quiet");
-        let sharing = Row::new("preferences.sharing-quiet", sharing.clone())
-            .description(t!("prefs-sharing-quiet-detail"))
-            .control(self.local_switch(
-                "preferences.sharing-quiet.switch",
-                sharing,
-                self.settings.read(cx).get().sharing_quiet,
-                |s, v| s.sharing_quiet = v,
-            ));
-        let hide_direct = t!("prefs-sharing-hides-direct");
-        let hide_direct = Row::new("preferences.sharing-hides-direct", hide_direct.clone())
-            .description(t!("prefs-sharing-hides-direct-detail"))
-            .control(self.local_switch(
-                "preferences.sharing-hides-direct.switch",
-                hide_direct,
-                self.settings.read(cx).get().sharing_hides_direct,
-                |s, v| s.sharing_hides_direct = v,
+                "preferences.quiet-hours.switch",
+                label,
+                quiet.on,
+                |s, v| s.quiet_hours.on = v,
             ));
         if !quiet.on {
-            return group.row(summary).row(away).row(sharing).row(hide_direct);
+            return vec![schedule];
         }
         let clock = self.settings.read(cx).get().clock;
         let hours: Vec<(&'static str, SharedString)> = crate::quiet_hours::HOURS
@@ -1918,49 +2201,63 @@ impl MainWindow {
             window,
             cx,
         );
-        let show_dnd = t!("prefs-quiet-hours-show-dnd");
-        group
-            .row(
-                Row::new("preferences.quiet-hours.span", t!("prefs-quiet-hours-span")).control(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(2.))
-                        .child(
-                            div()
-                                .w(scaled(&theme, 120.))
-                                .child(Select::new(&from).aria_label(t!("prefs-quiet-hours-from"))),
-                        )
-                        .child(t!("prefs-quiet-hours-to"))
-                        .child(
-                            div().w(scaled(&theme, 120.)).child(
-                                Select::new(&until).aria_label(t!("prefs-quiet-hours-until")),
-                            ),
-                        ),
-                ),
+        vec![
+            schedule,
+            Row::new("preferences.quiet-hours.span", t!("prefs-quiet-hours-span")).control(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(2.))
+                    .child(
+                        div()
+                            .w(scaled(&theme, 120.))
+                            .child(Select::new(&from).aria_label(t!("prefs-quiet-hours-from"))),
+                    )
+                    .child(t!("prefs-quiet-hours-to"))
+                    .child(
+                        div()
+                            .w(scaled(&theme, 120.))
+                            .child(Select::new(&until).aria_label(t!("prefs-quiet-hours-until"))),
+                    ),
+            ),
+            Row::new(
+                "preferences.quiet-hours.days-off",
+                t!("prefs-quiet-hours-days-off"),
             )
-            .row(
-                Row::new(
-                    "preferences.quiet-hours.days-off",
-                    t!("prefs-quiet-hours-days-off"),
-                )
-                .description(t!("prefs-quiet-hours-days-off-detail"))
-                .control(self.days_off(quiet, cx)),
+            .description(t!("prefs-quiet-hours-days-off-detail"))
+            .control(self.days_off(quiet, cx)),
+            self.local_row(
+                "preferences.quiet-hours.show-dnd",
+                t!("prefs-quiet-hours-show-dnd"),
+                t!("prefs-quiet-hours-show-dnd-detail"),
+                quiet.show_dnd,
+                |s, v| s.quiet_hours.show_dnd = v,
             )
-            .row(
-                Row::new("preferences.quiet-hours.show-dnd", show_dnd.clone())
-                    .description(t!("prefs-quiet-hours-show-dnd-detail"))
-                    .control(self.local_switch(
-                        "preferences.quiet-hours.show-dnd.switch",
-                        show_dnd,
-                        quiet.show_dnd,
-                        |s, v| s.quiet_hours.show_dnd = v,
-                    )),
+            .rare(quiet.show_dnd),
+        ]
+    }
+
+    /// Screen sharing's part in quiet time.
+    fn sharing_rows(&self, cx: &App) -> [Row; 2] {
+        let (settings, usual) = (self.settings.read(cx).get(), Settings::default());
+        [
+            self.local_row(
+                "preferences.sharing-quiet",
+                t!("prefs-sharing-quiet"),
+                t!("prefs-sharing-quiet-detail"),
+                settings.sharing_quiet,
+                |s, v| s.sharing_quiet = v,
             )
-            .row(summary)
-            .row(away)
-            .row(sharing)
-            .row(hide_direct)
+            .rare(settings.sharing_quiet != usual.sharing_quiet),
+            self.local_row(
+                "preferences.sharing-hides-direct",
+                t!("prefs-sharing-hides-direct"),
+                t!("prefs-sharing-hides-direct-detail"),
+                settings.sharing_hides_direct,
+                |s, v| s.sharing_hides_direct = v,
+            )
+            .rare(settings.sharing_hides_direct != usual.sharing_hides_direct),
+        ]
     }
 
     /// The week as toggles, from the day it starts, each pressed when that
@@ -2035,10 +2332,25 @@ impl MainWindow {
         row
     }
 
+    /// A row with a switch for a local setting.
+    fn local_row(
+        &self,
+        id: &'static str,
+        title: SharedString,
+        detail: SharedString,
+        checked: bool,
+        write: fn(&mut Settings, bool),
+    ) -> Row {
+        let switch = SharedString::from(format!("{id}.switch"));
+        Row::new(id, title.clone())
+            .description(detail)
+            .control(self.local_switch(switch, title, checked, write))
+    }
+
     /// A switch for a local setting.
     fn local_switch(
         &self,
-        id: &'static str,
+        id: impl Into<gpui_kit::ElementId>,
         label: SharedString,
         checked: bool,
         write: fn(&mut Settings, bool),
@@ -2532,53 +2844,6 @@ impl MainWindow {
                     .ok();
                 }
             });
-        let unread_section = Switch::new("preferences.unread-section.switch")
-            .checked(settings.unread_section)
-            .aria_label(t!("prefs-unread-section"))
-            .on_change({
-                let view = view.clone();
-                move |&next, _, cx| {
-                    view.update(cx, |this, cx| {
-                        this.set_synced(
-                            |s| s.unread_section = next,
-                            |s| unread_section_preference(s.unread_section),
-                            cx,
-                        )
-                    })
-                    .ok();
-                }
-            });
-        let dm_value = match settings.visible_dms {
-            10 => "10",
-            15 => "15",
-            40 => "40",
-            limit if limit >= 10_000 => "all",
-            _ => "20",
-        };
-        let visible_dms = selects.get(
-            "preferences.visible-dms",
-            &[
-                ("10", "10".into()),
-                ("15", "15".into()),
-                ("20", "20".into()),
-                ("40", "40".into()),
-                ("all", t!("prefs-visible-dms-all")),
-            ],
-            dm_value,
-            |value, this, cx| {
-                let limit = match value {
-                    "all" => 10_000,
-                    other => other.parse().unwrap_or(20),
-                };
-                this.set_synced(
-                    |s| s.visible_dms = limit,
-                    |s| visible_dms_preference(s.visible_dms),
-                    cx,
-                )
-            },
-            window,
-            cx,
-        );
         let open_at = selects.get(
             "preferences.open-at",
             &[
@@ -2623,6 +2888,8 @@ impl MainWindow {
             window,
             cx,
         );
+        // What a setting is when nobody touched it, for "More options".
+        let usual = Settings::default();
         let mut reading = Group::new("preferences.reading", t!("prefs-reading"))
             .synced()
             .row(
@@ -2640,55 +2907,12 @@ impl MainWindow {
                     .control(colorize_names),
             );
         }
-        let zone = self.zone_row(selects, window, cx);
-        reading = reading
+        let reading = reading
             .row(
                 Row::new("preferences.width", t!("prefs-width"))
                     .description(t!("prefs-width-detail"))
                     .control(select(&width, t!("prefs-width"), &theme)),
             )
-            .row(Row::new("preferences.clock", t!("prefs-clock")).control(clock))
-            .row(
-                Row::new("preferences.date-style", t!("prefs-date-style"))
-                    .description(t!("prefs-date-style-detail"))
-                    .control(date_style),
-            )
-            .row(
-                Row::new("preferences.relative-times", t!("prefs-relative-times"))
-                    .description(t!("prefs-relative-times-detail"))
-                    .control(self.local_switch(
-                        "preferences.relative-times.switch",
-                        t!("prefs-relative-times"),
-                        settings.relative_times,
-                        |s, v| s.relative_times = v,
-                    )),
-            )
-            .row(
-                Row::new("preferences.read-at-bottom", t!("prefs-read-at-bottom"))
-                    .description(t!("prefs-read-at-bottom-detail"))
-                    .control(self.local_switch(
-                        "preferences.read-at-bottom.switch",
-                        t!("prefs-read-at-bottom"),
-                        settings.read_at_bottom,
-                        |s, v| s.read_at_bottom = v,
-                    )),
-            )
-            .row(
-                Row::new("preferences.next-unread", t!("prefs-next-unread"))
-                    .description(t!("prefs-next-unread-detail"))
-                    .control(self.local_switch(
-                        "preferences.next-unread.switch",
-                        t!("prefs-next-unread"),
-                        settings.next_unread_link,
-                        |s, v| s.next_unread_link = v,
-                    )),
-            )
-            .row(
-                Row::new("preferences.week-start", t!("prefs-week-start"))
-                    .description(t!("prefs-week-start-detail"))
-                    .control(week_start),
-            )
-            .rows(zone)
             .row(
                 Row::new("preferences.names", t!("prefs-names-label"))
                     .description(if names_locked {
@@ -2723,7 +2947,8 @@ impl MainWindow {
                     t!("prefs-collapse-previews"),
                 )
                 .description(t!("prefs-collapse-previews-detail"))
-                .control(previews),
+                .control(previews)
+                .rare(settings.collapse_previews != usual.collapse_previews),
             )
             .row(
                 Row::new("preferences.preview-muted", t!("prefs-preview-muted"))
@@ -2735,124 +2960,109 @@ impl MainWindow {
                         self.settings.clone(),
                         |settings, site| settings.mute_previews(site, false),
                         &theme,
-                    )),
-            )
-            .row(
-                Row::new("preferences.join-leave", t!("prefs-join-leave"))
-                    .description(t!("prefs-join-leave-detail"))
-                    .control(join_leave),
-            )
-            .row(
-                Row::new("preferences.show-typing", t!("prefs-show-typing"))
-                    .description(t!("prefs-show-typing-detail"))
-                    .control(self.local_switch(
-                        "preferences.show-typing.switch",
-                        t!("prefs-show-typing"),
-                        settings.show_typing,
-                        |s, v| s.show_typing = v,
-                    )),
-            )
-            .row(
-                Row::new("preferences.show-positions", t!("prefs-show-positions"))
-                    .description(t!("prefs-show-positions-detail"))
-                    .control(self.local_switch(
-                        "preferences.show-positions.switch",
-                        t!("prefs-show-positions"),
-                        settings.show_positions,
-                        |s, v| s.show_positions = v,
-                    )),
-            )
-            .row(
-                Row::new("preferences.tint-own", t!("prefs-tint-own"))
-                    .description(t!("prefs-tint-own-detail"))
-                    .control(self.local_switch(
-                        "preferences.tint-own.switch",
-                        t!("prefs-tint-own"),
-                        settings.tint_own,
-                        |s, v| s.tint_own = v,
-                    )),
-            )
-            .row(
-                Row::new("preferences.open-at", t!("prefs-open-at"))
-                    .description(t!("prefs-open-at-detail"))
-                    .control(select(&open_at, t!("prefs-open-at"), &theme)),
-            )
-            .row(
-                Row::new("preferences.quick-reactions", t!("prefs-quick-reactions"))
-                    .description(t!("prefs-quick-reactions-detail"))
-                    .control(quick_reactions),
+                    ))
+                    .local()
+                    .rare(!settings.preview_muted_sites.is_empty()),
             )
             .row(
                 Row::new("preferences.formatting", t!("prefs-formatting"))
                     .description(t!("prefs-formatting-detail"))
-                    .control(formatting),
+                    .control(formatting)
+                    .rare(settings.formatting != usual.formatting),
             )
             .row(
                 Row::new("preferences.emoticons", t!("prefs-emoticons"))
                     .description(t!("prefs-emoticons-detail"))
-                    .control(emoticons),
-            )
-            .row(
-                Row::new("preferences.click-to-reply", t!("prefs-click-to-reply"))
-                    .description(t!("prefs-click-to-reply-detail"))
-                    .control(click_to_reply),
+                    .control(emoticons)
+                    .rare(settings.emoticons != usual.emoticons),
             )
             .row(
                 Row::new("preferences.avatar-status", t!("prefs-avatar-status"))
                     .description(t!("prefs-avatar-status-detail"))
-                    .control(avatar_status),
+                    .control(avatar_status)
+                    .rare(settings.avatar_status != usual.avatar_status),
             )
             .row(
-                Row::new("preferences.unread-section", t!("prefs-unread-section"))
-                    .description(t!("prefs-unread-section-detail"))
-                    .control(unread_section),
+                self.local_row(
+                    "preferences.show-positions",
+                    t!("prefs-show-positions"),
+                    t!("prefs-show-positions-detail"),
+                    settings.show_positions,
+                    |s, v| s.show_positions = v,
+                )
+                .local()
+                .rare(settings.show_positions != usual.show_positions),
             )
             .row(
-                Row::new("preferences.collapse-unreads", t!("prefs-collapse-unreads"))
-                    .description(t!("prefs-collapse-unreads-detail"))
-                    .control(self.local_switch(
-                        "preferences.collapse-unreads.switch",
-                        t!("prefs-collapse-unreads"),
-                        settings.collapse_unreads,
-                        |s, v| s.collapse_unreads = v,
-                    )),
+                self.local_row(
+                    "preferences.tint-own",
+                    t!("prefs-tint-own"),
+                    t!("prefs-tint-own-detail"),
+                    settings.tint_own,
+                    |s, v| s.tint_own = v,
+                )
+                .local()
+                .rare(settings.tint_own != usual.tint_own),
             )
             .row(
-                Row::new("preferences.visible-dms", t!("prefs-visible-dms"))
-                    .description(t!("prefs-visible-dms-detail"))
-                    .control(select(&visible_dms, t!("prefs-visible-dms"), &theme)),
+                Row::new("preferences.join-leave", t!("prefs-join-leave"))
+                    .description(t!("prefs-join-leave-detail"))
+                    .control(join_leave)
+                    .rare(settings.join_leave != usual.join_leave),
+            )
+            .row(
+                self.local_row(
+                    "preferences.show-typing",
+                    t!("prefs-show-typing"),
+                    t!("prefs-show-typing-detail"),
+                    settings.show_typing,
+                    |s, v| s.show_typing = v,
+                )
+                .local()
+                .rare(settings.show_typing != usual.show_typing),
             );
-        if crate::priority::Features::read(cx).last_active {
-            let view = view.clone();
-            let on = self
-                .live
-                .as_ref()
-                .is_none_or(|live| live.shares_last_active());
-            reading = reading.row(
-                Row::new("preferences.last-active", t!("prefs-last-active"))
-                    .description(t!("prefs-last-active-detail"))
-                    .control(
-                        Switch::new("preferences.last-active.switch")
-                            .checked(on)
-                            .aria_label(t!("prefs-last-active"))
-                            .on_change(move |&next, _, cx| {
-                                view.update(cx, |this, cx| {
-                                    if let Some(live) = this.live.as_mut() {
-                                        live.set_my_prop(
-                                            "show_last_active",
-                                            if next { "true" } else { "false" },
-                                        );
-                                    }
-                                    cx.notify();
-                                })
-                                .ok();
-                            }),
-                    ),
+        let zone = self.zone_row(selects, window, cx);
+        let dates = Group::new("preferences.dates", t!("prefs-dates"))
+            .synced()
+            .row(Row::new("preferences.clock", t!("prefs-clock")).control(clock))
+            .row(
+                Row::new("preferences.date-style", t!("prefs-date-style"))
+                    .description(t!("prefs-date-style-detail"))
+                    .control(date_style)
+                    .local()
+                    .rare(settings.date_style != usual.date_style),
+            )
+            .row(
+                self.local_row(
+                    "preferences.relative-times",
+                    t!("prefs-relative-times"),
+                    t!("prefs-relative-times-detail"),
+                    settings.relative_times,
+                    |s, v| s.relative_times = v,
+                )
+                .local()
+                .rare(settings.relative_times != usual.relative_times),
+            )
+            .row(
+                Row::new("preferences.week-start", t!("prefs-week-start"))
+                    .description(t!("prefs-week-start-detail"))
+                    .control(week_start)
+                    .local()
+                    .rare(settings.week_start != usual.week_start),
+            )
+            .rows(zone);
+        let mut unread = Group::new("preferences.unread", t!("prefs-unread-threads"))
+            .synced()
+            .row(
+                Row::new("preferences.open-at", t!("prefs-open-at"))
+                    .description(t!("prefs-open-at-detail"))
+                    .control(select(&open_at, t!("prefs-open-at"), &theme)),
             );
-        }
+        let mut threads_on = false;
         if let Some((true, on)) = self.collapsed_threads {
+            threads_on = on;
             let view = view.clone();
-            reading = reading.row(
+            unread = unread.row(
                 Row::new(
                     "preferences.collapsed-threads",
                     t!("prefs-collapsed-threads"),
@@ -2868,25 +3078,59 @@ impl MainWindow {
                         }),
                 ),
             );
-            if on {
-                reading = reading.row(
-                    Row::new(
-                        "preferences.auto-unfollow-quiet",
-                        t!("prefs-auto-unfollow-quiet"),
-                    )
-                    .description(t!(
+        }
+        unread = unread
+            .row(
+                Row::new("preferences.click-to-reply", t!("prefs-click-to-reply"))
+                    .description(t!("prefs-click-to-reply-detail"))
+                    .control(click_to_reply),
+            )
+            .row(
+                self.local_row(
+                    "preferences.read-at-bottom",
+                    t!("prefs-read-at-bottom"),
+                    t!("prefs-read-at-bottom-detail"),
+                    settings.read_at_bottom,
+                    |s, v| s.read_at_bottom = v,
+                )
+                .local()
+                .rare(settings.read_at_bottom != usual.read_at_bottom),
+            )
+            .row(
+                self.local_row(
+                    "preferences.next-unread",
+                    t!("prefs-next-unread"),
+                    t!("prefs-next-unread-detail"),
+                    settings.next_unread_link,
+                    |s, v| s.next_unread_link = v,
+                )
+                .local()
+                .rare(settings.next_unread_link != usual.next_unread_link),
+            );
+        if threads_on {
+            unread = unread.row(
+                self.local_row(
+                    "preferences.auto-unfollow-quiet",
+                    t!("prefs-auto-unfollow-quiet"),
+                    t!(
                         "prefs-auto-unfollow-quiet-detail",
                         days = crate::threads::QUIET_DAYS
-                    ))
-                    .control(self.local_switch(
-                        "preferences.auto-unfollow-quiet.switch",
-                        t!("prefs-auto-unfollow-quiet"),
-                        settings.auto_unfollow_quiet,
-                        |s, v| s.auto_unfollow_quiet = v,
-                    )),
-                );
-            }
+                    ),
+                    settings.auto_unfollow_quiet,
+                    |s, v| s.auto_unfollow_quiet = v,
+                )
+                .local()
+                .rare(settings.auto_unfollow_quiet != usual.auto_unfollow_quiet),
+            );
         }
+        let toolbar = Group::new("preferences.hover-buttons", t!("prefs-hover-buttons"))
+            .synced()
+            .row(
+                Row::new("preferences.quick-reactions", t!("prefs-quick-reactions"))
+                    .description(t!("prefs-quick-reactions-detail"))
+                    .control(quick_reactions),
+            )
+            .rows(self.hover_button_rows(cx));
         let mod_enter = match Platform::current() {
             Platform::MacOs => t!("prefs-send-cmd-enter"),
             Platform::Other => t!("prefs-send-ctrl-enter"),
@@ -2961,7 +3205,7 @@ impl MainWindow {
             window,
             cx,
         );
-        let writing = Group::new("preferences.writing", t!("prefs-writing"))
+        let mut writing = Group::new("preferences.writing", t!("prefs-writing"))
             .synced()
             .row(
                 Row::new("preferences.send", t!("prefs-send"))
@@ -2975,113 +3219,47 @@ impl MainWindow {
                     .control(select(&send, t!("prefs-send"), &theme)),
             )
             .row(
+                self.local_row(
+                    "preferences.format-bar",
+                    t!("prefs-format-bar"),
+                    t!("prefs-format-bar-detail"),
+                    !settings.hide_formatting,
+                    |s, v| s.hide_formatting = !v,
+                )
+                .local(),
+            );
+        // The web has no dictionary to check with.
+        if !cfg!(target_arch = "wasm32") {
+            writing = writing.row(
+                self.local_row(
+                    "preferences.check-spelling",
+                    t!("prefs-check-spelling"),
+                    t!("prefs-check-spelling-detail"),
+                    settings.check_spelling,
+                    |s, v| s.check_spelling = v,
+                )
+                .local(),
+            );
+        }
+        let writing = writing
+            .row(
                 Row::new("preferences.undo-send", t!("prefs-undo-send"))
                     .description(t!("prefs-undo-send-detail"))
-                    .control(select(&undo, t!("prefs-undo-send"), &theme)),
+                    .control(select(&undo, t!("prefs-undo-send"), &theme))
+                    .local(),
             )
             .row(
                 Row::new("preferences.undo-delete", t!("prefs-undo-delete"))
                     .description(t!("prefs-undo-delete-detail"))
-                    .control(select(&undo_delete, t!("prefs-undo-delete"), &theme)),
-            )
-            .row(
-                Row::new("preferences.attachment-check", t!("prefs-attachment-check"))
-                    .description(t!("prefs-attachment-check-detail"))
-                    .control(self.local_switch(
-                        "preferences.attachment-check.switch",
-                        t!("prefs-attachment-check"),
-                        settings.attachment_check,
-                        |s, v| s.attachment_check = v,
-                    )),
-            )
-            .row(
-                Row::new("preferences.duplicate-check", t!("prefs-duplicate-check"))
-                    .description(t!("prefs-duplicate-check-detail"))
-                    .control(self.local_switch(
-                        "preferences.duplicate-check.switch",
-                        t!("prefs-duplicate-check"),
-                        settings.duplicate_check,
-                        |s, v| s.duplicate_check = v,
-                    )),
-            )
-            .row(
-                Row::new("preferences.mention-check", t!("prefs-mention-check"))
-                    .description(t!("prefs-mention-check-detail"))
-                    .control(self.local_switch(
-                        "preferences.mention-check.switch",
-                        t!("prefs-mention-check"),
-                        settings.mention_check,
-                        |s, v| s.mention_check = v,
-                    )),
-            )
-            .row(
-                Row::new(
-                    "preferences.quiet-thread-check",
-                    t!("prefs-quiet-thread-check"),
-                )
-                .description(t!("prefs-quiet-thread-check-detail"))
-                .control(self.local_switch(
-                    "preferences.quiet-thread-check.switch",
-                    t!("prefs-quiet-thread-check"),
-                    settings.quiet_thread_check,
-                    |s, v| s.quiet_thread_check = v,
-                )),
-            )
-            .row(
-                Row::new("preferences.clean-links", t!("prefs-clean-links"))
-                    .description(t!("prefs-clean-links-detail"))
-                    .control(self.local_switch(
-                        "preferences.clean-links.switch",
-                        t!("prefs-clean-links"),
-                        settings.clean_links,
-                        |s, v| s.clean_links = v,
-                    )),
-            )
-            .row(
-                Row::new("preferences.paste-code", t!("prefs-paste-code"))
-                    .description(t!("prefs-paste-code-detail"))
-                    .control(self.local_switch(
-                        "preferences.paste-code.switch",
-                        t!("prefs-paste-code"),
-                        settings.paste_code_blocks,
-                        |s, v| s.paste_code_blocks = v,
-                    )),
-            )
-            .row(
-                Row::new("preferences.secret-check", t!("prefs-secret-check"))
-                    .description(t!("prefs-secret-check-detail"))
-                    .control(self.local_switch(
-                        "preferences.secret-check.switch",
-                        t!("prefs-secret-check"),
-                        settings.secret_check,
-                        |s, v| s.secret_check = v,
-                    )),
-            )
-            .row(
-                Row::new("preferences.guard-outside", t!("prefs-guard-outside"))
-                    .description(t!("prefs-guard-outside-detail"))
-                    .control(self.local_switch(
-                        "preferences.guard-outside.switch",
-                        t!("prefs-guard-outside"),
-                        settings.guard_outside,
-                        |s, v| s.guard_outside = v,
-                    )),
-            )
-            .row(
-                Row::new("preferences.format-bar", t!("prefs-format-bar"))
-                    .description(t!("prefs-format-bar-detail"))
-                    .control(self.local_switch(
-                        "preferences.format-bar.switch",
-                        t!("prefs-format-bar"),
-                        !settings.hide_formatting,
-                        |s, v| s.hide_formatting = !v,
-                    )),
+                    .control(select(&undo_delete, t!("prefs-undo-delete"), &theme))
+                    .local()
+                    .rare(settings.undo_delete != usual.undo_delete),
             )
             .row(
                 Row::new("preferences.sync-drafts", t!("prefs-sync-drafts"))
                     .description(t!("prefs-sync-drafts-detail"))
                     .control({
-                        let view = cx.entity().downgrade();
+                        let view = view.clone();
                         Switch::new("preferences.sync-drafts.switch")
                             .checked(settings.sync_drafts)
                             .aria_label(t!("prefs-sync-drafts"))
@@ -3095,36 +3273,93 @@ impl MainWindow {
                                 })
                                 .ok();
                             })
-                    }),
+                    })
+                    .rare(settings.sync_drafts != usual.sync_drafts),
+            )
+            .rows(self.spelling_language_row(&settings, selects, window, cx))
+            .rows(self.dictionary_row(&settings, cx))
+            .row(
+                self.local_row(
+                    "preferences.clean-links",
+                    t!("prefs-clean-links"),
+                    t!("prefs-clean-links-detail"),
+                    settings.clean_links,
+                    |s, v| s.clean_links = v,
+                )
+                .local()
+                .rare(settings.clean_links != usual.clean_links),
+            )
+            .row(
+                self.local_row(
+                    "preferences.paste-code",
+                    t!("prefs-paste-code"),
+                    t!("prefs-paste-code-detail"),
+                    settings.paste_code_blocks,
+                    |s, v| s.paste_code_blocks = v,
+                )
+                .local()
+                .rare(settings.paste_code_blocks != usual.paste_code_blocks),
             )
             .row(
                 Row::new("preferences.skin-tone", t!("prefs-skin-tone"))
                     .description(t!("prefs-skin-tone-detail"))
-                    .control(skin_tones(settings.skin_tone, &theme)),
+                    .control(skin_tones(settings.skin_tone, &theme))
+                    .local()
+                    .rare(settings.skin_tone != usual.skin_tone),
             );
-        // The web has no dictionary to check with.
-        let writing = if cfg!(target_arch = "wasm32") {
-            writing
-        } else {
-            writing.row(
-                Row::new("preferences.check-spelling", t!("prefs-check-spelling"))
-                    .description(t!("prefs-check-spelling-detail"))
-                    .control(self.local_switch(
-                        "preferences.check-spelling.switch",
-                        t!("prefs-check-spelling"),
-                        settings.check_spelling,
-                        |s, v| s.check_spelling = v,
-                    )),
+        let checks = Group::new("preferences.checks", t!("prefs-checks"))
+            .note(t!("prefs-this-computer"))
+            .row(self.local_row(
+                "preferences.attachment-check",
+                t!("prefs-attachment-check"),
+                t!("prefs-attachment-check-detail"),
+                settings.attachment_check,
+                |s, v| s.attachment_check = v,
+            ))
+            .row(self.local_row(
+                "preferences.secret-check",
+                t!("prefs-secret-check"),
+                t!("prefs-secret-check-detail"),
+                settings.secret_check,
+                |s, v| s.secret_check = v,
+            ))
+            .row(self.local_row(
+                "preferences.mention-check",
+                t!("prefs-mention-check"),
+                t!("prefs-mention-check-detail"),
+                settings.mention_check,
+                |s, v| s.mention_check = v,
+            ))
+            .row(
+                self.local_row(
+                    "preferences.duplicate-check",
+                    t!("prefs-duplicate-check"),
+                    t!("prefs-duplicate-check-detail"),
+                    settings.duplicate_check,
+                    |s, v| s.duplicate_check = v,
+                )
+                .rare(settings.duplicate_check != usual.duplicate_check),
             )
-        };
-        let writing = match self.spelling_language_row(&settings, selects, window, cx) {
-            Some(row) => writing.row(row),
-            None => writing,
-        };
-        let writing = match self.dictionary_row(&settings, cx) {
-            Some(row) => writing.row(row),
-            None => writing,
-        };
+            .row(
+                self.local_row(
+                    "preferences.quiet-thread-check",
+                    t!("prefs-quiet-thread-check"),
+                    t!("prefs-quiet-thread-check-detail"),
+                    settings.quiet_thread_check,
+                    |s, v| s.quiet_thread_check = v,
+                )
+                .rare(settings.quiet_thread_check != usual.quiet_thread_check),
+            )
+            .row(
+                self.local_row(
+                    "preferences.guard-outside",
+                    t!("prefs-guard-outside"),
+                    t!("prefs-guard-outside-detail"),
+                    settings.guard_outside,
+                    |s, v| s.guard_outside = v,
+                )
+                .rare(settings.guard_outside != usual.guard_outside),
+            );
         let images = selects.get(
             "preferences.remote-images",
             &[
@@ -3169,43 +3404,104 @@ impl MainWindow {
                         &theme,
                     ))
             }))
-            .row({
-                let typing = t!("prefs-send-typing");
-                Row::new("preferences.send-typing", typing.clone())
-                    .description(t!("prefs-send-typing-detail"))
-                    .control(self.local_switch(
-                        "preferences.send-typing.switch",
-                        typing,
-                        self.settings.read(cx).get().send_typing,
-                        |s, v| s.send_typing = v,
-                    ))
-            });
-        let toolbar = self.hover_buttons_group(cx);
+            .row(self.local_row(
+                "preferences.send-typing",
+                t!("prefs-send-typing"),
+                t!("prefs-send-typing-detail"),
+                settings.send_typing,
+                |s, v| s.send_typing = v,
+            ))
+            .rows(
+                crate::priority::Features::read(cx)
+                    .last_active
+                    .then(|| self.last_active_row(cx)),
+            );
         vec![
             reading,
+            dates,
+            unread,
             toolbar,
-            self.link_rules_group(cx),
             writing,
-            self.meeting_link_group(cx),
-            self.issue_link_group(cx),
-            self.mention_lists_group(cx),
+            checks,
+            self.links_group(cx),
             self.own_choices_group(cx),
-            self.people_choices_group(cx),
             privacy,
         ]
+    }
+
+    /// Whether others see when the user was last online.
+    fn last_active_row(&self, cx: &mut Context<Self>) -> Row {
+        let view = cx.entity().downgrade();
+        let on = self
+            .live
+            .as_ref()
+            .is_none_or(|live| live.shares_last_active());
+        Row::new("preferences.last-active", t!("prefs-last-active"))
+            .description(t!("prefs-last-active-detail"))
+            .control(
+                Switch::new("preferences.last-active.switch")
+                    .checked(on)
+                    .aria_label(t!("prefs-last-active"))
+                    .on_change(move |&next, _, cx| {
+                        view.update(cx, |this, cx| {
+                            if let Some(live) = this.live.as_mut() {
+                                live.set_my_prop(
+                                    "show_last_active",
+                                    if next { "true" } else { "false" },
+                                );
+                            }
+                            cx.notify();
+                        })
+                        .ok();
+                    }),
+            )
+            .account()
+    }
+
+    /// What the user typed in for messages to use: their meeting link,
+    /// their lists of people, and links for issue keys.
+    fn links_group(&self, cx: &mut Context<Self>) -> Group {
+        let settings = self.settings.read(cx).get();
+        let (issue_link, rules) = (
+            !settings.issue_link.is_empty(),
+            !settings.link_rules.is_empty(),
+        );
+        let mut rows = self.link_rule_rows(cx).into_iter();
+        Group::new("preferences.links", t!("prefs-links"))
+            .note(t!("prefs-this-computer"))
+            .row(self.meeting_link_row(cx))
+            .rows(self.mention_list_rows(cx))
+            .rows(rows.next().map(|row| row.rare(rules)))
+            // Copying and pasting rules is part of the same setting.
+            .rows(rows.map(|row| row.rare(false)))
+            .row(self.issue_link_row(cx).rare(issue_link))
     }
 
     /// The channels with choices of the user's own (#1827), each with what
     /// they are, Open and Reset.
     fn own_choices_group(&self, cx: &mut Context<Self>) -> Group {
+        let mut group = Group::new("preferences.own-choices", t!("prefs-own-choices-card"));
+        let mut rows = self.channel_choice_rows(cx);
+        rows.extend(self.people_choice_rows(cx));
+        for (index, row) in rows.into_iter().enumerate() {
+            group = group.row(if index < OWN_CHOICES_SHOWN {
+                row
+            } else {
+                row.rare(true)
+            });
+        }
+        group
+    }
+
+    fn channel_choice_rows(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let label = t!("prefs-own-choices");
-        let mut group = Group::new("preferences.own-choices", label.clone());
+        let mut group = Vec::new();
         let ids = crate::right_pane::channels_with_own_choices(cx);
         if ids.is_empty() {
-            return group.row(
+            return vec![
                 Row::new("preferences.own-choices", label)
                     .description(t!("prefs-own-choices-none")),
-            );
+            ];
         }
         let mut rows: Vec<(
             SharedString,
@@ -3241,8 +3537,9 @@ impl MainWindow {
             let open_view = view.clone();
             let reset_view = view.clone();
             let channel: SharedString = id.clone().into();
-            group = group.row(
+            group.push(
                 Row::new(row_id.clone(), name)
+                    .also(label.clone())
                     .description(summary.join(" · "))
                     .control(
                         div()
@@ -3291,15 +3588,15 @@ impl MainWindow {
 
     /// The people with choices of the user's own (#1887), each with what
     /// they are and Reset.
-    fn people_choices_group(&self, cx: &mut Context<Self>) -> Group {
+    fn people_choice_rows(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let label = t!("prefs-people-choices");
-        let mut group = Group::new("preferences.people-choices", label.clone());
+        let mut group = Vec::new();
         let ids = crate::profile::people_with_own_choices(cx);
         if ids.is_empty() {
-            return group.row(
+            return vec![
                 Row::new("preferences.people-choices", label)
                     .description(t!("prefs-people-choices-none")),
-            );
+            ];
         }
         let mut rows: Vec<(SharedString, String)> = ids
             .into_iter()
@@ -3333,8 +3630,9 @@ impl MainWindow {
             let undos: Vec<_> = choices.into_iter().map(|choice| choice.undo).collect();
             let row_id: SharedString = format!("preferences.people-choices.{id}").into();
             let reset_view = view.clone();
-            group = group.row(
+            group.push(
                 Row::new(row_id.clone(), name)
+                    .also(label.clone())
                     .description(summary.join(" · "))
                     .control(
                         Button::new(gpui_kit::ElementId::Name(format!("{row_id}.reset").into()))
@@ -3355,31 +3653,31 @@ impl MainWindow {
 
     /// "My meeting link" (#1739): the room "Insert my meeting link" puts
     /// in a message.
-    fn meeting_link_group(&self, cx: &mut Context<Self>) -> Group {
+    fn meeting_link_row(&self, cx: &mut Context<Self>) -> Row {
         let label = t!("prefs-meeting-link");
         let typed = self.meeting_link.read(cx).value().trim().to_string();
         let mut row = Row::new("preferences.meeting-link", label.clone())
             .description(t!("prefs-meeting-link-detail"))
             .stacked()
-            .control(Input::new(&self.meeting_link).aria_label(label.clone()));
+            .control(Input::new(&self.meeting_link).aria_label(label));
         if !typed.is_empty() && !crate::settings::is_web_link(&typed) {
             row = row.description(t!("prefs-meeting-link-invalid"));
         }
-        Group::new("preferences.meeting-link", label).row(row)
+        row
     }
 
     /// "New issue link" (#1876): where "Open an issue" on a message goes.
-    fn issue_link_group(&self, cx: &mut Context<Self>) -> Group {
+    fn issue_link_row(&self, cx: &mut Context<Self>) -> Row {
         let label = t!("prefs-issue-link");
         let typed = self.issue_link.read(cx).value().trim().to_string();
         let mut row = Row::new("preferences.issue-link", label.clone())
             .description(t!("prefs-issue-link-detail"))
             .stacked()
-            .control(Input::new(&self.issue_link).aria_label(label.clone()));
+            .control(Input::new(&self.issue_link).aria_label(label));
         if !typed.is_empty() && !crate::issue_link::usable(&typed) {
             row = row.description(t!("prefs-issue-link-invalid"));
         }
-        Group::new("preferences.issue-link", label).row(row)
+        row
     }
 
     /// Keeps the new-issue link typed in Settings when it can make an
@@ -3412,7 +3710,7 @@ impl MainWindow {
 
     /// The user's own mention lists (#1693), one per line, each with a
     /// way to remove it.
-    fn mention_lists_group(&self, cx: &mut Context<Self>) -> Group {
+    fn mention_list_rows(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let theme = UiTheme::read(cx).clone();
         let label = t!("prefs-mention-lists");
         let lists = self.settings.read(cx).get().mention_lists.clone();
@@ -3422,64 +3720,59 @@ impl MainWindow {
             .collect();
         let labels_text = labels.join("\n");
         let store = self.settings.clone();
-        Group::new("preferences.mention-lists", label.clone())
-            .note(t!("prefs-this-computer"))
-            .row(
-                Row::new("preferences.mention-lists", label.clone())
-                    .description(t!("prefs-mention-lists-detail"))
-                    .stacked()
-                    .control(keyword_editor(
-                        "preferences.mention-lists",
-                        label,
-                        &self.mention_lists,
-                        labels,
-                        move |removed, cx| {
-                            store.update(cx, |store, cx| {
-                                store.update(cx, |s| {
-                                    s.mention_lists.retain(|list| list.label() != removed)
-                                })
-                            });
-                        },
-                        &theme,
-                    )),
+        vec![
+            Row::new("preferences.mention-lists", label.clone())
+                .description(t!("prefs-mention-lists-detail"))
+                .stacked()
+                .control(keyword_editor(
+                    "preferences.mention-lists",
+                    label,
+                    &self.mention_lists,
+                    labels,
+                    move |removed, cx| {
+                        store.update(cx, |store, cx| {
+                            store.update(cx, |s| {
+                                s.mention_lists.retain(|list| list.label() != removed)
+                            })
+                        });
+                    },
+                    &theme,
+                )),
+            Row::new(
+                "preferences.mention-lists.share",
+                t!("prefs-mention-lists-share"),
             )
-            .row(
-                Row::new(
-                    "preferences.mention-lists.share",
-                    t!("prefs-mention-lists-share"),
-                )
-                .description(t!("prefs-mention-lists-share-detail"))
-                .control(
-                    div()
-                        .flex()
-                        .gap(theme.space(2.))
-                        .children((!labels_text.is_empty()).then(|| {
-                            Button::new("preferences.mention-lists.copy")
-                                .variant(ButtonVariant::Outline)
-                                .size(ButtonSize::Sm)
-                                .label(t!("prefs-mention-lists-copy"))
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                        labels_text.clone(),
-                                    ));
-                                    super::style_library::say(
-                                        t!("prefs-mention-lists-copied"),
-                                        false,
-                                        cx,
-                                    );
-                                })
-                        }))
-                        .child(
-                            Button::new("preferences.mention-lists.paste")
-                                .variant(ButtonVariant::Outline)
-                                .size(ButtonSize::Sm)
-                                .label(t!("prefs-mention-lists-paste"))
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.paste_mention_lists(cx)),
-                                ),
-                        ),
-                ),
+            .description(t!("prefs-mention-lists-share-detail"))
+            .control(
+                div()
+                    .flex()
+                    .gap(theme.space(2.))
+                    .children((!labels_text.is_empty()).then(|| {
+                        Button::new("preferences.mention-lists.copy")
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Sm)
+                            .label(t!("prefs-mention-lists-copy"))
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                    labels_text.clone(),
+                                ));
+                                super::style_library::say(
+                                    t!("prefs-mention-lists-copied"),
+                                    false,
+                                    cx,
+                                );
+                            })
+                    }))
+                    .child(
+                        Button::new("preferences.mention-lists.paste")
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Sm)
+                            .label(t!("prefs-mention-lists-paste"))
+                            .on_click(cx.listener(|this, _, _, cx| this.paste_mention_lists(cx))),
+                    ),
             )
+            .rare(false),
+        ]
     }
 
     /// "Paste lists" (#1799): the lists on the clipboard, one per line.
@@ -3532,7 +3825,7 @@ impl MainWindow {
     }
 
     /// Which buttons a message's hover toolbar holds (#1663).
-    fn hover_buttons_group(&self, cx: &App) -> Group {
+    fn hover_button_rows(&self, cx: &App) -> Vec<Row> {
         let buttons = self.settings.read(cx).get().hover_buttons;
         type Write = fn(&mut Settings, bool);
         let rows: [(&'static str, &'static str, SharedString, bool, Write); 6] = [
@@ -3579,45 +3872,49 @@ impl MainWindow {
                 |s, v| s.hover_buttons.pin = v,
             ),
         ];
-        let mut group = Group::new("preferences.hover-buttons", t!("prefs-hover-buttons"))
-            .note(t!("prefs-this-computer"));
-        for (row, switch, label, on, write) in rows {
-            group = group.row(
-                Row::new(row, label.clone()).control(self.local_switch(switch, label, on, write)),
-            );
-        }
-        group
+        let usual = crate::settings::HoverButtons::default();
+        let usual = [
+            usual.reply,
+            usual.save,
+            usual.forward,
+            usual.copy_link,
+            usual.mark_unread,
+            usual.pin,
+        ];
+        rows.into_iter()
+            .zip(usual)
+            .map(|((row, switch, label, on, write), usual)| {
+                Row::new(row, label.clone())
+                    .control(self.local_switch(switch, label, on, write))
+                    .local()
+                    .rare(on != usual)
+            })
+            .collect()
     }
 
     /// Issue keys as links (#1507): the rules, each a tag, and a field to
     /// add one.
-    fn link_rules_group(&self, cx: &mut Context<Self>) -> Group {
+    fn link_rule_rows(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let theme = UiTheme::read(cx).clone();
         let label = t!("prefs-link-rules");
         let rules = self.settings.read(cx).get().link_rules.clone();
         let labels: Vec<String> = rules.iter().map(crate::settings::LinkRule::label).collect();
         let store = self.settings.clone();
-        let group = Group::new("preferences.link-rules", label.clone())
-            .note(t!("prefs-this-computer"))
-            .row(
-                Row::new("preferences.link-rules", label.clone())
-                    .description(t!("prefs-link-rules-detail"))
-                    .stacked()
-                    .control(keyword_editor(
-                        "preferences.link-rules",
-                        label,
-                        &self.link_rules,
-                        labels,
-                        move |removed, cx| {
-                            store.update(cx, |store, cx| {
-                                store.update(cx, |s| {
-                                    s.link_rules.retain(|rule| rule.label() != removed)
-                                })
-                            });
-                        },
-                        &theme,
-                    )),
-            );
+        let kept = Row::new("preferences.link-rules", label.clone())
+            .description(t!("prefs-link-rules-detail"))
+            .stacked()
+            .control(keyword_editor(
+                "preferences.link-rules",
+                label,
+                &self.link_rules,
+                labels,
+                move |removed, cx| {
+                    store.update(cx, |store, cx| {
+                        store.update(cx, |s| s.link_rules.retain(|rule| rule.label() != removed))
+                    });
+                },
+                &theme,
+            ));
         let text = rules
             .iter()
             .map(crate::settings::LinkRule::text)
@@ -3633,7 +3930,8 @@ impl MainWindow {
                     super::style_library::say(t!("prefs-link-rules-copied"), false, cx);
                 })
         });
-        group.row(
+        vec![
+            kept,
             Row::new("preferences.link-rules.share", t!("prefs-link-rules-share"))
                 .description(t!("prefs-link-rules-share-detail"))
                 .control(
@@ -3645,11 +3943,11 @@ impl MainWindow {
                             .on_click(cx.listener(|this, _, _, cx| this.paste_link_rules(cx))),
                     ),
                 ),
-        )
+        ]
     }
 
     /// Category rules (#1682): each a tag, and a field to add one.
-    fn category_rules_group(&self, cx: &mut Context<Self>) -> Group {
+    fn category_rules_row(&self, cx: &mut Context<Self>) -> Row {
         let theme = UiTheme::read(cx).clone();
         let label = t!("prefs-category-rules");
         let rules = self.settings.read(cx).get().category_rules.clone();
@@ -3658,27 +3956,23 @@ impl MainWindow {
             .map(crate::settings::CategoryRule::label)
             .collect();
         let store = self.settings.clone();
-        Group::new("preferences.category-rules", label.clone())
-            .note(t!("prefs-this-computer"))
-            .row(
-                Row::new("preferences.category-rules", label.clone())
-                    .description(t!("prefs-category-rules-detail"))
-                    .stacked()
-                    .control(keyword_editor(
-                        "preferences.category-rules",
-                        label,
-                        &self.category_rules,
-                        labels,
-                        move |removed, cx| {
-                            store.update(cx, |store, cx| {
-                                store.update(cx, |s| {
-                                    s.category_rules.retain(|rule| rule.label() != removed)
-                                })
-                            });
-                        },
-                        &theme,
-                    )),
-            )
+        Row::new("preferences.category-rules", label.clone())
+            .description(t!("prefs-category-rules-detail"))
+            .stacked()
+            .control(keyword_editor(
+                "preferences.category-rules",
+                label,
+                &self.category_rules,
+                labels,
+                move |removed, cx| {
+                    store.update(cx, |store, cx| {
+                        store.update(cx, |s| {
+                            s.category_rules.retain(|rule| rule.label() != removed)
+                        })
+                    });
+                },
+                &theme,
+            ))
     }
 
     /// Adds the category rule the field holds (#1682), or says what is
@@ -3803,7 +4097,9 @@ impl MainWindow {
                         .items_center()
                         .gap(theme.space(1.5))
                         .children(tags),
-                ),
+                )
+                .local()
+                .rare(true),
         )
     }
 
@@ -3859,7 +4155,9 @@ impl MainWindow {
                     t!("prefs-spelling-language"),
                 )
                 .description(t!("prefs-spelling-language-detail"))
-                .control(select(&state, t!("prefs-spelling-language"), &theme)),
+                .control(select(&state, t!("prefs-spelling-language"), &theme))
+                .local()
+                .rare(settings.spelling_language.is_some()),
             )
         }
     }
@@ -3942,7 +4240,8 @@ impl MainWindow {
                         .flex_shrink_0()
                         .w(scaled(&theme, 260.))
                         .child(crate::ui::combobox::combobox(&state).aria_label(t!("prefs-zone"))),
-                ),
+                )
+                .rare(!automatic),
         )
     }
 
@@ -3955,33 +4254,31 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Vec<Group> {
         let theme = UiTheme::read(cx).clone();
-        let status = Group::new("preferences.status", t!("prefs-status"))
-            .synced()
-            .row(self.dnd_row(cx));
-        let answer = t!("prefs-dnd-reply");
-        let dnd_reply = Group::new("preferences.dnd-reply", t!("prefs-dnd-reply-group"))
-            .note(t!("prefs-this-computer"))
-            .row(
-                Row::new("preferences.dnd-reply.row", answer.clone())
-                    .description(t!("prefs-dnd-reply-detail"))
-                    .control(self.local_switch(
-                        "preferences.dnd-reply.switch",
-                        answer,
-                        self.settings.read(cx).get().dnd_reply,
-                        |s, v| s.dnd_reply = v,
-                    )),
-            );
+        let local = self.settings.read(cx).get().clone();
+        let usual = Settings::default();
+        let dnd = self.dnd_row(cx).account().also(t!("prefs-status"));
+        let dnd_reply = self
+            .local_row(
+                "preferences.dnd-reply",
+                t!("prefs-dnd-reply"),
+                t!("prefs-dnd-reply-detail"),
+                local.dnd_reply,
+                |s, v| s.dnd_reply = v,
+            )
+            .also(t!("prefs-dnd-reply-group"))
+            .rare(local.dnd_reply != usual.dnd_reply);
         let Some(props) = self.notify_props.clone() else {
-            let offline = Group::new("preferences.desktop", t!("prefs-desktop"));
-            let offline = match self.browser_permission_row(cx) {
-                Some(row) => offline.row(row),
-                None => offline,
-            };
-            let offline = offline.row(Row::new(
-                "preferences.desktop.offline",
-                t!("prefs-notifications-offline"),
-            ));
-            return vec![status, dnd_reply, offline];
+            let offline = Group::new("preferences.desktop", t!("prefs-what-notifies"))
+                .rows(self.browser_permission_row(cx))
+                .row(Row::new(
+                    "preferences.desktop.offline",
+                    t!("prefs-notifications-offline"),
+                ));
+            let quiet = Group::new("preferences.quiet-time", t!("prefs-quiet-time"))
+                .note(t!("prefs-this-computer"))
+                .row(dnd)
+                .row(dnd_reply);
+            return vec![offline, quiet];
         };
         let user = matty_notify::UserPrefs::from_props(&self.username(cx), "", &props);
         let level = match user.desktop {
@@ -4046,86 +4343,98 @@ impl MainWindow {
                         .ok();
                 })
         };
-        let desktop_group = Group::new("preferences.desktop", t!("prefs-desktop")).synced();
-        let desktop_group = match self.browser_permission_row(cx) {
-            Some(row) => desktop_group.row(row),
-            None => desktop_group,
+        let replies_row = if threads_on {
+            Row::new("preferences.desktop-threads", t!("prefs-desktop-threads"))
+                .description(t!("prefs-desktop-threads-detail"))
+                .control(switch(
+                    "preferences.desktop-threads.switch",
+                    t!("prefs-desktop-threads"),
+                    user.desktop_threads == matty_notify::Level::All,
+                    "desktop_threads",
+                    ("all", "mention"),
+                ))
+        } else {
+            Row::new("preferences.replies", t!("prefs-replies"))
+                .description(t!("prefs-replies-detail"))
+                .control(select(&replies, t!("prefs-replies"), &theme))
         };
-        let desktop_group = desktop_group.row(
-            Row::new("preferences.desktop", t!("prefs-desktop-label")).control(select(
-                &desktop,
-                t!("prefs-desktop-label"),
-                &theme,
-            )),
-        );
-        let desktop_group = if threads_on {
-            desktop_group.row(
-                Row::new("preferences.desktop-threads", t!("prefs-desktop-threads"))
-                    .description(t!("prefs-desktop-threads-detail"))
-                    .control(switch(
-                        "preferences.desktop-threads.switch",
-                        t!("prefs-desktop-threads"),
-                        user.desktop_threads == matty_notify::Level::All,
-                        "desktop_threads",
-                        ("all", "mention"),
+        let what = Group::new("preferences.desktop", t!("prefs-what-notifies"))
+            .synced()
+            .rows(self.browser_permission_row(cx))
+            .row(
+                Row::new("preferences.desktop", t!("prefs-desktop-label"))
+                    .control(select(&desktop, t!("prefs-desktop-label"), &theme))
+                    .also(t!("prefs-desktop")),
+            )
+            .row(replies_row)
+            .row(
+                self.local_row(
+                    "preferences.reactions",
+                    t!("prefs-reactions-label"),
+                    t!("prefs-reactions-detail"),
+                    local.reaction_notifications,
+                    |s, v| s.reaction_notifications = v,
+                )
+                .also(t!("prefs-reactions"))
+                .local(),
+            )
+            .row(
+                self.local_row(
+                    "preferences.quiet-bots",
+                    t!("prefs-quiet-bots"),
+                    t!("prefs-quiet-bots-detail"),
+                    local.quiet_bots,
+                    |s, v| s.quiet_bots = v,
+                )
+                .also(t!("prefs-quiet-bots-group"))
+                .local(),
+            )
+            .row(self.test_notification_row(cx));
+        let sound_row = Row::new("preferences.desktop-sound", t!("prefs-sound"))
+            .description(t!("prefs-sound-detail"))
+            .control(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(3.))
+                    .child(
+                        div().w(scaled(&theme, metrics::FIELD_NARROW_WIDTH)).child(
+                            Select::new(&sound)
+                                .aria_label(t!("prefs-notification-sound"))
+                                .disabled(!user.desktop_sound),
+                        ),
+                    )
+                    .child(switch(
+                        "preferences.desktop-sound.switch",
+                        t!("prefs-sound"),
+                        user.desktop_sound,
+                        "desktop_sound",
+                        ("true", "false"),
                     )),
             )
-        } else {
-            desktop_group.row(
-                Row::new("preferences.replies", t!("prefs-replies"))
-                    .description(t!("prefs-replies-detail"))
-                    .control(select(&replies, t!("prefs-replies"), &theme)),
-            )
-        };
-        let desktop_group = desktop_group.row(
-            Row::new("preferences.desktop-sound", t!("prefs-sound"))
-                .description(t!("prefs-sound-detail"))
-                .control(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(3.))
-                        .child(
-                            div().w(scaled(&theme, metrics::FIELD_NARROW_WIDTH)).child(
-                                Select::new(&sound)
-                                    .aria_label(t!("prefs-notification-sound"))
-                                    .disabled(!user.desktop_sound),
-                            ),
-                        )
-                        .child(switch(
-                            "preferences.desktop-sound.switch",
-                            t!("prefs-sound"),
-                            user.desktop_sound,
-                            "desktop_sound",
-                            ("true", "false"),
-                        )),
-                ),
-        );
+            .account();
         // Only where the system's notification rules still decide
         // (matty_notify::MATTERMOST_SOUNDS): not in the browser, which plays
         // its own chimes, nor on Windows.
-        let desktop_group = if !matty_notify::MATTERMOST_SOUNDS {
-            desktop_group
-        } else {
+        let own_sounds = matty_notify::MATTERMOST_SOUNDS.then(|| {
             let view = view.clone();
-            desktop_group.row(
-                Row::new(
-                    "preferences.mattermost-sounds",
-                    t!("prefs-mattermost-sounds"),
-                )
-                .description(t!("prefs-mattermost-sounds-detail"))
-                .control(
-                    Switch::new("preferences.mattermost-sounds.switch")
-                        .checked(self.settings.read(cx).get().mattermost_sounds)
-                        .disabled(!user.desktop_sound)
-                        .aria_label(t!("prefs-mattermost-sounds"))
-                        .on_change(move |&next, _, cx| {
-                            view.update(cx, |this, cx| this.choose_sound_style(next, cx))
-                                .ok();
-                        }),
-                ),
+            Row::new(
+                "preferences.mattermost-sounds",
+                t!("prefs-mattermost-sounds"),
             )
-        };
+            .description(t!("prefs-mattermost-sounds-detail"))
+            .control(
+                Switch::new("preferences.mattermost-sounds.switch")
+                    .checked(local.mattermost_sounds)
+                    .disabled(!user.desktop_sound)
+                    .aria_label(t!("prefs-mattermost-sounds"))
+                    .on_change(move |&next, _, cx| {
+                        view.update(cx, |this, cx| this.choose_sound_style(next, cx))
+                            .ok();
+                    }),
+            )
+            .rare(local.mattermost_sounds != usual.mattermost_sounds)
+        });
         let first_name = self.account.read(cx).account().display_name.clone();
         let first_name = first_name
             .split_whitespace()
@@ -4137,8 +4446,9 @@ impl MainWindow {
         } else {
             t!("prefs-first-name-named", name = first_name)
         };
-        let mentions = Group::new("preferences.mentions", t!("prefs-mentions"))
+        let mut mentions = Group::new("preferences.mentions", t!("prefs-words-people"))
             .synced()
+            .row(self.keyword_row(matty_notify::KeywordList::Mention, &props, cx))
             .row(
                 Row::new("preferences.first-name", first_name_title.clone())
                     .description(t!("prefs-first-name-detail"))
@@ -4173,43 +4483,27 @@ impl MainWindow {
                     on("channel_mention_auto_follow_threads", true),
                     "channel_mention_auto_follow_threads",
                     ("true", "false"),
-                )),
-            )
-            .row(self.keyword_row(matty_notify::KeywordList::Mention, &props, cx));
+                ))
+                .rare(!on("channel_mention_auto_follow_threads", true)),
+            );
+        if self.highlight_keys {
+            let list = matty_notify::KeywordList::Highlight;
+            let any = !matty_notify::mention::keywords(&self.username(cx), &props, list).is_empty();
+            mentions = mentions.row(
+                self.keyword_row(list, &props, cx)
+                    .also(t!("prefs-highlights"))
+                    .rare(any),
+            );
+        }
+        let synced = crate::hidden_users::editable(cx);
+        if synced {
+            mentions = mentions.rows(self.muted_words_rows(selects, window, cx));
+        }
+        mentions = mentions.rows(self.hidden_rows(synced, cx));
         let features = cx
             .try_global::<crate::priority::Features>()
             .copied()
             .unwrap_or_default();
-        let text = t!("prefs-notification-text");
-        let privacy = Group::new(
-            "preferences.notification-text",
-            t!("prefs-notification-privacy"),
-        )
-        .note(t!("prefs-this-computer"))
-        .row(
-            Row::new("preferences.notification-text", text.clone())
-                .description(t!("prefs-notification-text-detail"))
-                .control(self.local_switch(
-                    "preferences.notification-text.switch",
-                    text,
-                    self.settings.read(cx).get().notification_text,
-                    |s, v| s.notification_text = v,
-                )),
-        );
-        let bots_text = t!("prefs-quiet-bots");
-        let bots = Group::new("preferences.quiet-bots", t!("prefs-quiet-bots-group"))
-            .note(t!("prefs-this-computer"))
-            .row(
-                Row::new("preferences.quiet-bots", bots_text.clone())
-                    .description(t!("prefs-quiet-bots-detail"))
-                    .control(self.local_switch(
-                        "preferences.quiet-bots.switch",
-                        bots_text,
-                        self.settings.read(cx).get().quiet_bots,
-                        |s, v| s.quiet_bots = v,
-                    )),
-            );
-        let local = self.settings.read(cx).get().clone();
         let direct_sound = selects.get(
             "preferences.direct-sound",
             &super::sounds::local_options(),
@@ -4233,28 +4527,134 @@ impl MainWindow {
                     .disabled(!user.desktop_sound),
             )
         };
-        // Who it is from picks the sound (#1791).
-        let sounds = Group::new("preferences.sounds", t!("prefs-sounds-by-sender"))
+        let mut sounds = Group::new("preferences.sounds", t!("prefs-how-notified"))
             .note(t!("prefs-this-computer"))
+            .row(sound_row)
+            .row(
+                self.local_row(
+                    "preferences.notification-text",
+                    t!("prefs-notification-text"),
+                    t!("prefs-notification-text-detail"),
+                    local.notification_text,
+                    |s, v| s.notification_text = v,
+                )
+                .also(t!("prefs-notification-privacy")),
+            )
+            // Who it is from picks the sound (#1791).
             .row(
                 Row::new("preferences.direct-sound", t!("prefs-direct-sound"))
                     .description(t!("prefs-direct-sound-detail"))
-                    .control(sound_select(&direct_sound, t!("prefs-direct-sound"))),
+                    .control(sound_select(&direct_sound, t!("prefs-direct-sound")))
+                    .also(t!("prefs-sounds-by-sender"))
+                    .rare(local.direct_sound.is_some()),
             )
             .row(
                 Row::new("preferences.vip-sound", t!("prefs-vip-sound"))
                     .description(t!("prefs-vip-sound-detail"))
-                    .control(sound_select(&vip_sound, t!("prefs-vip-sound"))),
+                    .control(sound_select(&vip_sound, t!("prefs-vip-sound")))
+                    .also(t!("prefs-sounds-by-sender"))
+                    .rare(local.vip_sound.is_some()),
+            )
+            .rows(own_sounds);
+        // GPUI asks for attention on macOS and Windows only.
+        if cfg!(any(target_os = "macos", target_os = "windows")) {
+            let (label, detail) = if cfg!(target_os = "macos") {
+                (
+                    t!("prefs-attention-dock"),
+                    t!("prefs-attention-dock-detail"),
+                )
+            } else {
+                (
+                    t!("prefs-attention-taskbar"),
+                    t!("prefs-attention-taskbar-detail"),
+                )
+            };
+            sounds = sounds.row(
+                self.local_row(
+                    "preferences.attention",
+                    label,
+                    detail,
+                    local.get_attention,
+                    |s, v| s.get_attention = v,
+                )
+                .also(t!("prefs-attention"))
+                .rare(local.get_attention != usual.get_attention),
             );
-        let mut groups = vec![
-            status,
-            dnd_reply,
-            desktop_group,
-            sounds,
-            privacy,
-            bots,
-            mentions,
-        ];
+        }
+        // A browser tab marks unread messages in its title and icon instead.
+        if cfg!(not(target_family = "wasm")) {
+            let label = if cfg!(target_os = "macos") {
+                t!("prefs-unread-badge-dock")
+            } else {
+                t!("prefs-unread-badge")
+            };
+            sounds = sounds
+                .row(
+                    self.local_row(
+                        "preferences.unread-badge",
+                        label,
+                        t!("prefs-unread-badge-detail"),
+                        local.unread_badge,
+                        |s, v| s.unread_badge = v,
+                    )
+                    .also(t!("prefs-badge"))
+                    .rare(local.unread_badge != usual.unread_badge),
+                )
+                .row(
+                    self.local_row(
+                        "preferences.badge-muted-wide",
+                        t!("prefs-badge-muted-wide"),
+                        t!("prefs-badge-muted-wide-detail"),
+                        local.badge_muted_channel_wide,
+                        |s, v| s.badge_muted_channel_wide = v,
+                    )
+                    .also(t!("prefs-badge"))
+                    .rare(local.badge_muted_channel_wide != usual.badge_muted_channel_wide),
+                );
+        }
+        let mut quiet = Group::new("preferences.quiet-time", t!("prefs-quiet-time"))
+            .note(t!("prefs-this-computer"))
+            .row(dnd)
+            .rows(self.quiet_hours_rows(selects, window, cx))
+            .row(dnd_reply);
+        if features.automatic_replies {
+            let active = on("auto_responder_active", false);
+            let view = view.clone();
+            quiet = quiet
+                .row(
+                    Row::new("preferences.auto-reply", t!("prefs-auto-reply-label"))
+                        .description(t!("prefs-auto-reply-detail"))
+                        .control(
+                            Switch::new("preferences.auto-reply.switch")
+                                .checked(active)
+                                .aria_label(t!("prefs-auto-reply-label"))
+                                .on_change(move |&next, _, cx| {
+                                    view.update(cx, |this, cx| this.set_auto_reply(next, cx))
+                                        .ok();
+                                }),
+                        )
+                        .also(t!("prefs-auto-reply"))
+                        .account()
+                        .rare(active),
+                )
+                .row(
+                    Row::new(
+                        "preferences.auto-reply-message",
+                        t!("prefs-auto-reply-message"),
+                    )
+                    .stacked()
+                    .control(
+                        Input::new(&self.auto_reply).aria_label(t!("prefs-auto-reply-message")),
+                    )
+                    .also(t!("prefs-auto-reply"))
+                    .account()
+                    .rare(false),
+                );
+        }
+        let quiet = quiet.rows(self.sharing_rows(cx));
+        // Phone and email: the server decides whether it sends either.
+        let mut away = Group::new("preferences.push", t!("prefs-phone-email")).synced();
+        let mut away_rare = Vec::new();
         if features.push {
             let push = selects.get(
                 "preferences.push",
@@ -4280,61 +4680,62 @@ impl MainWindow {
                 window,
                 cx,
             );
-            let mut push_group = Group::new("preferences.push", t!("prefs-push"))
-                .synced()
-                .row(
-                    Row::new("preferences.push", t!("prefs-desktop-label")).control(select(
-                        &push,
-                        t!("prefs-push"),
-                        &theme,
-                    )),
-                );
+            away = away.row(
+                Row::new("preferences.push", t!("prefs-push-label"))
+                    .control(select(&push, t!("prefs-push-label"), &theme))
+                    .also(t!("prefs-push")),
+            );
             if threads_on {
-                push_group = push_group.row(
-                    Row::new("preferences.push-threads", t!("prefs-desktop-threads"))
+                let all = props.get("push_threads").is_none_or(|v| v == "all");
+                away_rare.push(
+                    Row::new("preferences.push-threads", t!("prefs-push-threads"))
                         .description(t!("prefs-desktop-threads-detail"))
                         .control(switch(
                             "preferences.push-threads.switch",
                             t!("prefs-push-threads"),
-                            props.get("push_threads").is_none_or(|v| v == "all"),
+                            all,
                             "push_threads",
                             ("all", "mention"),
-                        )),
+                        ))
+                        .also(t!("prefs-push"))
+                        .rare(!all),
                 );
             }
-            groups.push(
-                push_group.row(
-                    Row::new("preferences.push-status", t!("prefs-push-status"))
-                        .description(t!("prefs-push-status-detail"))
-                        .control(select(&push_status, t!("prefs-push-status"), &theme)),
-                ),
+            away_rare.push(
+                Row::new("preferences.push-status", t!("prefs-push-status"))
+                    .description(t!("prefs-push-status-detail"))
+                    .control(select(&push_status, t!("prefs-push-status"), &theme))
+                    .also(t!("prefs-push"))
+                    .rare(props.get("push_status").is_some_and(|v| v != "away")),
             );
         }
         if features.email {
-            let mut email = Group::new("preferences.email", t!("prefs-email"))
-                .synced()
-                .row(
-                    Row::new("preferences.email", t!("prefs-email-label"))
-                        .description(t!("prefs-email-detail"))
-                        .control(switch(
-                            "preferences.email.switch",
-                            t!("prefs-email-label"),
-                            on("email", true),
-                            "email",
-                            ("true", "false"),
-                        )),
-                );
+            away = away.row(
+                Row::new("preferences.email", t!("prefs-email-label"))
+                    .description(t!("prefs-email-detail"))
+                    .control(switch(
+                        "preferences.email.switch",
+                        t!("prefs-email-label"),
+                        on("email", true),
+                        "email",
+                        ("true", "false"),
+                    ))
+                    .also(t!("prefs-email")),
+            );
             if threads_on && on("email", true) {
-                email = email.row(
-                    Row::new("preferences.email-threads", t!("prefs-desktop-threads"))
+                let all = props.get("email_threads").is_none_or(|v| v == "all");
+                away_rare.push(
+                    Row::new("preferences.email-threads", t!("prefs-email-threads"))
                         .description(t!("prefs-desktop-threads-detail"))
                         .control(switch(
                             "preferences.email-threads.switch",
                             t!("prefs-email-threads"),
-                            props.get("email_threads").is_none_or(|v| v == "all"),
+                            all,
                             "email_threads",
                             ("all", "mention"),
-                        )),
+                        ))
+                        .also(t!("prefs-email"))
+                        .rare(!all),
                 );
             }
             if features.email_batching && on("email", true) {
@@ -4362,167 +4763,52 @@ impl MainWindow {
                     window,
                     cx,
                 );
-                email = email.row(
+                away_rare.push(
                     Row::new("preferences.email-interval", t!("prefs-email-interval"))
                         .description(t!("prefs-email-interval-detail"))
-                        .control(select(&how_often, t!("prefs-email-interval"), &theme)),
+                        .control(select(&how_often, t!("prefs-email-interval"), &theme))
+                        .also(t!("prefs-email"))
+                        .rare(interval != usual.email_interval),
                 );
             }
-            groups.push(email);
         }
-        if features.automatic_replies {
-            let active = on("auto_responder_active", false);
-            let view = view.clone();
-            groups.push(
-                Group::new("preferences.auto-reply", t!("prefs-auto-reply"))
-                    .synced()
-                    .row(
-                        Row::new("preferences.auto-reply", t!("prefs-auto-reply-label"))
-                            .description(t!("prefs-auto-reply-detail"))
-                            .control(
-                                Switch::new("preferences.auto-reply.switch")
-                                    .checked(active)
-                                    .aria_label(t!("prefs-auto-reply-label"))
-                                    .on_change(move |&next, _, cx| {
-                                        view.update(cx, |this, cx| this.set_auto_reply(next, cx))
-                                            .ok();
-                                    }),
-                            ),
-                    )
-                    .row(
-                        Row::new(
-                            "preferences.auto-reply-message",
-                            t!("prefs-auto-reply-message"),
-                        )
-                        .stacked()
-                        .control(
-                            Input::new(&self.auto_reply).aria_label(t!("prefs-auto-reply-message")),
-                        ),
-                    ),
-            );
+        let away = away.rows(away_rare);
+        let mut groups = vec![what, mentions, sounds, quiet];
+        if !away.rows.is_empty() {
+            groups.push(away);
         }
-        if self.highlight_keys {
-            groups.push(
-                Group::new("preferences.highlights", t!("prefs-highlights"))
-                    .synced()
-                    .row(self.keyword_row(matty_notify::KeywordList::Highlight, &props, cx)),
-            );
-        }
-        let synced = crate::hidden_users::editable(cx);
-        if synced {
-            groups.push(self.muted_words_group(selects, window, cx));
-        }
-        groups.extend(self.hidden_groups(synced, cx));
         groups.push(self.reply_reminders_group(selects, window, cx));
-        groups.push(self.quiet_hours_group(selects, window, cx));
-        let label = t!("prefs-reactions-label");
-        groups.push(
-            Group::new("preferences.reactions", t!("prefs-reactions"))
-                .note(t!("prefs-this-computer"))
-                .row(
-                    Row::new("preferences.reactions", label.clone())
-                        .description(t!("prefs-reactions-detail"))
-                        .control(self.local_switch(
-                            "preferences.reactions.switch",
-                            label,
-                            self.settings.read(cx).get().reaction_notifications,
-                            |s, v| s.reaction_notifications = v,
-                        )),
-                ),
-        );
-        // GPUI asks for attention on macOS and Windows only.
-        if cfg!(any(target_os = "macos", target_os = "windows")) {
-            let (label, detail) = if cfg!(target_os = "macos") {
-                (
-                    t!("prefs-attention-dock"),
-                    t!("prefs-attention-dock-detail"),
-                )
-            } else {
-                (
-                    t!("prefs-attention-taskbar"),
-                    t!("prefs-attention-taskbar-detail"),
-                )
-            };
-            groups.push(
-                Group::new("preferences.attention", t!("prefs-attention"))
-                    .note(t!("prefs-this-computer"))
-                    .row(
-                        Row::new("preferences.attention", label.clone())
-                            .description(detail)
-                            .control(self.local_switch(
-                                "preferences.attention.switch",
-                                label,
-                                self.settings.read(cx).get().get_attention,
-                                |s, v| s.get_attention = v,
-                            )),
-                    ),
-            );
-        }
-        // A browser tab marks unread messages in its title and icon instead.
-        if cfg!(not(target_family = "wasm")) {
-            let label = if cfg!(target_os = "macos") {
-                t!("prefs-unread-badge-dock")
-            } else {
-                t!("prefs-unread-badge")
-            };
-            groups.push(
-                Group::new("preferences.badge", t!("prefs-badge"))
-                    .note(t!("prefs-this-computer"))
-                    .row(
-                        Row::new("preferences.unread-badge", label.clone())
-                            .description(t!("prefs-unread-badge-detail"))
-                            .control(self.local_switch(
-                                "preferences.unread-badge.switch",
-                                label,
-                                self.settings.read(cx).get().unread_badge,
-                                |s, v| s.unread_badge = v,
-                            )),
-                    )
-                    .row(
-                        Row::new("preferences.badge-muted-wide", t!("prefs-badge-muted-wide"))
-                            .description(t!("prefs-badge-muted-wide-detail"))
-                            .control(self.local_switch(
-                                "preferences.badge-muted-wide.switch",
-                                t!("prefs-badge-muted-wide"),
-                                self.settings.read(cx).get().badge_muted_channel_wide,
-                                |s, v| s.badge_muted_channel_wide = v,
-                            )),
-                    ),
-            );
-        }
-        groups.push(self.test_notification_group(cx));
         groups
     }
 
     /// Mattermost's "Troubleshooting notifications": the server's system
     /// bot sends the user a direct message that notifies on every device.
-    fn test_notification_group(&self, cx: &mut Context<Self>) -> Group {
+    fn test_notification_row(&self, cx: &mut Context<Self>) -> Row {
         let sent = self.test_notification_sent;
-        Group::new("preferences.test-notification", t!("prefs-troubleshoot")).row(
-            Row::new(
-                "preferences.test-notification",
-                t!("prefs-test-notification"),
-            )
-            .description(if sent {
-                t!("prefs-test-notification-sent")
-            } else {
-                t!("prefs-test-notification-detail")
-            })
-            .control(
-                Button::new("preferences.test-notification.button")
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
-                    .disabled(sent)
-                    .label(t!("prefs-test-notification-send"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(live) = &this.live {
-                            live.send(matty_sync::Command::SendTestNotification);
-                            this.test_notification_sent = true;
-                            cx.notify();
-                        }
-                    })),
-            ),
+        Row::new(
+            "preferences.test-notification",
+            t!("prefs-test-notification"),
         )
+        .description(if sent {
+            t!("prefs-test-notification-sent")
+        } else {
+            t!("prefs-test-notification-detail")
+        })
+        .control(
+            Button::new("preferences.test-notification.button")
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .disabled(sent)
+                .label(t!("prefs-test-notification-send"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(live) = &this.live {
+                        live.send(matty_sync::Command::SendTestNotification);
+                        this.test_notification_sent = true;
+                        cx.notify();
+                    }
+                })),
+        )
+        .also(t!("prefs-troubleshoot"))
     }
 
     /// In the browser, why no notifications show when it has not allowed
@@ -5340,7 +5626,7 @@ fn keyboard() -> Vec<Group> {
 
 /// A joined toggle group of `options` (value, text) with `value` chosen,
 /// sized to its content; `change` gets the value picked.
-pub(super) fn choices(
+pub(crate) fn choices(
     id: &'static str,
     label: SharedString,
     value: &'static str,
@@ -5760,6 +6046,15 @@ impl MainWindow {
         });
         let forks = super::style_library::forks(&settings);
         let readable = editor.readability.failing.is_empty();
+        // A theme edited or made here can differ from the one Matty starts
+        // with; a built-in one is as it comes.
+        let own = (settings.theme_source == ThemeSource::Custom)
+            .then_some(settings.custom_style)
+            .flatten();
+        let plain = crate::style::Preset::default().style();
+        let differs = |same: fn(&crate::style::StyleSpec, &crate::style::StyleSpec) -> bool| {
+            own.is_some_and(|own| !same(&own, &plain))
+        };
         let verdict = if readable {
             Tag::new("preferences.readability.tag", t!("prefs-readability-good"))
                 .variant(TagVariant::Outline)
@@ -5794,76 +6089,170 @@ impl MainWindow {
         .row(
             Row::new("preferences.greys", t!("prefs-greys"))
                 .description(t!("prefs-greys-detail"))
-                .control(editor.background),
+                .control(editor.background)
+                .rare(differs(|a, b| a.greys() == b.greys())),
         )
         .row(
             Row::new("preferences.sidebar-fill", t!("prefs-sidebar-fill"))
                 .description(t!("prefs-sidebar-fill-detail"))
-                .control(editor.sidebar),
+                .control(editor.sidebar)
+                .rare(differs(|a, b| a.colors.sidebar == b.colors.sidebar)),
         )
         .row(
             Row::new("preferences.contrast", t!("prefs-contrast"))
                 .description(t!("prefs-contrast-detail"))
-                .control(editor.contrast),
+                .control(editor.contrast)
+                .rare(differs(|a, b| a.colors.contrast == b.colors.contrast)),
         )
-        .row(Row::new("preferences.corners", t!("prefs-corners")).control(editor.corners))
         .row(
-            Row::new("preferences.readability", t!("prefs-readability"))
+            Row::new("preferences.corners", t!("prefs-corners"))
+                .control(editor.corners)
+                .rare(differs(|a, b| a.radius == b.radius)),
+        )
+        .row({
+            let row = Row::new("preferences.readability", t!("prefs-readability"))
                 .description(editor.readability.summary())
-                .control(verdict),
-        );
-        let text = Group::new("preferences.text", t!("prefs-text"))
+                .control(verdict);
+            // A theme that is hard to read says so in the open.
+            if readable { row.rare(false) } else { row }
+        });
+        let text = Group::new("preferences.text", t!("prefs-text-motion"))
             .note(t!("prefs-this-computer"))
             .row(
                 Row::new("preferences.font-interface", t!("prefs-font-interface")).control(ui_font),
             )
             .row(Row::new("preferences.font-code", t!("prefs-font-code")).control(code_font))
             .row(Row::new("preferences.text-size", t!("prefs-text-size")).control(size_group))
+            .row(
+                self.local_row(
+                    "preferences.reduce-motion",
+                    t!("prefs-reduce-motion"),
+                    t!("prefs-reduce-motion-detail"),
+                    settings.reduce_motion,
+                    |s, v| s.reduce_motion = v,
+                )
+                .also(t!("prefs-motion")),
+            )
             .after(fonts_under);
-        let motion = Group::new("preferences.motion", t!("prefs-motion"))
+        let sidebar = self.sidebar_group(selects, window, cx);
+        vec![light_dark, style, customise, text, sidebar]
+    }
+
+    /// What the sidebar shows, and the names, tags and rules the user gave
+    /// its rows.
+    fn sidebar_group(
+        &mut self,
+        selects: &mut PageSelects,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Group {
+        let theme = UiTheme::read(cx).clone();
+        let settings = self.settings.read(cx).get().clone();
+        let usual = Settings::default();
+        let view = cx.entity().downgrade();
+        let unread_section = Switch::new("preferences.unread-section.switch")
+            .checked(settings.unread_section)
+            .aria_label(t!("prefs-unread-section"))
+            .on_change({
+                let view = view.clone();
+                move |&next, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.set_synced(
+                            |s| s.unread_section = next,
+                            |s| unread_section_preference(s.unread_section),
+                            cx,
+                        )
+                    })
+                    .ok();
+                }
+            });
+        let dm_value = match settings.visible_dms {
+            10 => "10",
+            15 => "15",
+            40 => "40",
+            limit if limit >= 10_000 => "all",
+            _ => "20",
+        };
+        let visible_dms = selects.get(
+            "preferences.visible-dms",
+            &[
+                ("10", "10".into()),
+                ("15", "15".into()),
+                ("20", "20".into()),
+                ("40", "40".into()),
+                ("all", t!("prefs-visible-dms-all")),
+            ],
+            dm_value,
+            |value, this, cx| {
+                let limit = match value {
+                    "all" => 10_000,
+                    other => other.parse().unwrap_or(20),
+                };
+                this.set_synced(
+                    |s| s.visible_dms = limit,
+                    |s| visible_dms_preference(s.visible_dms),
+                    cx,
+                )
+            },
+            window,
+            cx,
+        );
+        let mut sidebar = Group::new("preferences.sidebar", t!("prefs-sidebar"))
             .note(t!("prefs-this-computer"))
             .row(
-                Row::new("preferences.reduce-motion", t!("prefs-reduce-motion"))
-                    .description(t!("prefs-reduce-motion-detail"))
-                    .control(self.local_switch(
-                        "preferences.reduce-motion.switch",
-                        t!("prefs-reduce-motion"),
-                        settings.reduce_motion,
-                        |s, v| s.reduce_motion = v,
-                    )),
-            );
-        let sidebar = Group::new("preferences.sidebar", t!("prefs-sidebar"))
-            .note(t!("prefs-this-computer"))
-            .row(
-                Row::new("preferences.sidebar-times", t!("prefs-sidebar-times"))
-                    .description(t!("prefs-sidebar-times-detail"))
-                    .control(self.local_switch(
-                        "preferences.sidebar-times.switch",
-                        t!("prefs-sidebar-times"),
-                        settings.sidebar_times,
-                        |s, v| s.sidebar_times = v,
-                    )),
+                Row::new("preferences.unread-section", t!("prefs-unread-section"))
+                    .description(t!("prefs-unread-section-detail"))
+                    .control(unread_section)
+                    .account(),
             )
             .row(
-                Row::new(
-                    "preferences.sidebar-unread-counts",
-                    t!("prefs-sidebar-unread-counts"),
+                Row::new("preferences.visible-dms", t!("prefs-visible-dms"))
+                    .description(t!("prefs-visible-dms-detail"))
+                    .control(select(&visible_dms, t!("prefs-visible-dms"), &theme))
+                    .account(),
+            )
+            .row(self.local_row(
+                "preferences.sidebar-unread-counts",
+                t!("prefs-sidebar-unread-counts"),
+                t!("prefs-sidebar-unread-counts-detail"),
+                settings.sidebar_unread_counts,
+                |s, v| s.sidebar_unread_counts = v,
+            ))
+            .row(self.local_row(
+                "preferences.sidebar-times",
+                t!("prefs-sidebar-times"),
+                t!("prefs-sidebar-times-detail"),
+                settings.sidebar_times,
+                |s, v| s.sidebar_times = v,
+            ))
+            .row(
+                self.local_row(
+                    "preferences.collapse-unreads",
+                    t!("prefs-collapse-unreads"),
+                    t!("prefs-collapse-unreads-detail"),
+                    settings.collapse_unreads,
+                    |s, v| s.collapse_unreads = v,
                 )
-                .description(t!("prefs-sidebar-unread-counts-detail"))
-                .control(self.local_switch(
-                    "preferences.sidebar-unread-counts.switch",
-                    t!("prefs-sidebar-unread-counts"),
-                    settings.sidebar_unread_counts,
-                    |s, v| s.sidebar_unread_counts = v,
-                )),
+                .rare(settings.collapse_unreads != usual.collapse_unreads),
+            )
+            .row(
+                self.category_rules_row(cx)
+                    .rare(!settings.category_rules.is_empty()),
             );
-        let mut groups = vec![light_dark, style, customise, text, motion, sidebar];
         if crate::user_notes::editable(cx) {
-            groups.push(self.aliases_group(cx));
-            groups.push(self.color_tags_group(cx));
+            sidebar = sidebar
+                .row(
+                    self.aliases_row(cx)
+                        .account()
+                        .rare(!crate::user_notes::aliases(cx).is_empty()),
+                )
+                .row(
+                    self.color_tags_row(cx)
+                        .account()
+                        .rare(!crate::user_notes::tags(cx).is_empty()),
+                );
         }
-        groups.push(self.category_rules_group(cx));
-        groups
+        sidebar
     }
 
     /// A saved style's ⋯ menu: Rename… and Delete….
@@ -6640,6 +7029,46 @@ mod tests {
         let row = Row::new("test.clock", "Clock".into());
         assert!(row.matches("24-hour"));
         assert!(!row.matches("12"));
+    }
+
+    /// "More options" counts what differs from its default, and nothing on
+    /// a fresh install.
+    #[gpui_kit::test]
+    fn a_fold_counts_what_was_changed(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::test_support::init);
+        let window = cx.add_window(MainWindow::new);
+        let changed = |cx: &mut gpui_kit::TestAppContext| -> Vec<SharedString> {
+            window
+                .update(cx, |main, window, cx| {
+                    let selects = &mut PageSelects::default();
+                    Section::ALL
+                        .into_iter()
+                        .flat_map(|section| main.settings_groups(section, selects, window, cx))
+                        .flat_map(|group| group.rows)
+                        .filter(|row| row.rare && row.changed)
+                        .map(|row| row.id)
+                        .collect()
+                })
+                .unwrap()
+        };
+        assert_eq!(changed(cx), Vec::<SharedString>::new());
+        cx.update(|cx| {
+            crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(cx, |s| {
+                    s.tint_own = true;
+                    s.week_start = WeekStart::Monday;
+                    s.hover_buttons.pin = true;
+                })
+            })
+        });
+        assert_eq!(
+            changed(cx),
+            [
+                "preferences.tint-own",
+                "preferences.week-start",
+                "preferences.hover-pin"
+            ]
+        );
     }
 
     #[test]

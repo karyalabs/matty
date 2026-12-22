@@ -181,7 +181,7 @@ pub enum Greys {
 }
 
 impl Greys {
-    /// Every choice, in the order Preferences offers them.
+    /// Every choice, in the order Settings offers them.
     pub const ALL: [Self; 4] = [Self::Neutral, Self::Cool, Self::Warm, Self::Tinted];
 
     /// The neutral hue and chroma for an accent of `accent_hue`.
@@ -648,6 +648,48 @@ pub fn tipped_when(
             this.anchored_tooltip(move |_, cx| text_tooltip(tip.clone(), cx))
         })
         .child(child)
+}
+
+/// The row that opens and closes the rarely changed settings of `card`,
+/// saying how many of them differ from their defaults. Its click handler
+/// keeps whether it is open.
+pub(crate) fn more_options_trigger(
+    id: impl Into<ElementId>,
+    card: &SharedString,
+    open: bool,
+    changed: usize,
+    cx: &App,
+) -> gpui_kit::base::Button {
+    use gpui_kit::StatefulInteractiveElement as _;
+    let theme = UiTheme::read(cx);
+    let changed = (changed > 0).then(|| crate::t!("prefs-more-changed", count = changed));
+    let mut spoken = crate::t!("prefs-more-options-for", card = card.to_string()).to_string();
+    if let Some(changed) = &changed {
+        spoken = format!("{spoken}, {changed}"); // i18n-ignore
+    }
+    crate::ui::collapsible::collapsible_trigger(id, open, cx)
+        .aria_label(spoken)
+        .w_full()
+        .min_h(scaled(theme, 40.))
+        .flex()
+        .items_center()
+        .justify_start()
+        .gap(theme.space(2.))
+        .type_style(UI, theme)
+        .text_color(theme.colors.muted_foreground)
+        .child(crate::ui::theme::disclosure_icon(
+            lucide(LucideIcon::ChevronDown)
+                .size(scaled(theme, metrics::ICON_SMALL))
+                .text_color(theme.colors.muted_foreground),
+            open,
+        ))
+        .child(crate::t!("prefs-more-options"))
+        .children(changed.map(|changed| {
+            div()
+                .type_style(META, theme)
+                .text_color(theme.colors.foreground)
+                .child(changed)
+        }))
 }
 
 /// Search and Threads keep the filter count in sight when the choices close.

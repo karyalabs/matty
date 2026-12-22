@@ -6,14 +6,16 @@
 //! once. Being part of the window, it stays in front of it while its
 //! toasts are used, and the window's own toasts show over it.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString, Size,
-    Styled as _, Subscription, WeakEntity, Window, div, size,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
+    SharedString, Size, Styled as _, Subscription, WeakEntity, Window, div, size,
 };
 
 use super::MainWindow;
@@ -77,6 +79,17 @@ impl Default for SettingsHost {
 /// What a page select does with the value picked.
 type OnChange = Rc<dyn Fn(&str, &mut MainWindow, &mut Context<MainWindow>)>;
 
+/// The cards whose "More options" is open, by id, while Settings is open.
+pub(super) type OpenFolds = Rc<RefCell<HashSet<SharedString>>>;
+/// Told where the row Settings goes to was drawn, to scroll to it.
+pub(super) type Arrive = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
+/// Shows a card or a row, by id, on its page.
+pub(super) type GoTo = Rc<dyn Fn(Section, SharedString, &mut Window, &mut App)>;
+
+/// How long the page keeps scrolling to a row it goes to: until "More
+/// options" has opened over it.
+const ARRIVE: Duration = Duration::from_millis(400);
+
 /// One select on a settings page, kept while Settings is open: a select
 /// owns its popup state, so it cannot be rebuilt each frame. `on_change`
 /// is the page's latest handler.
@@ -96,6 +109,12 @@ pub(super) type MenuPlace = (usize, usize, bool, bool, Option<String>);
 /// and the confirmations Advanced opens.
 pub(super) struct PageSelects {
     selects: HashMap<&'static str, PageSelect>,
+    pub(super) folds: OpenFolds,
+    /// The card or row the page goes to, by id, and what scrolls there.
+    pub(super) goto: Option<SharedString>,
+    pub(super) arrive: Option<Arrive>,
+    /// What a search result's heading does.
+    pub(super) go: Option<GoTo>,
     pub(super) clear_cache: DialogHandle,
     pub(super) reset_all: DialogHandle,
     /// "Remove {server}?" and "Sign out of {server}?", for the saved
@@ -138,6 +157,10 @@ impl Default for PageSelects {
     fn default() -> Self {
         Self {
             selects: HashMap::new(),
+            folds: OpenFolds::default(),
+            goto: None,
+            arrive: None,
+            go: None,
             clear_cache: DialogHandle::new(false),
             reset_all: DialogHandle::new(false),
             remove_server: DialogHandle::new(false),
@@ -217,6 +240,8 @@ pub(crate) struct SettingsView {
     search: Entity<InputState>,
     focus: FocusHandle,
     pub(super) selects: PageSelects,
+    /// Where each page is scrolled to.
+    scrolls: [ScrollHandle; Section::ALL.len()],
     _subscriptions: Vec<Subscription>,
 }
 
@@ -246,13 +271,22 @@ impl SettingsView {
         // What the style actions did shows in the window's toasts (spec
         // §1.3), over the panel.
         cx.set_global(super::style_library::StyleToasts(toasts));
+        let view = cx.weak_entity();
+        let selects = PageSelects {
+            go: Some(Rc::new(move |section, id, window, cx| {
+                view.update(cx, |this, cx| this.show_at(section, id, window, cx))
+                    .ok();
+            })),
+            ..PageSelects::default()
+        };
         Self {
             main: main.downgrade(),
             section,
             sections_open: false,
             search,
             focus: cx.focus_handle(),
-            selects: PageSelects::default(),
+            selects,
+            scrolls: std::array::from_fn(|_| ScrollHandle::new()),
             _subscriptions: subscriptions,
         }
     }
@@ -261,6 +295,7 @@ impl SettingsView {
     pub(crate) fn show(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
         self.sections_open = false;
         self.section = section;
+        self.selects.goto = None;
         if !self.query(cx).is_empty() {
             self.search
                 .update(cx, |search, cx| search.set_value("", window, cx));
@@ -268,16 +303,40 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Shows the rows matching `query`, as typed in the search field
-    /// (#1626).
-    pub(crate) fn search_for(
+    /// Shows the card or row `id` on `section`'s page: opens the "More
+    /// options" it is behind and scrolls to it.
+    pub(crate) fn show_at(
         &mut self,
-        query: SharedString,
+        section: Section,
+        id: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.search
-            .update(cx, |search, cx| search.set_value(query, window, cx));
+        self.show(section, window, cx);
+        self.selects.goto = Some(id.clone());
+        let scroll = self.scrolls[section.index()].clone();
+        let gap = UiTheme::read(cx).space(4.);
+        self.selects.arrive = Some(Rc::new(move |bounds, window, _| {
+            let mut offset = scroll.offset();
+            offset.y = (offset.y - (bounds.top() - scroll.bounds().top()) + gap)
+                .clamp(-scroll.max_offset().y, Pixels::ZERO);
+            if offset != scroll.offset() {
+                scroll.set_offset(offset);
+                window.refresh();
+            }
+        }));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ARRIVE).await;
+            this.update(cx, |this, _| {
+                if this.selects.goto.as_ref() == Some(&id) {
+                    this.selects.goto = None;
+                }
+            })
+            .ok();
+        })
+        .detach();
+        // The heading pressed is gone; keys go on in Settings.
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -469,6 +528,7 @@ impl Render for SettingsView {
                 .child(
                     ScrollArea::new(("settings.page", section.index()))
                         .aria_label(section.label())
+                        .track_scroll(&self.scrolls[section.index()])
                         .size_full()
                         .child(page),
                 )
@@ -528,17 +588,17 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// Opens Settings on the rows matching `query` (#1626): the search
-    /// shows a whole group when its title matches.
-    pub(crate) fn open_settings_search(
+    /// Opens Settings at one card or row, by id, unfolded and in view.
+    pub(crate) fn open_settings_at(
         &mut self,
-        query: SharedString,
+        section: Section,
+        id: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_settings(Section::Notifications, window, cx);
+        self.open_settings(section, window, cx);
         if let Some(view) = &self.settings_host.view {
-            view.update(cx, |view, cx| view.search_for(query, window, cx));
+            view.update(cx, |view, cx| view.show_at(section, id.into(), window, cx));
         }
     }
 

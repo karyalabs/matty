@@ -585,6 +585,16 @@ pub mod test_support {
         sent_to_tray
     }
 
+    /// How many settings there are, how many are behind "More options", and
+    /// those the search doesn't find by their title.
+    pub fn unfound_settings(
+        view: &AnyView,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (usize, usize, Vec<String>) {
+        main(view).update(cx, |main, cx| main.unfound_settings_for_tests(window, cx))
+    }
+
     /// Whether the main window's sidebar marks `id` unread.
     pub fn is_unread(view: &AnyView, id: &str, cx: &App) -> bool {
         view.clone()

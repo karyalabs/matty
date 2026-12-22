@@ -310,7 +310,7 @@ mod priority;
 mod quick_switch;
 mod recent_notifications;
 mod servers;
-mod settings_pages;
+pub(crate) mod settings_pages;
 mod settings_view;
 mod slash;
 pub(crate) mod sounds;
@@ -3939,7 +3939,12 @@ impl MainWindow {
             let main = cx.weak_entity();
             let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
                 main.update(cx, |this, cx| {
-                    this.open_settings_search(crate::t!("prefs-reminders"), window, cx)
+                    this.open_settings_at(
+                        settings_pages::Section::Notifications,
+                        "preferences.reply-reminders",
+                        window,
+                        cx,
+                    )
                 })
                 .ok();
             });
@@ -10948,7 +10953,12 @@ impl MainWindow {
             );
             self.mention_lists
                 .update(cx, |input, cx| input.set_value(typed, window, cx));
-            self.open_settings_search(crate::t!("prefs-mention-lists"), window, cx);
+            self.open_settings_at(
+                settings_pages::Section::Messages,
+                "preferences.mention-lists",
+                window,
+                cx,
+            );
             if cut {
                 Some(crate::t!("notice-mention-list-cut"))
             } else {
