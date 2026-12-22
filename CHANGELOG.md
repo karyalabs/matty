@@ -17,6 +17,8 @@ Fixed, Removed.
 
 ### Changed
 
+- A message's menu is shorter and the same everywhere: in a channel, in a thread, in split view, in a pop-out window, on right-click and from **More actions** on the hover toolbar. **Pin to channel** and **Reply with a saved reply** are now under **More**, and so is what was in **Copy and view options**: **Copy as**, **View source** and saving code or a table to a file. **P** still pins a selected message.
+- In a thread, what concerns the whole thread, such as **Copy thread** and **Links in this thread**, is under **More › This thread**.
 - Searching Settings also finds a setting by its choices, by a shortcut's keys and by other words for it: "font", "theme", "24", "telemetry", "toolbar", "language" or "ctrl+k". Each result says which page and card it is on.
 - **Settings › Keyboard** lists the keys for a selected message in a group of their own.
 - A message that wasn't sent says why, such as "This channel is archived.", under the message and in the list of messages waiting to send.
@@ -24,6 +26,8 @@ Fixed, Removed.
 
 ### Fixed
 
+- A message in a thread can do what it can in a channel. You can edit and delete the thread's first message there, and its menu now also has following, replying with a saved reply, ticking tasks, selecting from here to newest, saving code or a table to a file, searching the day, moving, reporting, opening an issue and the actions of your server's Apps. **Shift+U** marks a thread read up to the selected reply.
+- The menu of a message that wasn't sent has **Retry** in a channel too.
 - Every row of the channel and message menus works in split view's second pane and in pop-out windows. Muting, copying the channel's link, managing members, edit history, reporting and saving a file, among others, did nothing there.
 - A message you hold until someone is online, schedule on this computer or set aside from a second pane or pop-out is kept for that channel and server. It was lost. If a message can't be kept, it goes back in the message box and Matty says so.
 - A pop-out window keeps focus when what you choose in it, such as **Mute channel**, doesn't open anything in the main window. When the main window shows another server and that is what's in the way, the pop-out says so.

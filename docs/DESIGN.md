@@ -337,11 +337,9 @@ machine falls back to Plex, and Settings says so.
   primary button and never blocks the window.
 - **Post actions** live in the hover toolbar: add reaction, reply in
   thread, save (the bookmark fills when saved) and a More menu. Add
-  reaction opens a menu of the six quick reactions with the user's own
-  checked, until the emoji data arrives for the full picker. More holds
-  Copy text, Pin/Unpin, Save/Unsave and, on the user's own posts, Edit and
-  Delete. Reactions, saves and pins apply in the view at once and a chip
-  that drops to zero disappears. Delete asks in an alert dialog whose
+  reaction opens the emoji picker beside the button. More opens the
+  message's menu, the same one as a right-click. Reactions, saves and pins
+  apply in the view at once and a chip that drops to zero disappears. Delete asks in an alert dialog whose
   button says Delete (PLAN §4.5); nothing destructive happens from a menu
   alone.
 - **Composer feedback** (PLAN §4.3): Enter or the send button appends the
@@ -659,20 +657,22 @@ machine falls back to Plex, and Settings says so.
   the emoji picker, P pins, S saves, U marks unread from there. Keys with a
   modifier stay with the keymap, and nothing fires while no post is
   selected, so ordinary typing is never stolen.
-- **Message context menu** (PLAN §4.2): right-clicking a message selects it
-  and opens a gpuicn `Menu` at the pointer with Reply in thread and Add
-  reaction, then the toolbar's More items (Copy text, Pin, Save) plus Mark
-  as unread, and Edit and Delete on your own posts (`design-41`). The menu
-  returns focus to the transcript when it closes, so the selection keys
-  keep working, and Escape then hands focus back to the composer.
+- **Message menu** (PLAN §4.2): one gpuicn `Menu`, built in
+  `post_menu.rs`, for the channel, the thread pane, split view's second pane
+  and pop-outs. A right-click selects the message and opens it at the
+  pointer (`design-41`); Shift+F10 and the hover toolbar's More open the
+  same one. Its own rows stay few and in this order: Reply in thread, Add
+  reaction, Forward, Save, Mark as unread, Remind me; Copy text, Copy link;
+  Edit, More, Delete. A new row goes into More, where Pin comes first. What
+  one place leaves out is in `EXCEPTIONS` there, and a test holds the menus
+  to it. The menu returns focus to the transcript when it closes, so the
+  selection keys keep working, and Escape then hands focus back to the
+  composer.
 - **Thread pane selection** (PLAN §4.3): the thread transcript takes the
   same keyboard selection as the channel. Shift+Tab from the reply composer
   selects the newest reply, Up and Down move over the root and replies and
   skip the replies divider, and Escape returns to the composer. A
-  right-click selects the row and opens a smaller menu: an Add reaction
-  submenu with the quick reactions, Copy text, and Retry and Delete on a
-  reply that never reached the server (`design-42`). Pin and Save stay on
-  the channel row until sync can act on a thread post.
+  right-click selects the row and opens the message menu.
 - **Older messages** (PLAN §4.2): the transcript's first row belongs to the
   channel's history. When it scrolls into view the channel asks sync for an
   older page (`ChannelEvent::NearTop`, once per page) and shows a spinner
