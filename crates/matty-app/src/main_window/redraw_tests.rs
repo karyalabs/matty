@@ -420,8 +420,6 @@ fn a_server_event_leaves_an_open_thread_alone(cx: &mut TestAppContext) {
             (name, format!("{views}, pane, thread"))
         }
         "a picture" => (name, format!("{views}, pane x2, thread x2")),
-        // The thread learns of the status above with the next profiles.
-        "users, same" => (name, "window, pane, thread".into()),
         _ => (name, views.to_owned()),
     });
     let expected: Vec<_> = expected.iter().map(|(n, v)| (*n, v.as_str())).collect();
