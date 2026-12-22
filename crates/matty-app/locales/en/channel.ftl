@@ -122,6 +122,7 @@ chan-save-table-first = Saved the first table as { $file }.
 chan-save-table-failed = Could not save the table. Try another folder.
 chan-save-code = Save code as a file…
 chan-next-unread = Next unread: { $channel }
+chan-next-unread-tip = Go to the next unread
 chan-next-unread-mentions = Next unread: { $channel } · { $count ->
     [one] 1 mention
    *[other] { $count } mentions

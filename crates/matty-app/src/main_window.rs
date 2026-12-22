@@ -636,6 +636,9 @@ pub struct MainWindow {
     /// The channel Alt+Shift+Up/Down last reached: while it is open,
     /// Escape reads it and moves on to the next unread (#223).
     triaging: Option<gpui_kit::SharedString>,
+    /// Where the unread steps have been, by team, while it stays unread:
+    /// each is visited once before the walk moves on to other teams.
+    triage_walk: Vec<(Option<SharedString>, SharedString)>,
     /// Triage moved to another server: its first (or last) unread channel
     /// opens once its sidebar is here (#223).
     triage_on_load: Option<crate::sidebar::Step>,
@@ -1938,6 +1941,7 @@ impl MainWindow {
             reading_down: None,
             members_asked: None,
             triaging: None,
+            triage_walk: Vec::new(),
             triage_on_load: None,
             link_asked: None,
             others_asked: None,

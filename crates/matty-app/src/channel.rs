@@ -5715,15 +5715,17 @@ impl ChannelView {
                     )
                 }
             };
-            let keys = crate::actions::shortcut_for("Next unread channel"); // i18n-ignore: a keymap label
             return end
                 .flex()
                 .justify_center()
                 .px(scaled(&theme, metrics::GUTTER))
                 .pt(theme.space(2.))
-                .child(
+                .child(style::tipped(
+                    "channel.next-unread.tip",
+                    // i18n-ignore: keymap action name
+                    actions::tooltip_text(&t!("chan-next-unread-tip"), "Next unread channel"),
                     Button::new("channel.next-unread")
-                        .variant(ButtonVariant::Outline)
+                        .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Sm)
                         .aria_label(label.clone())
                         .child(
@@ -5732,13 +5734,10 @@ impl ChannelView {
                                 .text_color(theme.colors.muted_foreground),
                         )
                         .child(label)
-                        .when_some(keys.filter(|_| !gpui_kit::is_mobile()), |button, keys| {
-                            button.child(crate::ui::kbd::Kbd::new(keys))
-                        })
                         .on_click(cx.listener(|_, _, _, cx| {
                             cx.emit(ChannelEvent::OpenNextUnread);
                         })),
-                )
+                ))
                 .into_any_element();
         }
         let row = div()

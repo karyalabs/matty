@@ -546,20 +546,29 @@ impl SidebarModel {
     }
 
     /// The nearest unread row past the selection in `step`'s direction,
-    /// without wrapping at the ends; from no selection, the first (or
-    /// last) unread row. Muted channels never count as unread.
-    pub fn unread_ahead(&self, step: Step) -> Option<SharedString> {
-        let order: Vec<&ChannelRow> = self.rows().collect();
+    /// then on from the other end, leaving out the selection itself and
+    /// what `skip` names; from no selection, the first (or last) one.
+    /// Muted channels never count as unread.
+    pub fn next_unread(
+        &self,
+        step: Step,
+        skip: impl Fn(&SharedString) -> bool,
+    ) -> Option<SharedString> {
+        let rows: Vec<&ChannelRow> = self.rows().collect();
         let at = self
             .selected
             .as_ref()
-            .and_then(|id| order.iter().position(|row| &row.id == id));
-        let unread = |row: &&&ChannelRow| row.unread && !row.muted;
-        match (at, step) {
-            (None, Step::Next) => order.iter().find(unread),
-            (None, Step::Previous) => order.iter().rev().find(unread),
-            (Some(at), Step::Next) => order[at + 1..].iter().find(unread),
-            (Some(at), Step::Previous) => order[..at].iter().rev().find(unread),
+            .and_then(|id| rows.iter().position(|row| &row.id == id));
+        let (before, after) = match at {
+            Some(at) => (&rows[..at], &rows[at + 1..]),
+            None => (&rows[..0], &rows[..]),
+        };
+        let unread = |row: &&&ChannelRow| {
+            row.unread && !row.muted && self.selected.as_ref() != Some(&row.id) && !skip(&row.id)
+        };
+        match step {
+            Step::Next => after.iter().chain(before).find(unread),
+            Step::Previous => before.iter().rev().chain(after.iter().rev()).find(unread),
         }
         .map(|row| row.id.clone())
     }
@@ -4499,16 +4508,28 @@ mod tests {
     }
 
     #[test]
-    fn unread_ahead_stops_at_the_ends() {
+    fn the_next_unread_wraps_and_leaves_out_the_selection() {
         // b and e are unread; the others are read or muted.
-        assert_eq!(model("a").unread_ahead(Step::Next).as_deref(), Some("b"));
-        assert_eq!(model("b").unread_ahead(Step::Next).as_deref(), Some("e"));
-        assert_eq!(model("e").unread_ahead(Step::Next), None);
-        assert_eq!(model("b").unread_ahead(Step::Previous), None);
+        let next = |from: &str, step| model(from).next_unread(step, |_| false);
+        assert_eq!(next("a", Step::Next).as_deref(), Some("b"));
+        assert_eq!(next("b", Step::Next).as_deref(), Some("e"));
+        assert_eq!(next("e", Step::Next).as_deref(), Some("b"), "round the end");
+        assert_eq!(next("b", Step::Previous).as_deref(), Some("e"));
+        assert_eq!(
+            model("e").next_unread(Step::Next, |id| id == "b"),
+            None,
+            "never the open channel, and never one left out"
+        );
         let mut fresh = model("a");
         fresh.selected = None;
-        assert_eq!(fresh.unread_ahead(Step::Next).as_deref(), Some("b"));
-        assert_eq!(fresh.unread_ahead(Step::Previous).as_deref(), Some("e"));
+        assert_eq!(
+            fresh.next_unread(Step::Next, |_| false).as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            fresh.next_unread(Step::Previous, |_| false).as_deref(),
+            Some("e")
+        );
     }
 
     /// #124: the Threads entry shows its mentions as channel rows do,

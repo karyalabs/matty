@@ -24,7 +24,7 @@ Muted channels fade and don't notify you. Hover an unread channel for a **peek**
 ## Keys for getting around
 
 - [[Alt+Up]] and [[Alt+Down]]: previous and next channel in the sidebar.
-- [[Alt+Shift+Up]] and [[Alt+Shift+Down]]: previous and next unread channel.
+- [[Alt+Shift+Up]] and [[Alt+Shift+Down]]: previous and next unread channel. Matty finishes this team, Threads included, before it goes on to your other teams and servers.
 - [[Alt+Left]] and [[Alt+Right]] (on a Mac, [[Cmd+[]] and [[Cmd+]]]): back and forward through the channels you visited.
 - [[Ctrl+Alt+Up]] and [[Ctrl+Alt+Down]]: previous and next team. [[Ctrl+Alt+1]] to [[Ctrl+Alt+9]] go to a team by its place, and [[Ctrl+1]] to [[Ctrl+9]] to a server.
 - [[Ctrl+Tab]] and [[Ctrl+Shift+Tab]]: next and previous server (Ctrl on a Mac too).

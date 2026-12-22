@@ -311,3 +311,40 @@ fn close_read_conversations_keeps_the_unread_ones(cx: &mut gpui_kit::TestAppCont
     // The unread one stays.
     assert_eq!(rows(&mut cx), vec!["Lena Fischer".to_owned()]);
 }
+
+/// Next unread finishes this team before it leaves: the channels below, the
+/// ones above, then its unread threads, and only then the next team. The
+/// line at the end of the channel names the same place.
+#[gpui_kit::test]
+fn next_unread_finishes_this_team_first(cx: &mut gpui_kit::TestAppContext) {
+    matty_app::preview::set("1".into());
+    cx.update(matty_app::test_support::init);
+    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let cx = &mut cx;
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
+    cx.update(|window, _| window.activate_window());
+    // Threads stays unread (opening it reads nothing), and still the walk
+    // moves on to Design Guild after it.
+    for place in [
+        "town-square",
+        "help-desk",
+        "Lena Fischer, 🎧 Focusing",
+        "design",
+        "Priya Nair, 📆 In a meeting",
+        "Threads",
+        "critique",
+    ] {
+        cx.simulate_keystrokes("alt-shift-down");
+        cx.run_until_parked();
+        assert_eq!(current(cx), vec![place.to_owned()]);
+        if place.starts_with("Priya") {
+            let all = labels(cx);
+            assert!(
+                all.iter()
+                    .any(|label| label == "Next unread: Threads · 1 mention"),
+                "{all:?}"
+            );
+        }
+    }
+}

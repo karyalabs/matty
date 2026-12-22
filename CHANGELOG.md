@@ -17,6 +17,7 @@ Fixed, Removed.
 
 ### Changed
 
+- **Next unread** (Alt+Shift+Down, and the line at the end of a channel) finishes this team before it moves to another team or server: the channels below, then the ones above, then Threads. What you keep unread is visited once, so it doesn't hold you there. The line is quieter, and its key is in its tooltip.
 - The message box shows fewer buttons: bold, italic, strikethrough, text style, link, code, quote, the two lists and priority. Code block, checklist, table, date, burn-on-read, preview, saved replies and help are behind **…** at the end of the bar. The **@** button is gone; type @ to mention someone. With the bar hidden, the command palette also saves, edits, pins and deletes saved replies.
 - A message's menu is shorter and the same everywhere: in a channel, in a thread, in split view, in a pop-out window, on right-click and from **More actions** on the hover toolbar. **Pin to channel** and **Reply with a saved reply** are now under **More**, and so is what was in **Copy and view options**: **Copy as**, **View source** and saving code or a table to a file. **P** still pins a selected message.
 - In a thread, what concerns the whole thread, such as **Copy thread** and **Links in this thread**, is under **More › This thread**.

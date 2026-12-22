@@ -1,6 +1,6 @@
-//! Keyboard triage (#223): Alt+Shift+Up/Down walk the unread channels and
-//! carry on into the next team with unreads when the team on screen has
-//! none left that way, then into the next server with unreads. While a channel reached that way is open, Escape
+//! Keyboard triage (#223): Alt+Shift+Up/Down walk the unread channels of
+//! the team on screen, round the end of the list, then its unread threads,
+//! and only then the next team with unreads and the next server. While a channel reached that way is open, Escape
 //! reads it and moves on to the next unread one. Cmd/Ctrl+Shift+A shows
 //! the unread digest.
 
@@ -9,17 +9,21 @@ use gpui_kit::{Context, SharedString, Window};
 use super::MainWindow;
 use crate::channel::{NextUnread, UnreadPlace};
 use crate::right_pane::RightPaneContent;
-use crate::sidebar::Step;
+use crate::sidebar::{Step, THREADS_ID};
+use crate::t;
 
 impl MainWindow {
-    /// The next unread channel in `step`'s direction, where
-    /// [`Self::unread_destination`] says: in this team, then in the
-    /// nearest team on the rail with unreads, then on the nearest server
-    /// with unreads, then wrapping round this team's own.
+    /// Goes where [`Self::unread_destination`] says; with nothing left to
+    /// show but what this walk already reached, starts over in this team.
     pub(super) fn step_unread(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         let mut destination = self.unread_destination(step, cx);
-        if let Some(Destination::Channel(id)) = destination {
-            return self.triage_to(id, window, cx);
+        match destination {
+            Some(Destination::Channel(id)) => return self.triage_to(id, window, cx),
+            Some(Destination::Threads) => {
+                self.walked(THREADS_ID.into(), cx);
+                return self.show_threads(cx);
+            }
+            _ => {}
         }
         if let Some(Destination::Team(..)) = destination {
             if self.triage_other_team(step, window, cx) {
@@ -35,21 +39,38 @@ impl MainWindow {
                 return;
             }
         }
-        let wrapped = self.sidebar.read(cx).shown().neighbor(step, true);
+        let wrapped = self.sidebar.read(cx).shown().next_unread(step, |_| false);
         if let Some(id) = wrapped {
+            self.triage_walk.clear();
             self.triage_to(id, window, cx);
         }
     }
 
     /// Where the next (or previous) unread step goes, in the one order the
     /// shortcut and the end of the channel's Next unread button share
-    /// (#2168): the nearest unread channel ahead in this team, the nearest
-    /// other team with unreads, the nearest other server with unreads,
-    /// then this team's own unreads from the other end.
+    /// (#2168): the nearest unread channel of this team in that direction,
+    /// round the end of the list; its unread threads; the nearest other
+    /// team with unreads; the nearest other server with unreads.
+    ///
+    /// What this walk reached and is still unread (kept unread by hand, or
+    /// Threads, which reads nothing by itself) comes last, so it never
+    /// keeps the walk from moving on.
     pub(super) fn unread_destination(&self, step: Step, cx: &gpui_kit::App) -> Option<Destination> {
-        let sidebar = self.sidebar.read(cx);
-        if let Some(id) = sidebar.shown().unread_ahead(step) {
+        let shown = self.sidebar.read(cx).shown();
+        let team = self.current_team(cx);
+        let walked = |id: &str| {
+            self.triage_walk
+                .iter()
+                .any(|(in_team, seen)| *in_team == team && seen.as_ref() == id)
+        };
+        if let Some(id) = shown.next_unread(step, |id| walked(id)) {
             return Some(Destination::Channel(id));
+        }
+        if shown.unread_threads.max(shown.thread_mentions) > 0
+            && !self.threads_open
+            && !walked(THREADS_ID)
+        {
+            return Some(Destination::Threads);
         }
         if let Some(team) = self.unread_team(step, cx) {
             return Some(Destination::Team(team));
@@ -57,14 +78,38 @@ impl MainWindow {
         if let Some(index) = self.unread_server(step, cx) {
             return Some(Destination::Server(index));
         }
-        sidebar
-            .shown()
-            .neighbor(step, true)
-            .map(Destination::Channel)
+        shown.next_unread(step, |_| false).map(Destination::Channel)
+    }
+
+    /// Notes that this walk reached `id` in the team on screen.
+    fn walked(&mut self, id: SharedString, cx: &gpui_kit::App) {
+        let place = (self.current_team(cx), id);
+        if !self.triage_walk.contains(&place) {
+            self.triage_walk.push(place);
+        }
+    }
+
+    /// Drops what has been read since the walk reached it, so what comes in
+    /// there later counts again.
+    fn settle_walk(&mut self, cx: &gpui_kit::App) {
+        if self.triage_walk.is_empty() {
+            return;
+        }
+        let team = self.current_team(cx);
+        let model = self.sidebar.read(cx).model();
+        self.triage_walk.retain(|(in_team, id)| {
+            *in_team != team
+                || if id.as_ref() == THREADS_ID {
+                    model.unread_threads.max(model.thread_mentions) > 0
+                } else {
+                    model.row(id).is_some_and(|row| row.unread)
+                }
+        });
     }
 
     /// Passes [`Self::next_unread_offer`] to the open channel.
     pub(super) fn offer_next_unread(&mut self, cx: &mut Context<Self>) {
+        self.settle_walk(cx);
         let next = self.next_unread_offer(cx);
         self.channel
             .update(cx, |view, cx| view.set_next_unread(next, cx));
@@ -83,6 +128,11 @@ impl MainWindow {
                     place: UnreadPlace::Channel,
                 })
             }
+            Destination::Threads => Some(NextUnread {
+                name: t!("sidebar-threads"),
+                mentions: shown.thread_mentions,
+                place: UnreadPlace::Channel,
+            }),
             Destination::Team(id) => {
                 let rail = self.teams_model.read(cx);
                 let team = rail.teams().iter().find(|team| team.id == id)?;
@@ -113,7 +163,7 @@ impl MainWindow {
         };
         let mut shown = self.sidebar.read(cx).shown().into_owned();
         shown.selected = None;
-        let first = shown.unread_ahead(step);
+        let first = shown.next_unread(step, |_| false);
         match first {
             Some(id) => self.triage_to(id, window, cx),
             None => {
@@ -140,7 +190,7 @@ impl MainWindow {
         // first (or last) unread channel.
         let mut shown = self.sidebar.read(cx).shown().into_owned();
         shown.selected = None;
-        let first = shown.unread_ahead(step);
+        let first = shown.next_unread(step, |_| false);
         match first {
             Some(id) => {
                 self.triage_to(id, window, cx);
@@ -185,6 +235,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.walked(id.clone(), cx);
         self.open_channel(id.clone(), window, cx);
         self.triaging = Some(id);
     }
@@ -202,11 +253,12 @@ impl MainWindow {
     }
 }
 
-/// Where an unread step goes: a channel in the team on screen, another
-/// team, or another server.
+/// Where an unread step goes: a channel in the team on screen, its
+/// Threads, another team, or another server.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Destination {
     Channel(SharedString),
+    Threads,
     Team(SharedString),
     Server(usize),
 }
