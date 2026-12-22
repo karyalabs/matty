@@ -19,6 +19,12 @@ Fixed, Removed.
 
 - A message's menu is shorter and the same everywhere: in a channel, in a thread, in split view, in a pop-out window, on right-click and from **More actions** on the hover toolbar. **Pin to channel** and **Reply with a saved reply** are now under **More**, and so is what was in **Copy and view options**: **Copy as**, **View source** and saving code or a table to a file. **P** still pins a selected message.
 - In a thread, what concerns the whole thread, such as **Copy thread** and **Links in this thread**, is under **More › This thread**.
+- **Settings** is shorter. Each page shows what most people change, and the rest of a card is behind **More options**, which says how many of its settings you changed. **Notifications** has six cards instead of nineteen. Nothing was removed, and search finds every setting; select a result's heading to go to it on its page.
+- In **Settings**, a small screen icon marks a setting that stays on this computer in a card that is synced with your account.
+- The sidebar's settings, **Group unread channels separately**, **Collapse categories with unread channels** and **Direct messages in the sidebar**, are in **Settings › Appearance**, with the names, color tags and category rules you made.
+- A channel's **Notification preferences** shows what you usually want: what to notify you about, mute, replies in threads you follow and the sound. **Use my default** says what your default is. The rest is under **More options**, which opens by itself when you changed something there.
+- **Welcome to Matty** is one card instead of five steps, with the choice of light or dark. It still says that Matty counts itself anonymously and where to turn that off.
+- The sign-in page links to the demo, for a look at Matty without a server.
 - Searching Settings also finds a setting by its choices, by a shortcut's keys and by other words for it: "font", "theme", "24", "telemetry", "toolbar", "language" or "ctrl+k". Each result says which page and card it is on.
 - **Settings › Keyboard** lists the keys for a selected message in a group of their own.
 - A message that wasn't sent says why, such as "This channel is archived.", under the message and in the list of messages waiting to send.

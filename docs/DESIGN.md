@@ -561,7 +561,12 @@ machine falls back to Plex, and Settings says so.
   left and the open section's rows on the right, built from gpuicn `Item`
   and `ItemGroup`. Cmd/Ctrl+, opens it; Cmd/Ctrl+W, Escape, its close
   button and a click beside it close it. Groups have sentence case labels
-  and one "Synced" or "This computer only" tag. A setting the
+  and one "Synced" or "This computer only" tag; a row kept elsewhere than
+  its card says has a small screen or cloud icon beside its control. Rows
+  few people change fold behind the card's last row, "More options"
+  (gpuicn `Collapsible`), which says "2 changed" when some differ from
+  their defaults. The search shows folded rows, and a result's heading
+  goes to the row with its fold open. A setting the
   Mattermost account keeps is synced: message display (`display_settings/
   message_display`, `clean` or `compact`), clock (`use_military_time`),
   names (`name_format`: nickname, full name or username, falling back as
@@ -589,11 +594,13 @@ machine falls back to Plex, and Settings says so.
   limit, Enter saves. Leave uses the same alert dialog as the info pane
   and lands on the first remaining public channel.
 - **Notification preferences** per channel (PLAN §3 M1): the first entry
-  of the channel menu opens a dialog with a Mute switch, "Desktop
-  notifications" and "Mobile notifications" radio groups (Use my default,
-  All new messages, Mentions and direct messages, Nothing), and switches
-  for ignoring @channel mentions and marking unread for mentions only
-  (`design-32`). Changes apply on Save as one
+  of the channel menu opens a dialog with four controls: "Notify me
+  about" (Use my default, with what that is in brackets, All new messages,
+  Mentions and direct messages, Nothing), Mute channel, Replies in threads
+  I follow, and Sound. The rest, such as the phone's own level, ignoring
+  @channel mentions and marking unread for mentions only, is behind "More
+  options", which opens by itself when something there differs from the
+  default (`design-32`). Changes apply on Save as one
   `ChannelEvent::SetNotifications`, since Mattermost stores them on the
   membership in one call; the Mute switch and the info pane's Mute chip
   stay in step through `ChannelModel.muted`.
