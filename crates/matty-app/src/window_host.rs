@@ -333,8 +333,8 @@ pub(crate) trait WindowHost: Sized + 'static {
 
     /// Asks the server to remind the user of a post, and says when.
     fn remind(&mut self, post_id: &str, at: RemindAt, cx: &mut Context<Self>) {
-        if self.refused_offline("set reminder", cx) {
-            // i18n-ignore: an action for the offline notice
+        let action = "set reminder"; // i18n-ignore: an action key
+        if self.refused_offline(action, cx) {
             return;
         }
         let Some(live) = self.live() else {
@@ -353,7 +353,7 @@ pub(crate) trait WindowHost: Sized + 'static {
         let action = if acknowledged {
             "acknowledge"
         } else {
-            "remove acknowledgement" // i18n-ignore: an action for the offline notice
+            "remove acknowledgement" // i18n-ignore: an action key
         };
         if !self.refused_offline(action, cx) {
             self.send(Command::Acknowledge {
@@ -396,8 +396,8 @@ pub(crate) trait WindowHost: Sized + 'static {
 
     /// Asks the server for a file's public link; it's copied when it comes.
     fn copy_public_link(&mut self, file_id: &SharedString, cx: &mut Context<Self>) {
-        if self.live().is_none() || self.refused_offline("get a public link", cx) {
-            // i18n-ignore: an action for the offline notice
+        let action = "get a public link"; // i18n-ignore: an action key
+        if self.live().is_none() || self.refused_offline(action, cx) {
             return;
         }
         *self.asked_public_link() = Some(file_id.clone());

@@ -158,8 +158,8 @@ impl WindowHost for MainWindow {
 
     /// Marks the channel unread from `post` on, here and on the server.
     fn mark_unread(&mut self, post: &str, cx: &mut Context<Self>) {
-        if self.refused_offline("mark unread", cx) {
-            // i18n-ignore: an action for the offline notice
+        let action = "mark unread"; // i18n-ignore: an action key
+        if self.refused_offline(action, cx) {
             return;
         }
         if let Some(live) = &self.live {
