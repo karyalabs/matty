@@ -939,6 +939,9 @@ impl PopOutView {
                 }
             });
         }
+        #[cfg(not(target_family = "wasm"))]
+        cx.on_app_quit(|this: &mut Self, cx| this.save_draft_on_quit(cx))
+            .detach();
         // Closing stops what this window held open with sync.
         cx.on_release(|this, _| {
             if let Some(live) = this.live.as_mut() {
@@ -999,6 +1002,27 @@ impl PopOutView {
         this.set_title(window, cx);
         this.remember_place(window, cx);
         this
+    }
+
+    /// The app is quitting: what was typed since the last save goes now.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn save_draft_on_quit(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = ()> + use<> {
+        let left = match &self.content {
+            Content::Channel(view) => view.update(cx, |view, cx| view.unsaved_draft(cx)),
+            Content::Thread(pane) => pane.update(cx, |pane, cx| pane.unsaved_draft(cx)),
+        };
+        let saved = self
+            .live
+            .as_ref()
+            .map(|live| live.save_on_quit(left.into_iter().collect()));
+        async move {
+            if let Some(saved) = saved {
+                saved.await;
+            }
+        }
     }
 
     /// Opens the channel or thread with sync, once the channel's sidebar
@@ -1480,6 +1504,9 @@ impl PopOutView {
             }
             if let Some((at_start, at_end, failed)) = update.history {
                 view.set_history(at_start, at_end, failed, cx);
+            }
+            if let Some(failed) = update.posts_failed {
+                view.set_load_failed(failed, cx);
             }
             if let Some(details) = update.details.take() {
                 view.set_details(details, cx);
@@ -2288,12 +2315,7 @@ impl PopOutView {
                     url: url.to_string(),
                 }
             }
-            ChannelEvent::SaveDraft(save) => matty_sync::Command::SaveDraft {
-                channel_id: save.key.channel_id.to_string(),
-                root_id: save.key.root_id.to_string(),
-                message: save.text.to_string(),
-                file_ids: live.file_ids(&save.files),
-            },
+            ChannelEvent::SaveDraft(save) => return live.save_draft(save),
             ChannelEvent::CancelUpload(id) => return live.cancel_upload(id),
             ChannelEvent::ViewImages(ids) => {
                 for (id, image) in live.full_images(ids) {
@@ -2358,6 +2380,7 @@ impl PopOutView {
             }
             ChannelEvent::NearTop => matty_sync::Command::LoadOlder { channel_id },
             ChannelEvent::NearBottom => matty_sync::Command::LoadNewer { channel_id },
+            ChannelEvent::LoadAgain => return live.load_again(),
             ChannelEvent::JumpMissing(post) => matty_sync::Command::LoadAround {
                 channel_id,
                 post_id: post.to_string(),
@@ -2880,12 +2903,7 @@ impl PopOutView {
                     url: url.to_string(),
                 }
             }
-            RightPaneEvent::SaveDraft(save) => matty_sync::Command::SaveDraft {
-                channel_id: save.key.channel_id.to_string(),
-                root_id: save.key.root_id.to_string(),
-                message: save.text.to_string(),
-                file_ids: live.file_ids(&save.files),
-            },
+            RightPaneEvent::SaveDraft(save) => return live.save_draft(save),
             RightPaneEvent::CancelUpload(id) => return live.cancel_upload(id),
             RightPaneEvent::ViewImages(ids) => {
                 for (id, image) in live.full_images(ids) {

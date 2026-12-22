@@ -4,7 +4,7 @@
 mod common;
 
 use common::{ME, connected, get, next, server};
-use matty_sync::{ChangeSet, Command, CommandError};
+use matty_sync::{ChangeSet, Command, CommandError, Connection};
 use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
@@ -190,4 +190,44 @@ async fn a_posts_edits_reach_the_server_in_the_order_they_were_made() {
         "Undo went {:?} after the edit, before its answer",
         arrived[1].1.duration_since(arrived[0].1)
     );
+}
+
+/// A channel whose posts the server didn't give says so; opening it again
+/// asks again, and a load that works takes it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_that_failed_to_load_can_be_asked_for_again() {
+    let server = server().await;
+    let posts = format!("/api/v4/users/{ME}/channels/c2/posts/unread");
+    Mock::given(method("GET"))
+        .and(path(posts))
+        .respond_with(ResponseTemplate::new(501))
+        .with_priority(1)
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    get(
+        &format!("users/{ME}/channels/c2/posts/unread"),
+        json!({"order": [], "posts": {}}),
+    )
+    .with_priority(2)
+    .mount(&server)
+    .await;
+    let (sync, changes) = connected(&server).await;
+    let open = || {
+        sync.send(Command::OpenChannel {
+            channel_id: "c2".into(),
+        })
+    };
+    open();
+    next(&changes, |c| {
+        matches!(c, ChangeSet::Connection(Connection::ChannelFailed { channel_id, .. })
+            if channel_id == "c2")
+    })
+    .await;
+    open();
+    next(&changes, |c| {
+        matches!(c, ChangeSet::Connection(Connection::ChannelLoaded { channel_id })
+            if channel_id == "c2")
+    })
+    .await;
 }

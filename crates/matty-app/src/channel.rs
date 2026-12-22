@@ -2106,6 +2106,18 @@ pub struct History {
     pub failed_newer: bool,
 }
 
+/// How the open channel's own posts are coming, which is not a page of its
+/// history: nothing was asked for by scrolling.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FirstLoad {
+    #[default]
+    Fine,
+    /// The server didn't give them. What was kept from before still shows.
+    Failed,
+    /// The user asked again.
+    Trying,
+}
+
 /// The Markdown a composer formatting shortcut wraps the selection in
 /// (PLAN §4.3): Cmd/Ctrl+B bold, +I italic, +Alt+K link (Mattermost's
 /// bindings), +Shift+X strikethrough and +Shift+C inline code (Slack's),
@@ -3275,6 +3287,8 @@ pub enum ChannelEvent {
     /// sync answers with `append_posts` and `set_history`. Fired once per
     /// page.
     NearBottom,
+    /// The channel's posts couldn't load and the user asks for them again.
+    LoadAgain,
     /// A jump named a post the loaded channel does not hold; sync loads the
     /// posts around it and the jump lands when the new snapshot arrives.
     JumpMissing(SharedString),
@@ -3934,6 +3948,7 @@ pub struct ChannelView {
     picking: Option<Vec<SharedString>>,
     /// The top and bottom rows' state: loading, at an edge, or failed.
     history: History,
+    first_load: FirstLoad,
     list_focus: gpui_kit::FocusHandle,
     delete: DialogHandle,
     /// "View source": the dialog, and the text it shows.
@@ -4837,6 +4852,7 @@ impl ChannelView {
             selected_at: Default::default(),
             picking: None,
             history: History::default(),
+            first_load: FirstLoad::default(),
             list_focus: cx.focus_handle(),
             delete: DialogHandle::new(false),
             source: DialogHandle::new(false),
@@ -4941,6 +4957,7 @@ impl ChannelView {
             self.picking = None;
             self.jumped_from = None;
             self.shown_posts = false;
+            self.first_load = FirstLoad::Fine;
             self.bookmarks_open = false;
             self.remember_position(cx);
             self.restore_position = model
@@ -5553,6 +5570,36 @@ impl ChannelView {
         self.notify_transcript(cx);
     }
 
+    /// The channel's own posts couldn't load, or came after all.
+    pub fn set_load_failed(&mut self, failed: bool, cx: &mut Context<Self>) {
+        self.set_first_load(
+            if failed {
+                FirstLoad::Failed
+            } else {
+                FirstLoad::Fine
+            },
+            cx,
+        );
+    }
+
+    fn load_again(&mut self, cx: &mut Context<Self>) {
+        self.set_first_load(FirstLoad::Trying, cx);
+        cx.emit(ChannelEvent::LoadAgain);
+    }
+
+    fn set_first_load(&mut self, state: FirstLoad, cx: &mut Context<Self>) {
+        if self.first_load == state {
+            return;
+        }
+        self.first_load = state;
+        let last = self.rows.len();
+        self.list.update(cx, |list, cx| {
+            list.remeasure_items(last.saturating_sub(1)..last, cx)
+        });
+        self.notify_transcript(cx);
+        cx.notify();
+    }
+
     /// The connection went down or came back: waiting sends read "Will
     /// send when back online" meanwhile (#195).
     pub fn set_away(&mut self, away: bool, cx: &mut Context<Self>) {
@@ -5755,7 +5802,12 @@ impl ChannelView {
     /// post, otherwise the newer page's progress.
     fn newer_row(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        if self.history.at_end {
+        let first_load = self
+            .history
+            .at_end
+            .then_some(self.first_load)
+            .filter(|load| *load != FirstLoad::Fine);
+        if self.history.at_end && first_load.is_none() {
             // Read to the end: the next unread channel, one click on
             // (#1857), unless the reader turned the link off.
             let shown = SettingsStore::try_global(cx)
@@ -5813,7 +5865,7 @@ impl ChannelView {
             .py(theme.space(3.))
             .text_size(theme.text(12.))
             .text_color(theme.colors.muted_foreground);
-        if self.history.loading_newer {
+        if self.history.loading_newer || first_load == Some(FirstLoad::Trying) {
             row.child(
                 Spinner::new("channel.newer.spinner")
                     .label(t!("chan-loading-newer"))
@@ -5821,17 +5873,22 @@ impl ChannelView {
             )
             .child(t!("chan-loading-newer-text"))
             .into_any_element()
-        } else if self.history.failed_newer {
+        } else if self.history.failed_newer || first_load.is_some() {
             row.child(t!("chan-newer-failed"))
                 .child(
-                    Button::new("channel.newer.retry")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Sm)
-                        .label(t!("chan-retry"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.history.failed_newer = false;
-                            this.request_newer(cx);
-                        })),
+                    div().debug_selector(|| "channel.newer.retry".into()).child(
+                        Button::new("channel.newer.retry")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .label(t!("chan-retry"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if first_load.is_some() {
+                                    return this.load_again(cx);
+                                }
+                                this.history.failed_newer = false;
+                                this.request_newer(cx);
+                            })),
+                    ),
                 )
                 .into_any_element()
         } else {
@@ -7281,9 +7338,17 @@ impl ChannelView {
         }));
     }
 
-    fn save_draft(&mut self, cx: &mut Context<Self>) {
+    /// What the composer holds that is not saved yet, now taken as saved.
+    pub(crate) fn unsaved_draft(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<crate::composer_draft::DraftSave> {
         self._draft_task = None;
-        if let Some(save) = self.draft.save(&self.composer, &self.tray, cx) {
+        self.draft.save(&self.composer, &self.tray, cx)
+    }
+
+    fn save_draft(&mut self, cx: &mut Context<Self>) {
+        if let Some(save) = self.unsaved_draft(cx) {
             cx.emit(ChannelEvent::SaveDraft(save));
         }
     }
@@ -12907,6 +12972,41 @@ impl ChannelView {
             )
     }
 
+    /// A channel whose posts the server didn't give, with none kept from
+    /// before: saying that it is new and empty would be wrong.
+    fn failed_channel(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let empty = style::empty_state(
+            LucideIcon::CircleAlert,
+            t!("chan-load-failed-title"),
+            t!("chan-load-failed-description"),
+            cx,
+        )
+        .content(
+            EmptyContent::new().child(
+                div().debug_selector(|| "channel.load-again".into()).child(
+                    Button::new("channel.load-again")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .label(t!("chan-load-again"))
+                        .on_click(cx.listener(|this, _, _, cx| this.load_again(cx))),
+                ),
+            ),
+        );
+        div()
+            .size_full()
+            .flex()
+            .items_end()
+            .justify_center()
+            .p(theme.space(6.))
+            .pb(theme.space(8.))
+            .child(
+                div()
+                    .max_w(scaled(&theme, metrics::EMPTY_MAX_WIDTH))
+                    .child(empty),
+            )
+    }
+
     /// A channel with no posts yet: its purpose and a way to bring people in.
     fn empty_channel(channel: &ChannelModel, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
@@ -13551,10 +13651,13 @@ impl ChannelView {
         }
         self.watch_sends(cx);
         self.prune_seen_mentions();
-        if channel.loading && channel.posts.is_empty() {
+        let trying = self.first_load == FirstLoad::Trying;
+        if (channel.loading || trying) && channel.posts.is_empty() {
             Self::loading(cx).into_any_element()
         } else if channel.posts.is_empty() && channel.offline {
             Self::offline_channel(&channel, cx).into_any_element()
+        } else if channel.posts.is_empty() && self.first_load == FirstLoad::Failed {
+            Self::failed_channel(cx).into_any_element()
         } else if channel.posts.is_empty() {
             Self::empty_channel(&channel, cx).into_any_element()
         } else {
@@ -17395,6 +17498,58 @@ mod tests {
             events.borrow().as_slice(),
             [ChannelEvent::Send { unfurl: false, .. }]
         ));
+    }
+
+    /// A channel whose posts the server didn't give says so, with a way to
+    /// ask again: over nothing it must not read as a new, empty channel, and
+    /// over kept messages the line is at their end.
+    #[gpui_kit::test]
+    fn a_channel_that_could_not_load_says_so(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let mut general = crate::preview::channel("general").unwrap();
+        let mut kept = general.clone();
+        kept.posts.truncate(2);
+        kept.first_unread = None;
+        general.posts.clear();
+        let (view, cx) =
+            cx.add_window_view(|window, cx| ChannelView::new(Some(general), "me", window, cx));
+        cx.simulate_resize(gpui_kit::size(px(800.), px(600.)));
+        let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+        cx.update(|_, cx| {
+            let asked = asked.clone();
+            cx.subscribe(&view, move |_, event, _| {
+                if matches!(event, ChannelEvent::LoadAgain) {
+                    asked.set(asked.get() + 1);
+                }
+            })
+            .detach();
+        });
+        let press = |id: &'static str, cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            let button = cx.debug_bounds(id).expect("a way to ask again").center();
+            cx.simulate_click(button, gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+        };
+        view.update(cx, |view, cx| view.set_load_failed(true, cx));
+        press("channel.load-again", cx);
+        assert_eq!(asked.get(), 1);
+        assert_eq!(
+            view.read_with(cx, |view, _| view.first_load),
+            FirstLoad::Trying
+        );
+        view.update_in(cx, |view, window, cx| {
+            view.set_model(Some(kept), window, cx);
+            view.set_history(true, true, false, cx);
+            view.set_load_failed(true, cx);
+        });
+        press("channel.newer.retry", cx);
+        assert_eq!(asked.get(), 2);
+        view.update(cx, |view, cx| view.set_load_failed(false, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("channel.newer.retry").is_none());
     }
 
     /// #114: a draft changed on another device replaces the composer only

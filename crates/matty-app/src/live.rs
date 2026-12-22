@@ -219,6 +219,8 @@ pub struct Live {
     /// When the user last viewed the open channel before opening it,
     /// read or not (#2038).
     viewed_before: Option<i64>,
+    /// The open channel's posts couldn't load.
+    posts_failed: bool,
     /// The post the "New messages" line sat above in what was last shown.
     shown_unread: Option<SharedString>,
     /// Ephemeral messages and interactive messages' waiting actions (#211).
@@ -674,6 +676,8 @@ pub struct Update {
     /// The open channel's history: whether its first post is loaded,
     /// whether it reaches the newest post, and whether the last page failed.
     pub history: Option<(bool, bool, bool)>,
+    /// Whether the open channel's own posts couldn't load, when that changed.
+    pub posts_failed: Option<bool>,
     /// A profile picture, custom emoji, team icon or outside image
     /// arrived, or the custom emoji changed; the windows redraw to show it.
     pub avatars: bool,
@@ -1314,6 +1318,7 @@ impl Live {
                 shown: None,
                 unread_since: None,
                 viewed_before: None,
+                posts_failed: false,
                 shown_unread: None,
                 interactive: Default::default(),
                 failed: Default::default(),
@@ -1369,6 +1374,47 @@ impl Live {
         if self.views.allows(&command) {
             self.sync.send(command);
         }
+    }
+
+    /// Saves what composers held when the app quits, and waits until sync
+    /// has it on disk: typing saves only after a pause, so the last words
+    /// would go.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn save_on_quit(
+        &self,
+        saves: Vec<crate::composer_draft::DraftSave>,
+    ) -> impl Future<Output = ()> + use<> {
+        let mut waiting = saves.len();
+        let changes = (waiting > 0).then(|| self.sync.subscribe());
+        for save in saves {
+            self.save_draft(&save);
+        }
+        async move {
+            let Some(changes) = changes else { return };
+            while waiting > 0
+                && let Ok(change) = changes.recv().await
+            {
+                if matches!(
+                    change,
+                    ChangeSet::Draft {
+                        saved_here: true,
+                        ..
+                    }
+                ) {
+                    waiting -= 1;
+                }
+            }
+        }
+    }
+
+    /// Gives sync a composer's draft to store.
+    pub fn save_draft(&self, save: &crate::composer_draft::DraftSave) {
+        self.send(Command::SaveDraft {
+            channel_id: save.key.channel_id.to_string(),
+            root_id: save.key.root_id.to_string(),
+            message: save.text.to_string(),
+            file_ids: self.file_ids(&save.files),
+        });
     }
 
     /// Remembers a tray file so its progress reaches the tray.
@@ -1566,6 +1612,7 @@ impl Live {
             });
         }
         self.posts = None;
+        self.posts_failed = false;
         self.reply_roots = Arc::from([]);
         self.shown = None;
         self.failed.clear();
@@ -1623,6 +1670,20 @@ impl Live {
             self.shown = Some(model.posts.clone());
         }
         model
+    }
+
+    /// Whether the open channel's posts couldn't load.
+    pub fn posts_failed(&self) -> bool {
+        self.posts_failed
+    }
+
+    /// Asks again for the open channel's posts, which couldn't load.
+    pub fn load_again(&self) {
+        if let Some(row) = &self.open {
+            self.send(Command::OpenChannel {
+                channel_id: row.id.to_string(),
+            });
+        }
     }
 
     /// The open channel's model as it stands, for a window that held back
@@ -4969,7 +5030,12 @@ impl Live {
                 channel_id,
                 root_id,
                 draft,
+                saved_here,
             } => {
+                // Its composer wrote it to the book before sync had it.
+                if *saved_here {
+                    return update;
+                }
                 let key =
                     crate::composer_draft::DraftKey::thread(channel_id.clone(), root_id.clone());
                 update.draft = Some((key, draft.clone()));
@@ -6059,6 +6125,14 @@ impl Live {
                     update.mfa_required = true;
                 }
                 Connection::SignedOut => update.signed_out = true,
+                Connection::ChannelFailed { channel_id, .. } if self.is_open(channel_id) => {
+                    self.posts_failed = true;
+                    update.posts_failed = Some(true);
+                }
+                Connection::ChannelLoaded { channel_id } if self.is_open(channel_id) => {
+                    self.posts_failed = false;
+                    update.posts_failed = Some(false);
+                }
                 _ => {}
             },
             _ => {}
@@ -10784,6 +10858,7 @@ pub(crate) mod tests {
             channel_id: "c1".into(),
             root_id: "r1".into(),
             draft: Some(Arc::new(draft)),
+            saved_here: false,
         });
         let (key, stored) = update.draft.unwrap();
         assert_eq!(key, crate::composer_draft::DraftKey::thread("c1", "r1"));
@@ -10793,6 +10868,49 @@ pub(crate) mod tests {
         assert!(upload.is_ready());
         assert_eq!(live.file_ids(std::slice::from_ref(&upload.id)), ["f1"]);
         assert_eq!(live.take_files(&[upload.id]).0, ["f1"]);
+    }
+
+    /// Sync answers a composer's save a moment later, when the user may have
+    /// typed more: only drafts from elsewhere reach the window.
+    #[test]
+    fn a_saves_own_answer_never_reaches_the_composer() {
+        let mut live = live();
+        let mut draft = |saved_here| {
+            live.apply(&ChangeSet::Draft {
+                channel_id: "c1".into(),
+                root_id: String::new(),
+                draft: Some(Arc::new(matty_api::models::Draft {
+                    message: "half".into(),
+                    ..Default::default()
+                })),
+                saved_here,
+            })
+            .draft
+        };
+        assert!(draft(true).is_none());
+        assert!(draft(false).is_some());
+    }
+
+    #[test]
+    fn a_failed_load_is_the_open_channels_until_it_loads() {
+        let mut live = live();
+        let failed = |id: &str| {
+            ChangeSet::Connection(Connection::ChannelFailed {
+                channel_id: id.into(),
+                error: "500".into(),
+            })
+        };
+        live.open(ChannelRow::new("c1", "c1", ChannelKind::Public));
+        assert_eq!(live.apply(&failed("c2")).posts_failed, None);
+        assert_eq!(live.apply(&failed("c1")).posts_failed, Some(true));
+        assert!(live.posts_failed());
+        let loaded = ChangeSet::Connection(Connection::ChannelLoaded {
+            channel_id: "c1".into(),
+        });
+        assert_eq!(live.apply(&loaded).posts_failed, Some(false));
+        live.apply(&failed("c1"));
+        live.open(ChannelRow::new("c2", "c2", ChannelKind::Public));
+        assert!(!live.posts_failed(), "another channel starts afresh");
     }
 
     #[test]

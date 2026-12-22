@@ -397,6 +397,38 @@ fn text_kept_in_a_pop_out_is_its_channels_and_servers(cx: &mut TestAppContext) {
     assert_eq!(active.window_id(), window.window_id(), "focus stays here");
 }
 
+/// Quitting in the middle of a sentence keeps it, in the main window and in
+/// a second pane: typing saves only after a pause.
+#[gpui_kit::test]
+fn quitting_saves_what_was_just_typed(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let second = split(&main, "general", cx);
+    let window = cx.update(|window, _| window.window_handle());
+    let first = main.read_with(cx, |this, _| this.channel.clone());
+    write(&first, "half a thought", window, cx);
+    write(&second, "another half", window, cx);
+    let drafts = |command: &Command| match command {
+        Command::SaveDraft {
+            channel_id,
+            message,
+            ..
+        } => Some(format!("{channel_id}: {message}")),
+        _ => None,
+    };
+    let (kept, pane) = main.update(cx, |this, cx| {
+        drop(this.save_drafts_on_quit(cx));
+        let sent = this.live.as_ref().unwrap().sent.borrow();
+        let kept: Vec<_> = sent.iter().filter_map(drafts).collect();
+        (kept, this.split.pane.clone().unwrap())
+    });
+    assert_eq!(kept, ["town: half a thought"]);
+    let kept = pane.update(cx, |pane, cx| {
+        drop(pane.save_draft_on_quit(cx));
+        pane.sent_for_tests(drafts)
+    });
+    assert_eq!(kept, ["general: another half"]);
+}
+
 /// Held messages go from a pop-out of another server over its own sync,
 /// and the one taken back leaves the list.
 #[gpui_kit::test]

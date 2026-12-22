@@ -2047,6 +2047,9 @@ impl MainWindow {
         #[cfg(not(target_family = "wasm"))]
         cx.on_app_quit(|this: &mut Self, _| this.clear_badge_on_quit())
             .detach();
+        #[cfg(not(target_family = "wasm"))]
+        cx.on_app_quit(|this: &mut Self, cx| this.save_drafts_on_quit(cx))
+            .detach();
         this.restore_split(window, cx);
         // `matty --offline` opens the last account's cache without a session;
         // otherwise a saved session opens it and connects (PLAN §6.6).
@@ -4876,8 +4879,11 @@ impl MainWindow {
                     _ => false,
                 };
                 let opened = self.pending_open.take_if(|pending| pending.id == model.id);
-                self.channel
-                    .update(cx, |view, cx| view.set_model(Some(*model), window, cx));
+                let failed = self.live.as_ref().is_some_and(Live::posts_failed);
+                self.channel.update(cx, |view, cx| {
+                    view.set_model(Some(*model), window, cx);
+                    view.set_load_failed(failed, cx);
+                });
                 if let Some((at_start, at_end, failed)) = opened.and_then(|pending| pending.history)
                 {
                     self.channel.update(cx, |view, cx| {
@@ -4928,6 +4934,10 @@ impl MainWindow {
                     view.set_history(at_start, at_end, failed, cx)
                 }),
             }
+        }
+        if let Some(failed) = update.posts_failed.filter(|_| !pending) {
+            self.channel
+                .update(cx, |view, cx| view.set_load_failed(failed, cx));
         }
         if let Some(name) = update.renamed.filter(|_| !pending) {
             self.channel
@@ -5868,8 +5878,11 @@ impl MainWindow {
         else {
             return;
         };
-        self.channel
-            .update(cx, |view, cx| view.set_model(Some(model), window, cx));
+        let failed = self.live.as_ref().is_some_and(Live::posts_failed);
+        self.channel.update(cx, |view, cx| {
+            view.set_model(Some(model), window, cx);
+            view.set_load_failed(failed, cx);
+        });
         self.refresh_channel_info(cx);
         if let Some((at_start, at_end, failed)) = pending.history {
             self.channel.update(cx, |view, cx| {
@@ -7363,6 +7376,11 @@ impl MainWindow {
                     live.send(matty_sync::Command::LoadNewer {
                         channel_id: id.to_string(),
                     });
+                }
+            }
+            ChannelEvent::LoadAgain => {
+                if let Some(live) = &self.live {
+                    live.load_again();
                 }
             }
             ChannelEvent::JumpMissing(post) => {

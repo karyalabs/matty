@@ -248,6 +248,7 @@ impl Live {
             shown: None,
             unread_since: None,
             viewed_before: None,
+            posts_failed: false,
             shown_unread: None,
             failed: Default::default(),
             queued: self.queued.clone(),

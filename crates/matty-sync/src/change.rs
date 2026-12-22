@@ -85,6 +85,11 @@ pub enum ChangeSet {
         root_id: String,
         /// The draft now.
         draft: Option<Arc<Draft>>,
+        /// It answers this app's own
+        /// [`Command::SaveDraft`](crate::Command::SaveDraft). By the time it
+        /// arrives the user may have typed more, so it must not go into the
+        /// composer.
+        saved_here: bool,
     },
     /// A channel's unsent messages changed. Their rows are in the posts
     /// snapshot with `id == pending_post_id`; this says which are still
@@ -809,11 +814,18 @@ pub enum Connection {
     /// is gone here and, when the server could be reached, there too.
     SignedOut,
     /// An opened channel's posts could not load; the cached ones stay.
+    /// [`Command::OpenChannel`](crate::Command::OpenChannel) tries again.
     ChannelFailed {
         /// The channel.
         channel_id: String,
         /// What went wrong.
         error: String,
+    },
+    /// The posts of a channel that was
+    /// [`ChannelFailed`](Self::ChannelFailed) loaded after all.
+    ChannelLoaded {
+        /// The channel.
+        channel_id: String,
     },
 }
 

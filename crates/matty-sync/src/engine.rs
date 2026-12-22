@@ -2274,6 +2274,8 @@ pub(crate) struct Engine {
     me: Option<String>,
     capabilities: Option<ServerCapabilities>,
     open_channels: BTreeSet<String>,
+    /// Channels whose posts last failed to load.
+    failed_channels: BTreeSet<String>,
     /// The cache cap Settings asked for, and when eviction last ran.
     cache_cap: Option<i64>,
     evicted_at: Option<Instant>,
@@ -2372,6 +2374,7 @@ impl Engine {
             me,
             capabilities: None,
             open_channels: BTreeSet::new(),
+            failed_channels: BTreeSet::new(),
             cache_cap: None,
             evicted_at: None,
             open_threads: BTreeSet::new(),
@@ -3079,7 +3082,12 @@ impl Engine {
                     message,
                     file_ids,
                 }) => {
-                    let now = posts::now_ms();
+                    // Always newer than the stored copy, which may carry a
+                    // server time ahead of this computer's clock: the store
+                    // keeps the newer one, and what was typed last wins.
+                    let stored = posts::draft(&tx, &channel_id, &root_id)?;
+                    let now = posts::now_ms()
+                        .max(stored.map_or(0, |stored| stored.update_at.saturating_add(1)));
                     let draft = Draft {
                         create_at: now,
                         update_at: now,
@@ -3096,6 +3104,7 @@ impl Engine {
                         channel_id: draft.channel_id.clone(),
                         root_id: draft.root_id.clone(),
                         draft: stored.map(Arc::new),
+                        saved_here: true,
                     });
                     // The server allows it, and the user did not turn it off.
                     let synced = self
@@ -4128,6 +4137,18 @@ impl Engine {
             )?;
         }
         Ok(())
+    }
+
+    /// A channel's posts came. One that failed before says so, so the app
+    /// takes its "couldn't load" line away.
+    fn channel_loaded(&mut self, channel_id: &str, dirty: &mut Dirty) {
+        if self.failed_channels.remove(channel_id) {
+            dirty
+                .direct
+                .push(ChangeSet::Connection(Connection::ChannelLoaded {
+                    channel_id: channel_id.to_owned(),
+                }));
+        }
     }
 
     /// A send came back: the channel may send its next one.
@@ -5379,6 +5400,7 @@ impl Engine {
                         channel_id: draft.channel_id,
                         root_id: draft.root_id,
                         draft: stored.map(Arc::new),
+                        saved_here: false,
                     });
                 }
                 tx.commit()?;
@@ -5512,6 +5534,7 @@ impl Engine {
                 channel_id,
                 posts: list,
             } => {
+                self.channel_loaded(&channel_id, dirty);
                 // Posts stored before this page that do not reach it, such
                 // as a thread's root fetched from Threads, would show right
                 // above it as if nothing came between (#1015). The latest
@@ -6070,6 +6093,7 @@ impl Engine {
                 channel_id,
                 posts: list,
             } => {
+                self.channel_loaded(&channel_id, dirty);
                 let tx = self.store.write()?;
                 for change in list.changes() {
                     match change {
@@ -6100,6 +6124,7 @@ impl Engine {
                 channel_id,
                 posts: list,
             } => {
+                self.channel_loaded(&channel_id, dirty);
                 let tx = self.store.write()?;
                 posts::clear_channel(&tx, &channel_id)?;
                 let fresh: Vec<_> = list.posts.into_values().collect();
@@ -6395,6 +6420,7 @@ impl Engine {
                 if let Some(session) = &mut self.session {
                     session.fetched.remove(&channel_id);
                 }
+                self.failed_channels.insert(channel_id.clone());
                 dirty
                     .direct
                     .push(ChangeSet::Connection(Connection::ChannelFailed {
@@ -7709,6 +7735,7 @@ fn publish_drafts(conn: &Db, dirty: &mut Dirty) -> Result<(), StoreError> {
             channel_id: draft.channel_id.clone(),
             root_id: draft.root_id.clone(),
             draft: Some(Arc::new(draft)),
+            saved_here: false,
         });
     }
     Ok(())

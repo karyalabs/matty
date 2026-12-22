@@ -38,14 +38,30 @@ impl MainWindow {
     /// A composer's draft changed: sync stores it and the sidebar follows.
     pub(super) fn save_draft(&mut self, save: &DraftSave, cx: &mut Context<Self>) {
         if let Some(live) = &self.live {
-            live.send(matty_sync::Command::SaveDraft {
-                channel_id: save.key.channel_id.to_string(),
-                root_id: save.key.root_id.to_string(),
-                message: save.text.to_string(),
-                file_ids: live.file_ids(&save.files),
-            });
+            live.save_draft(save);
         }
         self.refresh_drafts(cx);
+    }
+
+    /// The app is quitting: what was typed since the last save goes now.
+    /// A split pane and a pop-out save their own.
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn save_drafts_on_quit(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = ()> + use<> {
+        let detail = self.threads.read(cx).detail().clone();
+        let mut saves = Vec::new();
+        saves.extend(self.channel.update(cx, |view, cx| view.unsaved_draft(cx)));
+        for pane in [self.right_pane.clone(), detail] {
+            saves.extend(pane.update(cx, |pane, cx| pane.unsaved_draft(cx)));
+        }
+        let saved = self.live.as_ref().map(|live| live.save_on_quit(saves));
+        async move {
+            if let Some(saved) = saved {
+                saved.await;
+            }
+        }
     }
 
     /// Sync's copy of a draft changed: the book takes it unless it already

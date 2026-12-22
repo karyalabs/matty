@@ -41,6 +41,9 @@ Fixed, Removed.
 
 ### Fixed
 
+- Quitting Matty, or restarting it for an update, right after typing keeps the last words you wrote.
+- What you are typing no longer jumps back to an older copy of the draft when sync is slow or your computer's clock is behind the server's.
+- A channel whose messages can't be loaded says so, with **Try again**. Before, it looked like a new, empty channel, or ended early without a hint.
 - In an empty message box, Up moves through an open menu of the box, such as **Text style**, instead of editing your last message.
 - The calendar for a date has the keyboard as soon as it opens from a menu: arrows move, Enter picks.
 - **Messaging help** opens in a pop-out window too.

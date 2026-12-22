@@ -4928,9 +4928,17 @@ impl RightPaneView {
         }));
     }
 
-    fn save_draft(&mut self, cx: &mut Context<Self>) {
+    /// What the composer holds that is not saved yet, now taken as saved.
+    pub(crate) fn unsaved_draft(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<crate::composer_draft::DraftSave> {
         self._draft_task = None;
-        if let Some(save) = self.draft.save(&self.composer, &self.tray, cx) {
+        self.draft.save(&self.composer, &self.tray, cx)
+    }
+
+    fn save_draft(&mut self, cx: &mut Context<Self>) {
+        if let Some(save) = self.unsaved_draft(cx) {
             cx.emit(RightPaneEvent::SaveDraft(save));
         }
     }

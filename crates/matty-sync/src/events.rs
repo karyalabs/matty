@@ -446,6 +446,7 @@ pub(crate) fn apply(
                 channel_id: draft.channel_id,
                 root_id: draft.root_id,
                 draft: stored.map(Arc::new),
+                saved_here: false,
             });
         }
         WsEvent::DraftDeleted(draft) => {
@@ -454,6 +455,7 @@ pub(crate) fn apply(
                 channel_id: draft.channel_id,
                 root_id: draft.root_id,
                 draft: None,
+                saved_here: false,
             });
         }
         WsEvent::PostAcknowledgementAdded(ack) => {

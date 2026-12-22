@@ -119,6 +119,7 @@ async fn drafts_on_the_server_load_on_connect_when_it_syncs_them() {
         channel_id,
         root_id,
         draft,
+        ..
     } = next(&changes, |c| matches!(c, ChangeSet::Draft { .. })).await
     else {
         unreachable!()
@@ -127,6 +128,46 @@ async fn drafts_on_the_server_load_on_connect_when_it_syncs_them() {
     let draft = draft.unwrap();
     assert_eq!(draft.message, "from the web app");
     assert_eq!(draft.file_ids, ["f1"]);
+}
+
+/// A stored draft can carry a server time ahead of this computer's clock;
+/// what is typed here afterwards still wins, and is marked as this app's own.
+#[tokio::test(flavor = "multi_thread")]
+async fn typing_wins_over_a_draft_from_a_faster_clock() {
+    let server = server_with_config(json!({"AllowSyncedDrafts": "true"})).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v4/users/{ME}/teams/t1/drafts")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "user_id": ME, "channel_id": "c1", "root_id": "",
+            "message": "from the web app",
+            "create_at": 1, "update_at": 9_000_000_000_000_i64
+        }])))
+        .mount(&server)
+        .await;
+    let (sync, changes) = connected(&server).await;
+    // The first save may come before the server's copy, the second after.
+    sync.send(save_draft());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    sync.send(save_draft());
+    let mut last = None;
+    for _ in 0..2 {
+        last = Some(
+            next(&changes, |c| {
+                matches!(
+                    c,
+                    ChangeSet::Draft {
+                        saved_here: true,
+                        ..
+                    }
+                )
+            })
+            .await,
+        );
+    }
+    let Some(ChangeSet::Draft { draft, .. }) = last else {
+        unreachable!()
+    };
+    assert_eq!(draft.unwrap().message, "half a thought");
 }
 
 /// A draft with files survives a relaunch: the next run publishes it from
