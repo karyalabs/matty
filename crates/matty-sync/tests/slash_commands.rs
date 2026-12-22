@@ -4,20 +4,19 @@
 
 mod common;
 
-use common::{connected, next, server};
+use common::{connected, next, ok, on, server};
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
-use wiremock::matchers::{body_json, method, path, query_param};
-use wiremock::{Mock, ResponseTemplate};
+use wiremock::ResponseTemplate;
+use wiremock::matchers::{body_json, query_param};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn suggestions_come_back_for_the_line_typed() {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/teams/t1/commands/autocomplete_suggestions"))
+    on("GET", "/api/v4/teams/t1/commands/autocomplete_suggestions")
         .and(query_param("user_input", "/jira "))
         .and(query_param("channel_id", "c1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+        .respond_with(ok(json!([
             {"Complete": "jira create", "Suggestion": "create", "Hint": "[text]",
              "Description": "Create a new Issue", "IconData": ""}
         ])))
@@ -25,17 +24,15 @@ async fn suggestions_come_back_for_the_line_typed() {
         .mount(&server)
         .await;
     // A server without suggestions lists its commands instead.
-    Mock::given(method("GET"))
-        .and(path("/api/v4/teams/t2/commands/autocomplete_suggestions"))
+    on("GET", "/api/v4/teams/t2/commands/autocomplete_suggestions")
         .respond_with(ResponseTemplate::new(404).set_body_json(json!({
             "id": "api.context.404.app_error", "message": "Sorry, we could not find the page.",
             "status_code": 404
         })))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/teams/t2/commands/autocomplete"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+    on("GET", "/api/v4/teams/t2/commands/autocomplete")
+        .respond_with(ok(json!([
             {"trigger": "shrug", "auto_complete": true, "auto_complete_desc": "Shrug"},
             {"trigger": "deploy", "auto_complete": true, "auto_complete_hint": "[branch]"}
         ])))
@@ -87,33 +84,30 @@ async fn suggestions_come_back_for_the_line_typed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_runs_and_answers_or_is_refused() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/commands/execute"))
+    on("POST", "/api/v4/commands/execute")
         .and(body_json(json!({
             "command": "/me waves",
             "channel_id": "c1",
             "team_id": "t1",
             "root_id": "r1"
         })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(ok(json!({
             "response_type": "in_channel", "text": "*waves*"
         })))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/commands/execute"))
+    on("POST", "/api/v4/commands/execute")
         .and(body_json(
             json!({"command": "/go", "channel_id": "c1", "team_id": "t1"}),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(ok(json!({
             "goto_location": "/matty/channels/town-square"
         })))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/commands/execute"))
+    on("POST", "/api/v4/commands/execute")
         .and(body_json(
             json!({"command": "/nope", "channel_id": "c1", "team_id": "t1"}),
         ))

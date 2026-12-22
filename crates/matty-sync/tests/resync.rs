@@ -1,35 +1,23 @@
 //! Resync and backfill after missed events (#37), against a mock server.
 #![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
+mod common;
+
+use common::{fixture, get, ok, on, spawned_over};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use matty_api::Client;
 use matty_api::models::Post;
 use matty_store::outbox::{self, Outgoing};
 use matty_store::posts::{self, Window};
 use matty_store::{Store, sidebar};
-use matty_sync::{ChangeSet, Command, Connection};
+use matty_sync::{ChangeSet, Connection};
 use serde_json::{Value, json};
-use wiremock::matchers::{method, path, query_param};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::matchers::{path, query_param};
+use wiremock::{MockServer, ResponseTemplate};
 
 const ME: &str = "me";
 const HOUR: i64 = 60 * 60 * 1000;
-
-fn fixture(name: &str) -> Value {
-    let path = format!(
-        "{}/../matty-api/tests/fixtures/v10.5/{name}.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
-}
-
-fn get(route: &str, body: Value) -> Mock {
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/{route}")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(body))
-}
 
 fn post_json(id: &str, at: i64, delete_at: i64) -> Value {
     json!({
@@ -105,11 +93,7 @@ fn cache(dir: &Path) -> PathBuf {
 /// once the load ends: posts deleted or edited while Matty was closed
 /// reach no event and no latest page.
 async fn resync(server: &MockServer, path: &Path) -> Store {
-    let sync = matty_sync::spawn(Store::open(path).unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: Client::new(server.uri()).unwrap().with_token("token"),
-    });
+    let (sync, changes) = spawned_over(Store::open(path).unwrap(), &server);
     let wait = |target: Connection| {
         let changes = changes.clone();
         async move {
@@ -144,10 +128,9 @@ fn window(store: &Store) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn since_adds_new_posts_and_marks_deletes() {
     let server = server(4000).await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/posts"))
+    on("GET", "/api/v4/channels/c1/posts")
         .and(query_param("since", "2000"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(list(&[
+        .respond_with(ok(list(&[
             post_json("p3", 4000, 0),
             post_json("p2", 2000, 4500),
         ])))
@@ -175,19 +158,13 @@ async fn since_adds_new_posts_and_marks_deletes() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_gap_over_six_hours_replaces_the_channel_with_its_latest_page() {
     let server = server(2000 + 7 * HOUR).await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/posts"))
+    on("GET", "/api/v4/channels/c1/posts")
         .and(query_param("per_page", "60"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(list(&[post_json(
-            "p9",
-            2000 + 7 * HOUR,
-            0,
-        )])))
+        .respond_with(ok(list(&[post_json("p9", 2000 + 7 * HOUR, 0)])))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/posts"))
+    on("GET", "/api/v4/channels/c1/posts")
         .and(query_param("since", "2000"))
         .respond_with(ResponseTemplate::new(500))
         .expect(0)
@@ -210,17 +187,15 @@ async fn a_huge_since_response_reloads_the_channel_instead() {
             post
         })
         .collect();
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/posts"))
+    on("GET", "/api/v4/channels/c1/posts")
         .and(query_param("since", "2000"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(list(&big)))
+        .respond_with(ok(list(&big)))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/posts"))
+    on("GET", "/api/v4/channels/c1/posts")
         .and(query_param("per_page", "60"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(list(&[post_json("p9", 4000, 0)])))
+        .respond_with(ok(list(&[post_json("p9", 4000, 0)])))
         .expect(1)
         .mount(&server)
         .await;
@@ -278,15 +253,13 @@ async fn a_backfill_adds_the_gap_and_leaves_a_failed_send_alone() {
     changed.push(reacted);
     // The server lists newest first; the order must not matter.
     changed.reverse();
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/posts"))
+    on("GET", "/api/v4/channels/c1/posts")
         .and(query_param("since", "2000"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(list(&changed)))
+        .respond_with(ok(list(&changed)))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts"))
+    on("POST", "/api/v4/posts")
         .respond_with(ResponseTemplate::new(500))
         .expect(0)
         .mount(&server)
@@ -329,14 +302,9 @@ async fn a_backfill_adds_the_gap_and_leaves_a_failed_send_alone() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_send_survives_a_channel_reset() {
     let server = server(2000 + 7 * HOUR).await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/posts"))
+    on("GET", "/api/v4/channels/c1/posts")
         .and(query_param("per_page", "60"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(list(&[post_json(
-            "p9",
-            2000 + 7 * HOUR,
-            0,
-        )])))
+        .respond_with(ok(list(&[post_json("p9", 2000 + 7 * HOUR, 0)])))
         .expect(1)
         .mount(&server)
         .await;

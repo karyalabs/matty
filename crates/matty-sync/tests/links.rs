@@ -4,11 +4,10 @@
 
 mod common;
 
-use common::{connected, get, next, server};
+use common::{connected, get, next, ok, on, server};
 use matty_sync::{ChangeSet, Command, LinkAnswer, LinkQuery};
 use serde_json::json;
 use wiremock::ResponseTemplate;
-use wiremock::matchers::{method, path};
 
 async fn resolve(
     sync: &matty_sync::SyncHandle,
@@ -60,8 +59,7 @@ async fn a_permalink_finds_its_channel_on_the_server() {
     )
     .mount(&server)
     .await;
-    wiremock::Mock::given(method("GET"))
-        .and(path("/api/v4/posts/gone"))
+    on("GET", "/api/v4/posts/gone")
         .respond_with(ResponseTemplate::new(404).set_body_json(json!({
             "id": "app.post.get.app_error", "message": "not found", "status_code": 404
         })))
@@ -91,11 +89,8 @@ async fn a_permalink_finds_its_channel_on_the_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_username_is_asked_about() {
     let server = server().await;
-    wiremock::Mock::given(method("POST"))
-        .and(path("/api/v4/users/usernames"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!([{"id": "u7", "username": "ana"}])),
-        )
+    on("POST", "/api/v4/users/usernames")
+        .respond_with(ok(json!([{"id": "u7", "username": "ana"}])))
         .mount(&server)
         .await;
     let (sync, changes) = connected(&server).await;

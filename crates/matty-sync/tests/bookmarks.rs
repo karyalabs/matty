@@ -4,13 +4,13 @@
 
 mod common;
 
-use common::{connected, next, requested, server, server_licensed};
+use common::{connected, next, ok, on, requested, serve, server, server_licensed};
 use matty_api::models::{AppBinding, AppCall, AppContext, ChannelBookmark};
 use matty_api::ws::WsEvent;
 use matty_sync::{AppAnswer, AppCommand, BookmarkCommand, ChangeSet, Command, CommandError};
 use serde_json::json;
-use wiremock::matchers::{body_json, body_partial_json, method, path, query_param};
-use wiremock::{Mock, ResponseTemplate};
+use wiremock::ResponseTemplate;
+use wiremock::matchers::{body_json, body_partial_json, path, query_param};
 
 fn bookmark(id: &str, order: i64) -> serde_json::Value {
     json!({
@@ -33,16 +33,7 @@ fn ids(change: &ChangeSet) -> Vec<String> {
 fn opened(
     server: &wiremock::MockServer,
 ) -> (matty_sync::SyncHandle, async_channel::Receiver<ChangeSet>) {
-    let sync = matty_sync::spawn(matty_store::Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::OpenChannel {
-        channel_id: "c1".into(),
-    });
-    sync.send(Command::Connect {
-        client: matty_api::Client::new(server.uri())
-            .unwrap()
-            .with_token("token"),
-    });
+    let (sync, changes) = opened(&server);
     (sync, changes)
 }
 
@@ -53,15 +44,11 @@ fn is_bookmarks(change: &ChangeSet) -> bool {
 #[tokio::test(flavor = "multi_thread")]
 async fn bookmarks_load_change_and_undo_a_refusal() {
     let server = server_licensed(json!({})).await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/bookmarks"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!([bookmark("b", 1), bookmark("a", 0)])),
-        )
+    on("GET", "/api/v4/channels/c1/bookmarks")
+        .respond_with(ok(json!([bookmark("b", 1), bookmark("a", 0)])))
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/channels/c1/bookmarks"))
+    on("POST", "/api/v4/channels/c1/bookmarks")
         .and(body_partial_json(json!({
             "display_name": "Docs", "link_url": "https://example.com/docs", "type": "link"
         })))
@@ -69,10 +56,9 @@ async fn bookmarks_load_change_and_undo_a_refusal() {
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/channels/c1/bookmarks/c/sort_order"))
+    on("POST", "/api/v4/channels/c1/bookmarks/c/sort_order")
         .and(body_json(json!(0)))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+        .respond_with(ok(json!([
             bookmark("c", 0),
             bookmark("a", 1),
             bookmark("b", 2)
@@ -80,8 +66,7 @@ async fn bookmarks_load_change_and_undo_a_refusal() {
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("DELETE"))
-        .and(path("/api/v4/channels/c1/bookmarks/a"))
+    on("DELETE", "/api/v4/channels/c1/bookmarks/a")
         .respond_with(ResponseTemplate::new(403).set_body_json(json!({
             "id": "api.context.permissions.app_error", "message": "No."
         })))
@@ -140,13 +125,8 @@ async fn bookmarks_load_change_and_undo_a_refusal() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_bookmark_uploads_its_file_first() {
     let server = server_licensed(json!({})).await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/bookmarks"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/files"))
+    serve(&server, "GET", "/api/v4/channels/c1/bookmarks", json!([])).await;
+    on("POST", "/api/v4/files")
         .and(query_param("bookmark", "true"))
         .respond_with(ResponseTemplate::new(201).set_body_json(json!({
             "file_infos": [{"id": "f1", "name": "plan.pdf", "extension": "pdf", "size": 8}],
@@ -159,8 +139,7 @@ async fn a_file_bookmark_uploads_its_file_first() {
     made["type"] = json!("file");
     made["file_id"] = json!("f1");
     made["link_url"] = json!("");
-    Mock::given(method("POST"))
-        .and(path("/api/v4/channels/c1/bookmarks"))
+    on("POST", "/api/v4/channels/c1/bookmarks")
         .and(body_partial_json(json!({
             "display_name": "Plan", "type": "file", "file_id": "f1", "emoji": "memo"
         })))
@@ -187,11 +166,7 @@ async fn a_file_bookmark_uploads_its_file_first() {
 #[tokio::test(flavor = "multi_thread")]
 async fn events_keep_the_bar_current_and_it_shows_from_the_cache() {
     let server = server_licensed(json!({})).await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/bookmarks"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-        .mount(&server)
-        .await;
+    serve(&server, "GET", "/api/v4/channels/c1/bookmarks", json!([])).await;
     let (sync, changes) = opened(&server);
     next(&changes, |c| is_bookmarks(c) && ids(c).is_empty()).await;
     let made: ChannelBookmark = serde_json::from_value(bookmark("x", 0)).unwrap();
@@ -248,9 +223,8 @@ fn context() -> AppContext {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_app_form_opens_as_a_dialog_and_its_errors_come_back_to_it() {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/plugins/com.mattermost.apps/api/v1/bindings"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+    on("GET", "/plugins/com.mattermost.apps/api/v1/bindings")
+        .respond_with(ok(json!([{
             "location": "/post_menu",
             "bindings": [{"app_id": "hello", "location": "send", "label": "Send hello",
                           "submit": {"path": "/send"}}]
@@ -259,30 +233,23 @@ async fn an_app_form_opens_as_a_dialog_and_its_errors_come_back_to_it() {
         .await;
     // The call answers with a form; its submission first fails on a
     // field, then goes through with a message.
-    Mock::given(method("POST"))
-        .and(path("/plugins/com.mattermost.apps/api/v1/call"))
+    on("POST", "/plugins/com.mattermost.apps/api/v1/call")
         .and(body_partial_json(json!({"path": "/send"})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(ok(json!({
             "type": "form",
             "form": {"title": "Send hello", "submit": {"path": "/submit"},
                      "fields": [{"name": "to", "type": "text", "label": "To", "is_required": true}]}
         })))
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/plugins/com.mattermost.apps/api/v1/call"))
-        .and(body_partial_json(json!({"path": "/submit", "values": {"to": "nobody"}})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("POST", "/plugins/com.mattermost.apps/api/v1/call").and(body_partial_json(json!({"path": "/submit", "values": {"to": "nobody"}}))).respond_with(ok(json!({
             "type": "error", "text": "Check the form.", "data": {"errors": {"to": "No such person."}}
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/plugins/com.mattermost.apps/api/v1/call"))
+        }))).mount(&server).await;
+    on("POST", "/plugins/com.mattermost.apps/api/v1/call")
         .and(body_partial_json(
             json!({"path": "/submit", "values": {"to": "ada"}}),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(ok(json!({
             "type": "ok", "text": "Hello sent to ada"
         })))
         .mount(&server)
@@ -358,14 +325,12 @@ async fn an_app_form_opens_as_a_dialog_and_its_errors_come_back_to_it() {
 async fn without_the_apps_plugin_nothing_shows_and_a_call_failure_is_told() {
     // A server of its own: its 404 is remembered by address.
     let server = common::server_unpooled().await;
-    Mock::given(method("GET"))
-        .and(path("/plugins/com.mattermost.apps/api/v1/bindings"))
+    on("GET", "/plugins/com.mattermost.apps/api/v1/bindings")
         .respond_with(ResponseTemplate::new(404))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/plugins/com.mattermost.apps/api/v1/call"))
+    on("POST", "/plugins/com.mattermost.apps/api/v1/call")
         .respond_with(ResponseTemplate::new(404))
         .mount(&server)
         .await;
@@ -425,13 +390,12 @@ async fn without_the_apps_plugin_nothing_shows_and_a_call_failure_is_told() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dynamic_select_looks_up_its_options() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/plugins/com.mattermost.apps/api/v1/call"))
+    on("POST", "/plugins/com.mattermost.apps/api/v1/call")
         .and(body_partial_json(json!({
             "path": "/issues/lookup", "selected_field": "issue", "query": "crash",
             "values": {"to": "ada"}
         })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(ok(json!({
             "type": "ok",
             "data": {"items": [
                 {"label": "MM-1 Crash on start", "value": "MM-1"},

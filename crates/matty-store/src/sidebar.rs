@@ -11,12 +11,7 @@ use matty_api::models::{
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
 
-use crate::Result;
-
-/// Serializes a value the server sent so it can be read back later.
-fn json<T: serde::Serialize>(value: &T) -> String {
-    serde_json::to_string(value).unwrap_or_else(|_| "{}".to_owned())
-}
+use crate::{Result, json};
 
 /// Inserts or replaces teams.
 pub fn upsert_teams(conn: &Connection, teams: &[Team]) -> Result<()> {

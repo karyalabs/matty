@@ -4,6 +4,9 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{ok, on};
 use matty_api::{
     ApiError, Client,
     models::{CommandResponse, CommandSuggestion, ExecuteCommand, SlashCommand},
@@ -47,14 +50,12 @@ fn command_fixtures_decode() {
 #[tokio::test]
 async fn commands_list_for_a_team() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/teams/t1/commands/autocomplete"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(fixture("commands_autocomplete")))
+    on("GET", "/api/v4/teams/t1/commands/autocomplete")
+        .respond_with(ok(fixture("commands_autocomplete")))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/commands"))
+    on("GET", "/api/v4/commands")
         .and(query_param("team_id", "t1"))
         .and(query_param("custom_only", "false"))
         .respond_with(ResponseTemplate::new(200).set_body_string("null"))
@@ -73,20 +74,18 @@ async fn commands_list_for_a_team() {
 #[tokio::test]
 async fn suggestions_send_the_line_and_where_it_is_typed() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/teams/t1/commands/autocomplete_suggestions"))
+    on("GET", "/api/v4/teams/t1/commands/autocomplete_suggestions")
         .and(query_param("user_input", "/jira "))
         .and(query_param("channel_id", "c1"))
         .and(query_param("root_id", "r1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(fixture("command_suggestions")))
+        .respond_with(ok(fixture("command_suggestions")))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/teams/t1/commands/autocomplete_suggestions"))
+    on("GET", "/api/v4/teams/t1/commands/autocomplete_suggestions")
         .and(query_param("user_input", "/zz"))
         .and(query_param_is_missing("root_id"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .respond_with(ok(json!([])))
         .expect(1)
         .mount(&server)
         .await;
@@ -109,22 +108,18 @@ async fn suggestions_send_the_line_and_where_it_is_typed() {
 #[tokio::test]
 async fn running_a_command_sends_the_line_and_reads_the_answer() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/commands/execute"))
+    on("POST", "/api/v4/commands/execute")
         .and(body_json(json!({
             "command": "/away",
             "channel_id": "c1",
             "team_id": "t1",
             "root_id": "r1"
         })))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(fixture("command_response_ephemeral")),
-        )
+        .respond_with(ok(fixture("command_response_ephemeral")))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/commands/execute"))
+    on("POST", "/api/v4/commands/execute")
         .and(body_json(json!({"command": "/nope", "channel_id": "d1"})))
         .respond_with(ResponseTemplate::new(404).set_body_json(fixture("command_not_found")))
         .expect(1)

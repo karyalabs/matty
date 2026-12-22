@@ -4,11 +4,11 @@
 
 mod common;
 
-use common::{ME, connected, next, server};
+use common::{ME, connected, next, ok, on, serve, server};
 use matty_sync::{ChangeSet, Command};
 use serde_json::{Value, json};
+use wiremock::ResponseTemplate;
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, ResponseTemplate};
 
 async fn saved_preferences(server: &wiremock::MockServer) -> Vec<Value> {
     let requests = server.received_requests().await.unwrap_or_default();
@@ -25,50 +25,46 @@ async fn saved_preferences(server: &wiremock::MockServer) -> Vec<Value> {
 async fn closing_a_conversation_hides_it_and_tells_the_server() {
     let server = server().await;
     let dm = format!("{ME}__ada");
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me/teams/t1/channels"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+    on("GET", "/api/v4/users/me/teams/t1/channels")
+        .respond_with(ok(json!([
             {"id": "c1", "team_id": "t1", "type": "O", "name": "c1", "display_name": "C1"},
             {"id": "d1", "team_id": "", "type": "D", "name": dm, "display_name": ""}
         ])))
         .with_priority(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path(format!(
-            "/api/v4/users/{ME}/teams/t1/channels/members"
-        )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
-            {"channel_id": "c1", "user_id": ME, "notify_props": {}},
-            {"channel_id": "d1", "user_id": ME, "notify_props": {}}
-        ])))
-        .with_priority(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me/teams/t1/channels/categories"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on(
+        "GET",
+        format!("/api/v4/users/{ME}/teams/t1/channels/members"),
+    )
+    .respond_with(ok(json!([
+        {"channel_id": "c1", "user_id": ME, "notify_props": {}},
+        {"channel_id": "d1", "user_id": ME, "notify_props": {}}
+    ])))
+    .with_priority(1)
+    .mount(&server)
+    .await;
+    on("GET", "/api/v4/users/me/teams/t1/channels/categories").respond_with(ok(json!({
             "categories": [
                 {"id": "cat", "team_id": "t1", "type": "channels", "display_name": "Channels", "channel_ids": ["c1"]},
                 {"id": "dms", "team_id": "t1", "type": "direct_messages", "display_name": "Direct Messages", "channel_ids": ["d1"]}
             ],
             "order": ["cat", "dms"]
-        })))
-        .with_priority(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/users/ids"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!([{"id": "ada", "username": "ada"}])),
-        )
-        .mount(&server)
-        .await;
-    Mock::given(method("PUT"))
-        .and(path(format!("/api/v4/users/{ME}/preferences")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
-        .mount(&server)
-        .await;
+        }))).with_priority(1).mount(&server).await;
+    serve(
+        &server,
+        "POST",
+        "/api/v4/users/ids",
+        json!([{"id": "ada", "username": "ada"}]),
+    )
+    .await;
+    serve(
+        &server,
+        "PUT",
+        format!("/api/v4/users/{ME}/preferences"),
+        json!({"status": "OK"}),
+    )
+    .await;
     let (sync, changes) = connected(&server).await;
 
     sync.send(Command::CloseDirect {
@@ -118,11 +114,13 @@ async fn closing_a_conversation_hides_it_and_tells_the_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn choosing_collapsed_threads_tells_the_server_and_the_window() {
     let server = common::server_with_config(json!({"CollapsedThreads": "default_off"})).await;
-    Mock::given(method("PUT"))
-        .and(path(format!("/api/v4/users/{ME}/preferences")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
-        .mount(&server)
-        .await;
+    serve(
+        &server,
+        "PUT",
+        format!("/api/v4/users/{ME}/preferences"),
+        json!({"status": "OK"}),
+    )
+    .await;
     let (sync, changes) = connected(&server).await;
 
     sync.send(Command::SetCollapsedThreads { on: true });
@@ -156,33 +154,31 @@ async fn category_requests(server: &wiremock::MockServer) -> Vec<(String, String
 #[tokio::test(flavor = "multi_thread")]
 async fn categories_are_created_renamed_moved_into_and_deleted_on_the_server() {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me/teams/t1/channels/categories"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("GET", "/api/v4/users/me/teams/t1/channels/categories").respond_with(ok(json!({
             "categories": [
                 {"id": "cat", "team_id": "t1", "type": "channels", "display_name": "Channels", "channel_ids": ["c1"]},
                 {"id": "mine", "team_id": "t1", "type": "custom", "display_name": "Mine", "channel_ids": ["c2"]}
             ],
             "order": ["mine", "cat"]
-        })))
-        .with_priority(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/users/me/teams/t1/channels/categories"))
+        }))).with_priority(1).mount(&server).await;
+    on("POST", "/api/v4/users/me/teams/t1/channels/categories")
         .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": "new"})))
         .mount(&server)
         .await;
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/users/me/teams/t1/channels/categories"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-        .mount(&server)
-        .await;
-    Mock::given(method("DELETE"))
-        .and(path("/api/v4/users/me/teams/t1/channels/categories/mine"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
-        .mount(&server)
-        .await;
+    serve(
+        &server,
+        "PUT",
+        "/api/v4/users/me/teams/t1/channels/categories",
+        json!([]),
+    )
+    .await;
+    serve(
+        &server,
+        "DELETE",
+        "/api/v4/users/me/teams/t1/channels/categories/mine",
+        json!({}),
+    )
+    .await;
     // Loaded: the categories are stored.
     let (sync, _changes) = connected(&server).await;
 
@@ -246,14 +242,15 @@ async fn categories_are_created_renamed_moved_into_and_deleted_on_the_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn archiving_and_making_private_reach_the_server() {
     let server = server().await;
-    Mock::given(method("DELETE"))
-        .and(path("/api/v4/channels/c1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
-        .mount(&server)
-        .await;
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/channels/c2/privacy"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(
+    serve(
+        &server,
+        "DELETE",
+        "/api/v4/channels/c1",
+        json!({"status": "OK"}),
+    )
+    .await;
+    on("PUT", "/api/v4/channels/c2/privacy")
+        .respond_with(ok(
             json!({"id": "c2", "team_id": "t1", "type": "P", "name": "c2", "display_name": "C2"}),
         ))
         .mount(&server)
@@ -294,17 +291,15 @@ async fn archiving_and_making_private_reach_the_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn removing_a_member_reaches_the_server_and_recounts() {
     let server = server().await;
-    Mock::given(method("DELETE"))
-        .and(path("/api/v4/channels/c1/members/ada"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/stats"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({"channel_id": "c1", "member_count": 4})),
-        )
+    serve(
+        &server,
+        "DELETE",
+        "/api/v4/channels/c1/members/ada",
+        json!({"status": "OK"}),
+    )
+    .await;
+    on("GET", "/api/v4/channels/c1/stats")
+        .respond_with(ok(json!({"channel_id": "c1", "member_count": 4})))
         .with_priority(1)
         .mount(&server)
         .await;
@@ -343,9 +338,8 @@ async fn removing_a_member_reaches_the_server_and_recounts() {
 #[tokio::test(flavor = "multi_thread")]
 async fn editing_the_profile_patches_only_the_changed_fields() {
     let server = server().await;
-    Mock::given(method("PUT"))
-        .and(path(format!("/api/v4/users/{ME}/patch")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(
+    on("PUT", format!("/api/v4/users/{ME}/patch"))
+        .respond_with(ok(
             json!({"id": ME, "username": "me", "first_name": "Ada", "position": "Engineer"}),
         ))
         .mount(&server)
@@ -377,18 +371,15 @@ async fn editing_the_profile_patches_only_the_changed_fields() {
 async fn a_new_picture_uploads_and_a_removed_one_resets() {
     let server = server().await;
     for verb in ["POST", "DELETE"] {
-        Mock::given(method(verb))
-            .and(path(format!("/api/v4/users/{ME}/image")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
+        on(verb, format!("/api/v4/users/{ME}/image"))
+            .respond_with(ok(json!({"status": "OK"})))
             .mount(&server)
             .await;
     }
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({"id": ME, "username": "me", "last_picture_update": 42})),
-        )
+    on("GET", "/api/v4/users/me")
+        .respond_with(ok(
+            json!({"id": ME, "username": "me", "last_picture_update": 42}),
+        ))
         .with_priority(1)
         .mount(&server)
         .await;
@@ -423,15 +414,13 @@ async fn a_new_picture_uploads_and_a_removed_one_resets() {
 async fn a_team_icon_uploads_and_a_removed_one_goes() {
     let server = server().await;
     for verb in ["POST", "DELETE"] {
-        Mock::given(method(verb))
-            .and(path("/api/v4/teams/t1/image"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
+        on(verb, "/api/v4/teams/t1/image")
+            .respond_with(ok(json!({"status": "OK"})))
             .mount(&server)
             .await;
     }
-    Mock::given(method("GET"))
-        .and(path("/api/v4/teams/t1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(
+    on("GET", "/api/v4/teams/t1")
+        .respond_with(ok(
             json!({"id": "t1", "name": "t1", "display_name": "Team", "last_team_icon_update": 42}),
         ))
         .with_priority(1)
@@ -471,11 +460,13 @@ async fn a_team_icon_uploads_and_a_removed_one_goes() {
 #[tokio::test(flavor = "multi_thread")]
 async fn deactivating_the_account_tells_the_server() {
     let server = server().await;
-    Mock::given(method("PUT"))
-        .and(path(format!("/api/v4/users/{ME}/active")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
-        .mount(&server)
-        .await;
+    serve(
+        &server,
+        "PUT",
+        format!("/api/v4/users/{ME}/active"),
+        json!({"status": "OK"}),
+    )
+    .await;
     let (sync, changes) = connected(&server).await;
 
     sync.send(Command::DeactivateAccount);
@@ -493,27 +484,23 @@ async fn deactivating_the_account_tells_the_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn categories_and_channels_move_up_and_down() {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me/teams/t1/channels/categories"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("GET", "/api/v4/users/me/teams/t1/channels/categories").respond_with(ok(json!({
             "categories": [
                 {"id": "cat", "team_id": "t1", "type": "channels", "display_name": "Channels",
                  "sorting": "alpha", "channel_ids": ["c1", "c2", "c3"]},
                 {"id": "mine", "team_id": "t1", "type": "custom", "display_name": "Mine", "channel_ids": []}
             ],
             "order": ["cat", "mine"]
-        })))
-        .with_priority(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/users/me/teams/t1/channels/categories"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-        .mount(&server)
-        .await;
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/users/me/teams/t1/channels/categories/order"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!(["mine", "cat"])))
+        }))).with_priority(1).mount(&server).await;
+    serve(
+        &server,
+        "PUT",
+        "/api/v4/users/me/teams/t1/channels/categories",
+        json!([]),
+    )
+    .await;
+    on("PUT", "/api/v4/users/me/teams/t1/channels/categories/order")
+        .respond_with(ok(json!(["mine", "cat"])))
         .mount(&server)
         .await;
     let (sync, _changes) = connected(&server).await;
@@ -555,9 +542,8 @@ async fn categories_and_channels_move_up_and_down() {
 #[tokio::test(flavor = "multi_thread")]
 async fn dragged_channels_and_categories_land_where_they_are_dropped() {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me/teams/t1/channels/categories"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("GET", "/api/v4/users/me/teams/t1/channels/categories")
+        .respond_with(ok(json!({
             "categories": [
                 {"id": "cat", "team_id": "t1", "type": "channels", "display_name": "Channels",
                  "sorting": "alpha", "channel_ids": ["c1", "c2", "c3"]},
@@ -571,14 +557,15 @@ async fn dragged_channels_and_categories_land_where_they_are_dropped() {
         .with_priority(1)
         .mount(&server)
         .await;
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/users/me/teams/t1/channels/categories"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-        .mount(&server)
-        .await;
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/users/me/teams/t1/channels/categories/order"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!(["dms", "cat", "mine"])))
+    serve(
+        &server,
+        "PUT",
+        "/api/v4/users/me/teams/t1/channels/categories",
+        json!([]),
+    )
+    .await;
+    on("PUT", "/api/v4/users/me/teams/t1/channels/categories/order")
+        .respond_with(ok(json!(["dms", "cat", "mine"])))
         .mount(&server)
         .await;
     let (sync, _changes) = connected(&server).await;
@@ -625,15 +612,13 @@ async fn dragged_channels_and_categories_land_where_they_are_dropped() {
 async fn a_custom_status_is_set_then_cleared_and_the_user_reloads() {
     let server = server().await;
     for verb in ["PUT", "DELETE"] {
-        Mock::given(method(verb))
-            .and(path(format!("/api/v4/users/{ME}/status/custom")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
+        on(verb, format!("/api/v4/users/{ME}/status/custom"))
+            .respond_with(ok(json!({"status": "OK"})))
             .mount(&server)
             .await;
     }
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("GET", "/api/v4/users/me")
+        .respond_with(ok(json!({
             "id": ME, "username": "me",
             "props": {"customStatus": "{\"emoji\":\"calendar\",\"text\":\"In a meeting\"}"}
         })))
@@ -680,9 +665,8 @@ async fn a_custom_status_is_set_then_cleared_and_the_user_reloads() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_category_sorts_as_its_sort_menu_picks() {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me/teams/t1/channels/categories"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("GET", "/api/v4/users/me/teams/t1/channels/categories")
+        .respond_with(ok(json!({
             "categories": [
                 {"id": "dms", "team_id": "t1", "type": "direct_messages", "display_name": "DMs",
                  "sorting": "recent", "channel_ids": ["d1", "d2"]}
@@ -692,11 +676,13 @@ async fn a_category_sorts_as_its_sort_menu_picks() {
         .with_priority(1)
         .mount(&server)
         .await;
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/users/me/teams/t1/channels/categories"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-        .mount(&server)
-        .await;
+    serve(
+        &server,
+        "PUT",
+        "/api/v4/users/me/teams/t1/channels/categories",
+        json!([]),
+    )
+    .await;
     let (sync, _changes) = connected(&server).await;
 
     // Already sorted that way: nothing is sent.

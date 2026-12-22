@@ -5,6 +5,9 @@
 // The handshake callback's signature is tungstenite's, with its large error type.
 #![allow(clippy::result_large_err)]
 
+mod common;
+
+use common::ok;
 use std::future::Future;
 
 use futures_util::{SinkExt, StreamExt};

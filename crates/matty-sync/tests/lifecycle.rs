@@ -6,17 +6,11 @@ mod common;
 
 use std::time::Duration;
 
-use common::{next, server};
+use common::{connect, next, ok, on, server};
 use matty_api::Client;
 use matty_sync::{ChangeSet, Command, Connection};
-use wiremock::matchers::{method, path};
+use wiremock::matchers::path;
 use wiremock::{Mock, ResponseTemplate};
-
-fn connect(server: &wiremock::MockServer) -> Command {
-    Command::Connect {
-        client: Client::new(server.uri()).unwrap().with_token("token"),
-    }
-}
 
 fn sidebar_shows_c1(change: &ChangeSet) -> bool {
     matches!(change, ChangeSet::Sidebar { team_id, sections }
@@ -76,9 +70,8 @@ async fn a_database_that_will_not_open_still_gives_a_running_engine() {
 #[tokio::test(flavor = "multi_thread")]
 async fn signing_out_ends_the_session_on_the_server() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/users/logout"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"status": "OK"})))
+    on("POST", "/api/v4/users/logout")
+        .respond_with(ok(serde_json::json!({"status": "OK"})))
         .expect(1)
         .mount(&server)
         .await;
@@ -93,8 +86,7 @@ async fn signing_out_ends_the_session_on_the_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn signing_out_finishes_when_the_server_cannot_be_reached() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/users/logout"))
+    on("POST", "/api/v4/users/logout")
         .respond_with(ResponseTemplate::new(500))
         .mount(&server)
         .await;

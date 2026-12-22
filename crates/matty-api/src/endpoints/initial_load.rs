@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 
+use super::paged;
 use crate::{
     ApiError, Client, Fetched,
     models::{
@@ -98,11 +99,10 @@ impl Client {
     /// `DELETE users/me/teams/{team_id}/channels/categories/{category_id}`;
     /// its channels go back to their default categories.
     pub async fn delete_category(&self, team_id: &str, category_id: &str) -> Result<(), ApiError> {
-        self.delete::<Value>(&format!(
+        self.delete_ok(&format!(
             "users/me/teams/{team_id}/channels/categories/{category_id}"
         ))
         .await
-        .map(|_| ())
     }
 
     /// `GET users/me/preferences`.
@@ -116,9 +116,8 @@ impl Client {
         user_id: &str,
         preferences: &[Preference],
     ) -> Result<(), ApiError> {
-        self.put::<_, Value>(&format!("users/{user_id}/preferences"), preferences)
+        self.put_ok(&format!("users/{user_id}/preferences"), preferences)
             .await
-            .map(|_| ())
     }
 
     /// `POST users/{user_id}/preferences/delete`.
@@ -127,21 +126,13 @@ impl Client {
         user_id: &str,
         preferences: &[Preference],
     ) -> Result<(), ApiError> {
-        self.post::<_, Value>(&format!("users/{user_id}/preferences/delete"), preferences)
+        self.post_ok(&format!("users/{user_id}/preferences/delete"), preferences)
             .await
-            .map(|_| ())
     }
 
     /// `GET emoji?page=&per_page=`: one page of custom emoji.
     pub async fn emoji_page(&self, page: usize) -> Result<Vec<Emoji>, ApiError> {
-        self.get_query(
-            "emoji",
-            &[
-                ("page", page.to_string()),
-                ("per_page", PAGE_SIZE.to_string()),
-            ],
-        )
-        .await
+        self.get_query("emoji", &paged(page, PAGE_SIZE)).await
     }
 
     /// Every group `@name` can mention, with member counts, paging until
@@ -173,14 +164,8 @@ impl Client {
 
     /// `GET groups/{group_id}/members`: the first page of a group's people.
     pub async fn group_members(&self, group_id: &str) -> Result<GroupMembers, ApiError> {
-        self.get_query(
-            &format!("groups/{group_id}/members"),
-            &[
-                ("page", "0".to_owned()),
-                ("per_page", PAGE_SIZE.to_string()),
-            ],
-        )
-        .await
+        self.get_query(&format!("groups/{group_id}/members"), &paged(0, PAGE_SIZE))
+            .await
     }
 
     /// `POST groups`: a custom group `@name` mentions, with its first
@@ -227,13 +212,11 @@ impl Client {
         group_id: &str,
         user_ids: &[String],
     ) -> Result<(), ApiError> {
-        let _: serde_json::Value = self
-            .post(
-                &format!("groups/{group_id}/members"),
-                &serde_json::json!({ "user_ids": user_ids }),
-            )
-            .await?;
-        Ok(())
+        self.post_ok(
+            &format!("groups/{group_id}/members"),
+            &serde_json::json!({ "user_ids": user_ids }),
+        )
+        .await
     }
 
     /// `DELETE groups/{group_id}/members`: takes people out of a custom
@@ -255,20 +238,17 @@ impl Client {
     /// `DELETE groups/{group_id}`: archives a custom group, so `@name` no
     /// longer mentions it.
     pub async fn archive_group(&self, group_id: &str) -> Result<(), ApiError> {
-        let _: serde_json::Value = self.delete(&format!("groups/{group_id}")).await?;
-        Ok(())
+        self.delete_ok(&format!("groups/{group_id}")).await
     }
 
     /// `POST groups/{group_id}/restore`: brings an archived custom group
     /// back, so `@name` mentions it again.
     pub async fn restore_group(&self, group_id: &str) -> Result<(), ApiError> {
-        let _: serde_json::Value = self
-            .post(
-                &format!("groups/{group_id}/restore"),
-                &serde_json::json!({}),
-            )
-            .await?;
-        Ok(())
+        self.post_ok(
+            &format!("groups/{group_id}/restore"),
+            &serde_json::json!({}),
+        )
+        .await
     }
 
     /// `POST emoji`: adds a custom emoji called `name` from an image file
@@ -295,9 +275,7 @@ impl Client {
     /// `DELETE emoji/{emoji_id}`: removes a custom emoji, the user's own or,
     /// for admins, anyone's.
     pub async fn delete_emoji(&self, emoji_id: &str) -> Result<(), ApiError> {
-        self.delete::<serde_json::Value>(&format!("emoji/{emoji_id}"))
-            .await
-            .map(|_| ())
+        self.delete_ok(&format!("emoji/{emoji_id}")).await
     }
 
     /// Every custom emoji, paging until the server returns a short page.
@@ -307,14 +285,7 @@ impl Client {
 
     /// `GET users?page=&per_page=`: one page of users.
     pub async fn users_page(&self, page: usize) -> Result<Vec<User>, ApiError> {
-        self.get_query(
-            "users",
-            &[
-                ("page", page.to_string()),
-                ("per_page", PAGE_SIZE.to_string()),
-            ],
-        )
-        .await
+        self.get_query("users", &paged(page, PAGE_SIZE)).await
     }
 
     /// Every user the session can see, paging until a short page.
@@ -372,18 +343,14 @@ impl Client {
         user_id: &str,
         status: &crate::models::CustomStatus,
     ) -> Result<(), ApiError> {
-        let _: serde_json::Value = self
-            .put(&format!("users/{user_id}/status/custom"), status)
-            .await?;
-        Ok(())
+        self.put_ok(&format!("users/{user_id}/status/custom"), status)
+            .await
     }
 
     /// `DELETE users/{user_id}/status/custom`: clears the custom status.
     pub async fn clear_custom_status(&self, user_id: &str) -> Result<(), ApiError> {
-        let _: serde_json::Value = self
-            .delete(&format!("users/{user_id}/status/custom"))
-            .await?;
-        Ok(())
+        self.delete_ok(&format!("users/{user_id}/status/custom"))
+            .await
     }
 
     /// `PUT users/{user_id}/patch` with the whole `notify_props` map: the

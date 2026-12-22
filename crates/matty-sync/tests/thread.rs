@@ -4,11 +4,11 @@
 
 mod common;
 
-use common::{connected, next, server};
+use common::{connected, next, ok, on, server};
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
-use wiremock::matchers::{method, path, query_param, query_param_is_missing};
-use wiremock::{Mock, ResponseTemplate};
+use wiremock::ResponseTemplate;
+use wiremock::matchers::{query_param, query_param_is_missing};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_opened_thread_comes_from_the_server() {
@@ -17,9 +17,8 @@ async fn an_opened_thread_comes_from_the_server() {
         json!({"id": id, "channel_id": "c1", "user_id": "ada", "root_id": root,
                "create_at": at, "update_at": at, "message": message})
     };
-    Mock::given(method("GET"))
-        .and(path("/api/v4/posts/root1/thread"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("GET", "/api/v4/posts/root1/thread")
+        .respond_with(ok(json!({
             "order": ["r1", "root1"],
             "posts": {
                 "root1": post("root1", "", 100, "Plan?"),
@@ -54,12 +53,11 @@ async fn a_long_thread_pages_back_to_its_root() {
         json!({"id": id, "channel_id": "c1", "user_id": "ada", "root_id": root,
                "create_at": at, "update_at": at, "message": id})
     };
-    Mock::given(method("GET"))
-        .and(path("/api/v4/posts/root1/thread"))
+    on("GET", "/api/v4/posts/root1/thread")
         .and(query_param("direction", "up"))
         .and(query_param("perPage", "50"))
         .and(query_param_is_missing("fromPost"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(ok(json!({
             "order": ["r4", "r3", "root1"],
             "posts": {
                 "root1": post("root1", "", 100),
@@ -71,12 +69,11 @@ async fn a_long_thread_pages_back_to_its_root() {
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/posts/root1/thread"))
+    on("GET", "/api/v4/posts/root1/thread")
         .and(query_param("direction", "up"))
         .and(query_param("fromPost", "r3"))
         .and(query_param("fromCreateAt", "300"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(ok(json!({
             "order": ["r2", "r1", "root1"],
             "posts": {
                 "root1": post("root1", "", 100),
@@ -133,18 +130,16 @@ async fn a_failed_older_page_is_reported_and_retried() {
         json!({"id": id, "channel_id": "c1", "user_id": "ada", "root_id": root,
                "create_at": at, "update_at": at, "message": id})
     };
-    Mock::given(method("GET"))
-        .and(path("/api/v4/posts/root1/thread"))
+    on("GET", "/api/v4/posts/root1/thread")
         .and(query_param_is_missing("fromPost"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(ok(json!({
             "order": ["r2", "root1"],
             "posts": {"root1": post("root1", "", 100), "r2": post("r2", "root1", 200)},
             "has_next": true,
         })))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/posts/root1/thread"))
+    on("GET", "/api/v4/posts/root1/thread")
         .and(query_param("fromPost", "r2"))
         .respond_with(ResponseTemplate::new(500))
         .expect(2)
@@ -190,17 +185,14 @@ async fn replies_come_with_roots_the_window_leaves_out() {
     posts.insert("reply".into(), post("reply", "old", 1000));
     order.push("reply".into());
     order.reverse();
-    Mock::given(method("GET"))
-        .and(path(format!(
-            "/api/v4/users/{}/channels/c1/posts/unread",
-            common::ME
-        )))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({"order": order, "posts": posts})),
-        )
-        .with_priority(1)
-        .mount(&server)
-        .await;
+    on(
+        "GET",
+        format!("/api/v4/users/{}/channels/c1/posts/unread", common::ME),
+    )
+    .respond_with(ok(json!({"order": order, "posts": posts})))
+    .with_priority(1)
+    .mount(&server)
+    .await;
     let (sync, changes) = connected(&server).await;
     // The page may have landed while connecting; opening the channel again
     // publishes its snapshot once more.

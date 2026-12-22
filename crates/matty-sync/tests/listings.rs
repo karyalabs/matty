@@ -4,11 +4,11 @@
 
 mod common;
 
-use common::{ME, connected, next, server};
+use common::{ME, connected, next, ok, on, serve, server};
 use matty_sync::{ChangeSet, Command, Listing};
 use serde_json::json;
-use wiremock::matchers::{body_partial_json, method, path};
-use wiremock::{Mock, ResponseTemplate};
+use wiremock::ResponseTemplate;
+use wiremock::matchers::{body_partial_json, path};
 
 fn post_list(ids: &[(&str, i64)]) -> serde_json::Value {
     let posts: serde_json::Map<String, serde_json::Value> = ids
@@ -38,24 +38,22 @@ async fn posts_of(changes: &async_channel::Receiver<ChangeSet>, want: Listing) -
 #[tokio::test(flavor = "multi_thread")]
 async fn listings_come_newest_first() {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/users/{ME}/posts/flagged")))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(post_list(&[("old", 1), ("new", 2)])),
-        )
+    on("GET", format!("/api/v4/users/{ME}/posts/flagged"))
+        .respond_with(ok(post_list(&[("old", 1), ("new", 2)])))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/pinned"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(post_list(&[("pin", 5)])))
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/teams/t1/posts/search"))
+    serve(
+        &server,
+        "GET",
+        "/api/v4/channels/c1/pinned",
+        post_list(&[("pin", 5)]),
+    )
+    .await;
+    on("POST", "/api/v4/teams/t1/posts/search")
         .and(body_partial_json(
             json!({"terms": "@me deploy", "is_or_search": true}),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(post_list(&[("m1", 3)])))
+        .respond_with(ok(post_list(&[("m1", 3)])))
         .mount(&server)
         .await;
     let (sync, changes) = connected(&server).await;
@@ -78,27 +76,24 @@ async fn listings_come_newest_first() {
 #[tokio::test(flavor = "multi_thread")]
 async fn saving_shows_at_once_and_tells_the_server() {
     let server = server().await;
-    Mock::given(method("PUT"))
-        .and(path(format!("/api/v4/users/{ME}/preferences")))
+    on("PUT", format!("/api/v4/users/{ME}/preferences"))
         .and(body_partial_json(
             json!([{"category": "flagged_post", "name": "p1"}]),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
+        .respond_with(ok(json!({"status": "OK"})))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path(format!("/api/v4/users/{ME}/preferences/delete")))
+    on("POST", format!("/api/v4/users/{ME}/preferences/delete"))
         .and(body_partial_json(
             json!([{"category": "flagged_post", "name": "p1"}]),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
+        .respond_with(ok(json!({"status": "OK"})))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts/p1/pin"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
+    on("POST", "/api/v4/posts/p1/pin")
+        .respond_with(ok(json!({"status": "OK"})))
         .expect(1)
         .mount(&server)
         .await;
@@ -145,10 +140,9 @@ async fn saving_shows_at_once_and_tells_the_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reminder_reaches_the_server() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path(format!("/api/v4/users/{ME}/posts/p1/reminder")))
+    on("POST", format!("/api/v4/users/{ME}/posts/p1/reminder"))
         .and(body_partial_json(json!({"target_time": 1_800_000_000})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
+        .respond_with(ok(json!({"status": "OK"})))
         .expect(1)
         .mount(&server)
         .await;
@@ -172,15 +166,13 @@ async fn a_reminder_reaches_the_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_post_action_reaches_the_server_and_answers() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts/p1/actions/approve"))
+    on("POST", "/api/v4/posts/p1/actions/approve")
         .and(body_partial_json(json!({"cookie": "sealed"})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
+        .respond_with(ok(json!({"status": "OK"})))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts/p1/actions/region"))
+    on("POST", "/api/v4/posts/p1/actions/region")
         .and(body_partial_json(json!({"selected_option": "eu"})))
         .respond_with(ResponseTemplate::new(400).set_body_json(json!({
             "id": "api.post.do_action.action_integration.app_error",
@@ -221,8 +213,7 @@ async fn a_post_action_reaches_the_server_and_answers() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dialog_submission_reaches_the_server_and_answers() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/actions/dialogs/submit"))
+    on("POST", "/api/v4/actions/dialogs/submit")
         .and(body_partial_json(json!({
             "type": "dialog_submission",
             "callback_id": "deploy",
@@ -231,14 +222,11 @@ async fn a_dialog_submission_reaches_the_server_and_answers() {
             "submission": {"reason": "x"},
             "cancelled": false
         })))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({"errors": {"reason": "Too short."}})),
-        )
+        .respond_with(ok(json!({"errors": {"reason": "Too short."}})))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/actions/dialogs/submit"))
+    on("POST", "/api/v4/actions/dialogs/submit")
         .and(body_partial_json(
             json!({"callback_id": "deploy", "cancelled": true}),
         ))

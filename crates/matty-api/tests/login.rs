@@ -2,6 +2,9 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{ok, on};
 use matty_api::{ApiError, Client, Credentials};
 use serde_json::{Value, json};
 use wiremock::{
@@ -25,8 +28,7 @@ fn credentials() -> Credentials {
 #[tokio::test]
 async fn login_takes_the_token_from_the_header() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/users/login"))
+    on("POST", "/api/v4/users/login")
         .and(body_partial_json(
             json!({"login_id": "arya", "password": "hunter2", "device_id": "apple:matty-test"}),
         ))
@@ -38,10 +40,9 @@ async fn login_takes_the_token_from_the_header() {
         )
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me"))
+    on("GET", "/api/v4/users/me")
         .and(header("authorization", "Bearer session-from-header"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(user()))
+        .respond_with(ok(user()))
         .mount(&server)
         .await;
 
@@ -58,8 +59,7 @@ async fn login_takes_the_token_from_the_header() {
 #[tokio::test]
 async fn mfa_is_detected_by_error_id_not_status() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/users/login"))
+    on("POST", "/api/v4/users/login")
         .respond_with(ResponseTemplate::new(401).set_body_json(json!({
             "id": "mfa.validate_token.authenticate.app_error",
             "message": "Invalid MFA token.",
@@ -78,8 +78,7 @@ async fn mfa_is_detected_by_error_id_not_status() {
 #[tokio::test]
 async fn a_wrong_mfa_code_also_asks_for_the_code() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/users/login"))
+    on("POST", "/api/v4/users/login")
         .and(body_partial_json(json!({"token": "000000"})))
         .respond_with(ResponseTemplate::new(401).set_body_json(json!({
             "id": "api.user.check_user_mfa.bad_code.app_error",
@@ -103,8 +102,7 @@ async fn a_wrong_mfa_code_also_asks_for_the_code() {
 #[tokio::test]
 async fn other_login_errors_pass_through() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/users/login"))
+    on("POST", "/api/v4/users/login")
         .respond_with(ResponseTemplate::new(401).set_body_json(json!({
             "id": "api.user.login.invalid_credentials_email_username",
             "message": "Enter a valid email or username and/or password.",
@@ -125,8 +123,7 @@ async fn other_login_errors_pass_through() {
 
 async fn login_body(ldap_only: bool, mfa: Option<&str>) -> Value {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/users/login"))
+    on("POST", "/api/v4/users/login")
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("Token", "t")
@@ -161,8 +158,7 @@ async fn ldap_only_is_sent_only_when_asked() {
 #[tokio::test]
 async fn desktop_token_and_logout() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/users/login/desktop_token"))
+    on("POST", "/api/v4/users/login/desktop_token")
         .and(body_partial_json(
             json!({"token": "server-token", "device_id": "d1"}),
         ))
@@ -173,10 +169,9 @@ async fn desktop_token_and_logout() {
         )
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/users/logout"))
+    on("POST", "/api/v4/users/logout")
         .and(header("authorization", "Bearer sso-session"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
+        .respond_with(ok(json!({"status": "OK"})))
         .expect(1)
         .mount(&server)
         .await;
@@ -191,23 +186,17 @@ async fn desktop_token_and_logout() {
 #[tokio::test]
 async fn personal_access_token_and_sessions() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me"))
+    on("GET", "/api/v4/users/me")
         .and(header("authorization", "Bearer pat"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(user()))
+        .respond_with(ok(user()))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/u1/sessions"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+    on("GET", "/api/v4/users/u1/sessions").respond_with(ok(json!([
             {"id": "s1", "device_id": "matty-test", "create_at": 1, "expires_at": 0, "last_activity_at": 2, "token": "never-read"}
-        ])))
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/users/u1/sessions/revoke"))
+        ]))).mount(&server).await;
+    on("POST", "/api/v4/users/u1/sessions/revoke")
         .and(body_partial_json(json!({"session_id": "s1"})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
+        .respond_with(ok(json!({"status": "OK"})))
         .expect(1)
         .mount(&server)
         .await;

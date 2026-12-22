@@ -3,6 +3,9 @@
 //! and the change sets.
 #![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
+mod common;
+
+use common::{ok, on, spawned_over};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -985,9 +988,7 @@ mod fetches {
     }
 
     fn get(route: &str, body: Value) -> Mock {
-        Mock::given(method("GET"))
-            .and(path(format!("/api/v4/{route}")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        on("GET", format!("/api/v4/{route}")).respond_with(ok(body))
     }
 
     /// A server whose account has no teams yet, and channel `new` in t9.
@@ -1011,18 +1012,16 @@ mod fetches {
         for mock in mocks {
             mock.mount(&server).await;
         }
-        Mock::given(method("GET"))
-            .and(path("/api/v4/channels/new"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        on("GET", "/api/v4/channels/new")
+            .respond_with(ok(json!({
                 "id": "new", "team_id": "t9", "type": "O", "name": "new",
                 "display_name": "New", "total_msg_count": 1, "total_msg_count_root": 1
             })))
             .expect(1)
             .mount(&server)
             .await;
-        Mock::given(method("GET"))
-            .and(path("/api/v4/channels/new/members/me"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        on("GET", "/api/v4/channels/new/members/me")
+            .respond_with(ok(json!({
                 "channel_id": "new", "user_id": ME, "msg_count": 0, "msg_count_root": 0,
                 "mention_count": 0, "notify_props": {"mark_unread": "all"}
             })))
@@ -1037,11 +1036,7 @@ mod fetches {
         let server = server().await;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("account.sqlite");
-        let sync = matty_sync::spawn(Store::open(&path).unwrap()).unwrap();
-        let changes = sync.subscribe();
-        sync.send(Command::Connect {
-            client: Client::new(server.uri()).unwrap().with_token("token"),
-        });
+        let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
         tokio::time::timeout(Duration::from_secs(5), async {
             while !matches!(
                 changes.recv().await.unwrap(),

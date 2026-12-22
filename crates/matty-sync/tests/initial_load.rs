@@ -1,35 +1,24 @@
 //! Initial load into the store (#35), against a mock server.
 #![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
+mod common;
+
+use common::{connect, fixture, ok, on, spawned, spawned_over};
 use std::path::Path;
 use std::time::Duration;
 
-use matty_api::Client;
 use matty_api::models::{Channel, ChannelMember, SidebarCategories, SidebarCategory, Team};
 use matty_store::sidebar::{self, UnreadMode};
 use matty_store::{Store, posts};
 use matty_sync::{ChangeSet, Command, Connection};
 use serde_json::{Value, json};
-use wiremock::matchers::{method, path};
+use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const ME: &str = "rm9qb436airnmmjzxy7soiff9c";
 
-fn fixture(name: &str) -> Value {
-    let path = format!(
-        "{}/../matty-api/tests/fixtures/v10.5/{name}.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
-}
-
-fn ok(body: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(body)
-}
-
 async fn get(server: &MockServer, route: &str, response: ResponseTemplate) {
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/{route}")))
+    on("GET", format!("/api/v4/{route}"))
         .respond_with(response)
         .mount(server)
         .await;
@@ -136,12 +125,6 @@ async fn server_with(delay: Duration, first: Option<Mock>) -> MockServer {
     server
 }
 
-fn connect(server: &MockServer) -> Command {
-    Command::Connect {
-        client: Client::new(server.uri()).unwrap().with_token("token"),
-    }
-}
-
 /// Change sets until `stop` matches one (included), within five seconds.
 async fn until(
     changes: &async_channel::Receiver<ChangeSet>,
@@ -175,9 +158,7 @@ fn open(dir: &Path) -> Store {
 async fn loads_every_team_and_matches_the_server_unreads() {
     let server = server(Duration::ZERO).await;
     let dir = tempfile::tempdir().unwrap();
-    let sync = matty_sync::spawn(open(dir.path())).unwrap();
-    let changes = sync.subscribe();
-    sync.send(connect(&server));
+    let (sync, changes) = spawned_over(open(dir.path()), &server);
     let seen = until(&changes, loaded).await;
 
     assert!(matches!(
@@ -298,17 +279,15 @@ async fn the_cache_is_published_before_the_server_answers() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn one_team_failing_does_not_stop_the_others() {
-    let broken = Mock::given(method("GET"))
-        .and(path("/api/v4/users/me/teams/t2/channels"))
-        .respond_with(ResponseTemplate::new(500).set_body_json(json!({
+    let broken = on("GET", "/api/v4/users/me/teams/t2/channels").respond_with(
+        ResponseTemplate::new(500).set_body_json(json!({
             "id": "app.channel.get_channels.get.app_error",
             "message": "Unable to get the channels.", "status_code": 500
-        })));
+        })),
+    );
     let server = server_with(Duration::ZERO, Some(broken)).await;
     let dir = tempfile::tempdir().unwrap();
-    let sync = matty_sync::spawn(open(dir.path())).unwrap();
-    let changes = sync.subscribe();
-    sync.send(connect(&server));
+    let (sync, changes) = spawned_over(open(dir.path()), &server);
     let seen = until(&changes, loaded).await;
 
     let failed = seen.iter().any(|c| {
@@ -358,11 +337,7 @@ async fn a_deleted_draft_stays_deleted_after_restart_with_sync_off() {
     config["AllowSyncedDrafts"] = json!("true");
     let server = server_with(
         Duration::ZERO,
-        Some(
-            Mock::given(method("GET"))
-                .and(path("/api/v4/config/client"))
-                .respond_with(ok(config)),
-        ),
+        Some(on("GET", "/api/v4/config/client").respond_with(ok(config))),
     )
     .await;
     get(
@@ -375,9 +350,7 @@ async fn a_deleted_draft_stays_deleted_after_restart_with_sync_off() {
     .await;
     let dir = tempfile::tempdir().unwrap();
     let start = || async {
-        let sync = matty_sync::spawn(open(dir.path())).unwrap();
-        let changes = sync.subscribe();
-        sync.send(connect(&server));
+        let (sync, changes) = spawned_over(open(dir.path()), &server);
         until(&changes, loaded).await;
     };
 
@@ -391,8 +364,7 @@ async fn a_deleted_draft_stays_deleted_after_restart_with_sync_off() {
             .message,
         "already sent"
     );
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me/preferences"))
+    on("GET", "/api/v4/users/me/preferences")
         .respond_with(ok(json!([{"user_id": ME, "category": "advanced_settings",
             "name": "sync_drafts", "value": "false"}])))
         .with_priority(1)
@@ -412,8 +384,7 @@ async fn a_deleted_draft_stays_deleted_after_restart_with_sync_off() {
 
 /// Answers `route` with a 503 the first `times` times, ahead of the rest.
 fn down(route: &str, times: u64) -> Mock {
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/{route}")))
+    on("GET", format!("/api/v4/{route}"))
         .respond_with(ResponseTemplate::new(503).set_body_json(json!({
             "id": "down", "message": "Down for a moment.", "status_code": 503
         })))
@@ -440,11 +411,7 @@ async fn wait_for(
 #[tokio::test(flavor = "multi_thread")]
 async fn an_account_that_did_not_load_loads_without_a_restart() {
     let server = server_with(Duration::ZERO, Some(down("users/me/preferences", 2))).await;
-    let sync = matty_sync::spawn(Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: Client::new(server.uri()).unwrap().with_token("token"),
-    });
+    let (sync, changes) = spawned(&server);
     for _ in 0..2 {
         wait_for(&changes, |c| {
             matches!(c, ChangeSet::Connection(Connection::Failed { .. }))
@@ -467,11 +434,7 @@ async fn an_account_that_did_not_load_loads_without_a_restart() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_team_that_did_not_load_is_asked_for_again() {
     let server = server_with(Duration::ZERO, Some(down("users/me/teams/t1/channels", 1))).await;
-    let sync = matty_sync::spawn(Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: Client::new(server.uri()).unwrap().with_token("token"),
-    });
+    let (sync, changes) = spawned(&server);
     wait_for(&changes, |c| {
         matches!(c, ChangeSet::Connection(Connection::TeamFailed { team_id, .. }) if team_id == "t1")
     })

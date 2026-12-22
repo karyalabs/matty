@@ -40,3 +40,8 @@ pub enum StoreError {
 
 /// Store results.
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;
+
+/// Serializes a value the server sent so it can be read back later.
+fn json<T: serde::Serialize>(value: &T) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "{}".to_owned())
+}

@@ -3,6 +3,9 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{ok, on};
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -33,8 +36,7 @@ async fn upload_reports_rising_progress_to_the_total() {
     let server = MockServer::start().await;
     let received = Arc::new(Mutex::new(Vec::new()));
     let seen = received.clone();
-    Mock::given(method("POST"))
-        .and(path("/api/v4/files"))
+    on("POST", "/api/v4/files")
         .respond_with(move |request: &Request| {
             *seen.lock().unwrap() = request.body.clone();
             ResponseTemplate::new(201).set_body_json(json!({
@@ -148,8 +150,7 @@ async fn downloads_return_bytes_and_content_type() {
         ("/api/v4/emoji/e1/image", "image/png"),
         ("/api/v4/users/u1/image", "image/png"),
     ] {
-        Mock::given(method("GET"))
-            .and(path(route))
+        on("GET", route)
             .respond_with(
                 ResponseTemplate::new(200)
                     .insert_header("content-type", kind)
@@ -160,8 +161,7 @@ async fn downloads_return_bytes_and_content_type() {
             .mount(&server)
             .await;
     }
-    Mock::given(method("GET"))
-        .and(path("/api/v4/image"))
+    on("GET", "/api/v4/image")
         .and(query_param("url", "https://example.com/a b.png"))
         .respond_with(
             ResponseTemplate::new(200)
@@ -171,21 +171,18 @@ async fn downloads_return_bytes_and_content_type() {
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/files/f1/info"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("GET", "/api/v4/files/f1/info")
+        .respond_with(ok(json!({
             "id": "f1", "name": "report.pdf", "extension": "pdf", "size": 1234,
             "mime_type": "application/pdf", "has_preview_image": false
         })))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/files/f1/link"))
+    on("GET", "/api/v4/files/f1/link")
         .and(header("authorization", "Bearer t"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "link": "https://chat.example.com/files/f1/public?h=x" })),
-        )
+        .respond_with(ok(
+            json!({ "link": "https://chat.example.com/files/f1/public?h=x" }),
+        ))
         .mount(&server)
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("t");
@@ -244,20 +241,17 @@ async fn downloads_return_bytes_and_content_type() {
 async fn redirects_stay_on_the_server() {
     let server = MockServer::start().await;
     let elsewhere = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/files/moved"))
+    on("GET", "/api/v4/files/moved")
         .respond_with(ResponseTemplate::new(302).insert_header("location", "/api/v4/files/here"))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/files/here"))
+    on("GET", "/api/v4/files/here")
         .respond_with(ResponseTemplate::new(200).set_body_bytes(b"same host".to_vec()))
         .mount(&server)
         .await;
     // Another port on the same machine is another server.
     let outside = format!("{}/secret.png", elsewhere.uri());
-    Mock::given(method("GET"))
-        .and(path("/api/v4/image"))
+    on("GET", "/api/v4/image")
         .respond_with(ResponseTemplate::new(302).insert_header("location", outside.as_str()))
         .mount(&server)
         .await;
@@ -282,8 +276,7 @@ async fn redirects_stay_on_the_server() {
 #[tokio::test]
 async fn an_outside_image_goes_without_the_session_token() {
     let outside = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/a.png"))
+    on("GET", "/a.png")
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "image/png")
@@ -291,8 +284,7 @@ async fn an_outside_image_goes_without_the_session_token() {
         )
         .mount(&outside)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/page"))
+    on("GET", "/page")
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "text/html")
@@ -328,8 +320,7 @@ async fn an_outside_image_goes_without_the_session_token() {
 
     // An S3 object stored without a type, like Figma's previews (#756),
     // comes back for the app to sniff.
-    Mock::given(method("GET"))
-        .and(path("/thumbnail"))
+    on("GET", "/thumbnail")
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "binary/octet-stream")
@@ -348,8 +339,7 @@ async fn an_outside_image_goes_without_the_session_token() {
     // A preview that redirects to another host (Figma's to S3, #756) is
     // followed there.
     let elsewhere = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/file/k/thumbnail"))
+    on("GET", "/file/k/thumbnail")
         .respond_with(
             ResponseTemplate::new(302)
                 .insert_header("location", format!("{}/thumbnail", outside.uri())),
@@ -380,8 +370,7 @@ async fn a_gzipped_outside_image_is_held_to_the_cap_as_it_inflates() {
     gz.write_all(&vec![0u8; 21 * 1024 * 1024]).unwrap();
     let body = gz.finish().unwrap();
     let outside = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/bomb.png"))
+    on("GET", "/bomb.png")
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "image/png")
@@ -403,8 +392,7 @@ async fn a_gzipped_outside_image_is_held_to_the_cap_as_it_inflates() {
 async fn a_download_streams_the_servers_bytes_with_rising_progress() {
     let server = MockServer::start().await;
     let body: Vec<u8> = (0..3_000_000u32).map(|i| (i % 253) as u8).collect();
-    Mock::given(method("GET"))
-        .and(path("/api/v4/files/f1"))
+    on("GET", "/api/v4/files/f1")
         .and(header("authorization", "Bearer t"))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(body.clone()))
         .expect(1)
@@ -431,8 +419,7 @@ async fn a_download_streams_the_servers_bytes_with_rising_progress() {
 #[tokio::test]
 async fn a_download_stops_when_the_file_cannot_be_written() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/files/f1"))
+    on("GET", "/api/v4/files/f1")
         .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![7u8; 1024]))
         .mount(&server)
         .await;

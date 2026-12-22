@@ -2,6 +2,9 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{fixture, ok, on, serve};
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -31,8 +34,7 @@ impl Sleeper for FakeClock {
 #[tokio::test]
 async fn decodes_server_errors() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me"))
+    on("GET", "/api/v4/users/me")
         .respond_with(ResponseTemplate::new(401).set_body_json(json!({
             "id": "api.context.session_expired.app_error",
             "message": "Invalid or expired session, please login again.",
@@ -68,13 +70,11 @@ async fn a_refused_session_calls_the_expiry_hook() {
             "id": id, "message": "no", "status_code": 401
         }))
     };
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me"))
+    on("GET", "/api/v4/users/me")
         .respond_with(refused("api.context.session_expired.app_error"))
         .mount(&server)
         .await;
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/users/me/password"))
+    on("PUT", "/api/v4/users/me/password")
         .respond_with(refused("api.user.check_user_password.invalid.app_error"))
         .mount(&server)
         .await;
@@ -98,8 +98,7 @@ async fn a_refused_session_calls_the_expiry_hook() {
 #[tokio::test]
 async fn sends_the_token_and_user_agent() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me"))
+    on("GET", "/api/v4/users/me")
         .and(header("authorization", "Bearer tok"))
         .and(header("user-agent", matty_api::USER_AGENT))
         .respond_with(
@@ -126,8 +125,7 @@ async fn decodes_gzip_responses() {
         202, 207, 86, 178, 42, 41, 42, 77, 173, 5, 0, 53, 226, 227, 116, 22, 0, 0, 0,
     ];
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me"))
+    on("GET", "/api/v4/users/me")
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("content-encoding", "gzip")
@@ -144,8 +142,7 @@ async fn decodes_gzip_responses() {
 #[tokio::test]
 async fn retries_once_after_a_429() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/system/ping"))
+    on("GET", "/api/v4/system/ping")
         .respond_with(
             ResponseTemplate::new(429)
                 .insert_header("X-RateLimit-Remaining", "0")
@@ -154,11 +151,13 @@ async fn retries_once_after_a_429() {
         .up_to_n_times(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/system/ping"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
-        .mount(&server)
-        .await;
+    serve(
+        &server,
+        "GET",
+        "/api/v4/system/ping",
+        json!({"status": "OK"}),
+    )
+    .await;
     let clock = FakeClock::default();
     let client = Client::builder(server.uri())
         .sleeper(clock.clone())
@@ -233,23 +232,21 @@ async fn reads_capabilities_with_format_old() {
         let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
     };
-    Mock::given(method("GET"))
-        .and(path("/api/v4/system/ping"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
+    serve(
+        &server,
+        "GET",
+        "/api/v4/system/ping",
+        json!({"status": "OK"}),
+    )
+    .await;
+    on("GET", "/api/v4/config/client")
+        .and(query_param("format", "old"))
+        .respond_with(ok(fixture("config_client_team.json")))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/config/client"))
+    on("GET", "/api/v4/license/client")
         .and(query_param("format", "old"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(fixture("config_client_team.json")))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/license/client"))
-        .and(query_param("format", "old"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(fixture("license_client_unlicensed.json")),
-        )
+        .respond_with(ok(fixture("license_client_unlicensed.json")))
         .mount(&server)
         .await;
     let client = Client::new(server.uri()).unwrap();
@@ -267,21 +264,19 @@ async fn probed(ping: ResponseTemplate) -> MockServer {
         let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
     };
-    Mock::given(method("GET"))
-        .and(path("/api/v4/system/ping"))
+    on("GET", "/api/v4/system/ping")
         .respond_with(ping)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/config/client"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(fixture("config_client_team.json")))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/license/client"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(fixture("license_client_unlicensed.json")),
-        )
+    serve(
+        &server,
+        "GET",
+        "/api/v4/config/client",
+        fixture("config_client_team.json"),
+    )
+    .await;
+    on("GET", "/api/v4/license/client")
+        .respond_with(ok(fixture("license_client_unlicensed.json")))
         .mount(&server)
         .await;
     server
@@ -290,7 +285,7 @@ async fn probed(ping: ResponseTemplate) -> MockServer {
 #[tokio::test]
 async fn a_probe_pings_then_reads_the_config() {
     use matty_api::ProbeError;
-    let ok = ResponseTemplate::new(200).set_body_json(json!({"status": "OK"}));
+    let ok = ok(json!({"status": "OK"}));
     let server = probed(ok).await;
     let caps = Client::new(server.uri()).unwrap().probe().await.unwrap();
     assert_eq!(caps.version, matty_api::Version::new(10, 5, 0));
@@ -324,7 +319,7 @@ async fn a_probe_pings_then_reads_the_config() {
         "{error:?}"
     );
 
-    let unhealthy = ResponseTemplate::new(200).set_body_json(json!({"status": "UNHEALTHY"}));
+    let unhealthy = ok(json!({"status": "UNHEALTHY"}));
     let server = probed(unhealthy).await;
     let error = Client::new(server.uri())
         .unwrap()
@@ -341,21 +336,21 @@ async fn a_probe_pings_then_reads_the_config() {
 async fn a_probe_reports_a_config_that_fails_after_a_good_ping() {
     use matty_api::ProbeError;
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/system/ping"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/config/client"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!(["not", "a", "map"])))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/license/client"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
-        .mount(&server)
-        .await;
+    serve(
+        &server,
+        "GET",
+        "/api/v4/system/ping",
+        json!({"status": "OK"}),
+    )
+    .await;
+    serve(
+        &server,
+        "GET",
+        "/api/v4/config/client",
+        json!(["not", "a", "map"]),
+    )
+    .await;
+    serve(&server, "GET", "/api/v4/license/client", json!({})).await;
     let error = Client::new(server.uri())
         .unwrap()
         .probe()
@@ -368,8 +363,7 @@ async fn a_probe_reports_a_config_that_fails_after_a_good_ping() {
 async fn a_probe_never_follows_a_redirect_to_another_host() {
     use matty_api::ProbeError;
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/system/ping"))
+    on("GET", "/api/v4/system/ping")
         .respond_with(
             ResponseTemplate::new(301)
                 .insert_header("location", "https://chat.example.com/api/v4/system/ping"),

@@ -5,12 +5,11 @@
 
 mod common;
 
-use common::{ME, connected, next, server};
+use common::{ME, connected, next, ok, on, serve, server, spawned};
 use matty_api::models::Preference;
 use matty_sync::{ChangeSet, Command};
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, ResponseTemplate};
 
 fn triples(preferences: &[Preference]) -> Vec<(&str, &str, &str)> {
     let mut all: Vec<_> = preferences
@@ -24,25 +23,14 @@ fn triples(preferences: &[Preference]) -> Vec<(&str, &str, &str)> {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_users_display_and_advanced_settings_arrive_at_sign_in() {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me/preferences"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+    on("GET", "/api/v4/users/me/preferences").respond_with(ok(json!([
             {"user_id": ME, "category": "display_settings", "name": "message_display", "value": "compact"},
             {"user_id": ME, "category": "display_settings", "name": "name_format", "value": "full_name"},
             {"user_id": ME, "category": "advanced_settings", "name": "send_on_ctrl_enter", "value": "true"},
             {"user_id": ME, "category": "favorite_channel", "name": "c1", "value": "true"},
             {"user_id": ME, "category": "theme", "name": "", "value": "{\"type\":\"Onyx\"}"},
-        ])))
-        .with_priority(1)
-        .mount(&server)
-        .await;
-    let sync = matty_sync::spawn(matty_store::Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: matty_api::Client::new(server.uri())
-            .unwrap()
-            .with_token("token"),
-    });
+        ]))).with_priority(1).mount(&server).await;
+    let (sync, changes) = spawned(&server);
 
     let ChangeSet::AccountPreferences(preferences) =
         next(&changes, |c| matches!(c, ChangeSet::AccountPreferences(_))).await
@@ -103,11 +91,13 @@ async fn saved_preferences(server: &wiremock::MockServer) -> Vec<Value> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changed_setting_is_saved_as_the_users_and_echoed() {
     let server = server().await;
-    Mock::given(method("PUT"))
-        .and(path(format!("/api/v4/users/{ME}/preferences")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
-        .mount(&server)
-        .await;
+    serve(
+        &server,
+        "PUT",
+        format!("/api/v4/users/{ME}/preferences"),
+        json!({"status": "OK"}),
+    )
+    .await;
     let (sync, changes) = connected(&server).await;
     let preference = |category: &str, name: &str, value: &str| Preference {
         category: category.into(),

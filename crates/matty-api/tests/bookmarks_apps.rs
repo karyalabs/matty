@@ -4,6 +4,9 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{ok, on, serve};
 use matty_api::{
     ApiError, Client,
     models::{
@@ -39,13 +42,14 @@ async fn bookmarks_round_trip() {
         "file": {"id": "f1", "name": "spec.pdf", "extension": "pdf", "size": 10,
                  "mime_type": "application/pdf"}
     });
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/bookmarks"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([bookmark("b1", 0), file])))
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/channels/c1/bookmarks"))
+    serve(
+        &server,
+        "GET",
+        "/api/v4/channels/c1/bookmarks",
+        json!([bookmark("b1", 0), file]),
+    )
+    .await;
+    on("POST", "/api/v4/channels/c1/bookmarks")
         .and(body_json(json!({
             "channel_id": "c1", "display_name": "Docs", "type": "link",
             "link_url": "https://example.com/docs", "emoji": "book"
@@ -54,26 +58,21 @@ async fn bookmarks_round_trip() {
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("PATCH"))
-        .and(path("/api/v4/channels/c1/bookmarks/b1"))
+    on("PATCH", "/api/v4/channels/c1/bookmarks/b1")
         .and(body_json(json!({"display_name": "Renamed"})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(ok(json!({
             "updated": bookmark("b1", 0), "deleted": null
         })))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/channels/c1/bookmarks/b1/sort_order"))
+    on("POST", "/api/v4/channels/c1/bookmarks/b1/sort_order")
         .and(body_json(json!(1)))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!([bookmark("b2", 0), bookmark("b1", 1)])),
-        )
+        .respond_with(ok(json!([bookmark("b2", 0), bookmark("b1", 1)])))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("DELETE"))
-        .and(path("/api/v4/channels/c1/bookmarks/b1"))
+    on("DELETE", "/api/v4/channels/c1/bookmarks/b1")
         .respond_with(ResponseTemplate::new(403).set_body_json(json!({
             "id": "api.context.permissions.app_error", "message": "You do not have the appropriate permissions.",
             "status_code": 403
@@ -118,26 +117,24 @@ async fn bookmarks_round_trip() {
 #[tokio::test]
 async fn apps_bindings_and_calls_go_to_the_plugin() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/plugins/com.mattermost.apps/api/v1/bindings"))
+    on("GET", "/plugins/com.mattermost.apps/api/v1/bindings")
         .and(query_param("channel_id", "c1"))
         .and(query_param("team_id", "t1"))
         .and(query_param("user_agent", "desktop"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+        .respond_with(ok(json!([{
             "location": "/post_menu",
             "bindings": [{"app_id": "hello", "location": "send", "label": "Send hello",
                           "submit": {"path": "/send", "expand": {"post": "all"}}}]
         }])))
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/plugins/com.mattermost.apps/api/v1/call"))
+    on("POST", "/plugins/com.mattermost.apps/api/v1/call")
         .and(body_json(json!({
             "path": "/send", "expand": {"post": "all"},
             "context": {"app_id": "hello", "location": "/post_menu/send",
                         "user_agent": "desktop", "channel_id": "c1", "post_id": "p1"}
         })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(ok(json!({
             "type": "ok", "text": "Hello sent"
         })))
         .mount(&server)
@@ -166,13 +163,11 @@ async fn apps_bindings_and_calls_go_to_the_plugin() {
 #[tokio::test]
 async fn a_server_without_apps_answers_not_found_and_errors_come_back_as_answers() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/plugins/com.mattermost.apps/api/v1/bindings"))
+    on("GET", "/plugins/com.mattermost.apps/api/v1/bindings")
         .respond_with(ResponseTemplate::new(404).set_body_string("404 page not found"))
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/plugins/com.mattermost.apps/api/v1/call"))
+    on("POST", "/plugins/com.mattermost.apps/api/v1/call")
         .respond_with(ResponseTemplate::new(400).set_body_json(json!({
             "id": "", "message": "The App is not reachable."
         })))

@@ -6,6 +6,9 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{ok, on, opened, serve};
 use std::sync::{Arc, Mutex};
 
 use matty_api::{
@@ -686,12 +689,11 @@ async fn interactive_message_actions_and_dialogs() {
     let (team_id, channel_id) = team_and_channel(&client).await;
     let (mock, hook) = integration().await;
     let answer = |action: &str, body: serde_json::Value| {
-        Mock::given(method("POST"))
-            .and(path("/action"))
+        on("POST", "/action")
             .and(body_partial_json(
                 serde_json::json!({ "context": { "action": action } }),
             ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .respond_with(ok(body))
     };
     answer(
         "ephemeral",
@@ -707,19 +709,14 @@ async fn interactive_message_actions_and_dialogs() {
     .await;
     answer("pick", serde_json::json!({})).mount(&mock).await;
     answer("dialog", serde_json::json!({})).mount(&mock).await;
-    Mock::given(method("POST"))
-        .and(path("/dialog"))
+    on("POST", "/dialog")
         .and(body_partial_json(
             serde_json::json!({ "submission": { "name": "bad" } }),
         ))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({ "errors": { "name": "taken" } })),
-        )
+        .respond_with(ok(serde_json::json!({ "errors": { "name": "taken" } })))
         .mount(&mock)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/dialog"))
+    on("POST", "/dialog")
         .respond_with(ResponseTemplate::new(200))
         .mount(&mock)
         .await;
@@ -961,10 +958,9 @@ async fn slash_commands_suggest_and_run() {
     let (team_id, channel_id) = team_and_channel(&client).await;
     let (mock, hook) = integration().await;
     let reply = |text: &str, body: serde_json::Value| {
-        Mock::given(method("POST"))
-            .and(path("/command"))
+        on("POST", "/command")
             .and(body_string_contains(format!("text={text}")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .respond_with(ok(body))
     };
     reply(
         "hello",
@@ -987,14 +983,13 @@ async fn slash_commands_suggest_and_run() {
     )
     .mount(&mock)
     .await;
-    Mock::given(method("POST"))
-        .and(path("/action"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({ "ephemeral_text": "pressed" })),
-        )
-        .mount(&mock)
-        .await;
+    serve(
+        &mock,
+        "POST",
+        "/action",
+        serde_json::json!({ "ephemeral_text": "pressed" }),
+    )
+    .await;
 
     // Its own trigger, since the tests share a server.
     let trigger = format!("live{}", web_time_millis() % 1_000_000_000);

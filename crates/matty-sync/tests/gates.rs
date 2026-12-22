@@ -6,11 +6,11 @@ mod common;
 
 use std::time::Duration;
 
-use common::{ME, connected, next, requested, server_with_config};
+use common::{ME, connect, connected, next, ok, on, requested, server_with_config, spawned};
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
-use wiremock::matchers::{method, path};
-use wiremock::{Mock, ResponseTemplate};
+use wiremock::ResponseTemplate;
+use wiremock::matchers::path;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn custom_emoji_are_not_listed_when_the_server_has_them_off() {
@@ -70,8 +70,7 @@ async fn drafts_stay_on_this_device_when_the_server_does_not_sync_them() {
 #[tokio::test(flavor = "multi_thread")]
 async fn drafts_are_saved_to_the_server_when_it_syncs_them() {
     let server = server_with_config(json!({"AllowSyncedDrafts": "true"})).await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/drafts"))
+    on("POST", "/api/v4/drafts")
         .respond_with(ResponseTemplate::new(201).set_body_json(json!({
             "user_id": ME, "channel_id": "c1", "root_id": "",
             "message": "half a thought", "create_at": 1, "update_at": 1
@@ -98,9 +97,8 @@ async fn drafts_are_saved_to_the_server_when_it_syncs_them() {
 #[tokio::test(flavor = "multi_thread")]
 async fn drafts_on_the_server_load_on_connect_when_it_syncs_them() {
     let server = server_with_config(json!({"AllowSyncedDrafts": "true"})).await;
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/users/{ME}/teams/t1/drafts")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+    on("GET", format!("/api/v4/users/{ME}/teams/t1/drafts"))
+        .respond_with(ok(json!([{
             "user_id": ME, "channel_id": "c1", "root_id": "r1",
             "message": "from the web app", "file_ids": ["f1"],
             "create_at": 1, "update_at": 2
@@ -108,13 +106,7 @@ async fn drafts_on_the_server_load_on_connect_when_it_syncs_them() {
         .expect(1)
         .mount(&server)
         .await;
-    let sync = matty_sync::spawn(matty_store::Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: matty_api::Client::new(server.uri())
-            .unwrap()
-            .with_token("token"),
-    });
+    let (sync, changes) = spawned(&server);
     let ChangeSet::Draft {
         channel_id,
         root_id,
@@ -135,9 +127,8 @@ async fn drafts_on_the_server_load_on_connect_when_it_syncs_them() {
 #[tokio::test(flavor = "multi_thread")]
 async fn typing_wins_over_a_draft_from_a_faster_clock() {
     let server = server_with_config(json!({"AllowSyncedDrafts": "true"})).await;
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/users/{ME}/teams/t1/drafts")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+    on("GET", format!("/api/v4/users/{ME}/teams/t1/drafts"))
+        .respond_with(ok(json!([{
             "user_id": ME, "channel_id": "c1", "root_id": "",
             "message": "from the web app",
             "create_at": 1, "update_at": 9_000_000_000_000_i64
@@ -178,11 +169,7 @@ async fn a_saved_draft_and_its_files_come_back_after_a_relaunch() {
     let on_disk = dir.path().join("account.sqlite");
     let server = server_with_config(json!({"AllowSyncedDrafts": "false"})).await;
     let connect = |sync: &matty_sync::SyncHandle| {
-        sync.send(Command::Connect {
-            client: matty_api::Client::new(server.uri())
-                .unwrap()
-                .with_token("token"),
-        });
+        sync.send(connect(&server));
     };
     {
         let sync = matty_sync::spawn(matty_store::Store::open(&on_disk).unwrap()).unwrap();
@@ -229,9 +216,8 @@ async fn a_saved_draft_and_its_files_come_back_after_a_relaunch() {
 
 /// A Professional license, laid over the unlicensed fixture.
 async fn licensed(server: &wiremock::MockServer) {
-    Mock::given(method("GET"))
-        .and(path("/api/v4/license/client"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("GET", "/api/v4/license/client")
+        .respond_with(ok(json!({
             "IsLicensed": "true", "SkuShortName": "professional"
         })))
         .with_priority(1)
@@ -260,9 +246,8 @@ async fn scheduled_messages_are_not_listed_when_the_server_has_them_off() {
 async fn scheduled_messages_load_on_connect_when_the_server_has_them() {
     let server = server_with_config(json!({"ScheduledPosts": "true"})).await;
     licensed(&server).await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/posts/scheduled/team/t1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("GET", "/api/v4/posts/scheduled/team/t1")
+        .respond_with(ok(json!({
             "t1": [{"id": "s1", "channel_id": "c1", "message": "later",
                     "scheduled_at": 1_800_000_000_000_i64}],
             "directChannels": []
@@ -270,13 +255,7 @@ async fn scheduled_messages_load_on_connect_when_the_server_has_them() {
         .expect(1)
         .mount(&server)
         .await;
-    let sync = matty_sync::spawn(matty_store::Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: matty_api::Client::new(server.uri())
-            .unwrap()
-            .with_token("token"),
-    });
+    let (sync, changes) = spawned(&server);
     let ChangeSet::Scheduled(posts) =
         next(&changes, |c| matches!(c, ChangeSet::Scheduled(_))).await
     else {
