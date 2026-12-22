@@ -718,6 +718,9 @@ pub(crate) fn suggested_id<H: PostHost>(
     }
 }
 
+/// What a button on a profile card does in its view.
+type CardAction<V> = Box<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
+
 /// A view that shows posts over a composer: the channel, or the thread
 /// pane. The required items are where the two differ; everything else is
 /// the same in both.
@@ -1431,7 +1434,7 @@ pub(crate) trait PostHost:
                     });
                 }
                 // Each action closes the card by giving it a fresh id.
-                let closing = |run: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>| {
+                let closing = |run: CardAction<Self>| {
                     let view = view.clone();
                     Box::new(move |window: &mut Window, cx: &mut App| {
                         view.update(cx, |this, cx| {
