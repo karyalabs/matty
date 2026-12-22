@@ -821,6 +821,12 @@ impl LoginView {
         })
     }
 
+    /// Nothing says this person has a server: none checked before, none
+    /// that just signed them out, and not adding a second.
+    fn may_need_demo(&self) -> bool {
+        self.recent.is_empty() && self.model.notice.is_none() && !self.model.adding
+    }
+
     fn server_step(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         div()
@@ -839,8 +845,8 @@ impl LoginView {
             .when(!self.recent.is_empty(), |step| {
                 step.child(self.recent_servers(cx))
             })
-            // A first look without a server; whoever adds a second has one.
-            .when(!self.model.adding, |step| {
+            // A first look, only for someone who has no server yet.
+            .when(self.may_need_demo(), |step| {
                 step.child(
                     div()
                         .flex()
@@ -2110,6 +2116,13 @@ mod tests {
     #[gpui_kit::test]
     fn a_server_that_answers_is_remembered_and_offered_again(cx: &mut gpui_kit::TestAppContext) {
         let mut card = Card::open(cx, LoginModel::default());
+        assert!(card.shows("Try the demo"));
+        card.set_model(LoginModel {
+            notice: Some("You were signed out.".into()),
+            ..LoginModel::default()
+        });
+        assert!(!card.shows("Try the demo"), "they have a server");
+        card.set_model(LoginModel::default());
         card.type_text("chat.example.com");
         card.press("enter");
         card.set_model(LoginModel {
@@ -2137,6 +2150,7 @@ mod tests {
         // Back on the server step, Tab passes Continue to the recent
         // server, and Enter checks it again.
         card.set_model(LoginModel::default());
+        assert!(!card.shows("Try the demo"));
         card.press("tab tab enter");
         assert_eq!(
             card.sent().last(),
