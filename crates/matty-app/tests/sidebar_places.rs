@@ -384,4 +384,17 @@ fn recent_mentions_is_not_a_backlog(cx: &mut gpui_kit::TestAppContext) {
         .expect("the marked one, on Handled");
     click(cx, &back);
     assert!(tabs(cx).is_empty(), "nothing handled, no tab for it");
+    // Marking another stays on Recent, though Handled was open before.
+    click(cx, &mark);
+    assert_eq!(tabs(cx), ["Recent", "Handled (1)"]);
+    assert!(
+        !labels(cx).contains(&back),
+        "the marked one is on Handled, which is not open"
+    );
+    click(cx, "Handled (1)");
+    click(cx, &back);
+    // All of them at once is a menu away.
+    click(cx, "More options");
+    click(cx, "Mark all handled");
+    assert_eq!(tabs(cx), ["Recent", "Handled (2)"]);
 }

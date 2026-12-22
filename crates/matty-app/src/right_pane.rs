@@ -8348,8 +8348,9 @@ impl RightPaneView {
         )
     }
 
-    /// The date and mention type filters above Recent mentions.
-    fn mention_filters(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The date and mention type filters above Recent mentions, clear of the
+    /// header when they come `first`, with no tabs above them.
+    fn mention_filters(&self, first: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let view = cx.entity().downgrade();
         let label = t!("pane-search-no-bots");
@@ -8384,7 +8385,8 @@ impl RightPaneView {
             );
         div()
             .px(theme.space(4.))
-            .py(theme.space(1.))
+            .pt(theme.space(if first { 3. } else { 1. }))
+            .pb(theme.space(1.))
             .flex()
             .gap(theme.space(2.))
             .child(
@@ -8605,10 +8607,10 @@ impl RightPaneView {
                         .then(|| Self::mention_later(id, &item.post, cx));
                         let mark = if id == "right-pane.mentions" {
                             crate::saved_done::editable(cx)
-                                .then(|| Self::mention_mark(id, &item.post, cx))
+                                .then(|| Self::mention_mark(id, &item.post, cx).into_any_element())
                         } else {
                             (saved && crate::saved_done::editable(cx))
-                                .then(|| Self::saved_mark(id, &item.post.id, cx))
+                                .then(|| Self::saved_mark(id, &item.post.id, cx).into_any_element())
                         };
                         // A do-by date on a saved message still to do (#1742).
                         let due_button = (saved
@@ -9246,12 +9248,12 @@ impl RightPaneView {
         self.mention_wake = Some((next, task));
     }
 
-    /// Handled, or Undo on the Handled tab, beside a mention's Jump
+    /// Mark handled, or Undo on the Handled tab, beside a mention's Jump
     /// (#1638). Its label names whose message it is, as every row has one.
-    fn mention_mark(id: &str, post: &crate::channel::Post, cx: &App) -> Button {
+    fn mention_mark(id: &str, post: &crate::channel::Post, cx: &App) -> impl IntoElement + use<> {
         let done = crate::saved_done::mention_done(&post.id, cx);
         let post_id = post.id.to_string();
-        Button::new(gpui_kit::ElementId::Name(
+        let button = Button::new(gpui_kit::ElementId::Name(
             format!("{id}.{}.done", post.id).into(),
         ))
         .variant(ButtonVariant::Link)
@@ -9274,26 +9276,30 @@ impl RightPaneView {
         })
         .on_click(move |_, _, cx| {
             crate::saved_done::set_mentions(std::slice::from_ref(&post_id), !done, cx)
-        })
+        });
+        style::tipped(
+            gpui_kit::ElementId::Name(format!("{id}.{}.done.tip", post.id).into()),
+            if done {
+                t!("pane-mentions-undo-done-tip")
+            } else {
+                t!("pane-mentions-mark-done-tip")
+            },
+            button,
+        )
     }
 
     /// Recent, Handled and Later in Recent mentions (#1638), once something
-    /// is handled or put off; until then all of it is recent. Recent carries no count: mentions answered from
-    /// the phone or in the channel look unanswered here, so a number would
-    /// be a backlog that isn't one.
+    /// is handled or put off; until then all of it is recent. Recent carries
+    /// no count: mentions answered from the phone or in the channel look
+    /// unanswered here, so a number would be a backlog that isn't one.
     fn mention_tabs(
         &self,
         done_tab: bool,
         later_tab: bool,
         (done, later): (usize, usize),
-        handle: Option<(usize, bool)>,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::Div> {
-        // Counted and done on the same mentions, those the filters show
-        // (#2169).
-        let handle = handle.filter(|(shown, filtered)| *shown > usize::from(!filtered));
-        let split = done + later > 0;
-        if !split && handle.is_none() {
+        if done + later == 0 {
             return None;
         }
         let theme = UiTheme::read(cx);
@@ -9355,30 +9361,71 @@ impl RightPaneView {
                 .pt(theme.space(2.))
                 .pb(theme.space(1.))
                 .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(theme.space(2.))
-                .children(split.then_some(tabs))
-                .when_some(handle, |row, (shown, filtered)| {
-                    let view = cx.entity().downgrade();
-                    let label = if filtered {
-                        t!("pane-mentions-handle-shown", count = shown)
-                    } else {
-                        t!("pane-mentions-handle-all")
-                    };
-                    row.child(
-                        Button::new("right-pane.mentions.handle-all")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Sm)
-                            .ml_auto()
-                            .label(label)
-                            .on_click(move |_, _, cx| {
-                                view.update(cx, |pane, cx| pane.handle_all_mentions(cx))
-                                    .ok();
-                            }),
-                    )
-                }),
+                .child(tabs),
         )
+    }
+
+    /// Recent mentions' filter field and, where `handle` counts mentions to
+    /// mark (how many show, and whether filters narrowed them), a "…" menu
+    /// that marks them all: seldom needed, so not a button of its own.
+    fn mention_filter_row(
+        &self,
+        handle: Option<(usize, bool)>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        // Counted and done on the same mentions, those the filters show
+        // (#2169).
+        let handle = handle.filter(|(shown, filtered)| *shown > usize::from(!filtered));
+        div()
+            .px(theme.space(4.))
+            .py(theme.space(1.))
+            .flex()
+            .items_center()
+            .gap(theme.space(2.))
+            .child(div().flex_1().min_w_0().child(self.list_filter_input(cx)))
+            .when_some(handle, |row, (shown, filtered)| {
+                let label = if filtered {
+                    t!("pane-mentions-handle-shown", count = shown)
+                } else {
+                    t!("pane-mentions-handle-all")
+                };
+                let more = t!("pane-mentions-more");
+                row.child(style::tipped(
+                    "right-pane.mentions.more.tip",
+                    more.clone(),
+                    Button::new("right-pane.mentions.more")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Icon)
+                        .aria_label(more)
+                        .child(
+                            lucide(LucideIcon::Ellipsis)
+                                .size(scaled(&theme, metrics::ICON))
+                                .text_color(theme.colors.muted_foreground),
+                        )
+                        .opens_menu()
+                        .on_click(cx.listener(
+                            move |this, event: &gpui_kit::ClickEvent, window, cx| {
+                                let view = cx.entity().downgrade();
+                                let item =
+                                    MenuItem::new("right-pane.mentions.handle-all", label.clone())
+                                        .on_click(move |_, _, cx| {
+                                            view.update(cx, |pane, cx| {
+                                                pane.handle_all_mentions(cx)
+                                            })
+                                            .ok();
+                                        });
+                                this.open_menu(
+                                    "mentions.more",
+                                    vec![item],
+                                    event.position(),
+                                    window,
+                                    cx,
+                                )
+                            },
+                        )),
+                ))
+            })
     }
 
     /// Marks every mention on Recent handled, those the filters show
@@ -12017,6 +12064,12 @@ impl Render for RightPaneView {
                 self.time_mention_wake(now, cx);
                 let later_tab = self.mentions_later_tab && !later.is_empty();
                 let done_tab = self.mentions_done_tab && !later_tab && !done.is_empty();
+                // A tab that lost its last mention is left for good: marking
+                // another must not jump back to it.
+                if !posts.is_empty() {
+                    self.mentions_done_tab = done_tab;
+                    self.mentions_later_tab = later_tab;
+                }
                 let counts = (done.len(), later.len());
                 let tab = if later_tab {
                     later
@@ -12051,12 +12104,13 @@ impl Render for RightPaneView {
                 let marking = crate::saved_done::editable(cx);
                 root.child(self.chromed_header(window, t!("pane-mentions"), None, cx))
                     .when(!posts.is_empty() && marking, |root| {
-                        let handle = (!done_tab && !later_tab).then_some((shown.len(), filtered));
-                        root.children(self.mention_tabs(done_tab, later_tab, counts, handle, cx))
+                        root.children(self.mention_tabs(done_tab, later_tab, counts, cx))
                     })
                     .when(!posts.is_empty(), |root| {
-                        root.child(self.mention_filters(cx))
-                            .child(self.list_filter_row(cx))
+                        let handle =
+                            (marking && !done_tab && !later_tab).then_some((shown.len(), filtered));
+                        root.child(self.mention_filters(!marking || counts == (0, 0), cx))
+                            .child(self.mention_filter_row(handle, cx))
                     })
                     .child(self.listing("right-pane.mentions", &shown, empty, None, cx))
             }
