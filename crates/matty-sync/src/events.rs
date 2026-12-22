@@ -149,6 +149,8 @@ pub(crate) fn apply(
             if stored.root_id.is_empty() {
                 // The server deleted its replies and thread with it.
                 posts::mark_replies_deleted(conn, &post.id, post.delete_at)?;
+                // An unsent reply to it learns that its thread is gone.
+                dirty.outbox.insert(stored.channel_id.clone());
                 dirty.unreads = true;
             } else {
                 posts::add_replies(conn, &stored.root_id, -1)?;

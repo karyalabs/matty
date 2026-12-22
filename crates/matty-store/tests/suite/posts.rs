@@ -682,6 +682,55 @@ fn clearing_the_outbox_drops_queued_sends_and_their_rows_only() {
     assert_eq!(outbox::clear(conn).unwrap(), 0);
 }
 
+/// Deleting a thread's root takes its sent replies with it, but not one
+/// still waiting to go: the server never had it, and its text is nowhere
+/// else.
+#[test]
+fn deleting_a_root_keeps_the_replies_still_in_the_outbox() {
+    use matty_store::outbox::{self, Outgoing};
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let reply = |id: &str, at: i64| Post {
+        root_id: "root".into(),
+        message: "written offline".into(),
+        ..post(id, "c", at)
+    };
+    posts::insert_posts(
+        conn,
+        &[post("root", "c", 10), reply("sent", 20), reply("me:1", 30)],
+    )
+    .unwrap();
+    posts::upsert_files(conn, &[file("f1", "sent", 20), file("f2", "me:1", 30)]).unwrap();
+    outbox::push(
+        conn,
+        &Outgoing {
+            pending_post_id: "me:1".into(),
+            channel_id: "c".into(),
+            root_id: "root".into(),
+            message: "written offline".into(),
+            ..Outgoing::default()
+        },
+    )
+    .unwrap();
+    assert!(!outbox::get(conn, "me:1").unwrap().unwrap().root_gone);
+
+    posts::mark_deleted(conn, "root", 40).unwrap();
+    posts::mark_replies_deleted(conn, "root", 40).unwrap();
+    let sent = posts::post(conn, "sent").unwrap().unwrap();
+    assert_eq!((sent.delete_at, sent.message.as_str()), (40, ""));
+    assert!(posts::files_for_post(conn, "sent").unwrap().is_empty());
+    let unsent = posts::thread(conn, "root").unwrap();
+    assert_eq!(unsent.len(), 1);
+    assert_eq!(unsent[0].message, "written offline");
+    assert_eq!(unsent[0].metadata.files.len(), 1);
+    assert!(outbox::get(conn, "me:1").unwrap().unwrap().root_gone);
+    // Nor does starting the channel over drop it, and a root no longer
+    // cached is no thread to go back to either.
+    posts::clear_channel(conn, "c").unwrap();
+    assert_eq!(posts::thread(conn, "root").unwrap().len(), 1);
+    assert!(outbox::get(conn, "me:1").unwrap().unwrap().root_gone);
+}
+
 #[test]
 fn a_queued_send_keeps_its_priority() {
     use matty_api::models::PostPriority;

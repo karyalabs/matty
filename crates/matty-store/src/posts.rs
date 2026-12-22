@@ -185,25 +185,26 @@ pub fn replace_pending(conn: &Connection, pending_post_id: &str, post: &Post) ->
 
 /// Marks a deleted root's cached replies and its thread deleted too, as the
 /// server deletes them with it: the thread leaves the Threads list and its
-/// unread counts.
+/// unread counts. A reply still in the outbox stays: the server never had
+/// it, and its text is the user's to take back.
 pub fn mark_replies_deleted(conn: &Connection, root_id: &str, delete_at: i64) -> Result<()> {
+    const REPLIES: &str = "root_id = ?1 AND delete_at = 0
+         AND id NOT IN (SELECT pending_post_id FROM outbox)";
     conn.execute(
         "UPDATE threads SET delete_at = ?2 WHERE id = ?1 AND delete_at = 0",
         params![root_id, delete_at.max(1)],
     )?;
+    for table in ["reactions", "files"] {
+        conn.execute(
+            &format!("DELETE FROM {table} WHERE post_id IN (SELECT id FROM posts WHERE {REPLIES})"),
+            [root_id],
+        )?;
+    }
     conn.execute(
-        "DELETE FROM reactions WHERE post_id IN
-         (SELECT id FROM posts WHERE root_id = ?1 AND delete_at = 0)",
-        [root_id],
-    )?;
-    conn.execute(
-        "DELETE FROM files WHERE post_id IN
-         (SELECT id FROM posts WHERE root_id = ?1 AND delete_at = 0)",
-        [root_id],
-    )?;
-    conn.execute(
-        "UPDATE posts SET delete_at = ?2, message = '', props = '{}', metadata = '{}'
-         WHERE root_id = ?1 AND delete_at = 0",
+        &format!(
+            "UPDATE posts SET delete_at = ?2, message = '', props = '{{}}', metadata = '{{}}'
+             WHERE {REPLIES}"
+        ),
         params![root_id, delete_at.max(1)],
     )?;
     Ok(())

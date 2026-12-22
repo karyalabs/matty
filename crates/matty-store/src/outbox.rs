@@ -40,10 +40,18 @@ pub struct Outgoing {
     pub priority: Option<matty_api::models::PostPriority>,
     /// The post's type, such as `burn_on_read`; empty for a regular one.
     pub kind: String,
+    /// The thread a reply answers is not in the cache: its root was deleted,
+    /// or a channel that started over didn't bring it back. Read from the
+    /// cache, never stored.
+    pub root_gone: bool,
 }
 
 const COLUMNS: &str = "pending_post_id, channel_id, root_id, message, file_ids, props, created_at,
     attempts, last_error, local_files, priority, kind";
+
+/// [`Outgoing::root_gone`], read after [`COLUMNS`].
+const ROOT_GONE: &str = "root_id != '' AND NOT EXISTS
+    (SELECT 1 FROM posts WHERE posts.id = outbox.root_id AND posts.delete_at = 0)";
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<Outgoing> {
     let file_ids: String = row.get(4)?;
@@ -61,6 +69,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Outgoing> {
         local_files: serde_json::from_str(&row.get::<_, String>(9)?).unwrap_or_default(),
         priority: serde_json::from_str(&row.get::<_, String>(10)?).ok(),
         kind: row.get(11)?,
+        root_gone: row.get(12)?,
     })
 }
 
@@ -95,7 +104,7 @@ pub fn push(conn: &Connection, outgoing: &Outgoing) -> Result<()> {
 pub fn get(conn: &Connection, pending_post_id: &str) -> Result<Option<Outgoing>> {
     Ok(conn
         .prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM outbox WHERE pending_post_id = ?1"
+            "SELECT {COLUMNS}, {ROOT_GONE} FROM outbox WHERE pending_post_id = ?1"
         ))?
         .query_row([pending_post_id], from_row)
         .optional()?)
@@ -104,7 +113,7 @@ pub fn get(conn: &Connection, pending_post_id: &str) -> Result<Option<Outgoing>>
 /// A channel's queued sends, oldest first.
 pub fn for_channel(conn: &Connection, channel_id: &str) -> Result<Vec<Outgoing>> {
     let mut statement = conn.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM outbox WHERE channel_id = ?1 ORDER BY seq"
+        "SELECT {COLUMNS}, {ROOT_GONE} FROM outbox WHERE channel_id = ?1 ORDER BY seq"
     ))?;
     let rows = statement
         .query_map([channel_id], from_row)?
@@ -117,7 +126,7 @@ pub fn for_channel(conn: &Connection, channel_id: &str) -> Result<Vec<Outgoing>>
 pub fn next(conn: &Connection, channel_id: &str) -> Result<Option<Outgoing>> {
     Ok(conn
         .prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM outbox WHERE channel_id = ?1 AND last_error IS NULL
+            "SELECT {COLUMNS}, {ROOT_GONE} FROM outbox WHERE channel_id = ?1 AND last_error IS NULL
              ORDER BY seq LIMIT 1"
         ))?
         .query_row([channel_id], from_row)

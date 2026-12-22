@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use matty_api::ws::{Posted, WsEvent};
 use matty_store::Store;
 use matty_sync::{ChangeSet, Command, CommandError, Connection};
 use serde_json::json;
@@ -131,6 +132,78 @@ async fn a_send_on_its_way_cannot_be_edited_or_discarded() {
         matches!(c, ChangeSet::Posts { posts, .. } if posts.first().is_some_and(|p| p.message == "changed"))
     })
     .await;
+}
+
+/// A reply whose thread is deleted before it goes is refused, but its text
+/// stays with it: in the outbox, which says the thread is gone, and in the
+/// open thread under the note that its message was deleted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_reply_to_a_deleted_thread_keeps_its_text() {
+    let server = server().await;
+    let root = |delete_at: i64| matty_api::models::Post {
+        id: "root".into(),
+        channel_id: "c1".into(),
+        user_id: "ada".into(),
+        message: "Plan?".into(),
+        create_at: 100,
+        delete_at,
+        ..Default::default()
+    };
+    on("POST", "/api/v4/posts")
+        .respond_with(
+            ResponseTemplate::new(400)
+                .set_body_json(json!({
+                    "id": "api.post.create_post.root_id.app_error",
+                    "message": "Invalid RootId parameter.", "status_code": 400
+                }))
+                .set_delay(Duration::from_secs(1)),
+        )
+        .mount(&server)
+        .await;
+    let (sync, changes) = connected(&server).await;
+    sync.send(Command::Event(Box::new(WsEvent::Posted(Box::new(
+        Posted {
+            post: root(0),
+            ..Default::default()
+        },
+    )))));
+    sync.send(Command::OpenThread {
+        root_id: "root".into(),
+    });
+    let mut reply = send();
+    if let Command::SendPost { root_id, .. } = &mut reply {
+        *root_id = "root".into();
+    }
+    sync.send(reply);
+    next(&changes, |c| {
+        matches!(c, ChangeSet::Outbox { sends, .. } if sends.first().is_some_and(|s| s.attempts == 1))
+    })
+    .await;
+    sync.send(Command::Event(Box::new(WsEvent::PostDeleted(Box::new(
+        root(200),
+    )))));
+    let thread = next(
+        &changes,
+        |c| matches!(c, ChangeSet::Thread { posts, .. } if posts[0].delete_at != 0),
+    )
+    .await;
+    let ChangeSet::Thread { posts, .. } = thread else {
+        unreachable!()
+    };
+    let shown: Vec<_> = posts
+        .iter()
+        .map(|p| (p.id.as_str(), p.message.as_str()))
+        .collect();
+    assert_eq!(shown, [("root", ""), ("me:1", "hello")]);
+    let failed = next(&changes, |c| {
+        matches!(c, ChangeSet::Outbox { sends, .. } if sends.first().is_some_and(|s| s.last_error.is_some()))
+    })
+    .await;
+    let ChangeSet::Outbox { sends, .. } = failed else {
+        unreachable!()
+    };
+    assert_eq!(sends[0].message, "hello");
+    assert!(sends[0].root_gone);
 }
 
 /// A send still waiting its turn can be edited, keeping its place, or

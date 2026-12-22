@@ -3935,6 +3935,8 @@ impl Engine {
                     }
                 }
                 tx.commit()?;
+                // A thread an unsent reply answers may be among the deleted.
+                dirty.outbox.insert(channel_id.clone());
                 dirty.channels.insert(channel_id);
                 dirty.threads.extend(self.open_threads.iter().cloned());
             }
@@ -4348,11 +4350,14 @@ impl Engine {
                             .filter(|root| root.delete_at != 0);
                         if let Some(root) = deleted {
                             // Deleted while open: a stand-in says so and
-                            // the thread takes no more replies.
-                            thread = vec![Post {
+                            // the thread takes no more replies. The user's
+                            // own unsent ones stay under it.
+                            thread.retain(|post| post.id == post.pending_post_id);
+                            let stand_in = Post {
                                 delete_at: root.delete_at,
                                 ..gone_root(&root_id, Some(&root))
-                            }];
+                            };
+                            thread.insert(0, stand_in);
                         } else if pages.is_some_and(|pages| pages.root_gone) {
                             thread.insert(0, gone_root(&root_id, thread.first()));
                         } else {
