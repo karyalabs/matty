@@ -2143,6 +2143,7 @@ impl MenuHost for RightPaneView {
         let Some(RightPaneContent::Thread(thread)) = &self.content else {
             return Place {
                 at: At::Listing,
+                version: matches!(&self.content, Some(RightPaneContent::EditHistory(_))),
                 ..place
             };
         };
@@ -2229,7 +2230,7 @@ impl MenuHost for RightPaneView {
             Act::ReadToHere => return self.read_up_to(&id, cx),
             Act::History => RightPaneEvent::OpenEditHistory(id),
             Act::OpenIssue(text) => RightPaneEvent::OpenIssue { post: id, text },
-            Act::Move => RightPaneEvent::MoveThread(id),
+            Act::Move => RightPaneEvent::MoveThread(post.thread_root()),
             Act::MoveMine => RightPaneEvent::MoveMine(id),
             Act::Flag(target) => RightPaneEvent::Flag(target),
             Act::App(ask) => RightPaneEvent::App(ask),
@@ -3979,7 +3980,7 @@ impl RightPaneView {
                 .thread_post(&id)
                 .is_some_and(|post| post.mine && crate::channel::Remote::of(post).is_none())
             && !matches!(&self.content, Some(RightPaneContent::Thread(thread))
-                if thread.root.id == id && thread.reply_count > 0)
+                if thread.root.id == id && thread.reply_count.max(thread.replies.len()) > 0)
             && crate::held_deletes::waits(true, cx);
         if held {
             self.discard(id, cx);

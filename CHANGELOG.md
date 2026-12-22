@@ -26,7 +26,7 @@ Fixed, Removed.
 
 ### Fixed
 
-- A message in a thread can do what it can in a channel. You can edit and delete the thread's first message there, and its menu now also has following, replying with a saved reply, ticking tasks, selecting from here to newest, saving code or a table to a file, searching the day, moving, reporting, opening an issue and the actions of your server's Apps. **Shift+U** marks a thread read up to the selected reply.
+- While its channel is open, a message in a thread can do what it can in the channel. You can edit and delete the thread's first message there, and its menu now also has following, replying with a saved reply, ticking tasks, selecting from here to newest, saving code or a table to a file, searching the day, moving, reporting, opening an issue and the actions of your server's Apps. **Shift+U** marks a thread read up to the selected reply.
 - The menu of a message that wasn't sent has **Retry** in a channel too.
 - Every row of the channel and message menus works in split view's second pane and in pop-out windows. Muting, copying the channel's link, managing members, edit history, reporting and saving a file, among others, did nothing there.
 - A message you hold until someone is online, schedule on this computer or set aside from a second pane or pop-out is kept for that channel and server. It was lost. If a message can't be kept, it goes back in the message box and Matty says so.

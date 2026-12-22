@@ -3216,7 +3216,8 @@ impl Live {
             // one's posts come (the window's held switch).
             .chain(self.recent.iter().map(|(_, recent)| &*recent.posts))
             .flat_map(|posts| posts.iter())
-            .find(|post| post.id == post_id)
+            // A reply is in its thread's channel, the root loaded or not.
+            .find(|post| post.id == post_id || post.root_id == post_id)
             .map(|post| post.channel_id.clone())
     }
 

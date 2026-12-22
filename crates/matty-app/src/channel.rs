@@ -3498,7 +3498,7 @@ impl MenuHost for ChannelView {
             Act::ReadToHere => return self.read_up_to(&id, cx),
             Act::History => ChannelEvent::OpenEditHistory(id),
             Act::OpenIssue(text) => ChannelEvent::OpenIssue { post: id, text },
-            Act::Move => ChannelEvent::MoveThread(id),
+            Act::Move => ChannelEvent::MoveThread(post.thread_root()),
             Act::MoveMine => ChannelEvent::MoveMine(id),
             Act::MoveIntoThread(root) => ChannelEvent::MoveIntoThread { post: id, root },
             Act::Flag(target) => ChannelEvent::Flag(target),

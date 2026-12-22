@@ -83,7 +83,12 @@ impl MainWindow {
     ) {
         let channel = match pane.read(cx).content() {
             Some(RightPaneContent::Thread(thread)) => Some(thread.channel_id.clone()),
-            _ => None,
+            // A listed message can be from any channel.
+            _ => self
+                .live
+                .as_ref()
+                .and_then(|live| live.post_channel(root))
+                .map(Into::into),
         };
         let Some(channel) = channel.or_else(|| self.shown_channel(cx)) else {
             return;

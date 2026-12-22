@@ -128,6 +128,9 @@ pub(crate) struct Place {
     pub thread_above: Option<(SharedString, SharedString)>,
     /// The user follows the open thread.
     pub following: bool,
+    /// The message is an earlier version in its edit history, which can
+    /// only be copied.
+    pub version: bool,
     /// The thread is in a window of its own already.
     pub own_window: bool,
     /// The thread's "Waiting on" line was put away (#1624).
@@ -277,7 +280,9 @@ fn rows<H: MenuHost>(view: &WeakEntity<H>, post: &Post, place: &Place, cx: &App)
         place,
         cx,
     };
-    if post.status == PostStatus::Sent {
+    if place.version {
+        vec![menu.copying()]
+    } else if post.status == PostStatus::Sent {
         menu.sent()
     } else {
         menu.unsent()
@@ -436,7 +441,14 @@ impl<H: MenuHost> Builder<'_, H> {
         let first = [
             // A closed thread takes no reply.
             (self.place.at != At::Thread || self.place.write)
-                .then(|| self.act("reply", t!("chan-reply-in-thread"), Act::Reply))
+                .then(|| {
+                    // In the thread itself it goes to the reply box.
+                    let label = match self.place.at {
+                        At::Thread => t!("pane-reply"),
+                        _ => t!("chan-reply-in-thread"),
+                    };
+                    self.act("reply", label, Act::Reply)
+                })
                 .flatten(),
             self.react(),
             self.act("forward", t!("chan-forward"), Act::Forward),
@@ -498,13 +510,18 @@ impl<H: MenuHost> Builder<'_, H> {
                 .then(|| self.act("discard", t!("chan-discard-menu"), Act::Delete))
                 .flatten()
         };
-        let mut copying: Vec<Row> = self.copy_text().into_iter().collect();
-        copying.extend(self.copy_and_view());
         vec![
             [retry, edit].into_iter().flatten().collect(),
-            copying,
+            self.copying(),
             last.into_iter().collect(),
         ]
+    }
+
+    /// Copying alone, for a message that can't be answered.
+    fn copying(&self) -> Vec<Row> {
+        let mut rows: Vec<Row> = self.copy_text().into_iter().collect();
+        rows.extend(self.copy_and_view());
+        rows
     }
 
     fn react(&self) -> Option<Row> {
@@ -1297,6 +1314,16 @@ mod tests {
                 assert_eq!(
                     top(&unsent(PostStatus::Failed), &place, cx),
                     format!("retry edit | {copying} | discard")
+                );
+                let version = Place {
+                    at: At::Listing,
+                    version: true,
+                    ..Place::default()
+                };
+                let earlier = top(&unsent(PostStatus::Sent), &version, cx);
+                assert!(
+                    earlier.starts_with("copy ") && !earlier.contains('|'),
+                    "{earlier}"
                 );
                 assert_eq!(top(&unsent(PostStatus::Pending), &place, cx), copying);
                 assert_eq!(
