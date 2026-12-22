@@ -16,6 +16,11 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
+<!-- Product Hunt launch, 22 December 2026. Keep this badge when editing the README. -->
+<p align="center">
+  <a href="https://www.producthunt.com/products/matty-2"><picture><source media="(prefers-color-scheme: dark)" srcset="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1375017&amp;theme=dark"><img src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1375017&amp;theme=light" alt="Matty, featured on Product Hunt" width="250" height="54"></picture></a>
+</p>
+
 <a href="https://raw.githubusercontent.com/karyalabs/assets/main/matty/readme/channel-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/karyalabs/assets/main/matty/readme/channel-dark.png"><img src="https://raw.githubusercontent.com/karyalabs/assets/main/matty/readme/channel-light.png" alt="Matty showing the #general channel" width="100%"></picture></a>
 
 Matty brings the channels, direct messages and threads from all your
