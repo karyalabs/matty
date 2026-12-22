@@ -6,9 +6,8 @@ mod common;
 
 use std::time::Duration;
 
-use common::{ME, get, next, server_unpooled};
-use matty_api::Client;
-use matty_sync::{ChangeSet, Command, CommandError, Listing};
+use common::{ME, connect, get, next, opened, server_unpooled};
+use matty_sync::{ChangeSet, Command, CommandError, Listing, Request};
 use serde_json::json;
 use wiremock::MockServer;
 
@@ -68,9 +67,7 @@ async fn offline_the_cache_answers_and_server_commands_are_refused() {
         sync.send(Command::OpenChannel {
             channel_id: "c1".into(),
         });
-        sync.send(Command::Connect {
-            client: Client::new(server.uri()).unwrap().with_token("token"),
-        });
+        sync.send(connect(&server));
         next(&changes, |c| ids(c) == ["p1", "p2"]).await;
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -130,10 +127,11 @@ async fn offline_the_cache_answers_and_server_commands_are_refused() {
             "save message",
         ),
         (
-            Command::SetPinned {
+            Request::SetPinned {
                 post_id: "p2".into(),
                 pinned: true,
-            },
+            }
+            .into(),
             "pin message",
         ),
         (
@@ -177,14 +175,7 @@ async fn offline_the_cache_answers_and_server_commands_are_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dropped_network_reads_as_offline_and_listings_fall_back_to_the_cache() {
     let server = cached_server().await;
-    let sync = matty_sync::spawn(matty_store::Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::OpenChannel {
-        channel_id: "c1".into(),
-    });
-    sync.send(Command::Connect {
-        client: Client::new(server.uri()).unwrap().with_token("token"),
-    });
+    let (sync, changes) = opened(&server);
     next(&changes, |c| ids(c) == ["p1", "p2"]).await;
     // The network goes: nothing answers at the server's address.
     drop(server);

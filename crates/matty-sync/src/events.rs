@@ -303,10 +303,13 @@ pub(crate) fn apply(
             }
         }
         WsEvent::UserUpdated(user) => {
+            // Their name and custom status show in the sidebar only where
+            // they have a conversation. Asked first: a group message is
+            // named by the username they had.
+            dirty.all_teams |= sidebar::in_sidebar(conn, &user.id)?;
             sidebar::upsert_users(conn, std::slice::from_ref(&*user))?;
-            // Display names in the sidebar and in posts may change, and a
-            // new `last_picture_update` means a new profile picture (#153).
-            dirty.all_teams = true;
+            // Display names in posts may change, and a new
+            // `last_picture_update` means a new profile picture (#153).
             dirty.direct.push(ChangeSet::Users(Arc::from(vec![*user])));
         }
         WsEvent::StatusChange { user_id, status } => {

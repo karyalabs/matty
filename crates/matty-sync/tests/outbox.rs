@@ -3,16 +3,14 @@
 
 use std::time::Duration;
 
-use matty_api::Client;
 use matty_store::Store;
 use matty_sync::{ChangeSet, Command, CommandError, Connection};
 use serde_json::json;
-use wiremock::matchers::{method, path};
-use wiremock::{Mock, ResponseTemplate};
+use wiremock::ResponseTemplate;
 
 mod common;
 
-use common::{ME, connected, created, next, server};
+use common::{ME, connected, created, next, ok, on, server, spawned_over};
 
 fn send() -> Command {
     Command::SendPost {
@@ -39,16 +37,14 @@ fn window(change: &ChangeSet) -> Vec<String> {
 async fn a_failed_send_keeps_its_text_and_a_retry_sends_it() {
     let server = server().await;
     // A refusal, not a server fault: it waits for Retry.
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts"))
+    on("POST", "/api/v4/posts")
         .respond_with(ResponseTemplate::new(400).set_body_json(json!({
             "id": "api.post.create_post.bad", "message": "Bad post.", "status_code": 400
         })))
         .up_to_n_times(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts"))
+    on("POST", "/api/v4/posts")
         .respond_with(created())
         .mount(&server)
         .await;
@@ -88,8 +84,7 @@ async fn a_failed_send_keeps_its_text_and_a_retry_sends_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_send_on_its_way_cannot_be_edited_or_discarded() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts"))
+    on("POST", "/api/v4/posts")
         .respond_with(created().set_delay(Duration::from_secs(2)))
         .mount(&server)
         .await;
@@ -122,9 +117,8 @@ async fn a_send_on_its_way_cannot_be_edited_or_discarded() {
     }
     // Once sent, the edit goes through.
     next(&changes, |c| window(c) == ["server1"]).await;
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/posts/server1/patch"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("PUT", "/api/v4/posts/server1/patch")
+        .respond_with(ok(json!({
             "id": "server1", "channel_id": "c1", "user_id": ME, "create_at": 100,
             "update_at": 200, "edit_at": 200, "message": "changed"
         })))
@@ -147,8 +141,7 @@ async fn a_send_on_its_way_cannot_be_edited_or_discarded() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_waiting_send_can_be_edited_or_discarded() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts"))
+    on("POST", "/api/v4/posts")
         .respond_with(Echo(Duration::from_millis(800)))
         .mount(&server)
         .await;
@@ -210,18 +203,13 @@ async fn queued_posts_survive_a_relaunch_and_go_in_order() {
     // First run: the server takes nothing, so everything stays queued.
     {
         let down = server().await;
-        Mock::given(method("POST"))
-            .and(path("/api/v4/posts"))
+        on("POST", "/api/v4/posts")
             .respond_with(ResponseTemplate::new(503).set_body_json(json!({
                 "id": "app.busy", "message": "Busy.", "status_code": 503
             })))
             .mount(&down)
             .await;
-        let sync = matty_sync::spawn(Store::open(&path_on_disk).unwrap()).unwrap();
-        let changes = sync.subscribe();
-        sync.send(Command::Connect {
-            client: Client::new(down.uri()).unwrap().with_token("token"),
-        });
+        let (sync, changes) = spawned_over(Store::open(&path_on_disk).unwrap(), &down);
         next(&changes, |c| {
             matches!(c, ChangeSet::Connection(Connection::Loaded))
         })
@@ -249,16 +237,11 @@ async fn queued_posts_survive_a_relaunch_and_go_in_order() {
 
     // Relaunch against a server that is back.
     let up = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts"))
+    on("POST", "/api/v4/posts")
         .respond_with(Echo(Duration::from_millis(50)))
         .mount(&up)
         .await;
-    let sync = matty_sync::spawn(Store::open(&path_on_disk).unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: Client::new(up.uri()).unwrap().with_token("token"),
-    });
+    let (sync, changes) = spawned_over(Store::open(&path_on_disk).unwrap(), &up);
     tokio::time::timeout(Duration::from_secs(15), async {
         while sent(&up).await.len() < written.len() {
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -344,16 +327,14 @@ async fn sent(server: &wiremock::MockServer) -> Vec<(String, String)> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_fault_is_tried_again_without_retry() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts"))
+    on("POST", "/api/v4/posts")
         .respond_with(ResponseTemplate::new(503).set_body_json(json!({
             "id": "app.busy", "message": "Busy.", "status_code": 503
         })))
         .up_to_n_times(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts"))
+    on("POST", "/api/v4/posts")
         .respond_with(created())
         .mount(&server)
         .await;
@@ -368,8 +349,7 @@ async fn a_server_fault_is_tried_again_without_retry() {
 #[tokio::test(flavor = "multi_thread")]
 async fn sends_in_a_channel_go_one_at_a_time_in_order() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts"))
+    on("POST", "/api/v4/posts")
         .respond_with(created().set_delay(Duration::from_millis(500)))
         .mount(&server)
         .await;
@@ -415,8 +395,7 @@ async fn sends_in_a_channel_go_one_at_a_time_in_order() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_held_send_waits_and_can_be_taken_back() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts"))
+    on("POST", "/api/v4/posts")
         .respond_with(created())
         .mount(&server)
         .await;
@@ -470,8 +449,7 @@ async fn post_requests(server: &wiremock::MockServer) -> usize {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_posts_properties_reach_the_server() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts"))
+    on("POST", "/api/v4/posts")
         .respond_with(created())
         .mount(&server)
         .await;
@@ -510,18 +488,13 @@ async fn sign_out_clears_the_outbox() {
     let dir = tempfile::tempdir().unwrap();
     let path_on_disk = dir.path().join("account.sqlite");
     let down = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts"))
+    on("POST", "/api/v4/posts")
         .respond_with(ResponseTemplate::new(503).set_body_json(json!({
             "id": "app.busy", "message": "Busy.", "status_code": 503
         })))
         .mount(&down)
         .await;
-    let sync = matty_sync::spawn(Store::open(&path_on_disk).unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: Client::new(down.uri()).unwrap().with_token("token"),
-    });
+    let (sync, changes) = spawned_over(Store::open(&path_on_disk).unwrap(), &down);
     next(&changes, |c| {
         matches!(c, ChangeSet::Connection(Connection::Loaded))
     })
@@ -559,16 +532,14 @@ async fn sign_out_clears_the_outbox() {
 #[tokio::test(flavor = "multi_thread")]
 async fn files_attached_offline_upload_before_their_post() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/files"))
+    on("POST", "/api/v4/files")
         .respond_with(ResponseTemplate::new(201).set_body_json(json!({
             "file_infos": [{"id": "f9", "name": "notes.txt", "size": 5}],
             "client_ids": ["x"]
         })))
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts"))
+    on("POST", "/api/v4/posts")
         .respond_with(created())
         .mount(&server)
         .await;

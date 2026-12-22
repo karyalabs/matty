@@ -346,16 +346,20 @@ impl MainWindow {
         }
     }
 
-    /// Sends what `command` makes to every signed-in server but the shown
-    /// one: "Use my status on all my servers" (#1785).
-    pub(super) fn tell_other_servers(
+    /// Sends what `change` makes to the shown server, and to every other
+    /// signed-in one with "Use my status on all my servers" on (#1785).
+    pub(super) fn change_status(
         &self,
-        command: impl Fn() -> matty_sync::Command,
+        change: impl Fn() -> matty_sync::Request,
         cx: &Context<Self>,
     ) {
+        self.send(change());
+        if !crate::settings::get(cx).status_everywhere {
+            return;
+        }
         for running in &self.watches.running {
             if !self.is_shown(running.watch.data_key(), cx) {
-                running.watch.send(command());
+                running.watch.send(change());
             }
         }
     }

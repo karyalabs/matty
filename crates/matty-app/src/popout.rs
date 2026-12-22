@@ -1815,7 +1815,7 @@ impl PopOutView {
             return;
         };
         self.asked_public_link = Some(file_id.clone());
-        live.send(matty_sync::Command::FileLink {
+        live.send(matty_sync::Request::FileLink {
             file_id: file_id.to_string(),
         });
         cx.notify();
@@ -2275,7 +2275,7 @@ impl PopOutView {
             ChannelEvent::JumpToDate {
                 days,
                 time_zone_offset,
-            } => matty_sync::Command::JumpToDate {
+            } => matty_sync::Request::JumpToDate {
                 team_id: live
                     .team_of(&channel_id)
                     .or(live.team())
@@ -2285,12 +2285,14 @@ impl PopOutView {
                 days: days.clone(),
                 time_zone_offset: *time_zone_offset,
                 collapsed_threads: live.threads_collapsed(),
-            },
-            ChannelEvent::SuggestPeople(term) => matty_sync::Command::SuggestPeople {
+            }
+            .into(),
+            ChannelEvent::SuggestPeople(term) => matty_sync::Request::SuggestPeople {
                 term: term.to_string(),
                 team_id: live.team().map(str::to_string),
                 channel_id: Some(channel_id),
-            },
+            }
+            .into(),
             ChannelEvent::PreviewLink(url) if live.link_previews() => {
                 matty_sync::Command::LoadLinkPreview {
                     url: url.to_string(),
@@ -2371,56 +2373,67 @@ impl PopOutView {
                 channel_id,
                 favorite: *favorite,
             },
-            ChannelEvent::Rename { name, url } => matty_sync::Command::PatchChannel {
+            ChannelEvent::Rename { name, url } => matty_sync::Request::PatchChannel {
                 channel_id,
                 patch: matty_api::ChannelPatch {
                     display_name: Some(name.to_string()),
                     name: url.as_ref().map(ToString::to_string),
                     ..Default::default()
                 },
-            },
-            ChannelEvent::SetHeader(text) => matty_sync::Command::PatchChannel {
+            }
+            .into(),
+            ChannelEvent::SetHeader(text) => matty_sync::Request::PatchChannel {
                 channel_id,
                 patch: matty_api::ChannelPatch {
                     header: Some(text.to_string()),
                     ..Default::default()
                 },
-            },
-            ChannelEvent::SetPurpose(text) => matty_sync::Command::PatchChannel {
+            }
+            .into(),
+            ChannelEvent::SetPurpose(text) => matty_sync::Request::PatchChannel {
                 channel_id,
                 patch: matty_api::ChannelPatch {
                     purpose: Some(text.to_string()),
                     ..Default::default()
                 },
-            },
-            ChannelEvent::SetBanner(banner) => matty_sync::Command::PatchChannel {
+            }
+            .into(),
+            ChannelEvent::SetBanner(banner) => matty_sync::Request::PatchChannel {
                 channel_id,
                 patch: matty_api::ChannelPatch {
                     banner_info: Some(banner.clone()),
                     ..Default::default()
                 },
-            },
+            }
+            .into(),
             ChannelEvent::SetNotifications {
                 muted,
                 notifications,
-            } => matty_sync::Command::SetChannelNotifications {
+            } => matty_sync::Request::SetChannelNotifications {
                 channel_id,
                 props: crate::live::notify_props(*muted, notifications),
-            },
-            ChannelEvent::AddMembers(people) => matty_sync::Command::AddMembers {
+            }
+            .into(),
+            ChannelEvent::AddMembers(people) => matty_sync::Request::AddMembers {
                 channel_id,
                 user_ids: people.iter().map(|p| p.user_id.to_string()).collect(),
-            },
-            ChannelEvent::ConvertToPrivate => matty_sync::Command::ConvertToPrivate { channel_id },
-            ChannelEvent::ConvertToPublic => matty_sync::Command::ConvertToPublic { channel_id },
-            ChannelEvent::ConvertGroup { name, team_id } => matty_sync::Command::ConvertGroup {
+            }
+            .into(),
+            ChannelEvent::ConvertToPrivate => {
+                matty_sync::Request::ConvertToPrivate { channel_id }.into()
+            }
+            ChannelEvent::ConvertToPublic => {
+                matty_sync::Request::ConvertToPublic { channel_id }.into()
+            }
+            ChannelEvent::ConvertGroup { name, team_id } => matty_sync::Request::ConvertGroup {
                 channel_id,
                 team_id: team_id.to_string(),
                 name: crate::directory::channel_handle(name),
                 display_name: name.to_string(),
-            },
+            }
+            .into(),
             ChannelEvent::Close => matty_sync::Command::CloseDirect { channel_id },
-            ChannelEvent::FindCommonTeams => matty_sync::Command::CommonTeams { channel_id },
+            ChannelEvent::FindCommonTeams => matty_sync::Request::CommonTeams { channel_id }.into(),
             ChannelEvent::SendHeldNow => {
                 for held in crate::send_online::take_held(|held| held.channel_id == channel_id, cx)
                 {
@@ -2433,13 +2446,15 @@ impl PopOutView {
                 channel_ids: vec![channel_id],
                 category_id: category.to_string(),
             },
-            ChannelEvent::Unarchive => matty_sync::Command::UnarchiveChannel { channel_id },
-            ChannelEvent::RemoveLinkPreview(post) => matty_sync::Command::RemoveLinkPreview {
+            ChannelEvent::Unarchive => matty_sync::Request::UnarchiveChannel { channel_id }.into(),
+            ChannelEvent::RemoveLinkPreview(post) => matty_sync::Request::RemoveLinkPreview {
                 post_id: post.to_string(),
-            },
-            ChannelEvent::GroupMembers(group_id) => matty_sync::Command::GroupMembers {
+            }
+            .into(),
+            ChannelEvent::GroupMembers(group_id) => matty_sync::Request::GroupMembers {
                 group_id: group_id.clone(),
-            },
+            }
+            .into(),
             ChannelEvent::FindNonMembers => return live.find_non_members(&channel_id),
             ChannelEvent::ProfileShown(user_id) => return live.want_profile_attributes(user_id),
             // Answered above, with or without sync.
@@ -2869,16 +2884,18 @@ impl PopOutView {
                     ..Default::default()
                 }))
             }
-            RightPaneEvent::SuggestAuthors(term) => matty_sync::Command::SuggestPeople {
+            RightPaneEvent::SuggestAuthors(term) => matty_sync::Request::SuggestPeople {
                 term: term.to_string(),
                 team_id: live.team().map(str::to_string),
                 channel_id: None,
-            },
-            RightPaneEvent::SuggestPeople(term) => matty_sync::Command::SuggestPeople {
+            }
+            .into(),
+            RightPaneEvent::SuggestPeople(term) => matty_sync::Request::SuggestPeople {
                 term: term.to_string(),
                 team_id: live.team().map(str::to_string),
                 channel_id: live.thread_channel(),
-            },
+            }
+            .into(),
             RightPaneEvent::PreviewLink(url) if live.link_previews() => {
                 matty_sync::Command::LoadLinkPreview {
                     url: url.to_string(),
@@ -2907,9 +2924,10 @@ impl PopOutView {
             RightPaneEvent::ReadThread(root) => return live.read_thread(root),
             RightPaneEvent::App(ask) => return live.run_app(ask),
             RightPaneEvent::ProfileShown(user_id) => return live.want_profile_attributes(user_id),
-            RightPaneEvent::RemoveLinkPreview(post) => matty_sync::Command::RemoveLinkPreview {
+            RightPaneEvent::RemoveLinkPreview(post) => matty_sync::Request::RemoveLinkPreview {
                 post_id: post.to_string(),
-            },
+            }
+            .into(),
             RightPaneEvent::PostAction(choice) => {
                 let update = live.run_post_action(choice);
                 return self.apply_update(update, window, cx);

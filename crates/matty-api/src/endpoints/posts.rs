@@ -400,12 +400,11 @@ impl Client {
         user_id: &str,
         team_id: &str,
     ) -> Result<(), ApiError> {
-        self.put::<_, Value>(
+        self.put_ok(
             &format!("users/{user_id}/teams/{team_id}/threads/read"),
             &json!({}),
         )
         .await
-        .map(|_| ())
     }
 
     /// `POST users/{user_id}/posts/{post_id}/reminder`: the system bot
@@ -416,20 +415,17 @@ impl Client {
         post_id: &str,
         target_time: i64,
     ) -> Result<(), ApiError> {
-        self.post::<_, Value>(
+        self.post_ok(
             &format!("users/{user_id}/posts/{post_id}/reminder"),
             &json!({ "target_time": target_time }),
         )
         .await
-        .map(|_| ())
     }
 
     /// `POST notifications/test`: the system bot sends the user a direct
     /// message that notifies on every device they are signed in on.
     pub async fn send_test_notification(&self) -> Result<(), ApiError> {
-        self.post::<_, Value>("notifications/test", &json!({}))
-            .await
-            .map(|_| ())
+        self.post_ok("notifications/test", &json!({})).await
     }
 
     /// `POST posts/{post_id}/actions/{action_id}`: presses an interactive
@@ -512,12 +508,11 @@ impl Client {
         team_id: &str,
         thread_id: &str,
     ) -> Result<(), ApiError> {
-        self.put::<_, Value>(
+        self.put_ok(
             &format!("users/{user_id}/teams/{team_id}/threads/{thread_id}/following"),
             &json!({}),
         )
         .await
-        .map(|_| ())
     }
 
     /// `DELETE users/{user_id}/teams/{team_id}/threads/{thread_id}/following`.
@@ -527,11 +522,10 @@ impl Client {
         team_id: &str,
         thread_id: &str,
     ) -> Result<(), ApiError> {
-        self.delete::<Value>(&format!(
+        self.delete_ok(&format!(
             "users/{user_id}/teams/{team_id}/threads/{thread_id}/following"
         ))
         .await
-        .map(|_| ())
     }
 
     /// `POST users/{user_id}/posts/{post_id}/ack`: acknowledges a post that
@@ -548,9 +542,8 @@ impl Client {
     /// `DELETE users/{user_id}/posts/{post_id}/ack`: takes an
     /// acknowledgement back, which the server allows for a few minutes.
     pub async fn unacknowledge_post(&self, user_id: &str, post_id: &str) -> Result<(), ApiError> {
-        self.delete::<Value>(&format!("users/{user_id}/posts/{post_id}/ack"))
+        self.delete_ok(&format!("users/{user_id}/posts/{post_id}/ack"))
             .await
-            .map(|_| ())
     }
 
     /// `POST posts/schedule`: sets a message to post at `scheduled_at`.
@@ -568,9 +561,7 @@ impl Client {
 
     /// `DELETE posts/schedule/{id}`.
     pub async fn delete_scheduled_post(&self, id: &str) -> Result<(), ApiError> {
-        self.delete::<Value>(&format!("posts/schedule/{id}"))
-            .await
-            .map(|_| ())
+        self.delete_ok(&format!("posts/schedule/{id}")).await
     }
 
     /// `GET posts/scheduled/team/{team_id}?includeDirectChannels=true`: the
@@ -616,16 +607,12 @@ impl Client {
     /// `DELETE posts/{post_id}/burn`: burns a burn-on-read post now, for
     /// the reader, or for everyone when the author asks.
     pub async fn burn_post(&self, post_id: &str) -> Result<(), ApiError> {
-        self.delete::<Value>(&format!("posts/{post_id}/burn"))
-            .await
-            .map(|_| ())
+        self.delete_ok(&format!("posts/{post_id}/burn")).await
     }
 
     /// `DELETE posts/{post_id}`.
     pub async fn delete_post(&self, post_id: &str) -> Result<(), ApiError> {
-        self.delete::<Value>(&format!("posts/{post_id}"))
-            .await
-            .map(|_| ())
+        self.delete_ok(&format!("posts/{post_id}")).await
     }
 
     /// `POST channels/members/me/view`: marks `channel_id` read, and
@@ -682,11 +669,10 @@ impl Client {
         post_id: &str,
         emoji_name: &str,
     ) -> Result<(), ApiError> {
-        self.delete::<Value>(&format!(
+        self.delete_ok(&format!(
             "users/{user_id}/posts/{post_id}/reactions/{emoji_name}"
         ))
         .await
-        .map(|_| ())
     }
 
     /// `POST drafts`: creates or replaces the draft for its channel and root.

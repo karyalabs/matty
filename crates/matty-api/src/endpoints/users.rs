@@ -126,9 +126,7 @@ impl Client {
 
     /// `POST users/logout`: ends this client's session on the server.
     pub async fn logout(&self) -> Result<(), ApiError> {
-        self.post::<_, Value>("users/logout", &serde_json::json!({}))
-            .await
-            .map(|_| ())
+        self.post_ok("users/logout", &serde_json::json!({})).await
     }
 
     /// `GET users/me`.
@@ -153,9 +151,7 @@ impl Client {
 
     /// `DELETE users/{user_id}/image`: goes back to the generated picture.
     pub async fn reset_profile_image(&self, user_id: &str) -> Result<(), ApiError> {
-        self.delete::<Value>(&format!("users/{user_id}/image"))
-            .await
-            .map(|_| ())
+        self.delete_ok(&format!("users/{user_id}/image")).await
     }
 
     /// `GET users/{user_id}/sessions`.
@@ -166,12 +162,11 @@ impl Client {
     /// `PUT users/{user_id}/active`: deactivates the account with
     /// `false`, which also ends its sessions.
     pub async fn set_user_active(&self, user_id: &str, active: bool) -> Result<(), ApiError> {
-        self.put::<_, Value>(
+        self.put_ok(
             &format!("users/{user_id}/active"),
             &serde_json::json!({ "active": active }),
         )
         .await
-        .map(|_| ())
     }
 
     /// `PUT users/{user_id}/password`.
@@ -181,12 +176,11 @@ impl Client {
         current: &str,
         new: &str,
     ) -> Result<(), ApiError> {
-        self.put::<_, Value>(
+        self.put_ok(
             &format!("users/{user_id}/password"),
             &serde_json::json!({ "current_password": current, "new_password": new }),
         )
         .await
-        .map(|_| ())
     }
 
     /// `POST users/{user_id}/mfa/generate`: a new secret for an
@@ -202,12 +196,11 @@ impl Client {
     /// `PUT users/{user_id}/mfa`: turns multi-factor authentication on
     /// with a `code` from the app, or off.
     pub async fn set_mfa(&self, user_id: &str, activate: bool, code: &str) -> Result<(), ApiError> {
-        self.put::<_, Value>(
+        self.put_ok(
             &format!("users/{user_id}/mfa"),
             &serde_json::json!({ "activate": activate, "code": code }),
         )
         .await
-        .map(|_| ())
     }
 
     /// `GET users/{user_id}/tokens`: the user's personal access tokens,
@@ -242,19 +235,17 @@ impl Client {
         } else {
             "users/tokens/disable"
         };
-        self.post::<_, Value>(path, &serde_json::json!({ "token_id": token_id }))
+        self.post_ok(path, &serde_json::json!({ "token_id": token_id }))
             .await
-            .map(|_| ())
     }
 
     /// `POST users/tokens/revoke`: deletes a personal access token.
     pub async fn revoke_access_token(&self, token_id: &str) -> Result<(), ApiError> {
-        self.post::<_, Value>(
+        self.post_ok(
             "users/tokens/revoke",
             &serde_json::json!({ "token_id": token_id }),
         )
         .await
-        .map(|_| ())
     }
 
     /// `GET terms_of_service`: the server's custom terms of service.
@@ -314,12 +305,11 @@ impl Client {
         terms_id: &str,
         accepted: bool,
     ) -> Result<(), ApiError> {
-        self.post::<_, Value>(
+        self.post_ok(
             &format!("users/{user_id}/terms_of_service"),
             &serde_json::json!({ "serviceTermsId": terms_id, "accepted": accepted }),
         )
         .await
-        .map(|_| ())
     }
 
     /// `GET users/{user_id}/oauth/apps/authorized`: the OAuth 2.0 apps the
@@ -349,12 +339,11 @@ impl Client {
 
     /// `POST users/{user_id}/sessions/revoke`.
     pub async fn revoke_session(&self, user_id: &str, session_id: &str) -> Result<(), ApiError> {
-        self.post::<_, Value>(
+        self.post_ok(
             &format!("users/{user_id}/sessions/revoke"),
             &serde_json::json!({ "session_id": session_id }),
         )
         .await
-        .map(|_| ())
     }
 }
 

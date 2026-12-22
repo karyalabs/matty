@@ -679,6 +679,34 @@ fn a_group_message_made_a_channel_leaves_the_messages_sections() {
 }
 
 #[test]
+fn a_person_is_in_the_sidebar_through_a_direct_or_group_message() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let user = |id: &str, username: &str| User {
+        id: id.into(),
+        username: username.into(),
+        ..User::default()
+    };
+    sidebar::upsert_users(conn, &[user("u3", "grace"), user("u4", "linus")]).unwrap();
+    let direct = Channel {
+        name: format!("{ME}__u2"),
+        ..channel("dm", "", "D")
+    };
+    let group = Channel {
+        display_name: "ada, grace, me".into(),
+        ..channel("gm", "", "G")
+    };
+    sidebar::upsert_channels(conn, &[direct, group]).unwrap();
+    let found = |id| sidebar::in_sidebar(conn, id).unwrap();
+    assert!(
+        found("u2"),
+        "a direct message, even with someone not cached"
+    );
+    assert!(found("u3"), "a group message, by username");
+    assert!(!found("u4") && !found("u5"));
+}
+
+#[test]
 fn a_full_team_load_forgets_channels_left_while_away() {
     let store = Store::open_in_memory().unwrap();
     let conn = store.conn();

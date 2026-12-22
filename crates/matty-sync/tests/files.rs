@@ -3,17 +3,15 @@
 
 mod common;
 
-use common::{connected, next, server, server_slow_account};
+use common::{connect, connected, next, ok, on, server, server_slow_account, spawned};
 use matty_sync::{ChangeSet, Command, ImageSize, Picture, UploadState};
 use serde_json::json;
-use wiremock::matchers::{method, path};
-use wiremock::{Mock, ResponseTemplate};
+use wiremock::ResponseTemplate;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upload_reports_progress_then_its_file_id() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/files"))
+    on("POST", "/api/v4/files")
         .respond_with(ResponseTemplate::new(201).set_body_json(json!({
             "file_infos": [{"id": "f1", "name": "notes.txt", "size": 200000}],
             "client_ids": ["u1"]
@@ -21,8 +19,7 @@ async fn an_upload_reports_progress_then_its_file_id() {
         .up_to_n_times(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/files"))
+    on("POST", "/api/v4/files")
         .respond_with(ResponseTemplate::new(413))
         .mount(&server)
         .await;
@@ -91,8 +88,7 @@ async fn a_thumbnail_comes_from_the_server_once_then_the_cache() {
     use matty_sync::Connection;
 
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/files/f1/thumbnail"))
+    on("GET", "/api/v4/files/f1/thumbnail")
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "image/jpeg")
@@ -104,11 +100,7 @@ async fn a_thumbnail_comes_from_the_server_once_then_the_cache() {
     let sync =
         matty_sync::spawn_at(dir.path().join("db.sqlite"), Some(dir.path().join("media"))).unwrap();
     let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: matty_api::Client::new(server.uri())
-            .unwrap()
-            .with_token("token"),
-    });
+    sync.send(connect(&server));
     next(&changes, |c| {
         matches!(c, ChangeSet::Connection(Connection::Loaded))
     })
@@ -147,8 +139,7 @@ async fn a_download_lands_in_the_folder_with_the_servers_bytes() {
     use matty_sync::DownloadState;
 
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/files/f1"))
+    on("GET", "/api/v4/files/f1")
         .respond_with(ResponseTemplate::new(200).set_body_bytes(b"%PDF-1.7 notes".to_vec()))
         .mount(&server)
         .await;
@@ -209,8 +200,7 @@ async fn a_failed_download_says_why_and_leaves_nothing_behind() {
     use matty_sync::DownloadState;
 
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/files/f2"))
+    on("GET", "/api/v4/files/f2")
         .respond_with(ResponseTemplate::new(404).set_body_json(json!({
             "id": "app.file_info.get.app_error",
             "message": "Unable to get the file.",
@@ -244,8 +234,7 @@ async fn an_outside_image_is_fetched_directly_once_then_cached() {
 
     let server = server().await;
     let outside = wiremock::MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/og.png"))
+    on("GET", "/og.png")
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "image/png")
@@ -257,11 +246,7 @@ async fn an_outside_image_is_fetched_directly_once_then_cached() {
     let sync =
         matty_sync::spawn_at(dir.path().join("db.sqlite"), Some(dir.path().join("media"))).unwrap();
     let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: matty_api::Client::new(server.uri())
-            .unwrap()
-            .with_token("token"),
-    });
+    sync.send(connect(&server));
     next(&changes, |c| {
         matches!(c, ChangeSet::Connection(Connection::Loaded))
     })
@@ -300,8 +285,7 @@ async fn with_the_image_proxy_on_an_outside_image_comes_through_the_server() {
     let server = common::server_with_config(json!({"HasImageProxy": "true"})).await;
     let outside = wiremock::MockServer::start().await;
     let url = format!("{}/og.png", outside.uri());
-    Mock::given(method("GET"))
-        .and(path("/api/v4/image"))
+    on("GET", "/api/v4/image")
         .and(wiremock::matchers::query_param("url", url.as_str()))
         .and(wiremock::matchers::header("authorization", "Bearer token"))
         .respond_with(
@@ -316,11 +300,7 @@ async fn with_the_image_proxy_on_an_outside_image_comes_through_the_server() {
     let sync =
         matty_sync::spawn_at(dir.path().join("db.sqlite"), Some(dir.path().join("media"))).unwrap();
     let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: matty_api::Client::new(server.uri())
-            .unwrap()
-            .with_token("token"),
-    });
+    sync.send(connect(&server));
     next(&changes, |c| {
         matches!(c, ChangeSet::Connection(Connection::Loaded))
     })
@@ -342,8 +322,7 @@ async fn a_profile_picture_is_fetched_once_per_version_and_kept() {
     use matty_sync::Connection;
 
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/u2/image"))
+    on("GET", "/api/v4/users/u2/image")
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "image/png")
@@ -351,20 +330,13 @@ async fn a_profile_picture_is_fetched_once_per_version_and_kept() {
         )
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/gone/image"))
+    on("GET", "/api/v4/users/gone/image")
         .respond_with(ResponseTemplate::new(404))
         .mount(&server)
         .await;
     let dir = tempfile::tempdir().unwrap();
     let media = dir.path().join("media");
-    let connect = |sync: &matty_sync::SyncHandle| {
-        sync.send(Command::Connect {
-            client: matty_api::Client::new(server.uri())
-                .unwrap()
-                .with_token("token"),
-        })
-    };
+    let connect = |sync: &matty_sync::SyncHandle| sync.send(connect(&server));
     let fetches = || async {
         common::requested(&server)
             .await
@@ -435,9 +407,8 @@ async fn answer(changes: &async_channel::Receiver<ChangeSet>) -> Answer {
 #[tokio::test(flavor = "multi_thread")]
 async fn emoji_images_and_team_icons_are_fetched_once_per_version_and_kept() {
     let server = common::server_with_config(json!({"EnableCustomEmoji": "true"})).await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/emoji"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+    on("GET", "/api/v4/emoji")
+        .respond_with(ok(json!([
             {"id": "e1", "name": "partyparrot", "creator_id": "u2", "update_at": 5}
         ])))
         .with_priority(1)
@@ -447,8 +418,7 @@ async fn emoji_images_and_team_icons_are_fetched_once_per_version_and_kept() {
         ("/api/v4/emoji/e1/image", &b"GIF89aparrot"[..]),
         ("/api/v4/teams/t1/image", &b"\x89PNGteam"[..]),
     ] {
-        Mock::given(method("GET"))
-            .and(path(route))
+        on("GET", route)
             .respond_with(ResponseTemplate::new(200).set_body_bytes(body.to_vec()))
             .mount(&server)
             .await;
@@ -474,11 +444,7 @@ async fn emoji_images_and_team_icons_are_fetched_once_per_version_and_kept() {
     {
         let sync = matty_sync::spawn_at(dir.path().join("db.sqlite"), Some(media.clone())).unwrap();
         let changes = sync.subscribe();
-        sync.send(Command::Connect {
-            client: matty_api::Client::new(server.uri())
-                .unwrap()
-                .with_token("token"),
-        });
+        sync.send(connect(&server));
         // The emoji list reaches the app, so it can map names to ids.
         let ChangeSet::CustomEmoji(emoji) = next(
             &changes,
@@ -541,8 +507,7 @@ async fn emoji_images_and_team_icons_are_fetched_once_per_version_and_kept() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_image_without_a_preview_loads_the_file_itself() {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/files/f1/preview"))
+    on("GET", "/api/v4/files/f1/preview")
         .respond_with(ResponseTemplate::new(400).set_body_json(json!({
             "id": "api.file.get_file_preview.no_preview.app_error",
             "message": "File doesn't have a preview image.",
@@ -550,8 +515,7 @@ async fn an_image_without_a_preview_loads_the_file_itself() {
         })))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/files/f1"))
+    on("GET", "/api/v4/files/f1")
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "image/png")
@@ -576,13 +540,11 @@ async fn an_image_without_a_preview_loads_the_file_itself() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_image_the_server_will_not_give_is_reported_missing() {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/files/f1/preview"))
+    on("GET", "/api/v4/files/f1/preview")
         .respond_with(ResponseTemplate::new(404))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/files/f1"))
+    on("GET", "/api/v4/files/f1")
         .respond_with(ResponseTemplate::new(404))
         .mount(&server)
         .await;
@@ -605,8 +567,7 @@ async fn an_image_the_server_will_not_give_is_reported_missing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_image_asked_for_before_the_account_loads_still_comes() {
     let server = server_slow_account(std::time::Duration::from_millis(500)).await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/files/f1/preview"))
+    on("GET", "/api/v4/files/f1/preview")
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "image/png")
@@ -614,13 +575,7 @@ async fn an_image_asked_for_before_the_account_loads_still_comes() {
         )
         .mount(&server)
         .await;
-    let sync = matty_sync::spawn(matty_store::Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: matty_api::Client::new(server.uri())
-            .unwrap()
-            .with_token("token"),
-    });
+    let (sync, changes) = spawned(&server);
     sync.send(Command::LoadImage {
         file_id: "f1".into(),
         size: ImageSize::Preview,

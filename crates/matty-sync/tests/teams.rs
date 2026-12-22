@@ -5,16 +5,15 @@
 
 mod common;
 
-use common::{ME, connected, next, server};
-use matty_sync::{ChangeSet, Command};
+use common::{ME, connected, next, ok, on, server, spawned};
+use matty_sync::{ChangeSet, Command, Request};
 use serde_json::json;
-use wiremock::matchers::{method, path};
+
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn get(route: &str, body: serde_json::Value) -> Mock {
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/{route}")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+    on("GET", format!("/api/v4/{route}"))
+        .respond_with(ok(body))
         // Ahead of the one-team server's own answers.
         .with_priority(1)
 }
@@ -68,13 +67,7 @@ fn thread(id: &str, channel: &str) -> serde_json::Value {
 #[tokio::test(flavor = "multi_thread")]
 async fn every_teams_sidebar_and_badge_arrive_for_the_rail() {
     let server = two_teams().await;
-    let sync = matty_sync::spawn(matty_store::Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: matty_api::Client::new(server.uri())
-            .unwrap()
-            .with_token("token"),
-    });
+    let (_sync, changes) = spawned(&server);
     // The other team's sidebar comes too, so switching paints from it.
     let ChangeSet::Sidebar { sections, .. } = next(&changes, |c| {
         matches!(c, ChangeSet::Sidebar { team_id, sections }
@@ -104,9 +97,8 @@ async fn every_teams_sidebar_and_badge_arrive_for_the_rail() {
 async fn the_threads_list_follows_the_team_on_screen() {
     let server = two_teams().await;
     for (team, root) in [("t1", "r1"), ("t2", "r2")] {
-        Mock::given(method("GET"))
-            .and(path(format!("/api/v4/users/{ME}/teams/{team}/threads")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        on("GET", format!("/api/v4/users/{ME}/teams/{team}/threads"))
+            .respond_with(ok(json!({
                 "threads": [thread(root, if team == "t1" { "c1" } else { "c2" })],
                 "total": 1,
             })))
@@ -161,23 +153,21 @@ async fn joining_an_open_team_loads_it_and_leaving_drops_it() {
     )
     .mount(&server)
     .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/teams/t2/members"))
+    on("POST", "/api/v4/teams/t2/members")
         .respond_with(
             ResponseTemplate::new(201).set_body_json(json!({"team_id": "t2", "user_id": ME})),
         )
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("DELETE"))
-        .and(path(format!("/api/v4/teams/t2/members/{ME}")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
+    on("DELETE", format!("/api/v4/teams/t2/members/{ME}"))
+        .respond_with(ok(json!({"status": "OK"})))
         .expect(1)
         .mount(&server)
         .await;
     let (sync, changes) = connected(&server).await;
 
-    sync.send(Command::BrowseTeams);
+    sync.send(Request::BrowseTeams);
     let ChangeSet::JoinableTeams(teams) =
         next(&changes, |c| matches!(c, ChangeSet::JoinableTeams(_))).await
     else {
@@ -192,7 +182,7 @@ async fn joining_an_open_team_loads_it_and_leaving_drops_it() {
 
     // The server now counts the user in t2.
     two_teams_on(&server).await;
-    sync.send(Command::JoinTeam {
+    sync.send(Request::JoinTeam {
         team_id: "t2".into(),
     });
     next(
@@ -206,7 +196,7 @@ async fn joining_an_open_team_loads_it_and_leaving_drops_it() {
     )
     .await;
 
-    sync.send(Command::LeaveTeam {
+    sync.send(Request::LeaveTeam {
         team_id: "t2".into(),
     });
     next(
@@ -219,8 +209,7 @@ async fn joining_an_open_team_loads_it_and_leaving_drops_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_invite_link_joins_the_team_it_names() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/teams/members/invite"))
+    on("POST", "/api/v4/teams/members/invite")
         .and(wiremock::matchers::query_param("invite_id", "abc123"))
         .respond_with(
             ResponseTemplate::new(201).set_body_json(json!({"team_id": "t2", "user_id": ME})),
@@ -230,7 +219,7 @@ async fn an_invite_link_joins_the_team_it_names() {
         .await;
     let (sync, changes) = connected(&server).await;
     two_teams_on(&server).await;
-    sync.send(Command::JoinTeamByInvite {
+    sync.send(Request::JoinTeamByInvite {
         invite_id: "abc123".into(),
     });
     next(
@@ -243,8 +232,7 @@ async fn an_invite_link_joins_the_team_it_names() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_join_says_so() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/teams/t2/members"))
+    on("POST", "/api/v4/teams/t2/members")
         .respond_with(ResponseTemplate::new(403).set_body_json(json!({
             "id": "api.context.permissions.app_error",
             "message": "You do not have the appropriate permissions.",
@@ -253,7 +241,7 @@ async fn a_refused_join_says_so() {
         .mount(&server)
         .await;
     let (sync, changes) = connected(&server).await;
-    sync.send(Command::JoinTeam {
+    sync.send(Request::JoinTeam {
         team_id: "t2".into(),
     });
     next(&changes, |c| {
@@ -269,10 +257,9 @@ async fn a_refused_join_says_so() {
 #[tokio::test(flavor = "multi_thread")]
 async fn email_invites_say_which_went_out() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/teams/t1/invite/email"))
+    on("POST", "/api/v4/teams/t1/invite/email")
         .and(wiremock::matchers::query_param("graceful", "true"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+        .respond_with(ok(json!([
             {"email": "ada@example.com", "error": null},
             {"email": "sam@example.com", "error": {
                 "id": "api.team.invite_members.already.app_error",
@@ -283,7 +270,7 @@ async fn email_invites_say_which_went_out() {
         .mount(&server)
         .await;
     let (sync, changes) = connected(&server).await;
-    sync.send(Command::InviteByEmail {
+    sync.send(Request::InviteByEmail {
         team_id: "t1".into(),
         emails: vec!["ada@example.com".into(), "sam@example.com".into()],
         guest_channels: Vec::new(),
@@ -341,13 +328,7 @@ async fn a_muted_channels_unexplained_mention_fetches_its_unread_posts() {
     ] {
         mock.mount(&server).await;
     }
-    let sync = matty_sync::spawn(matty_store::Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: matty_api::Client::new(server.uri())
-            .unwrap()
-            .with_token("token"),
-    });
+    let (sync, changes) = spawned(&server);
     next(&changes, |c| {
         matches!(c, ChangeSet::Unreads { teams }
             if teams.iter().any(|t| t.id == "t2" && t.mentions == 1 && t.wide_mentions == 1))

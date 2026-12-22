@@ -3,6 +3,9 @@
 //! and the change sets.
 #![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
+mod common;
+
+use common::{ok, on, spawned_over};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -566,6 +569,27 @@ async fn users_statuses_and_preferences() {
     );
 }
 
+/// The sidebars go again only for someone in them, not for each status set
+/// on a busy server.
+#[tokio::test]
+async fn a_user_update_sends_the_sidebars_they_are_in() {
+    let sidebars = async |id: &str| {
+        let user = User {
+            id: id.into(),
+            username: "ada".into(),
+            nickname: "Countess".into(),
+            ..User::default()
+        };
+        let (seen, ..) = run(vec![event(WsEvent::UserUpdated(Box::new(user)))]).await;
+        assert!(seen.iter().any(|c| matches!(c, ChangeSet::Users(_))));
+        seen.iter()
+            .filter(|c| matches!(c, ChangeSet::Sidebar { .. }))
+            .count()
+    };
+    assert_eq!(sidebars("u2").await, 1, "a direct message is with them");
+    assert_eq!(sidebars("u3").await, 0, "nothing in the sidebar is theirs");
+}
+
 #[tokio::test]
 async fn teams_and_categories() {
     let (seen, store, _dir) = run(vec![
@@ -970,25 +994,11 @@ async fn an_open_dialog_reaches_the_view() {
 
 mod fetches {
     use super::*;
-    use matty_api::Client;
+    use common::{fixture, get};
     use matty_sync::Connection;
-    use serde_json::{Value, json};
-    use wiremock::matchers::{method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
+    use serde_json::json;
 
-    fn fixture(name: &str) -> Value {
-        let path = format!(
-            "{}/../matty-api/tests/fixtures/v10.5/{name}.json",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
-    }
-
-    fn get(route: &str, body: Value) -> Mock {
-        Mock::given(method("GET"))
-            .and(path(format!("/api/v4/{route}")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(body))
-    }
+    use wiremock::MockServer;
 
     /// A server whose account has no teams yet, and channel `new` in t9.
     async fn server() -> MockServer {
@@ -1011,18 +1021,16 @@ mod fetches {
         for mock in mocks {
             mock.mount(&server).await;
         }
-        Mock::given(method("GET"))
-            .and(path("/api/v4/channels/new"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        on("GET", "/api/v4/channels/new")
+            .respond_with(ok(json!({
                 "id": "new", "team_id": "t9", "type": "O", "name": "new",
                 "display_name": "New", "total_msg_count": 1, "total_msg_count_root": 1
             })))
             .expect(1)
             .mount(&server)
             .await;
-        Mock::given(method("GET"))
-            .and(path("/api/v4/channels/new/members/me"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        on("GET", "/api/v4/channels/new/members/me")
+            .respond_with(ok(json!({
                 "channel_id": "new", "user_id": ME, "msg_count": 0, "msg_count_root": 0,
                 "mention_count": 0, "notify_props": {"mark_unread": "all"}
             })))
@@ -1037,11 +1045,7 @@ mod fetches {
         let server = server().await;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("account.sqlite");
-        let sync = matty_sync::spawn(Store::open(&path).unwrap()).unwrap();
-        let changes = sync.subscribe();
-        sync.send(Command::Connect {
-            client: Client::new(server.uri()).unwrap().with_token("token"),
-        });
+        let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
         tokio::time::timeout(Duration::from_secs(5), async {
             while !matches!(
                 changes.recv().await.unwrap(),

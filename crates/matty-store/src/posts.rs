@@ -9,11 +9,7 @@ use std::collections::{HashMap, HashSet};
 use matty_api::models::{Draft, FileInfo, Post, PostMetadata, Reaction, UserThread};
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 
-use crate::Result;
-
-fn json<T: serde::Serialize>(value: &T) -> String {
-    serde_json::to_string(value).unwrap_or_else(|_| "{}".to_owned())
-}
+use crate::{Result, json};
 
 /// The local clock in ms, for `touched_at`.
 pub fn now_ms() -> i64 {

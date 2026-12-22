@@ -5,6 +5,7 @@
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use super::paged;
 use crate::{
     ApiError, Client,
     models::{
@@ -190,10 +191,7 @@ impl Client {
     ) -> Result<PostList, ApiError> {
         self.get_query(
             &format!("users/{user_id}/posts/flagged"),
-            &[
-                ("page", page.to_string()),
-                ("per_page", per_page.to_string()),
-            ],
+            &paged(page, per_page),
         )
         .await
     }
@@ -205,20 +203,18 @@ impl Client {
 
     /// `POST posts/{post_id}/pin`.
     pub async fn pin_post(&self, post_id: &str) -> Result<(), ApiError> {
-        self.post::<_, Value>(&format!("posts/{post_id}/pin"), &json!({}))
+        self.post_ok(&format!("posts/{post_id}/pin"), &json!({}))
             .await
-            .map(|_| ())
     }
 
     /// `POST posts/{post_id}/move`: moves the post's thread, root and
     /// replies, to `channel_id` (Move Thread, licensed servers only).
     pub async fn move_thread(&self, post_id: &str, channel_id: &str) -> Result<(), ApiError> {
-        self.post::<_, Value>(
+        self.post_ok(
             &format!("posts/{post_id}/move"),
             &json!({ "channel_id": channel_id }),
         )
         .await
-        .map(|_| ())
     }
 
     /// `GET content_flagging/team/{team_id}/status`: whether people may
@@ -244,19 +240,17 @@ impl Client {
         reason: &str,
         comment: &str,
     ) -> Result<(), ApiError> {
-        self.post::<_, Value>(
+        self.post_ok(
             &format!("content_flagging/post/{post_id}/flag"),
             &json!({ "reason": reason, "comment": comment }),
         )
         .await
-        .map(|_| ())
     }
 
     /// `POST posts/{post_id}/unpin`.
     pub async fn unpin_post(&self, post_id: &str) -> Result<(), ApiError> {
-        self.post::<_, Value>(&format!("posts/{post_id}/unpin"), &json!({}))
+        self.post_ok(&format!("posts/{post_id}/unpin"), &json!({}))
             .await
-            .map(|_| ())
     }
 
     /// `GET posts/{post_id}/reactions`. The server answers `null` for none.
@@ -274,14 +268,8 @@ impl Client {
         page: u32,
         per_page: u32,
     ) -> Result<Vec<Channel>, ApiError> {
-        self.get_query(
-            &format!("teams/{team_id}/channels"),
-            &[
-                ("page", page.to_string()),
-                ("per_page", per_page.to_string()),
-            ],
-        )
-        .await
+        self.get_query(&format!("teams/{team_id}/channels"), &paged(page, per_page))
+            .await
     }
 
     /// `POST channels/stats/member_count`: member counts by channel id.
@@ -316,9 +304,7 @@ impl Client {
     /// `DELETE channels/{channel_id}`: archives the channel. Its posts stay
     /// on the server.
     pub async fn archive_channel(&self, channel_id: &str) -> Result<(), ApiError> {
-        self.delete::<Value>(&format!("channels/{channel_id}"))
-            .await
-            .map(|_| ())
+        self.delete_ok(&format!("channels/{channel_id}")).await
     }
 
     /// `GET teams/{team_id}/channels/deleted`: the team's archived public
@@ -331,10 +317,7 @@ impl Client {
     ) -> Result<Vec<Channel>, ApiError> {
         self.get_query(
             &format!("teams/{team_id}/channels/deleted"),
-            &[
-                ("page", page.to_string()),
-                ("per_page", per_page.to_string()),
-            ],
+            &paged(page, per_page),
         )
         .await
     }
@@ -400,12 +383,11 @@ impl Client {
         user_id: &str,
         props: &std::collections::HashMap<String, String>,
     ) -> Result<(), ApiError> {
-        self.put::<_, Value>(
+        self.put_ok(
             &format!("channels/{channel_id}/members/{user_id}/notify_props"),
             props,
         )
         .await
-        .map(|_| ())
     }
 
     /// `POST channels`: creates a public (`O`) or private (`P`) channel the
@@ -562,9 +544,8 @@ impl Client {
         channel_id: &str,
         user_id: &str,
     ) -> Result<(), ApiError> {
-        self.delete::<Value>(&format!("channels/{channel_id}/members/{user_id}"))
+        self.delete_ok(&format!("channels/{channel_id}/members/{user_id}"))
             .await
-            .map(|_| ())
     }
 
     /// `GET users?in_channel=`: one page of a channel's active members,
@@ -598,10 +579,7 @@ impl Client {
     ) -> Result<Vec<ChannelMember>, ApiError> {
         self.get_query(
             &format!("channels/{channel_id}/members"),
-            &[
-                ("page", page.to_string()),
-                ("per_page", per_page.to_string()),
-            ],
+            &paged(page, per_page),
         )
         .await
     }
@@ -614,12 +592,11 @@ impl Client {
         user_id: &str,
         admin: bool,
     ) -> Result<(), ApiError> {
-        self.put::<_, Value>(
+        self.put_ok(
             &format!("channels/{channel_id}/members/{user_id}/schemeRoles"),
             &json!({ "scheme_admin": admin, "scheme_user": true }),
         )
         .await
-        .map(|_| ())
     }
 
     /// `POST channels/direct`: the direct message channel between two users,

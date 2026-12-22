@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use matty_api::ws::{WsConnection, WsMessage};
-use matty_sync::{ChangeSet, Command};
+use matty_sync::{ChangeSet, Command, Request};
 
 use crate::world::{Engine, World, eventually};
 
@@ -241,7 +241,7 @@ async fn status_and_typing_reach_other_users() {
     };
     let engine = Engine::start(&world.me).await;
     for status in ["dnd", "online"] {
-        engine.send(Command::SetStatus {
+        engine.send(Request::SetStatus {
             status: status.into(),
             dnd_end_time: None,
         });
@@ -287,7 +287,7 @@ async fn direct_messages_open_and_channels_are_left_and_joined() {
     engine.sidebar(&channel_id, |_| true).await;
 
     // A direct message is created on the server and lands in the sidebar.
-    engine.send(Command::OpenDirect {
+    engine.send(Request::OpenDirect {
         user_ids: vec![world.other.id.clone()],
     });
     let ready = engine
@@ -304,7 +304,7 @@ async fn direct_messages_open_and_channels_are_left_and_joined() {
     engine.sidebar(&direct, |_| true).await;
 
     // Leaving takes the channel out of the sidebar; joining brings it back.
-    engine.send(Command::LeaveChannel {
+    engine.send(Request::LeaveChannel {
         channel_id: channel_id.clone(),
     });
     engine
@@ -323,7 +323,7 @@ async fn direct_messages_open_and_channels_are_left_and_joined() {
             .is_err()
     );
 
-    engine.send(Command::JoinChannel {
+    engine.send(Request::JoinChannel {
         channel_id: channel_id.clone(),
     });
     engine

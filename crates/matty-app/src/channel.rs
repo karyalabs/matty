@@ -5768,8 +5768,7 @@ impl ChannelView {
 
     /// The next unread channel, unless the reader turned its link off.
     fn offered_unread(&self, cx: &App) -> Option<&NextUnread> {
-        let shown =
-            crate::settings::get(cx).next_unread_link;
+        let shown = crate::settings::get(cx).next_unread_link;
         self.next_unread.as_ref().filter(|_| shown)
     }
 

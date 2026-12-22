@@ -985,7 +985,7 @@ impl MainWindow {
                     this.edit_group(None, Vec::new(), window, cx)
                 }
                 crate::user_groups::UserGroupsEvent::Restore(group_id) => {
-                    this.send(matty_sync::Command::ChangeGroup(
+                    this.send(matty_sync::Request::ChangeGroup(
                         matty_sync::GroupChange::Restore {
                             group_id: group_id.clone(),
                         },
@@ -995,7 +995,7 @@ impl MainWindow {
                     if let Some(live) = &this.live {
                         let group_id = group_id.clone();
                         let user_ids = vec![live.my_id().to_owned()];
-                        live.send(matty_sync::Command::ChangeGroup(if *join {
+                        live.send(matty_sync::Request::ChangeGroup(if *join {
                             matty_sync::GroupChange::AddMembers { group_id, user_ids }
                         } else {
                             matty_sync::GroupChange::RemoveMembers { group_id, user_ids }
@@ -1013,7 +1013,7 @@ impl MainWindow {
                 let crate::user_groups::GroupEditorEvent::Save(changes) = event;
                 if let Some(live) = &this.live {
                     for change in changes {
-                        live.send(matty_sync::Command::ChangeGroup(change.clone()));
+                        live.send(matty_sync::Request::ChangeGroup(change.clone()));
                     }
                 }
             },
@@ -1025,7 +1025,7 @@ impl MainWindow {
             window,
             |this, _, event: &crate::integrations::IntegrationsEvent, _, _| {
                 let crate::integrations::IntegrationsEvent::Change(change) = event;
-                this.send(matty_sync::Command::ChangeIntegration(change.clone()));
+                this.send(matty_sync::Request::ChangeIntegration(change.clone()));
             },
         )
         .detach();
@@ -1054,10 +1054,10 @@ impl MainWindow {
                 };
                 live.send(match event.clone() {
                     EmojiManagerEvent::Add { name, image } => {
-                        matty_sync::Command::AddEmoji { name, image }
+                        matty_sync::Request::AddEmoji { name, image }
                     }
                     EmojiManagerEvent::Delete(emoji_id) => {
-                        matty_sync::Command::DeleteEmoji { emoji_id }
+                        matty_sync::Request::DeleteEmoji { emoji_id }
                     }
                 });
             },
@@ -1073,43 +1073,43 @@ impl MainWindow {
                 };
                 live.send(match event {
                     crate::security::SecurityEvent::ChangePassword { current, new } => {
-                        matty_sync::Command::ChangePassword {
+                        matty_sync::Request::ChangePassword {
                             current: current.clone(),
                             new: new.clone(),
                         }
                     }
                     crate::security::SecurityEvent::SignOut { session_id } => {
-                        matty_sync::Command::RevokeSession {
+                        matty_sync::Request::RevokeSession {
                             session_id: session_id.clone(),
                         }
                     }
                     crate::security::SecurityEvent::Deactivate => {
-                        matty_sync::Command::DeactivateAccount
+                        matty_sync::Request::DeactivateAccount
                     }
-                    crate::security::SecurityEvent::MfaSecret => matty_sync::Command::MfaSecret,
+                    crate::security::SecurityEvent::MfaSecret => matty_sync::Request::MfaSecret,
                     crate::security::SecurityEvent::CreateToken { description } => {
-                        matty_sync::Command::CreateAccessToken {
+                        matty_sync::Request::CreateAccessToken {
                             description: description.clone(),
                         }
                     }
                     crate::security::SecurityEvent::SetTokenActive { token_id, active } => {
-                        matty_sync::Command::SetAccessTokenActive {
+                        matty_sync::Request::SetAccessTokenActive {
                             token_id: token_id.clone(),
                             active: *active,
                         }
                     }
                     crate::security::SecurityEvent::DeleteToken { token_id } => {
-                        matty_sync::Command::RevokeAccessToken {
+                        matty_sync::Request::RevokeAccessToken {
                             token_id: token_id.clone(),
                         }
                     }
                     crate::security::SecurityEvent::Deauthorize { client_id } => {
-                        matty_sync::Command::DeauthorizeApp {
+                        matty_sync::Request::DeauthorizeApp {
                             client_id: client_id.clone(),
                         }
                     }
                     crate::security::SecurityEvent::SetMfa { activate, code } => {
-                        matty_sync::Command::SetMfa {
+                        matty_sync::Request::SetMfa {
                             activate: *activate,
                             code: code.clone(),
                         }
@@ -1121,7 +1121,7 @@ impl MainWindow {
         cx.subscribe(
             &profile_editor,
             |this, _, chosen: &crate::profile_editor::PictureChosen, _| {
-                this.send(matty_sync::Command::SetPicture {
+                this.send(matty_sync::Request::SetPicture {
                     picture: chosen.0.clone(),
                 });
             },
@@ -1139,7 +1139,7 @@ impl MainWindow {
         cx.subscribe(
             &profile_editor,
             |this, _, saved: &crate::profile_editor::ProfileSaved, _| {
-                this.send(matty_sync::Command::UpdateProfile {
+                this.send(matty_sync::Request::UpdateProfile {
                     patch: saved.0.clone(),
                 });
             },
@@ -1173,23 +1173,21 @@ impl MainWindow {
             |this, _, event: &AccountEvent, window, cx| match event {
                 // The menu already shows the change.
                 AccountEvent::SetPresence(presence, dnd_end) => {
-                    let command = || matty_sync::Command::SetStatus {
-                        status: crate::live::status(*presence).into(),
-                        dnd_end_time: *dnd_end,
-                    };
-                    this.send(command());
-                    if crate::settings::get(cx).status_everywhere {
-                        this.tell_other_servers(command, cx);
-                    }
+                    this.change_status(
+                        || matty_sync::Request::SetStatus {
+                            status: crate::live::status(*presence).into(),
+                            dnd_end_time: *dnd_end,
+                        },
+                        cx,
+                    );
                 }
                 AccountEvent::SetStatus(status) => {
-                    let command = || matty_sync::Command::SetCustomStatus {
-                        status: status.clone(),
-                    };
-                    this.send(command());
-                    if crate::settings::get(cx).status_everywhere {
-                        this.tell_other_servers(command, cx);
-                    }
+                    this.change_status(
+                        || matty_sync::Request::SetCustomStatus {
+                            status: status.clone(),
+                        },
+                        cx,
+                    );
                 }
                 AccountEvent::EditProfile => this.edit_profile(window, cx),
                 AccountEvent::Security => this.open_security(window, cx),
@@ -2623,7 +2621,7 @@ impl MainWindow {
     }
 
     /// Asks sync for `command`; without a session there is nobody to ask.
-    pub(crate) fn send(&self, command: matty_sync::Command) {
+    pub(crate) fn send(&self, command: impl Into<matty_sync::Command>) {
         if let Some(live) = &self.live {
             live.send(command);
         }
@@ -3092,7 +3090,7 @@ impl MainWindow {
             self.push_error(crate::t!("flag-offline").to_string(), cx);
             return;
         };
-        live.send(matty_sync::Command::FlagPost {
+        live.send(matty_sync::Request::FlagPost {
             post_id: event.post.to_string(),
             reason: event.reason.clone(),
             comment: event.comment.clone(),
@@ -3304,7 +3302,7 @@ impl MainWindow {
             self.push_error(crate::t!("move-thread-offline").to_string(), cx);
             return;
         };
-        live.send(matty_sync::Command::MoveThread {
+        live.send(matty_sync::Request::MoveThread {
             post_id: moving.post.to_string(),
             channel_id: moving.to.to_string(),
         });
@@ -3327,7 +3325,7 @@ impl MainWindow {
         use crate::burn::BurnRequest;
         match request {
             BurnRequest::Reveal(post) => match &self.live {
-                Some(live) => live.send(matty_sync::Command::RevealPost {
+                Some(live) => live.send(matty_sync::Request::RevealPost {
                     post_id: post.to_string(),
                 }),
                 None => self.push_error(crate::t!("burn-reveal-offline").to_string(), cx),
@@ -3339,7 +3337,7 @@ impl MainWindow {
                 cx.notify();
             }
             BurnRequest::Expired(post) => {
-                self.send(matty_sync::Command::ForgetPost {
+                self.send(matty_sync::Request::ForgetPost {
                     post_id: post.to_string(),
                 });
             }
@@ -3370,7 +3368,7 @@ impl MainWindow {
         .ask(&self.burn_dialog, window, cx, move |this, _, cx| {
             if let Some((post, _)) = burning.borrow_mut().take() {
                 match &this.live {
-                    Some(live) => live.send(matty_sync::Command::BurnPost {
+                    Some(live) => live.send(matty_sync::Request::BurnPost {
                         post_id: post.to_string(),
                     }),
                     None => this.say_offline("delete the message", cx),
@@ -4078,7 +4076,7 @@ impl MainWindow {
         }
         if let Some(live) = &self.live {
             self.asked_public_link = Some(file_id.clone());
-            live.send(matty_sync::Command::FileLink {
+            live.send(matty_sync::Request::FileLink {
                 file_id: file_id.to_string(),
             });
         }
@@ -5117,7 +5115,7 @@ impl MainWindow {
         else {
             return;
         };
-        live.send(matty_sync::Command::UpdateProfile {
+        live.send(matty_sync::Request::UpdateProfile {
             patch: matty_api::ProfilePatch {
                 timezone: Some(Box::new(timezone)),
                 ..Default::default()
@@ -5705,7 +5703,7 @@ impl MainWindow {
             DirectoryEvent::FindPeople(term) => {
                 if let Some(live) = &self.live {
                     let within_team = crate::priority::Features::read(cx).dms_within_team;
-                    live.send(matty_sync::Command::SuggestPeople {
+                    live.send(matty_sync::Request::SuggestPeople {
                         term: term.to_string(),
                         team_id: live.team().filter(|_| within_team).map(str::to_string),
                         channel_id: None,
@@ -5729,7 +5727,7 @@ impl MainWindow {
         }
         // Sync finds or creates it, and it opens once in the sidebar.
         if let Some(live) = &self.live {
-            return live.send(matty_sync::Command::OpenDirect {
+            return live.send(matty_sync::Request::OpenDirect {
                 user_ids: vec![profile.user_id.to_string()],
             });
         }
@@ -5779,7 +5777,7 @@ impl MainWindow {
             _ => {}
         }
         if let Some(live) = &self.live {
-            return live.send(matty_sync::Command::OpenDirect {
+            return live.send(matty_sync::Request::OpenDirect {
                 user_ids: others
                     .iter()
                     .map(|person| person.user_id.to_string())
@@ -5826,7 +5824,7 @@ impl MainWindow {
     ) {
         if let Some(live) = &self.live {
             if let Some(team_id) = live.team() {
-                live.send(matty_sync::Command::CreateChannel {
+                live.send(matty_sync::Request::CreateChannel {
                     team_id: team_id.to_string(),
                     name: url.to_string(),
                     display_name: name.to_string(),
@@ -5859,7 +5857,7 @@ impl MainWindow {
     /// Renames the sidebar row for `id` after a rename from the header.
     /// Sends a channel's new name, header or purpose to the server.
     fn patch_channel(&self, id: &str, patch: matty_api::ChannelPatch) {
-        self.send(matty_sync::Command::PatchChannel {
+        self.send(matty_sync::Request::PatchChannel {
             channel_id: id.to_owned(),
             patch,
         });
@@ -5903,7 +5901,7 @@ impl MainWindow {
     fn set_muted(&mut self, id: SharedString, muted: bool, cx: &mut Context<Self>) {
         // A mute or unmute by hand replaces a timed one.
         self.set_mute_end(&id, None, cx);
-        self.send(matty_sync::Command::SetChannelNotifications {
+        self.send(matty_sync::Request::SetChannelNotifications {
             channel_id: id.to_string(),
             props: std::collections::HashMap::from([(
                 "mark_unread".to_string(),
@@ -6119,7 +6117,7 @@ impl MainWindow {
         let note_key = crate::user_notes::channel_key(&id);
         let note = crate::user_notes::note(&note_key, cx);
         crate::user_notes::set(&note_key, "", cx);
-        self.send(matty_sync::Command::LeaveChannel {
+        self.send(matty_sync::Request::LeaveChannel {
             channel_id: id.to_string(),
         });
         self.offer_rejoin(&id, note, cx);
@@ -6175,7 +6173,7 @@ impl MainWindow {
     /// Archives the channel (#208); like leaving, it goes from the sidebar
     /// at once.
     fn archive_channel(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        self.send(matty_sync::Command::ArchiveChannel {
+        self.send(matty_sync::Request::ArchiveChannel {
             channel_id: id.to_string(),
         });
         self.drop_channel(id, window, cx);
@@ -6317,7 +6315,7 @@ impl MainWindow {
             return;
         };
         if let Some(header) = like.header {
-            live.send(matty_sync::Command::PatchChannel {
+            live.send(matty_sync::Request::PatchChannel {
                 channel_id: id.clone(),
                 patch: matty_api::ChannelPatch {
                     header: Some(header.to_string()),
@@ -6387,7 +6385,7 @@ impl MainWindow {
     ) {
         // Sync joins, and the channel opens once it is in the sidebar.
         if let Some(live) = &self.live {
-            return live.send(matty_sync::Command::JoinChannel {
+            return live.send(matty_sync::Request::JoinChannel {
                 channel_id: id.to_string(),
             });
         }
@@ -6602,7 +6600,7 @@ impl MainWindow {
         if let Some(id) = self.direct_channel(&user_id, cx) {
             self.open_in_focused_pane(id, window, cx);
         } else {
-            self.send(matty_sync::Command::OpenDirect {
+            self.send(matty_sync::Request::OpenDirect {
                 user_ids: vec![user_id.to_string()],
             });
         }
@@ -6976,7 +6974,7 @@ impl MainWindow {
                     live.load_members(channel);
                 }
                 if let (Some(live), Some(channel)) = (&self.live, &here) {
-                    live.send(matty_sync::Command::SuggestPeople {
+                    live.send(matty_sync::Request::SuggestPeople {
                         term: term.to_string(),
                         team_id: live.team().map(str::to_string),
                         channel_id: Some(channel.to_string()),
@@ -7055,7 +7053,7 @@ impl MainWindow {
                     self.set_mute_end(&id, None, cx);
                 }
                 if let (Some(live), Some(id)) = (&self.live, &here) {
-                    live.send(matty_sync::Command::SetChannelNotifications {
+                    live.send(matty_sync::Request::SetChannelNotifications {
                         channel_id: id.to_string(),
                         props: crate::live::notify_props(*muted, notifications),
                     });
@@ -7075,13 +7073,13 @@ impl MainWindow {
             }
             ChannelEvent::InvitePeople => self.invite_to_current_team(window, cx),
             ChannelEvent::GroupMembers(group_id) => {
-                self.send(matty_sync::Command::GroupMembers {
+                self.send(matty_sync::Request::GroupMembers {
                     group_id: group_id.clone(),
                 });
             }
             ChannelEvent::AddMembers(people) => {
                 if let (Some(live), Some(id)) = (&self.live, &here) {
-                    live.send(matty_sync::Command::AddMembers {
+                    live.send(matty_sync::Request::AddMembers {
                         channel_id: id.to_string(),
                         user_ids: people.iter().map(|p| p.user_id.to_string()).collect(),
                     });
@@ -7160,14 +7158,14 @@ impl MainWindow {
             }
             ChannelEvent::Unarchive => {
                 if let (Some(live), Some(id)) = (&self.live, &here) {
-                    live.send(matty_sync::Command::UnarchiveChannel {
+                    live.send(matty_sync::Request::UnarchiveChannel {
                         channel_id: id.to_string(),
                     });
                 }
             }
             ChannelEvent::ConvertToPrivate => {
                 if let (Some(live), Some(id)) = (&self.live, &here) {
-                    live.send(matty_sync::Command::ConvertToPrivate {
+                    live.send(matty_sync::Request::ConvertToPrivate {
                         channel_id: id.to_string(),
                     });
                 }
@@ -7178,7 +7176,7 @@ impl MainWindow {
             } => {
                 if let (Some(live), Some(id)) = (&self.live, &here) {
                     let team_id = live.team_of(id).or(live.team()).unwrap_or_default();
-                    live.send(matty_sync::Command::JumpToDate {
+                    live.send(matty_sync::Request::JumpToDate {
                         team_id: team_id.to_string(),
                         channel_id: id.to_string(),
                         days: days.clone(),
@@ -7189,21 +7187,21 @@ impl MainWindow {
             }
             ChannelEvent::FindCommonTeams => {
                 if let (Some(live), Some(id)) = (&self.live, &here) {
-                    live.send(matty_sync::Command::CommonTeams {
+                    live.send(matty_sync::Request::CommonTeams {
                         channel_id: id.to_string(),
                     });
                 }
             }
             ChannelEvent::ConvertToPublic => {
                 if let (Some(live), Some(id)) = (&self.live, &here) {
-                    live.send(matty_sync::Command::ConvertToPublic {
+                    live.send(matty_sync::Request::ConvertToPublic {
                         channel_id: id.to_string(),
                     });
                 }
             }
             ChannelEvent::ConvertGroup { name, team_id } => {
                 if let (Some(live), Some(id)) = (&self.live, &here) {
-                    live.send(matty_sync::Command::ConvertGroup {
+                    live.send(matty_sync::Request::ConvertGroup {
                         channel_id: id.to_string(),
                         team_id: team_id.to_string(),
                         name: crate::directory::channel_handle(name),
@@ -7307,7 +7305,7 @@ impl MainWindow {
             }
             ChannelEvent::Slash(request) => self.slash(request, window, cx),
             ChannelEvent::RemoveLinkPreview(post) => {
-                self.send(matty_sync::Command::RemoveLinkPreview {
+                self.send(matty_sync::Request::RemoveLinkPreview {
                     post_id: post.to_string(),
                 });
             }
@@ -7502,7 +7500,7 @@ impl MainWindow {
             }
             RightPaneEvent::SuggestAuthors(term) => {
                 if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::SuggestPeople {
+                    live.send(matty_sync::Request::SuggestPeople {
                         term: term.to_string(),
                         team_id: live.team().map(str::to_string),
                         channel_id: None,
@@ -7511,7 +7509,7 @@ impl MainWindow {
             }
             RightPaneEvent::SuggestPeople(term) => {
                 if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::SuggestPeople {
+                    live.send(matty_sync::Request::SuggestPeople {
                         term: term.to_string(),
                         team_id: live.team().map(str::to_string),
                         channel_id: thread_channel.clone(),
@@ -7590,7 +7588,7 @@ impl MainWindow {
             }
             // Those that tell the server go to the channel they name.
             RightPaneEvent::Unarchive(id) => {
-                self.send(matty_sync::Command::UnarchiveChannel {
+                self.send(matty_sync::Request::UnarchiveChannel {
                     channel_id: id.to_string(),
                 });
             }
@@ -7659,7 +7657,7 @@ impl MainWindow {
             RightPaneEvent::ToggleMute { channel, muted } => {
                 let muted = *muted;
                 self.set_mute_end(channel, None, cx);
-                self.send(matty_sync::Command::SetChannelNotifications {
+                self.send(matty_sync::Request::SetChannelNotifications {
                     channel_id: channel.to_string(),
                     props: std::collections::HashMap::from([(
                         "mark_unread".to_string(),
@@ -7879,7 +7877,7 @@ impl MainWindow {
             }
             RightPaneEvent::Slash(request) => self.slash(request, window, cx),
             RightPaneEvent::RemoveLinkPreview(post) => {
-                self.send(matty_sync::Command::RemoveLinkPreview {
+                self.send(matty_sync::Request::RemoveLinkPreview {
                     post_id: post.to_string(),
                 });
             }
@@ -11377,12 +11375,12 @@ impl MainWindow {
             view.set_oauth(oauth, cx);
         });
         if let Some(live) = &self.live {
-            live.send(matty_sync::Command::Sessions);
+            live.send(matty_sync::Request::Sessions);
             if oauth {
-                live.send(matty_sync::Command::AuthorizedApps);
+                live.send(matty_sync::Request::AuthorizedApps);
             }
             if tokens {
-                live.send(matty_sync::Command::AccessTokens);
+                live.send(matty_sync::Request::AccessTokens);
             }
         }
     }
@@ -11475,13 +11473,12 @@ impl MainWindow {
                             None,
                             &crate::clock::now(),
                         );
-                        let command = || matty_sync::Command::SetCustomStatus {
-                            status: Some(status.clone()),
-                        };
-                        this.send(command());
-                        if crate::settings::get(cx).status_everywhere {
-                            this.tell_other_servers(command, cx);
-                        }
+                        this.change_status(
+                            || matty_sync::Request::SetCustomStatus {
+                                status: Some(status.clone()),
+                            },
+                            cx,
+                        );
                     })
                     .ok();
                 })
@@ -11540,7 +11537,7 @@ impl MainWindow {
                 channel_id,
                 user_ids,
             } if external => {
-                self.send(matty_sync::Command::AddMembers {
+                self.send(matty_sync::Request::AddMembers {
                     channel_id,
                     user_ids,
                 });
@@ -11577,7 +11574,7 @@ impl MainWindow {
     ) {
         self.team_members
             .update(cx, |view, cx| view.open_group(&group, window, cx));
-        self.send(matty_sync::Command::GroupMembers { group_id: group.id });
+        self.send(matty_sync::Request::GroupMembers { group_id: group.id });
     }
 
     /// The group editor (#1068): a new group, or `group` with its `people`.

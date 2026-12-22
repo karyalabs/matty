@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui_kit::{
     AppContext as _, Entity, SharedString, TestAppContext, VisualTestContext, WindowHandle,
 };
-use matty_sync::{ChangeSet, Command, CommandError};
+use matty_sync::{ChangeSet, Command, CommandError, Request};
 
 use super::MainWindow;
 use super::switch_tests::{launch_with_engine, posts};
@@ -165,7 +165,10 @@ fn mutes(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Vec<String> {
         let sent = live.sent.borrow();
         sent.iter()
             .filter_map(|command| match command {
-                Command::SetChannelNotifications { channel_id, .. } => Some(channel_id.clone()),
+                matty_sync::Command::Request(Request::SetChannelNotifications {
+                    channel_id,
+                    ..
+                }) => Some(channel_id.clone()),
                 _ => None,
             })
             .collect()

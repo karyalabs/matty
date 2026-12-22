@@ -1,6 +1,7 @@
 //! Slash commands (#210): listing a team's commands, the server's
 //! suggestions while the user types one, and running one.
 
+use super::paged;
 use crate::{
     ApiError, Client,
     models::{
@@ -77,18 +78,12 @@ impl Client {
 
     /// `DELETE hooks/outgoing/{hook_id}`.
     pub async fn delete_outgoing_webhook(&self, hook_id: &str) -> Result<(), ApiError> {
-        let _: serde_json::Value = self.delete(&format!("hooks/outgoing/{hook_id}")).await?;
-        Ok(())
+        self.delete_ok(&format!("hooks/outgoing/{hook_id}")).await
     }
 
     /// `GET oauth/apps`: the OAuth 2.0 applications the user may manage.
     pub async fn oauth_apps(&self) -> Result<Vec<OAuthApp>, ApiError> {
-        let apps: Option<Vec<OAuthApp>> = self
-            .get_query(
-                "oauth/apps",
-                &[("page", "0".to_owned()), ("per_page", "200".to_owned())],
-            )
-            .await?;
+        let apps: Option<Vec<OAuthApp>> = self.get_query("oauth/apps", &paged(0, 200)).await?;
         Ok(apps.unwrap_or_default())
     }
 
@@ -104,8 +99,7 @@ impl Client {
 
     /// `DELETE oauth/apps/{id}`.
     pub async fn delete_oauth_app(&self, app_id: &str) -> Result<(), ApiError> {
-        let _: serde_json::Value = self.delete(&format!("oauth/apps/{app_id}")).await?;
-        Ok(())
+        self.delete_ok(&format!("oauth/apps/{app_id}")).await
     }
 
     /// `POST oauth/apps/{id}/regen_secret`: a new secret; the old one stops
@@ -190,10 +184,8 @@ impl Client {
         &self,
         connection_id: &str,
     ) -> Result<(), ApiError> {
-        let _: serde_json::Value = self
-            .delete(&format!("oauth/outgoing_connections/{connection_id}"))
-            .await?;
-        Ok(())
+        self.delete_ok(&format!("oauth/outgoing_connections/{connection_id}"))
+            .await
     }
 
     /// `GET bots?include_deleted=true`: the bot accounts the user may see,
@@ -252,8 +244,7 @@ impl Client {
 
     /// `DELETE commands/{command_id}`.
     pub async fn delete_command(&self, command_id: &str) -> Result<(), ApiError> {
-        let _: serde_json::Value = self.delete(&format!("commands/{command_id}")).await?;
-        Ok(())
+        self.delete_ok(&format!("commands/{command_id}")).await
     }
 
     /// `GET hooks/incoming?team_id=`: the team's incoming webhooks the
@@ -292,8 +283,7 @@ impl Client {
 
     /// `DELETE hooks/incoming/{hook_id}`.
     pub async fn delete_incoming_webhook(&self, hook_id: &str) -> Result<(), ApiError> {
-        let _: serde_json::Value = self.delete(&format!("hooks/incoming/{hook_id}")).await?;
-        Ok(())
+        self.delete_ok(&format!("hooks/incoming/{hook_id}")).await
     }
 
     /// `GET teams/{team_id}/commands/autocomplete`: the commands the user

@@ -11,12 +11,7 @@ use matty_api::models::{
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
 
-use crate::Result;
-
-/// Serializes a value the server sent so it can be read back later.
-fn json<T: serde::Serialize>(value: &T) -> String {
-    serde_json::to_string(value).unwrap_or_else(|_| "{}".to_owned())
-}
+use crate::{Result, json};
 
 /// Inserts or replaces teams.
 pub fn upsert_teams(conn: &Connection, teams: &[Team]) -> Result<()> {
@@ -978,6 +973,19 @@ pub fn channel_team_id(conn: &Connection, channel_id: &str) -> Result<Option<Str
         .prepare_cached("SELECT team_id FROM channels WHERE id = ?1")?
         .query_row([channel_id], |row| row.get(0))
         .optional()?)
+}
+
+/// Whether a direct or group message in the sidebar is with this person, as
+/// the cache knows them.
+pub fn in_sidebar(conn: &Connection, user_id: &str) -> Result<bool> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM channels
+             WHERE (kind = 'D' AND instr(name, ?1) > 0)
+                OR (kind = 'G' AND instr(display_name,
+                        (SELECT username FROM users WHERE id = ?1)) > 0))",
+        )?
+        .query_row([user_id], |row| row.get(0))?)
 }
 
 /// A cached custom emoji's `update_at` timestamp.

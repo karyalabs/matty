@@ -404,7 +404,7 @@ impl MainWindow {
                     view.open(id.clone(), name.clone(), *manage, window, cx);
                     view.set_group_synced(group_synced, cx);
                 });
-                self.send(matty_sync::Command::TeamPeople {
+                self.send(matty_sync::Request::TeamPeople {
                     team_id: id.to_string(),
                 });
             }
@@ -458,7 +458,7 @@ impl MainWindow {
         self.join_team_view
             .update(cx, |view, cx| view.open(name, url, window, cx));
         if let Some(live) = &self.live {
-            live.send(matty_sync::Command::BrowseTeams);
+            live.send(matty_sync::Request::BrowseTeams);
         } else if crate::preview::enabled() {
             let mine = self.teams_model.read(cx).teams().to_vec();
             let teams = crate::preview::joinable_teams()
@@ -483,16 +483,16 @@ impl MainWindow {
             // Sync joins and loads the team; the window switches to it once
             // it is in the team list.
             match event {
-                JoinTeamEvent::Join(id) => live.send(matty_sync::Command::JoinTeam {
+                JoinTeamEvent::Join(id) => live.send(matty_sync::Request::JoinTeam {
                     team_id: id.to_string(),
                 }),
                 JoinTeamEvent::Invite(invite_id) => {
-                    live.send(matty_sync::Command::JoinTeamByInvite {
+                    live.send(matty_sync::Request::JoinTeamByInvite {
                         invite_id: invite_id.to_string(),
                     })
                 }
                 JoinTeamEvent::Create { display_name, name } => {
-                    live.send(matty_sync::Command::CreateTeam {
+                    live.send(matty_sync::Request::CreateTeam {
                         display_name: display_name.to_string(),
                         name: name.clone(),
                     })
@@ -602,7 +602,7 @@ impl MainWindow {
         self.team_invite_view.update(cx, |view, cx| {
             view.open_for_team(name, people, channels, group_synced, window, cx)
         });
-        self.send(matty_sync::Command::TeamNonMembers {
+        self.send(matty_sync::Request::TeamNonMembers {
             team_id: id.to_string(),
             group_constrained: group_synced,
         });
@@ -628,7 +628,7 @@ impl MainWindow {
             return;
         };
         if !people.is_empty() {
-            live.send(matty_sync::Command::AddTeamMembers {
+            live.send(matty_sync::Request::AddTeamMembers {
                 team_id: team_id.to_string(),
                 user_ids: people
                     .iter()
@@ -637,7 +637,7 @@ impl MainWindow {
             });
         }
         if !emails.is_empty() {
-            live.send(matty_sync::Command::InviteByEmail {
+            live.send(matty_sync::Request::InviteByEmail {
                 team_id: team_id.to_string(),
                 emails: emails.clone(),
                 guest_channels: guest_channels.clone(),
@@ -675,7 +675,7 @@ impl MainWindow {
         };
         self.team_settings
             .update(cx, |view, cx| view.open(team, window, cx));
-        self.send(matty_sync::Command::TeamSettings {
+        self.send(matty_sync::Request::TeamSettings {
             team_id: id.to_string(),
         });
     }
@@ -692,7 +692,7 @@ impl MainWindow {
             return;
         };
         let server = live.server().to_owned();
-        live.send(matty_sync::Command::Integrations {
+        live.send(matty_sync::Request::Integrations {
             team_id: id.to_string(),
         });
         let channels = self.sidebar.read(cx).channel_choices();
@@ -720,7 +720,7 @@ impl MainWindow {
                 user_id,
                 admin,
             } => {
-                self.send(matty_sync::Command::TeamAdmin {
+                self.send(matty_sync::Request::TeamAdmin {
                     team_id: team_id.to_string(),
                     user_id: user_id.to_string(),
                     admin: *admin,
@@ -736,7 +736,7 @@ impl MainWindow {
                 }
             }
             TeamMembersEvent::Remove { team_id, user_id } => {
-                self.send(matty_sync::Command::RemoveFromTeam {
+                self.send(matty_sync::Request::RemoveFromTeam {
                     team_id: team_id.to_string(),
                     user_id: user_id.to_string(),
                 });
@@ -761,7 +761,7 @@ impl MainWindow {
                 description,
                 open,
                 domains,
-            } => live.send(matty_sync::Command::PatchTeam {
+            } => live.send(matty_sync::Request::PatchTeam {
                 team_id: team_id.to_string(),
                 patch: matty_api::TeamPatch {
                     display_name: name.clone(),
@@ -771,13 +771,13 @@ impl MainWindow {
                 },
             }),
             crate::team_settings::TeamSettingsEvent::Icon { team_id, icon } => {
-                live.send(matty_sync::Command::SetTeamIcon {
+                live.send(matty_sync::Request::SetTeamIcon {
                     team_id: team_id.to_string(),
                     icon: icon.clone(),
                 })
             }
             crate::team_settings::TeamSettingsEvent::RegenerateInvite { team_id } => {
-                live.send(matty_sync::Command::RegenerateInvite {
+                live.send(matty_sync::Request::RegenerateInvite {
                     team_id: team_id.to_string(),
                 })
             }
@@ -807,7 +807,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         if let Some(live) = &self.live {
-            return live.send(matty_sync::Command::LeaveTeam {
+            return live.send(matty_sync::Request::LeaveTeam {
                 team_id: team.to_string(),
             });
         }

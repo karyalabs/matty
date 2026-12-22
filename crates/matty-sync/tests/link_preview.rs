@@ -3,18 +3,15 @@
 
 mod common;
 
-use common::{connected, next, server};
+use common::{connected, next, ok, on, server, spawned};
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
-use wiremock::matchers::{method, path};
-use wiremock::{Mock, ResponseTemplate};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_link_is_asked_about_once() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/opengraph"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("POST", "/api/v4/opengraph")
+        .respond_with(ok(json!({
             "type": "website",
             "url": "https://github.com/karyalabs/matty",
             "title": "karyalabs/matty",
@@ -48,13 +45,7 @@ async fn a_link_is_asked_about_once() {
 async fn previews_follow_the_servers_setting() {
     for (setting, shown) in [("true", true), ("false", false)] {
         let server = common::server_with_config(json!({"EnableLinkPreviews": setting})).await;
-        let sync = matty_sync::spawn(matty_store::Store::open_in_memory().unwrap()).unwrap();
-        let changes = sync.subscribe();
-        sync.send(Command::Connect {
-            client: matty_api::Client::new(server.uri())
-                .unwrap()
-                .with_token("token"),
-        });
+        let (_sync, changes) = spawned(&server);
         next(
             &changes,
             |c| matches!(c, ChangeSet::LinkPreviews(on) if *on == shown),

@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 
+use super::paged;
 use crate::{
     ApiError, Client,
     models::{Team, TeamMember},
@@ -55,14 +56,7 @@ impl Client {
     /// a system admin these are the open teams (`allow_open_invite`), the
     /// user's own among them.
     pub async fn teams(&self, page: u32, per_page: u32) -> Result<Vec<Team>, ApiError> {
-        self.get_query(
-            "teams",
-            &[
-                ("page", page.to_string()),
-                ("per_page", per_page.to_string()),
-            ],
-        )
-        .await
+        self.get_query("teams", &paged(page, per_page)).await
     }
 
     /// `POST teams/{team_id}/members`: adds a user to a team, which for
@@ -107,14 +101,8 @@ impl Client {
         page: u32,
         per_page: u32,
     ) -> Result<Vec<TeamMember>, ApiError> {
-        self.get_query(
-            &format!("teams/{team_id}/members"),
-            &[
-                ("page", page.to_string()),
-                ("per_page", per_page.to_string()),
-            ],
-        )
-        .await
+        self.get_query(&format!("teams/{team_id}/members"), &paged(page, per_page))
+            .await
     }
 
     /// `PUT teams/{team_id}/members/{user_id}/roles`: makes someone a team
@@ -130,12 +118,11 @@ impl Client {
         } else {
             "team_user"
         };
-        self.put::<_, Value>(
+        self.put_ok(
             &format!("teams/{team_id}/members/{user_id}/roles"),
             &json!({ "roles": roles }),
         )
         .await
-        .map(|_| ())
     }
 
     /// `POST teams/{team_id}/regenerate_invite_id`: a new invite link, so
@@ -162,9 +149,7 @@ impl Client {
 
     /// `DELETE teams/{team_id}/image`: goes back to the team's initials.
     pub async fn remove_team_icon(&self, team_id: &str) -> Result<(), ApiError> {
-        self.delete::<Value>(&format!("teams/{team_id}/image"))
-            .await
-            .map(|_| ())
+        self.delete_ok(&format!("teams/{team_id}/image")).await
     }
 
     /// `POST teams/{team_id}/invite/email?graceful=true`: emails an invite
@@ -233,8 +218,7 @@ impl Client {
     /// `DELETE teams/{team_id}/members/{user_id}`: leaves a team, or
     /// removes someone from it.
     pub async fn remove_team_member(&self, team_id: &str, user_id: &str) -> Result<(), ApiError> {
-        self.delete::<Value>(&format!("teams/{team_id}/members/{user_id}"))
+        self.delete_ok(&format!("teams/{team_id}/members/{user_id}"))
             .await
-            .map(|_| ())
     }
 }

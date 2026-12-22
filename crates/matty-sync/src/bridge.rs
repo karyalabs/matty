@@ -25,10 +25,10 @@ pub struct SyncHandle {
 }
 
 impl SyncHandle {
-    /// Queues a command. Never blocks; returns `false` once the engine has
-    /// stopped.
-    pub fn send(&self, command: Command) -> bool {
-        self.messages.send(Message::Command(command)).is_ok()
+    /// Queues a command or a [`Request`](crate::Request). Never blocks;
+    /// returns `false` once the engine has stopped.
+    pub fn send(&self, command: impl Into<Command>) -> bool {
+        self.messages.send(Message::Command(command.into())).is_ok()
     }
 
     /// A new stream of change sets, from now on. The receiver works on any

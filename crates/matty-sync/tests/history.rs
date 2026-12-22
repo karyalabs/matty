@@ -3,13 +3,12 @@
 
 mod common;
 
-use common::{ME, next, server};
-use matty_api::Client;
+use common::{ME, next, ok, on, opened, opened_over, server};
 use matty_store::Store;
 use matty_sync::{ChangeSet, Command};
 use serde_json::{Value, json};
-use wiremock::matchers::{method, path, query_param};
-use wiremock::{Mock, ResponseTemplate};
+use wiremock::ResponseTemplate;
+use wiremock::matchers::query_param;
 
 fn post(id: &str, at: i64) -> Value {
     json!({"id": id, "channel_id": "c1", "user_id": ME, "create_at": at,
@@ -23,39 +22,24 @@ fn ids(change: &ChangeSet) -> Vec<String> {
     posts.iter().map(|post| post.id.clone()).collect()
 }
 
-/// Opens `c1` and connects, without waiting: the channel's posts may come
-/// before the account finishes loading.
-fn open(
-    server: &wiremock::MockServer,
-) -> (matty_sync::SyncHandle, async_channel::Receiver<ChangeSet>) {
-    let sync = matty_sync::spawn(Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::OpenChannel {
-        channel_id: "c1".into(),
-    });
-    sync.send(Command::Connect {
-        client: Client::new(server.uri()).unwrap().with_token("token"),
-    });
-    (sync, changes)
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn older_posts_reach_back_to_the_first() {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/users/{ME}/channels/c1/posts/unread")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "order": ["p3", "p2"],
-            "posts": {"p2": post("p2", 20), "p3": post("p3", 30)},
-            "prev_post_id": "p1"
-        })))
-        .with_priority(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/posts"))
+    on(
+        "GET",
+        format!("/api/v4/users/{ME}/channels/c1/posts/unread"),
+    )
+    .respond_with(ok(json!({
+        "order": ["p3", "p2"],
+        "posts": {"p2": post("p2", 20), "p3": post("p3", 30)},
+        "prev_post_id": "p1"
+    })))
+    .with_priority(1)
+    .mount(&server)
+    .await;
+    on("GET", "/api/v4/channels/c1/posts")
         .and(query_param("before", "p2"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(ok(json!({
             "order": ["p1"],
             "posts": {"p1": post("p1", 10)},
             "prev_post_id": ""
@@ -64,7 +48,7 @@ async fn older_posts_reach_back_to_the_first() {
         .mount(&server)
         .await;
 
-    let (sync, changes) = open(&server);
+    let (sync, changes) = opened(&server);
     let shown = next(
         &changes,
         |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.len() == 2),
@@ -98,21 +82,22 @@ async fn older_posts_reach_back_to_the_first() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_page_says_so_and_can_be_asked_again() {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/users/{ME}/channels/c1/posts/unread")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "order": ["p2"], "posts": {"p2": post("p2", 20)}, "prev_post_id": "p1"
-        })))
-        .with_priority(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/posts"))
+    on(
+        "GET",
+        format!("/api/v4/users/{ME}/channels/c1/posts/unread"),
+    )
+    .respond_with(ok(json!({
+        "order": ["p2"], "posts": {"p2": post("p2", 20)}, "prev_post_id": "p1"
+    })))
+    .with_priority(1)
+    .mount(&server)
+    .await;
+    on("GET", "/api/v4/channels/c1/posts")
         .respond_with(ResponseTemplate::new(500))
         .mount(&server)
         .await;
 
-    let (sync, changes) = open(&server);
+    let (sync, changes) = opened(&server);
     next(
         &changes,
         |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.len() == 1),
@@ -137,22 +122,23 @@ async fn a_failed_page_says_so_and_can_be_asked_again() {
 /// A channel whose newest posts are p8 and p9, with p1 to p7 on the server.
 async fn long_channel() -> wiremock::MockServer {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/users/{ME}/channels/c1/posts/unread")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "order": ["p9", "p8"],
-            "posts": {"p8": post("p8", 80), "p9": post("p9", 90)},
-            "prev_post_id": "p7"
-        })))
-        .with_priority(1)
-        .mount(&server)
-        .await;
+    on(
+        "GET",
+        format!("/api/v4/users/{ME}/channels/c1/posts/unread"),
+    )
+    .respond_with(ok(json!({
+        "order": ["p9", "p8"],
+        "posts": {"p8": post("p8", 80), "p9": post("p9", 90)},
+        "prev_post_id": "p7"
+    })))
+    .with_priority(1)
+    .mount(&server)
+    .await;
     common::get("posts/p3", post("p3", 30)).mount(&server).await;
     let page = |key: &str, at: &str, body: Value| {
-        Mock::given(method("GET"))
-            .and(path("/api/v4/channels/c1/posts"))
+        on("GET", "/api/v4/channels/c1/posts")
             .and(query_param(key, at))
-            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .respond_with(ok(body))
     };
     for mock in [
         page(
@@ -182,7 +168,7 @@ async fn long_channel() -> wiremock::MockServer {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_jump_shows_the_posts_around_an_old_post_then_pages_forward() {
     let server = long_channel().await;
-    let (sync, changes) = open(&server);
+    let (sync, changes) = opened(&server);
     next(
         &changes,
         |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.len() == 2),
@@ -222,7 +208,7 @@ async fn a_jump_shows_the_posts_around_an_old_post_then_pages_forward() {
 #[tokio::test(flavor = "multi_thread")]
 async fn jumping_back_to_the_latest_leaves_the_history_window() {
     let server = long_channel().await;
-    let (sync, changes) = open(&server);
+    let (sync, changes) = opened(&server);
     next(
         &changes,
         |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.len() == 2),
@@ -260,10 +246,9 @@ async fn jumping_back_to_the_latest_leaves_the_history_window() {
                    "prev_post_id": "p2"}),
         ),
     ] {
-        Mock::given(method("GET"))
-            .and(path("/api/v4/channels/c1/posts"))
+        on("GET", "/api/v4/channels/c1/posts")
             .and(query_param("before", before))
-            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .respond_with(ok(body))
             .mount(&server)
             .await;
     }
@@ -317,7 +302,7 @@ impl wiremock::Respond for Pages {
             (_, Some(at)) => at + 1..(at + 61).min(self.0),
             _ => self.0 - 60..self.0,
         };
-        ResponseTemplate::new(200).set_body_json(self.list(range))
+        ok(self.list(range))
     }
 }
 
@@ -336,18 +321,19 @@ fn pages_asked(requests: &[wiremock::Request], key: &str) -> usize {
 async fn a_long_read_back_keeps_a_bounded_window() {
     let server = server().await;
     let all = 1_200;
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/users/{ME}/channels/c1/posts/unread")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(Pages(all).list(all - 60..all)))
-        .with_priority(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/posts"))
+    on(
+        "GET",
+        format!("/api/v4/users/{ME}/channels/c1/posts/unread"),
+    )
+    .respond_with(ok(Pages(all).list(all - 60..all)))
+    .with_priority(1)
+    .mount(&server)
+    .await;
+    on("GET", "/api/v4/channels/c1/posts")
         .respond_with(Pages(all))
         .mount(&server)
         .await;
-    let (sync, changes) = open(&server);
+    let (sync, changes) = opened(&server);
     next(
         &changes,
         |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.len() == 60),
@@ -413,14 +399,7 @@ async fn a_stored_post_that_does_not_reach_the_opened_page_stays_out() {
     let tx = store.write().unwrap();
     matty_store::posts::insert_posts(&tx, &[root]).unwrap();
     tx.commit().unwrap();
-    let sync = matty_sync::spawn(store).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::OpenChannel {
-        channel_id: "c1".into(),
-    });
-    sync.send(Command::Connect {
-        client: Client::new(server.uri()).unwrap().with_token("token"),
-    });
+    let (_sync, changes) = opened_over(store, &server);
     let shown = next(
         &changes,
         |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.iter().any(|p| p.id == "p9")),

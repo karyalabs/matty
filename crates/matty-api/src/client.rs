@@ -10,7 +10,10 @@ use std::{
 };
 
 use reqwest::{Method, StatusCode, header};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{
+    Serialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 use url::Url;
 
 use crate::ApiError;
@@ -483,6 +486,29 @@ impl Client {
     /// `DELETE` an API path and decode the JSON answer.
     pub async fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
         self.json(Method::DELETE, path, &[], None::<&()>).await
+    }
+
+    /// `POST` a JSON body whose JSON answer says nothing of use.
+    pub(crate) async fn post_ok<B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<(), ApiError> {
+        self.post::<_, IgnoredAny>(path, body).await.map(drop)
+    }
+
+    /// [`Self::post_ok`] as a `PUT`.
+    pub(crate) async fn put_ok<B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<(), ApiError> {
+        self.put::<_, IgnoredAny>(path, body).await.map(drop)
+    }
+
+    /// [`Self::post_ok`] as a `DELETE` without a body.
+    pub(crate) async fn delete_ok(&self, path: &str) -> Result<(), ApiError> {
+        self.delete::<IgnoredAny>(path).await.map(drop)
     }
 
     async fn json<B: Serialize + ?Sized, T: DeserializeOwned>(

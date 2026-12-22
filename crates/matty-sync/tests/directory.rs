@@ -3,46 +3,35 @@
 
 mod common;
 
-use common::{ME, next, server};
-use matty_api::Client;
-use matty_store::Store;
-use matty_sync::{ChangeSet, Command};
+use common::{ME, next, ok, on, server, spawned};
+use matty_sync::{ChangeSet, Command, Request};
 use serde_json::json;
-use wiremock::matchers::{body_json, method, path, query_param};
-use wiremock::{Mock, ResponseTemplate};
+use wiremock::ResponseTemplate;
+use wiremock::matchers::{body_json, query_param};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn browse_people_and_create_answer_with_their_change_sets() {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/teams/t1/channels"))
-        .and(query_param("page", "0"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+    on("GET", "/api/v4/teams/t1/channels").and(query_param("page", "0")).respond_with(ok(json!([
             {"id": "c1", "team_id": "t1", "type": "O", "name": "c1", "display_name": "C1"},
             {"id": "c2", "team_id": "t1", "type": "O", "name": "design", "display_name": "Design", "purpose": "Pixels"}
-        ])))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/channels/stats/member_count"))
+        ]))).expect(1).mount(&server).await;
+    on("POST", "/api/v4/channels/stats/member_count")
         .and(body_json(json!(["c1", "c2"])))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"c1": 4, "c2": 9})))
+        .respond_with(ok(json!({"c1": 4, "c2": 9})))
         .mount(&server)
         .await;
     // New message lists the whole server: by default anyone may message
     // anyone (`RestrictDirectMessage` = `any`).
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users"))
+    on("GET", "/api/v4/users")
         .and(query_param("active", "true"))
         .and(wiremock::matchers::query_param_is_missing("in_team"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+        .respond_with(ok(json!([
             {"id": "ada", "username": "ada", "first_name": "Ada"}
         ])))
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/channels"))
+    on("POST", "/api/v4/channels")
         .and(body_json(json!({
             "team_id": "t1", "name": "ship-it", "display_name": "Ship it",
             "purpose": "", "type": "O"
@@ -52,19 +41,14 @@ async fn browse_people_and_create_answer_with_their_change_sets() {
         })))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/channels/c9/members/{ME}")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("GET", format!("/api/v4/channels/c9/members/{ME}"))
+        .respond_with(ok(json!({
             "channel_id": "c9", "user_id": ME, "notify_props": {"mark_unread": "all"}
         })))
         .mount(&server)
         .await;
 
-    let sync = matty_sync::spawn(Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: Client::new(server.uri()).unwrap().with_token("token"),
-    });
+    let (sync, changes) = spawned(&server);
     next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
 
     sync.send(Command::Browse {
@@ -89,7 +73,7 @@ async fn browse_people_and_create_answer_with_their_change_sets() {
     };
     assert_eq!(users[0].first_name, "Ada");
 
-    sync.send(Command::CreateChannel {
+    sync.send(Request::CreateChannel {
         team_id: "t1".into(),
         name: "ship-it".into(),
         display_name: "Ship it".into(),
@@ -107,33 +91,22 @@ async fn browse_people_and_create_answer_with_their_change_sets() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_search_answers_with_its_posts_and_their_authors_first() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/teams/t1/posts/search"))
-        .and(wiremock::matchers::body_partial_json(json!({"terms": "lunch from:ada", "time_zone_offset": 3600})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("POST", "/api/v4/teams/t1/posts/search").and(wiremock::matchers::body_partial_json(json!({"terms": "lunch from:ada", "time_zone_offset": 3600}))).respond_with(ok(json!({
             "order": ["p2", "p1"],
             "posts": {
                 "p1": {"id": "p1", "channel_id": "c1", "user_id": "ada", "create_at": 1, "message": "lunch?"},
                 "p2": {"id": "p2", "channel_id": "c1", "user_id": "ada", "create_at": 2, "message": "lunch!"}
             },
             "matches": {"p1": ["lunch"], "p2": ["lunch"]}
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/users/ids"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+        }))).expect(1).mount(&server).await;
+    on("POST", "/api/v4/users/ids")
+        .respond_with(ok(json!([
             {"id": "ada", "username": "ada", "first_name": "Ada"}
         ])))
         .mount(&server)
         .await;
 
-    let sync = matty_sync::spawn(Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: Client::new(server.uri()).unwrap().with_token("token"),
-    });
+    let (sync, changes) = spawned(&server);
     next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
     sync.send(Command::Search {
         team_id: "t1".into(),
@@ -161,32 +134,19 @@ async fn a_search_answers_with_its_posts_and_their_authors_first() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_all_teams_search_asks_the_whole_server() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/posts/search"))
-        .and(wiremock::matchers::body_partial_json(json!({"terms": "lunch"})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("POST", "/api/v4/posts/search").and(wiremock::matchers::body_partial_json(json!({"terms": "lunch"}))).respond_with(ok(json!({
             "order": ["p1"],
             "posts": {
                 "p1": {"id": "p1", "channel_id": "c9", "user_id": "ada", "create_at": 1, "message": "lunch?"}
             }
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/files/search"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({"order": [], "file_infos": {}})),
-        )
+        }))).expect(1).mount(&server).await;
+    on("POST", "/api/v4/files/search")
+        .respond_with(ok(json!({"order": [], "file_infos": {}})))
         .expect(1)
         .mount(&server)
         .await;
 
-    let sync = matty_sync::spawn(Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: Client::new(server.uri()).unwrap().with_token("token"),
-    });
+    let (sync, changes) = spawned(&server);
     next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
     sync.send(Command::Search {
         team_id: "t1".into(),
@@ -206,43 +166,36 @@ async fn an_all_teams_search_asks_the_whole_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_channel_lists_its_members_and_admins_and_changes_an_admin() {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users"))
+    on("GET", "/api/v4/users")
         .and(query_param("in_channel", "c1"))
         .and(query_param("sort", "admin"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+        .respond_with(ok(json!([
             {"id": "ada", "username": "ada", "first_name": "Ada"},
             {"id": "bob", "username": "bob", "first_name": "Bob"}
         ])))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/members"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+    on("GET", "/api/v4/channels/c1/members")
+        .respond_with(ok(json!([
             {"channel_id": "c1", "user_id": "ada", "roles": "channel_user channel_admin"},
             {"channel_id": "c1", "user_id": "bob", "roles": "channel_user", "scheme_admin": false},
             {"channel_id": "c1", "user_id": "cy", "roles": "channel_user", "scheme_admin": true}
         ])))
         .mount(&server)
         .await;
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/channels/c1/members/bob/schemeRoles"))
+    on("PUT", "/api/v4/channels/c1/members/bob/schemeRoles")
         .and(body_json(
             json!({"scheme_admin": true, "scheme_user": true}),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
+        .respond_with(ok(json!({"status": "OK"})))
         .expect(1)
         .mount(&server)
         .await;
 
-    let sync = matty_sync::spawn(Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: Client::new(server.uri()).unwrap().with_token("token"),
-    });
+    let (sync, changes) = spawned(&server);
     next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
 
-    sync.send(Command::ChannelMembers {
+    sync.send(Request::ChannelMembers {
         channel_id: "c1".into(),
     });
     let ChangeSet::ChannelMembers { users, admins, .. } =
@@ -253,7 +206,7 @@ async fn a_channel_lists_its_members_and_admins_and_changes_an_admin() {
     assert_eq!(users.len(), 2);
     assert_eq!(&*admins, ["ada".to_owned(), "cy".to_owned()]);
 
-    sync.send(Command::SetChannelAdmin {
+    sync.send(Request::SetChannelAdmin {
         channel_id: "c1".into(),
         user_id: "bob".into(),
         admin: true,
@@ -264,29 +217,19 @@ async fn a_channel_lists_its_members_and_admins_and_changes_an_admin() {
 #[tokio::test(flavor = "multi_thread")]
 async fn channel_files_search_the_channel_newest_first() {
     let server = server().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/teams/t1/files/search"))
-        .and(wiremock::matchers::body_partial_json(json!({"terms": "channel:c1"})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("POST", "/api/v4/teams/t1/files/search").and(wiremock::matchers::body_partial_json(json!({"terms": "channel:c1"}))).respond_with(ok(json!({
             "order": ["f1", "f2", "f3"],
             "file_infos": {
                 "f1": {"id": "f1", "channel_id": "c1", "user_id": "ada", "name": "old.png", "create_at": 1},
                 "f2": {"id": "f2", "channel_id": "c1", "user_id": "ada", "name": "new.pdf", "create_at": 3},
                 "f3": {"id": "f3", "channel_id": "c1", "user_id": "ada", "name": "gone.txt", "create_at": 2, "delete_at": 5}
             }
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
+        }))).expect(1).mount(&server).await;
 
-    let sync = matty_sync::spawn(Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: Client::new(server.uri()).unwrap().with_token("token"),
-    });
+    let (sync, changes) = spawned(&server);
     next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
 
-    sync.send(Command::ChannelFiles {
+    sync.send(Request::ChannelFiles {
         team_id: "t1".into(),
         channel_id: "c1".into(),
     });
@@ -303,25 +246,20 @@ async fn channel_files_search_the_channel_newest_first() {
 #[tokio::test(flavor = "multi_thread")]
 async fn add_members_offers_the_team_people_not_in_the_channel() {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users"))
+    on("GET", "/api/v4/users")
         .and(query_param("in_team", "t1"))
         .and(query_param("not_in_channel", "c1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+        .respond_with(ok(json!([
             {"id": "bo", "username": "bo", "first_name": "Bo"}
         ])))
         .expect(1)
         .mount(&server)
         .await;
 
-    let sync = matty_sync::spawn(Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: Client::new(server.uri()).unwrap().with_token("token"),
-    });
+    let (sync, changes) = spawned(&server);
     next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
 
-    sync.send(Command::NonMembers {
+    sync.send(Request::NonMembers {
         team_id: "t1".into(),
         channel_id: "c1".into(),
         group_constrained: false,
@@ -338,34 +276,24 @@ async fn add_members_offers_the_team_people_not_in_the_channel() {
 #[tokio::test(flavor = "multi_thread")]
 async fn browse_lists_archived_channels_without_counting_their_members() {
     let server = server().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/teams/t1/channels"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+    on("GET", "/api/v4/teams/t1/channels")
+        .respond_with(ok(json!([
             {"id": "c1", "team_id": "t1", "type": "O", "name": "c1", "display_name": "C1"}
         ])))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/teams/t1/channels/deleted"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+    on("GET", "/api/v4/teams/t1/channels/deleted").respond_with(ok(json!([
             {"id": "old", "team_id": "t1", "type": "O", "name": "old", "display_name": "Old", "delete_at": 5}
-        ])))
-        .mount(&server)
-        .await;
+        ]))).mount(&server).await;
     // The server refuses a count that names an archived channel the user
     // isn't in, so asking for one emptied Browse.
-    Mock::given(method("POST"))
-        .and(path("/api/v4/channels/stats/member_count"))
+    on("POST", "/api/v4/channels/stats/member_count")
         .and(body_json(json!(["c1"])))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"c1": 4})))
+        .respond_with(ok(json!({"c1": 4})))
         .mount(&server)
         .await;
 
-    let sync = matty_sync::spawn(Store::open_in_memory().unwrap()).unwrap();
-    let changes = sync.subscribe();
-    sync.send(Command::Connect {
-        client: Client::new(server.uri()).unwrap().with_token("token"),
-    });
+    let (sync, changes) = spawned(&server);
     next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
 
     sync.send(Command::Browse {

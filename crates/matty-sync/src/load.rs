@@ -3,6 +3,7 @@
 //! loop as a [`Loaded`] message, which writes it in one transaction.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use matty_api::models::{
     Channel, ChannelMember, ChannelStats, Emoji, PostList, Preference, SidebarCategories, Status,
@@ -12,6 +13,7 @@ use matty_api::ws::WsSignal;
 use matty_api::{ApiError, Client, Fetched, PostsQuery, ServerCapabilities, ThreadsQuery};
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::ChangeSet;
 use crate::events::Fetch;
 
 /// Posts fetched on each side of the first unread when a channel opens.
@@ -22,12 +24,11 @@ pub(crate) const OPEN_LIMIT: u32 = 60;
 pub(crate) enum Loaded {
     /// A server answer about a channel's bookmarks (#226).
     Bookmarks(crate::bookmarks::BookmarksLoaded),
-    /// Change sets to publish as they are, such as an App's answer (#226).
-    Changes(Vec<crate::change::ChangeSet>),
+    /// Change sets to publish as they are: the server's answer to a view,
+    /// which nothing here keeps.
+    Changes(Vec<ChangeSet>),
     /// Profiles fetched for authors the cache did not have.
     Users(Vec<User>),
-    /// The server has ended the session, or could not be told.
-    SignedOut,
     /// Who the user is and what the server offers.
     Account {
         me: Box<User>,
@@ -60,15 +61,11 @@ pub(crate) enum Loaded {
         member: Box<ChannelMember>,
     },
     /// The user left a channel.
-    Left {
-        channel_id: String,
-    },
+    Left { channel_id: String },
     /// The account itself could not load.
     Failed(String),
     /// Time to load the account again after that many failures in a row.
-    LoadDue {
-        failures: u32,
-    },
+    LoadDue { failures: u32 },
     /// The server refused the session token.
     Expired,
     /// The server requires multi-factor authentication and the user has
@@ -76,54 +73,17 @@ pub(crate) enum Loaded {
     MfaRequired(matty_api::models::User),
     /// Custom emoji.
     Emoji(Vec<Emoji>),
-    /// The groups `@name` mentions, and the ids of those the user is in.
-    Groups {
-        groups: Vec<matty_api::models::Group>,
-        mine: Vec<String>,
-    },
-    /// A public link to a file.
-    FileLink {
-        file_id: String,
-        link: String,
-    },
-    /// A team's incoming webhooks and custom slash commands, and the id
-    /// of one just made.
-    Integrations {
-        team_id: String,
-        hooks: Vec<matty_api::models::IncomingWebhook>,
-        commands: Vec<matty_api::models::CustomCommand>,
-        outgoing: Vec<matty_api::models::OutgoingWebhook>,
-        bots: Vec<matty_api::models::Bot>,
-        apps: Vec<matty_api::models::OAuthApp>,
-        connections: Vec<matty_api::models::OutgoingOAuthConnection>,
-        created: Option<String>,
-        secret: Option<String>,
-        validated: bool,
-    },
-    /// The first page of a group's people.
-    GroupMembers {
-        group_id: String,
-        members: Vec<User>,
-        total: i64,
-    },
-    /// Statuses for the people in direct messages.
-    Statuses(Vec<Status>),
     /// The user's drafts on the server, for one team and its direct
     /// messages (only when the server syncs drafts).
     Drafts(Vec<matty_api::models::Draft>),
     /// The status batch window closed (#135).
     StatusesDue,
     /// Time to ask for statuses again, for poll number `poll`.
-    StatusesPoll {
-        poll: u64,
-    },
+    StatusesPoll { poll: u64 },
     /// Every team has been tried.
     Done,
     /// An opened channel's posts around the first unread.
-    Posts {
-        channel_id: String,
-        posts: PostList,
-    },
+    Posts { channel_id: String, posts: PostList },
     /// A page of an opened thread from the server: its newest replies
     /// with the root, or with `older` the page before the oldest reply
     /// loaded; `None` when it failed.
@@ -145,20 +105,8 @@ pub(crate) enum Loaded {
     Stats(ChannelStats),
     /// The teams open to join, the user's own among them.
     JoinableTeams(Vec<matty_api::models::Team>),
-    /// The user joined a team, and its channels came before this.
-    JoinedTeam {
-        team_id: String,
-    },
     /// The server agreed that the user left a team.
-    LeftTeam {
-        team_id: String,
-    },
-    /// A team's public channels and their member counts.
-    Directory {
-        team_id: String,
-        channels: Vec<Channel>,
-        members: std::collections::HashMap<String, i64>,
-    },
+    LeftTeam { team_id: String },
     /// A page of older posts for a channel, or `None` when it failed.
     Older {
         channel_id: String,
@@ -179,11 +127,6 @@ pub(crate) enum Loaded {
         upload_id: String,
         state: crate::change::UploadState,
     },
-    /// A file saved to the download folder, or the failure.
-    Download {
-        file_id: String,
-        state: crate::change::DownloadState,
-    },
     /// A file's image from the server; `None` when it has none.
     Image {
         file_id: String,
@@ -191,46 +134,11 @@ pub(crate) enum Loaded {
         image: Option<(Vec<u8>, String)>,
     },
     /// Who matches a typed `@name`, channel members first.
-    Suggested {
-        term: String,
-        users: Vec<User>,
-    },
-    /// The server took an interactive message's button press or choice.
-    PostActionDone {
-        post_id: String,
-        action_id: String,
-    },
-    CommandSuggestions {
-        channel_id: String,
-        root_id: String,
-        user_input: String,
-        suggestions: Vec<matty_api::models::CommandSuggestion>,
-    },
-    CommandRan {
-        command: matty_api::models::ExecuteCommand,
-        outcome: Result<matty_api::models::CommandResponse, String>,
-    },
-    /// The server passed on a dialog's submission or cancellation.
-    DialogSubmitted {
-        callback_id: String,
-        cancelled: bool,
-        answer: matty_api::models::SubmitDialogResponse,
-    },
-    /// What a link names, or `None` when it is gone or hidden.
-    Resolved {
-        query: crate::LinkQuery,
-        answer: Option<crate::LinkAnswer>,
-    },
+    Suggested { term: String, users: Vec<User> },
     /// A link's Open Graph data, or `None` when it has none.
     LinkPreview {
         url: String,
         graph: Option<matty_api::models::OpenGraph>,
-    },
-    /// A page of GIFs, or `None` when GIPHY gave none.
-    Gifs {
-        query: String,
-        offset: u32,
-        page: Option<matty_api::giphy::GifPage>,
     },
     /// An outside image, or `None` when the URL gave none.
     RemoteImage {
@@ -259,89 +167,12 @@ pub(crate) enum Loaded {
         listing: crate::Listing,
         posts: Vec<matty_api::models::Post>,
     },
-    /// A team's active people.
-    People {
-        team_id: String,
-        users: Vec<User>,
-    },
-    /// Roles and their permissions.
-    Roles(Vec<matty_api::models::Role>),
-    /// The user's team memberships, with their team roles.
-    TeamMembers(Vec<matty_api::models::TeamMember>),
-    /// The server's people who are not on a team.
-    TeamNonMembers {
-        team_id: String,
-        invite_id: String,
-        users: Vec<User>,
-    },
-    /// A team's admins' ids.
-    TeamAdmins {
-        team_id: String,
-        admins: Vec<String>,
-    },
-    /// A team's people and its admins' ids.
-    TeamPeople {
-        team_id: String,
-        users: Vec<User>,
-        admins: Vec<String>,
-    },
     /// A team as its settings show it.
     TeamSettings(Box<matty_api::models::Team>),
-    /// The user's signed-in sessions.
-    Sessions(Vec<matty_api::models::Session>),
-    /// The OAuth 2.0 apps the user authorized.
-    AuthorizedApps(Vec<matty_api::models::OAuthApp>),
-    /// The terms the user must accept first, or `None` once they have.
-    Terms(Option<matty_api::models::TermsOfService>),
-    /// The user's password changed.
-    PasswordChanged,
-    /// The user deactivated their account.
-    Deactivated,
-    MfaSecret(matty_api::MfaSecret),
     /// The signed-in user after multi-factor authentication changed.
     Mfa(matty_api::models::User),
-    /// How a team's invites went, each person or address.
-    Invites {
-        team_id: String,
-        outcomes: Vec<matty_api::InviteOutcome>,
-    },
-    /// The user's personal access tokens, after the one just `created`
-    /// when there is one.
-    AccessTokens {
-        created: Option<matty_api::AccessToken>,
-        tokens: Vec<matty_api::AccessToken>,
-    },
-    /// A team's people who are not in a channel.
-    NonMembers {
-        channel_id: String,
-        users: Vec<User>,
-    },
-    CommonTeams {
-        channel_id: String,
-        team_ids: Vec<String>,
-    },
-    /// The first post on `date` or the days after it that were asked.
-    DateJump {
-        channel_id: String,
-        date: String,
-        post_id: Option<String>,
-    },
-    /// A channel's files, newest first.
-    ChannelFiles {
-        channel_id: String,
-        files: Vec<matty_api::models::FileInfo>,
-    },
-    /// A channel's people, and the ids of its admins.
-    ChannelMembers {
-        channel_id: String,
-        users: Vec<User>,
-        admins: Vec<String>,
-    },
     /// An opened channel's posts could not load.
-    PostsFailed {
-        channel_id: String,
-        error: String,
-    },
+    PostsFailed { channel_id: String, error: String },
     /// A channel an event named, with the user's membership when they have one.
     Channel {
         channel: Box<Channel>,
@@ -359,20 +190,11 @@ pub(crate) enum Loaded {
     /// Something from the WebSocket.
     Ws(WsSignal),
     /// A muted channel's unread posts, for [`Fetch::UnreadPosts`].
-    UnreadPosts {
-        channel_id: String,
-        posts: PostList,
-    },
+    UnreadPosts { channel_id: String, posts: PostList },
     /// What changed in a channel since its cursor, deletes included.
-    Since {
-        channel_id: String,
-        posts: PostList,
-    },
+    Since { channel_id: String, posts: PostList },
     /// A channel's latest page, replacing its cached posts after a long gap.
-    Reset {
-        channel_id: String,
-        posts: PostList,
-    },
+    Reset { channel_id: String, posts: PostList },
     /// Threads that changed in a team since its cursor.
     Threads {
         team_id: String,
@@ -407,17 +229,13 @@ pub(crate) enum Loaded {
     },
     /// Time to try a channel's queued sends again after a transient
     /// failure.
-    Drain {
-        channel_id: String,
-    },
+    Drain { channel_id: String },
     /// An edit the user made, as the server stored it.
     Edited(Box<matty_api::models::Post>),
     /// A held delete's time may have come (#1542).
     DeleteDue,
     /// A delete the user made went through.
-    Deleted {
-        post_id: String,
-    },
+    Deleted { post_id: String },
     /// The read state after marking a post unread.
     Unread(Box<matty_api::models::ChannelUnreadAt>),
     /// A reaction the store already shows did not reach the server.
@@ -450,6 +268,55 @@ pub(crate) enum Loaded {
         acknowledged: bool,
         error: Option<String>,
     },
+    /// People to keep in the cache, and the change set that lists them.
+    People {
+        users: Arc<[User]>,
+        change: ChangeSet,
+    },
+}
+
+impl Loaded {
+    /// One change set to publish as it is.
+    pub(crate) fn change(change: ChangeSet) -> Self {
+        Self::Changes(vec![change])
+    }
+
+    /// `users`, in the change set `list` makes of them.
+    pub(crate) fn people(users: Vec<User>, list: impl FnOnce(Arc<[User]>) -> ChangeSet) -> Self {
+        let users: Arc<[User]> = users.into();
+        Self::People {
+            change: list(users.clone()),
+            users,
+        }
+    }
+
+    pub(crate) fn statuses(statuses: Vec<Status>) -> Self {
+        Self::change(ChangeSet::Presence(statuses.into()))
+    }
+
+    pub(crate) fn channel(channel: Channel, member: Option<ChannelMember>) -> Self {
+        Self::Channel {
+            channel: Box::new(channel),
+            member: member.map(Box::new),
+        }
+    }
+
+    pub(crate) fn ready(channel: Channel, member: ChannelMember) -> Self {
+        Self::Ready {
+            channel: Box::new(channel),
+            member: Box::new(member),
+        }
+    }
+}
+
+/// The groups `@name` mentions, and which of them the user is in.
+pub(crate) async fn groups(client: &Client, user_id: &str) -> Result<Loaded, ApiError> {
+    let (groups, mine) =
+        tokio::try_join!(client.mentionable_groups(), client.user_groups(user_id))?;
+    Ok(Loaded::change(ChangeSet::Groups {
+        groups: groups.into(),
+        mine: mine.into_iter().map(|group| group.id).collect(),
+    }))
 }
 
 /// Runs a fetch an event asked for. Failures are logged: the next resync
@@ -467,10 +334,7 @@ pub(crate) async fn fetch(
                 // Not a member (a public channel someone else made): the
                 // sidebar leaves it out, but posts and names still resolve.
                 let member = client.my_channel_member(channel_id).await.ok();
-                let _ = results.send(Loaded::Channel {
-                    channel: Box::new(channel),
-                    member: member.map(Box::new),
-                });
+                let _ = results.send(Loaded::channel(channel, member));
             }
             Fetch::Team(team_id) => {
                 let teams = client.my_teams().await?;
@@ -492,12 +356,7 @@ pub(crate) async fn fetch(
                 let _ = results.send(Loaded::Capabilities(Box::new(capabilities)));
             }
             Fetch::Groups => {
-                let (groups, mine) =
-                    tokio::try_join!(client.mentionable_groups(), client.user_groups(&user_id))?;
-                let _ = results.send(Loaded::Groups {
-                    groups,
-                    mine: mine.into_iter().map(|group| group.id).collect(),
-                });
+                let _ = results.send(groups(&client, &user_id).await?);
             }
             Fetch::Stats(channel_id) => {
                 let stats = client.channel_stats(channel_id).await?;
@@ -640,7 +499,7 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
             let ids: Vec<String> = partners.into_iter().collect();
             match client.statuses(&ids).await {
                 Ok(statuses) => {
-                    let _ = results.send(Loaded::Statuses(statuses));
+                    let _ = results.send(Loaded::statuses(statuses));
                 }
                 Err(error) => tracing::warn!(%error, "could not load statuses"),
             }
@@ -681,12 +540,9 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
         if !groups {
             return;
         }
-        match tokio::try_join!(client.mentionable_groups(), client.user_groups(&user_id)) {
-            Ok((groups, mine)) => {
-                let _ = results.send(Loaded::Groups {
-                    groups,
-                    mine: mine.into_iter().map(|group| group.id).collect(),
-                });
+        match self::groups(&client, &user_id).await {
+            Ok(groups) => {
+                let _ = results.send(groups);
             }
             Err(error) => tracing::warn!(%error, "could not load user groups"),
         }

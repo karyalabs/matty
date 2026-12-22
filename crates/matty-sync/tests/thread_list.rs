@@ -5,10 +5,10 @@
 
 mod common;
 
-use common::{ME, connected, next, server};
+use common::{ME, connected, next, ok, on, server};
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
-use wiremock::matchers::{method, path, path_regex, query_param, query_param_is_missing};
+use wiremock::matchers::{method, path_regex, query_param, query_param_is_missing};
 use wiremock::{Mock, ResponseTemplate};
 
 #[tokio::test(flavor = "multi_thread")]
@@ -19,9 +19,8 @@ async fn the_thread_list_loads_reads_and_unfollows() {
     let thread = json!({"id": "root1", "reply_count": 2, "last_reply_at": 300,
                         "last_viewed_at": 100, "participants": [], "post": root,
                         "unread_replies": 2, "unread_mentions": 1});
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/users/{ME}/teams/t1/threads")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("GET", format!("/api/v4/users/{ME}/teams/t1/threads"))
+        .respond_with(ok(json!({
             "threads": [thread], "total": 1,
         })))
         .expect(1)
@@ -34,18 +33,18 @@ async fn the_thread_list_loads_reads_and_unfollows() {
         .and(path_regex(format!(
             "^/api/v4/users/{ME}/teams/t1/threads/root1/read/[0-9]+$"
         )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(read))
+        .respond_with(ok(read))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("DELETE"))
-        .and(path(format!(
-            "/api/v4/users/{ME}/teams/t1/threads/root1/following"
-        )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
-        .expect(1)
-        .mount(&server)
-        .await;
+    on(
+        "DELETE",
+        format!("/api/v4/users/{ME}/teams/t1/threads/root1/following"),
+    )
+    .respond_with(ok(json!({"status": "OK"})))
+    .expect(1)
+    .mount(&server)
+    .await;
     let (sync, changes) = connected(&server).await;
 
     sync.send(Command::OpenThreadList {
@@ -98,23 +97,22 @@ async fn a_refused_unfollow_is_undone() {
     let thread = json!({"id": "root1", "reply_count": 2, "last_reply_at": 300,
                         "last_viewed_at": 300, "participants": [], "post": root,
                         "unread_replies": 0, "unread_mentions": 0});
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/users/{ME}/teams/t1/threads")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("GET", format!("/api/v4/users/{ME}/teams/t1/threads"))
+        .respond_with(ok(json!({
             "threads": [thread], "total": 1,
         })))
         .mount(&server)
         .await;
-    Mock::given(method("DELETE"))
-        .and(path(format!(
-            "/api/v4/users/{ME}/teams/t1/threads/root1/following"
-        )))
-        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
-            "id": "api.context.permissions.app_error", "message": "No permission.",
-            "status_code": 403
-        })))
-        .mount(&server)
-        .await;
+    on(
+        "DELETE",
+        format!("/api/v4/users/{ME}/teams/t1/threads/root1/following"),
+    )
+    .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+        "id": "api.context.permissions.app_error", "message": "No permission.",
+        "status_code": 403
+    })))
+    .mount(&server)
+    .await;
     let (sync, changes) = connected(&server).await;
     let listed = |change: &ChangeSet, count: usize| matches!(change, ChangeSet::ThreadList { threads, .. } if threads.len() == count);
     sync.send(Command::OpenThreadList {
@@ -140,9 +138,8 @@ async fn mark_as_unread_reads_up_to_before_the_newest_reply() {
     let thread = json!({"id": "root1", "reply_count": 2, "last_reply_at": 300,
                         "last_viewed_at": 300, "participants": [], "post": root,
                         "unread_replies": 0, "unread_mentions": 0});
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/users/{ME}/teams/t1/threads")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("GET", format!("/api/v4/users/{ME}/teams/t1/threads"))
+        .respond_with(ok(json!({
             "threads": [thread], "total": 1,
         })))
         .mount(&server)
@@ -150,14 +147,14 @@ async fn mark_as_unread_reads_up_to_before_the_newest_reply() {
     let mut unread = thread.clone();
     unread["last_viewed_at"] = json!(299);
     unread["unread_replies"] = json!(1);
-    Mock::given(method("PUT"))
-        .and(path(format!(
-            "/api/v4/users/{ME}/teams/t1/threads/root1/read/299"
-        )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(unread))
-        .expect(1)
-        .mount(&server)
-        .await;
+    on(
+        "PUT",
+        format!("/api/v4/users/{ME}/teams/t1/threads/root1/read/299"),
+    )
+    .respond_with(ok(unread))
+    .expect(1)
+    .mount(&server)
+    .await;
     let (sync, changes) = connected(&server).await;
     sync.send(Command::OpenThreadList {
         team_id: "t1".into(),
@@ -191,20 +188,18 @@ async fn the_thread_list_pages_until_a_short_page() {
                "post": {"id": id, "channel_id": "c1", "user_id": "ada", "root_id": "",
                         "create_at": at, "update_at": at, "message": id}})
     };
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/users/{ME}/teams/t1/threads")))
+    on("GET", format!("/api/v4/users/{ME}/teams/t1/threads"))
         .and(query_param_is_missing("before"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(ok(json!({
             "threads": [thread("new", 300)], "total": 2,
         })))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/users/{ME}/teams/t1/threads")))
+    on("GET", format!("/api/v4/users/{ME}/teams/t1/threads"))
         .and(query_param("before", "new"))
         .and(query_param("pageSize", "25"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(ok(json!({
             "threads": [thread("old", 100)], "total": 2,
         })))
         .expect(1)

@@ -1,29 +1,23 @@
 //! A mock server with one team and one channel, and a connected engine.
-#![allow(dead_code)] // Each test file uses some of these.
+#![allow(dead_code, unused_imports)] // Each test file uses some of these.
+
+#[path = "../../../matty-api/tests/common/mod.rs"]
+mod api;
 
 use std::time::Duration;
+
+pub use api::{fixture, ok, on, serve};
 
 use matty_api::Client;
 use matty_store::Store;
 use matty_sync::{ChangeSet, Command, Connection, SyncHandle};
 use serde_json::{Value, json};
-use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 pub const ME: &str = "me";
 
-pub fn fixture(name: &str) -> Value {
-    let path = format!(
-        "{}/../matty-api/tests/fixtures/v10.5/{name}.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
-}
-
 pub fn get(route: &str, body: Value) -> Mock {
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/{route}")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+    on("GET", format!("/api/v4/{route}")).respond_with(ok(body))
 }
 
 pub async fn server() -> MockServer {
@@ -64,20 +58,15 @@ pub async fn server_licensed(overrides: Value) -> MockServer {
 pub async fn server_slow_account(delay: Duration) -> MockServer {
     let server = MockServer::start().await;
     // Mounted first, so it answers before the quick one.
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({"id": ME, "username": "me"}))
-                .set_delay(delay),
-        )
+    on("GET", "/api/v4/users/me")
+        .respond_with(ok(json!({"id": ME, "username": "me"})).set_delay(delay))
         .mount(&server)
         .await;
     account_on(server, json!({})).await
 }
 
 async fn account_on(server: MockServer, overrides: Value) -> MockServer {
-    let mut config = fixture("config_client");
+    let mut config: Value = fixture("config_client");
     for (key, value) in overrides.as_object().unwrap() {
         config[key] = value.clone();
     }
@@ -121,15 +110,51 @@ pub fn created() -> ResponseTemplate {
     }))
 }
 
-pub async fn connected(server: &MockServer) -> (SyncHandle, async_channel::Receiver<ChangeSet>) {
-    let sync = matty_sync::spawn(Store::open_in_memory().unwrap()).unwrap();
+/// Signs in to `server`.
+pub fn connect(server: &MockServer) -> Command {
+    Command::Connect {
+        client: Client::new(server.uri()).unwrap().with_token("token"),
+    }
+}
+
+/// An engine over `store`, signing in to `server`.
+pub fn spawned_over(
+    store: Store,
+    server: &MockServer,
+) -> (SyncHandle, async_channel::Receiver<ChangeSet>) {
+    let sync = matty_sync::spawn(store).unwrap();
+    let changes = sync.subscribe();
+    sync.send(connect(server));
+    (sync, changes)
+}
+
+/// [`spawned_over`] an empty cache.
+pub fn spawned(server: &MockServer) -> (SyncHandle, async_channel::Receiver<ChangeSet>) {
+    spawned_over(Store::open_in_memory().unwrap(), server)
+}
+
+/// [`spawned`] with the channel `c1` on screen.
+pub fn opened(server: &MockServer) -> (SyncHandle, async_channel::Receiver<ChangeSet>) {
+    opened_over(Store::open_in_memory().unwrap(), server)
+}
+
+/// [`opened`] over `store`.
+pub fn opened_over(
+    store: Store,
+    server: &MockServer,
+) -> (SyncHandle, async_channel::Receiver<ChangeSet>) {
+    let sync = matty_sync::spawn(store).unwrap();
     let changes = sync.subscribe();
     sync.send(Command::OpenChannel {
         channel_id: "c1".into(),
     });
-    sync.send(Command::Connect {
-        client: Client::new(server.uri()).unwrap().with_token("token"),
-    });
+    sync.send(connect(server));
+    (sync, changes)
+}
+
+/// [`opened`], once the account has loaded.
+pub async fn connected(server: &MockServer) -> (SyncHandle, async_channel::Receiver<ChangeSet>) {
+    let (sync, changes) = opened(server);
     next(&changes, |c| {
         matches!(c, ChangeSet::Connection(Connection::Loaded))
     })

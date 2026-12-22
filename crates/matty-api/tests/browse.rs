@@ -4,29 +4,16 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{fixture, ok, on};
 use matty_api::{
     Client, SearchQuery,
     models::{Channel, ChannelMember, PostList, Reaction, SearchResults, UserAutocomplete},
 };
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use wiremock::{
-    Mock, MockServer, ResponseTemplate,
-    matchers::{body_json, method, path, query_param, query_param_is_missing},
-};
-
-fn raw(name: &str) -> Value {
-    let path = format!(
-        "{}/tests/fixtures/v10.5/{name}.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"))
-}
-
-fn fixture<T: DeserializeOwned>(name: &str) -> T {
-    serde_json::from_value(raw(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
-}
+use wiremock::matchers::{body_json, query_param, query_param_is_missing};
+use wiremock::{MockServer, ResponseTemplate};
 
 #[test]
 fn post_lists_decode() {
@@ -106,8 +93,7 @@ fn user_autocomplete_decodes() {
 #[tokio::test]
 async fn search_sends_every_field() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/teams/t1/posts/search"))
+    on("POST", "/api/v4/teams/t1/posts/search")
         .and(body_json(json!({
             "terms": "from:ada release",
             "is_or_search": true,
@@ -116,7 +102,7 @@ async fn search_sends_every_field() {
             "per_page": 50,
             "include_deleted_channels": true
         })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(raw("search_posts")))
+        .respond_with(ok(fixture::<Value>("search_posts")))
         .expect(1)
         .mount(&server)
         .await;
@@ -143,59 +129,47 @@ async fn search_sends_every_field() {
 #[tokio::test]
 async fn requests_use_the_expected_paths_and_bodies() {
     let server = MockServer::start().await;
-    let ok = || ResponseTemplate::new(200).set_body_json(json!({ "status": "OK" }));
+    let done = || ok(json!({ "status": "OK" }));
     let mocks = [
-        Mock::given(method("GET"))
-            .and(path("/api/v4/users/me1/posts/flagged"))
+        on("GET", "/api/v4/users/me1/posts/flagged")
             .and(query_param("page", "1"))
             .and(query_param("per_page", "30"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(raw("saved_posts"))),
-        Mock::given(method("GET"))
-            .and(path("/api/v4/channels/c1/pinned"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(raw("pinned_posts"))),
-        Mock::given(method("POST"))
-            .and(path("/api/v4/posts/p1/pin"))
-            .respond_with(ok()),
-        Mock::given(method("POST"))
-            .and(path("/api/v4/posts/p1/unpin"))
-            .respond_with(ok()),
-        Mock::given(method("GET"))
-            .and(path("/api/v4/posts/p1/reactions"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(Value::Null)),
-        Mock::given(method("GET"))
-            .and(path("/api/v4/teams/t1/channels"))
+            .respond_with(ok(fixture::<Value>("saved_posts"))),
+        on("GET", "/api/v4/channels/c1/pinned").respond_with(ok(fixture::<Value>("pinned_posts"))),
+        on("POST", "/api/v4/posts/p1/pin").respond_with(done()),
+        on("POST", "/api/v4/posts/p1/unpin").respond_with(done()),
+        on("GET", "/api/v4/posts/p1/reactions").respond_with(ok(Value::Null)),
+        on("GET", "/api/v4/teams/t1/channels")
             .and(query_param("page", "0"))
             .and(query_param("per_page", "60"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(raw("public_channels"))),
-        Mock::given(method("POST"))
-            .and(path("/api/v4/teams/t1/channels/search"))
+            .respond_with(ok(fixture::<Value>("public_channels"))),
+        on("POST", "/api/v4/teams/t1/channels/search")
             .and(body_json(json!({ "term": "des" })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(raw("search_channels"))),
-        Mock::given(method("GET"))
-            .and(path("/api/v4/teams/t1/channels/autocomplete"))
+            .respond_with(ok(fixture::<Value>("search_channels"))),
+        on("GET", "/api/v4/teams/t1/channels/autocomplete")
             .and(query_param("name", "eng"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(raw("autocomplete_channels"))),
-        Mock::given(method("POST"))
-            .and(path("/api/v4/channels/c1/members"))
+            .respond_with(ok(fixture::<Value>("autocomplete_channels"))),
+        on("POST", "/api/v4/channels/c1/members")
             .and(body_json(json!({ "user_id": "me1" })))
-            .respond_with(ResponseTemplate::new(201).set_body_json(raw("channel_member_added"))),
-        Mock::given(method("DELETE"))
-            .and(path("/api/v4/channels/c1/members/me1"))
-            .respond_with(ok()),
-        Mock::given(method("POST"))
-            .and(path("/api/v4/channels/direct"))
+            .respond_with(
+                ResponseTemplate::new(201).set_body_json(fixture::<Value>("channel_member_added")),
+            ),
+        on("DELETE", "/api/v4/channels/c1/members/me1").respond_with(done()),
+        on("POST", "/api/v4/channels/direct")
             .and(body_json(json!(["me1", "u2"])))
-            .respond_with(ResponseTemplate::new(201).set_body_json(raw("direct_channel"))),
-        Mock::given(method("POST"))
-            .and(path("/api/v4/channels/group"))
+            .respond_with(
+                ResponseTemplate::new(201).set_body_json(fixture::<Value>("direct_channel")),
+            ),
+        on("POST", "/api/v4/channels/group")
             .and(body_json(json!(["me1", "u2", "u3"])))
-            .respond_with(ResponseTemplate::new(201).set_body_json(raw("group_channel"))),
-        Mock::given(method("GET"))
-            .and(path("/api/v4/users/autocomplete"))
+            .respond_with(
+                ResponseTemplate::new(201).set_body_json(fixture::<Value>("group_channel")),
+            ),
+        on("GET", "/api/v4/users/autocomplete")
             .and(query_param("name", "ad"))
             .and(query_param("in_team", "t1"))
             .and(query_param_is_missing("in_channel"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(raw("users_autocomplete"))),
+            .respond_with(ok(fixture::<Value>("users_autocomplete"))),
     ];
     for mock in mocks {
         mock.expect(1).mount(&server).await;
@@ -223,15 +197,13 @@ async fn requests_use_the_expected_paths_and_bodies() {
 #[tokio::test]
 async fn browsing_creating_and_team_people_use_the_expected_requests() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/channels/stats/member_count"))
+    on("POST", "/api/v4/channels/stats/member_count")
         .and(body_json(json!(["c1", "c2"])))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"c1": 3, "c2": 12})))
+        .respond_with(ok(json!({"c1": 3, "c2": 12})))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/channels"))
+    on("POST", "/api/v4/channels")
         .and(body_json(json!({
             "team_id": "t1", "name": "ship-it", "display_name": "Ship it",
             "purpose": "", "type": "P"
@@ -242,15 +214,12 @@ async fn browsing_creating_and_team_people_use_the_expected_requests() {
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users"))
+    on("GET", "/api/v4/users")
         .and(query_param("in_team", "t1"))
         .and(query_param("active", "true"))
         .and(query_param("page", "0"))
         .and(query_param("per_page", "200"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!([{"id": "u2", "username": "ada"}])),
-        )
+        .respond_with(ok(json!([{"id": "u2", "username": "ada"}])))
         .expect(1)
         .mount(&server)
         .await;
@@ -280,21 +249,14 @@ async fn browsing_creating_and_team_people_use_the_expected_requests() {
 #[tokio::test]
 async fn channel_settings_use_the_expected_requests() {
     let server = MockServer::start().await;
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/channels/c1/patch"))
-        .and(body_json(json!({ "header": "Ship it" })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on("PUT", "/api/v4/channels/c1/patch").and(body_json(json!({ "header": "Ship it" }))).respond_with(ok(json!({
             "id": "c1", "team_id": "t1", "type": "O", "name": "c1", "display_name": "C1", "header": "Ship it"
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/channels/c1/members/me1/notify_props"))
+        }))).expect(1).mount(&server).await;
+    on("PUT", "/api/v4/channels/c1/members/me1/notify_props")
         .and(body_json(
             json!({ "mark_unread": "mention", "desktop": "all" }),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "status": "OK" })))
+        .respond_with(ok(json!({ "status": "OK" })))
         .expect(1)
         .mount(&server)
         .await;
@@ -321,35 +283,30 @@ async fn channel_settings_use_the_expected_requests() {
 #[tokio::test]
 async fn channel_members_and_admins_use_the_expected_requests() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users"))
+    on("GET", "/api/v4/users")
         .and(query_param("in_channel", "c1"))
         .and(query_param("active", "true"))
         .and(query_param("sort", "admin"))
         .and(query_param("page", "0"))
         .and(query_param("per_page", "200"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!([{"id": "u2", "username": "ada"}])),
-        )
+        .respond_with(ok(json!([{"id": "u2", "username": "ada"}])))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/members"))
+    on("GET", "/api/v4/channels/c1/members")
         .and(query_param("page", "0"))
         .and(query_param("per_page", "200"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+        .respond_with(ok(json!([
             {"channel_id": "c1", "user_id": "u2", "roles": "channel_user", "scheme_admin": true}
         ])))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/channels/c1/members/u2/schemeRoles"))
+    on("PUT", "/api/v4/channels/c1/members/u2/schemeRoles")
         .and(body_json(
             json!({ "scheme_admin": false, "scheme_user": true }),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "status": "OK" })))
+        .respond_with(ok(json!({ "status": "OK" })))
         .expect(1)
         .mount(&server)
         .await;
@@ -366,16 +323,13 @@ async fn channel_members_and_admins_use_the_expected_requests() {
 #[tokio::test]
 async fn people_not_in_a_channel_are_asked_of_the_team() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users"))
+    on("GET", "/api/v4/users")
         .and(query_param("in_team", "t1"))
         .and(query_param("not_in_channel", "c1"))
         .and(query_param("active", "true"))
         .and(query_param("page", "0"))
         .and(query_param("per_page", "100"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!([{"id": "u3", "username": "bo"}])),
-        )
+        .respond_with(ok(json!([{"id": "u3", "username": "bo"}])))
         .expect(1)
         .mount(&server)
         .await;
@@ -392,25 +346,20 @@ async fn joining_and_leaving_teams_use_the_expected_requests() {
     let server = MockServer::start().await;
     let member = json!({"team_id": "t2", "user_id": "me1", "roles": "team_user"});
     let mocks = [
-        Mock::given(method("GET"))
-            .and(path("/api/v4/teams"))
+        on("GET", "/api/v4/teams")
             .and(query_param("page", "0"))
             .and(query_param("per_page", "200"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            .respond_with(ok(json!([{
                 "id": "t2", "name": "design", "display_name": "Design", "type": "O",
                 "description": "Pixels and type", "allow_open_invite": true
             }]))),
-        Mock::given(method("POST"))
-            .and(path("/api/v4/teams/t2/members"))
+        on("POST", "/api/v4/teams/t2/members")
             .and(body_json(json!({ "team_id": "t2", "user_id": "me1" })))
             .respond_with(ResponseTemplate::new(201).set_body_json(member.clone())),
-        Mock::given(method("POST"))
-            .and(path("/api/v4/teams/members/invite"))
+        on("POST", "/api/v4/teams/members/invite")
             .and(query_param("invite_id", "inv1"))
             .respond_with(ResponseTemplate::new(201).set_body_json(member)),
-        Mock::given(method("DELETE"))
-            .and(path("/api/v4/teams/t2/members/me1"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"}))),
+        on("DELETE", "/api/v4/teams/t2/members/me1").respond_with(ok(json!({"status": "OK"}))),
     ];
     for mock in mocks {
         mock.expect(1).mount(&server).await;
@@ -433,20 +382,15 @@ async fn joining_and_leaving_teams_use_the_expected_requests() {
 #[tokio::test]
 async fn authorized_apps_list_and_deauthorize_at_the_server_root() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/me1/oauth/apps/authorized"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!([{"id": "app1", "name": "Standup Helper"}])),
-        )
+    on("GET", "/api/v4/users/me1/oauth/apps/authorized")
+        .respond_with(ok(json!([{"id": "app1", "name": "Standup Helper"}])))
         .expect(1)
         .mount(&server)
         .await;
     // The web app posts here, outside API v4.
-    Mock::given(method("POST"))
-        .and(path("/oauth/deauthorize"))
+    on("POST", "/oauth/deauthorize")
         .and(body_json(json!({"client_id": "app1"})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
+        .respond_with(ok(json!({"status": "OK"})))
         .expect(1)
         .mount(&server)
         .await;
@@ -459,19 +403,17 @@ async fn authorized_apps_list_and_deauthorize_at_the_server_root() {
 #[tokio::test]
 async fn group_synced_lists_ask_for_the_groups_people_only() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users"))
+    on("GET", "/api/v4/users")
         .and(query_param("not_in_team", "t1"))
         .and(query_param("group_constrained", "true"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .respond_with(ok(json!([])))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users"))
+    on("GET", "/api/v4/users")
         .and(query_param("not_in_channel", "c1"))
         .and(query_param("group_constrained", "true"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .respond_with(ok(json!([])))
         .expect(1)
         .mount(&server)
         .await;
@@ -486,18 +428,12 @@ async fn group_synced_lists_ask_for_the_groups_people_only() {
 #[tokio::test]
 async fn a_channel_banner_is_patched_whole() {
     let server = MockServer::start().await;
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/channels/c1/patch"))
-        .and(body_json(json!({
+    on("PUT", "/api/v4/channels/c1/patch").and(body_json(json!({
             "banner_info": { "enabled": true, "text": "Release freeze", "background_color": "#d24b4e" }
-        })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        }))).respond_with(ok(json!({
             "id": "c1", "team_id": "t1", "type": "O", "name": "c1", "display_name": "C1",
             "banner_info": { "enabled": true, "text": "Release freeze", "background_color": "#d24b4e" }
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
+        }))).expect(1).mount(&server).await;
     let client = Client::new(server.uri()).unwrap().with_token("t");
     let banner = matty_api::models::ChannelBanner {
         enabled: true,
@@ -521,15 +457,14 @@ async fn a_channel_banner_is_patched_whole() {
 #[tokio::test]
 async fn a_guest_invite_carries_its_message() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/teams/t1/invite-guests/email"))
+    on("POST", "/api/v4/teams/t1/invite-guests/email")
         .and(query_param("graceful", "true"))
         .and(body_json(json!({
             "emails": ["ada@example.com"],
             "channels": ["c1"],
             "message": "Welcome aboard"
         })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+        .respond_with(ok(json!([
             { "email": "ada@example.com", "error": null }
         ])))
         .expect(1)
@@ -552,11 +487,10 @@ async fn a_guest_invite_carries_its_message() {
 #[tokio::test]
 async fn invites_say_which_went_out() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/teams/t1/invite/email"))
+    on("POST", "/api/v4/teams/t1/invite/email")
         .and(query_param("graceful", "true"))
         .and(body_json(json!(["ada@example.com", "sam@example.com"])))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+        .respond_with(ok(json!([
             { "email": "ada@example.com", "error": null },
             { "email": "sam@example.com", "error": {
                 "id": "api.team.invite_members.already.app_error",
@@ -566,11 +500,10 @@ async fn invites_say_which_went_out() {
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v4/teams/t1/members/batch"))
+    on("POST", "/api/v4/teams/t1/members/batch")
         .and(query_param("graceful", "true"))
         .and(body_json(json!([{ "team_id": "t1", "user_id": "u1" }])))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+        .respond_with(ok(json!([
             { "user_id": "u1", "member": { "team_id": "t1", "user_id": "u1" }, "error": null }
         ])))
         .expect(1)

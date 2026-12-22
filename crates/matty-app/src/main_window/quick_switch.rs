@@ -284,7 +284,7 @@ impl MainWindow {
         channel: &SharedString,
         cx: &mut Context<Self>,
     ) {
-        self.send(matty_sync::Command::AddMembers {
+        self.send(matty_sync::Request::AddMembers {
             channel_id: channel.to_string(),
             user_ids: vec![user.user_id.to_string()],
         });

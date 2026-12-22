@@ -3,6 +3,9 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{fixture, ok, on};
 use matty_api::{
     Client, Fetched, ServerCapabilities, Version,
     capabilities::OldFormat,
@@ -11,21 +14,9 @@ use matty_api::{
         TeamMember, TeamUnread, User,
     },
 };
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use wiremock::{
-    Mock, MockServer, ResponseTemplate,
-    matchers::{header, method, path, query_param},
-};
-
-fn fixture<T: DeserializeOwned>(name: &str) -> T {
-    let path = format!(
-        "{}/tests/fixtures/v10.5/{name}.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"))
-}
+use wiremock::matchers::{header, query_param};
+use wiremock::{MockServer, ResponseTemplate};
 
 #[test]
 fn recorded_responses_decode() {
@@ -116,11 +107,10 @@ fn emoji(n: usize) -> Vec<Value> {
 async fn emoji_pages_until_a_short_page() {
     let server = MockServer::start().await;
     for (page, count) in [("0", 200), ("1", 200), ("2", 3)] {
-        Mock::given(method("GET"))
-            .and(path("/api/v4/emoji"))
+        on("GET", "/api/v4/emoji")
             .and(query_param("page", page))
             .and(query_param("per_page", "200"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(emoji(count)))
+            .respond_with(ok(emoji(count)))
             .expect(1)
             .mount(&server)
             .await;
@@ -141,16 +131,14 @@ async fn users_stop_at_an_empty_page() {
             .map(|i| json!({"id": format!("u{i}"), "username": format!("u{i}")}))
             .collect()
     };
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users"))
+    on("GET", "/api/v4/users")
         .and(query_param("page", "0"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(200)))
+        .respond_with(ok(page(200)))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users"))
+    on("GET", "/api/v4/users")
         .and(query_param("page", "1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(0)))
+        .respond_with(ok(page(0)))
         .expect(1)
         .mount(&server)
         .await;
@@ -165,14 +153,12 @@ async fn users_stop_at_an_empty_page() {
 #[tokio::test]
 async fn avatar_is_not_modified_when_the_etag_matches() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/u1/image"))
+    on("GET", "/api/v4/users/u1/image")
         .and(header("if-none-match", "\"v1\""))
         .respond_with(ResponseTemplate::new(304))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/users/u1/image"))
+    on("GET", "/api/v4/users/u1/image")
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("ETag", "\"v1\"")
@@ -204,13 +190,11 @@ async fn patch_notify_props_sends_the_whole_map() {
     use wiremock::matchers::body_json;
     let server = MockServer::start().await;
     let props = json!({"desktop": "mention", "mention_keys": "deploy,@arya"});
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/users/u1/patch"))
+    on("PUT", "/api/v4/users/u1/patch")
         .and(body_json(json!({ "notify_props": props })))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({"id": "u1", "username": "arya", "notify_props": props})),
-        )
+        .respond_with(ok(
+            json!({"id": "u1", "username": "arya", "notify_props": props}),
+        ))
         .mount(&server)
         .await;
     let map: std::collections::HashMap<String, String> =
@@ -227,16 +211,13 @@ async fn patch_notify_props_sends_the_whole_map() {
 async fn set_status_sends_the_dnd_end_time() {
     use wiremock::matchers::body_partial_json;
     let server = MockServer::start().await;
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/users/u1/status"))
+    on("PUT", "/api/v4/users/u1/status")
         .and(body_partial_json(
             json!({"user_id": "u1", "status": "dnd", "dnd_end_time": 1800000000}),
         ))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(
-                json!({"user_id": "u1", "status": "dnd", "dnd_end_time": 1800000000}),
-            ),
-        )
+        .respond_with(ok(
+            json!({"user_id": "u1", "status": "dnd", "dnd_end_time": 1800000000}),
+        ))
         .mount(&server)
         .await;
     let status = Client::new(server.uri())
@@ -252,15 +233,13 @@ async fn one_channel_and_my_membership() {
     let server = MockServer::start().await;
     let channels: Vec<Value> = fixture("my_channels");
     let members: Vec<Value> = fixture("my_channel_members");
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(&channels[0]))
+    on("GET", "/api/v4/channels/c1")
+        .respond_with(ok(&channels[0]))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/channels/c1/members/me"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(&members[0]))
+    on("GET", "/api/v4/channels/c1/members/me")
+        .respond_with(ok(&members[0]))
         .expect(1)
         .mount(&server)
         .await;
@@ -278,10 +257,9 @@ async fn one_channel_and_my_membership() {
 async fn a_channel_by_its_url_name() {
     let server = MockServer::start().await;
     let channels: Vec<Value> = fixture("my_channels");
-    Mock::given(method("GET"))
-        .and(path("/api/v4/teams/t1/channels/name/town-square"))
+    on("GET", "/api/v4/teams/t1/channels/name/town-square")
         .and(query_param("include_deleted", "true"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(&channels[0]))
+        .respond_with(ok(&channels[0]))
         .expect(1)
         .mount(&server)
         .await;
@@ -305,19 +283,17 @@ async fn custom_status_is_set_cleared_and_read_from_props() {
         duration: "one_hour".into(),
         expires_at: "2026-11-05T10:00:00Z".into(),
     };
-    Mock::given(method("PUT"))
-        .and(path("/api/v4/users/u1/status/custom"))
+    on("PUT", "/api/v4/users/u1/status/custom")
         .and(body_json(json!({
             "emoji": "calendar", "text": "In a meeting",
             "duration": "one_hour", "expires_at": "2026-11-05T10:00:00Z"
         })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
+        .respond_with(ok(json!({"status": "OK"})))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("DELETE"))
-        .and(path("/api/v4/users/u1/status/custom"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "OK"})))
+    on("DELETE", "/api/v4/users/u1/status/custom")
+        .respond_with(ok(json!({"status": "OK"})))
         .expect(1)
         .mount(&server)
         .await;
