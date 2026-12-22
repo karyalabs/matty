@@ -10,8 +10,8 @@ pub(crate) mod links_dialog;
 pub(crate) mod outgoing;
 pub(crate) mod tick_tasks;
 pub(crate) use outgoing::{
-    CheckTexts, check_dialog, mentions_attachment, mentions_secret, repeats_recent, substituted,
-    substitution,
+    ask_duplicate, ask_no_file, ask_secret, mentions_attachment, mentions_secret, repeats_recent,
+    substituted, substitution,
 };
 mod slash;
 
@@ -36,6 +36,7 @@ use crate::attachments::{AttachmentStatus, PostFile, SendGate, Upload, UploadSou
 use crate::channel_settings::{
     ChannelEditEvent, ChannelEditView, ChannelField, NotificationsEvent, NotificationsView,
 };
+use crate::confirm::Confirm;
 use crate::directory::{AddMembersEvent, AddMembersView};
 use crate::menu_commands;
 use crate::post_menu::{self, Act, MenuHost, Place};
@@ -49,7 +50,7 @@ use crate::style::{
 };
 use crate::t;
 use crate::ui::{
-    alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel, alert_dialog_with},
+    alert_dialog::{alert_dialog_action, alert_dialog_cancel, alert_dialog_with},
     attachment::Attachment,
     avatar::{Avatar, AvatarSize},
     button::{Button, ButtonSize, ButtonVariant, style_button},
@@ -10131,29 +10132,16 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let theme = UiTheme::read(cx).clone();
-        let element_id = |part: &str| id!("{id}.{part}");
-        let popup = dialog_popup(element_id("popup"), title.clone(), cx)
-            .child(dialog_title(element_id("title"), cx).child(title))
-            .child(dialog_description(element_id("description"), cx).child(description))
-            .child(
-                actions_row(&theme)
-                    .child(
-                        alert_dialog_cancel(element_id("cancel"))
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("chan-cancel")),
-                    )
-                    .child(
-                        alert_dialog_action(element_id("confirm"))
-                            .variant(ButtonVariant::Destructive)
-                            .label(action),
-                    ),
-            );
-        let view = cx.entity().downgrade();
-        alert_dialog(id, handle, popup, window, cx).on_ok(move |_, _, cx| {
-            view.update(cx, |_, cx| cx.emit(event.clone())).ok();
-            true
-        })
+        Confirm {
+            id: id.into(),
+            title,
+            detail: description,
+            cancel: t!("chan-cancel"),
+            action,
+            destructive: true,
+            ..Default::default()
+        }
+        .ask(handle, window, cx, move |_, _, cx| cx.emit(event.clone()))
     }
 
     /// The channel's banner (Enterprise Advanced) under its header: one
@@ -10335,7 +10323,6 @@ impl ChannelView {
     }
 
     fn leave_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = UiTheme::read(cx).clone();
         let name: SharedString = match self.model.as_ref() {
             Some(channel) => format!("#{}", channel.name).into(),
             None => t!("chan-this-channel"),
@@ -10347,46 +10334,31 @@ impl ChannelView {
             .as_ref()
             .is_some_and(|channel| channel.kind == ChannelKind::Private);
         let mute_instead = private && !self.model.as_ref().is_some_and(|channel| channel.muted);
-        let handle = self.leave.clone();
-        let popup = dialog_popup("channel.leave.popup", t!("chan-leave-label"), cx)
-            .child(
-                dialog_title("channel.leave.title", cx)
-                    .child(t!("chan-leave-title", name = name.to_string())),
-            )
-            .child(
-                dialog_description("channel.leave.description", cx).child(if private {
-                    t!("chan-leave-description-private")
-                } else {
-                    t!("chan-leave-description")
-                }),
-            )
-            .child(
-                actions_row(&theme)
-                    .child(
-                        alert_dialog_cancel("channel.leave.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("chan-cancel")),
-                    )
-                    .when(mute_instead, |row| {
-                        row.child(
-                            outline("channel.leave.mute", t!("chan-leave-mute-instead")).on_click(
-                                cx.listener(move |_, _, window, cx| {
-                                    handle.close(window, cx);
-                                    cx.emit(ChannelEvent::SetMuted(true));
-                                }),
-                            ),
-                        )
-                    })
-                    .child(
-                        alert_dialog_action("channel.leave.confirm")
-                            .variant(ButtonVariant::Destructive)
-                            .label(t!("chan-leave")),
-                    ),
-            );
-        let view = cx.entity().downgrade();
-        alert_dialog("channel.leave", &self.leave, popup, window, cx).on_ok(move |_, _, cx| {
-            view.update(cx, |_, cx| cx.emit(ChannelEvent::Leave)).ok();
-            true
+        let mute = mute_instead.then(|| {
+            outline("channel.leave.mute", t!("chan-leave-mute-instead"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.leave.close(window, cx);
+                    cx.emit(ChannelEvent::SetMuted(true));
+                }))
+                .into_any_element()
+        });
+        Confirm {
+            id: "channel.leave".into(),
+            name: Some(t!("chan-leave-label")),
+            title: t!("chan-leave-title", name = name.to_string()),
+            detail: if private {
+                t!("chan-leave-description-private")
+            } else {
+                t!("chan-leave-description")
+            },
+            cancel: t!("chan-cancel"),
+            action: t!("chan-leave"),
+            destructive: true,
+            other: mute,
+            ..Default::default()
+        }
+        .ask(&self.leave, window, cx, |_, _, cx| {
+            cx.emit(ChannelEvent::Leave)
         })
     }
 

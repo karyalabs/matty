@@ -5,7 +5,7 @@
 
 use gpui_kit::{App, Context, SharedString, WeakEntity, Window};
 
-use crate::channel::outgoing::{CheckTexts, check_dialog};
+use crate::confirm::Confirm;
 use crate::t;
 use crate::ui::dialog::DialogHandle;
 
@@ -120,32 +120,20 @@ impl LinkCheck {
         window: &mut Window,
         cx: &mut App,
     ) -> crate::ui::alert_dialog::AlertDialog {
-        if !self.handle.is_open() {
-            return check_dialog(
-                prefix,
-                &self.handle,
-                CheckTexts {
-                    title: SharedString::default(),
-                    description: SharedString::default(),
-                    back: SharedString::default(),
-                    send: SharedString::default(),
-                },
-                window,
-                cx,
-            );
-        }
         let (shown, real) = self
             .held
             .as_ref()
             .map(|(_, mismatch)| (mismatch.shown.clone(), mismatch.real.clone()))
             .unwrap_or_default();
-        let texts = CheckTexts {
+        let texts = Confirm {
+            id: prefix.to_string().into(),
             title: t!("link-check-title"),
-            description: t!("link-check-description", shown = shown, real = real),
-            back: t!("link-check-back"),
-            send: t!("link-check-open"),
+            detail: t!("link-check-description", shown = shown, real = real),
+            cancel: t!("link-check-back"),
+            action: t!("link-check-open"),
+            ..Default::default()
         };
-        check_dialog(prefix, &self.handle, texts, window, cx).on_ok(move |_, _, cx| {
+        texts.show(&self.handle, window, cx).on_ok(move |_, _, cx| {
             view.update(cx, |this, cx| {
                 if let Some((url, _)) = check(this).held.take() {
                     open(this, url, cx);

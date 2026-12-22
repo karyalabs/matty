@@ -25,24 +25,25 @@ use crate::channel::{
     waiting_to_send,
 };
 use crate::channel_settings::ChannelField;
+use crate::confirm::Confirm;
 use crate::post_menu::{self, Act, At, MenuHost, Place, ThreadAct};
 use crate::post_row::{self, PostHost, RowParts, post_message};
 use crate::profile::{ProfileActions, UserProfile, profile_card, profile_pane};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
 use crate::sidebar::{ChannelKind, Presence};
 use crate::style::{
-    self, TypeStyleExt as _, actions_row, col, ghost_icon, ghost_sm, id, link_sm, link_xs, metrics,
-    muted_icon, outline, outline_sm, row, scaled,
+    self, TypeStyleExt as _, col, ghost_icon, ghost_sm, id, link_sm, link_xs, metrics, muted_icon,
+    outline, outline_sm, row, scaled,
 };
 use crate::t;
 use crate::ui::{
-    alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
+    alert_dialog::alert_dialog,
     attachment::Attachment,
     avatar::{Avatar, AvatarSize},
     badge::{Badge, BadgeVariant},
     button::{Button, ButtonSize, ButtonVariant},
     composer::{ComposerEvent, ComposerState, ComposerSuggestion},
-    dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
+    dialog::{DialogHandle, dialog_popup},
     emoji_picker::{EmojiPickerEvent, EmojiPickerState},
     input::{Input, InputEvent, InputState},
     lightbox::{LightboxImage, LightboxState, lightbox},
@@ -9651,24 +9652,25 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let view = cx.entity().downgrade();
-        let texts = crate::channel::CheckTexts {
+        Confirm {
+            id: "pane.reset-mine".into(),
             title: t!("pane-mine-reset-title"),
-            description: t!("pane-mine-reset-detail", count = self.resetting.len()),
-            back: t!("chan-no-file-back"),
-            send: t!("pane-mine-reset"),
-        };
-        crate::channel::check_dialog("pane.reset-mine", &self.reset_mine, texts, window, cx).on_ok(
-            move |_, window, cx| {
-                let undos = view
-                    .update(cx, |this, _| std::mem::take(&mut this.resetting))
-                    .unwrap_or_default();
-                for undo in undos {
-                    undo(cx);
-                }
-                window.refresh();
-                true
-            },
-        )
+            detail: t!("pane-mine-reset-detail", count = self.resetting.len()),
+            cancel: t!("chan-no-file-back"),
+            action: t!("pane-mine-reset"),
+            ..Default::default()
+        }
+        .show(&self.reset_mine, window, cx)
+        .on_ok(move |_, window, cx| {
+            let undos = view
+                .update(cx, |this, _| std::mem::take(&mut this.resetting))
+                .unwrap_or_default();
+            for undo in undos {
+                undo(cx);
+            }
+            window.refresh();
+            true
+        })
     }
 
     /// Channel info (PLAN §3 M1 navigation): what the channel is for, the
@@ -11057,23 +11059,16 @@ impl RightPaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let view = cx.entity().downgrade();
-        crate::channel::check_dialog(
-            "pane.no-file",
+        crate::channel::ask_no_file("pane.no-file").ask(
             &self.no_attachment,
-            crate::channel::CheckTexts::no_file(),
             window,
             cx,
-        )
-        .on_ok(move |_, window, cx| {
-            view.update(cx, |this, cx| {
+            |this, window, cx| {
                 if let Some(text) = this.held_reply.take() {
                     this.reply_checked(text, window, cx);
                 }
-            })
-            .ok();
-            true
-        })
+            },
+        )
     }
 
     /// "You just sent this" before a repeated reply (#1537).
@@ -11082,23 +11077,16 @@ impl RightPaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let view = cx.entity().downgrade();
-        crate::channel::check_dialog(
-            "pane.duplicate",
+        crate::channel::ask_duplicate("pane.duplicate").ask(
             &self.duplicate,
-            crate::channel::CheckTexts::duplicate(),
             window,
             cx,
-        )
-        .on_ok(move |_, window, cx| {
-            view.update(cx, |this, cx| {
+            |this, window, cx| {
                 if let Some(text) = this.held_reply.take() {
                     this.reply_unchecked(text, window, cx);
                 }
-            })
-            .ok();
-            true
-        })
+            },
+        )
     }
 
     /// "Reply to a quiet thread?" (#1810).
@@ -11107,29 +11095,24 @@ impl RightPaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let view = cx.entity().downgrade();
         let days = self.quiet_days;
-        let texts = crate::channel::CheckTexts {
+        Confirm {
+            id: "pane.quiet".into(),
             title: t!("pane-quiet-title"),
-            description: if days >= 60 {
+            detail: if days >= 60 {
                 t!("pane-quiet-months", count = days / 30)
             } else {
                 t!("pane-quiet-days", count = days)
             },
-            back: t!("chan-no-file-back"),
-            send: t!("pane-quiet-send"),
-        };
-        crate::channel::check_dialog("pane.quiet", &self.quiet_thread, texts, window, cx).on_ok(
-            move |_, window, cx| {
-                view.update(cx, |this, cx| {
-                    if let Some(text) = this.held_reply.take() {
-                        this.reply_past_quiet(text, window, cx);
-                    }
-                })
-                .ok();
-                true
-            },
-        )
+            cancel: t!("chan-no-file-back"),
+            action: t!("pane-quiet-send"),
+            ..Default::default()
+        }
+        .ask(&self.quiet_thread, window, cx, |this, window, cx| {
+            if let Some(text) = this.held_reply.take() {
+                this.reply_past_quiet(text, window, cx);
+            }
+        })
     }
 
     /// "Send to this channel?" before a reply (#1669).
@@ -11138,25 +11121,20 @@ impl RightPaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let view = cx.entity().downgrade();
         let name = self.guarded_channel(cx).unwrap_or_default().to_string();
-        let texts = crate::channel::CheckTexts {
+        Confirm {
+            id: "pane.guard".into(),
             title: t!("chan-guard-title", channel = name.clone()),
-            description: t!("chan-guard-description", channel = name),
-            back: t!("chan-no-file-back"),
-            send: t!("chan-guard-send"),
-        };
-        crate::channel::check_dialog("pane.guard", &self.send_guard, texts, window, cx).on_ok(
-            move |_, window, cx| {
-                view.update(cx, |this, cx| {
-                    if let Some(text) = this.held_reply.take() {
-                        this.reply_past_guard(text, window, cx);
-                    }
-                })
-                .ok();
-                true
-            },
-        )
+            detail: t!("chan-guard-description", channel = name),
+            cancel: t!("chan-no-file-back"),
+            action: t!("chan-guard-send"),
+            ..Default::default()
+        }
+        .ask(&self.send_guard, window, cx, |this, window, cx| {
+            if let Some(text) = this.held_reply.take() {
+                this.reply_past_guard(text, window, cx);
+            }
+        })
     }
 
     /// "This looks like a secret" before a reply (#1504).
@@ -11165,28 +11143,20 @@ impl RightPaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let view = cx.entity().downgrade();
-        crate::channel::check_dialog(
-            "pane.secret",
+        crate::channel::ask_secret("pane.secret").ask(
             &self.secret_check,
-            crate::channel::CheckTexts::secret(),
             window,
             cx,
-        )
-        .on_ok(move |_, window, cx| {
-            view.update(cx, |this, cx| {
+            |this, window, cx| {
                 if let Some(text) = this.held_reply.take() {
                     this.reply_past_secret(text, window, cx);
                 }
-            })
-            .ok();
-            true
-        })
+            },
+        )
     }
 
     /// "Leave #design?" with the action named in the button.
     fn leave_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = UiTheme::read(cx).clone();
         let name: SharedString = match self.content.as_ref() {
             Some(RightPaneContent::ChannelInfo(channel)) => format!("#{}", channel.name).into(),
             _ => t!("pane-leave-this-channel"),
@@ -11200,55 +11170,37 @@ impl RightPaneView {
             _ => (false, None),
         };
         let mute_id = mute_id.filter(|_| private);
-        let handle = self.leave.clone();
-        let popup = dialog_popup("channel.leave.popup", t!("pane-leave-channel"), cx)
-            .child(
-                dialog_title("channel.leave.title", cx)
-                    .child(t!("pane-leave-title", name = name.to_string())),
-            )
-            .child(
-                dialog_description("channel.leave.description", cx).child(if private {
-                    t!("pane-leave-description-private")
-                } else {
-                    t!("pane-leave-description")
-                }),
-            )
-            .child(
-                actions_row(&theme)
-                    .child(
-                        alert_dialog_cancel("channel.leave.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("pane-leave-cancel")),
-                    )
-                    .when_some(mute_id, |row, channel| {
-                        row.child(
-                            outline("channel.leave.mute", t!("pane-leave-mute-instead")).on_click(
-                                cx.listener(move |this, _, window, cx| {
-                                    handle.close(window, cx);
-                                    this.mutate_info(|channel| channel.muted = true, cx);
-                                    cx.emit(RightPaneEvent::ToggleMute {
-                                        channel: channel.clone(),
-                                        muted: true,
-                                    });
-                                }),
-                            ),
-                        )
-                    })
-                    .child(
-                        alert_dialog_action("channel.leave.confirm")
-                            .variant(ButtonVariant::Destructive)
-                            .label(t!("pane-leave")),
-                    ),
-            );
-        let view = cx.entity().downgrade();
-        alert_dialog("channel.leave", &self.leave, popup, window, cx).on_ok(move |_, _, cx| {
-            view.update(cx, |this, cx| {
-                if let Some(RightPaneContent::ChannelInfo(channel)) = this.content.as_ref() {
-                    cx.emit(RightPaneEvent::Leave(channel.id.clone()));
-                }
-            })
-            .ok();
-            true
+        let mute = mute_id.map(|channel| {
+            outline("channel.leave.mute", t!("pane-leave-mute-instead"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.leave.close(window, cx);
+                    this.mutate_info(|channel| channel.muted = true, cx);
+                    cx.emit(RightPaneEvent::ToggleMute {
+                        channel: channel.clone(),
+                        muted: true,
+                    });
+                }))
+                .into_any_element()
+        });
+        Confirm {
+            id: "channel.leave".into(),
+            name: Some(t!("pane-leave-channel")),
+            title: t!("pane-leave-title", name = name.to_string()),
+            detail: if private {
+                t!("pane-leave-description-private")
+            } else {
+                t!("pane-leave-description")
+            },
+            cancel: t!("pane-leave-cancel"),
+            action: t!("pane-leave"),
+            destructive: true,
+            other: mute,
+            ..Default::default()
+        }
+        .ask(&self.leave, window, cx, |this, _, cx| {
+            if let Some(RightPaneContent::ChannelInfo(channel)) = this.content.as_ref() {
+                cx.emit(RightPaneEvent::Leave(channel.id.clone()));
+            }
         })
     }
 }

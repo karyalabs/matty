@@ -8,13 +8,11 @@ use gpui_kit::{
 };
 use std::sync::Arc;
 
-use crate::style::actions_row;
+use crate::confirm::Confirm;
 use crate::t;
 use crate::ui::{
-    alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
-    button::ButtonVariant,
     collapsible::ShowMore,
-    dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
+    dialog::DialogHandle,
     markdown::{
         CustomEmoji as CustomEmojiImages, EntityLinks, MarkdownBlocks, MarkdownImages,
         MarkdownView, markdown_with,
@@ -1171,7 +1169,6 @@ pub fn join_dialog(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    let theme = UiTheme::read(cx).clone();
     let title = offer.map_or_else(
         || t!("link-join-title-unknown"),
         |offer| t!("link-join-title", name = offer.name.to_string()),
@@ -1181,19 +1178,17 @@ pub fn join_dialog(
     } else {
         t!("link-join-channel")
     };
-    let popup = dialog_popup("link.join.popup", t!("link-join"), cx)
-        .child(dialog_title("link.join.title", cx).child(title))
-        .child(dialog_description("link.join.description", cx).child(what))
-        .child(
-            actions_row(&theme)
-                .child(
-                    alert_dialog_cancel("link.join.cancel")
-                        .variant(ButtonVariant::Outline)
-                        .label(t!("link-join-cancel")),
-                )
-                .child(alert_dialog_action("link.join.confirm").label(t!("link-join"))),
-        );
-    alert_dialog("link.join", handle, popup, window, cx).on_ok(move |_, window, cx| {
+    Confirm {
+        id: "link.join".into(),
+        name: Some(t!("link-join")),
+        title,
+        detail: what,
+        cancel: t!("link-join-cancel"),
+        action: t!("link-join"),
+        ..Default::default()
+    }
+    .show(handle, window, cx)
+    .on_ok(move |_, window, cx| {
         on_join(window, cx);
         true
     })

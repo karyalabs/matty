@@ -27,8 +27,6 @@ use crate::style::{
 };
 use crate::t;
 use crate::ui::{
-    alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
-    button::ButtonVariant,
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     input::{Textarea, TextareaState},
     menu::{MenuItem, MenuState},
@@ -768,48 +766,35 @@ impl ScheduledView {
 
     /// "Delete scheduled post" or "Send message now", naming where it goes.
     fn confirm_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = UiTheme::read(cx).clone();
         let (name, confirm) = self.confirming.as_ref().map_or_else(
             || (String::new(), Confirm::Delete),
             |(row, confirm)| (row.place.to_string(), *confirm),
         );
-        let (title, text, button, variant) = match confirm {
+        let (title, detail, action, destructive) = match confirm {
             Confirm::Delete => (
                 t!("scheduled-delete-title"),
                 t!("scheduled-delete-text", name = name),
                 t!("scheduled-delete-confirm"),
-                ButtonVariant::Destructive,
+                true,
             ),
             Confirm::Send => (
                 t!("scheduled-send-title"),
                 t!("scheduled-send-text", name = name),
                 t!("scheduled-send-confirm"),
-                ButtonVariant::Default,
+                false,
             ),
         };
-        let popup = dialog_popup("scheduled.confirm.popup", title.clone(), cx)
-            .child(dialog_title("scheduled.confirm.title", cx).child(title))
-            .child(dialog_description("scheduled.confirm.description", cx).child(text))
-            .child(
-                actions_row(&theme)
-                    .child(
-                        alert_dialog_cancel("scheduled.confirm.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("schedule-cancel")),
-                    )
-                    .child(
-                        alert_dialog_action("scheduled.confirm.ok")
-                            .variant(variant)
-                            .label(button),
-                    ),
-            );
-        let view = cx.entity().downgrade();
-        alert_dialog("scheduled.confirm", &self.confirm, popup, window, cx).on_ok(
-            move |_, _, cx| {
-                view.update(cx, |this, cx| this.confirmed(cx)).ok();
-                true
-            },
-        )
+        crate::confirm::Confirm {
+            id: "scheduled.confirm".into(),
+            title,
+            detail,
+            cancel: t!("schedule-cancel"),
+            action,
+            action_id: Some("scheduled.confirm.ok"),
+            destructive,
+            ..Default::default()
+        }
+        .ask(&self.confirm, window, cx, |this, _, cx| this.confirmed(cx))
     }
 
     fn open_actions(

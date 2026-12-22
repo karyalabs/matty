@@ -24,6 +24,7 @@ pub mod chrome;
 pub mod clock;
 pub mod composer_draft;
 pub mod composer_history;
+mod confirm;
 pub mod contrast;
 pub mod crash;
 pub mod custom_status;

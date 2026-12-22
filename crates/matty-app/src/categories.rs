@@ -6,12 +6,11 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
 };
 
+use crate::confirm::Confirm;
 use crate::style::{actions_row, outline, primary};
 use crate::t;
 use crate::ui::{
-    alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
-    button::ButtonVariant,
-    dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
+    dialog::{DialogHandle, dialog, dialog_popup, dialog_title},
     field::Field,
     input::{InputEvent, InputState},
     theme::UiTheme,
@@ -193,43 +192,25 @@ impl CategoryDialogs {
     }
 
     fn delete_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = UiTheme::read(cx).clone();
         let name = self
             .deleting
             .as_ref()
             .map(|(_, name)| name.clone())
             .unwrap_or_default();
-        let popup = dialog_popup("category.delete.popup", t!("category-delete-title"), cx)
-            .child(
-                dialog_title("category.delete.title", cx)
-                    .child(t!("category-delete-heading", name = name.to_string())),
-            )
-            .child(
-                dialog_description("category.delete.description", cx)
-                    .child(t!("category-delete-description")),
-            )
-            .child(
-                actions_row(&theme)
-                    .child(
-                        alert_dialog_cancel("category.delete.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("category-cancel")),
-                    )
-                    .child(
-                        alert_dialog_action("category.delete.confirm")
-                            .variant(ButtonVariant::Destructive)
-                            .label(t!("category-delete")),
-                    ),
-            );
-        let view = cx.entity().downgrade();
-        alert_dialog("category.delete", &self.delete, popup, window, cx).on_ok(move |_, _, cx| {
-            view.update(cx, |this, cx| {
-                if let Some((category_id, _)) = this.deleting.take() {
-                    cx.emit(CategoryEvent::Delete { category_id });
-                }
-            })
-            .ok();
-            true
+        Confirm {
+            id: "category.delete".into(),
+            name: Some(t!("category-delete-title")),
+            title: t!("category-delete-heading", name = name.to_string()),
+            detail: t!("category-delete-description"),
+            cancel: t!("category-cancel"),
+            action: t!("category-delete"),
+            destructive: true,
+            ..Default::default()
+        }
+        .ask(&self.delete, window, cx, |this, _, cx| {
+            if let Some((category_id, _)) = this.deleting.take() {
+                cx.emit(CategoryEvent::Delete { category_id });
+            }
         })
     }
 }

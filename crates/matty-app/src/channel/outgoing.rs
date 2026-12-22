@@ -2,16 +2,20 @@
 //! [`crate::priority`] and [`crate::scheduled`].
 
 use gpui_icons::LucideIcon;
-use gpui_kit::{AnyElement, AppContext as _, Context, Entity, SharedString, Window};
+use gpui_kit::{
+    AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
+    SharedString, Window,
+};
 
 use super::{
     ChannelCommand, ChannelEvent, ChannelView, Post, PostKind, PostStatus, format_bar, jump_date,
 };
 use crate::attachments::{PostFile, SendGate};
+use crate::confirm::Confirm;
 use crate::menu_commands;
 use crate::priority::{Choice, Features};
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
-use crate::style::{actions_row, id, link_xs, muted_icon, outline, row};
+use crate::style::{actions_row, link_xs, muted_icon, outline, row};
 use crate::t;
 use crate::ui::menu::MenuItem;
 
@@ -366,44 +370,39 @@ pub(crate) fn mentions_secret(text: &str) -> bool {
     SECRET.is_match(text)
 }
 
-/// A question asked before a message goes (#1492, #1504): its title,
-/// what it says, and its two buttons.
-pub(crate) struct CheckTexts {
-    pub title: SharedString,
-    pub description: SharedString,
-    pub back: SharedString,
-    pub send: SharedString,
+/// "Send without a file?" (#1492).
+pub(crate) fn ask_no_file(id: &'static str) -> Confirm {
+    Confirm {
+        id: id.into(),
+        title: t!("chan-no-file-title"),
+        detail: t!("chan-no-file-description"),
+        cancel: t!("chan-no-file-back"),
+        action: t!("chan-no-file-send"),
+        ..Default::default()
+    }
 }
 
-impl CheckTexts {
-    pub(crate) fn no_file() -> Self {
-        use crate::t;
-        Self {
-            title: t!("chan-no-file-title"),
-            description: t!("chan-no-file-description"),
-            back: t!("chan-no-file-back"),
-            send: t!("chan-no-file-send"),
-        }
+/// "You just sent this" (#1537).
+pub(crate) fn ask_duplicate(id: &'static str) -> Confirm {
+    Confirm {
+        id: id.into(),
+        title: t!("chan-duplicate-title"),
+        detail: t!("chan-duplicate-description"),
+        cancel: t!("chan-no-file-back"),
+        action: t!("chan-duplicate-send"),
+        ..Default::default()
     }
+}
 
-    pub(crate) fn duplicate() -> Self {
-        use crate::t;
-        Self {
-            title: t!("chan-duplicate-title"),
-            description: t!("chan-duplicate-description"),
-            back: t!("chan-no-file-back"),
-            send: t!("chan-duplicate-send"),
-        }
-    }
-
-    pub(crate) fn secret() -> Self {
-        use crate::t;
-        Self {
-            title: t!("chan-secret-title"),
-            description: t!("chan-secret-description"),
-            back: t!("chan-no-file-back"),
-            send: t!("chan-no-file-send"),
-        }
+/// "This looks like a secret" (#1504).
+pub(crate) fn ask_secret(id: &'static str) -> Confirm {
+    Confirm {
+        id: id.into(),
+        title: t!("chan-secret-title"),
+        detail: t!("chan-secret-description"),
+        cancel: t!("chan-no-file-back"),
+        action: t!("chan-no-file-send"),
+        ..Default::default()
     }
 }
 
@@ -568,54 +567,6 @@ pub(crate) fn fix_mention(text: &str, typed: &str, meant: &str) -> String {
     }
     fixed.push_str(&text[kept..]);
     fixed
-}
-
-/// The dialog for a question asked before a message goes; the caller
-/// says what OK does. `prefix` scopes its element ids.
-pub(crate) fn check_dialog(
-    prefix: &str,
-    handle: &crate::ui::dialog::DialogHandle,
-    texts: CheckTexts,
-    window: &mut Window,
-    cx: &mut gpui_kit::App,
-) -> crate::ui::alert_dialog::AlertDialog {
-    use crate::ui::{
-        alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
-        button::ButtonVariant,
-        dialog::{dialog_description, dialog_popup, dialog_title},
-        theme::UiTheme,
-    };
-    use gpui_kit::{ElementId, ParentElement as _, div};
-    if !handle.is_open() {
-        return alert_dialog(
-            ElementId::Name(prefix.to_string().into()),
-            handle,
-            div(),
-            window,
-            cx,
-        );
-    }
-    let id = |part: &str| id!("{prefix}.{part}");
-    let theme = UiTheme::read(cx).clone();
-    let popup = dialog_popup(id("popup"), texts.title.clone(), cx)
-        .child(dialog_title(id("title"), cx).child(texts.title))
-        .child(dialog_description(id("description"), cx).child(texts.description))
-        .child(
-            actions_row(&theme)
-                .child(
-                    alert_dialog_cancel(id("cancel"))
-                        .variant(ButtonVariant::Outline)
-                        .label(texts.back),
-                )
-                .child(alert_dialog_action(id("confirm")).label(texts.send)),
-        );
-    alert_dialog(
-        ElementId::Name(prefix.to_string().into()),
-        handle,
-        popup,
-        window,
-        cx,
-    )
 }
 
 /// Whether `text` says a file is attached (#1492), as Gmail's check
@@ -793,14 +744,6 @@ impl ChannelView {
         cx: &mut Context<Self>,
     ) -> impl gpui_kit::IntoElement + use<> {
         use crate::t;
-        use crate::ui::{
-            alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
-            button::ButtonVariant,
-            dialog::{dialog_description, dialog_popup, dialog_title},
-            theme::UiTheme,
-        };
-        use gpui_kit::ParentElement as _;
-        let theme = UiTheme::read(cx).clone();
         let members = self.model.as_ref().map_or(0, |channel| channel.members);
         let timezones = self.model.as_ref().map_or(0, |channel| channel.timezones);
         let groups = self
@@ -858,31 +801,25 @@ impl ChannelView {
                     }
                 })
             });
-        let popup = dialog_popup("channel.wide.popup", t!("chan-wide-label"), cx)
-            .child(dialog_title("channel.wide.title", cx).child(title))
-            .child(dialog_description("channel.wide.description", cx).child(description))
-            .children(away.map(|away| dialog_description("channel.wide.away", cx).child(away)))
-            .child(
-                actions_row(&theme)
-                    .child(
-                        alert_dialog_cancel("channel.wide.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("chan-cancel")),
-                    )
-                    .child(alert_dialog_action("channel.wide.confirm").label(t!("chan-wide-send"))),
-            );
-        let view = cx.entity().downgrade();
-        alert_dialog("channel.wide", &self.channel_wide, popup, window, cx).on_ok(
-            move |_, window, cx| {
-                view.update(cx, |this, cx| {
-                    if let Some(text) = this.held_send.take() {
-                        this.send_confirmed(text, window, cx);
-                    }
-                })
-                .ok();
-                true
-            },
-        )
+        Confirm {
+            id: "channel.wide".into(),
+            name: Some(t!("chan-wide-label")),
+            title,
+            detail: description,
+            cancel: t!("chan-cancel"),
+            action: t!("chan-wide-send"),
+            body: away.map(|away| {
+                crate::ui::dialog::dialog_description("channel.wide.away", cx)
+                    .child(away)
+                    .into_any_element()
+            }),
+            ..Default::default()
+        }
+        .ask(&self.channel_wide, window, cx, |this, window, cx| {
+            if let Some(text) = this.held_send.take() {
+                this.send_confirmed(text, window, cx);
+            }
+        })
     }
     /// "Send without a file?" (#1492): the message mentions an
     /// attachment and the tray is empty.
@@ -891,22 +828,10 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl gpui_kit::IntoElement + use<> {
-        let view = cx.entity().downgrade();
-        check_dialog(
-            "channel.no-file",
-            &self.no_attachment,
-            CheckTexts::no_file(),
-            window,
-            cx,
-        )
-        .on_ok(move |_, window, cx| {
-            view.update(cx, |this, cx| {
-                if let Some(text) = this.held_send.take() {
-                    this.send_checked(text, window, cx);
-                }
-            })
-            .ok();
-            true
+        ask_no_file("channel.no-file").ask(&self.no_attachment, window, cx, |this, window, cx| {
+            if let Some(text) = this.held_send.take() {
+                this.send_checked(text, window, cx);
+            }
         })
     }
 
@@ -917,22 +842,10 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl gpui_kit::IntoElement + use<> {
-        let view = cx.entity().downgrade();
-        check_dialog(
-            "channel.duplicate",
-            &self.duplicate,
-            CheckTexts::duplicate(),
-            window,
-            cx,
-        )
-        .on_ok(move |_, window, cx| {
-            view.update(cx, |this, cx| {
-                if let Some(text) = this.held_send.take() {
-                    this.send_past_duplicate(text, window, cx);
-                }
-            })
-            .ok();
-            true
+        ask_duplicate("channel.duplicate").ask(&self.duplicate, window, cx, |this, window, cx| {
+            if let Some(text) = this.held_send.take() {
+                this.send_past_duplicate(text, window, cx);
+            }
         })
     }
 
@@ -944,29 +857,20 @@ impl ChannelView {
         cx: &mut Context<Self>,
     ) -> impl gpui_kit::IntoElement + use<> {
         use crate::t;
-        let view = cx.entity().downgrade();
         let place = self.private_link.clone().unwrap_or_default();
-        check_dialog(
-            "channel.private-link",
-            &self.private_link_check,
-            CheckTexts {
-                title: t!("chan-private-link-title"),
-                description: t!("chan-private-link-description", place = place.to_string()),
-                back: t!("chan-no-file-back"),
-                send: t!("chan-private-link-send"),
-            },
-            window,
-            cx,
-        )
-        .on_ok(move |_, window, cx| {
-            view.update(cx, |this, cx| {
-                this.private_link = None;
-                if let Some(text) = this.held_send.take() {
-                    this.send_past_private_link(text, window, cx);
-                }
-            })
-            .ok();
-            true
+        Confirm {
+            id: "channel.private-link".into(),
+            title: t!("chan-private-link-title"),
+            detail: t!("chan-private-link-description", place = place.to_string()),
+            cancel: t!("chan-no-file-back"),
+            action: t!("chan-private-link-send"),
+            ..Default::default()
+        }
+        .ask(&self.private_link_check, window, cx, |this, window, cx| {
+            this.private_link = None;
+            if let Some(text) = this.held_send.take() {
+                this.send_past_private_link(text, window, cx);
+            }
         })
     }
 
@@ -978,60 +882,35 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl gpui_kit::IntoElement + use<> {
-        use crate::t;
-        use crate::ui::{
-            alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
-            dialog::{dialog_description, dialog_popup, dialog_title},
-            theme::UiTheme,
-        };
-        use gpui_kit::ParentElement as _;
         let (typed, meant) = self.mistyped.clone().unwrap_or_default();
-        let theme = UiTheme::read(cx).clone();
-        let title = t!("chan-mistyped-title", name = meant.clone());
-        let view = cx.entity().downgrade();
-        let popup = dialog_popup("channel.mistyped.popup", title.clone(), cx)
-            .child(dialog_title("channel.mistyped.title", cx).child(title))
-            .child(
-                dialog_description("channel.mistyped.description", cx)
-                    .child(t!("chan-mistyped-description", typed = typed.clone())),
-            )
-            .child(
-                actions_row(&theme)
-                    .child(
-                        alert_dialog_cancel("channel.mistyped.cancel")
-                            .label(t!("chan-no-file-back")),
-                    )
-                    .child(
-                        outline(
-                            "channel.mistyped.as-written",
-                            t!("chan-mistyped-as-written"),
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.mistyped_check.close(window, cx);
-                            this.mistyped = None;
-                            if let Some(text) = this.held_send.take() {
-                                this.send_past_mistyped(text, window, cx);
-                            }
-                        })),
-                    )
-                    .child(
-                        alert_dialog_action("channel.mistyped.fix")
-                            .label(t!("chan-mistyped-fix", name = meant)),
-                    ),
-            );
-        alert_dialog("channel.mistyped", &self.mistyped_check, popup, window, cx).on_ok(
-            move |_, window, cx| {
-                view.update(cx, |this, cx| {
-                    let fix = this.mistyped.take();
-                    if let (Some(text), Some((typed, meant))) = (this.held_send.take(), fix) {
-                        let fixed: SharedString = fix_mention(&text, &typed, &meant).into();
-                        this.send_past_mistyped(fixed, window, cx);
-                    }
-                })
-                .ok();
-                true
-            },
+        let as_written = outline(
+            "channel.mistyped.as-written",
+            t!("chan-mistyped-as-written"),
         )
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.mistyped_check.close(window, cx);
+            this.mistyped = None;
+            if let Some(text) = this.held_send.take() {
+                this.send_past_mistyped(text, window, cx);
+            }
+        }));
+        Confirm {
+            id: "channel.mistyped".into(),
+            title: t!("chan-mistyped-title", name = meant.clone()),
+            detail: t!("chan-mistyped-description", typed = typed),
+            cancel: t!("chan-no-file-back"),
+            action: t!("chan-mistyped-fix", name = meant),
+            action_id: Some("channel.mistyped.fix"),
+            other: Some(as_written.into_any_element()),
+            ..Default::default()
+        }
+        .ask(&self.mistyped_check, window, cx, |this, window, cx| {
+            let fix = this.mistyped.take();
+            if let (Some(text), Some((typed, meant))) = (this.held_send.take(), fix) {
+                let fixed: SharedString = fix_mention(&text, &typed, &meant).into();
+                this.send_past_mistyped(fixed, window, cx);
+            }
+        })
     }
 
     /// "Send to this channel?" (#1669): names the channel by its own
@@ -1043,7 +922,6 @@ impl ChannelView {
         cx: &mut Context<Self>,
     ) -> impl gpui_kit::IntoElement + use<> {
         use crate::t;
-        let view = cx.entity().downgrade();
         let name = self
             .model
             .as_ref()
@@ -1063,26 +941,25 @@ impl ChannelView {
             ),
             None => t!("chan-guard-description", channel = name.clone()),
         };
-        let texts = CheckTexts {
+        Confirm {
+            id: "channel.guard".into(),
             title: t!("chan-guard-title", channel = name.clone()),
-            description,
-            back: t!("chan-no-file-back"),
-            send: t!("chan-guard-send"),
-        };
-        check_dialog("channel.guard", &self.send_guard, texts, window, cx).on_ok(
-            move |_, window, cx| {
-                view.update(cx, |this, cx| match this.held_schedule.take() {
-                    Some(at) => this.schedule_past_guard(at, window, cx),
-                    None => {
-                        if let Some(text) = this.held_send.take() {
-                            this.send_past_guard(text, window, cx);
-                        }
-                    }
-                })
-                .ok();
-                true
-            },
-        )
+            detail: description,
+            cancel: t!("chan-no-file-back"),
+            action: t!("chan-guard-send"),
+            ..Default::default()
+        }
+        .ask(&self.send_guard, window, cx, |this, window, cx| match this
+            .held_schedule
+            .take()
+        {
+            Some(at) => this.schedule_past_guard(at, window, cx),
+            None => {
+                if let Some(text) = this.held_send.take() {
+                    this.send_past_guard(text, window, cx);
+                }
+            }
+        })
     }
 
     /// "This looks like a secret" (#1504): sends past it to the
@@ -1092,25 +969,15 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl gpui_kit::IntoElement + use<> {
-        let view = cx.entity().downgrade();
-        check_dialog(
-            "channel.secret",
-            &self.secret_check,
-            CheckTexts::secret(),
-            window,
-            cx,
-        )
-        .on_ok(move |_, window, cx| {
-            view.update(cx, |this, cx| match this.held_schedule.take() {
+        ask_secret("channel.secret").ask(&self.secret_check, window, cx, |this, window, cx| {
+            match this.held_schedule.take() {
                 Some(at) => this.schedule_unchecked(at, window, cx),
                 None => {
                     if let Some(text) = this.held_send.take() {
                         this.send_past_secret(text, window, cx);
                     }
                 }
-            })
-            .ok();
-            true
+            }
         })
     }
 

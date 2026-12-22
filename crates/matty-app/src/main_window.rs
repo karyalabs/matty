@@ -22,6 +22,7 @@ use crate::actions::{
     UploadFiles, ZoomIn, ZoomOut,
 };
 use crate::channel::{ChannelEvent, ChannelView};
+use crate::confirm::Confirm;
 use crate::directory::{BrowseView, CreateChannelView, DirectoryEvent, NewMessageView};
 use crate::drafts::{DraftsEvent, DraftsModel, DraftsView};
 use crate::live::{ChannelUpdate, Live};
@@ -34,9 +35,7 @@ use crate::settings::{
     SettingsChanged, SettingsStore, WindowGeometry, ZOOM_STEP,
 };
 use crate::sidebar::{SidebarEvent, SidebarModel, SidebarView, Step};
-use crate::style::{
-    self, TypeStyleExt as _, actions_row, ghost_icon, metrics, muted_icon, row, scaled,
-};
+use crate::style::{self, TypeStyleExt as _, ghost_icon, metrics, muted_icon, row, scaled};
 use crate::switcher::{Switcher, SwitcherEvent};
 use crate::teams::TeamsModel;
 use crate::threads::{ThreadsEvent, ThreadsModel, ThreadsView};
@@ -3490,35 +3489,29 @@ impl MainWindow {
             .as_ref()
             .is_some_and(|(_, mine)| *mine);
         let burning = self.burning.clone();
-        let main = cx.entity().downgrade();
-        crate::ui::alert_dialog::alert_dialog(
-            "burn.dialog",
-            &self.burn_dialog,
-            settings_pages::confirm_popup(
-                "burn",
-                crate::t!("burn-confirm-title"),
-                if mine {
-                    crate::t!("burn-confirm-sender")
-                } else {
-                    crate::t!("burn-confirm-receiver")
-                },
-                crate::t!("burn-confirm"),
-                cx,
-            ),
-            window,
-            cx,
-        )
-        .on_ok(move |_, _, cx| {
+        Confirm {
+            id: "burn".into(),
+            host: Some("burn.dialog".into()),
+            title: crate::t!("burn-confirm-title"),
+            detail: if mine {
+                crate::t!("burn-confirm-sender")
+            } else {
+                crate::t!("burn-confirm-receiver")
+            },
+            cancel: crate::t!("prefs-cancel"),
+            action: crate::t!("burn-confirm"),
+            destructive: true,
+            ..Default::default()
+        }
+        .ask(&self.burn_dialog, window, cx, move |this, _, cx| {
             if let Some((post, _)) = burning.borrow_mut().take() {
-                main.update(cx, |this, cx| match &this.live {
+                match &this.live {
                     Some(live) => live.send(matty_sync::Command::BurnPost {
                         post_id: post.to_string(),
                     }),
                     None => this.say_offline("delete the message", cx),
-                })
-                .ok();
+                }
             }
-            true
         })
     }
 
@@ -3534,26 +3527,20 @@ impl MainWindow {
             detail = format!("{detail} {}", crate::t!("move-thread-access"));
         }
         let moving = self.moving.clone();
-        let main = cx.entity().downgrade();
-        crate::ui::alert_dialog::alert_dialog(
-            "move-thread.dialog",
-            &self.move_thread_dialog,
-            settings_pages::confirm_popup(
-                "move-thread",
-                crate::t!("move-thread-title", name = name),
-                detail.into(),
-                crate::t!("move-thread-confirm"),
-                cx,
-            ),
-            window,
-            cx,
-        )
-        .on_ok(move |_, _, cx| {
+        Confirm {
+            id: "move-thread".into(),
+            host: Some("move-thread.dialog".into()),
+            title: crate::t!("move-thread-title", name = name),
+            detail: detail.into(),
+            cancel: crate::t!("prefs-cancel"),
+            action: crate::t!("move-thread-confirm"),
+            destructive: true,
+            ..Default::default()
+        }
+        .ask(&self.move_thread_dialog, window, cx, move |this, _, cx| {
             if let Some(moving) = moving.borrow_mut().take() {
-                main.update(cx, |this, cx| this.move_thread(moving, cx))
-                    .ok();
+                this.move_thread(moving, cx);
             }
-            true
         })
     }
 
@@ -9921,104 +9908,51 @@ impl MainWindow {
     }
 
     fn mark_all_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::ui::alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel};
-        use crate::ui::dialog::{dialog_description, dialog_title};
-        let theme = UiTheme::read(cx).clone();
-        let main = cx.entity().downgrade();
-        let quiet = self.mark_all_quiet;
         let shortcut = crate::actions::shortcut_for("Mark all read").unwrap_or_default();
-        let title = crate::t!("mark-all-read-title");
-        let popup = dialog_popup("mark-all-read.popup", title.clone(), cx)
-            .child(dialog_title("mark-all-read.title", cx).child(title))
-            .child(
-                dialog_description("mark-all-read.description", cx).child(crate::t!(
-                    "mark-all-read-detail",
-                    shortcut = shortcut.to_string()
-                )),
-            )
-            .child({
-                let main = main.clone();
+        Confirm {
+            id: "mark-all-read".into(),
+            host: Some("mark-all-read.dialog".into()),
+            title: crate::t!("mark-all-read-title"),
+            detail: crate::t!("mark-all-read-detail", shortcut = shortcut.to_string()),
+            cancel: crate::t!("prefs-cancel"),
+            action: crate::t!("mark-all-read-confirm"),
+            body: Some(
                 crate::ui::field::Field::from_control(
                     "mark-all-read.quiet",
                     crate::ui::checkbox::Checkbox::new("mark-all-read.quiet.box")
-                        .checked(quiet)
-                        .on_change(move |&next, _, cx| {
-                            main.update(cx, |this, cx| {
-                                this.mark_all_quiet = next;
-                                cx.notify();
-                            })
-                            .ok();
-                        }),
+                        .checked(self.mark_all_quiet)
+                        .on_change(cx.listener(|this, &next, _, cx| {
+                            this.mark_all_quiet = next;
+                            cx.notify();
+                        })),
                 )
                 .label(crate::t!("mark-all-read-quiet"))
-            })
-            .child(
-                actions_row(&theme)
-                    .child(
-                        alert_dialog_cancel("mark-all-read.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(crate::t!("prefs-cancel")),
-                    )
-                    .child(
-                        alert_dialog_action("mark-all-read.confirm")
-                            .label(crate::t!("mark-all-read-confirm")),
-                    ),
-            );
-        alert_dialog(
-            "mark-all-read.dialog",
-            &self.mark_all_dialog,
-            popup,
-            window,
-            cx,
-        )
-        .on_ok(move |_, _, cx| {
-            main.update(cx, |this, cx| {
-                if this.mark_all_quiet {
-                    SettingsStore::global(cx).update(cx, |store, cx| {
-                        store.update(cx, |settings| settings.ask_mark_all_read = false)
-                    });
-                }
-                this.mark_all_read(cx);
-            })
-            .ok();
-            true
+                .into_any_element(),
+            ),
+            ..Default::default()
+        }
+        .ask(&self.mark_all_dialog, window, cx, move |this, _, cx| {
+            if this.mark_all_quiet {
+                SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(cx, |settings| settings.ask_mark_all_read = false)
+                });
+            }
+            this.mark_all_read(cx);
         })
     }
 
     fn close_read_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::ui::alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel};
-        use crate::ui::dialog::{dialog_description, dialog_title};
-        let theme = UiTheme::read(cx).clone();
-        let main = cx.entity().downgrade();
-        let title = crate::t!("close-read-title", count = self.closing_read.len());
-        let popup = dialog_popup("close-read.popup", title.clone(), cx)
-            .child(dialog_title("close-read.title", cx).child(title))
-            .child(
-                dialog_description("close-read.description", cx)
-                    .child(crate::t!("close-read-detail")),
-            )
-            .child(
-                actions_row(&theme)
-                    .child(
-                        alert_dialog_cancel("close-read.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(crate::t!("prefs-cancel")),
-                    )
-                    .child(
-                        alert_dialog_action("close-read.confirm")
-                            .label(crate::t!("close-read-confirm")),
-                    ),
-            );
-        alert_dialog(
-            "close-read.dialog",
-            &self.close_read_dialog,
-            popup,
-            window,
-            cx,
-        )
-        .on_ok(move |_, _, cx| {
-            main.update(cx, |this, cx| this.close_read(cx)).ok();
-            true
+        Confirm {
+            id: "close-read".into(),
+            host: Some("close-read.dialog".into()),
+            title: crate::t!("close-read-title", count = self.closing_read.len()),
+            detail: crate::t!("close-read-detail"),
+            cancel: crate::t!("prefs-cancel"),
+            action: crate::t!("close-read-confirm"),
+            ..Default::default()
+        }
+        .ask(&self.close_read_dialog, window, cx, move |this, _, cx| {
+            this.close_read(cx);
         })
     }
 
@@ -10100,70 +10034,47 @@ impl MainWindow {
     /// The official client's "Your status is set to Away" prompt at
     /// sign-in, for a status the user set themselves.
     fn reset_status_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::ui::alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel};
-        use crate::ui::dialog::{dialog_description, dialog_title};
-        let theme = UiTheme::read(cx).clone();
         let main = cx.entity().downgrade();
         let from = crate::account::presence_label(self.reset_from);
         let online = crate::account::presence_label(crate::sidebar::Presence::Online);
-        let title = crate::t!("reset-status-title", status = from.to_string());
-        let popup = dialog_popup("reset-status.popup", title.clone(), cx)
-            .child(dialog_title("reset-status.title", cx).child(title))
-            .child(
-                dialog_description("reset-status.description", cx).child(crate::t!(
-                    "reset-status-detail",
-                    status = online.to_string()
-                )),
-            )
-            .child({
-                let main = main.clone();
+        let keep = main.clone();
+        Confirm {
+            id: "reset-status".into(),
+            host: Some("reset-status.dialog".into()),
+            title: crate::t!("reset-status-title", status = from.to_string()),
+            detail: crate::t!("reset-status-detail", status = online.to_string()),
+            cancel: crate::t!("reset-status-keep", status = from.to_string()),
+            action: crate::t!("reset-status-confirm", status = online.to_string()),
+            body: Some(
                 crate::ui::field::Field::from_control(
                     "reset-status.quiet",
                     crate::ui::checkbox::Checkbox::new("reset-status.quiet.box")
                         .checked(self.reset_quiet)
-                        .on_change(move |&next, _, cx| {
-                            main.update(cx, |this, cx| {
-                                this.reset_quiet = next;
-                                cx.notify();
-                            })
-                            .ok();
-                        }),
+                        .on_change(cx.listener(|this, &next, _, cx| {
+                            this.reset_quiet = next;
+                            cx.notify();
+                        })),
                 )
                 .label(crate::t!("reset-status-quiet"))
+                .into_any_element(),
+            ),
+            ..Default::default()
+        }
+        .ask(&self.reset_dialog, window, cx, move |this, _, cx| {
+            if this.reset_quiet {
+                this.save_auto_reset(true);
+            }
+            this.go_online(cx);
+        })
+        .on_cancel(move |_, _, cx| {
+            keep.update(cx, |this, _| {
+                if this.reset_quiet {
+                    this.save_auto_reset(false);
+                }
             })
-            .child(
-                actions_row(&theme)
-                    .child(
-                        alert_dialog_cancel("reset-status.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(crate::t!("reset-status-keep", status = from.to_string())),
-                    )
-                    .child(alert_dialog_action("reset-status.confirm").label(crate::t!(
-                        "reset-status-confirm",
-                        status = online.to_string()
-                    ))),
-            );
-        let keep = main.clone();
-        alert_dialog("reset-status.dialog", &self.reset_dialog, popup, window, cx)
-            .on_ok(move |_, _, cx| {
-                main.update(cx, |this, cx| {
-                    if this.reset_quiet {
-                        this.save_auto_reset(true);
-                    }
-                    this.go_online(cx);
-                })
-                .ok();
-                true
-            })
-            .on_cancel(move |_, _, cx| {
-                keep.update(cx, |this, _| {
-                    if this.reset_quiet {
-                        this.save_auto_reset(false);
-                    }
-                })
-                .ok();
-                true
-            })
+            .ok();
+            true
+        })
     }
 
     /// Checks again a second after a post arrives in the open channel, so a
@@ -12194,27 +12105,26 @@ impl MainWindow {
             .map(|(_, name)| name.to_string())
             .unwrap_or_default();
         let leaving = self.leaving.clone();
-        let main = cx.entity().downgrade();
-        let leave = crate::ui::alert_dialog::alert_dialog(
-            "leave-team.dialog",
+        let leave = Confirm {
+            id: "leave-team".into(),
+            host: Some("leave-team.dialog".into()),
+            title: crate::t!("teams-leave-title", team = name),
+            detail: crate::t!("teams-leave-detail"),
+            cancel: crate::t!("prefs-cancel"),
+            action: crate::t!("teams-leave-confirm"),
+            destructive: true,
+            ..Default::default()
+        }
+        .ask(
             &self.leave_team_dialog,
-            settings_pages::confirm_popup(
-                "leave-team",
-                crate::t!("teams-leave-title", team = name),
-                crate::t!("teams-leave-detail"),
-                crate::t!("teams-leave-confirm"),
-                cx,
-            ),
             window,
             cx,
-        )
-        .on_ok(move |_, window, cx| {
-            if let Some((team, _)) = leaving.borrow_mut().take() {
-                main.update(cx, |this, cx| this.leave_team(team, window, cx))
-                    .ok();
-            }
-            true
-        });
+            move |this, window, cx| {
+                if let Some((team, _)) = leaving.borrow_mut().take() {
+                    this.leave_team(team, window, cx);
+                }
+            },
+        );
         div()
             .child(dialog(
                 "join-team",

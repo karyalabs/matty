@@ -21,6 +21,7 @@ use super::settings_view::PageSelects;
 use super::{MainWindow, TEXT_SIZES};
 use crate::actions::{self, Platform};
 use crate::clock::DateStyle;
+use crate::confirm::Confirm;
 use crate::dnd;
 use crate::mattermost_theme::ServerThemes;
 use crate::settings::{
@@ -780,6 +781,93 @@ fn find<'a>(preferences: &'a [Preference], category: &str, name: &str) -> Option
         .map(|p| p.value.as_str())
 }
 
+/// A yes or no setting that the account keeps as a preference.
+pub(crate) struct Synced {
+    category: &'static str,
+    name: &'static str,
+    /// What the server holds for on and for off.
+    on: &'static str,
+    off: &'static str,
+    /// What any other value means: the web app's default.
+    otherwise: bool,
+    is: fn(&Settings) -> bool,
+    set: fn(&mut Settings, bool),
+}
+
+impl Synced {
+    fn read(&self, value: &str) -> bool {
+        value == self.on || (self.otherwise && value != self.off)
+    }
+
+    fn preference(&self, settings: &Settings) -> Preference {
+        let value = if (self.is)(settings) {
+            self.on
+        } else {
+            self.off
+        };
+        preference(self.category, self.name, value)
+    }
+}
+
+/// One row per [`Synced`]: its field of [`Settings`], the preference, the
+/// values for on and off, and what any other value means.
+macro_rules! synced {
+    ($($(#[$doc:meta])* $switch:ident: $field:ident, $category:ident, $name:literal, $on:literal, $off:literal, $otherwise:literal;)+) => {
+        $($(#[$doc])* pub(crate) const $switch: Synced = Synced {
+            category: $category,
+            name: $name,
+            on: $on,
+            off: $off,
+            otherwise: $otherwise,
+            is: |settings| settings.$field,
+            set: |settings, on| settings.$field = on,
+        };)+
+        const SYNCED: &[Synced] = &[$($switch),+];
+    };
+}
+
+synced! {
+    /// Whether link previews start collapsed.
+    COLLAPSE_PREVIEWS: collapse_previews, DISPLAY, "collapse_previews", "true", "false", false;
+    /// Whether website link previews show.
+    LINK_PREVIEWS: link_previews, DISPLAY, "link_previews", "true", "false", true;
+    /// Whether joins and leaves show.
+    JOIN_LEAVE: join_leave, ADVANCED, "join_leave", "true", "false", true;
+    /// One-click reactions in the hover bar.
+    QUICK_REACTIONS: quick_reactions, DISPLAY, "one_click_reactions_enabled", "true", "false", true;
+    /// Where an unread channel opens.
+    OPEN_AT_NEWEST: open_at_newest, ADVANCED, "unread_scroll_position", "start_from_newest", "start_from_left_off", false;
+    /// Rendering Markdown in messages.
+    FORMATTING: formatting, ADVANCED, "formatting", "true", "false", true;
+    /// Emoticons as emoji.
+    EMOTICONS: emoticons, DISPLAY, "render_emoticons_as_emoji", "true", "false", true;
+    /// Syncing drafts to the server.
+    SYNC_DRAFTS: sync_drafts, ADVANCED, "sync_drafts", "true", "false", true;
+    /// Opening a thread with a click on a message.
+    CLICK_TO_REPLY: click_to_reply, DISPLAY, "click_to_reply", "true", "false", true;
+    /// Centered rather than full width messages.
+    CENTERED: centered, DISPLAY, "channel_display_mode", "centered", "full", false;
+    /// Colored names in compact messages.
+    COLORIZE_NAMES: colorize_names, DISPLAY, "colorize_usernames", "true", "false", true;
+    /// Availability on message avatars.
+    AVATAR_STATUS: avatar_status, DISPLAY, "availability_status_on_posts", "true", "false", true;
+    /// The sidebar's Unreads section.
+    UNREAD_SECTION: unread_section, SIDEBAR, "show_unread_section", "true", "false", false;
+}
+
+/// Whether a local setting is on, and what changes it.
+type Flag = (bool, fn(&mut Settings, bool));
+
+/// A local switch's value and how to change it: `flag!(settings.tint_own)`.
+macro_rules! flag {
+    ($settings:ident.$($field:tt)+) => {
+        (
+            $settings.$($field)+,
+            |settings: &mut Settings, on| settings.$($field)+ = on,
+        )
+    };
+}
+
 /// Takes the account's message display, clock, name format and send key
 /// from `preferences` into `settings`. A preference the user never set on
 /// the server leaves the local choice as it is.
@@ -796,47 +884,13 @@ pub(crate) fn mirror(preferences: &[Preference], settings: &mut Settings) {
             _ => ClockFormat::TwelveHour,
         };
     }
-    if let Some(value) = find(preferences, DISPLAY, "collapse_previews") {
-        settings.collapse_previews = value == "true";
+    for switch in SYNCED {
+        if let Some(value) = find(preferences, switch.category, switch.name) {
+            (switch.set)(settings, switch.read(value));
+        }
     }
     if let Some(value) = find(preferences, "notifications", "email_interval") {
         settings.email_interval = value.parse().unwrap_or(30);
-    }
-    if let Some(value) = find(preferences, DISPLAY, "link_previews") {
-        settings.link_previews = value != "false";
-    }
-    if let Some(value) = find(preferences, ADVANCED, "join_leave") {
-        settings.join_leave = value != "false";
-    }
-    if let Some(value) = find(preferences, DISPLAY, "one_click_reactions_enabled") {
-        settings.quick_reactions = value != "false";
-    }
-    if let Some(value) = find(preferences, ADVANCED, "unread_scroll_position") {
-        settings.open_at_newest = value == "start_from_newest";
-    }
-    if let Some(value) = find(preferences, ADVANCED, "formatting") {
-        settings.formatting = value != "false";
-    }
-    if let Some(value) = find(preferences, DISPLAY, "render_emoticons_as_emoji") {
-        settings.emoticons = value != "false";
-    }
-    if let Some(value) = find(preferences, ADVANCED, "sync_drafts") {
-        settings.sync_drafts = value != "false";
-    }
-    if let Some(value) = find(preferences, DISPLAY, "click_to_reply") {
-        settings.click_to_reply = value != "false";
-    }
-    if let Some(value) = find(preferences, DISPLAY, "channel_display_mode") {
-        settings.centered = value == "centered";
-    }
-    if let Some(value) = find(preferences, DISPLAY, "colorize_usernames") {
-        settings.colorize_names = value != "false";
-    }
-    if let Some(value) = find(preferences, DISPLAY, "availability_status_on_posts") {
-        settings.avatar_status = value != "false";
-    }
-    if let Some(value) = find(preferences, SIDEBAR, "show_unread_section") {
-        settings.unread_section = value == "true";
     }
     if let Some(limit) = find(preferences, SIDEBAR, "limit_visible_dms_gms")
         .and_then(|value| value.trim().parse().ok())
@@ -878,133 +932,12 @@ pub(crate) fn display_preference(display: MessageDisplay) -> Vec<Preference> {
     vec![preference(DISPLAY, "message_display", value)]
 }
 
-/// The server preference for whether link previews start collapsed.
-pub(crate) fn collapse_previews_preference(collapsed: bool) -> Vec<Preference> {
-    vec![preference(
-        DISPLAY,
-        "collapse_previews",
-        if collapsed { "true" } else { "false" },
-    )]
-}
-
-/// The server preference for whether website link previews show.
-pub(crate) fn link_previews_preference(on: bool) -> Vec<Preference> {
-    vec![preference(
-        DISPLAY,
-        "link_previews",
-        if on { "true" } else { "false" },
-    )]
-}
-
 /// The server preference for how often notification emails come.
 pub(crate) fn email_interval_preference(seconds: u32) -> Vec<Preference> {
     vec![preference(
         "notifications",
         "email_interval",
         &seconds.to_string(),
-    )]
-}
-
-/// The server preference for showing joins and leaves.
-pub(crate) fn join_leave_preference(on: bool) -> Vec<Preference> {
-    vec![preference(
-        ADVANCED,
-        "join_leave",
-        if on { "true" } else { "false" },
-    )]
-}
-
-/// The server preference for one-click reactions in the hover bar.
-pub(crate) fn quick_reactions_preference(on: bool) -> Vec<Preference> {
-    vec![preference(
-        DISPLAY,
-        "one_click_reactions_enabled",
-        if on { "true" } else { "false" },
-    )]
-}
-
-/// The server preference for where an unread channel opens.
-pub(crate) fn open_at_newest_preference(newest: bool) -> Vec<Preference> {
-    vec![preference(
-        ADVANCED,
-        "unread_scroll_position",
-        if newest {
-            "start_from_newest"
-        } else {
-            "start_from_left_off"
-        },
-    )]
-}
-
-/// The server preference for rendering Markdown in messages.
-pub(crate) fn formatting_preference(on: bool) -> Vec<Preference> {
-    vec![preference(
-        ADVANCED,
-        "formatting",
-        if on { "true" } else { "false" },
-    )]
-}
-
-/// The server preference for showing emoticons as emoji.
-pub(crate) fn emoticons_preference(on: bool) -> Vec<Preference> {
-    vec![preference(
-        DISPLAY,
-        "render_emoticons_as_emoji",
-        if on { "true" } else { "false" },
-    )]
-}
-
-/// The server preference for syncing drafts to the server.
-pub(crate) fn sync_drafts_preference(on: bool) -> Vec<Preference> {
-    vec![preference(
-        ADVANCED,
-        "sync_drafts",
-        if on { "true" } else { "false" },
-    )]
-}
-
-/// The server preference for opening a thread with a click on a message.
-pub(crate) fn click_to_reply_preference(on: bool) -> Vec<Preference> {
-    vec![preference(
-        DISPLAY,
-        "click_to_reply",
-        if on { "true" } else { "false" },
-    )]
-}
-
-/// The server preference for full width or centered messages.
-pub(crate) fn centered_preference(centered: bool) -> Vec<Preference> {
-    vec![preference(
-        DISPLAY,
-        "channel_display_mode",
-        if centered { "centered" } else { "full" },
-    )]
-}
-
-/// The server preference for colored names in compact messages.
-pub(crate) fn colorize_names_preference(on: bool) -> Vec<Preference> {
-    vec![preference(
-        DISPLAY,
-        "colorize_usernames",
-        if on { "true" } else { "false" },
-    )]
-}
-
-/// The server preference for availability on message avatars.
-pub(crate) fn avatar_status_preference(on: bool) -> Vec<Preference> {
-    vec![preference(
-        DISPLAY,
-        "availability_status_on_posts",
-        if on { "true" } else { "false" },
-    )]
-}
-
-/// The server preference for the sidebar's Unreads section.
-pub(crate) fn unread_section_preference(on: bool) -> Vec<Preference> {
-    vec![preference(
-        SIDEBAR,
-        "show_unread_section",
-        if on { "true" } else { "false" },
     )]
 }
 
@@ -1069,6 +1002,15 @@ impl MainWindow {
         self.send(matty_sync::Command::SetPreferences {
             preferences: preferences(&after),
         });
+    }
+
+    /// Turns a [`Synced`] setting on or off, here and on the server.
+    pub(super) fn set_switch(&mut self, switch: &'static Synced, on: bool, cx: &mut Context<Self>) {
+        self.set_synced(
+            |settings| (switch.set)(settings, on),
+            |settings| vec![switch.preference(settings)],
+            cx,
+        );
     }
 
     /// Takes the account's settings the server sent into the local file.
@@ -1712,15 +1654,13 @@ impl MainWindow {
                 "preferences.paused-summary",
                 t!("prefs-paused-summary"),
                 t!("prefs-paused-summary-detail"),
-                settings.paused_summary,
-                |s, v| s.paused_summary = v,
+                flag!(settings.paused_summary),
             ))
             .row(self.local_row(
                 "preferences.away-summary",
                 t!("prefs-away-summary"),
                 t!("prefs-away-summary-detail"),
-                settings.away_summary,
-                |s, v| s.away_summary = v,
+                flag!(settings.away_summary),
             ))
             .row(
                 Row::new(
@@ -1735,8 +1675,7 @@ impl MainWindow {
                 "preferences.reply-reminders.direct",
                 t!("prefs-direct-reminder"),
                 t!("prefs-direct-reminder-detail"),
-                settings.direct_reminder,
-                |s, v| s.direct_reminder = v,
+                flag!(settings.direct_reminder),
             ))
         } else {
             group
@@ -1757,8 +1696,7 @@ impl MainWindow {
                     "preferences.reply-reminders.questions",
                     t!("prefs-remind-questions"),
                     t!("prefs-remind-questions-detail"),
-                    settings.remind_questions,
-                    |s, v| s.remind_questions = v,
+                    flag!(settings.remind_questions),
                 )
                 .also(t!("prefs-reminders"))
                 .rare(settings.remind_questions != usual.remind_questions),
@@ -2078,8 +2016,7 @@ impl MainWindow {
             .control(self.local_switch(
                 "preferences.quiet-hours.switch",
                 label,
-                quiet.on,
-                |s, v| s.quiet_hours.on = v,
+                (quiet.on, |s, v| s.quiet_hours.on = v),
             ));
         if !quiet.on {
             return vec![schedule];
@@ -2147,8 +2084,7 @@ impl MainWindow {
                 "preferences.quiet-hours.show-dnd",
                 t!("prefs-quiet-hours-show-dnd"),
                 t!("prefs-quiet-hours-show-dnd-detail"),
-                quiet.show_dnd,
-                |s, v| s.quiet_hours.show_dnd = v,
+                (quiet.show_dnd, |s, v| s.quiet_hours.show_dnd = v),
             )
             .rare(quiet.show_dnd),
         ]
@@ -2162,16 +2098,14 @@ impl MainWindow {
                 "preferences.sharing-quiet",
                 t!("prefs-sharing-quiet"),
                 t!("prefs-sharing-quiet-detail"),
-                settings.sharing_quiet,
-                |s, v| s.sharing_quiet = v,
+                flag!(settings.sharing_quiet),
             )
             .rare(settings.sharing_quiet != usual.sharing_quiet),
             self.local_row(
                 "preferences.sharing-hides-direct",
                 t!("prefs-sharing-hides-direct"),
                 t!("prefs-sharing-hides-direct-detail"),
-                settings.sharing_hides_direct,
-                |s, v| s.sharing_hides_direct = v,
+                flag!(settings.sharing_hides_direct),
             )
             .rare(settings.sharing_hides_direct != usual.sharing_hides_direct),
         ]
@@ -2255,13 +2189,29 @@ impl MainWindow {
         id: &'static str,
         title: SharedString,
         detail: SharedString,
-        checked: bool,
-        write: fn(&mut Settings, bool),
+        flag: Flag,
     ) -> Row {
         let switch = SharedString::from(format!("{id}.switch"));
         Row::new(id, title.clone())
             .description(detail)
-            .control(self.local_switch(switch, title, checked, write))
+            .control(self.local_switch(switch, title, flag))
+    }
+
+    /// A row with a switch for a setting the account keeps.
+    fn synced_row(
+        &self,
+        id: &'static str,
+        title: SharedString,
+        detail: SharedString,
+        switch: &'static Synced,
+        cx: &Context<Self>,
+    ) -> Row {
+        Row::new(id, title.clone()).description(detail).control(
+            Switch::new(id!("{id}.switch"))
+                .checked((switch.is)(self.settings.read(cx).get()))
+                .aria_label(title)
+                .on_change(cx.listener(move |this, &on, _, cx| this.set_switch(switch, on, cx))),
+        )
     }
 
     /// A switch for a local setting.
@@ -2269,8 +2219,7 @@ impl MainWindow {
         &self,
         id: impl Into<gpui_kit::ElementId>,
         label: SharedString,
-        checked: bool,
-        write: fn(&mut Settings, bool),
+        (checked, write): Flag,
     ) -> Switch {
         let store = self.settings.clone();
         Switch::new(id)
@@ -2307,41 +2256,30 @@ impl MainWindow {
             .or_else(dirs::download_dir)
             .map(|path| SharedString::from(path.display().to_string()))
             .unwrap_or_else(|| t!("prefs-download-folder-default"));
-        let mut startup = Group::new("preferences.startup", t!("prefs-window")).row(
-            Row::new("preferences.launch-at-login", t!("prefs-launch-at-login"))
-                .description(t!("prefs-launch-at-login-detail"))
-                .control(self.local_switch(
-                    "preferences.launch-at-login.switch",
-                    t!("prefs-launch-at-login"),
-                    settings.launch_at_login,
-                    |s, v| s.launch_at_login = v,
-                )),
-        );
+        let mut startup =
+            Group::new("preferences.startup", t!("prefs-window")).row(self.local_row(
+                "preferences.launch-at-login",
+                t!("prefs-launch-at-login"),
+                t!("prefs-launch-at-login-detail"),
+                flag!(settings.launch_at_login),
+            ));
         if settings.launch_at_login {
-            startup = startup.row(
-                Row::new("preferences.launch-minimized", t!("prefs-launch-minimized"))
-                    .description(t!("prefs-launch-minimized-detail"))
-                    .control(self.local_switch(
-                        "preferences.launch-minimized.switch",
-                        t!("prefs-launch-minimized"),
-                        settings.launch_minimized,
-                        |s, v| s.launch_minimized = v,
-                    )),
-            );
+            startup = startup.row(self.local_row(
+                "preferences.launch-minimized",
+                t!("prefs-launch-minimized"),
+                t!("prefs-launch-minimized-detail"),
+                flag!(settings.launch_minimized),
+            ));
         }
         // macOS keeps Matty in the dock when its window closes, so only
         // Linux and Windows have a tray to keep it in.
         if !cfg!(target_os = "macos") {
-            startup = startup.row(
-                Row::new("preferences.close-to-tray", t!("prefs-close-to-tray"))
-                    .description(t!("prefs-close-to-tray-detail"))
-                    .control(self.local_switch(
-                        "preferences.close-to-tray.switch",
-                        t!("prefs-close-to-tray"),
-                        settings.close_to_tray,
-                        |s, v| s.close_to_tray = v,
-                    )),
-            );
+            startup = startup.row(self.local_row(
+                "preferences.close-to-tray",
+                t!("prefs-close-to-tray"),
+                t!("prefs-close-to-tray-detail"),
+                flag!(settings.close_to_tray),
+            ));
         }
         let files = Group::new("preferences.files", t!("prefs-files")).row(
             Row::new("preferences.download-folder", t!("prefs-download-folder"))
@@ -2413,16 +2351,12 @@ impl MainWindow {
             ),
         );
         if updates_itself {
-            updates = updates.row(
-                Row::new("preferences.auto-updates", t!("prefs-auto-updates"))
-                    .description(t!("prefs-auto-updates-detail"))
-                    .control(self.local_switch(
-                        "preferences.auto-updates.switch",
-                        t!("prefs-auto-updates"),
-                        settings.check_updates_automatically,
-                        |s, v| s.check_updates_automatically = v,
-                    )),
-            );
+            updates = updates.row(self.local_row(
+                "preferences.auto-updates",
+                t!("prefs-auto-updates"),
+                t!("prefs-auto-updates-detail"),
+                flag!(settings.check_updates_automatically),
+            ));
         }
         let updates = updates.row(
             Row::new("preferences.update-channel", t!("prefs-update-channel"))
@@ -2448,8 +2382,9 @@ impl MainWindow {
                         self.local_switch(
                             "preferences.usage-count.switch",
                             t!("prefs-usage-count"),
-                            settings.usage_count && blocked_by.is_none(),
-                            |s, v| s.usage_count = v,
+                            (settings.usage_count && blocked_by.is_none(), |s, v| {
+                                s.usage_count = v
+                            }),
                         )
                         .disabled(blocked_by.is_some()),
                     ),
@@ -2617,150 +2552,6 @@ impl MainWindow {
             window,
             cx,
         );
-        let show_previews = Switch::new("preferences.link-previews.switch")
-            .checked(settings.link_previews)
-            .aria_label(t!("prefs-link-previews"))
-            .on_change({
-                let view = view.clone();
-                move |&next, _, cx| {
-                    view.update(cx, |this, cx| {
-                        this.set_synced(
-                            |s| s.link_previews = next,
-                            |s| link_previews_preference(s.link_previews),
-                            cx,
-                        )
-                    })
-                    .ok();
-                }
-            });
-        let previews = Switch::new("preferences.collapse-previews.switch")
-            .checked(settings.collapse_previews)
-            .aria_label(t!("prefs-collapse-previews"))
-            .on_change({
-                let view = view.clone();
-                move |&next, _, cx| {
-                    view.update(cx, |this, cx| {
-                        this.set_synced(
-                            |s| s.collapse_previews = next,
-                            |s| collapse_previews_preference(s.collapse_previews),
-                            cx,
-                        )
-                    })
-                    .ok();
-                }
-            });
-        let join_leave = Switch::new("preferences.join-leave.switch")
-            .checked(settings.join_leave)
-            .aria_label(t!("prefs-join-leave"))
-            .on_change({
-                let view = view.clone();
-                move |&next, _, cx| {
-                    view.update(cx, |this, cx| {
-                        this.set_synced(
-                            |s| s.join_leave = next,
-                            |s| join_leave_preference(s.join_leave),
-                            cx,
-                        )
-                    })
-                    .ok();
-                }
-            });
-        let quick_reactions = Switch::new("preferences.quick-reactions.switch")
-            .checked(settings.quick_reactions)
-            .aria_label(t!("prefs-quick-reactions"))
-            .on_change({
-                let view = view.clone();
-                move |&next, _, cx| {
-                    view.update(cx, |this, cx| {
-                        this.set_synced(
-                            |s| s.quick_reactions = next,
-                            |s| quick_reactions_preference(s.quick_reactions),
-                            cx,
-                        )
-                    })
-                    .ok();
-                }
-            });
-        let colorize_names = Switch::new("preferences.colorize-names.switch")
-            .checked(settings.colorize_names)
-            .aria_label(t!("prefs-colorize-names"))
-            .on_change({
-                let view = view.clone();
-                move |&next, _, cx| {
-                    view.update(cx, |this, cx| {
-                        this.set_synced(
-                            |s| s.colorize_names = next,
-                            |s| colorize_names_preference(s.colorize_names),
-                            cx,
-                        )
-                    })
-                    .ok();
-                }
-            });
-        let formatting = Switch::new("preferences.formatting.switch")
-            .checked(settings.formatting)
-            .aria_label(t!("prefs-formatting"))
-            .on_change({
-                let view = view.clone();
-                move |&next, _, cx| {
-                    view.update(cx, |this, cx| {
-                        this.set_synced(
-                            |s| s.formatting = next,
-                            |s| formatting_preference(s.formatting),
-                            cx,
-                        )
-                    })
-                    .ok();
-                }
-            });
-        let emoticons = Switch::new("preferences.emoticons.switch")
-            .checked(settings.emoticons)
-            .aria_label(t!("prefs-emoticons"))
-            .on_change({
-                let view = view.clone();
-                move |&next, _, cx| {
-                    view.update(cx, |this, cx| {
-                        this.set_synced(
-                            |s| s.emoticons = next,
-                            |s| emoticons_preference(s.emoticons),
-                            cx,
-                        )
-                    })
-                    .ok();
-                }
-            });
-        let click_to_reply = Switch::new("preferences.click-to-reply.switch")
-            .checked(settings.click_to_reply)
-            .aria_label(t!("prefs-click-to-reply"))
-            .on_change({
-                let view = view.clone();
-                move |&next, _, cx| {
-                    view.update(cx, |this, cx| {
-                        this.set_synced(
-                            |s| s.click_to_reply = next,
-                            |s| click_to_reply_preference(s.click_to_reply),
-                            cx,
-                        )
-                    })
-                    .ok();
-                }
-            });
-        let avatar_status = Switch::new("preferences.avatar-status.switch")
-            .checked(settings.avatar_status)
-            .aria_label(t!("prefs-avatar-status"))
-            .on_change({
-                let view = view.clone();
-                move |&next, _, cx| {
-                    view.update(cx, |this, cx| {
-                        this.set_synced(
-                            |s| s.avatar_status = next,
-                            |s| avatar_status_preference(s.avatar_status),
-                            cx,
-                        )
-                    })
-                    .ok();
-                }
-            });
         let open_at = selects.get(
             "preferences.open-at",
             &[
@@ -2774,11 +2565,7 @@ impl MainWindow {
             },
             |value, this, cx| {
                 let newest = value == "newest";
-                this.set_synced(
-                    |s| s.open_at_newest = newest,
-                    |s| open_at_newest_preference(s.open_at_newest),
-                    cx,
-                )
+                this.set_switch(&OPEN_AT_NEWEST, newest, cx)
             },
             window,
             cx,
@@ -2796,11 +2583,7 @@ impl MainWindow {
             },
             |value, this, cx| {
                 let centered = value == "centered";
-                this.set_synced(
-                    |s| s.centered = centered,
-                    |s| centered_preference(s.centered),
-                    cx,
-                )
+                this.set_switch(&CENTERED, centered, cx)
             },
             window,
             cx,
@@ -2818,11 +2601,13 @@ impl MainWindow {
                     .control(select(&display, t!("prefs-display"), &theme)),
             );
         if settings.display == MessageDisplay::Compact {
-            reading = reading.row(
-                Row::new("preferences.colorize-names", t!("prefs-colorize-names"))
-                    .description(t!("prefs-colorize-names-detail"))
-                    .control(colorize_names),
-            );
+            reading = reading.row(self.synced_row(
+                "preferences.colorize-names",
+                t!("prefs-colorize-names"),
+                t!("prefs-colorize-names-detail"),
+                &COLORIZE_NAMES,
+                cx,
+            ));
         }
         let reading = reading
             .row(
@@ -2853,18 +2638,21 @@ impl MainWindow {
                             ),
                     ),
             )
+            .row(self.synced_row(
+                "preferences.link-previews",
+                t!("prefs-link-previews"),
+                t!("prefs-link-previews-detail"),
+                &LINK_PREVIEWS,
+                cx,
+            ))
             .row(
-                Row::new("preferences.link-previews", t!("prefs-link-previews"))
-                    .description(t!("prefs-link-previews-detail"))
-                    .control(show_previews),
-            )
-            .row(
-                Row::new(
+                self.synced_row(
                     "preferences.collapse-previews",
                     t!("prefs-collapse-previews"),
+                    t!("prefs-collapse-previews-detail"),
+                    &COLLAPSE_PREVIEWS,
+                    cx,
                 )
-                .description(t!("prefs-collapse-previews-detail"))
-                .control(previews)
                 .rare(settings.collapse_previews != usual.collapse_previews),
             )
             .row(
@@ -2882,30 +2670,41 @@ impl MainWindow {
                     .rare(!settings.preview_muted_sites.is_empty()),
             )
             .row(
-                Row::new("preferences.formatting", t!("prefs-formatting"))
-                    .description(t!("prefs-formatting-detail"))
-                    .control(formatting)
-                    .rare(settings.formatting != usual.formatting),
+                self.synced_row(
+                    "preferences.formatting",
+                    t!("prefs-formatting"),
+                    t!("prefs-formatting-detail"),
+                    &FORMATTING,
+                    cx,
+                )
+                .rare(settings.formatting != usual.formatting),
             )
             .row(
-                Row::new("preferences.emoticons", t!("prefs-emoticons"))
-                    .description(t!("prefs-emoticons-detail"))
-                    .control(emoticons)
-                    .rare(settings.emoticons != usual.emoticons),
+                self.synced_row(
+                    "preferences.emoticons",
+                    t!("prefs-emoticons"),
+                    t!("prefs-emoticons-detail"),
+                    &EMOTICONS,
+                    cx,
+                )
+                .rare(settings.emoticons != usual.emoticons),
             )
             .row(
-                Row::new("preferences.avatar-status", t!("prefs-avatar-status"))
-                    .description(t!("prefs-avatar-status-detail"))
-                    .control(avatar_status)
-                    .rare(settings.avatar_status != usual.avatar_status),
+                self.synced_row(
+                    "preferences.avatar-status",
+                    t!("prefs-avatar-status"),
+                    t!("prefs-avatar-status-detail"),
+                    &AVATAR_STATUS,
+                    cx,
+                )
+                .rare(settings.avatar_status != usual.avatar_status),
             )
             .row(
                 self.local_row(
                     "preferences.show-positions",
                     t!("prefs-show-positions"),
                     t!("prefs-show-positions-detail"),
-                    settings.show_positions,
-                    |s, v| s.show_positions = v,
+                    flag!(settings.show_positions),
                 )
                 .local()
                 .rare(settings.show_positions != usual.show_positions),
@@ -2915,25 +2714,27 @@ impl MainWindow {
                     "preferences.tint-own",
                     t!("prefs-tint-own"),
                     t!("prefs-tint-own-detail"),
-                    settings.tint_own,
-                    |s, v| s.tint_own = v,
+                    flag!(settings.tint_own),
                 )
                 .local()
                 .rare(settings.tint_own != usual.tint_own),
             )
             .row(
-                Row::new("preferences.join-leave", t!("prefs-join-leave"))
-                    .description(t!("prefs-join-leave-detail"))
-                    .control(join_leave)
-                    .rare(settings.join_leave != usual.join_leave),
+                self.synced_row(
+                    "preferences.join-leave",
+                    t!("prefs-join-leave"),
+                    t!("prefs-join-leave-detail"),
+                    &JOIN_LEAVE,
+                    cx,
+                )
+                .rare(settings.join_leave != usual.join_leave),
             )
             .row(
                 self.local_row(
                     "preferences.show-typing",
                     t!("prefs-show-typing"),
                     t!("prefs-show-typing-detail"),
-                    settings.show_typing,
-                    |s, v| s.show_typing = v,
+                    flag!(settings.show_typing),
                 )
                 .local()
                 .rare(settings.show_typing != usual.show_typing),
@@ -2957,8 +2758,7 @@ impl MainWindow {
                     "preferences.relative-times",
                     t!("prefs-relative-times"),
                     t!("prefs-relative-times-detail"),
-                    settings.relative_times,
-                    |s, v| s.relative_times = v,
+                    flag!(settings.relative_times),
                 )
                 .rare(settings.relative_times != usual.relative_times),
             )
@@ -2998,18 +2798,19 @@ impl MainWindow {
             );
         }
         unread = unread
-            .row(
-                Row::new("preferences.click-to-reply", t!("prefs-click-to-reply"))
-                    .description(t!("prefs-click-to-reply-detail"))
-                    .control(click_to_reply),
-            )
+            .row(self.synced_row(
+                "preferences.click-to-reply",
+                t!("prefs-click-to-reply"),
+                t!("prefs-click-to-reply-detail"),
+                &CLICK_TO_REPLY,
+                cx,
+            ))
             .row(
                 self.local_row(
                     "preferences.read-at-bottom",
                     t!("prefs-read-at-bottom"),
                     t!("prefs-read-at-bottom-detail"),
-                    settings.read_at_bottom,
-                    |s, v| s.read_at_bottom = v,
+                    flag!(settings.read_at_bottom),
                 )
                 .local()
                 .rare(settings.read_at_bottom != usual.read_at_bottom),
@@ -3019,8 +2820,7 @@ impl MainWindow {
                     "preferences.next-unread",
                     t!("prefs-next-unread"),
                     t!("prefs-next-unread-detail"),
-                    settings.next_unread_link,
-                    |s, v| s.next_unread_link = v,
+                    flag!(settings.next_unread_link),
                 )
                 .local()
                 .rare(settings.next_unread_link != usual.next_unread_link),
@@ -3034,8 +2834,7 @@ impl MainWindow {
                         "prefs-auto-unfollow-quiet-detail",
                         days = crate::threads::QUIET_DAYS
                     ),
-                    settings.auto_unfollow_quiet,
-                    |s, v| s.auto_unfollow_quiet = v,
+                    flag!(settings.auto_unfollow_quiet),
                 )
                 .local()
                 .rare(settings.auto_unfollow_quiet != usual.auto_unfollow_quiet),
@@ -3044,10 +2843,14 @@ impl MainWindow {
         let toolbar = Group::new("preferences.hover-buttons", t!("prefs-hover-buttons"))
             .note(t!("prefs-this-computer"))
             .row(
-                Row::new("preferences.quick-reactions", t!("prefs-quick-reactions"))
-                    .description(t!("prefs-quick-reactions-detail"))
-                    .control(quick_reactions)
-                    .account(),
+                self.synced_row(
+                    "preferences.quick-reactions",
+                    t!("prefs-quick-reactions"),
+                    t!("prefs-quick-reactions-detail"),
+                    &QUICK_REACTIONS,
+                    cx,
+                )
+                .account(),
             )
             .rows(self.hover_button_rows(cx));
         let mod_enter = match Platform::current() {
@@ -3142,8 +2945,7 @@ impl MainWindow {
                 "preferences.format-bar",
                 t!("prefs-format-bar"),
                 t!("prefs-format-bar-detail"),
-                !settings.hide_formatting,
-                |s, v| s.hide_formatting = !v,
+                (!settings.hide_formatting, |s, v| s.hide_formatting = !v),
             ));
         // The web has no dictionary to check with.
         if !cfg!(target_arch = "wasm32") {
@@ -3151,8 +2953,7 @@ impl MainWindow {
                 "preferences.check-spelling",
                 t!("prefs-check-spelling"),
                 t!("prefs-check-spelling-detail"),
-                settings.check_spelling,
-                |s, v| s.check_spelling = v,
+                flag!(settings.check_spelling),
             ));
         }
         let writing = writing
@@ -3168,26 +2969,15 @@ impl MainWindow {
                     .rare(settings.undo_delete != usual.undo_delete),
             )
             .row(
-                Row::new("preferences.sync-drafts", t!("prefs-sync-drafts"))
-                    .description(t!("prefs-sync-drafts-detail"))
-                    .control({
-                        let view = view.clone();
-                        Switch::new("preferences.sync-drafts.switch")
-                            .checked(settings.sync_drafts)
-                            .aria_label(t!("prefs-sync-drafts"))
-                            .on_change(move |&next, _, cx| {
-                                view.update(cx, |this, cx| {
-                                    this.set_synced(
-                                        |s| s.sync_drafts = next,
-                                        |s| sync_drafts_preference(s.sync_drafts),
-                                        cx,
-                                    )
-                                })
-                                .ok();
-                            })
-                    })
-                    .account()
-                    .rare(settings.sync_drafts != usual.sync_drafts),
+                self.synced_row(
+                    "preferences.sync-drafts",
+                    t!("prefs-sync-drafts"),
+                    t!("prefs-sync-drafts-detail"),
+                    &SYNC_DRAFTS,
+                    cx,
+                )
+                .account()
+                .rare(settings.sync_drafts != usual.sync_drafts),
             )
             .rows(self.spelling_language_row(&settings, selects, window, cx))
             .rows(self.dictionary_row(&settings, cx))
@@ -3196,8 +2986,7 @@ impl MainWindow {
                     "preferences.clean-links",
                     t!("prefs-clean-links"),
                     t!("prefs-clean-links-detail"),
-                    settings.clean_links,
-                    |s, v| s.clean_links = v,
+                    flag!(settings.clean_links),
                 )
                 .rare(settings.clean_links != usual.clean_links),
             )
@@ -3206,8 +2995,7 @@ impl MainWindow {
                     "preferences.paste-code",
                     t!("prefs-paste-code"),
                     t!("prefs-paste-code-detail"),
-                    settings.paste_code_blocks,
-                    |s, v| s.paste_code_blocks = v,
+                    flag!(settings.paste_code_blocks),
                 )
                 .rare(settings.paste_code_blocks != usual.paste_code_blocks),
             )
@@ -3223,30 +3011,26 @@ impl MainWindow {
                 "preferences.attachment-check",
                 t!("prefs-attachment-check"),
                 t!("prefs-attachment-check-detail"),
-                settings.attachment_check,
-                |s, v| s.attachment_check = v,
+                flag!(settings.attachment_check),
             ))
             .row(self.local_row(
                 "preferences.secret-check",
                 t!("prefs-secret-check"),
                 t!("prefs-secret-check-detail"),
-                settings.secret_check,
-                |s, v| s.secret_check = v,
+                flag!(settings.secret_check),
             ))
             .row(self.local_row(
                 "preferences.mention-check",
                 t!("prefs-mention-check"),
                 t!("prefs-mention-check-detail"),
-                settings.mention_check,
-                |s, v| s.mention_check = v,
+                flag!(settings.mention_check),
             ))
             .row(
                 self.local_row(
                     "preferences.duplicate-check",
                     t!("prefs-duplicate-check"),
                     t!("prefs-duplicate-check-detail"),
-                    settings.duplicate_check,
-                    |s, v| s.duplicate_check = v,
+                    flag!(settings.duplicate_check),
                 )
                 .rare(settings.duplicate_check != usual.duplicate_check),
             )
@@ -3255,8 +3039,7 @@ impl MainWindow {
                     "preferences.quiet-thread-check",
                     t!("prefs-quiet-thread-check"),
                     t!("prefs-quiet-thread-check-detail"),
-                    settings.quiet_thread_check,
-                    |s, v| s.quiet_thread_check = v,
+                    flag!(settings.quiet_thread_check),
                 )
                 .rare(settings.changed(|s| s.quiet_thread_check)),
             )
@@ -3265,8 +3048,7 @@ impl MainWindow {
                     "preferences.guard-outside",
                     t!("prefs-guard-outside"),
                     t!("prefs-guard-outside-detail"),
-                    settings.guard_outside,
-                    |s, v| s.guard_outside = v,
+                    flag!(settings.guard_outside),
                 )
                 .rare(settings.guard_outside != usual.guard_outside),
             );
@@ -3318,8 +3100,7 @@ impl MainWindow {
                 "preferences.send-typing",
                 t!("prefs-send-typing"),
                 t!("prefs-send-typing-detail"),
-                settings.send_typing,
-                |s, v| s.send_typing = v,
+                flag!(settings.send_typing),
             ))
             .rows(
                 crate::priority::Features::read(cx)
@@ -3774,7 +3555,7 @@ impl MainWindow {
             .zip(usual)
             .map(|((row, switch, label, on, write), usual)| {
                 Row::new(row, label.clone())
-                    .control(self.local_switch(switch, label, on, write))
+                    .control(self.local_switch(switch, label, (on, write)))
                     .rare(on != usual)
             })
             .collect()
@@ -4135,8 +3916,7 @@ impl MainWindow {
                 "preferences.dnd-reply",
                 t!("prefs-dnd-reply"),
                 t!("prefs-dnd-reply-detail"),
-                local.dnd_reply,
-                |s, v| s.dnd_reply = v,
+                flag!(local.dnd_reply),
             )
             .also(t!("prefs-dnd-reply-group"))
             .rare(local.dnd_reply != usual.dnd_reply);
@@ -4245,8 +4025,7 @@ impl MainWindow {
                     "preferences.reactions",
                     t!("prefs-reactions-label"),
                     t!("prefs-reactions-detail"),
-                    local.reaction_notifications,
-                    |s, v| s.reaction_notifications = v,
+                    flag!(local.reaction_notifications),
                 )
                 .also(t!("prefs-reactions"))
                 .local(),
@@ -4256,8 +4035,7 @@ impl MainWindow {
                     "preferences.quiet-bots",
                     t!("prefs-quiet-bots"),
                     t!("prefs-quiet-bots-detail"),
-                    local.quiet_bots,
-                    |s, v| s.quiet_bots = v,
+                    flag!(local.quiet_bots),
                 )
                 .also(t!("prefs-quiet-bots-group"))
                 .local(),
@@ -4405,8 +4183,7 @@ impl MainWindow {
                     "preferences.notification-text",
                     t!("prefs-notification-text"),
                     t!("prefs-notification-text-detail"),
-                    local.notification_text,
-                    |s, v| s.notification_text = v,
+                    flag!(local.notification_text),
                 )
                 .also(t!("prefs-notification-privacy")),
             )
@@ -4444,8 +4221,7 @@ impl MainWindow {
                     "preferences.attention",
                     label,
                     detail,
-                    local.get_attention,
-                    |s, v| s.get_attention = v,
+                    flag!(local.get_attention),
                 )
                 .also(t!("prefs-attention"))
                 .rare(local.get_attention != usual.get_attention),
@@ -4464,8 +4240,7 @@ impl MainWindow {
                         "preferences.unread-badge",
                         label,
                         t!("prefs-unread-badge-detail"),
-                        local.unread_badge,
-                        |s, v| s.unread_badge = v,
+                        flag!(local.unread_badge),
                     )
                     .also(t!("prefs-badge"))
                     .rare(local.unread_badge != usual.unread_badge),
@@ -4475,8 +4250,7 @@ impl MainWindow {
                         "preferences.badge-muted-wide",
                         t!("prefs-badge-muted-wide"),
                         t!("prefs-badge-muted-wide-detail"),
-                        local.badge_muted_channel_wide,
-                        |s, v| s.badge_muted_channel_wide = v,
+                        flag!(local.badge_muted_channel_wide),
                     )
                     .also(t!("prefs-badge"))
                     .rare(local.badge_muted_channel_wide != usual.badge_muted_channel_wide),
@@ -4962,52 +4736,30 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let clear_popup = confirm_popup(
-            "preferences.clear-cache.dialog",
-            t!("prefs-clear-cache-confirm-title"),
-            t!("prefs-clear-cache-confirm-detail"),
-            t!("prefs-clear-cache-confirm"),
-            cx,
-        );
-        let reset_popup = confirm_popup(
-            "preferences.reset-all.dialog",
-            t!("prefs-reset-all-confirm-title"),
-            t!("prefs-reset-all-confirm-detail"),
-            t!("prefs-reset-all-confirm"),
-            cx,
-        );
-        let view = cx.entity().downgrade();
-        let clear = alert_dialog(
-            "preferences.clear-cache.dialog",
-            &selects.clear_cache,
-            clear_popup,
-            window,
-            cx,
-        )
-        .on_ok({
-            let view = view.clone();
-            move |_, _, cx| {
-                view.update(cx, |this, _| {
-                    this.send(matty_sync::Command::ClearMedia);
-                })
-                .ok();
-                true
-            }
+        let clear = Confirm {
+            id: "preferences.clear-cache.dialog".into(),
+            title: t!("prefs-clear-cache-confirm-title"),
+            detail: t!("prefs-clear-cache-confirm-detail"),
+            cancel: t!("prefs-cancel"),
+            action: t!("prefs-clear-cache-confirm"),
+            destructive: true,
+            ..Default::default()
+        }
+        .ask(&selects.clear_cache, window, cx, move |this, _, _| {
+            this.send(matty_sync::Command::ClearMedia);
         });
-        let reset = alert_dialog(
-            "preferences.reset-all.dialog",
-            &selects.reset_all,
-            reset_popup,
-            window,
-            cx,
-        )
-        .on_ok(move |_, _, cx| {
-            view.update(cx, |this, cx| {
-                this.settings
-                    .update(cx, |store, cx| store.update(cx, reset_all_local))
-            })
-            .ok();
-            true
+        let reset = Confirm {
+            id: "preferences.reset-all.dialog".into(),
+            title: t!("prefs-reset-all-confirm-title"),
+            detail: t!("prefs-reset-all-confirm-detail"),
+            cancel: t!("prefs-cancel"),
+            action: t!("prefs-reset-all-confirm"),
+            destructive: true,
+            ..Default::default()
+        }
+        .ask(&selects.reset_all, window, cx, move |this, _, cx| {
+            this.settings
+                .update(cx, |store, cx| store.update(cx, reset_all_local));
         });
         let server = selects
             .server_action
@@ -5016,60 +4768,38 @@ impl MainWindow {
             .map(|server| server.name.to_string())
             .unwrap_or_default();
         let server_title = server.clone();
-        let remove_popup = confirm_popup(
-            "preferences.remove-server.dialog",
-            t!("prefs-remove-title", server = server.clone()),
-            t!("prefs-remove-detail"),
-            t!("prefs-remove"),
-            cx,
-        );
-        let sign_out_popup = confirm_popup(
-            "preferences.sign-out.dialog",
-            t!("prefs-sign-out-title", server = server),
-            t!("prefs-sign-out-detail"),
-            t!("prefs-sign-out"),
-            cx,
-        );
         let chosen = selects.server_action.clone();
-        let remove = alert_dialog(
-            "preferences.remove-server.dialog",
-            &selects.remove_server,
-            remove_popup,
-            window,
-            cx,
-        )
-        .on_ok({
-            let main = cx.entity().downgrade();
+        let remove = Confirm {
+            id: "preferences.remove-server.dialog".into(),
+            title: t!("prefs-remove-title", server = server.clone()),
+            detail: t!("prefs-remove-detail"),
+            cancel: t!("prefs-cancel"),
+            action: t!("prefs-remove"),
+            destructive: true,
+            ..Default::default()
+        }
+        .ask(&selects.remove_server, window, cx, {
             let chosen = chosen.clone();
-            move |_, _, cx| {
+            move |this, _, cx| {
                 if let Some(index) = chosen.take() {
-                    main.update(cx, |this, cx| {
-                        this.in_main_window(cx, move |this, window, cx| {
-                            this.remove_server(index, window, cx)
-                        })
-                    })
-                    .ok();
+                    this.in_main_window(cx, move |this, window, cx| {
+                        this.remove_server(index, window, cx)
+                    });
                 }
-                true
             }
         });
-        let sign_out = alert_dialog(
-            "preferences.sign-out.dialog",
-            &selects.sign_out,
-            sign_out_popup,
-            window,
-            cx,
-        )
-        .on_ok({
-            let main = cx.entity().downgrade();
-            move |_, _, cx| {
-                chosen.take();
-                main.update(cx, |this, cx| {
-                    this.in_main_window(cx, |this, window, cx| this.sign_out(window, cx))
-                })
-                .ok();
-                true
-            }
+        let sign_out = Confirm {
+            id: "preferences.sign-out.dialog".into(),
+            title: t!("prefs-sign-out-title", server = server),
+            detail: t!("prefs-sign-out-detail"),
+            cancel: t!("prefs-cancel"),
+            action: t!("prefs-sign-out"),
+            destructive: true,
+            ..Default::default()
+        }
+        .ask(&selects.sign_out, window, cx, move |this, _, cx| {
+            chosen.take();
+            this.in_main_window(cx, |this, window, cx| this.sign_out(window, cx));
         });
         let team_name = selects
             .team_action
@@ -5077,53 +4807,39 @@ impl MainWindow {
             .as_ref()
             .map(|(_, name)| name.to_string())
             .unwrap_or_default();
-        let leave_popup = confirm_popup(
-            "preferences.leave-team.dialog",
-            t!("teams-leave-title", team = team_name),
-            t!("teams-leave-detail"),
-            t!("teams-leave-confirm"),
-            cx,
-        );
-        let leave_team = alert_dialog(
-            "preferences.leave-team.dialog",
-            &selects.leave_team,
-            leave_popup,
-            window,
-            cx,
-        )
-        .on_ok({
-            let main = cx.entity().downgrade();
+        let leave_team = Confirm {
+            id: "preferences.leave-team.dialog".into(),
+            title: t!("teams-leave-title", team = team_name),
+            detail: t!("teams-leave-detail"),
+            cancel: t!("prefs-cancel"),
+            action: t!("teams-leave-confirm"),
+            destructive: true,
+            ..Default::default()
+        }
+        .ask(&selects.leave_team, window, cx, {
             let chosen = selects.team_action.clone();
-            move |_, _, cx| {
+            move |this, _, cx| {
                 if let Some((team, _)) = chosen.borrow_mut().take() {
-                    main.update(cx, |this, cx| {
-                        this.in_main_window(cx, move |this, window, cx| {
-                            this.leave_team(team, window, cx)
-                        })
-                    })
-                    .ok();
+                    this.in_main_window(cx, move |this, window, cx| {
+                        this.leave_team(team, window, cx)
+                    });
                 }
-                true
             }
         });
         let rename_server = self.rename_server_dialog(selects, server_title, window, cx);
         let style_name = selects.style_target.borrow().clone().unwrap_or_default();
-        let delete_popup = confirm_popup(
-            "preferences.delete-style.dialog",
-            t!("prefs-style-delete-title", name = style_name.clone()),
-            t!("prefs-style-delete-detail"),
-            t!("prefs-style-delete-confirm"),
-            cx,
-        );
         let store = self.settings.clone();
         let target = selects.style_target.clone();
-        let delete_style = alert_dialog(
-            "preferences.delete-style.dialog",
-            &selects.delete_style,
-            delete_popup,
-            window,
-            cx,
-        )
+        let delete_style = Confirm {
+            id: "preferences.delete-style.dialog".into(),
+            title: t!("prefs-style-delete-title", name = style_name.clone()),
+            detail: t!("prefs-style-delete-detail"),
+            cancel: t!("prefs-cancel"),
+            action: t!("prefs-style-delete-confirm"),
+            destructive: true,
+            ..Default::default()
+        }
+        .show(&selects.delete_style, window, cx)
         .on_ok({
             let store = store.clone();
             let target = target.clone();
@@ -5939,8 +5655,7 @@ impl MainWindow {
                     "preferences.reduce-motion",
                     t!("prefs-reduce-motion"),
                     t!("prefs-reduce-motion-detail"),
-                    settings.reduce_motion,
-                    |s, v| s.reduce_motion = v,
+                    flag!(settings.reduce_motion),
                 )
                 .also(t!("prefs-motion")),
             )
@@ -5960,16 +5675,6 @@ impl MainWindow {
         let theme = UiTheme::read(cx).clone();
         let settings = self.settings.read(cx).get().clone();
         let usual = Settings::default();
-        let unread_section = Switch::new("preferences.unread-section.switch")
-            .checked(settings.unread_section)
-            .aria_label(t!("prefs-unread-section"))
-            .on_change(cx.listener(move |this, &next, _, cx| {
-                this.set_synced(
-                    |s| s.unread_section = next,
-                    |s| unread_section_preference(s.unread_section),
-                    cx,
-                )
-            }));
         let dm_value = match settings.visible_dms {
             10 => "10",
             15 => "15",
@@ -6004,10 +5709,14 @@ impl MainWindow {
         let mut sidebar = Group::new("preferences.sidebar", t!("prefs-sidebar"))
             .note(t!("prefs-this-computer"))
             .row(
-                Row::new("preferences.unread-section", t!("prefs-unread-section"))
-                    .description(t!("prefs-unread-section-detail"))
-                    .control(unread_section)
-                    .account(),
+                self.synced_row(
+                    "preferences.unread-section",
+                    t!("prefs-unread-section"),
+                    t!("prefs-unread-section-detail"),
+                    &UNREAD_SECTION,
+                    cx,
+                )
+                .account(),
             )
             .row(
                 Row::new("preferences.visible-dms", t!("prefs-visible-dms"))
@@ -6019,23 +5728,20 @@ impl MainWindow {
                 "preferences.sidebar-unread-counts",
                 t!("prefs-sidebar-unread-counts"),
                 t!("prefs-sidebar-unread-counts-detail"),
-                settings.sidebar_unread_counts,
-                |s, v| s.sidebar_unread_counts = v,
+                flag!(settings.sidebar_unread_counts),
             ))
             .row(self.local_row(
                 "preferences.sidebar-times",
                 t!("prefs-sidebar-times"),
                 t!("prefs-sidebar-times-detail"),
-                settings.sidebar_times,
-                |s, v| s.sidebar_times = v,
+                flag!(settings.sidebar_times),
             ))
             .row(
                 self.local_row(
                     "preferences.collapse-unreads",
                     t!("prefs-collapse-unreads"),
                     t!("prefs-collapse-unreads-detail"),
-                    settings.collapse_unreads,
-                    |s, v| s.collapse_unreads = v,
+                    flag!(settings.collapse_unreads),
                 )
                 .rare(settings.collapse_unreads != usual.collapse_unreads),
             )
@@ -6514,34 +6220,6 @@ impl MainWindow {
     }
 }
 
-/// A confirmation's popup: its title, what it does, Cancel and a
-/// destructive `action` button.
-pub(super) fn confirm_popup(
-    id: &'static str,
-    title: SharedString,
-    description: SharedString,
-    action: SharedString,
-    cx: &mut App,
-) -> gpui_kit::Stateful<Div> {
-    let theme = UiTheme::read(cx).clone();
-    dialog_popup(id!("{id}.popup"), title.clone(), cx)
-        .child(dialog_title(id!("{id}.title"), cx).child(title))
-        .child(dialog_description(id!("{id}.description"), cx).child(description))
-        .child(
-            actions_row(&theme)
-                .child(
-                    alert_dialog_cancel(id!("{id}.cancel"))
-                        .variant(ButtonVariant::Outline)
-                        .label(t!("prefs-cancel")),
-                )
-                .child(
-                    alert_dialog_action(id!("{id}.confirm"))
-                        .variant(ButtonVariant::Destructive)
-                        .label(action),
-                ),
-        )
-}
-
 /// Says that some of a Mattermost theme's color pairs fall below WCAG AA
 /// (#214, PLAN §8): a destructive tag, then how many and the three that
 /// miss by most, with their ratios.
@@ -6674,7 +6352,7 @@ mod tests {
         assert_eq!(settings.send_on, SendKey::ModEnter);
         assert!(settings.collapse_previews);
         assert_eq!(
-            collapse_previews_preference(false)[0].value,
+            COLLAPSE_PREVIEWS.preference(&Settings::default()).value,
             "false",
             "the switch writes the same preference back"
         );

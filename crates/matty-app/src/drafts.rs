@@ -9,14 +9,11 @@ use gpui_kit::{
     div, prelude::FluentBuilder as _,
 };
 
-use crate::style::{
-    self, TypeStyleExt as _, actions_row, ghost_icon, id, metrics, muted_icon, scaled,
-};
+use crate::style::{self, TypeStyleExt as _, ghost_icon, id, metrics, muted_icon, scaled};
 use crate::t;
 use crate::ui::{
-    alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
     button::{Button, ButtonSize, ButtonVariant},
-    dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
+    dialog::DialogHandle,
     input::{Input, InputEvent, InputState},
     input_group::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton},
     menu::{MenuItem, MenuState},
@@ -383,14 +380,13 @@ impl DraftsView {
 
     /// "Delete draft" or "Send message now", naming where it goes.
     fn confirm_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = UiTheme::read(cx).clone();
         let name = |draft: &Draft| draft.channel_name.to_string();
-        let (title, text, button, variant) = match &self.confirming {
+        let (title, detail, action, destructive) = match &self.confirming {
             Some(Confirm::DeleteAll) => (
                 t!("drafts-delete-all-title"),
                 t!("drafts-delete-all-text", count = self.model.drafts.len()),
                 t!("drafts-delete-all-confirm"),
-                ButtonVariant::Destructive,
+                true,
             ),
             Some(Confirm::DeleteOld) => {
                 let count = self.model.drafts.iter().filter(|draft| draft.stale).count();
@@ -398,49 +394,39 @@ impl DraftsView {
                     t!("drafts-delete-old-title"),
                     t!("drafts-delete-old-text", count = count, days = STALE_DAYS),
                     t!("drafts-delete-old-confirm", count = count),
-                    ButtonVariant::Destructive,
+                    true,
                 )
             }
             Some(Confirm::Send(draft)) => (
                 t!("drafts-send-title"),
                 t!("drafts-send-text", name = name(draft)),
                 t!("drafts-send-confirm"),
-                ButtonVariant::Default,
+                false,
             ),
             Some(Confirm::Delete(draft)) => (
                 t!("drafts-delete-title"),
                 t!("drafts-delete-text", name = name(draft)),
                 t!("drafts-delete-confirm"),
-                ButtonVariant::Destructive,
+                true,
             ),
             None => (
                 t!("drafts-delete-title"),
                 SharedString::default(),
                 t!("drafts-delete-confirm"),
-                ButtonVariant::Destructive,
+                true,
             ),
         };
-        let popup = dialog_popup("drafts.confirm.popup", title.clone(), cx)
-            .child(dialog_title("drafts.confirm.title", cx).child(title))
-            .child(dialog_description("drafts.confirm.description", cx).child(text))
-            .child(
-                actions_row(&theme)
-                    .child(
-                        alert_dialog_cancel("drafts.confirm.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("drafts-cancel")),
-                    )
-                    .child(
-                        alert_dialog_action("drafts.confirm.ok")
-                            .variant(variant)
-                            .label(button),
-                    ),
-            );
-        let view = cx.entity().downgrade();
-        alert_dialog("drafts.confirm", &self.confirm, popup, window, cx).on_ok(move |_, _, cx| {
-            view.update(cx, |this, cx| this.confirmed(cx)).ok();
-            true
-        })
+        crate::confirm::Confirm {
+            id: "drafts.confirm".into(),
+            title,
+            detail,
+            cancel: t!("drafts-cancel"),
+            action,
+            action_id: Some("drafts.confirm.ok"),
+            destructive,
+            ..Default::default()
+        }
+        .ask(&self.confirm, window, cx, |this, _, cx| this.confirmed(cx))
     }
 
     /// Gives the view its part in the window's chrome.

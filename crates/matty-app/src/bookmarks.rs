@@ -19,13 +19,13 @@ use gpui_kit::{
 use matty_api::models::{BookmarkKind, ChannelBookmark};
 
 use crate::attachments::{Upload, UploadSource};
+use crate::confirm::Confirm;
 use crate::style::{
     self, TypeStyleExt as _, actions_row, col, id, metrics, muted_icon, outline, primary, row,
     scaled,
 };
 use crate::t;
 use crate::ui::{
-    alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
     attachment::{Attachment, AttachmentStatus},
     button::{Button, ButtonSize, ButtonVariant, style_button},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
@@ -1045,34 +1045,22 @@ impl BookmarksBar {
     }
 
     fn delete_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = UiTheme::read(cx).clone();
         let title = self.deleting.as_ref().map_or_else(
             || t!("bookmark-delete-this"),
             |b| t!("bookmark-delete-named", name = b.name.to_string()),
         );
-        let popup = dialog_popup("bookmark.delete.popup", t!("bookmark-delete-title"), cx)
-            .child(dialog_title("bookmark.delete.title", cx).child(title))
-            .child(
-                dialog_description("bookmark.delete.description", cx)
-                    .child(t!("bookmark-delete-hint")),
-            )
-            .child(
-                actions_row(&theme)
-                    .child(
-                        alert_dialog_cancel("bookmark.delete.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("bookmark-cancel")),
-                    )
-                    .child(
-                        alert_dialog_action("bookmark.delete.confirm")
-                            .variant(ButtonVariant::Destructive)
-                            .label(t!("bookmark-delete")),
-                    ),
-            );
-        let view = cx.entity().downgrade();
-        alert_dialog("bookmark.delete", &self.delete, popup, window, cx).on_ok(move |_, _, cx| {
-            view.update(cx, |this, cx| this.confirm_delete(cx)).ok();
-            true
+        Confirm {
+            id: "bookmark.delete".into(),
+            name: Some(t!("bookmark-delete-title")),
+            title,
+            detail: t!("bookmark-delete-hint"),
+            cancel: t!("bookmark-cancel"),
+            action: t!("bookmark-delete"),
+            destructive: true,
+            ..Default::default()
+        }
+        .ask(&self.delete, window, cx, |this, _, cx| {
+            this.confirm_delete(cx)
         })
     }
 }

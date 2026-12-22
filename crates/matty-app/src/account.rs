@@ -12,6 +12,7 @@ use gpui_kit::{
 use gpui_icons::LucideIcon;
 
 use crate::actions::{AddServer, OpenSettings};
+use crate::confirm::Confirm;
 use crate::custom_status::{self, Duration, StatusLine};
 use crate::dnd::{self, DURATIONS, DndDuration};
 use crate::menu_commands::{self, Recording};
@@ -23,7 +24,6 @@ use crate::style::{
 };
 use crate::t;
 use crate::ui::{
-    alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
     avatar::{Avatar, AvatarSize},
     button::{Button, ButtonSize, ButtonVariant, style_button},
     date_time_picker::DateTimePicker,
@@ -1133,33 +1133,19 @@ impl AccountView {
     }
 
     fn sign_out_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = UiTheme::read(cx).clone();
-        let popup = dialog_popup("account.sign-out.popup", t!("account-sign-out"), cx)
-            .child(dialog_title("account.sign-out.title", cx).child(sign_out_title(cx)))
-            .child(
-                dialog_description("account.sign-out.description", cx)
-                    .child(t!("account-sign-out-hint")),
-            )
-            .child(
-                actions_row(&theme)
-                    .child(
-                        alert_dialog_cancel("account.sign-out.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("account-cancel")),
-                    )
-                    .child(
-                        alert_dialog_action("account.sign-out.confirm")
-                            .variant(ButtonVariant::Destructive)
-                            .label(t!("account-sign-out")),
-                    ),
-            );
-        let view = cx.entity().downgrade();
-        alert_dialog("account.sign-out", &self.sign_out, popup, window, cx).on_ok(
-            move |_, _, cx| {
-                view.update(cx, |_, cx| cx.emit(AccountEvent::SignOut)).ok();
-                true
-            },
-        )
+        Confirm {
+            id: "account.sign-out".into(),
+            name: Some(t!("account-sign-out")),
+            title: sign_out_title(cx),
+            detail: t!("account-sign-out-hint"),
+            cancel: t!("account-cancel"),
+            action: t!("account-sign-out"),
+            destructive: true,
+            ..Default::default()
+        }
+        .ask(&self.sign_out, window, cx, |_, _, cx| {
+            cx.emit(AccountEvent::SignOut)
+        })
     }
 }
 
