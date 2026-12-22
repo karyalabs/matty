@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-22
+
+Matty is simpler to use. Menus, Settings and the message box show what most people need first, and everything else is a few letters away in the command palette (Cmd/Ctrl+Shift+P).
+
 ### Added
 
 - The command palette (Cmd/Ctrl+Shift+P) finds every command in the message, channel, sidebar, account and server menus, with each choice of a submenu, such as **Remind me: Tomorrow at 9:00**. It also opens each page of Settings, marks the channel read, and works on what you're writing: bold and the other formats, a table, a checklist, a heading, a date, the priority and burn-on-read.
@@ -1356,7 +1360,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/karyalabs/matty/releases/tag/v1.1.0
 [1.0.3]: https://github.com/karyalabs/matty/releases/tag/v1.0.3
 [1.0.2]: https://github.com/karyalabs/matty/releases/tag/v1.0.2
 [1.0.1]: https://github.com/karyalabs/matty/releases/tag/v1.0.1
