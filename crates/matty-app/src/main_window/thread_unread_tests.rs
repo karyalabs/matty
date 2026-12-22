@@ -137,7 +137,9 @@ fn a_thread_marked_unread_from_inside_stays_unread(cx: &mut gpui_kit::TestAppCon
     view.update(cx, |this, cx| {
         let detail = this.threads.read(cx).detail().clone();
         detail.update(cx, |_, cx| {
-            cx.emit(crate::right_pane::RightPaneEvent::Post(crate::surface::PostEvent::MarkUnread("root".into())));
+            cx.emit(crate::right_pane::RightPaneEvent::Post(
+                crate::surface::PostEvent::MarkUnread("root".into()),
+            ));
         });
     });
     cx.run_until_parked();
@@ -215,7 +217,9 @@ fn a_thread_marked_unread_beside_the_channel_stays_unread(cx: &mut gpui_kit::Tes
     let (view, _engine, cx) = beside_channel(cx, 0);
     view.update(cx, |this, cx| {
         this.right_pane.update(cx, |_, cx| {
-            cx.emit(crate::right_pane::RightPaneEvent::Post(crate::surface::PostEvent::MarkUnread("r2".into())));
+            cx.emit(crate::right_pane::RightPaneEvent::Post(
+                crate::surface::PostEvent::MarkUnread("r2".into()),
+            ));
         });
     });
     cx.run_until_parked();

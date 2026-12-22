@@ -84,32 +84,25 @@ async fn a_thread_is_read_up_to_its_newest_reply_whatever_the_clock_says() {
     let thread = json!({"id": "root1", "reply_count": 2, "last_reply_at": newest,
                         "last_viewed_at": 100, "participants": [], "post": root,
                         "unread_replies": 1, "unread_mentions": 0});
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/users/{ME}/teams/t1/threads")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    on(&server, "GET", format!("users/{ME}/teams/t1/threads"))
+        .answer(json!({
             "threads": [thread], "total": 1,
-        })))
-        .mount(&server)
+        }))
         .await;
     let mut read = thread.clone();
     read["unread_replies"] = json!(0);
-    Mock::given(method("PUT"))
-        .and(path(format!(
-            "/api/v4/users/{ME}/teams/t1/threads/root1/read/{newest}"
-        )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(read))
-        .expect(1)
-        .mount(&server)
-        .await;
+    on(
+        &server,
+        "PUT",
+        format!("users/{ME}/teams/t1/threads/root1/read/{newest}"),
+    )
+    .once(read)
+    .await;
     let (sync, changes) = connected(&server).await;
     sync.send(Command::OpenThreadList {
         team_id: "t1".into(),
     });
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::ThreadList { threads, .. } if threads.len() == 1),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::ThreadList { threads, .. } if threads.len() == 1);
     sync.send(Command::ReadThread {
         team_id: "t1".into(),
         root_id: "root1".into(),
