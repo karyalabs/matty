@@ -1306,11 +1306,6 @@ impl SidebarView {
         cx.notify();
     }
 
-    /// Whether the Unreads filter is on.
-    pub fn unreads_only(&self) -> bool {
-        self.unreads_only
-    }
-
     /// Turns the Unreads filter on or off (`Cmd+Shift+U` or the header
     /// toggle).
     pub fn toggle_unreads(&mut self, cx: &mut Context<Self>) {

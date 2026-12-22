@@ -218,12 +218,6 @@ impl Pictures {
     }
 }
 
-/// A team's icon from the app's [`TeamIcons`], if it has one up. The rail
-/// tells the store the icon's version first.
-pub fn team_icon(team_id: &str, cx: &App) -> Option<Arc<Image>> {
-    cx.try_global::<TeamIcons>()?.image(team_id)
-}
-
 /// The user's picture from the app's [`Avatars`], if one is up.
 pub fn image(user_id: &str, cx: &App) -> Option<Arc<Image>> {
     cx.try_global::<Avatars>()?.image(user_id)

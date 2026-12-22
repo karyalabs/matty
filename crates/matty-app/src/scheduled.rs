@@ -55,11 +55,6 @@ impl Scheduled {
         cx.refresh_windows();
     }
 
-    /// How many are set for the channel's own composer (not its threads).
-    pub fn count_in(channel_id: &str, cx: &App) -> usize {
-        Self::in_place(channel_id, "", cx).len()
-    }
-
     /// The ones set for one composer: the channel's when `root_id` is
     /// empty, else that thread's.
     pub fn in_place(channel_id: &str, root_id: &str, cx: &App) -> Vec<ScheduledPost> {
@@ -478,10 +473,6 @@ impl ScheduleDialog {
     pub fn for_reminder(mut self) -> Self {
         self.reminder = true;
         self
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.handle.is_open()
     }
 
     /// Opens on `at` (ms), or the next half hour; with `message`, the

@@ -261,18 +261,6 @@ pub fn kept_bytes() -> usize {
     STORE.with(|store| store.borrow().kept)
 }
 
-/// How many pictures are decoded now.
-pub fn kept_images() -> usize {
-    STORE.with(|store| {
-        store
-            .borrow()
-            .entries
-            .values()
-            .filter(|entry| matches!(entry.state, State::Ready(..)))
-            .count()
-    })
-}
-
 type Key = (u64, Fit);
 
 thread_local! {

@@ -6148,12 +6148,6 @@ impl ChannelView {
         self.notify_transcript(cx);
     }
 
-    /// Removes a post the server deleted. Only its rows leave the list, so
-    /// the scroll and the New messages line stay where they were (#164).
-    pub fn remove_post(&mut self, id: &SharedString, _window: &mut Window, cx: &mut Context<Self>) {
-        self.remove_posts(std::slice::from_ref(id), cx);
-    }
-
     /// Takes `ids` out of the transcript, keeping the reader's place. Sync
     /// drops a page at a time from the far end of a long read (#786), so
     /// each run of neighbouring posts goes in one splice: rows above the

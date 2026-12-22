@@ -28,7 +28,6 @@ use crate::channel::{
 use crate::channel_settings::ChannelField;
 use crate::confirm::Confirm;
 use crate::fields::{FocusSoon as _, TextEntity as _};
-use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::post_menu::{self, Act, At, MenuHost, Place, ThreadAct};
 use crate::post_row::{self, PostHost, RowParts, post_message};
 use crate::profile::{ProfileActions, UserProfile, profile_card, profile_pane};

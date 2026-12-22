@@ -1145,11 +1145,6 @@ impl AccountView {
 }
 
 impl AccountView {
-    /// The "Sign out of {server}?" dialog the menu's Sign out opens, for
-    /// the Sign out button in Preferences to open too (#160).
-    pub fn sign_out_dialog_handle(&self) -> DialogHandle {
-        self.sign_out.clone()
-    }
 }
 
 /// "Sign out of chat.example.com?", naming the signed-in server, or

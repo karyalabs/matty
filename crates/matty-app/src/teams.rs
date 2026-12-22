@@ -432,17 +432,6 @@ impl TeamsModel {
         self.changed(cx);
     }
 
-    /// Updates one team's unread mark and mention count.
-    pub fn set_unread(&mut self, id: &str, unread: bool, mentions: usize, cx: &mut Context<Self>) {
-        if let Some(team) = self.teams.iter_mut().find(|team| team.id.as_ref() == id) {
-            team.any_unread = unread;
-            team.mentions = mentions;
-            let muted = team.muted;
-            team.set_muted(muted);
-            self.changed(cx);
-        }
-    }
-
     /// Asks the window to switch to `id`; the window marks it current
     /// once it shows the team (#89). The team's own counts stay until sync
     /// clears them channel by channel, as viewing one channel does not

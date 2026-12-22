@@ -242,12 +242,6 @@ impl Upload {
         self
     }
 
-    /// Sets the upload state.
-    pub fn with_status(mut self, status: AttachmentStatus) -> Self {
-        self.status = status;
-        self
-    }
-
     /// Marks it queued while offline, for fixtures.
     pub fn queued(mut self) -> Self {
         self.status = AttachmentStatus::Ready;
@@ -700,11 +694,6 @@ impl UploadTray {
             self.notice = None;
         }
         gate
-    }
-
-    /// Forgets a waiting send.
-    pub fn cancel_send(&mut self) {
-        self.queued = false;
     }
 
     /// Empties the tray into a post.

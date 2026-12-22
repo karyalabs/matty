@@ -457,12 +457,6 @@ pub const LABEL: TypeStyle = TypeStyle {
     line: 16.,
     weight: FontWeight::MEDIUM,
 };
-/// Inline code and code blocks, in the mono font.
-pub const CODE: TypeStyle = TypeStyle {
-    size: 13.,
-    line: 20.,
-    weight: FontWeight::NORMAL,
-};
 
 /// Applies a [`TypeStyle`] to any styled element, scaled by the theme.
 pub trait TypeStyleExt: Styled + Sized {

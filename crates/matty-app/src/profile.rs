@@ -329,31 +329,6 @@ pub fn local_times(people: &[UserProfile], at: jiff::Timestamp) -> Vec<LocalTime
     times.into_iter().map(|(_, time)| time).collect()
 }
 
-/// The hours everyone in `people` is at work (#1803), taking work as
-/// 09:00 to 17:00 on their own clock: the longest stretch, as start and
-/// end minutes on `viewer`'s clock. `None` when they share one clock or
-/// fewer; `Some(None)` when no hour suits them all.
-pub fn shared_work_hours(
-    people: &[UserProfile],
-    at: jiff::Timestamp,
-    viewer: &jiff::tz::TimeZone,
-) -> Option<Option<(u16, u16)>> {
-    let mut offsets: Vec<i32> = Vec::new();
-    for (zone_name, _) in count_zones(people) {
-        let Ok(zone) = jiff::tz::TimeZone::get(zone_name) else {
-            continue;
-        };
-        let offset = zone.to_offset(at).seconds() / 60;
-        if !offsets.contains(&offset) {
-            offsets.push(offset);
-        }
-    }
-    if offsets.len() < 2 {
-        return None;
-    }
-    Some(work_overlap(&offsets, viewer.to_offset(at).seconds() / 60))
-}
-
 /// [`shared_work_hours`] on offsets in minutes, by quarter hours around
 /// the UTC day, so a stretch may run past midnight.
 fn work_overlap(offsets: &[i32], viewer: i32) -> Option<(u16, u16)> {
