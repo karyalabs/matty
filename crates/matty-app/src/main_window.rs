@@ -2260,6 +2260,20 @@ impl MainWindow {
         }
     }
 
+    /// A palette row that runs `act` on this window.
+    fn command(
+        cx: &Context<Self>,
+        id: &'static str,
+        label: SharedString,
+        act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> crate::channel::ChannelCommand {
+        crate::channel::ChannelCommand {
+            id: id.into(),
+            label,
+            run: std::rc::Rc::new(Self::pressed(cx, act)),
+        }
+    }
+
     /// Says `text` for `secs` seconds. A toast already up under `id` is
     /// replaced.
     pub(crate) fn toast(
@@ -3108,15 +3122,10 @@ impl MainWindow {
         let mut commands = self.account.read(cx).commands().to_vec();
         commands.extend_from_slice(self.teams_model.read(cx).commands());
         commands.extend(settings_pages::Section::ALL.map(|section| {
-            let main = cx.weak_entity();
-            crate::channel::ChannelCommand {
-                id: section.id().into(),
-                label: crate::t!("palette-settings-page", page = section.label().to_string()),
-                run: std::rc::Rc::new(move |window, cx| {
-                    main.update(cx, |this, cx| this.open_settings(section, window, cx))
-                        .ok();
-                }),
-            }
+            let label = crate::t!("palette-settings-page", page = section.label().to_string());
+            Self::command(cx, section.id(), label, move |this, window, cx| {
+                this.open_settings(section, window, cx)
+            })
         }));
         commands
     }
@@ -3134,66 +3143,45 @@ impl MainWindow {
             .count();
         let mut commands = Vec::new();
         if !self.recent_notified.is_empty() {
-            let main = cx.weak_entity();
-            let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
-                main.update(cx, |this, cx| this.open_recent_notifications(window, cx))
-                    .ok();
-            });
-            commands.push(crate::channel::ChannelCommand {
-                id: "app.recent-notifications".into(),
-                label: crate::t!("palette-recent-notifications"),
-                run,
-            });
+            commands.push(Self::command(
+                cx,
+                "app.recent-notifications",
+                crate::t!("palette-recent-notifications"),
+                |this, window, cx| this.open_recent_notifications(window, cx),
+            ));
         }
         if waiting > 0 {
-            let main = cx.weak_entity();
-            let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
-                main.update(cx, |this, cx| {
+            commands.push(Self::command(
+                cx,
+                "app.waiting-for-reply",
+                crate::t!("palette-waiting", count = waiting),
+                |this, window, cx| {
                     this.open_settings_at(
                         settings_pages::Section::Notifications,
                         "preferences.reply-reminders",
                         window,
                         cx,
                     )
-                })
-                .ok();
-            });
-            commands.push(crate::channel::ChannelCommand {
-                id: "app.waiting-for-reply".into(),
-                label: crate::t!("palette-waiting", count = waiting),
-                run,
-            });
+                },
+            ));
         }
         // "Remind me in a while" (#1700), and how many wait.
-        {
-            let memos = settings.memos.len();
-            let main = cx.weak_entity();
-            let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
-                main.update(cx, |this, cx| this.open_memo(window, cx)).ok();
-            });
-            commands.push(crate::channel::ChannelCommand {
-                id: "app.memo".into(),
-                label: if memos == 0 {
-                    crate::t!("palette-memo")
-                } else {
-                    crate::t!("palette-memo-waiting", count = memos)
-                },
-                run,
-            });
-        }
+        let memo = match settings.memos.len() {
+            0 => crate::t!("palette-memo"),
+            memos => crate::t!("palette-memo-waiting", count = memos),
+        };
+        commands.push(Self::command(cx, "app.memo", memo, |this, window, cx| {
+            this.open_memo(window, cx)
+        }));
         // Mark read except mentions (#1704), when it would read any.
         let quiet_unread = self.sidebar.read(cx).unread_without_mentions().len();
         if quiet_unread > 0 {
-            let main = cx.weak_entity();
-            let run: crate::channel::CommandRun = std::rc::Rc::new(move |_, cx| {
-                main.update(cx, |this, cx| this.mark_read_except_mentions(cx))
-                    .ok();
-            });
-            commands.push(crate::channel::ChannelCommand {
-                id: "app.read-except-mentions".into(),
-                label: crate::t!("palette-read-except", count = quiet_unread),
-                run,
-            });
+            commands.push(Self::command(
+                cx,
+                "app.read-except-mentions",
+                crate::t!("palette-read-except", count = quiet_unread),
+                |this, _, cx| this.mark_read_except_mentions(cx),
+            ));
         }
         // What I wrote today or yesterday (#1703), for a stand-up.
         for (id, days_back, label) in [
@@ -3204,16 +3192,9 @@ impl MainWindow {
                 crate::t!("palette-wrote-yesterday"),
             ),
         ] {
-            let main = cx.weak_entity();
-            let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
-                main.update(cx, |this, cx| this.search_wrote(days_back, window, cx))
-                    .ok();
-            });
-            commands.push(crate::channel::ChannelCommand {
-                id: id.into(),
-                label,
-                run,
-            });
+            commands.push(Self::command(cx, id, label, move |this, window, cx| {
+                this.search_wrote(days_back, window, cx)
+            }));
         }
         // This week and last, for a weekly report (#1777).
         for (id, weeks_back, label) in [
@@ -3228,51 +3209,32 @@ impl MainWindow {
                 crate::t!("palette-wrote-last-week"),
             ),
         ] {
-            let main = cx.weak_entity();
-            let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
-                main.update(cx, |this, cx| {
-                    this.search_wrote_week(weeks_back, window, cx)
-                })
-                .ok();
-            });
-            commands.push(crate::channel::ChannelCommand {
-                id: id.into(),
-                label,
-                run,
-            });
+            commands.push(Self::command(cx, id, label, move |this, window, cx| {
+                this.search_wrote_week(weeks_back, window, cx)
+            }));
         }
         // A hand-over note of what is waiting on the user (#1747).
-        {
-            let main = cx.weak_entity();
-            let run: crate::channel::CommandRun = std::rc::Rc::new(move |_, cx| {
-                main.update(cx, |this, cx| this.copy_open_items(cx)).ok();
-            });
-            commands.push(crate::channel::ChannelCommand {
-                id: "app.copy-open-items".into(),
-                label: crate::t!("palette-copy-open-items"),
-                run,
-            });
-        }
+        commands.push(Self::command(
+            cx,
+            "app.copy-open-items",
+            crate::t!("palette-copy-open-items"),
+            |this, _, cx| this.copy_open_items(cx),
+        ));
         // Screen sharing mode (#1686).
-        {
-            let main = cx.weak_entity();
-            let run: crate::channel::CommandRun = std::rc::Rc::new(move |_, cx| {
-                main.update(cx, |this, cx| this.toggle_screen_sharing(cx))
-                    .ok();
-            });
-            commands.push(crate::channel::ChannelCommand {
-                id: "app.screen-sharing".into(),
-                label: if crate::user_notes::sharing(cx) {
-                    crate::t!("sharing-stop-command")
-                } else {
-                    crate::t!("sharing-start-command")
-                },
-                run,
-            });
-        }
+        let sharing = if crate::user_notes::sharing(cx) {
+            crate::t!("sharing-stop-command")
+        } else {
+            crate::t!("sharing-start-command")
+        };
+        commands.push(Self::command(
+            cx,
+            "app.screen-sharing",
+            sharing,
+            |this, _, cx| this.toggle_screen_sharing(cx),
+        ));
         // The other lists of things waiting on the user (#1662).
         type Open = fn(&mut MainWindow, &mut Context<MainWindow>);
-        let plate: [(usize, &str, SharedString, Open); 3] = [
+        let plate: [(usize, &'static str, SharedString, Open); 3] = [
             (
                 self.sidebar.read(cx).model().drafts,
                 "app.plate-drafts",
@@ -3306,15 +3268,9 @@ impl MainWindow {
             if count == 0 {
                 continue;
             }
-            let main = cx.weak_entity();
-            let run: crate::channel::CommandRun = std::rc::Rc::new(move |_, cx| {
-                main.update(cx, open).ok();
-            });
-            commands.push(crate::channel::ChannelCommand {
-                id: id.into(),
-                label,
-                run,
-            });
+            commands.push(Self::command(cx, id, label, move |this, _, cx| {
+                open(this, cx)
+            }));
         }
         (!commands.is_empty()).then(|| (crate::t!("palette-group-matty"), commands))
     }

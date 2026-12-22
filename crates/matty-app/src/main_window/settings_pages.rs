@@ -211,16 +211,15 @@ pub(super) enum GroupTag {
 /// its label.
 pub(crate) type Choice<T> = (T, &'static str, SharedString);
 
+/// What a control lists: each choice's name and label.
+type Options = Vec<(&'static str, SharedString)>;
+
 /// `choices` as a control takes them, by name: the options with their
 /// labels, the name of `current`, and the value a name stands for.
 fn by_name<T: Clone + PartialEq>(
     choices: &[Choice<T>],
     current: &T,
-) -> (
-    Vec<(&'static str, SharedString)>,
-    &'static str,
-    impl Fn(&str) -> Option<T> + use<T>,
-) {
+) -> (Options, &'static str, impl Fn(&str) -> Option<T> + use<T>) {
     let options = choices
         .iter()
         .map(|(_, name, label)| (*name, label.clone()))
