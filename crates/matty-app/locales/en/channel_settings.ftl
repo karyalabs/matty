@@ -39,7 +39,7 @@ channel-convert-group-placeholder = Name the channel
 channel-convert-group-save = Convert
 channel-convert-group-enter-hint = Enter to convert
 
-channel-notifications-title = Notification preferences
+channel-notifications-title = Notifications
 channel-notifications-description = For #{ $channel } only. The defaults are in Settings.
 channel-notifications-mute = Mute channel
 channel-notifications-mute-detail = No notifications, and it fades in the sidebar.
@@ -47,6 +47,10 @@ channel-notifications-desktop = Notify me about
 channel-notifications-mobile = Notify my phone about
 channel-notifications-mobile-same = Same on my phone
 channel-notifications-mobile-same-detail = Phone notifications here follow your choices above.
+# Instead of the two above, while the channel uses the defaults and the
+# phone's, { $level }, is not the computer's.
+channel-notifications-mobile-default = Use my default on my phone
+channel-notifications-mobile-default-detail = Your phone's default: { $level }.
 channel-notifications-ignore-everyone = Ignore @channel, @here and @all
 channel-notifications-ignore-everyone-detail = Mentions of everyone do not count as mentions here.
 channel-notifications-ignore-keywords = Ignore my keywords here

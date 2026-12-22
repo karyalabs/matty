@@ -562,7 +562,8 @@ machine falls back to Plex, and Settings says so.
   and `ItemGroup`. Cmd/Ctrl+, opens it; Cmd/Ctrl+W, Escape, its close
   button and a click beside it close it. Groups have sentence case labels
   and one "Synced" or "This computer only" tag; a row kept elsewhere than
-  its card says has a small screen or cloud icon beside its control. Rows
+  its card says ends its description with "Only on this computer." or
+  "Synced with your account.". Rows
   few people change fold behind the card's last row, "More options"
   (gpuicn `Collapsible`), which says "2 changed" when some differ from
   their defaults. The search shows folded rows, and a result's heading
@@ -593,7 +594,7 @@ machine falls back to Plex, and Settings says so.
   "67 / 1024" count that turns into the field error past Mattermost's
   limit, Enter saves. Leave uses the same alert dialog as the info pane
   and lands on the first remaining public channel.
-- **Notification preferences** per channel (PLAN §3 M1): the first entry
+- **Notifications** per channel (PLAN §3 M1): the first entry
   of the channel menu opens a dialog with four controls: "Notify me
   about" (Use my default, with what that is in brackets, All new messages,
   Mentions and direct messages, Nothing), Mute channel, Replies in threads

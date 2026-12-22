@@ -123,9 +123,13 @@ fn channel_items(group: &SharedString, commands: &[ChannelCommand]) -> Vec<Comma
     commands
         .iter()
         .map(|command| {
-            let item = CommandItem::new(command.id.clone(), command.label.clone())
+            let mut item = CommandItem::new(command.id.clone(), command.label.clone())
                 .group(group.clone())
                 .icon(command_icon(&command.id));
+            if command.id == "channel.menu.notifications" {
+                // What it was called before.
+                item = item.keywords([t!("prefs-words-notifications")]);
+            }
             // The key a selected message answers to, as its menu shows.
             let key = message_item(&command.id).and_then(|item| match item {
                 // Its menu cannot show "+" as a key of its own.
@@ -425,6 +429,18 @@ mod tests {
         assert_eq!(rows[0].icon, Some(LucideIcon::Copy));
         assert!(rows[1].shortcut.is_none());
         assert_eq!(rows[1].icon, Some(LucideIcon::Clock));
+    }
+
+    /// A channel's "Notifications…" is found by the name it had.
+    #[test]
+    fn a_renamed_command_is_found_by_its_old_words() {
+        let command = ChannelCommand {
+            id: "channel.menu.notifications".into(),
+            label: t!("chan-menu-notifications"),
+            run: std::rc::Rc::new(|_, _| {}),
+        };
+        let rows = channel_items(&"Channel".into(), &[command]);
+        assert_eq!(rows[0].keywords, ["notification preferences"]);
     }
 
     /// A row goes only while the one that does the same is listed.

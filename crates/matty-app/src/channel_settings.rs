@@ -869,6 +869,26 @@ impl Default for NotifyDefaults {
 }
 
 impl NotifyDefaults {
+    /// The switch that lets the phone go with `desktop`, and what it does.
+    /// "Use my default" on both is not the same on both where the account's
+    /// phone has a default of its own.
+    fn phone_words(&self, desktop: NotifyLevel) -> (SharedString, SharedString) {
+        if desktop == NotifyLevel::Default && self.mobile != self.desktop {
+            (
+                t!("channel-notifications-mobile-default"),
+                t!(
+                    "channel-notifications-mobile-default-detail",
+                    level = self.mobile.label().to_string()
+                ),
+            )
+        } else {
+            (
+                t!("channel-notifications-mobile-same"),
+                t!("channel-notifications-mobile-same-detail"),
+            )
+        }
+    }
+
     /// Reads the user's `notify_props`, with Mattermost's defaults.
     pub fn of(props: &std::collections::HashMap<String, String>, threads_on: bool) -> Self {
         let level = |key: &str| match props.get(key).map(String::as_str) {
@@ -1025,7 +1045,7 @@ impl NotificationsView {
             self.keywords_ignored,
             words,
             self.spaced,
-            self.through_dnd,
+            self.through_dnd && crate::dnd_allow::editable(cx),
             self.prefs.mark_unread_mentions_only != usual.mark_unread_mentions_only,
             self.prefs.auto_follow_threads != usual.auto_follow_threads,
         ]
@@ -1143,6 +1163,7 @@ impl NotificationsView {
     fn more_rows(&self, defaults: NotifyDefaults, cx: &mut Context<Self>) -> gpui_kit::Div {
         let theme = UiTheme::read(cx).clone();
         let (prefs, muted) = (self.prefs, self.muted);
+        let (same, same_detail) = defaults.phone_words(prefs.desktop);
         div()
             .flex()
             .flex_col()
@@ -1150,8 +1171,8 @@ impl NotificationsView {
             .pt(theme.space(3.))
             .child(self.switch_row(
                 "channel.notifications.mobile-same",
-                t!("channel-notifications-mobile-same"),
-                t!("channel-notifications-mobile-same-detail"),
+                same,
+                same_detail,
                 self.mobile_same,
                 muted,
                 |this, next| this.mobile_same = next,
@@ -1573,6 +1594,24 @@ mod tests {
         assert!(!defaults.asks_threads(NotifyLevel::None, defaults.desktop));
         let off = NotifyDefaults::of(&props, false);
         assert!(!off.asks_threads(NotifyLevel::Mentions, off.desktop));
+    }
+
+    /// "Use my default" on both says what the phone does, unless it is the
+    /// same as here.
+    #[test]
+    fn the_phone_default_is_named_where_it_differs() {
+        let props = std::collections::HashMap::from([
+            ("desktop".to_string(), "all".to_string()),
+            ("push".to_string(), "mention".to_string()),
+        ]);
+        let defaults = NotifyDefaults::of(&props, true);
+        let (title, detail) = defaults.phone_words(NotifyLevel::Default);
+        assert_eq!(title.as_ref(), "Use my default on my phone");
+        assert!(detail.contains("Mentions and direct messages"), "{detail}");
+        let same = "Same on my phone";
+        assert_eq!(defaults.phone_words(NotifyLevel::All).0.as_ref(), same);
+        let alike = NotifyDefaults::default();
+        assert_eq!(alike.phone_words(NotifyLevel::Default).0.as_ref(), same);
     }
 
     /// "More options" is closed for a channel nobody touched, or where only

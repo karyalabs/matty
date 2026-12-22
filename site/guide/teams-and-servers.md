@@ -21,7 +21,7 @@ Signing out removes Matty's copy of that server's messages, files and drafts fro
 - **Browse channels** ([[Ctrl+Shift+J]]) lists the team's public channels, plus archived and private ones you can see, to view or join.
 - **Create channel** ([[Ctrl+Shift+N]]) makes a public or private channel with a name and purpose.
 - A channel's menu, from its name at the top, has its info, members, notification preferences, renaming, its header and purpose, and leaving it. Depending on your permissions it can also make the channel private or public, set a **channel banner** (a coloured line of text under the header for everyone), and **archive** it: nobody can post in an archived channel, but its messages stay and it can be unarchived. A group message can be turned into a private channel from its menu.
-- A channel's **notification preferences** can mute it, change desktop and mobile notifications and the sound just for it, ignore `@channel` there, and follow every new thread in it.
+- **Notifications…** in a channel's menu can mute it, change desktop and mobile notifications and the sound just for it, ignore `@channel` there, and follow every new thread in it.
 - **Bookmarks** under the header keep links and files for everyone in the channel. Use the **+** at the end of the bar to add one.
 
 ## Direct and group messages
