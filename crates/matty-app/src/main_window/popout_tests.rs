@@ -320,6 +320,28 @@ fn the_second_panes_info_acts_on_its_channel(cx: &mut TestAppContext) {
     assert!(!first.read_with(cx, |view, cx| view.any_dialog_open(cx)));
 }
 
+/// Channel info follows the channel, also to one whose posts are here.
+#[gpui_kit::test]
+fn channel_info_follows_the_channel(cx: &mut TestAppContext) {
+    fn shown(this: &MainWindow, cx: &gpui_kit::App) -> SharedString {
+        match this.right_pane.read(cx).content() {
+            Some(crate::right_pane::RightPaneContent::ChannelInfo(model)) => model.id.clone(),
+            _ => panic!("Channel info is not open"),
+        }
+    }
+    let (main, cx) = in_town(cx);
+    main.update_in(cx, |this, window, cx| {
+        this.show_channel_info(cx);
+        assert_eq!(shown(this, cx), "town");
+        this.show_channel("general".into(), window, cx);
+        this.apply(&posts("general"), window, cx);
+        assert_eq!(shown(this, cx), "general");
+        this.show_channel("town".into(), window, cx);
+        assert_eq!(this.channel.read(cx).model().unwrap().id, "town");
+        assert_eq!(shown(this, cx), "town");
+    });
+}
+
 /// The main window sends held messages, so it watches for a person a
 /// second pane holds one for.
 #[gpui_kit::test]

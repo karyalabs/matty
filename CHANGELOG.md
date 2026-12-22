@@ -30,6 +30,7 @@ Fixed, Removed.
 - When the server refuses something you did, such as an edit, a delete, a pin, a reaction or adding someone to a channel, Matty says what didn't happen and why, once, in the window you did it in. It said nothing, and a refused edit or pin stayed on screen as if it had worked. **Copy my text** on the notice keeps what you wrote in a refused edit.
 - Only a wrong password marks the password when you sign in. A server that can't be reached or is having trouble says so, and a token it doesn't accept is marked under the token.
 - **Reply with a saved reply** brings the reply along from split view's second pane and from a pop-out window. The thread opened empty.
+- **Channel info** follows the channel you switch to. It could stay on the one before, with that channel's Mute and Leave.
 - In split view, the command palette lists and runs the commands of the pane you're in. In the second pane it had none.
 - **Jump to date** starts on the calendar, so the arrow keys and Enter pick a day.
 

@@ -5781,12 +5781,16 @@ impl MainWindow {
         {
             self.load_live_channel(row, window, cx);
         }
-        // Pinned messages and files follow the channel, as in the
-        // official client.
+        // Pinned messages, files and Channel info follow the channel, as in
+        // the official client. While the switch waits for posts, so does
+        // the info: `end_pending_open` or the posts bring it.
         if previous.as_ref() != Some(&id) && self.right_pane_open {
             match self.right_pane.read(cx).content() {
                 Some(RightPaneContent::Pinned { .. }) => self.show_pinned(cx),
                 Some(RightPaneContent::ChannelFiles { .. }) => self.show_channel_files(cx),
+                Some(RightPaneContent::ChannelInfo(_)) if self.pending_open.is_none() => {
+                    self.refresh_channel_info(cx)
+                }
                 _ => {}
             }
         }
@@ -5847,6 +5851,7 @@ impl MainWindow {
         };
         self.channel
             .update(cx, |view, cx| view.set_model(Some(model), window, cx));
+        self.refresh_channel_info(cx);
         if let Some((at_start, at_end, failed)) = pending.history {
             self.channel.update(cx, |view, cx| {
                 view.set_history(at_start, at_end, failed, cx)
