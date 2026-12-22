@@ -17,6 +17,8 @@ use std::rc::Rc;
 use gpui_kit::{App, Global};
 use matty_api::models::Preference;
 
+use crate::people_lists::{Save, names_in, preference};
+
 /// The preference category that holds the list.
 pub const CATEGORY: &str = "matty_hidden_users";
 
@@ -26,9 +28,6 @@ pub const WORDS_CATEGORY: &str = "matty_muted_words";
 /// At most this many characters of muted words, under the server's limit
 /// on a preference's value.
 pub const WORDS_MAX: usize = 2000;
-
-/// Saves one person's place on the list: true hides, false deletes.
-pub type Save = Rc<dyn Fn(Preference, bool, &mut App)>;
 
 /// The people hidden, the posts shown anyway this session, and how the
 /// signed-in window saves a change. Views observe this global to redraw.
@@ -50,25 +49,6 @@ impl HiddenUsers {
             save: Some(save),
             ..Self::default()
         }
-    }
-}
-
-/// The people hidden, from the user's preferences.
-pub fn from_preferences(preferences: &[Preference]) -> HashSet<String> {
-    preferences
-        .iter()
-        .filter(|p| p.category == CATEGORY && p.value == "true")
-        .map(|p| p.name.clone())
-        .collect()
-}
-
-/// The preference that hides `user_id`.
-pub fn preference(user_id: &str) -> Preference {
-    Preference {
-        user_id: String::new(),
-        category: CATEGORY.to_string(),
-        name: user_id.to_string(),
-        value: "true".to_string(),
     }
 }
 
@@ -94,12 +74,7 @@ pub fn parse_words(value: &str) -> Vec<String> {
 
 /// The preference that holds `words`.
 pub fn words_preference(words: &[String]) -> Preference {
-    Preference {
-        user_id: String::new(),
-        category: WORDS_CATEGORY.to_string(),
-        name: "list".to_string(),
-        value: words.join("\n"),
-    }
+    preference(WORDS_CATEGORY, "list", words.join("\n"))
 }
 
 /// Whether `text` holds one of `words` as a whole word or phrase.
@@ -119,7 +94,7 @@ pub fn holds_word(text: &str, words: &[String]) -> bool {
 
 /// Takes the lists from the user's preferences.
 pub fn load(preferences: &[Preference], cx: &mut App) {
-    let people = from_preferences(preferences);
+    let people = names_in(preferences, CATEGORY);
     let words = words_from_preferences(preferences);
     let mut hidden = cx.try_global::<HiddenUsers>().cloned().unwrap_or_default();
     if *hidden.people != people || *hidden.words != words {
@@ -148,8 +123,8 @@ pub fn set_words(words: Vec<String>, cx: &mut App) -> bool {
     let Some(mut hidden) = cx.try_global::<HiddenUsers>().cloned() else {
         return false;
     };
-    let preference = words_preference(&words);
-    if preference.value.chars().count() > WORDS_MAX {
+    let words_kept = words_preference(&words);
+    if words_kept.value.chars().count() > WORDS_MAX {
         return false;
     }
     let keep = !words.is_empty();
@@ -157,7 +132,7 @@ pub fn set_words(words: Vec<String>, cx: &mut App) -> bool {
     let save = hidden.save.clone();
     cx.set_global(hidden);
     if let Some(save) = save {
-        save(preference, keep, cx);
+        save(vec![words_kept], keep, cx);
     }
     true
 }
@@ -301,7 +276,7 @@ pub fn set(user_id: &str, hide: bool, cx: &mut App) {
     let save = hidden.save.clone();
     cx.set_global(hidden);
     if let Some(save) = save {
-        save(preference(user_id), hide, cx);
+        save(vec![preference(CATEGORY, user_id, true)], hide, cx);
     }
 }
 
@@ -318,15 +293,5 @@ mod tests {
         assert!(!holds_word("spoilers only", &words));
         assert!(!holds_word("release dates", &words));
         assert!(!holds_word("anything", &[]));
-    }
-
-    #[test]
-    fn only_hidden_people_are_on_the_list() {
-        let mut other = preference("bob");
-        other.category = "matty_dnd_allow".into();
-        assert_eq!(
-            from_preferences(&[preference("ada"), other]),
-            HashSet::from(["ada".to_string()])
-        );
     }
 }

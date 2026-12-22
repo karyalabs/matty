@@ -4,6 +4,7 @@
 //! the message for everyone. Wording follows the official client.
 
 use gpui_icons::LucideIcon;
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -188,9 +189,7 @@ pub fn concealed(
                     row(&theme, 2.)
                         .child(muted_icon(LucideIcon::Flame, metrics::ICON, &theme))
                         .child(
-                            div()
-                                .flex()
-                                .flex_col()
+                            v_flex()
                                 .child(
                                     div()
                                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)

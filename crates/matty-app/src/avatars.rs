@@ -23,7 +23,7 @@ use std::sync::Arc;
 use gpui_kit::{App, ElementId, Global, Image, SharedString};
 
 use crate::style::id;
-use crate::ui::avatar::Avatar;
+use crate::ui::avatar::{Avatar, AvatarSize};
 use crate::ui::avatar_group::AvatarGroup;
 
 /// Sends sync the request for one picture: the version the app knows of,
@@ -262,6 +262,16 @@ pub fn notification_file(user_id: &str, cx: &App) -> Option<std::path::PathBuf> 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub fn notification_file(_user_id: &str, _cx: &App) -> Option<std::path::PathBuf> {
     None
+}
+
+/// Someone's small avatar in a list: their picture, or the initial of
+/// `name`, which also names it.
+pub fn small(id: impl Into<ElementId>, name: &SharedString, user_id: &str, cx: &App) -> Avatar {
+    let face = Avatar::new(id)
+        .size(AvatarSize::Sm)
+        .initials(name.to_string())
+        .aria_label(name.clone());
+    with_picture(face, user_id, cx)
 }
 
 /// `avatar` with the user's picture once it has one; until then it keeps

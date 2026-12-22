@@ -1077,33 +1077,33 @@ fn profile_switch(
 }
 
 /// "Notify me during Do not disturb" for this person (see
-/// [`crate::dnd_allow`]).
+/// [`crate::people_lists::DndAllowed`]).
 fn dnd_allow_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
     let user_id = user_id.clone();
     profile_switch(
         format!("profile.{id}.dnd-allow").into(),
         LucideIcon::BellRing,
         t!("profile-dnd-allow"),
-        crate::dnd_allow::allowed(&user_id, cx),
-        move |allow, cx| crate::dnd_allow::set(&user_id, allow, cx),
+        crate::people_lists::DndAllowed::has(&user_id, cx),
+        move |allow, cx| crate::people_lists::DndAllowed::set(&user_id, allow, cx),
         cx,
     )
 }
 
 /// "Notify me about all their messages" for this person (see
-/// [`crate::vip`]).
+/// [`crate::people_lists::Vips`]).
 fn vip_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
     let user_id = user_id.clone();
     profile_switch(
         format!("profile.{id}.vip").into(),
         LucideIcon::Star,
         t!("profile-vip"),
-        crate::vip::is_vip(&user_id, cx),
+        crate::people_lists::Vips::has(&user_id, cx),
         move |vip, cx| {
             if vip {
                 set_quiet(&user_id, false, cx);
             }
-            crate::vip::set(&user_id, vip, cx)
+            crate::people_lists::Vips::set(&user_id, vip, cx)
         },
         cx,
     )
@@ -1188,9 +1188,9 @@ pub struct PersonChoice {
 
 /// The people the user made a choice of their own about (#1887).
 pub fn people_with_own_choices(cx: &App) -> Vec<String> {
-    let mut people: Vec<String> = crate::vip::people(cx);
-    people.extend(crate::dnd_allow::people(cx));
-    people.extend(crate::online_watch::people(cx));
+    let mut people: Vec<String> = crate::people_lists::Vips::people(cx);
+    people.extend(crate::people_lists::DndAllowed::people(cx));
+    people.extend(crate::people_lists::OnlineWatch::people(cx));
     people.extend(crate::hidden_users::people(cx));
     people.extend(crate::user_notes::person_notes(cx).into_keys());
     if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
@@ -1212,19 +1212,19 @@ pub fn person_choices(user_id: &str, cx: &App) -> Vec<PersonChoice> {
         }
     };
     let mut choices = Vec::new();
-    if crate::vip::is_vip(user_id, cx) {
+    if crate::people_lists::Vips::has(user_id, cx) {
         choices.push(choice(t!("prefs-people-vip"), |id, cx| {
-            crate::vip::set(id, false, cx)
+            crate::people_lists::Vips::set(id, false, cx)
         }));
     }
-    if crate::dnd_allow::allowed(user_id, cx) {
+    if crate::people_lists::DndAllowed::has(user_id, cx) {
         choices.push(choice(t!("prefs-people-dnd"), |id, cx| {
-            crate::dnd_allow::set(id, false, cx)
+            crate::people_lists::DndAllowed::set(id, false, cx)
         }));
     }
-    if crate::online_watch::watched(user_id, cx) {
+    if crate::people_lists::OnlineWatch::has(user_id, cx) {
         choices.push(choice(t!("prefs-people-online"), |id, cx| {
-            crate::online_watch::set(id, false, cx)
+            crate::people_lists::OnlineWatch::set(id, false, cx)
         }));
     }
     if quiet(user_id, cx) {
@@ -1264,8 +1264,8 @@ pub fn quiet(user_id: &str, cx: &App) -> bool {
 /// Quiets `user_id` in channels, or not. Quieted and VIP exclude each
 /// other, so quieting takes them off the VIP list.
 fn set_quiet(user_id: &str, on: bool, cx: &mut App) {
-    if on && crate::vip::is_vip(user_id, cx) {
-        crate::vip::set(user_id, false, cx);
+    if on && crate::people_lists::Vips::has(user_id, cx) {
+        crate::people_lists::Vips::set(user_id, false, cx);
     }
     let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
         return;
@@ -1295,15 +1295,15 @@ fn quiet_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl Int
 }
 
 /// "Notify me when they're online" for this person (see
-/// [`crate::online_watch`]).
+/// [`crate::people_lists::OnlineWatch`]).
 fn online_watch_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
     let user_id = user_id.clone();
     profile_switch(
         format!("profile.{id}.online-watch").into(),
         LucideIcon::Eye,
         t!("profile-online-watch"),
-        crate::online_watch::watched(&user_id, cx),
-        move |watch, cx| crate::online_watch::set(&user_id, watch, cx),
+        crate::people_lists::OnlineWatch::has(&user_id, cx),
+        move |watch, cx| crate::people_lists::OnlineWatch::set(&user_id, watch, cx),
         cx,
     )
 }
@@ -1421,23 +1421,25 @@ pub fn profile_card(
         |card| card.child(note_row(id, profile, close(), cx)),
     )
     .when(
-        !profile.own && !profile.user_id.is_empty() && crate::vip::editable(cx),
+        !profile.own && !profile.user_id.is_empty() && crate::people_lists::Vips::editable(cx),
         |card| card.child(vip_switch(id, &profile.user_id, cx)),
     )
     .when(!profile.own && !profile.user_id.is_empty(), |card| {
         card.child(quiet_switch(id, &profile.user_id, cx))
     })
     .when(
-        !profile.own && !profile.user_id.is_empty() && crate::dnd_allow::editable(cx),
+        !profile.own
+            && !profile.user_id.is_empty()
+            && crate::people_lists::DndAllowed::editable(cx),
         |card| card.child(dnd_allow_switch(id, &profile.user_id, cx)),
     )
     // Asked of someone not online now, or still waiting for them.
     .when(
         !profile.own
             && !profile.user_id.is_empty()
-            && crate::online_watch::editable(cx)
+            && crate::people_lists::OnlineWatch::editable(cx)
             && (profile.presence != Presence::Online
-                || crate::online_watch::watched(&profile.user_id, cx)),
+                || crate::people_lists::OnlineWatch::has(&profile.user_id, cx)),
         |card| card.child(online_watch_switch(id, &profile.user_id, cx)),
     )
     .when(

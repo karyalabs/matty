@@ -2,6 +2,7 @@
 //! code font, listing this machine's families (only monospace ones for
 //! code), and "Add font file…" for a font the person brings.
 
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
@@ -241,9 +242,7 @@ impl MainWindow {
                 .child(combobox(state).aria_label(label))
                 .into_any_element()
         };
-        let under = div()
-            .flex()
-            .flex_col()
+        let under = v_flex()
             .items_start()
             .gap(theme.space(2.))
             .children(missing.into_iter().map(|family| {

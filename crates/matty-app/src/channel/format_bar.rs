@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_icons::LucideIcon;
+use gpui_kit::base::h_flex;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -2349,11 +2350,9 @@ pub(crate) fn preview_box(
                 .border_color(theme.colors.border)
                 .bg(theme.colors.muted)
                 .child(
-                    div()
+                    h_flex()
                         .pb(theme.space(1.))
                         .text_color(theme.colors.muted_foreground)
-                        .flex()
-                        .items_center()
                         .justify_between()
                         .child(t!("format-preview"))
                         .child(

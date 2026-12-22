@@ -11,6 +11,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Global, IntoElement, ParentElement as _,
     SharedString, Styled as _, Subscription, Task, Window, div,
@@ -385,9 +386,7 @@ impl ComposerGifs {
                 let show = value == "gifs";
                 gifs.update(cx, |gifs, cx| gifs.show(show, &emoji_state, window, cx));
             });
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .child(
                 div()
                     .px(theme.space(2.))

@@ -5,6 +5,7 @@
 
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::InteractiveElement as _;
+use gpui_kit::base::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _,
@@ -15,7 +16,6 @@ use crate::sidebar::{ChannelKind, Presence, SidebarModel};
 use crate::style::{self, TypeStyleExt as _, id, row};
 use crate::t;
 use crate::ui::{
-    avatar::{Avatar, AvatarSize},
     badge::Badge,
     button::{Button, ButtonSize, ButtonVariant},
     command::{CommandEvent, CommandItem, CommandState, command_dialog_popup},
@@ -241,11 +241,9 @@ fn key_hints(theme: &UiTheme) -> impl IntoElement {
         crate::actions::shortcut_for(window).map(|keys| (keys, t!("switcher-hint-window"))),
         Some((t!("switcher-hint-send-keys"), t!("switcher-hint-send"))),
     ];
-    div()
+    h_flex()
         .debug_selector(|| "switcher.hints".into())
-        .flex()
         .flex_wrap()
-        .items_center()
         .gap_x(theme.space(3.))
         .gap_y(theme.space(1.))
         .px(theme.space(3.))
@@ -963,18 +961,15 @@ impl Switcher {
                         people.iter().find(|(id, ..)| *id == item.value)?;
                     let theme = UiTheme::read(cx);
                     let slot = style::scaled(theme, 18.);
-                    let initial = name.to_string();
                     Some(
                         div()
                             .relative()
                             .size(slot)
                             .flex_shrink_0()
                             .child(style::with_presence(
-                                crate::avatars::with_picture(
-                                    Avatar::new(id!("switcher.avatar.{id}"))
-                                        .size(AvatarSize::Sm)
-                                        .initials(initial)
-                                        .aria_label(name.clone()),
+                                crate::avatars::small(
+                                    id!("switcher.avatar.{id}"),
+                                    &name,
                                     person,
                                     cx,
                                 )

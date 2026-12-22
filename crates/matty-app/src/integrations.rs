@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use gpui_icons::{LucideIcon, lucide};
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -1123,10 +1124,8 @@ impl IntegrationsView {
                     )),
             )
             .child(
-                div()
+                v_flex()
                     .fill_w()
-                    .flex()
-                    .flex_col()
                     .child(
                         div()
                             .truncate()
@@ -1364,12 +1363,10 @@ impl IntegrationsView {
             (Some(_), true, Kind::Apps) => Some(t!("integrations-no-apps")),
             (Some(_), true, Kind::Connections) => Some(t!("integrations-no-connections")),
         };
-        div()
+        v_flex()
             .id("integrations.list")
             .overflow_y_scroll()
             .max_h(scaled(&theme, (metrics::ROW_HEIGHT + 12.) * 7.))
-            .flex()
-            .flex_col()
             .when_some(empty, |list, empty| {
                 list.child(
                     div()
@@ -1481,9 +1478,7 @@ impl IntegrationsView {
                             })),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
+                        v_flex()
                             .child(
                                 div()
                                     .text(style::UI, theme.colors.foreground, &theme)

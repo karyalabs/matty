@@ -20,6 +20,7 @@ use gpui_kit::{
 };
 use matty_api::models::Preference;
 
+use crate::people_lists::Save;
 use crate::style::{col, outline, primary, row};
 use crate::t;
 use crate::ui::{
@@ -387,9 +388,6 @@ fn split(key: &str) -> (Kind, &'static str, &str) {
 /// At most this many characters in a note.
 pub const NOTE_MAX: usize = 300;
 
-/// Saves one note: true keeps it, false deletes it.
-pub type Save = Rc<dyn Fn(Preference, bool, &mut App)>;
-
 /// Opens the note editor for a person, given their id and name.
 pub type Edit = Rc<dyn Fn(SharedString, SharedString, &mut Window, &mut App)>;
 
@@ -433,12 +431,7 @@ pub fn from_preferences(preferences: &[Preference]) -> HashMap<String, String> {
 /// [`channel_key`] or a [`saved_key`].
 pub fn preference(key: &str, note: &str) -> Preference {
     let (_, category, name) = split(key);
-    Preference {
-        user_id: String::new(),
-        category: category.to_string(),
-        name: name.to_string(),
-        value: note.to_string(),
-    }
+    crate::people_lists::preference(category, name, note)
 }
 
 /// One line, trimmed, at most [`NOTE_MAX`] characters.
@@ -555,7 +548,7 @@ pub fn set(user_id: &str, note: &str, cx: &mut App) {
     cx.set_global(current);
     if let Some(save) = save {
         let keep = !note.is_empty();
-        save(preference(user_id, &note), keep, cx);
+        save(vec![preference(user_id, &note)], keep, cx);
     }
 }
 

@@ -12,7 +12,7 @@ pub mod palette;
 pub mod share;
 
 use gpui_kit::{
-    App, Div, ElementId, FontWeight, Global, Hsla, InteractiveElement as _, IntoElement,
+    App, Div, ElementId, FontWeight, Global, Hsla, InteractiveElement, IntoElement,
     ParentElement as _, Pixels, Rgba, SharedString, Styled, Svg, div, prelude::FluentBuilder as _,
     px,
 };
@@ -496,6 +496,17 @@ pub trait TypeStyleExt: Styled + Sized {
     /// Puts its children in the middle, both ways.
     fn centered(self) -> Self {
         self.flex().items_center().justify_center()
+    }
+
+    /// A row or card that takes a click: rounded, tinted under the pointer.
+    fn pressable(self, theme: &UiTheme) -> Self
+    where
+        Self: InteractiveElement,
+    {
+        let hovered = theme.colors.accent;
+        self.rounded(theme.radius.md)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hovered))
     }
 
     /// Draws emoji the body font lacks, such as ✅, ❤ or ⚠, from the

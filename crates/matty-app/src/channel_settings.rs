@@ -3,6 +3,7 @@
 //! private channel a group message becomes. A licensed server's channel
 //! banner has its own.
 
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
@@ -436,9 +437,7 @@ impl Render for ChannelEditView {
             .children(self.header_preview(&theme, cx))
             .children(self.team_choice(cx))
             .child(
-                div()
-                    .flex()
-                    .items_center()
+                h_flex()
                     .justify_between()
                     .pt(theme.space(2.))
                     .child(
@@ -938,7 +937,7 @@ impl NotificationsView {
             .notify_spaced
             .iter()
             .any(|id| *id == *channel_id);
-        self.through_dnd = crate::dnd_allow::allowed(&channel_id, cx);
+        self.through_dnd = crate::people_lists::DndAllowed::has(&channel_id, cx);
         let words = crate::settings::SettingsStore::global(cx)
             .read(cx)
             .get()
@@ -981,7 +980,7 @@ impl NotificationsView {
             self.keywords_ignored,
             words,
             self.spaced,
-            self.through_dnd && crate::dnd_allow::editable(cx),
+            self.through_dnd && crate::people_lists::DndAllowed::editable(cx),
             self.prefs.mark_unread_mentions_only != usual.mark_unread_mentions_only,
             self.prefs.auto_follow_threads != usual.auto_follow_threads,
         ]
@@ -1085,8 +1084,8 @@ impl NotificationsView {
                     })
                 });
             }
-            if self.through_dnd != crate::dnd_allow::allowed(&channel_id, cx) {
-                crate::dnd_allow::set(&channel_id, self.through_dnd, cx);
+            if self.through_dnd != crate::people_lists::DndAllowed::has(&channel_id, cx) {
+                crate::people_lists::DndAllowed::set(&channel_id, self.through_dnd, cx);
             }
         }
         cx.emit(NotificationsEvent::Save {
@@ -1183,7 +1182,7 @@ impl NotificationsView {
                 |this, next| this.spaced = next,
                 cx,
             ))
-            .when(crate::dnd_allow::editable(cx), |body| {
+            .when(crate::people_lists::DndAllowed::editable(cx), |body| {
                 body.child(self.switch_row(
                     "channel.notifications.through-dnd",
                     t!("channel-notifications-through-dnd"),
@@ -1323,9 +1322,7 @@ impl Render for NotificationsView {
         let changed = self.changed_behind_more(cx);
         let more = self.more;
         let rest = more.then(|| self.more_rows(defaults, cx));
-        let more = div()
-            .flex()
-            .flex_col()
+        let more = v_flex()
             .child(
                 style::more_options_trigger(
                     "channel.notifications.more",

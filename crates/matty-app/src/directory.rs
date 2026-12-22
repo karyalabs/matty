@@ -2,6 +2,7 @@
 //! public channels in a dialog, with search and Join.
 
 use gpui_icons::{LucideIcon, lucide};
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
@@ -16,7 +17,6 @@ use crate::style::{
 };
 use crate::t;
 use crate::ui::{
-    avatar::{Avatar, AvatarSize},
     button::{Button, ButtonSize, ButtonVariant},
     checkbox::Checkbox,
     dialog::{DialogHandle, dialog_description, dialog_title},
@@ -465,9 +465,7 @@ impl BrowseView {
             })
             .px(theme.space(2.))
             .py(theme.space(1.5))
-            .rounded(theme.radius.md)
-            .cursor_pointer()
-            .hover(|style| style.bg(theme.colors.accent))
+            .pressable(&theme)
             .on_click(cx.listener(move |this, _, window, cx| {
                 if picking_row {
                     this.tick(row_id.clone(), !ticked, cx)
@@ -649,7 +647,7 @@ fn directory_virtual_list(
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let max_h = (window.viewport_size().height * 0.5).min(scaled(theme, metrics::ROW_HEIGHT * 12.));
     if is_empty {
-        return div().id(id).max_h(max_h).flex().flex_col().child(
+        return v_flex().id(id).max_h(max_h).child(
             div()
                 .w_full()
                 .py(theme.space(6.))
@@ -1114,7 +1112,6 @@ impl NewMessageView {
             Presence::Dnd => palette.dnd,
             Presence::Offline | Presence::OutOfOffice => theme.colors.muted_foreground,
         };
-        let initial = profile.display_name.to_string();
         let username = profile.username.clone();
         let chosen = profile.clone();
         let ticked = profile.clone();
@@ -1129,9 +1126,7 @@ impl NewMessageView {
             .py(theme.space(1.5))
             .flex_shrink_0()
             .px(theme.space(2.))
-            .rounded(theme.radius.md)
-            .cursor_pointer()
-            .hover(|style| style.bg(theme.colors.accent))
+            .pressable(&theme)
             .on_click(cx.listener(move |this, _, window, cx| this.pick(chosen.clone(), window, cx)))
             // Ticking someone never also messages them from the row.
             .child(
@@ -1155,11 +1150,9 @@ impl NewMessageView {
                 div()
                     .relative()
                     .flex_shrink_0()
-                    .child(crate::avatars::with_picture(
-                        Avatar::new(id!("new-message.{username}.avatar"))
-                            .size(AvatarSize::Sm)
-                            .initials(initial)
-                            .aria_label(profile.display_name.clone()),
+                    .child(crate::avatars::small(
+                        id!("new-message.{username}.avatar"),
+                        &profile.display_name,
                         &profile.user_id,
                         cx,
                     ))
@@ -1176,10 +1169,8 @@ impl NewMessageView {
                     ),
             )
             .child(
-                div()
-                    .flex()
+                v_flex()
                     .fill_w()
-                    .flex_col()
                     .child(
                         div()
                             .min_w_0()
@@ -1513,9 +1504,7 @@ impl CreateChannelView {
             );
         }
         Some(
-            div()
-                .flex()
-                .items_center()
+            h_flex()
                 .gap(theme.space(1.))
                 .min_w_0()
                 .muted(theme)
@@ -1933,9 +1922,7 @@ impl AddMembersView {
             .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
             .flex_shrink_0()
             .px(theme.space(2.))
-            .rounded(theme.radius.md)
-            .cursor_pointer()
-            .hover(|style| style.bg(theme.colors.accent))
+            .pressable(&theme)
             .on_click(
                 cx.listener(move |this, _, _, cx| this.toggle_guest_channel(row_id.clone(), cx)),
             )
@@ -2105,9 +2092,7 @@ impl AddMembersView {
         let ids = ids.to_vec();
         let count = ids.len();
         let label = t!("add-members-list-select", count = count);
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .child(
                 style::row(&theme, 3.)
                     .id("add-members.list-select")
@@ -2180,9 +2165,7 @@ impl AddMembersView {
             .aria_label(t!("add-members-group", name = group.display_name.clone()))
             .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
             .px(theme.space(2.))
-            .rounded(theme.radius.md)
-            .cursor_pointer()
-            .hover(|style| style.bg(theme.colors.accent))
+            .pressable(&theme)
             .on_click(cx.listener(move |this, _, _, cx| this.pick_group(group_id.clone(), cx)))
             .child(
                 div()
@@ -2336,7 +2319,6 @@ impl AddMembersView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let initial = profile.display_name.to_string();
         let username = profile.username.clone();
         style::row(&theme, 3.)
             .id(id!("add-members.member.{username}"))
@@ -2355,11 +2337,9 @@ impl AddMembersView {
                 style::row(&theme, 3.)
                     .fill_w()
                     .opacity(0.6)
-                    .child(crate::avatars::with_picture(
-                        Avatar::new(id!("add-members.member.{username}.avatar"))
-                            .size(AvatarSize::Sm)
-                            .initials(initial)
-                            .aria_label(profile.display_name.clone()),
+                    .child(crate::avatars::small(
+                        id!("add-members.member.{username}.avatar"),
+                        &profile.display_name,
                         &profile.user_id,
                         cx,
                     ))
@@ -2389,16 +2369,13 @@ impl AddMembersView {
     fn row(&self, profile: &UserProfile, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let checked = self.selected.contains(&profile.user_id);
-        let initial = profile.display_name.to_string();
         let username = profile.username.clone();
         let (row_id, box_id) = (profile.user_id.clone(), profile.user_id.clone());
         style::row(&theme, 3.)
             .id(id!("add-members.{username}"))
             .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
             .px(theme.space(2.))
-            .rounded(theme.radius.md)
-            .cursor_pointer()
-            .hover(|style| style.bg(theme.colors.accent))
+            .pressable(&theme)
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(row_id.clone(), cx)))
             .child(
                 // The row toggles on a click too; a click on the box must
@@ -2415,11 +2392,9 @@ impl AddMembersView {
                             ),
                     ),
             )
-            .child(crate::avatars::with_picture(
-                Avatar::new(id!("add-members.{username}.avatar"))
-                    .size(AvatarSize::Sm)
-                    .initials(initial)
-                    .aria_label(profile.display_name.clone()),
+            .child(crate::avatars::small(
+                id!("add-members.{username}.avatar"),
+                &profile.display_name,
                 &profile.user_id,
                 cx,
             ))
@@ -2575,11 +2550,9 @@ impl Render for AddMembersView {
                 t!("directory-search-people")
             }))
             .child(if entries.is_empty() {
-                div()
+                v_flex()
                     .id("add-members.list")
                     .max_h(scaled(&theme, metrics::ROW_HEIGHT * 8.))
-                    .flex()
-                    .flex_col()
                     .child(
                         div()
                             .w_full()
@@ -3030,9 +3003,7 @@ impl JoinTeamView {
             .aria_label(t!("teams-join-team", team = team.name.to_string()))
             .px(theme.space(2.))
             .py(theme.space(1.5))
-            .rounded(theme.radius.md)
-            .cursor_pointer()
-            .hover(|style| style.bg(theme.colors.accent))
+            .pressable(&theme)
             .on_click(cx.listener(move |this, _, window, cx| this.join(row_id.clone(), window, cx)))
             .child(icon)
             .child(
@@ -3166,11 +3137,9 @@ impl Render for JoinTeamView {
                 body.child(Input::new(&self.search).aria_label(t!("teams-join-search")))
             })
             .child(if let Some(empty) = empty_note {
-                div()
+                v_flex()
                     .id("join-team.list")
                     .max_h(scaled(&theme, metrics::ROW_HEIGHT * 8.))
-                    .flex()
-                    .flex_col()
                     .child(empty)
             } else {
                 let row_gap = theme.space(0.5);

@@ -4,6 +4,7 @@
 //! chosen and never opens the right pane.
 
 use gpui_icons::{LucideIcon, lucide};
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
@@ -834,9 +835,7 @@ impl ThreadsView {
             return self.more_row(cx);
         }
         let theme = UiTheme::read(cx).clone();
-        let row = div()
-            .flex()
-            .flex_col()
+        let row = v_flex()
             .items_center()
             .gap(theme.space(1.))
             .px(theme.space(3.))
@@ -880,9 +879,7 @@ impl ThreadsView {
         }
         let theme = UiTheme::read(cx).clone();
         Some(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .items_center()
                 .gap(theme.space(1.))
                 .px(theme.space(3.))
@@ -1248,9 +1245,7 @@ impl ThreadsView {
             )
             .content(
                 gpuicn::empty::EmptyContent::new().child(
-                    div()
-                        .flex()
-                        .flex_col()
+                    v_flex()
                         .items_center()
                         .gap(theme.space(3.))
                         .child(
@@ -1779,12 +1774,10 @@ impl ThreadsView {
             .when(self.compact || self.selected.is_some(), |actions| {
                 actions.child(Self::search_button(cx))
             });
-        div()
+        v_flex()
             .id("threads.empty")
             .fill_h()
             .overflow_y_scroll()
-            .flex()
-            .flex_col()
             .p(theme.space(4.))
             .child(div().flex_1())
             .child(
@@ -1903,9 +1896,7 @@ fn root_preview(
         .map(|text| snippet(text))
         .find(|text| !text.is_empty())
         .unwrap_or_default();
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .when(!heading.is_empty(), |card| {
             card.child(
                 div()
@@ -2114,10 +2105,8 @@ impl Render for ThreadsView {
                         .h(scaled(&theme, metrics::HEADER_HEIGHT))
                         .border_b(style::hairline())
                         .border_color(theme.colors.border);
-                    div()
+                    v_flex()
                         .size_full()
-                        .flex()
-                        .flex_col()
                         .child(crate::chrome::frame(
                             "threads.pick.header",
                             detail_chrome,

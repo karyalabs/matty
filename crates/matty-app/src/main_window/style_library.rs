@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use gpui_icons::{LucideIcon, lucide};
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Div, Entity, Global, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
@@ -629,7 +630,7 @@ pub(super) fn gallery(
         }
         rows.push(row);
     }
-    div().flex().flex_col().gap(gap).w_full().children(rows)
+    v_flex().gap(gap).w_full().children(rows)
 }
 
 /// One card: the tiny window, the name and subtitle, the selected ring and
@@ -718,10 +719,8 @@ fn card_element(
                         .gap(theme.space(1.))
                         .px(theme.space(0.5))
                         .child(
-                            div()
+                            v_flex()
                                 .fill_w()
-                                .flex()
-                                .flex_col()
                                 .child(
                                     div()
                                         .text(style::UI_STRONG, theme.colors.foreground, theme)

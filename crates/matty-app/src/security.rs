@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use base64::Engine as _;
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
@@ -707,10 +708,8 @@ impl SecurityView {
                             row.border_t_1().border_color(theme.colors.border)
                         })
                         .child(
-                            div()
+                            v_flex()
                                 .fill_w()
-                                .flex()
-                                .flex_col()
                                 .child(
                                     style::row(&theme, 2.)
                                         .child(
@@ -785,7 +784,7 @@ impl SecurityView {
             .child(section_heading(t!("security-tokens"), &theme))
             .child(note(t!("security-tokens-hint"), muted))
             .children(created)
-            .child(div().flex().flex_col().children(rows))
+            .child(v_flex().children(rows))
             .child(create)
             .children(
                 tokens
@@ -921,10 +920,8 @@ impl SecurityView {
             }
             Mfa::On => style::row(&theme, 3.)
                 .child(
-                    div()
+                    v_flex()
                         .fill_w()
-                        .flex()
-                        .flex_col()
                         .child(note(t!("security-mfa-on"), theme.colors.muted_foreground))
                         .when(self.mfa_required, |column| {
                             column.child(note(
@@ -1091,10 +1088,8 @@ impl SecurityView {
                             row.border_t_1().border_color(theme.colors.border)
                         })
                         .child(
-                            div()
+                            v_flex()
                                 .fill_w()
-                                .flex()
-                                .flex_col()
                                 .child(
                                     div()
                                         .text_size(theme.text(14.))
@@ -1163,10 +1158,8 @@ impl SecurityView {
                             row.border_t_1().border_color(theme.colors.border)
                         })
                         .child(
-                            div()
+                            v_flex()
                                 .fill_w()
-                                .flex()
-                                .flex_col()
                                 .child(div().text_size(theme.text(14.)).child(device(session)))
                                 .child(
                                     div()

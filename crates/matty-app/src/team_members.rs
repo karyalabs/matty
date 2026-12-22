@@ -15,7 +15,6 @@ use crate::style::{
 };
 use crate::t;
 use crate::ui::{
-    avatar::{Avatar, AvatarSize},
     badge::{Badge, BadgeVariant},
     dialog::{DialogHandle, dialog_description, dialog_title},
     input::{Input, InputEvent, InputState},
@@ -207,7 +206,6 @@ impl TeamMembersView {
         let theme = UiTheme::read(cx).clone();
         let profile = &person.profile;
         let username = profile.username.clone();
-        let initial = profile.display_name.to_string();
         let chosen = profile.clone();
         let (team_id, user_id, admin) =
             (self.team_id.clone(), profile.user_id.clone(), person.admin);
@@ -224,18 +222,14 @@ impl TeamMembersView {
             .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
             .px(theme.space(2.))
             .mx(theme.space(-2.))
-            .rounded(theme.radius.md)
-            .cursor_pointer()
-            .hover(|style| style.bg(theme.colors.accent))
+            .pressable(&theme)
             .on_click(
                 cx.listener(move |this, _, window, cx| this.message(chosen.clone(), window, cx)),
             )
             .child(style::with_presence(
-                crate::avatars::with_picture(
-                    Avatar::new(id!("team-members.{username}.avatar"))
-                        .size(AvatarSize::Sm)
-                        .initials(initial)
-                        .aria_label(profile.display_name.clone()),
+                crate::avatars::small(
+                    id!("team-members.{username}.avatar"),
+                    &profile.display_name,
                     &profile.user_id,
                     cx,
                 ),

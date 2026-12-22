@@ -6,6 +6,7 @@
 //! empty state until sync lands.
 
 use gpui_icons::{LucideIcon, lucide};
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     MouseButton, NavigationDirection, ParentElement as _, Pixels, Render, SharedString,
@@ -2288,96 +2289,49 @@ impl MainWindow {
         cx.set_global(MuteExpiries::default());
         self.mute_timer = None;
         self.start_nudges(cx);
+        // Deferred: these change from inside this window's own update too.
         let window_view = cx.weak_entity();
-        cx.set_global(crate::dnd_allow::DndAllowed::new(std::rc::Rc::new(
-            move |user_id: &str, allow, cx: &mut gpui_kit::App| {
-                let preference = crate::dnd_allow::preference(user_id, allow);
-                window_view
-                    .update(cx, |this, _| {
-                        this.send(matty_sync::Command::SetPreferences {
-                            preferences: vec![preference],
-                        });
-                    })
-                    .ok();
-            },
-        )));
-        let window_view = cx.weak_entity();
-        cx.set_global(crate::vip::Vips::new(std::rc::Rc::new(
-            move |user_id: &str, vip, cx: &mut gpui_kit::App| {
-                let preference = crate::vip::preference(user_id, vip);
-                let window_view = window_view.clone();
-                cx.defer(move |cx| {
-                    window_view
-                        .update(cx, |this, _| {
-                            this.send(matty_sync::Command::SetPreferences {
-                                preferences: vec![preference],
-                            });
-                        })
-                        .ok();
-                });
-            },
-        )));
-        let window_view = cx.weak_entity();
-        cx.set_global(crate::saved_replies::SavedReplies::new(std::rc::Rc::new(
-            move |preference, delete, cx: &mut gpui_kit::App| {
-                window_view
-                    .update(cx, |this, _| {
-                        if let Some(live) = &this.live {
-                            let preferences = vec![preference];
-                            live.send(if delete {
-                                matty_sync::Command::DeletePreferences { preferences }
-                            } else {
-                                matty_sync::Command::SetPreferences { preferences }
-                            });
-                        }
-                    })
-                    .ok();
-            },
-        )));
-        let window_view = cx.weak_entity();
-        cx.set_global(crate::hidden_users::HiddenUsers::new(std::rc::Rc::new(
-            move |preference, hide, cx: &mut gpui_kit::App| {
-                // Deferred: the settings page saves muted words from inside
-                // this window's own update.
-                let window_view = window_view.clone();
-                cx.defer(move |cx| {
-                    window_view
-                        .update(cx, |this, _| {
-                            if let Some(live) = &this.live {
-                                let preferences = vec![preference];
-                                live.send(if hide {
-                                    matty_sync::Command::SetPreferences { preferences }
-                                } else {
-                                    matty_sync::Command::DeletePreferences { preferences }
-                                });
-                            }
-                        })
-                        .ok();
-                });
-            },
-        )));
-        let window_view = cx.weak_entity();
+        let send: crate::held_deletes::Send = std::rc::Rc::new(move |command, cx| {
+            let window_view = window_view.clone();
+            cx.defer(move |cx| {
+                window_view.update(cx, |this, _| this.send(command)).ok();
+            });
+        });
+        let save: crate::people_lists::Save = std::rc::Rc::new({
+            let send = send.clone();
+            move |preferences, keep, cx| {
+                let command = if keep {
+                    matty_sync::Command::SetPreferences { preferences }
+                } else {
+                    matty_sync::Command::DeletePreferences { preferences }
+                };
+                send(command, cx)
+            }
+        });
+        crate::people_lists::DndAllowed::install(save.clone(), cx);
+        crate::people_lists::Vips::install(save.clone(), cx);
+        crate::people_lists::OnlineWatch::install(
+            std::rc::Rc::new({
+                let (send, save) = (send.clone(), save.clone());
+                move |preferences, watch, cx| {
+                    let ids = preferences.iter().map(|p| p.name.clone()).collect();
+                    save(preferences, watch, cx);
+                    if watch {
+                        send(matty_sync::Command::WatchUsers { ids }, cx);
+                    }
+                }
+            }),
+            cx,
+        );
+        cx.set_global(crate::saved_replies::SavedReplies::new(save.clone()));
+        cx.set_global(crate::hidden_users::HiddenUsers::new(save.clone()));
+        cx.set_global(crate::saved_done::SavedDone::new(save.clone()));
+        cx.set_global(crate::thread_snooze::ThreadSnooze::new(save.clone()));
+        crate::held_deletes::install(send, cx);
         let editor_view = cx.weak_entity();
         let main_handle = window.window_handle();
         cx.set_global(crate::user_notes::UserNotes::new(
-            std::rc::Rc::new(move |preference, keep, cx: &mut gpui_kit::App| {
-                // Deferred: the editor saves from inside its own update.
-                let window_view = window_view.clone();
-                cx.defer(move |cx| {
-                    window_view
-                        .update(cx, |this, _| {
-                            if let Some(live) = &this.live {
-                                let preferences = vec![preference];
-                                live.send(if keep {
-                                    matty_sync::Command::SetPreferences { preferences }
-                                } else {
-                                    matty_sync::Command::DeletePreferences { preferences }
-                                });
-                            }
-                        })
-                        .ok();
-                });
-            }),
+            save,
             // The editor is this window's dialog, also for a card in a
             // pop-out, so it opens here and comes forward.
             std::rc::Rc::new(move |user_id, name, _, cx: &mut gpui_kit::App| {
@@ -2418,76 +2372,6 @@ impl MainWindow {
                 });
             },
         ))));
-        let window_view = cx.weak_entity();
-        cx.set_global(crate::saved_done::SavedDone::new(std::rc::Rc::new({
-            let window_view = window_view.clone();
-            move |preferences, done, cx: &mut gpui_kit::App| {
-                // Marks change from inside this window's own update too.
-                let window_view = window_view.clone();
-                cx.defer(move |cx| {
-                    window_view
-                        .update(cx, |this, _| {
-                            this.send(if done {
-                                matty_sync::Command::SetPreferences { preferences }
-                            } else {
-                                matty_sync::Command::DeletePreferences { preferences }
-                            });
-                        })
-                        .ok();
-                });
-            }
-        })));
-        cx.set_global(crate::thread_snooze::ThreadSnooze::new(std::rc::Rc::new({
-            let window_view = window_view.clone();
-            move |preferences, saving, cx: &mut gpui_kit::App| {
-                let window_view = window_view.clone();
-                cx.defer(move |cx| {
-                    window_view
-                        .update(cx, |this, _| {
-                            this.send(if saving {
-                                matty_sync::Command::SetPreferences { preferences }
-                            } else {
-                                matty_sync::Command::DeletePreferences { preferences }
-                            });
-                        })
-                        .ok();
-                });
-            }
-        })));
-        crate::held_deletes::install(
-            std::rc::Rc::new({
-                let window_view = window_view.clone();
-                move |command, cx: &mut gpui_kit::App| {
-                    let window_view = window_view.clone();
-                    cx.defer(move |cx| {
-                        window_view
-                            .update(cx, |this, _| {
-                                this.send(command);
-                            })
-                            .ok();
-                    });
-                }
-            }),
-            cx,
-        );
-        cx.set_global(crate::online_watch::OnlineWatch::new(std::rc::Rc::new(
-            move |preference, watch, cx: &mut gpui_kit::App| {
-                window_view
-                    .update(cx, |this, _| {
-                        if let Some(live) = &this.live {
-                            let user_id = preference.name.clone();
-                            let preferences = vec![preference];
-                            if watch {
-                                live.send(matty_sync::Command::SetPreferences { preferences });
-                                live.send(matty_sync::Command::WatchUsers { ids: vec![user_id] });
-                            } else {
-                                live.send(matty_sync::Command::DeletePreferences { preferences });
-                            }
-                        }
-                    })
-                    .ok();
-            },
-        )));
         self.live = Some(live);
         // Another server's terms, if any, are its own to ask.
         self.terms = None;
@@ -4961,8 +4845,8 @@ impl MainWindow {
         if let Some(preferences) = &update.account_preferences {
             self.mirror_account_preferences(preferences, cx);
             self.load_timed_mutes(preferences, cx);
-            crate::dnd_allow::load(preferences, cx);
-            crate::vip::load(preferences, cx);
+            crate::people_lists::DndAllowed::load(preferences, cx);
+            crate::people_lists::Vips::load(preferences, cx);
             crate::saved_replies::load(preferences, cx);
             crate::hidden_users::load(preferences, cx);
             crate::user_notes::load(preferences, cx);
@@ -4977,9 +4861,9 @@ impl MainWindow {
                 crate::thread_snooze::set_mention(&post, None, cx);
             }
             self.watch_awaited(cx);
-            if let Some(ids) = crate::online_watch::load(preferences, cx)
-                && !ids.is_empty()
-            {
+            let changed = crate::people_lists::OnlineWatch::load(preferences, cx);
+            let ids = crate::people_lists::OnlineWatch::people(cx);
+            if changed && !ids.is_empty() {
                 // Someone already online when the asks load has no
                 // change of status to come.
                 let online: Vec<String> = self.live.as_ref().map_or_else(Vec::new, |live| {
@@ -5155,12 +5039,12 @@ impl MainWindow {
             self._live_task = None;
             self.pending_open = None;
             cx.set_global(MuteExpiries::default());
-            cx.set_global(crate::dnd_allow::DndAllowed::default());
+            cx.set_global(crate::people_lists::DndAllowed::default());
             self.paused = crate::paused_summary::Tally::default();
             self.away = crate::paused_summary::Tally::default();
-            cx.set_global(crate::vip::Vips::default());
+            cx.set_global(crate::people_lists::Vips::default());
             cx.set_global(crate::saved_replies::SavedReplies::default());
-            cx.set_global(crate::online_watch::OnlineWatch::default());
+            cx.set_global(crate::people_lists::OnlineWatch::default());
             cx.set_global(crate::hidden_users::HiddenUsers::default());
             cx.set_global(crate::user_notes::UserNotes::default());
             cx.set_global(crate::saved_done::SavedDone::default());
@@ -9112,11 +8996,11 @@ impl MainWindow {
         self.live = None;
         self.forget_server_about(cx);
         cx.set_global(MuteExpiries::default());
-        cx.set_global(crate::dnd_allow::DndAllowed::default());
+        cx.set_global(crate::people_lists::DndAllowed::default());
         self.paused = crate::paused_summary::Tally::default();
-        cx.set_global(crate::vip::Vips::default());
+        cx.set_global(crate::people_lists::Vips::default());
         cx.set_global(crate::saved_replies::SavedReplies::default());
-        cx.set_global(crate::online_watch::OnlineWatch::default());
+        cx.set_global(crate::people_lists::OnlineWatch::default());
         cx.set_global(crate::hidden_users::HiddenUsers::default());
         cx.set_global(crate::user_notes::UserNotes::default());
         cx.set_global(crate::saved_done::SavedDone::default());
@@ -9549,14 +9433,12 @@ impl MainWindow {
             *inset = px(0.);
         }
         Some(
-            div()
+            v_flex()
                 .flex_shrink_0()
                 .w_full()
                 .h(px(height))
                 .debug_selector(|| "connection-banner".into())
                 .overflow_hidden()
-                .flex()
-                .flex_col()
                 .justify_end()
                 .child(row),
         )
@@ -10166,7 +10048,7 @@ impl MainWindow {
             .flatten();
         let app = matty_notify::AppState {
             dnd: self.holding_notifications(cx),
-            dnd_allowed: crate::dnd_allow::people(cx),
+            dnd_allowed: crate::people_lists::DndAllowed::people(cx),
             focused: window.is_window_active(),
             visible_channel: (!self.threads_open && !self.drafts_open)
                 .then(|| self.shown_channel(cx).map(|id| id.to_string()))
@@ -10241,7 +10123,7 @@ impl MainWindow {
         // Every message from a VIP notifies, unless the channel is muted
         // (#1496).
         let vip_arrival;
-        let vip = crate::vip::is_vip(&arrival.event.author_id, cx);
+        let vip = crate::people_lists::Vips::has(&arrival.event.author_id, cx);
         let arrival = if vip || next {
             vip_arrival = arrival.raised(next, header || joined);
             &vip_arrival
@@ -11471,7 +11353,7 @@ impl MainWindow {
     /// when there is one. While notifications wait, so does this: the
     /// minute's status poll brings it back.
     fn say_online(&mut self, user_id: &str, cx: &mut Context<Self>) {
-        if !crate::online_watch::watched(user_id, cx) || self.holding_notifications(cx) {
+        if !crate::people_lists::OnlineWatch::has(user_id, cx) || self.holding_notifications(cx) {
             return;
         }
         let Some(profile) = self
@@ -11481,10 +11363,7 @@ impl MainWindow {
         else {
             return;
         };
-        crate::online_watch::forget(user_id, cx);
-        self.send(matty_sync::Command::DeletePreferences {
-            preferences: vec![crate::online_watch::preference(user_id)],
-        });
+        crate::people_lists::OnlineWatch::set(user_id, false, cx);
         let notification = matty_notify::Notification {
             title: crate::t!(
                 "online-watch-title",

@@ -18,6 +18,7 @@ use web_time::Instant;
 
 use gpui_icons::LucideIcon;
 use gpui_kit::base::ElementExt as _;
+use gpui_kit::base::h_flex;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, Focusable as _, Global,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString,
@@ -699,12 +700,7 @@ fn format_row(
     // What is only in the menu gives "More" its slot.
     ranked.extend(rows.first().map(|_| (EXTRAS, None)));
     let shown = fitting(&ranked, width, spacing);
-    let mut bar = div()
-        .size_full()
-        .flex()
-        .items_center()
-        .gap(spacing.gap)
-        .overflow_hidden();
+    let mut bar = h_flex().size_full().gap(spacing.gap).overflow_hidden();
     let mut last = None;
     for ((group, button, row), shown) in buttons.into_iter().zip(shown) {
         if !shown {

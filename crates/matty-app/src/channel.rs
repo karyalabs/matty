@@ -23,6 +23,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::base::ElementExt as _;
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, ClipboardEntry, Context, Entity, EventEmitter, ExternalPaths,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
@@ -277,9 +278,7 @@ pub fn edited_hint(
                 .into_any_element()
         }
     };
-    div()
-        .flex()
-        .items_center()
+    h_flex()
         .h(line)
         .child(marker)
         .children(undo.map(|post| undo_edit_button((id, "undo"), post, theme)))
@@ -8844,10 +8843,8 @@ impl ChannelView {
         let deletable = !self.away && !self.picked_deletable().is_empty();
         let theme = UiTheme::read(cx).clone();
         Some(
-            div()
+            h_flex()
                 .id("channel.picking")
-                .flex()
-                .items_center()
                 .gap_2()
                 .px_3()
                 .py_2()
@@ -10693,12 +10690,10 @@ impl ChannelView {
             } else {
                 (channel.members.to_string(), total.to_string())
             };
-        div()
+        h_flex()
             .flex_shrink_0()
             .min_h(scaled(&theme, metrics::HEADER_HEIGHT))
             .px(scaled(&theme, metrics::GUTTER) - theme.space(2.))
-            .flex()
-            .items_center()
             .when(!compact, |row| row.flex_wrap())
             .justify_between()
             .gap_x(theme.space(2.))
@@ -11602,26 +11597,20 @@ impl ChannelView {
                             .centered()
                             .child(muted_icon(icon, metrics::ICON_TINY, &theme)),
                     )
-                    .child(
-                        div()
-                            .fill_w()
-                            .flex()
-                            .flex_col()
-                            .children(lines.into_iter().map(|line| {
-                                let mut text = div().text_color(theme.colors.muted_foreground);
-                                for (span, people) in system_spans(line) {
-                                    text = text.child(if people {
-                                        div()
-                                            .text_color(theme.colors.foreground)
-                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                            .child(span)
-                                    } else {
-                                        div().child(span)
-                                    });
-                                }
-                                text.flex().flex_wrap()
-                            })),
-                    ),
+                    .child(v_flex().fill_w().children(lines.into_iter().map(|line| {
+                        let mut text = div().text_color(theme.colors.muted_foreground);
+                        for (span, people) in system_spans(line) {
+                            text = text.child(if people {
+                                div()
+                                    .text_color(theme.colors.foreground)
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .child(span)
+                            } else {
+                                div().child(span)
+                            });
+                        }
+                        text.flex().flex_wrap()
+                    }))),
             )
     }
 
@@ -12650,10 +12639,8 @@ impl ChannelView {
                         })),
                 )
         };
-        div()
+        v_flex()
             .size_full()
-            .flex()
-            .flex_col()
             .justify_end()
             .pb(theme.space(2.))
             .child(row(0, &[0.72, 0.4]))
@@ -12793,7 +12780,7 @@ impl ChannelView {
             .text(style::TITLE, theme.colors.muted_foreground, &theme)
             .child(muted_icon(LucideIcon::Hash, metrics::ICON, &theme))
             .child(t!("chan-no-channel"));
-        div().size_full().flex().flex_col().child(header).child({
+        v_flex().size_full().child(header).child({
             let (title, text) = empty_text(connected);
             style::centered_empty(LucideIcon::MessagesSquare, title, text, cx)
         })
@@ -12917,12 +12904,10 @@ impl Render for ChannelView {
         self.composer_cap = style::composer_cap(window, self.previewing);
         self.watch_relative_times(cx);
         let theme = UiTheme::read(cx).clone();
-        let root = div()
+        let root = v_flex()
             .key_context(actions::CHANNEL_VIEW)
             .size_full()
             .min_w_0()
-            .flex()
-            .flex_col()
             .bg(theme.colors.background)
             // Escape ends an edit or a selection first; only then does it
             // reach the window, which marks the channel read (#147).
@@ -13237,13 +13222,11 @@ impl ChannelView {
         // so the pill never sits on code or quotes (#2149). It takes no
         // pointer: the rows under it still hover.
         Some(
-            div()
+            v_flex()
                 .absolute()
                 .top_0()
                 .left_0()
                 .right_0()
-                .flex()
-                .flex_col()
                 .child(
                     div()
                         .h(theme.space(9.))
@@ -13269,7 +13252,7 @@ impl ChannelView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         div().child(
-            div()
+            h_flex()
                 .id("channel.floating-day")
                 // The message under it neither hovers nor opens.
                 .occlude()
@@ -13288,8 +13271,6 @@ impl ChannelView {
                 }))
                 .px(theme.space(3.))
                 .h(theme.space(6.))
-                .flex()
-                .items_center()
                 .rounded_full()
                 .border_1()
                 .border_color(theme.colors.border)
@@ -13765,10 +13746,8 @@ fn status_header(
     cx: &App,
 ) -> gpui_kit::Div {
     let theme = UiTheme::read(cx);
-    div()
-        .flex()
+    h_flex()
         .flex_wrap()
-        .items_center()
         .gap_x(theme.space(4.))
         .min_w_0()
         .children(notices.into_iter().flatten())

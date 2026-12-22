@@ -7,6 +7,7 @@ use crate::attachments::PostFile;
 use std::rc::Rc;
 
 use gpui_icons::LucideIcon;
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, Point, SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
@@ -944,9 +945,7 @@ fn unsupported_card<H: PostHost>(
         .density(message_density(cx))
         .mt(theme.space(1.))
         .body(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .items_start()
                 .gap(theme.space(2.))
                 .child(

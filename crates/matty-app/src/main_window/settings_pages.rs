@@ -10,6 +10,7 @@
 //! the setters here write both the file and the server's preference.
 
 use gpui_icons::{LucideIcon, lucide};
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -487,9 +488,7 @@ fn group_label(label: SharedString, tag: &GroupTag, theme: &UiTheme) -> Div {
         ),
         GroupTag::Note(note) => Some(div().child(note.clone())),
     };
-    div()
-        .flex()
-        .items_center()
+    h_flex()
         .justify_between()
         .gap(theme.space(3.))
         .child(
@@ -632,7 +631,7 @@ fn more_options(
             list = list.child(arriving(&row.id.clone(), watched, row.render(theme)));
         }
     }
-    div().flex().flex_col().child(trigger).child(
+    v_flex().child(trigger).child(
         collapsible(SharedString::from(format!("{id}.region")), open, window, cx)
             // Closed, it would draw a second line on the card's edge.
             .when(open, |region| region.child(ItemSeparator::new()))
@@ -725,11 +724,9 @@ fn render_page(
     narrow: bool,
     theme: &UiTheme,
 ) -> Div {
-    let page = div()
+    let page = v_flex()
         .w_full()
         .max_w(scaled(theme, PAGE_MAX_WIDTH))
-        .flex()
-        .flex_col()
         .px(theme.space(if narrow { 4. } else { 8. }))
         .py(theme.space(if narrow { 4. } else { 7. }))
         .child(
@@ -742,10 +739,8 @@ fn render_page(
         )
         .children(summary.map(|summary| div().mt(theme.space(1.)).muted(theme).child(summary)))
         .child(
-            div()
+            v_flex()
                 .mt(theme.space(6.))
-                .flex()
-                .flex_col()
                 .gap(theme.space(6.))
                 .children(groups),
         );
@@ -3230,9 +3225,7 @@ impl MainWindow {
                     .also(label.clone())
                     .description(summary.join(" · "))
                     .control(
-                        div()
-                            .flex()
-                            .items_center()
+                        h_flex()
                             .gap(gpui_kit::px(6.))
                             .when(here, |buttons| {
                                 buttons.child(
@@ -5519,17 +5512,13 @@ impl MainWindow {
             }
             selects.accent_hex_shown = Some(accent_hex);
         }
-        let accent = div()
+        let accent = v_flex()
             .w_full()
-            .flex()
-            .flex_col()
             .gap(theme.space(4.))
             .child(editor.accent)
             .when_some(hex_input, |accent, input| {
                 accent.child(
-                    div()
-                        .flex()
-                        .items_center()
+                    h_flex()
                         .gap(theme.space(3.))
                         .child(
                             div()
@@ -6248,9 +6237,7 @@ fn contrast_warning(failing: &[crate::contrast::Pair], theme: &UiTheme) -> Div {
         .to_string(),
         [] => String::new(),
     };
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .items_start()
         .gap(theme.space(1.5))
         .child(

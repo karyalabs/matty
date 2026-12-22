@@ -1387,6 +1387,7 @@ mod tests {
     }
 
     use super::*;
+    use gpui_kit::base::v_flex;
 
     /// Mattermost puts "Edited" at the end of the last paragraph, or on a
     /// line of its own after a list or code.
@@ -1831,10 +1832,8 @@ mod tests {
                         cx,
                     ))
             };
-            gpui_kit::div()
+            v_flex()
                 .size_full()
-                .flex()
-                .flex_col()
                 .relative()
                 .child(
                     gpui_kit::div()

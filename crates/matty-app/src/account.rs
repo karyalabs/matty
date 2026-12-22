@@ -3,6 +3,7 @@
 //! status, Preferences, Add a server and Sign out, nothing else.
 
 use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
@@ -813,9 +814,7 @@ impl AccountView {
             cx,
         );
         row(&theme, 2.5).min_w_0().child(avatar).child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .min_w_0()
                 .text_left()
                 .child(
@@ -954,7 +953,7 @@ impl AccountView {
                 .text(crate::style::LABEL, theme.colors.muted_foreground, &theme)
                 .child(label.to_uppercase())
         };
-        let mut suggestions = div().flex().flex_col();
+        let mut suggestions = v_flex();
         if empty && !presets.is_empty() {
             suggestions = suggestions.child(heading(t!("status-presets")));
             for (index, preset) in presets.iter().enumerate() {
@@ -1183,10 +1182,8 @@ impl Render for AccountView {
             ),
             None => t!("account-trigger", name = name, presence = presence),
         };
-        div()
-            .flex()
+        h_flex()
             .fill_w()
-            .items_center()
             .child(
                 // The whole row up to the footer's buttons opens the menu,
                 // not just the avatar and name.

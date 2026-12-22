@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use gpui_icons::{LucideIcon, lucide};
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     App, ImageSource, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     Styled as _, Window, div,
@@ -756,10 +757,8 @@ fn image_element(
                 .child(picture)
                 .into_any_element()
         });
-    div()
+    v_flex()
         .id(element_id)
-        .flex()
-        .flex_col()
         .items_start()
         .gap(theme.space(1.))
         .child(header)

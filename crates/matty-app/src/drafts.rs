@@ -3,6 +3,7 @@
 //! channel view when the sidebar's Drafts row is chosen.
 
 use gpui_icons::{LucideIcon, lucide};
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, Context, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
@@ -798,11 +799,9 @@ impl MessageRow<'_> {
             .focus_visible(move |s| s.border_color(ring))
             .on_click(on_click)
             .child(
-                div()
+                h_flex()
                     .w_full()
-                    .flex()
                     .flex_wrap()
-                    .items_center()
                     .justify_between()
                     .gap_x(theme.space(2.))
                     .child(
@@ -854,10 +853,8 @@ impl MessageRow<'_> {
                         .child(self.details),
                 )
             });
-        div()
+        h_flex()
             .flex_shrink_0()
-            .flex()
-            .items_center()
             .min_w_0()
             .mx(theme.space(2.))
             .pr(theme.space(1.))
@@ -881,11 +878,9 @@ impl Render for DraftsView {
         if self.model.drafts.is_empty() {
             self.filter = None;
         }
-        let root = div()
+        let root = v_flex()
             .size_full()
             .min_w_0()
-            .flex()
-            .flex_col()
             .bg(theme.colors.background)
             .child(crate::pointer_menu::host(&actions, t!("drafts-menu")))
             .child(self.confirm_dialog(window, cx))
@@ -964,14 +959,12 @@ impl Render for DraftsView {
             ));
         }
         root.child(
-            div()
+            v_flex()
                 .id("drafts.list")
                 .w_full()
                 .fill_h()
                 .overflow_y_scroll()
                 .py(theme.space(1.))
-                .flex()
-                .flex_col()
                 .max_w(scaled(&theme, metrics::DRAFTS_MAX_WIDTH))
                 .ml_auto()
                 .mr_auto()

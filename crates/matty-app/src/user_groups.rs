@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use gpui_icons::LucideIcon;
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, Global,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -19,7 +20,6 @@ use crate::style::{
 };
 use crate::t;
 use crate::ui::{
-    avatar::{Avatar, AvatarSize},
     button::{Button, ButtonVariant},
     checkbox::Checkbox,
     composer::ComposerSuggestion,
@@ -238,9 +238,7 @@ impl UserGroupsView {
             .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
             .px(theme.space(2.))
             .mx(theme.space(-2.))
-            .rounded(theme.radius.md)
-            .cursor_pointer()
-            .hover(|style| style.bg(theme.colors.accent))
+            .pressable(&theme)
             .on_click(
                 cx.listener(move |this, _, window, cx| this.choose(chosen.clone(), window, cx)),
             )
@@ -794,7 +792,6 @@ impl GroupEditorView {
     fn person_row(&self, person: &UserProfile, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let username = person.username.clone();
-        let initial = person.display_name.to_string();
         let checked = self.is_picked(&person.user_id);
         let (clicked, ticked) = (person.clone(), person.clone());
         style::row(&theme, 3.)
@@ -804,9 +801,7 @@ impl GroupEditorView {
             .h(scaled(&theme, metrics::ROW_HEIGHT + 4.))
             .px(theme.space(2.))
             .mx(theme.space(-2.))
-            .rounded(theme.radius.md)
-            .cursor_pointer()
-            .hover(|style| style.bg(theme.colors.accent))
+            .pressable(&theme)
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(clicked.clone(), cx)))
             .child(
                 div()
@@ -821,16 +816,12 @@ impl GroupEditorView {
                             ),
                     ),
             )
-            .child(
-                div().flex_shrink_0().child(crate::avatars::with_picture(
-                    Avatar::new(id!("group-editor.{username}.avatar"))
-                        .size(AvatarSize::Sm)
-                        .initials(initial)
-                        .aria_label(person.display_name.clone()),
-                    &person.user_id,
-                    cx,
-                )),
-            )
+            .child(div().flex_shrink_0().child(crate::avatars::small(
+                id!("group-editor.{username}.avatar"),
+                &person.display_name,
+                &person.user_id,
+                cx,
+            )))
             .child(
                 div()
                     .flex_shrink_0()
@@ -939,12 +930,10 @@ impl Render for GroupEditorView {
                         )
                     })
                     .child(
-                        div()
+                        v_flex()
                             .id("group-editor.people")
                             .overflow_y_scroll()
                             .max_h(scaled(&theme, (metrics::ROW_HEIGHT + 4.) * 5.))
-                            .flex()
-                            .flex_col()
                             .children(rows),
                     ),
             )

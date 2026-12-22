@@ -5,6 +5,7 @@
 //! happens on submit, because reaching the server is sync's job.
 
 use gpui_icons::{LucideIcon, lucide};
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -838,10 +839,8 @@ impl LoginView {
             // A first look, only for someone who has no server yet.
             .when(self.may_need_demo(), |step| {
                 step.child(
-                    div()
-                        .flex()
+                    h_flex()
                         .flex_wrap()
-                        .items_center()
                         .justify_center()
                         .gap_x(theme.space(1.))
                         .text(style::UI, theme.colors.muted_foreground, &theme)
@@ -1053,9 +1052,7 @@ impl LoginView {
                 t!("login-token-show-toggle")
             });
         card = card.child(
-            div()
-                .flex()
-                .flex_col()
+            v_flex()
                 .items_center()
                 .gap(theme.space(3.))
                 .pt(theme.space(1.))
@@ -1467,10 +1464,8 @@ impl Render for LoginView {
             .overflow_y_scroll()
             .bg(theme.colors.background)
             .child(
-                div()
+                v_flex()
                     .min_h_full()
-                    .flex()
-                    .flex_col()
                     .items_center()
                     .justify_center()
                     .p(theme.space(if narrow { 5. } else { 8. }))

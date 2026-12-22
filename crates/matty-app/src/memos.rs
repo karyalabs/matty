@@ -4,6 +4,7 @@
 //! "ping me in 20 minutes" has nowhere to go. These are kept in this
 //! computer's settings, so they fire only here.
 
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
@@ -363,10 +364,8 @@ impl Render for MemoDialog {
                     style::row(&theme, 2.)
                         .id(id!("memo.row.{index}"))
                         .child(
-                            div()
+                            v_flex()
                                 .fill_w()
-                                .flex()
-                                .flex_col()
                                 .child(div().truncate().child(memo.text.clone()))
                                 .child(
                                     div()

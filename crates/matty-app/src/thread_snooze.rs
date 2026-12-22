@@ -13,6 +13,8 @@ use std::rc::Rc;
 use gpui_kit::{App, Global};
 use matty_api::models::Preference;
 
+use crate::people_lists::{Save, preference};
+
 /// The preference category that holds the snoozes.
 pub const CATEGORY: &str = "matty_thread_snooze";
 /// The preference category that holds the pins (#1646).
@@ -20,9 +22,6 @@ pub const PIN_CATEGORY: &str = "matty_thread_pin";
 /// The preference category that holds snoozed mentions (#1825), the post's
 /// id as name.
 pub const MENTION_CATEGORY: &str = "matty_mention_snooze";
-
-/// Saves snoozes (true) or deletes them (false).
-pub type Save = Rc<dyn Fn(Vec<Preference>, bool, &mut App)>;
 
 /// When each snoozed thread comes back, and how the signed-in window saves
 /// a change.
@@ -60,19 +59,6 @@ fn times_in(preferences: &[Preference], category: &str) -> HashMap<String, i64> 
         .filter(|p| p.category == category)
         .filter_map(|p| Some((p.name.clone(), p.value.parse().ok()?)))
         .collect()
-}
-
-fn preference(root: &str, until_ms: i64) -> Preference {
-    preference_in(CATEGORY, root, until_ms)
-}
-
-fn preference_in(category: &str, root: &str, until_ms: i64) -> Preference {
-    Preference {
-        user_id: String::new(),
-        category: category.to_string(),
-        name: root.to_string(),
-        value: until_ms.to_string(),
-    }
 }
 
 /// Takes the snoozes from the user's preferences.
@@ -125,29 +111,37 @@ pub fn next_wake(now_ms: i64, cx: &App) -> Option<i64> {
         .min()
 }
 
-/// Snoozes the thread under `root` until `until_ms`, or wakes it with
-/// `None`, at once here and then on the server.
-pub fn set(root: &str, until_ms: Option<i64>, cx: &mut App) {
+/// Which times a change is to.
+type Times = fn(&mut ThreadSnooze) -> &mut Rc<HashMap<String, i64>>;
+
+/// Sets the time kept for `name`, or drops it with `None`, at once here
+/// and then on the server.
+fn change(times: Times, category: &str, name: &str, at: Option<i64>, cx: &mut App) {
     let Some(mut snoozes) = cx.try_global::<ThreadSnooze>().cloned() else {
         return;
     };
-    let mut until = (*snoozes.until).clone();
-    let (changed, saving) = match until_ms {
+    let kept = Rc::make_mut(times(&mut snoozes));
+    let changed = match at {
         Some(at) => {
-            until.insert(root.to_string(), at);
-            (preference(root, at), true)
+            kept.insert(name.to_string(), at);
+            preference(category, name, at)
         }
-        None => match until.remove(root) {
-            Some(at) => (preference(root, at), false),
+        None => match kept.remove(name) {
+            Some(at) => preference(category, name, at),
             None => return,
         },
     };
-    snoozes.until = Rc::new(until);
     let save = snoozes.save.clone();
     cx.set_global(snoozes);
     if let Some(save) = save {
-        save(vec![changed], saving, cx);
+        save(vec![changed], at.is_some(), cx);
     }
+}
+
+/// Snoozes the thread under `root` until `until_ms`, or wakes it with
+/// `None`.
+pub fn set(root: &str, until_ms: Option<i64>, cx: &mut App) {
+    change(|all| &mut all.until, CATEGORY, root, until_ms, cx);
 }
 
 /// When the thread under `root` was pinned to the top (#1646), if it is.
@@ -158,26 +152,7 @@ pub fn pinned_at(root: &str, cx: &App) -> Option<i64> {
 
 /// Pins the thread under `root` to the top at `now_ms`, or unpins it.
 pub fn set_pin(root: &str, pin: Option<i64>, cx: &mut App) {
-    let Some(mut snoozes) = cx.try_global::<ThreadSnooze>().cloned() else {
-        return;
-    };
-    let mut pins = (*snoozes.pins).clone();
-    let (changed, saving) = match pin {
-        Some(at) => {
-            pins.insert(root.to_string(), at);
-            (preference_in(PIN_CATEGORY, root, at), true)
-        }
-        None => match pins.remove(root) {
-            Some(at) => (preference_in(PIN_CATEGORY, root, at), false),
-            None => return,
-        },
-    };
-    snoozes.pins = Rc::new(pins);
-    let save = snoozes.save.clone();
-    cx.set_global(snoozes);
-    if let Some(save) = save {
-        save(vec![changed], saving, cx);
-    }
+    change(|all| &mut all.pins, PIN_CATEGORY, root, pin, cx);
 }
 
 /// When the mention `post_id` comes back, while it is still away at
@@ -199,28 +174,15 @@ pub fn next_mention_wake(now_ms: i64, cx: &App) -> Option<i64> {
 }
 
 /// Snoozes the mention `post_id` until `until_ms`, or brings it back
-/// with `None`, at once here and then on the server.
+/// with `None`.
 pub fn set_mention(post_id: &str, until_ms: Option<i64>, cx: &mut App) {
-    let Some(mut snoozes) = cx.try_global::<ThreadSnooze>().cloned() else {
-        return;
-    };
-    let mut mentions = (*snoozes.mentions).clone();
-    let (changed, saving) = match until_ms {
-        Some(at) => {
-            mentions.insert(post_id.to_string(), at);
-            (preference_in(MENTION_CATEGORY, post_id, at), true)
-        }
-        None => match mentions.remove(post_id) {
-            Some(at) => (preference_in(MENTION_CATEGORY, post_id, at), false),
-            None => return,
-        },
-    };
-    snoozes.mentions = Rc::new(mentions);
-    let save = snoozes.save.clone();
-    cx.set_global(snoozes);
-    if let Some(save) = save {
-        save(vec![changed], saving, cx);
-    }
+    change(
+        |all| &mut all.mentions,
+        MENTION_CATEGORY,
+        post_id,
+        until_ms,
+        cx,
+    );
 }
 
 /// Mention snoozes that ended, which nothing needs any more.
@@ -293,11 +255,11 @@ mod tests {
 
     #[test]
     fn snoozes_load_from_preferences() {
-        let mut other = preference("x", 5);
+        let mut other = preference(CATEGORY, "x", 5);
         other.category = "matty_saved_done".into();
-        let mut broken = preference("y", 5);
+        let mut broken = preference(CATEGORY, "y", 5);
         broken.value = "soon".into();
-        let loaded = from_preferences(&[preference("root", 42), other, broken]);
+        let loaded = from_preferences(&[preference(CATEGORY, "root", 42), other, broken]);
         assert_eq!(loaded, HashMap::from([("root".to_string(), 42)]));
     }
 }

@@ -7,6 +7,7 @@
 //! with [`PaneChrome`], and the panes draw it with the helpers here.
 
 use gpui_icons::{LucideIcon, lucide};
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     Styled as _, Window, div, px,
@@ -174,10 +175,8 @@ pub fn panels(chrome: PaneChrome, separated: bool, cx: &App) -> Option<AnyElemen
         )
     };
     Some(
-        div()
-            .flex()
+        h_flex()
             .flex_shrink_0()
-            .items_center()
             .gap(px(2.))
             .pr(theme.space(2.))
             .when(separated, |group| {
@@ -311,10 +310,8 @@ fn downloads(cx: &App) -> Option<AnyElement> {
                             }),
                     )
                     .child(
-                        div()
+                        v_flex()
                             .fill_w()
-                            .flex()
-                            .flex_col()
                             .child(
                                 div()
                                     .truncate()
@@ -345,9 +342,7 @@ fn downloads(cx: &App) -> Option<AnyElement> {
                 .w(scaled(&theme, 320.))
                 .gap(theme.space(1.))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
+                    h_flex()
                         .justify_between()
                         .px(theme.space(2.))
                         .child(crate::ui::popover::popover_title(cx).child(label.clone()))
@@ -363,12 +358,10 @@ fn downloads(cx: &App) -> Option<AnyElement> {
                         ),
                 )
                 .child(
-                    div()
+                    v_flex()
                         .id("chrome.downloads.list")
                         .max_h(scaled(&theme, 360.))
                         .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
                         .children(rows),
                 )
         });

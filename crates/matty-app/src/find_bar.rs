@@ -13,6 +13,7 @@ use gpui_kit::Focusable as _;
 use gpui_kit::InteractiveElement as _;
 use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::base::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 
 use crate::style::{self, TypeStyleExt as _, ghost_icon, id, metrics, scaled};
@@ -490,7 +491,7 @@ pub fn bar<H: FindHost>(
             .border_color(theme.colors.border)
             .children(rows)
     });
-    let row = |bar: gpui_kit::Div| div().flex().flex_col().child(bar).children(list);
+    let row = |bar: gpui_kit::Div| v_flex().child(bar).children(list);
     Some(row(style::row(&theme, 2.)
         .px(theme.space(4.))
         .py(theme.space(1.5))

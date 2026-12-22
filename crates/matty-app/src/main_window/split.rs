@@ -10,6 +10,7 @@
 //! server and come back at launch.
 
 use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
@@ -804,7 +805,7 @@ impl MainWindow {
                 ..theme.colors.ring
             }
         };
-        div()
+        v_flex()
             .id(id)
             .test_support()
             .track_focus(focus)
@@ -812,8 +813,6 @@ impl MainWindow {
             .aria_label(label)
             .size_full()
             .min_w_0()
-            .flex()
-            .flex_col()
             .border_t_2()
             .border_color(line)
             .capture_any_mouse_down(

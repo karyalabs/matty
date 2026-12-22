@@ -47,7 +47,7 @@ pub(super) fn with_local_sounds(
     matty_notify::AppState {
         direct_sound: sound(&settings.direct_sound),
         vip_sound: sound(&settings.vip_sound),
-        vips: crate::vip::people(cx),
+        vips: crate::people_lists::Vips::people(cx),
         ..app
     }
 }

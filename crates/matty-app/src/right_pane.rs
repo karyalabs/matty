@@ -11,6 +11,7 @@ use std::rc::Rc;
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::input::{MoveDown, MoveUp};
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, ClipboardEntry, Context, Entity, EventEmitter, ExternalPaths,
     FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -5552,11 +5553,9 @@ impl RightPaneView {
         let count = self.picking.as_ref()?.len();
         let theme = UiTheme::read(cx).clone();
         Some(
-            div()
+            h_flex()
                 .id("right-pane.picking")
-                .flex()
                 .flex_wrap()
-                .items_center()
                 .gap_2()
                 .px_3()
                 .py_2()
@@ -6508,7 +6507,7 @@ impl RightPaneView {
                     })
                 })
         });
-        div().flex().flex_col().children(waiting).child(
+        v_flex().children(waiting).child(
             style::row(&theme, 3.)
                 .px(theme.space(4.))
                 .py(theme.space(2.))
@@ -6968,11 +6967,9 @@ impl RightPaneView {
             }),
             cx,
         );
-        div()
+        v_flex()
             .size_full()
             .relative()
-            .flex()
-            .flex_col()
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.add_sources(paths.paths().iter().cloned().map(UploadSource::Path), cx)
             }))
@@ -7277,10 +7274,8 @@ impl RightPaneView {
                         )))
                         .when(!shown.is_empty(), |row| {
                             row.child(
-                                div()
-                                    .flex()
+                                h_flex()
                                     .flex_shrink_0()
-                                    .items_center()
                                     .when(cfg!(not(target_family = "wasm")), |buttons| {
                                         buttons.child(
                                             Button::new("right-pane.search.save")
@@ -7641,10 +7636,8 @@ impl RightPaneView {
                 cx,
             )
             .into_any_element(),
-            Some(files) => div()
+            Some(files) => v_flex()
                 .fill_h()
-                .flex()
-                .flex_col()
                 .child(self.list_filter_row(cx))
                 .child(self.found_files(files, false, cx))
                 .into_any_element(),
@@ -7722,11 +7715,9 @@ impl RightPaneView {
         let shown_files: std::rc::Rc<Vec<FoundFile>> =
             std::rc::Rc::new(shown.into_iter().cloned().collect());
         if shown_files.is_empty() {
-            return div()
+            return v_flex()
                 .id("right-pane.search.files")
                 .fill_h()
-                .flex()
-                .flex_col()
                 .py(theme.space(2.))
                 .child(filter.flex_shrink_0())
                 .children(empty)
@@ -7744,11 +7735,9 @@ impl RightPaneView {
         };
         let total_files = shown_files.len();
         let bottom_pad = theme.space(2.);
-        div()
+        v_flex()
             .id("right-pane.search.files")
             .fill_h()
-            .flex()
-            .flex_col()
             .pt(theme.space(2.))
             .child(filter.flex_shrink_0())
             .child(
@@ -7967,11 +7956,9 @@ impl RightPaneView {
                     .border_b(style::hairline())
                     .border_color(theme.colors.border)
                     .child(
-                        div()
+                        h_flex()
                             .px(theme.space(4.))
                             .pb(theme.space(1.))
-                            .flex()
-                            .items_center()
                             .justify_between()
                             .child(div().muted(&theme).child(caption))
                             .child(row(&theme, 3.).children(toggle).children(restore)),
@@ -8606,10 +8593,8 @@ impl RightPaneView {
                 .child(t!("pane-searching", query = model.query.to_string()))
                 .into_any_element()
         } else {
-            div()
+            v_flex()
                 .fill_h()
-                .flex()
-                .flex_col()
                 .when(!model.files.is_empty(), |body| {
                     body.child(self.search_tabs(model, cx))
                 })
@@ -8621,10 +8606,8 @@ impl RightPaneView {
                 })
                 .into_any_element()
         };
-        div()
+        v_flex()
             .fill_h()
-            .flex()
-            .flex_col()
             .child(
                 col(&theme, 1.5)
                     .flex_shrink_0()
@@ -9274,55 +9257,47 @@ impl RightPaneView {
     fn suggestion_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
-        div()
-            .flex()
-            .flex_col()
-            .children(
-                self.suggestions
-                    .iter()
-                    .enumerate()
-                    .map(|(index, suggestion)| {
-                        let insert = suggestion.insert.clone();
-                        Button::new(id!("right-pane.search.suggestion.{index}"))
-                            .variant(if self.suggestion_at == Some(index) {
-                                ButtonVariant::Secondary
-                            } else {
-                                ButtonVariant::Ghost
-                            })
-                            .w_full()
-                            .justify_start()
-                            .aria_label(t!(
-                                "pane-search-suggestion",
-                                query = suggestion.insert.to_string()
-                            ))
-                            .child(
-                                style::row(&theme, 2.)
-                                    .min_w_0()
-                                    .when_some(suggestion.user_id.clone(), |row, user_id| {
-                                        let initial = suggestion.label.to_string();
-                                        row.child(crate::avatars::with_picture(
-                                            Avatar::new(id!(
-                                                "right-pane.search.suggestion.{index}.avatar"
-                                            ))
-                                            .size(AvatarSize::Sm)
-                                            .initials(initial)
-                                            .aria_label(suggestion.label.clone()),
-                                            &user_id,
-                                            cx,
-                                        ))
-                                    })
-                                    .child(div().truncate().child(suggestion.label.clone()))
-                                    .child(
-                                        div()
-                                            .text(style::META, muted, &theme)
-                                            .child(suggestion.detail.clone()),
-                                    ),
-                            )
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.accept_suggestion(insert.clone(), window, cx)
-                            }))
-                    }),
-            )
+        v_flex().children(
+            self.suggestions
+                .iter()
+                .enumerate()
+                .map(|(index, suggestion)| {
+                    let insert = suggestion.insert.clone();
+                    Button::new(id!("right-pane.search.suggestion.{index}"))
+                        .variant(if self.suggestion_at == Some(index) {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Ghost
+                        })
+                        .w_full()
+                        .justify_start()
+                        .aria_label(t!(
+                            "pane-search-suggestion",
+                            query = suggestion.insert.to_string()
+                        ))
+                        .child(
+                            style::row(&theme, 2.)
+                                .min_w_0()
+                                .when_some(suggestion.user_id.clone(), |row, user_id| {
+                                    row.child(crate::avatars::small(
+                                        id!("right-pane.search.suggestion.{index}.avatar"),
+                                        &suggestion.label,
+                                        &user_id,
+                                        cx,
+                                    ))
+                                })
+                                .child(div().truncate().child(suggestion.label.clone()))
+                                .child(
+                                    div()
+                                        .text(style::META, muted, &theme)
+                                        .child(suggestion.detail.clone()),
+                                ),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.accept_suggestion(insert.clone(), window, cx)
+                        }))
+                }),
+        )
     }
 
     /// The pinned searches, then the last ones, newest first, each one
@@ -9508,14 +9483,12 @@ impl RightPaneView {
             .enumerate()
             .map(|(index, query)| row("recent-searches", index, query, false, None, cx))
             .collect();
-        div()
+        v_flex()
             .id("right-pane.recent-searches")
             .fill_h()
             .overflow_y_scroll()
             .px(theme.space(2.))
             .py(theme.space(2.))
-            .flex()
-            .flex_col()
             .when(!pinned.is_empty(), |list| {
                 list.child(
                     div()
@@ -9530,11 +9503,9 @@ impl RightPaneView {
             })
             .when(!recent.is_empty(), |list| {
                 list.child(
-                    div()
+                    h_flex()
                         .px(theme.space(2.))
                         .pb(theme.space(1.))
-                        .flex()
-                        .items_center()
                         .justify_between()
                         .child(heading(t!("pane-recent-searches")))
                         .child(
@@ -9587,10 +9558,8 @@ impl RightPaneView {
                 row(theme, 2.)
                     .w_full()
                     .child(
-                        div()
+                        v_flex()
                             .fill_w()
-                            .flex()
-                            .flex_col()
                             .child(
                                 div()
                                     .text(style::UI, theme.colors.foreground, theme)
@@ -9612,10 +9581,8 @@ impl RightPaneView {
             );
         }
         let count = undos.len();
-        let title = div()
+        let title = h_flex()
             .w_full()
-            .flex()
-            .items_center()
             .justify_between()
             .child(
                 div()
@@ -9632,10 +9599,8 @@ impl RightPaneView {
                 ))
             });
         Some(
-            div()
+            v_flex()
                 .w_full()
-                .flex()
-                .flex_col()
                 .gap(theme.space(1.5))
                 .pt(theme.space(1.))
                 .child(title)
@@ -9704,10 +9669,8 @@ impl RightPaneView {
                 theme,
             ))
             .child(
-                div()
+                v_flex()
                     .fill_w()
-                    .flex()
-                    .flex_col()
                     .gap(theme.space(0.5))
                     .children(note.map(|note| {
                         div()
@@ -9858,10 +9821,8 @@ impl RightPaneView {
                         cx,
                     ))
                     .child(
-                        div()
+                        v_flex()
                             .min_w_0()
-                            .flex()
-                            .flex_col()
                             .child(
                                 div()
                                     .truncate()
@@ -10206,9 +10167,7 @@ impl RightPaneView {
                 .child(text.to_uppercase())
         };
         let manage_channel = channel.id.clone();
-        div()
-            .flex()
-            .items_center()
+        h_flex()
             .justify_between()
             .pb(theme.space(1.))
             .child(label(
@@ -10674,9 +10633,7 @@ impl RightPaneView {
                         } else {
                             theme.colors.foreground
                         };
-                        div()
-                            .flex()
-                            .items_center()
+                        h_flex()
                             .gap(theme.space(1.))
                             .px(theme.space(2.))
                             .py(theme.space(0.5))
@@ -10702,9 +10659,7 @@ impl RightPaneView {
                 ))
                 // The hours everyone here is at work (#1803).
                 .children(overlap.map(|hours| {
-                    div()
-                        .flex()
-                        .items_center()
+                    h_flex()
                         .gap(theme.space(1.))
                         .text(style::META, muted, theme)
                         .child(
@@ -11373,7 +11328,7 @@ impl Render for RightPaneView {
                 .update(cx, |composer, cx| composer.focus(window, cx));
         }
         let theme = UiTheme::read(cx).clone();
-        let root = div()
+        let root = v_flex()
             .child(self.between.clone())
             .child(self.lightbox(window, cx))
             .child({
@@ -11424,8 +11379,6 @@ impl Render for RightPaneView {
             }))
             .size_full()
             .min_w_0()
-            .flex()
-            .flex_col()
             // No border of its own: the split's line, the drawer's edge or
             // the sidebar's line beside it already draws one.
             .bg(theme.colors.background);

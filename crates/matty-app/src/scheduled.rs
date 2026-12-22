@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use gpui_icons::LucideIcon;
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Global,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -904,10 +905,8 @@ impl ScheduledView {
 impl Render for ScheduledView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        let root = div()
+        let root = v_flex()
             .fill_h()
-            .flex()
-            .flex_col()
             .child(crate::pointer_menu::host(
                 &self.actions,
                 t!("scheduled-options"),
@@ -923,13 +922,11 @@ impl Render for ScheduledView {
             ));
         }
         root.child(
-            div()
+            v_flex()
                 .id("scheduled.list")
                 .fill_h()
                 .overflow_y_scroll()
                 .py(theme.space(1.))
-                .flex()
-                .flex_col()
                 .w_full()
                 .max_w(scaled(&theme, metrics::DRAFTS_MAX_WIDTH))
                 .ml_auto()

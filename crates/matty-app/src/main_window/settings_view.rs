@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_icons::{LucideIcon, lucide};
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
@@ -410,11 +411,9 @@ impl SettingsView {
 
     /// The title and the close button across the top of the panel.
     fn header(&self, theme: &UiTheme, cx: &App) -> impl IntoElement {
-        div()
+        h_flex()
             .relative()
             .flex_none()
-            .flex()
-            .items_center()
             .h(scaled(theme, 44.))
             .px(theme.space(4.))
             .border_b_1()
@@ -485,10 +484,8 @@ impl Render for SettingsView {
                 )
             }))
             .child(div().fill_w().child(self.search_field(&theme)));
-        let sidebar = div()
+        let sidebar = v_flex()
             .flex_shrink_0()
-            .flex()
-            .flex_col()
             .bg(theme.colors.muted)
             .border_color(theme.colors.border);
         let sidebar = if compact {
@@ -520,7 +517,7 @@ impl Render for SettingsView {
         let layout = div().fill_h().flex();
         let layout = if compact { layout.flex_col() } else { layout };
         let layout = layout.child(sidebar).children(body);
-        let root = div()
+        let root = v_flex()
             .key_context(actions::SETTINGS)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
@@ -530,8 +527,6 @@ impl Render for SettingsView {
             }))
             .on_action(cx.listener(|_, _: &actions::OpenSettings, _, _| {}))
             .size_full()
-            .flex()
-            .flex_col()
             .text_color(theme.colors.foreground)
             .font_family(theme.fonts.body.clone())
             .type_style(style::UI, &theme)

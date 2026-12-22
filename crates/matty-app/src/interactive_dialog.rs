@@ -14,6 +14,7 @@ mod lookup;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
@@ -911,9 +912,7 @@ impl InteractiveDialogView {
                     (None, Some(help)) => field.description(help),
                     (None, None) => field,
                 };
-                div()
-                    .flex()
-                    .flex_col()
+                v_flex()
                     .items_start()
                     .gap_1()
                     .child(field)

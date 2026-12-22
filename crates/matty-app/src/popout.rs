@@ -26,6 +26,7 @@ mod slash;
 
 use std::collections::HashSet;
 
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
     Global, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
@@ -3077,7 +3078,7 @@ impl Render for PopOutView {
                 Content::Channel(view) => crate::main_window::channel_pane(view),
                 Content::Thread(pane) => crate::main_window::cached_pane(pane),
             };
-            return div()
+            return v_flex()
                 .key_context(actions::SPLIT_PANE)
                 .track_focus(&self.focus)
                 .on_action(cx.listener(|this, _: &actions::MarkChannelRead, _, cx| {
@@ -3086,8 +3087,6 @@ impl Render for PopOutView {
                 }))
                 .size_full()
                 .relative()
-                .flex()
-                .flex_col()
                 .child(content)
                 .into_any_element();
         }
@@ -3096,7 +3095,7 @@ impl Render for PopOutView {
             Content::Channel(view) => crate::main_window::channel_pane(view),
             Content::Thread(pane) => crate::main_window::cached_pane(pane),
         };
-        let root = div()
+        let root = v_flex()
             .key_context(actions::POP_OUT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
@@ -3111,8 +3110,6 @@ impl Render for PopOutView {
             ))
             .size_full()
             .relative()
-            .flex()
-            .flex_col()
             .bg(theme.colors.background)
             .text_color(theme.colors.foreground)
             .font_family(theme.fonts.body.clone())

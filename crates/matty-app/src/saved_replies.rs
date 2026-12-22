@@ -19,6 +19,7 @@ use gpui_kit::{
 use matty_api::models::Preference;
 
 use crate::menu_commands::act_in;
+use crate::people_lists::Save;
 use crate::style::{self, TypeStyleExt as _, actions_row, col, id, outline, primary};
 use crate::t;
 use crate::ui::{
@@ -34,9 +35,6 @@ pub const CATEGORY: &str = "matty_saved_replies";
 /// The longest reply a preference holds (Mattermost's limit on a
 /// preference's value, in characters).
 pub const MAX_CHARS: usize = 2000;
-
-/// Saves one reply's preference, or with `true` deletes it.
-pub type Save = Rc<dyn Fn(Preference, bool, &mut App)>;
 
 /// One saved reply.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -250,7 +248,7 @@ pub fn add(text: &str, cx: &mut App) {
         name: None,
     });
     replies.sort_by_key(|reply| reply.slot);
-    write(&mut list, replies, preference(slot, text), false, cx);
+    write(&mut list, replies, preference(slot, text), true, cx);
 }
 
 /// The replies as text to post for a teammate (#1760): each one's name,
@@ -347,7 +345,7 @@ pub fn add_shared(shared: Vec<(String, String)>, cx: &mut App) {
             &mut list,
             replies,
             preference(slot, &encode(name, &text)),
-            false,
+            true,
             cx,
         );
     }
@@ -378,7 +376,7 @@ pub fn change(slot: i64, name: &str, text: &str, cx: &mut App) {
         &mut list,
         replies,
         preference(slot, &encode(name, text)),
-        false,
+        true,
         cx,
     );
 }
@@ -424,7 +422,7 @@ fn restore(reply: Reply, pinned_in: &[String], cx: &mut App) {
     let mut replies = (*list.replies).clone();
     replies.push(reply);
     replies.sort_by_key(|reply| reply.slot);
-    write(&mut list, replies, preference(slot, &value), false, cx);
+    write(&mut list, replies, preference(slot, &value), true, cx);
     for channel in pinned_in {
         pin(channel, slot, true, cx);
     }
@@ -440,7 +438,7 @@ fn drop_reply(slot: i64, cx: &mut App) {
         .filter(|reply| reply.slot != slot)
         .cloned()
         .collect();
-    write(&mut list, replies, preference(slot, ""), true, cx);
+    write(&mut list, replies, preference(slot, ""), false, cx);
     if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
         store.update(cx, |store, cx| {
             store.update(cx, |settings| settings.drop_reply_pins(slot))
@@ -519,14 +517,14 @@ fn write(
     list: &mut SavedReplies,
     replies: Vec<Reply>,
     change: Preference,
-    delete: bool,
+    keep: bool,
     cx: &mut App,
 ) {
     list.replies = Rc::new(replies);
     let save = list.save.clone();
     cx.set_global(list.clone());
     if let Some(save) = save {
-        save(change, delete, cx);
+        save(vec![change], keep, cx);
     }
 }
 

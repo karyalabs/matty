@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use gpui_kit::base::v_flex;
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -72,12 +73,10 @@ impl MainWindow {
         let theme = UiTheme::read(cx).clone();
         let busy = pending.busy;
         Some(
-            div()
+            v_flex()
                 .id("terms")
                 .fill_h()
                 .w_full()
-                .flex()
-                .flex_col()
                 .items_center()
                 .bg(theme.colors.background)
                 .child(

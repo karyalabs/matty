@@ -5,6 +5,7 @@
 use crate::timed_mute::MuteFor;
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::base::ElementExt as _;
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
@@ -2375,15 +2376,11 @@ impl SidebarView {
                 .size(scaled(&button_theme, 30.))
                 .rounded(scaled(&button_theme, 7.))
             });
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .child(
-                div()
+                h_flex()
                     .h(scaled(&theme, SIDEBAR_HEADER))
                     .px(theme.space(2.))
-                    .flex()
-                    .items_center()
                     .child(
                         crate::chrome::exclude_from_drag(div())
                             .fill_w()
@@ -2546,12 +2543,10 @@ impl SidebarView {
             );
         crate::ui::title_bar::window_drag_area(
             "sidebar.drawer-top.drag",
-            div()
+            h_flex()
                 .id("sidebar.drawer-top")
                 .h(scaled(&theme, metrics::HEADER_HEIGHT))
                 .w_full()
-                .flex()
-                .items_center()
                 .justify_end()
                 .pr(theme.space(2.))
                 .border_b(style::hairline())
@@ -2774,10 +2769,8 @@ impl SidebarView {
                     }
                 })
                 .child(
-                    div()
+                    v_flex()
                         .fill_w()
-                        .flex()
-                        .flex_col()
                         .child(
                             div()
                                 .flex()
@@ -2865,12 +2858,10 @@ impl SidebarView {
     /// The chip that says the Unreads filter is on and turns it off.
     fn filter_chip(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        div()
+        h_flex()
             .h(scaled(&theme, 24.))
             .mb(theme.space(2.))
             .px(theme.space(1.))
-            .flex()
-            .items_center()
             .child(
                 Button::new("sidebar.filter-chip")
                     .variant(ButtonVariant::Secondary)
@@ -2994,18 +2985,15 @@ impl SidebarView {
                     .into_any_element(),
             ),
             ChannelKind::Direct { presence } => {
-                let initial = row.name.to_string();
                 div()
                     .relative()
                     .size(slot)
                     // A picture can't take the faint color; it fades instead.
                     .when(faint, |slot| slot.opacity(0.5))
                     .child(crate::style::with_sidebar_presence(
-                        crate::avatars::with_picture(
-                            Avatar::new(element_id("sidebar.avatar", &row.id))
-                                .size(AvatarSize::Sm)
-                                .initials(initial)
-                                .aria_label(row.name.clone()),
+                        crate::avatars::small(
+                            element_id("sidebar.avatar", &row.id),
+                            &row.name,
                             row.person.as_deref().unwrap_or_default(),
                             cx,
                         )
@@ -3297,14 +3285,12 @@ impl SidebarView {
             .child(
                 // Opaque, in the row's fill under the pointer, so a long name
                 // stops short of the button instead of showing through it.
-                div()
+                h_flex()
                     .absolute()
                     .right(theme.space(1.))
                     .top(px(1.))
                     .bottom(px(1.))
                     .pl(theme.space(1.))
-                    .flex()
-                    .items_center()
                     .rounded(theme.radius.md)
                     .bg(if selected {
                         palette.sidebar_selected
@@ -3419,9 +3405,7 @@ impl SidebarView {
                 cx,
             ));
         }
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap(px(1.))
             .px(theme.space(2.))
             .pb(theme.space(3.))
@@ -3813,12 +3797,10 @@ impl Render for SidebarView {
         let strip = (!self.floating && !self.navigation.sidebar_hidden).then(|| {
             crate::ui::title_bar::window_drag_area(
                 "sidebar.navigation.drag",
-                div()
+                h_flex()
                     .id("sidebar.navigation")
                     .h(scaled(&theme, metrics::HEADER_HEIGHT))
                     .w_full()
-                    .flex()
-                    .items_center()
                     .border_b(style::hairline())
                     .border_color(theme.colors.sidebar_border)
                     .child(crate::chrome::navigation(self.navigation, cx)),
@@ -3832,9 +3814,7 @@ impl Render for SidebarView {
             (!self.floating && self.navigation.sidebar_hidden && !gpui_kit::is_mobile())
                 .then(|| self.drawer_top(window, cx));
         let header = div().id("sidebar.header").child(self.header(cx));
-        let top = div()
-            .flex()
-            .flex_col()
+        let top = v_flex()
             .children(strip)
             .children(drawer_top)
             .child(header)
@@ -3858,16 +3838,12 @@ impl Render for SidebarView {
                 (t!("sidebar-direct-messages"), 3),
             ] {
                 sidebar = sidebar.child(
-                    div()
-                        .flex()
-                        .flex_col()
+                    v_flex()
                         .pb(theme.space(3.))
                         .child(
-                            div()
+                            h_flex()
                                 .h(theme.space(6.))
                                 .px(theme.space(2.))
-                                .flex()
-                                .items_center()
                                 .text(SECTION, theme.colors.sidebar_muted_foreground(), &theme)
                                 .child(label),
                         )
@@ -3895,12 +3871,10 @@ impl Render for SidebarView {
                     })
                     .collect();
                 sidebar = sidebar.child(
-                    div()
-                        .flex()
-                        .flex_col()
+                    v_flex()
                         .pb(theme.space(3.))
                         .child(header)
-                        .child(div().flex().flex_col().gap(px(1.)).children(rows)),
+                        .child(v_flex().gap(px(1.)).children(rows)),
                 );
             }
         } else {
