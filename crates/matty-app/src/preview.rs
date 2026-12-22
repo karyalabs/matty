@@ -8,18 +8,20 @@
 use crate::login::{LoginModel, LoginStep, SignInMethods, SsoProvider};
 use crate::sidebar::{Category, CategoryKind, ChannelKind, ChannelRow, Presence, SidebarModel};
 
-static WEB_VALUE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+thread_local! {
+    /// The UI thread's preview value; each test has a thread of its own.
+    static VALUE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
 
 /// Sets the preview value where there is no environment (the web build reads
 /// it from the page's `?preview=` query).
 pub fn set(value: String) {
-    let _ = WEB_VALUE.set(value);
+    VALUE.set(Some(value));
 }
 
 fn value() -> Option<String> {
-    WEB_VALUE
-        .get()
-        .cloned()
+    VALUE
+        .with_borrow(Clone::clone)
         .or_else(|| std::env::var("MATTY_PREVIEW").ok())
 }
 

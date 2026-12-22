@@ -285,6 +285,9 @@ To try the interface without a server, use the preview fixtures:
 MATTY_PREVIEW=1 cargo run -p matty
 ```
 
+`scripts/dev` in place of `cargo run` patches the open app as you edit its
+code; see [docs/dev-loop.md](docs/dev-loop.md).
+
 `MATTY_PREVIEW=activity` adds an unread divider, typing and new arrivals,
 `MATTY_PREVIEW=failures` shows unsent messages to retry, and
 `MATTY_PREVIEW=loading` shows loading states.

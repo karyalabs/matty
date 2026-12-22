@@ -41,7 +41,8 @@ Pull requests from this repository, master and the nightly run use Karya's
 machines ([self-hosted-runners.md](self-hosted-runners.md)): macOS on the
 Mac mini's `karya-ci-macos` runners, which run as a separate `ci` user,
 and Linux on the OVH box (`KARYA_LINUX_RUNNER`). They keep `target/` warm
-between jobs. Pull requests from forks run every job on GitHub's machines,
+between jobs, and `check.yml` and the nightly tests build incrementally
+there (`CARGO_INCREMENTAL`). Pull requests from forks run every job on GitHub's machines,
 so outside code never runs on ours; GitHub still asks a maintainer to
 approve their runs ([review-events.md](review-events.md)).
 

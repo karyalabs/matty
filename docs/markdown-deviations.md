@@ -1,6 +1,6 @@
 # Markdown deviations from the webapp
 
-`crates/matty-markdown/tests/webapp.rs` renders every case imported from the
+`crates/matty-markdown/tests/suite/webapp.rs` renders every case imported from the
 Mattermost webapp's own tests (`crates/matty-markdown/fixtures/webapp.json`,
 made by `scripts/import-markdown-fixtures.py`) and compares the result with
 the webapp's HTML. A case that renders differently must be listed here with

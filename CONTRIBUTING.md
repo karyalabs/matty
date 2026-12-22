@@ -4,6 +4,9 @@ The plan of record is [docs/PLAN.md](docs/PLAN.md). Work is tracked as GitHub
 issues: one roadmap issue per milestone, epics under it, and tasks under each
 epic. Pick a task, link it from your pull request with "Closes #N".
 
+[docs/dev-loop.md](docs/dev-loop.md) has the quick ways to see an edit and to
+run the tests it touches.
+
 ## Pull requests
 
 - Keep each pull request to one task.
@@ -24,7 +27,7 @@ change always adds a new numbered migration; never edit one that has shipped.
 Each migration also adds an upgrade fixture: run
 `scripts/make-db-fixture.sh` to write
 `crates/matty-store/fixtures/db/v<N>.sqlite` for the new version, and commit
-it. `crates/matty-store/tests/upgrade.rs` opens every fixture, migrates it to
+it. `crates/matty-store/tests/suite/upgrade.rs` opens every fixture, migrates it to
 the latest version and checks the data, and fails when a version has no
 fixture. Fixtures of shipped versions never change. If the new version adds a
 table, extend the example in `crates/matty-store/examples/db_fixture.rs` so

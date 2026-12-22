@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Runs Matty for development and patches it as its code is edited, with its
+# state kept: a saved view shows in the open window in seconds.
+#
+#   scripts/dev                    run Matty with hot reload
+#   scripts/dev --plain            run it once, without hot reload
+#   MATTY_PREVIEW=1 scripts/dev    the preview fixtures, no server needed
+#   scripts/dev -- --offline       pass arguments to Matty
+#
+# Hot reload needs Dioxus's `dx` tool at the version Cargo.lock pins; without
+# it this runs Matty plainly. What it can and cannot patch: docs/dev-loop.md.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+hot=true
+if [[ "${1:-}" == "--plain" ]]; then
+    hot=false
+    shift
+fi
+if [[ "${1:-}" == "--" ]]; then
+    shift
+fi
+
+python3 scripts/prepare-gpui.py
+
+# dx and the subsecond library in the app must be the same version.
+version="$(awk '/^name = "subsecond"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)"
+if $hot && [[ "$(dx --version 2>/dev/null || true)" != "dioxus $version"* ]]; then
+    echo "No hot reload: it needs dx $version. Install it with one of:" >&2
+    echo "    cargo binstall dioxus-cli@$version" >&2
+    echo "    cargo install dioxus-cli@$version --locked" >&2
+    hot=false
+fi
+
+if ! $hot; then
+    exec cargo run -p matty -- "$@"
+fi
+# dx links each patch with the linker Cargo is set up with, and mold 2.30
+# crashes on those. Rust's own lld, which it brings on Linux, does not.
+if [[ "$(uname)" == Linux ]]; then
+    export RUSTFLAGS="-C link-arg=-fuse-ld=lld"
+fi
+exec dx serve --hot-patch --package matty --features hot-reload \
+    --desktop --renderer native --args="$*"

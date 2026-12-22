@@ -25,3 +25,4 @@ embed-resource.workspace = true
 runtime_shaders = ["matty-app/runtime_shaders"]
 gpui-profiler = ["matty-app/gpui-profiler"]
 bench-session-file = ["matty-app/bench-session-file"]
+hot-reload = ["matty-app/hot-reload"]
