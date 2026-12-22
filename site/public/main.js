@@ -99,6 +99,8 @@
     const meter = document.querySelector("[data-meter]");
     let stage = null;
     const wanted = () => { try { return localStorage.getItem(KEY) !== "off"; } catch { return true; } };
+    // Blocks on their way from the hub or gpuicn, which don't wait.
+    const coming = () => { try { return !!sessionStorage.getItem("karya-blocks"); } catch { return false; } };
     const show = (on) => {
       motion.hidden = false;
       motion.setAttribute("aria-pressed", String(on));
@@ -110,6 +112,7 @@
       show(true);
     };
     if (!wanted()) show(false);
+    else if (coming()) start();
     else if (!navigator.connection?.saveData) {
       const soon = () => (window.requestIdleCallback ? requestIdleCallback(start, { timeout: 1200 }) : setTimeout(start, 200));
       if (document.readyState === "complete") soon();

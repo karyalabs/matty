@@ -115,7 +115,7 @@ kbd { display: inline-block; min-width: 1.6em; padding: 0 6px; text-align: cente
 section { padding: 96px 0; }
 .section-lede { color: var(--muted); font-size: 18px; max-width: 42em; margin-top: 14px; }
 
-.speed { background: var(--bg); }
+.speed { --from: #3d5afe; --to: var(--bg); }
 .race { margin-top: clamp(48px, 6vw, 88px); }
 .race ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 28px; }
 .race h3 { margin-bottom: 8px; }
@@ -145,7 +145,7 @@ section { padding: 96px 0; }
 .grid p { color: var(--muted); margin-top: 8px; font-size: 16px; }
 
 /* Download */
-.download { background: var(--sunken); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.download { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .download h2, .download .section-lede { text-align: center; margin-left: auto; margin-right: auto; }
 .platforms { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-top: 44px; }
 .platform { display: grid; grid-template-rows: auto auto 1fr auto; align-content: start; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; }
@@ -225,15 +225,22 @@ section { padding: 96px 0; }
 .foot nav a:hover { color: var(--fg); }
 .legal { color: var(--faint); font-size: 13px; margin-top: 24px; max-width: 52em; }
 
-/* The front page: full-width chapters in the logo's colours, each sliding over
-   the one before, with the 3D blocks on one fixed canvas between the coloured
+/* Moving between the Karya Labs sites keeps the bar and the blocks in place. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  ::view-transition-group(*) { animation-duration: .28s; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .18s; }
+}
+
+/* The front page: full-width chapters in the logo's colours, each melting into
+   the next, with the 3D blocks on one fixed canvas between the coloured
    grounds and everything on them (main.js). */
 .home { overflow-x: clip; }
 .home main { overflow-x: clip; }
 .home .wrap { max-width: 1440px; }
 @media (min-width: 720px) { .home .wrap { padding: 0 32px; } }
 .home main .wrap, .home .foot .wrap { position: relative; z-index: 2; }
-.home .nav { z-index: 20; padding: 12px 12px 0; background: none; border: 0; backdrop-filter: none; -webkit-backdrop-filter: none; pointer-events: none; }
+.home .nav { view-transition-name: nav; z-index: 20; padding: 12px 12px 0; background: none; border: 0; backdrop-filter: none; -webkit-backdrop-filter: none; pointer-events: none; }
 .home .nav-row { pointer-events: auto; height: 56px; max-width: 1376px; padding: 0 8px 0 18px; border-radius: 18px; background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(18px) saturate(1.5); -webkit-backdrop-filter: blur(18px) saturate(1.5); box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 12%, transparent), 0 10px 30px -14px rgb(0 0 0 / .3); }
 .home h1, .home h2 { font-weight: 600; letter-spacing: -.055em; line-height: .9; }
 
@@ -243,10 +250,11 @@ section { padding: 96px 0; }
 .solid:empty { display: none; }
 .staged .solid { display: grid; cursor: pointer; }
 .staged .solid.built > * { opacity: 0; }
-.staged [data-stage="flat"]:not(.landed) { background: none; border-color: transparent; box-shadow: none; }
-.staged [data-stage="flat"]:not(.landed) > * { opacity: 0; }
-.staged [data-stage="flat"].landed > * { transition: opacity .18s; }
-.staged [data-stage="flat"].landed { transition: border-color .2s, box-shadow .3s, background-color .2s; }
+/* There is one set of blocks. A picture is whole while they are there, and a
+   faint plan of itself while they are elsewhere; the stage sets --shown from the
+   scroll position, so it plays the same both ways. */
+.staged [data-stage="flat"] { --shown: 1; background: none; border-color: color-mix(in srgb, currentColor calc(22% * (1 - var(--shown))), transparent); box-shadow: 0 40px 90px -30px rgb(0 0 0 / calc(.55 * var(--shown))); }
+.staged [data-stage="flat"] > * { opacity: calc(.1 + .9 * var(--shown)); }
 @media print { .stage-canvas { display: none; } .staged [data-stage] > * { opacity: 1 !important; } }
 
 .motion { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 36px; font-size: 14px; }
@@ -285,11 +293,12 @@ section { padding: 96px 0; }
   .hero-solid { position: absolute; z-index: 0; right: max(3%, calc(50vw - 688px)); top: 68px; height: min(calc(100svh - 92px), 892px); width: min(42vw, 640px); margin: 0; aspect-ratio: auto; }
 }
 @media (max-width: 720px) { .hero-shot img { aspect-ratio: 1; } }
-.home .hero { padding-bottom: calc(clamp(56px, 8vw, 130px) + var(--turn)); }
+.home .hero { padding-bottom: clamp(56px, 7vw, 110px); }
 
 /* Chapters */
-.home { --turn: clamp(24px, 3.4vw, 48px); }
-.ch { margin-top: calc(var(--turn) * -1); padding-block: clamp(80px, 10vw, 160px) calc(clamp(80px, 10vw, 160px) + var(--turn)); border-radius: var(--turn) var(--turn) 0 0; }
+/* One continuous ground that turns from each colour into the next (--from), in
+   the space above the words and never behind them. */
+.ch { --melt: clamp(140px, 24vw, 400px); padding-block: calc(var(--melt) + 24px) clamp(56px, 7vw, 110px); background: var(--to); background: linear-gradient(in oklab to bottom, var(--from), var(--to) var(--melt)); }
 .home h2 { font-size: clamp(44px, 7.6vw, 128px); max-width: 7em; }
 .home .section-lede { font-size: clamp(18px, 1.5vw, 21px); line-height: 1.5; margin-top: 28px; max-width: 34em; }
 .race { max-width: 100%; }
@@ -319,21 +328,21 @@ section { padding: 96px 0; }
 .feature .copy p { font-size: clamp(18px, 1.5vw, 21px); line-height: 1.5; margin-top: 24px; max-width: 30em; }
 .home .feature h2 { font-size: clamp(42px, 6vw, 100px); }
 .feature kbd { background: transparent; border-color: currentColor; }
-.pink { background: #ff4f7b; --on: #111114; }
-.violet { background: #3d1c7a; }
-.blue { background: #3d5afe; }
-.night { background: #111114; }
+.pink { --from: var(--bg); --to: #ff4f7b; --on: #111114; }
+.violet { --from: #ff4f7b; --to: #3d1c7a; }
+.blue { --from: #3d1c7a; --to: #3d5afe; }
+.night { --from: #3d5afe; --to: #111114; }
 @media (min-width: 1000px) {
   .feature:not(.night) .wrap { grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); min-height: min(80svh, 860px); }
   .violet .copy { order: 2; }
   .violet .wrap.wrap { grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); }
   .night .copy { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: end; }
 }
-.more { background: var(--bg); }
+.more { --from: #111114; --to: var(--bg); }
 .more .art { color: #3d5afe; }
 .more-solid { width: min(70vw, 340px); aspect-ratio: 72 / 60; margin: 40px auto 0; }
 @media (min-width: 960px) { .more-solid { position: absolute; z-index: -1; right: 4%; top: 0; width: 38%; height: clamp(300px, 34vw, 560px); aspect-ratio: auto; margin: 0; } }
-.home .download { border: 0; }
+.home .download { --melt: 120px; --from: var(--bg); --to: var(--sunken); border: 0; }
 .home .download h2, .home .download .section-lede { text-align: left; margin-left: 0; }
 .home .oss h2, .home .family h2 { font-size: clamp(32px, 4vw, 56px); }
 .home .faq h2 { font-size: clamp(40px, 6vw, 96px); }
