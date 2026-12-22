@@ -506,6 +506,13 @@ impl ServerThemes {
     /// it was deleted) and the team on screen. Returns whether the theme
     /// to show changed.
     pub fn update(cx: &mut App, preferences: Option<&[Preference]>, team: Option<&str>) -> bool {
+        // Asked after every change from sync, which is mostly neither.
+        let same_team = cx
+            .try_global::<Self>()
+            .is_some_and(|state| state.team.as_deref() == team);
+        if preferences.is_none() && same_team {
+            return false;
+        }
         let mut state = cx.try_global::<Self>().cloned().unwrap_or_default();
         if let Some(preferences) = preferences {
             state.values = Some(

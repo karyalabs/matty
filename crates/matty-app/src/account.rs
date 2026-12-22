@@ -349,12 +349,15 @@ impl AccountView {
         recent: Vec<StatusLine>,
         cx: &mut Context<Self>,
     ) {
-        self.recent = recent;
+        if self.recent != recent {
+            self.recent = recent;
+            cx.notify();
+        }
         if self.account.status != status {
             self.account.status = status;
             self.refresh_items(cx);
+            cx.notify();
         }
-        cx.notify();
     }
 
     fn set_status(

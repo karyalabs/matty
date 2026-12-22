@@ -1,0 +1,589 @@
+//! What everyday server events redraw. Every case sends sync's change sets
+//! through the queue the window reads, as the engine would, and counts the
+//! views rendered and the rows built until the window settles.
+
+use std::sync::Arc;
+
+use gpui_kit::{
+    Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
+    ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+};
+use matty_api::models::{Post, Reaction, Status, User};
+use matty_store::posts::ThreadSummary;
+use matty_store::sidebar::SidebarChannel;
+use matty_sync::{Arrived, ChangeSet, Connection};
+
+use super::MainWindow;
+use super::switch_tests::launch;
+use crate::live::tests::{channel, section, team};
+
+const START: i64 = 1_700_000_000_000;
+
+/// The window over an account with 30 channels and 40 messages in `town`,
+/// and the queue it reads sync's changes from.
+struct Scene<'a> {
+    view: Entity<MainWindow>,
+    sender: async_channel::Sender<ChangeSet>,
+    cx: &'a mut VisualTestContext,
+    /// The sidebar's channels and `town`'s posts as sync last sent them.
+    channels: Vec<SidebarChannel>,
+    posts: Vec<Post>,
+}
+
+fn user(id: &str) -> User {
+    User {
+        id: id.into(),
+        username: id.into(),
+        ..Default::default()
+    }
+}
+
+fn post(id: usize, author: &str) -> Post {
+    Post {
+        id: format!("town-{id}"),
+        channel_id: "town".into(),
+        user_id: author.into(),
+        message: format!("message {id}"),
+        create_at: START + id as i64 * 1000,
+        ..Default::default()
+    }
+}
+
+fn status(user: &str, status: &str) -> ChangeSet {
+    ChangeSet::Presence(Arc::from(vec![Status {
+        user_id: user.into(),
+        status: status.into(),
+        ..Default::default()
+    }]))
+}
+
+fn typing(user: &str, channel: &str) -> ChangeSet {
+    ChangeSet::Typing {
+        user_id: user.into(),
+        channel_id: channel.into(),
+        parent_id: String::new(),
+    }
+}
+
+fn users(users: &[User]) -> ChangeSet {
+    ChangeSet::Users(Arc::from(users.to_vec()))
+}
+
+fn arrived(post: &Post) -> ChangeSet {
+    ChangeSet::Arrived(Arc::new(Arrived {
+        post: post.clone(),
+        channel_type: "O".into(),
+        channel_display_name: post.channel_id.clone(),
+        sender_name: format!("@{}", post.user_id),
+        team_display_name: "Team t1".into(),
+        team_id: "t1".into(),
+        mentioned: false,
+        followed: false,
+        channel_props: Default::default(),
+        collapsed_threads: false,
+    }))
+}
+
+fn picture(user: &str) -> ChangeSet {
+    let mut png = Vec::new();
+    image::DynamicImage::new_rgb8(2, 2)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    ChangeSet::Picture {
+        picture: matty_sync::Picture::Avatar,
+        id: user.into(),
+        version: 0,
+        image: Some((Arc::from(png), "image/png".into())),
+    }
+}
+
+fn thread_list(replies: i64) -> ChangeSet {
+    ChangeSet::ThreadList {
+        team_id: "t1".into(),
+        threads: Arc::from(vec![ThreadSummary {
+            id: "town-3".into(),
+            channel_id: "town".into(),
+            reply_count: replies,
+            last_reply_at: START + replies,
+            last_viewed_at: START + replies,
+            unread_replies: 0,
+            unread_mentions: 0,
+            participants: vec!["bob".into()],
+        }]),
+        roots: Arc::from(vec![post(3, "bob")]),
+        more: false,
+        failed: false,
+    }
+}
+
+impl<'a> Scene<'a> {
+    fn new(cx: &'a mut TestAppContext) -> Self {
+        // As in the app.
+        cx.update(|cx| cx.set_nested_view_caching(true));
+        let (view, sender, cx) = launch(cx);
+        cx.simulate_resize(size(px(1500.), px(900.)));
+        let mut channels = vec![
+            channel("town", "O", 0, 0),
+            channel("general", "O", 3, 0),
+            channel("dm", "D", 0, 0),
+        ];
+        channels.extend((3..30).map(|at| channel(&format!("c{at}"), "O", 0, 0)));
+        let posts = (0..40)
+            .map(|at| post(at, if at % 2 == 0 { "ada" } else { "bob" }))
+            .collect();
+        let mut scene = Self {
+            view,
+            sender,
+            cx,
+            channels,
+            posts,
+        };
+        let opening = [
+            ChangeSet::Connection(Connection::Loaded),
+            users(&[user("me"), user("ada"), user("bob"), user("dm-user")]),
+            scene.sidebar(),
+            scene.unreads(),
+        ];
+        scene.send(opening);
+        scene.view.update_in(scene.cx, |this, window, cx| {
+            this.show_channel("town".into(), window, cx);
+        });
+        let posts = [
+            scene.snapshot(),
+            ChangeSet::History {
+                channel_id: "town".into(),
+                at_start: true,
+                at_end: true,
+                failed: false,
+            },
+        ];
+        scene.send(posts);
+        scene.settle();
+        scene
+    }
+
+    fn sidebar(&self) -> ChangeSet {
+        ChangeSet::Sidebar {
+            team_id: "t1".into(),
+            sections: Arc::from(vec![section("c1", self.channels.clone())]),
+        }
+    }
+
+    fn unreads(&self) -> ChangeSet {
+        let mut team = team("t1");
+        team.has_unreads = self.channels.iter().any(|c| c.unreads.messages > 0);
+        ChangeSet::Unreads {
+            teams: Arc::from(vec![team]),
+        }
+    }
+
+    fn snapshot(&self) -> ChangeSet {
+        ChangeSet::Posts {
+            channel_id: "town".into(),
+            posts: Arc::from(self.posts.clone()),
+        }
+    }
+
+    /// Lets timers and follow-up frames run out, so only what comes next
+    /// is counted.
+    fn settle(&mut self) {
+        self.cx.run_until_parked();
+        self.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(8));
+        self.cx.run_until_parked();
+        self.cx.update(|window, cx| window.draw(cx).clear(cx));
+        self.cx.run_until_parked();
+        crate::perf::take_drawn();
+    }
+
+    fn send(&mut self, changes: impl IntoIterator<Item = ChangeSet>) -> [usize; 10] {
+        crate::perf::take_drawn();
+        for change in changes {
+            self.sender.try_send(change).unwrap();
+        }
+        self.cx.run_until_parked();
+        crate::perf::take_drawn()
+    }
+
+    /// Pictures for `people`, each on its own as they come from the server,
+    /// and the wait for more of them.
+    fn send_pictures(&mut self, people: &[&str]) -> [usize; 10] {
+        crate::perf::take_drawn();
+        for person in people {
+            self.sender.try_send(picture(person)).unwrap();
+            self.cx.run_until_parked();
+        }
+        self.cx.executor().advance_clock(super::PICTURE_REFRESH);
+        self.cx.run_until_parked();
+        crate::perf::take_drawn()
+    }
+
+    /// A message in `town` from Ada, with all the engine sends with it.
+    fn post_here(&mut self) -> [ChangeSet; 4] {
+        let new = post(self.posts.len(), "ada");
+        self.posts.push(new.clone());
+        self.channels[0].active_at = new.create_at;
+        [
+            arrived(&new),
+            self.sidebar(),
+            self.unreads(),
+            self.snapshot(),
+        ]
+    }
+
+    /// One in `general`, which is unread already.
+    fn post_elsewhere(&mut self) -> [ChangeSet; 3] {
+        let row = &mut self.channels[1];
+        row.unreads.messages += 1;
+        row.active_at = START + 1_000_000 + row.unreads.messages;
+        let new = Post {
+            id: format!("general-{}", row.unreads.messages),
+            channel_id: "general".into(),
+            ..post(0, "ada")
+        };
+        [arrived(&new), self.sidebar(), self.unreads()]
+    }
+
+    /// Every case, by name, with what it drew.
+    fn run(&mut self) -> Vec<(&'static str, [usize; 10])> {
+        // Opening the scene cleared unread marks sync still has.
+        let sidebar = self.sidebar();
+        self.send([sidebar]);
+        self.settle();
+        let mut out = Vec::new();
+        let mut case = |scene: &mut Self, name, changes: Vec<ChangeSet>| {
+            let drew = scene.send(changes);
+            out.push((name, drew));
+            scene.settle();
+        };
+        let changes = vec![self.unreads()];
+        case(self, "unreads, same", changes);
+        let changes = vec![self.sidebar(), self.unreads()];
+        case(self, "sidebar and unreads, same", changes);
+        case(self, "typing here", vec![typing("ada", "town")]);
+        // The same person goes on typing: the name is up already.
+        self.send([typing("ada", "town")]);
+        case(self, "typing here, still", vec![typing("ada", "town")]);
+        case(self, "typing elsewhere", vec![typing("dm-user", "general")]);
+        case(self, "status of a stranger", vec![status("eve", "online")]);
+        case(self, "status, same", vec![status("eve", "online")]);
+        case(
+            self,
+            "status of a DM's person",
+            vec![status("dm-user", "online")],
+        );
+        case(self, "status of an author", vec![status("ada", "online")]);
+        let changes = self.post_elsewhere().to_vec();
+        case(self, "post elsewhere", changes);
+        let changes = self.post_here().to_vec();
+        case(self, "post here", changes);
+        self.posts[38].metadata.reactions = vec![Reaction {
+            user_id: "bob".into(),
+            post_id: "town-38".into(),
+            emoji_name: "tada".into(),
+            create_at: START,
+        }];
+        let changes = vec![self.snapshot()];
+        case(self, "reaction here", changes);
+        let changes = vec![self.snapshot()];
+        case(self, "posts, same", changes);
+        let changes = vec![thread_list(1), self.unreads()];
+        case(self, "thread list", changes.clone());
+        case(self, "thread list, same", changes);
+        case(self, "users, same", vec![users(&[user("ada")])]);
+        case(self, "users, a stranger", vec![users(&[user("eve")])]);
+        let renamed = User {
+            nickname: "Ada L".into(),
+            ..user("ada")
+        };
+        case(self, "an author renamed", vec![users(&[renamed])]);
+        // The first is drawn, and again once it is decoded.
+        out.push(("a picture", self.send_pictures(&["bob"])));
+        self.settle();
+        let others = ["ada", "bob", "dm-user", "me", "eve"];
+        out.push(("five pictures", self.send_pictures(&others)));
+        self.settle();
+        // `general`, read on another device.
+        self.channels[1].unreads = Default::default();
+        let changes = vec![self.sidebar(), self.unreads()];
+        out.push(("read elsewhere", self.send(changes)));
+        out
+    }
+
+    fn open_thread(&mut self) {
+        self.view.update_in(self.cx, |this, _, cx| {
+            this.open_thread("town-2".into(), cx);
+        });
+        let replies = (100..105).map(|at| Post {
+            root_id: "town-2".into(),
+            ..post(at, "bob")
+        });
+        let thread = ChangeSet::Thread {
+            root_id: "town-2".into(),
+            posts: std::iter::once(post(2, "ada")).chain(replies).collect(),
+            older: false,
+            failed: false,
+        };
+        self.send([thread]);
+        self.settle();
+    }
+}
+
+/// The views among `drew`'s counts, each with how often it rendered when
+/// that is more than once.
+fn views(drew: &[usize; 10]) -> String {
+    let [
+        window,
+        sidebar,
+        _,
+        channel,
+        transcript,
+        _,
+        pane,
+        thread,
+        _,
+        threads,
+    ] = *drew;
+    [
+        ("window", window),
+        ("sidebar", sidebar),
+        ("channel", channel),
+        ("transcript", transcript),
+        ("pane", pane),
+        ("thread", thread),
+        ("threads", threads),
+    ]
+    .into_iter()
+    .filter(|(_, count)| *count > 0)
+    .map(|(view, count)| match count {
+        1 => view.to_owned(),
+        _ => format!("{view} x{count}"),
+    })
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
+/// Prints the counts, and checks which views `rows` drew. The window's own
+/// view renders on every frame.
+fn check(rows: &[(&'static str, [usize; 10])], expected: &[(&'static str, &str)]) {
+    println!("\nwindow, sidebar (rows), channel, transcript (rows), pane, thread (rows), threads");
+    for (name, [w, s, sr, c, t, m, p, th, r, l]) in rows {
+        println!("{name:<26} {w} | {s} ({sr}) | {c} | {t} ({m}) | {p} | {th} ({r}) | {l}");
+    }
+    let drew: Vec<_> = rows
+        .iter()
+        .map(|(name, drew)| (*name, views(drew)))
+        .collect();
+    let drew: Vec<_> = drew.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    assert_eq!(drew, expected);
+}
+
+/// What each event may redraw with only a channel open.
+const ALONE: [(&str, &str); 21] = [
+    ("unreads, same", ""),
+    ("sidebar and unreads, same", ""),
+    ("typing here", "window, channel"),
+    ("typing here, still", ""),
+    ("typing elsewhere", "window, sidebar"),
+    ("status of a stranger", ""),
+    ("status, same", ""),
+    ("status of a DM's person", "window, sidebar"),
+    ("status of an author", "window, channel, transcript"),
+    ("post elsewhere", ""),
+    ("post here", "window, channel, transcript"),
+    ("reaction here", "window, channel, transcript"),
+    ("posts, same", ""),
+    ("thread list", "window"),
+    ("thread list, same", ""),
+    ("users, same", ""),
+    ("users, a stranger", ""),
+    ("an author renamed", "window, channel, transcript"),
+    ("a picture", "window x2, sidebar, channel x2, transcript x2"),
+    ("five pictures", "window, sidebar, channel, transcript"),
+    // The end of the transcript offers the next unread channel.
+    ("read elsewhere", "window, sidebar, channel, transcript"),
+];
+
+#[gpui_kit::test]
+fn a_server_event_redraws_what_it_changed(cx: &mut TestAppContext) {
+    check(&Scene::new(cx).run(), &ALONE);
+}
+
+/// A thread beside the channel is drawn again only for what it shows.
+#[gpui_kit::test]
+fn a_server_event_leaves_an_open_thread_alone(cx: &mut TestAppContext) {
+    let mut scene = Scene::new(cx);
+    scene.open_thread();
+    let expected = ALONE.map(|(name, views)| match name {
+        "status of an author" | "an author renamed" | "five pictures" => {
+            (name, format!("{views}, pane, thread"))
+        }
+        "a picture" => (name, format!("{views}, pane x2, thread x2")),
+        // The thread learns of the status above with the next profiles.
+        "users, same" => (name, "window, pane, thread".into()),
+        _ => (name, views.to_owned()),
+    });
+    let expected: Vec<_> = expected.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    check(&scene.run(), &expected);
+}
+
+/// Nor for a new message while a word is selected, as after copying it.
+#[gpui_kit::test]
+fn a_new_message_leaves_an_open_thread_alone_with_a_word_selected(cx: &mut TestAppContext) {
+    let mut scene = Scene::new(cx);
+    scene.open_thread();
+    // A double click on the first line of text down from the middle.
+    let word = (50..70).find_map(|line| {
+        let position = point(px(350.), px(line as f32 * 8.));
+        let (button, click_count) = (MouseButton::Left, 2);
+        scene.cx.simulate_event(MouseDownEvent {
+            button,
+            position,
+            click_count,
+            ..Default::default()
+        });
+        scene.cx.simulate_event(MouseUpEvent {
+            button,
+            position,
+            click_count,
+            ..Default::default()
+        });
+        scene.cx.run_until_parked();
+        let word = scene
+            .cx
+            .update(gpui_kit::base::TextSelection::selected_text);
+        (!word.is_empty()).then_some(word)
+    });
+    assert_eq!(word.as_deref().map(str::trim), Some("message"));
+    scene.settle();
+    let changes = scene.post_here();
+    let drew = views(&scene.send(changes));
+    assert!(
+        drew.contains("transcript") && !drew.contains("thread"),
+        "{drew}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_server_event_leaves_the_second_split_pane_alone(cx: &mut TestAppContext) {
+    let mut scene = Scene::new(cx);
+    scene.view.update_in(scene.cx, |this, window, cx| {
+        this.open_in_split("general".into(), window, cx);
+    });
+    scene.settle();
+    let expected = ALONE.map(|(name, views)| match name {
+        // Pictures show in both panes.
+        "a picture" => (name, "window x2, sidebar, channel x3, transcript x3"),
+        "five pictures" => (name, "window, sidebar, channel x2, transcript x2"),
+        _ => (name, views),
+    });
+    check(&scene.run(), &expected);
+}
+
+/// Selects from `from` to `to` with the pointer, and returns the text.
+fn drag(from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) -> String {
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    cx.update(gpui_kit::base::TextSelection::selected_text)
+}
+
+/// Messages scrolled into view beside a thread that is not drawn again
+/// register after it, and out of order among themselves. A drag across them
+/// still selects, and copies, in reading order.
+#[gpui_kit::test]
+fn a_drag_over_rows_scrolled_in_selects_in_reading_order(cx: &mut TestAppContext) {
+    let mut scene = Scene::new(cx);
+    scene.open_thread();
+    let cx = &mut *scene.cx;
+    let scroll_up = |cx: &mut VisualTestContext| {
+        for _ in 0..2 {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(600.), px(400.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(150.))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        }
+    };
+    let (top, bottom) = (point(px(345.), px(150.)), point(px(500.), px(600.)));
+    let mut above = 40;
+    for round in 0..2 {
+        scroll_up(cx);
+        // Down, then up over the same messages.
+        for (from, to) in [(top, bottom), (bottom, top)] {
+            let messages: Vec<usize> = drag(from, to, cx)
+                .split_whitespace()
+                .filter_map(|word| word.parse().ok())
+                .collect();
+            assert!(messages.len() > 3, "round {round}: {messages:?}");
+            assert!(messages.is_sorted(), "round {round}: {messages:?}");
+            assert!(messages[0] <= above, "scrolled up: {messages:?}");
+            above = messages[0];
+        }
+        // A selection inside one message leaves the order of the rows
+        // scrolled in next unknown, until the next drag needs it.
+        drag(top, point(top.x + px(20.), top.y), cx);
+    }
+}
+
+/// How long the window takes to apply a snapshot of a full window of
+/// messages in which one gained a reaction, without drawing it.
+#[gpui_kit::test]
+#[ignore = "a measurement, not a check"]
+fn time_to_apply_a_snapshot(cx: &mut TestAppContext) {
+    let mut scene = Scene::new(cx);
+    scene.posts = (0..matty_sync::POSTS_WINDOW)
+        .map(|at| {
+            let mut post = post(at, if at % 2 == 0 { "ada" } else { "bob" });
+            post.message = format!("message {at} with `code`, a [link](https://x.test) and text");
+            post
+        })
+        .collect();
+    let first = scene.snapshot();
+    scene.send([first]);
+    let mut snapshots = Vec::new();
+    for round in 0..50 {
+        scene.posts[198].metadata.reactions = vec![Reaction {
+            user_id: "bob".into(),
+            post_id: "town-198".into(),
+            emoji_name: if round % 2 == 0 { "tada" } else { "heart" }.into(),
+            create_at: START,
+        }];
+        snapshots.push(scene.snapshot());
+    }
+    let took = scene.view.update(scene.cx, |this, _| {
+        let live = this.live.as_mut().unwrap();
+        let started = std::time::Instant::now();
+        for snapshot in &snapshots {
+            std::hint::black_box(live.apply(snapshot));
+        }
+        started.elapsed() / 50
+    });
+    println!("one snapshot of 200 messages: {took:?}");
+}
+
+/// How long a sidebar of 300 channels takes to draw.
+#[gpui_kit::test]
+#[ignore = "a measurement, not a check"]
+fn time_to_draw_a_long_sidebar(cx: &mut TestAppContext) {
+    let mut scene = Scene::new(cx);
+    for count in [30, 300] {
+        scene.channels = (0..count)
+            .map(|at| channel(&format!("c{at}"), "O", 0, 0))
+            .collect();
+        let sidebar = scene.sidebar();
+        scene.send([sidebar]);
+        scene.settle();
+        let started = std::time::Instant::now();
+        for _ in 0..10 {
+            scene.view.update(scene.cx, |this, cx| {
+                this.sidebar.update(cx, |_, cx| cx.notify())
+            });
+        }
+        let took = started.elapsed() / 10;
+        println!("a frame with {count} channels: {took:?}");
+    }
+}

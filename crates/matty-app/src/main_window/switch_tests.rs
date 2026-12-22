@@ -11,7 +11,7 @@ use crate::live::tests::{channel, section, team};
 /// `general`, unread, and the queue it reads sync's change sets from, which
 /// the test fills: the engine's own thread would wake the window at any
 /// time.
-fn launch(
+pub(super) fn launch(
     cx: &mut gpui_kit::TestAppContext,
 ) -> (
     gpui_kit::Entity<MainWindow>,

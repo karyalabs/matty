@@ -337,6 +337,10 @@ impl ThreadsView {
     /// read, only when the user picks it
     /// (docs/specs/sidebar-places-and-switching.md §1).
     pub fn set_model(&mut self, model: ThreadsModel, cx: &mut Context<Self>) {
+        // Sync sends the list again for every reply and profile.
+        if self.model == model && !self.loading_more {
+            return self.unfollow_quiet_by_themselves(cx);
+        }
         self.model = model;
         self.haystacks = self.model.threads.iter().map(haystack).collect();
         self.previews = self
@@ -1947,6 +1951,7 @@ fn snippet(body: &str) -> String {
 
 impl Render for ThreadsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::perf::drew(crate::perf::Drawn::Threads);
         let single = self.compact || self.expanded;
         let show_detail = self.selected.is_some() && self.shown.is_some();
         let detail_chrome = if single {

@@ -5769,7 +5769,7 @@ impl ChannelView {
     /// The next unread channel, unless the reader turned its link off.
     fn offered_unread(&self, cx: &App) -> Option<&NextUnread> {
         let shown =
-            SettingsStore::try_global(cx).is_none_or(|store| store.read(cx).get().next_unread_link);
+            crate::settings::get(cx).next_unread_link;
         self.next_unread.as_ref().filter(|_| shown)
     }
 
@@ -8348,9 +8348,8 @@ impl ChannelView {
     }
 
     /// The channels `~` can complete; the window passes the sidebar's rows.
-    pub fn set_directory(&mut self, rows: std::sync::Arc<[ChannelRow]>, cx: &mut Context<Self>) {
+    pub fn set_directory(&mut self, rows: std::sync::Arc<[ChannelRow]>) {
         self.directory = rows;
-        cx.notify();
     }
 
     /// Finds the user id of someone an `@` suggestion names, for their
@@ -11858,6 +11857,7 @@ impl ChannelView {
         let at_end = self.history.at_end;
         let new_messages = std::cell::OnceCell::new();
         MessageList::new("channel.transcript", &self.list, move |index, _, cx| {
+            crate::perf::drew(crate::perf::Drawn::Message);
             centered_row(
                 centered,
                 match rows.get(index) {
@@ -12884,6 +12884,7 @@ impl ChannelView {
 
 impl Render for ChannelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::perf::drew(crate::perf::Drawn::Channel);
         self.composer_cap = style::composer_cap(window, self.previewing);
         self.watch_relative_times(cx);
         let theme = UiTheme::read(cx).clone();
@@ -13157,6 +13158,7 @@ impl Render for Transcript {
         let Some(channel) = self.channel.upgrade() else {
             return div().into_any_element();
         };
+        crate::perf::drew(crate::perf::Drawn::Transcript);
         channel.update(cx, |this, cx| this.transcript_body(window, cx))
     }
 }
