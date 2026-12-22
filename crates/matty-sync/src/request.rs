@@ -1725,42 +1725,34 @@ impl Request {
             Self::AccessTokens => Some(access_tokens(client, user_id, None).await?),
             Self::ChangeGroup(change) => {
                 let archived = matches!(change, GroupChange::Archive { .. });
-                let group_id = match change {
+                let mut group_id = change.group_id().unwrap_or_default().to_owned();
+                match change {
                     GroupChange::Create {
                         name,
                         display_name,
                         user_ids,
                     } => {
-                        client
-                            .create_group(&name, &display_name, &user_ids)
-                            .await?
-                            .id
+                        let group = client.create_group(&name, &display_name, &user_ids).await?;
+                        group_id = group.id;
                     }
                     GroupChange::Rename {
-                        group_id,
-                        name,
-                        display_name,
+                        name, display_name, ..
                     } => {
                         client.patch_group(&group_id, &name, &display_name).await?;
-                        group_id
                     }
-                    GroupChange::AddMembers { group_id, user_ids } => {
+                    GroupChange::AddMembers { user_ids, .. } => {
                         client.add_group_members(&group_id, &user_ids).await?;
-                        group_id
                     }
-                    GroupChange::RemoveMembers { group_id, user_ids } => {
+                    GroupChange::RemoveMembers { user_ids, .. } => {
                         client.remove_group_members(&group_id, &user_ids).await?;
-                        group_id
                     }
-                    GroupChange::Archive { group_id } => {
+                    GroupChange::Archive { .. } => {
                         client.archive_group(&group_id).await?;
-                        group_id
                     }
-                    GroupChange::Restore { group_id } => {
+                    GroupChange::Restore { .. } => {
                         client.restore_group(&group_id).await?;
-                        group_id
                     }
-                };
+                }
                 // The server also says so over the WebSocket, but the
                 // dialog that asked should not wait for it.
                 let _ = results.send(crate::load::groups(client, user_id).await?);

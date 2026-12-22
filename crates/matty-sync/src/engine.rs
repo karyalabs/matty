@@ -694,6 +694,18 @@ pub(crate) struct Dirty {
 }
 
 impl Dirty {
+    /// Tells the app where the connection stands.
+    fn connection(&mut self, connection: Connection) {
+        self.direct.push(ChangeSet::Connection(connection));
+    }
+
+    /// Tells the app whether threads collapse and link previews show.
+    fn modes(&mut self, crt: bool, capabilities: &ServerCapabilities, preferences: &[Preference]) {
+        let previews = link_previews(capabilities.link_previews, preferences);
+        self.direct.push(ChangeSet::CollapsedThreads(crt));
+        self.direct.push(ChangeSet::LinkPreviews(previews));
+    }
+
     /// Tells the app that a command came to nothing.
     pub(crate) fn failed(&mut self, error: CommandError) {
         self.direct.push(ChangeSet::Failed(error));
@@ -1060,9 +1072,7 @@ impl Engine {
                     dirty.emoji = true;
                     dirty.unreads = true;
                     dirty.channels.extend(self.open_channels.iter().cloned());
-                    dirty
-                        .direct
-                        .push(ChangeSet::Connection(Connection::Loading));
+                    dirty.connection(Connection::Loading);
                     let load = matty_api::rt::spawn(load::run(client.clone(), self.loaded.clone()));
                     // Events from now on queue behind the load's results.
                     let (socket, mut signals) = WsClient::connect(client.clone());
@@ -1190,9 +1200,7 @@ impl Engine {
                                 )));
                             });
                         }
-                        None => dirty
-                            .direct
-                            .push(ChangeSet::Connection(Connection::SignedOut)),
+                        None => dirty.connection(Connection::SignedOut),
                     }
                 }
                 Command::Bookmark(command) => {
@@ -2224,11 +2232,9 @@ impl Engine {
     /// takes its "couldn't load" line away.
     fn channel_loaded(&mut self, channel_id: &str, dirty: &mut Dirty) {
         if self.failed_channels.remove(channel_id) {
-            dirty
-                .direct
-                .push(ChangeSet::Connection(Connection::ChannelLoaded {
-                    channel_id: channel_id.to_owned(),
-                }));
+            dirty.connection(Connection::ChannelLoaded {
+                channel_id: channel_id.to_owned(),
+            });
         }
     }
 
@@ -3229,11 +3235,7 @@ impl Engine {
                     session.load_waiting = false;
                     session.collapsed_threads = crt;
                 }
-                dirty.direct.push(ChangeSet::CollapsedThreads(crt));
-                dirty.direct.push(ChangeSet::LinkPreviews(link_previews(
-                    capabilities.link_previews,
-                    &preferences,
-                )));
+                dirty.modes(crt, &capabilities, &preferences);
                 self.me = Some(me.id.clone());
                 self.capabilities = Some((*capabilities).clone());
                 // The window reads the user's own notification preferences
@@ -3314,18 +3316,11 @@ impl Engine {
                         self.loaded.clone(),
                     ));
                 }
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::TeamFailed {
-                        team_id,
-                        error,
-                    }));
+                dirty.connection(Connection::TeamFailed { team_id, error });
             }
             Loaded::Expired => {
                 tracing::warn!("the server refused the session token");
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::Expired));
+                dirty.connection(Connection::Expired);
             }
             Loaded::Failed(error) => {
                 tracing::warn!(%error, "the account did not load");
@@ -3339,9 +3334,7 @@ impl Engine {
                         Loaded::LoadDue { failures },
                     );
                 }
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::Failed { error }));
+                dirty.connection(Connection::Failed { error });
             }
             Loaded::LoadDue { failures } => {
                 if let Some(session) = &mut self.session
@@ -3398,7 +3391,7 @@ impl Engine {
                 self.send_held_deletes(dirty)?;
                 // Holds from an earlier run show as held from the start.
                 publish_held_deletes(self.store.conn(), dirty)?;
-                dirty.direct.push(ChangeSet::Connection(Connection::Loaded));
+                dirty.connection(Connection::Loaded);
                 if self
                     .session
                     .as_mut()
@@ -3670,9 +3663,7 @@ impl Engine {
                         session.client.clone(),
                         self.loaded.clone(),
                     ));
-                    dirty
-                        .direct
-                        .push(ChangeSet::Connection(Connection::Loading));
+                    dirty.connection(Connection::Loading);
                 }
             }
             Loaded::MfaRequired(me) => {
@@ -3684,9 +3675,7 @@ impl Engine {
                 }
                 sidebar::upsert_users(self.store.conn(), std::slice::from_ref(&me))?;
                 dirty.direct.push(ChangeSet::Users(Arc::from(vec![me])));
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::MfaRequired));
+                dirty.connection(Connection::MfaRequired);
             }
             Loaded::Ready { channel, member } => {
                 let channel_id = channel.id.clone();
@@ -3782,11 +3771,7 @@ impl Engine {
                 if let Some(session) = &mut self.session {
                     session.collapsed_threads = crt;
                 }
-                dirty.direct.push(ChangeSet::CollapsedThreads(crt));
-                dirty.direct.push(ChangeSet::LinkPreviews(link_previews(
-                    capabilities.link_previews,
-                    &preferences,
-                )));
+                dirty.modes(crt, &capabilities, &preferences);
                 self.capabilities = Some((*capabilities).clone());
                 dirty
                     .direct
@@ -3817,9 +3802,7 @@ impl Engine {
                     }
                     // A failed outbox write must not leave the UI reconnecting
                     // after the socket has already come back.
-                    dirty
-                        .direct
-                        .push(ChangeSet::Connection(Connection::Socket(state)));
+                    dirty.connection(Connection::Socket(state));
                     if online && let Some(session) = &mut self.session {
                         // Even a resumed stream can miss channel events, so
                         // every reconnect catches up (WsSignal docs).
@@ -4124,9 +4107,7 @@ impl Engine {
                 dirty.direct.push(change);
             }
             Loaded::Resynced => {
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::Resynced));
+                dirty.connection(Connection::Resynced);
                 if let Some(session) = &mut self.session {
                     session.resyncing = false;
                     if std::mem::take(&mut session.resync_again) {
@@ -4149,12 +4130,7 @@ impl Engine {
                     session.fetched.remove(&channel_id);
                 }
                 self.failed_channels.insert(channel_id.clone());
-                dirty
-                    .direct
-                    .push(ChangeSet::Connection(Connection::ChannelFailed {
-                        channel_id,
-                        error,
-                    }));
+                dirty.connection(Connection::ChannelFailed { channel_id, error });
             }
             Loaded::People { users, change } => {
                 self.store_users(&users)?;
@@ -4619,11 +4595,7 @@ impl Engine {
             return;
         };
         let crt = collapsed_threads(capabilities.collapsed_threads, &preferences);
-        dirty.direct.push(ChangeSet::CollapsedThreads(crt));
-        dirty.direct.push(ChangeSet::LinkPreviews(link_previews(
-            capabilities.link_previews,
-            &preferences,
-        )));
+        dirty.modes(crt, capabilities, &preferences);
         if cached_crt(conn).ok() == Some(crt) {
             return;
         }
