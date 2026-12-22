@@ -188,9 +188,9 @@ pub(crate) fn command(
     dirty: &mut Dirty,
 ) -> Result<(), StoreError> {
     let Some(client) = client else {
-        dirty.direct.push(ChangeSet::Failed(CommandError::Offline {
+        dirty.failed(CommandError::Offline {
             action: command.action(),
-        }));
+        });
         return Ok(());
     };
     match &command {
@@ -395,11 +395,11 @@ pub(crate) fn write(
             action,
             error,
         } => {
-            dirty.direct.push(ChangeSet::Failed(CommandError::Server {
+            dirty.failed(CommandError::Server {
                 action,
                 target: channel_id,
                 error,
-            }));
+            });
             return Ok(());
         }
     };
