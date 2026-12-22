@@ -1866,6 +1866,7 @@ impl MainWindow {
                                 } else {
                                     nudge.thread.clone()
                                 },
+                                activation_token: None,
                             };
                             buttons.child(
                                 outline_sm(
