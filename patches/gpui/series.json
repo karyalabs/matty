@@ -1,7 +1,7 @@
 {
   "upstream": "https://github.com/zed-industries/gpui.git",
   "commit": "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9",
-  "tree": "09eaeb6849f09a89012805a7ff68c25d06455ddc",
+  "tree": "bc3264fa04598c88c1224eea5bae373a94ad664f",
   "patches": [
     "01-apple-video.patch",
     "02-scoped-redraw.patch",
@@ -18,6 +18,7 @@
     "13-wgpu-renderer-and-atlas-perf.patch",
     "14-url-scheme-wrap.patch",
     "15-hover-outside-window.patch",
-    "16-hover-styles-follow-the-hit-test.patch"
+    "16-hover-styles-follow-the-hit-test.patch",
+    "17-wayland-refused-drag.patch"
   ]
 }
