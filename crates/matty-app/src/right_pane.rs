@@ -8525,13 +8525,20 @@ mod tests {
         gpui_kit::VisualTestContext,
     ) {
         cx.update(crate::init_for_tests);
-        let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
-        let view = window.root(cx).unwrap();
-        let events = cx.update(|cx| {
+        let (view, mut cx) = open(cx);
+        let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &RightPaneEvent| Some(event.clone()))
         });
-        let cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         (view, events, cx)
+    }
+
+    fn open(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (Entity<RightPaneView>, gpui_kit::VisualTestContext) {
+        let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
+        let view = window.root(cx).unwrap();
+        let cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        (view, cx)
     }
 
     fn draw(cx: &mut gpui_kit::VisualTestContext) {
@@ -9046,9 +9053,8 @@ mod tests {
             reply_count: 1,
             ..Default::default()
         };
-        let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
-        let view = window.root(cx).unwrap();
-        let events = cx.update(|cx| {
+        let (view, mut cx) = open(cx);
+        let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &RightPaneEvent| match event {
                 RightPaneEvent::SetPinned { .. }
                 | RightPaneEvent::SetSaved { .. }
@@ -9056,7 +9062,6 @@ mod tests {
                 _ => None,
             })
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let key = |k: &'static str| gpui_kit::Keystroke::parse(k).unwrap();
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
@@ -9145,9 +9150,8 @@ mod tests {
             },
             ..following(vec![mine])
         };
-        let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
-        let view = window.root(cx).unwrap();
-        let events = cx.update(|cx| {
+        let (view, mut cx) = open(cx);
+        let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &RightPaneEvent| match event {
                 RightPaneEvent::Post(PostEvent::SaveEdit { .. })
                 | RightPaneEvent::Post(PostEvent::Delete(_))
@@ -9155,7 +9159,6 @@ mod tests {
                 _ => None,
             })
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
@@ -9207,15 +9210,13 @@ mod tests {
             ..post("r1")
         };
         let thread = following(vec![mine]);
-        let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
-        let view = window.root(cx).unwrap();
-        let events = cx.update(|cx| {
+        let (view, mut cx) = open(cx);
+        let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &RightPaneEvent| match event {
                 RightPaneEvent::Post(PostEvent::SaveEdit { .. }) => Some(event.clone()),
                 _ => None,
             })
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
@@ -9265,16 +9266,14 @@ mod tests {
             },
             waiting("me:2", "Pushing the fix now."),
         ]);
-        let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
-        let view = window.root(cx).unwrap();
-        let events = cx.update(|cx| {
+        let (view, mut cx) = open(cx);
+        let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &RightPaneEvent| match event {
                 RightPaneEvent::Post(PostEvent::SaveEdit { .. })
                 | RightPaneEvent::Post(PostEvent::Discard(_)) => Some(event.clone()),
                 _ => None,
             })
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let body = |view: &RightPaneView, id: &str| {
             view.shown_post(id)
                 .map(|post| (post.body.to_string(), post.edited))

@@ -306,6 +306,9 @@ fn step<H: PostHost>(host: &mut H, older: bool, cx: &mut Context<H>) {
     host.show_find_match(cx);
 }
 
+/// What a toggle of the bar does to its view.
+type Change<H> = Box<dyn Fn(&mut H, &mut Context<H>)>;
+
 /// The bar, when open.
 pub(crate) fn bar<H: PostHost>(host: &H, cx: &mut Context<H>) -> Option<impl IntoElement + use<H>> {
     let find = host.find.as_ref()?;
@@ -334,40 +337,37 @@ pub(crate) fn bar<H: PostHost>(host: &H, cx: &mut Context<H>) -> Option<impl Int
     };
     let options = find.options;
     let field = find.input.read(cx).focus_handle(cx);
-    let toggle = |name: &str,
-                  label: SharedString,
-                  glyph: LucideIcon,
-                  on: bool,
-                  change: Box<dyn Fn(&mut H, &mut Context<H>)>| {
-        use crate::ui::tooltip::AnchoredTooltip as _;
-        let tip = label.clone();
-        let color = if on {
-            theme.colors.accent_foreground
-        } else {
-            theme.colors.muted_foreground
+    let toggle =
+        |name: &str, label: SharedString, glyph: LucideIcon, on: bool, change: Change<H>| {
+            use crate::ui::tooltip::AnchoredTooltip as _;
+            let tip = label.clone();
+            let color = if on {
+                theme.colors.accent_foreground
+            } else {
+                theme.colors.muted_foreground
+            };
+            let toggle = Toggle::new(id(name))
+                .size(ToggleSize::Sm)
+                .w(scaled(&theme, 28.))
+                .h(scaled(&theme, 28.))
+                .px_0()
+                .aria_label(label)
+                .pressed(on)
+                .when(on, |toggle| toggle.bg(theme.colors.accent))
+                .on_change(cx.listener(move |this, _, _, cx| change(this, cx)))
+                .child(style::glyph(glyph, metrics::ICON, color, &theme))
+                .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tip.clone(), cx));
+            // A click hands typing back to the field, as an editor's find
+            // does; from the keyboard the toggle keeps focus.
+            let field = field.clone();
+            div()
+                .child(toggle)
+                .on_mouse_up(gpui_kit::MouseButton::Left, move |_, window, _| {
+                    let field = field.clone();
+                    window.on_next_frame(move |window, cx| window.focus(&field, cx));
+                })
         };
-        let toggle = Toggle::new(id(name))
-            .size(ToggleSize::Sm)
-            .w(scaled(&theme, 28.))
-            .h(scaled(&theme, 28.))
-            .px_0()
-            .aria_label(label)
-            .pressed(on)
-            .when(on, |toggle| toggle.bg(theme.colors.accent))
-            .on_change(cx.listener(move |this, _, _, cx| change(this, cx)))
-            .child(style::glyph(glyph, metrics::ICON, color, &theme))
-            .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tip.clone(), cx));
-        // A click hands typing back to the field, as an editor's find
-        // does; from the keyboard the toggle keeps focus.
-        let field = field.clone();
-        div()
-            .child(toggle)
-            .on_mouse_up(gpui_kit::MouseButton::Left, move |_, window, _| {
-                let field = field.clone();
-                window.on_next_frame(move |window, cx| window.focus(&field, cx));
-            })
-    };
-    let option = |set: fn(&mut FindOptions)| -> Box<dyn Fn(&mut H, &mut Context<H>)> {
+    let option = |set: fn(&mut FindOptions)| -> Change<H> {
         Box::new(move |this, cx| {
             let mut next = options;
             set(&mut next);

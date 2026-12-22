@@ -11304,13 +11304,6 @@ mod tests {
 
     #[test]
     fn at_suggestions_sit_under_mattermosts_headings() {
-        let person = |name: &str| UserProfile {
-            user_id: name.into(),
-            username: name.into(),
-            display_name: name.into(),
-            presence: crate::sidebar::Presence::Offline,
-            ..Default::default()
-        };
         let member = person("ada");
         let mut people = PeopleAsk::default();
         people.ask('@', "a");
@@ -11458,37 +11451,24 @@ mod tests {
             time_zone: zone.map(Into::into),
             ..profile(NameFormat::Username)
         };
-        let shown = |person: &UserProfile| {
-            people_suggestions(std::iter::once(person), "ad", 8, Some(&clock))
-                .remove(0)
-                .description
-                .map(|text| text.to_string())
-        };
-        assert_eq!(
-            shown(&ada(crate::sidebar::Presence::Dnd, None)).as_deref(),
-            Some("Do not disturb")
-        );
-        assert_eq!(
-            shown(&ada(crate::sidebar::Presence::OutOfOffice, None)).as_deref(),
-            Some("Out of office")
-        );
-        assert_eq!(
-            shown(&ada(crate::sidebar::Presence::Online, Some("Asia/Kolkata"))).as_deref(),
-            Some("23:40 their time")
-        );
-        // Daytime there, or the user's own clock: nothing to say.
-        assert_eq!(
-            shown(&ada(
-                crate::sidebar::Presence::Online,
-                Some("Europe/Berlin")
-            )),
-            None
-        );
-        assert_eq!(
-            shown(&ada(crate::sidebar::Presence::Online, Some("UTC"))),
-            None
-        );
-        assert_eq!(shown(&ada(crate::sidebar::Presence::Offline, None)), None);
+        use crate::sidebar::Presence;
+        for (presence, zone, note) in [
+            (Presence::Dnd, None, Some("Do not disturb")),
+            (Presence::OutOfOffice, None, Some("Out of office")),
+            (
+                Presence::Online,
+                Some("Asia/Kolkata"),
+                Some("23:40 their time"),
+            ),
+            // Daytime there, or the user's own clock: nothing to say.
+            (Presence::Online, Some("Europe/Berlin"), None),
+            (Presence::Online, Some("UTC"), None),
+            (Presence::Offline, None, None),
+        ] {
+            let ada = ada(presence, zone);
+            let found = people_suggestions(std::iter::once(&ada), "ad", 8, Some(&clock)).remove(0);
+            assert_eq!(found.description.as_deref(), note, "{presence:?} {zone:?}");
+        }
     }
 
     #[test]
@@ -11570,29 +11550,27 @@ mod tests {
             ..post("p", "Today")
         };
         let text = "Deploying now, hold merges";
-        let sent = |ms| [mine(text, PostStatus::Sent, ms)];
-        assert!(repeats_recent(&sent(now - 5_000), text, now));
-        assert!(repeats_recent(
-            &sent(now - 5_000),
-            "  Deploying now, hold merges ",
-            now
-        ));
-        assert!(!repeats_recent(&sent(now - 60_000), text, now));
-        assert!(repeats_recent(
-            &[mine(text, PostStatus::Pending, 0)],
-            text,
-            now
-        ));
-        assert!(!repeats_recent(
-            &[mine(text, PostStatus::Failed, 0)],
-            text,
-            now
-        ));
-        assert!(!repeats_recent(
-            &[mine("ok", PostStatus::Sent, now)],
-            "ok",
-            now
-        ));
+        for (body, status, sent, typed, repeat) in [
+            (text, PostStatus::Sent, now - 5_000, text, true),
+            (
+                text,
+                PostStatus::Sent,
+                now - 5_000,
+                "  Deploying now, hold merges ",
+                true,
+            ),
+            (text, PostStatus::Sent, now - 60_000, text, false),
+            (text, PostStatus::Pending, 0, text, true),
+            (text, PostStatus::Failed, 0, text, false),
+            ("ok", PostStatus::Sent, now, "ok", false),
+        ] {
+            let posts = [mine(body, status, sent)];
+            assert_eq!(
+                repeats_recent(&posts, typed, now),
+                repeat,
+                "{typed:?} {status:?}"
+            );
+        }
         let theirs = Post {
             mine: false,
             ..mine(text, PostStatus::Sent, now)
@@ -11695,16 +11673,9 @@ mod tests {
 
     #[test]
     fn hiding_join_and_leave_keeps_other_system_lines() {
-        let system = |id: &str, activity: bool| Post {
-            kind: PostKind::System {
-                activity,
-                change: false,
-            },
-            ..post(id, "Today")
-        };
         let posts = vec![
-            system("joined", true),
-            system("header", false),
+            system("joined", true, false),
+            system("header", false, false),
             post("p1", "Today"),
         ];
         let mut rows = vec![
@@ -11727,16 +11698,7 @@ mod tests {
             vec![Row::Day("Today".into()), Row::System(1), Row::Post(2)]
         );
         // Someone else's header change goes with "changes" (#1758).
-        let posts = vec![
-            system("joined", true),
-            Post {
-                kind: PostKind::System {
-                    activity: false,
-                    change: true,
-                },
-                ..post("header", "Today")
-            },
-        ];
+        let posts = vec![system("joined", true, false), system("header", false, true)];
         let mut rows = vec![Row::Day("Today".into()), Row::System(0), Row::System(1)];
         drop_hidden_rows(
             &mut rows,
@@ -11816,6 +11778,34 @@ mod tests {
         assert!(thread_above(&posts, "missing").is_none());
     }
 
+    /// A window showing `model`.
+    fn open(
+        model: ChannelModel,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (Entity<ChannelView>, gpui_kit::VisualTestContext) {
+        let window = cx.add_window(|window, cx| ChannelView::new(Some(model), "me", window, cx));
+        let view = window.root(cx).unwrap();
+        let cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        (view, cx)
+    }
+
+    fn system(id: &str, activity: bool, change: bool) -> Post {
+        Post {
+            kind: PostKind::System { activity, change },
+            ..post(id, "Today")
+        }
+    }
+
+    fn person(name: &str) -> UserProfile {
+        UserProfile {
+            user_id: name.to_owned().into(),
+            username: name.to_owned().into(),
+            display_name: name.to_owned().into(),
+            presence: crate::sidebar::Presence::Offline,
+            ..Default::default()
+        }
+    }
+
     fn post(id: &str, day: &str) -> Post {
         Post {
             id: id.into(),
@@ -11848,13 +11838,7 @@ mod tests {
                 mine: true,
                 ..post("mine", "Today")
             },
-            Post {
-                kind: PostKind::System {
-                    activity: true,
-                    change: false,
-                },
-                ..post("joined", "Today")
-            },
+            system("joined", true, false),
             post("last", "Today"),
         ];
         assert_eq!(unread_from(&posts, 1), 2);
@@ -11904,13 +11888,7 @@ mod tests {
         // A system admin deletes anyone's sent post.
         assert!(deletable(&theirs, false, true));
         // Not a system row, and not someone else's post still sending.
-        let system = Post {
-            kind: PostKind::System {
-                activity: false,
-                change: false,
-            },
-            ..post("p3", "Today")
-        };
+        let system = system("p3", false, false);
         assert!(!deletable(&system, false, true));
         let sending = Post {
             status: PostStatus::Pending,
@@ -11943,15 +11921,8 @@ mod tests {
     #[gpui_kit::test]
     fn server_matches_follow_the_channels_people(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
-        let person = |name: &str| UserProfile {
-            user_id: name.to_owned().into(),
-            username: name.to_owned().into(),
-            display_name: name.to_owned().into(),
-            presence: crate::sidebar::Presence::Offline,
-            ..Default::default()
-        };
         let model = ChannelModel {
-            max_post_size: DEFAULT_MAX_POST_SIZE, // The user, "greta", never suggests themselves (#2144).
+            // The user, "greta", never suggests themselves (#2144).
             profiles: vec![
                 person("grace"),
                 UserProfile {
@@ -11959,15 +11930,8 @@ mod tests {
                     ..person("greta")
                 },
             ],
-            id: "c".into(),
-            name: "c".into(),
-            kind: ChannelKind::Public,
             members: 3,
-            rights: crate::channel::ChannelRights {
-                roles: false,
-                ..Default::default()
-            },
-            ..Default::default()
+            ..small(Vec::new())
         };
         let window = cx.add_window(|window, cx| ChannelView::new(Some(model), "me", window, cx));
         let view = window.root(cx).unwrap();
@@ -12019,9 +11983,7 @@ mod tests {
             range.map(|i| post(&format!("p{i:03}"), "Today")).collect()
         };
         let model = small(posts(40..100));
-        let window = cx.add_window(|window, cx| ChannelView::new(Some(model), "me", window, cx));
-        let view = window.root(cx).unwrap();
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let (view, mut cx) = open(model, cx);
         cx.simulate_resize(gpui_kit::size(px(800.), px(600.)));
         let draw = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -12093,16 +12055,14 @@ mod tests {
             ..post("me:2", "Today")
         };
         let model = small(vec![two, one]);
-        let window = cx.add_window(|window, cx| ChannelView::new(Some(model), "me", window, cx));
-        let view = window.root(cx).unwrap();
-        let events = cx.update(|cx| {
+        let (view, mut cx) = open(model, cx);
+        let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
                 ChannelEvent::Post(PostEvent::SaveEdit { .. })
                 | ChannelEvent::Post(PostEvent::CancelUpload(_)) => Some(event.clone()),
                 _ => None,
             })
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.set_away(false, cx);
@@ -12157,9 +12117,8 @@ mod tests {
             offline: true,
             ..small(vec![post("1", "Today"), queued])
         };
-        let window = cx.add_window(|window, cx| ChannelView::new(Some(model), "me", window, cx));
-        let view = window.root(cx).unwrap();
-        let events = cx.update(|cx| {
+        let (view, mut cx) = open(model, cx);
+        let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
                 ChannelEvent::Post(PostEvent::SaveEdit { .. })
                 | ChannelEvent::Post(PostEvent::Discard(_))
@@ -12167,7 +12126,6 @@ mod tests {
                 _ => None,
             })
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let body = |view: &ChannelView| {
             view.model
                 .as_ref()
@@ -12236,12 +12194,10 @@ mod tests {
             ..post("p1", "Today")
         };
         let model = small(vec![mine]);
-        let window = cx.add_window(|window, cx| ChannelView::new(Some(model), "me", window, cx));
-        let view = window.root(cx).unwrap();
-        let events = cx.update(|cx| {
+        let (view, mut cx) = open(model, cx);
+        let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &ChannelEvent| Some(event.clone()))
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let shown = |view: &ChannelView| view.shown_post("p1").cloned().unwrap();
 
         cx.update(|window, cx| {
@@ -12293,26 +12249,15 @@ mod tests {
     #[gpui_kit::test]
     fn a_plus_emoji_message_reacts_to_the_latest_message(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
-        let model = small(vec![
-            post("p1", "Today"),
-            Post {
-                kind: PostKind::System {
-                    activity: true,
-                    change: false,
-                },
-                ..post("p2", "Today")
-            },
-        ]);
-        let window = cx.add_window(|window, cx| ChannelView::new(Some(model), "me", window, cx));
-        let view = window.root(cx).unwrap();
-        let events = cx.update(|cx| {
+        let model = small(vec![post("p1", "Today"), system("p2", true, false)]);
+        let (view, mut cx) = open(model, cx);
+        let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
                 ChannelEvent::Post(PostEvent::ToggleReaction { .. })
                 | ChannelEvent::Send { .. } => Some(event.clone()),
                 _ => None,
             })
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let toggled = ChannelEvent::Post(PostEvent::ToggleReaction {
             post: "p1".into(),
             emoji: "👍".into(),
@@ -12393,13 +12338,7 @@ mod tests {
         channel.posts = vec![
             post("a", "Today"),
             post("b", "Today"),
-            Post {
-                kind: PostKind::System {
-                    activity: true,
-                    change: false,
-                },
-                ..post("joined", "Today")
-            },
+            system("joined", true, false),
             post("c", "Today"),
         ];
         channel.first_unread = None;
@@ -12530,12 +12469,8 @@ mod tests {
     #[test]
     fn system_posts_get_their_own_rows_and_no_replies() {
         let system = |id: &str| Post {
-            kind: PostKind::System {
-                activity: true,
-                change: false,
-            },
             author: SharedString::default(),
-            ..post(id, "Today")
+            ..system(id, true, false)
         };
         let channel = small(vec![post("1", "Today"), system("2")]);
         assert_eq!(
