@@ -201,6 +201,8 @@ pub(crate) struct EditBox {
     pub composer: Entity<ComposerState>,
     /// The formatting row's text style menu over `composer`.
     pub heading: Entity<crate::ui::menu::MenuState>,
+    /// Asks for the day "Insert a date" writes.
+    pub date: Entity<crate::channel::jump_date::JumpDateDialog>,
     pub cap: Pixels,
     pub removed: Vec<SharedString>,
     pub added: Vec<crate::attachments::Upload>,

@@ -90,20 +90,9 @@ impl RightPaneView {
         )
     }
 
-    /// The reply box's saved replies button, as the channel composer's.
-    pub(super) fn saved_replies_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let view = cx.entity().downgrade();
-        crate::saved_replies::composer_button(
-            "right-pane.saved-replies",
-            move |at, window, cx| {
-                view.update(cx, |this, cx| {
-                    let items = this.saved_replies_items(cx);
-                    this.open_menu("composer.saved-replies", items, at, window, cx);
-                })
-                .ok();
-            },
-            cx,
-        )
+    /// Saved replies in the reply box's menu, as the channel composer's.
+    pub(super) fn saved_replies_row(&self, cx: &App) -> Option<MenuItem> {
+        crate::saved_replies::composer_menu(|| self.saved_replies_items(cx), cx)
     }
 
     /// What the saved replies menu holds, for this thread and draft.

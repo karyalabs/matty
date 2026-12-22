@@ -3,11 +3,11 @@
 //! Send at its right end. Aa (Cmd/Ctrl+Alt+T) hides the bar, and the text
 //! then shares its row with those buttons while it fits beside them.
 //!
-//! The bar shows Mattermost's everyday tools and keeps the rest in "More
-//! formatting" at any width ([`Tool::in_more`]).
+//! The bar shows Mattermost's everyday tools and keeps the rest in the menu
+//! "More formatting options" at any width ([`Tool::in_menu`]).
 //!
 //! Every choice is made in the frame that draws it: the bar folds what does
-//! not fit into the same menu once layout has given it its width, and
+//! not fit into that menu once layout has given it its width, and
 //! the text's row is a wrapping flex row, so a thread opening beside the
 //! channel never draws the old layout first.
 
@@ -19,109 +19,116 @@ use web_time::Instant;
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Entity, Global, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, Focusable as _, Global,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 
+use crate::menu_commands;
 use crate::settings::SettingsStore;
 use crate::style::{self, metrics, scaled};
 use crate::t;
 use crate::ui::button::{ButtonSize, ButtonVariant, style_button};
 use crate::ui::composer::{Composer, ComposerState};
+use crate::ui::menu::{Menu, MenuEvent, MenuItem, MenuState};
 use crate::ui::theme::UiTheme;
 
-/// Builds a tool's element, or `None` while it does not apply.
+/// Builds a tool's button in the bar, or `None` while it does not apply.
 type Build = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
+
+/// Builds a tool's row in the menu, or `None` while it does not apply.
+type Row = Rc<dyn Fn(&mut App) -> Option<MenuItem>>;
 
 type Attach = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-/// A control in the formatting bar: built again wherever it lands, in the
-/// bar or in "More formatting", or `None` while it does not apply.
+/// The groups of "More formatting options", in their order.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Section {
+    /// What the bar has no room for.
+    Folded,
+    /// What goes into the text.
+    Insert,
+    /// What concerns the whole message.
+    Message,
+    Help,
+}
+
+/// Where a tool is.
+enum Place {
+    /// In the bar while it fits, in `group` (dividers fall between groups).
+    /// The highest `rank` folds into the menu first.
+    Bar { group: u8, rank: u8, build: Build },
+    /// In the menu, however wide the bar is.
+    Menu(Section),
+}
+
+/// A control of the message box: a button in the formatting bar, a row in
+/// "More formatting options", or the first until it no longer fits.
 pub(crate) struct Tool {
-    group: u8,
-    rank: u8,
-    tucked: bool,
-    build: Build,
+    place: Place,
+    row: Row,
 }
 
 impl Tool {
-    /// A control in `group` (dividers fall between groups). The highest
-    /// `rank` folds first when the bar runs short.
+    /// A button in the bar, and its row in the menu once it folds.
     pub(crate) fn new(
         group: u8,
         rank: u8,
         build: impl Fn(&mut Window, &mut App) -> Option<AnyElement> + 'static,
+        row: impl Fn(&mut App) -> Option<MenuItem> + 'static,
     ) -> Self {
         Self {
-            group,
-            rank,
-            tucked: false,
-            build: Rc::new(build),
+            place: Place::Bar {
+                group,
+                rank,
+                build: Rc::new(build),
+            },
+            row: Rc::new(row),
         }
     }
 
-    /// Kept in "More formatting" however wide the bar is.
-    pub(crate) fn in_more(mut self) -> Self {
-        self.tucked = true;
-        self
+    /// A row that is always in the menu.
+    pub(crate) fn in_menu(
+        section: Section,
+        row: impl Fn(&mut App) -> Option<MenuItem> + 'static,
+    ) -> Self {
+        Self {
+            place: Place::Menu(section),
+            row: Rc::new(row),
+        }
     }
 }
 
-/// The group of what Matty adds after Mattermost's formatting.
+/// The bar's group for what is not Mattermost's formatting.
 pub(crate) const EXTRAS: u8 = 4;
 
-/// Preview (Cmd/Ctrl+Alt+P), pressed while it shows: the message as it
-/// will post, above the box.
+/// Preview (Cmd/Ctrl+Alt+P), checked while it shows: the message as it will
+/// post, above the box.
 pub(crate) fn preview_tool(previewing: bool) -> Tool {
-    Tool::new(EXTRAS, 11, move |_, cx| {
+    Tool::in_menu(Section::Help, move |_| {
         Some(
-            style::tipped(
-                "composer.preview.tip",
-                crate::actions::tooltip_text(&t!("chan-preview"), "Preview message"),
-                super::format_bar::tool(
-                    "composer.preview",
-                    t!("chan-preview"),
-                    LucideIcon::Eye,
-                    UiTheme::read(cx),
-                )
-                .variant(if previewing {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(crate::actions::TogglePreview), cx)
-                }),
+            menu_commands::act_bound(
+                "composer.preview",
+                "Preview message", // i18n-ignore: a keymap row label
+                |_, window, cx| window.dispatch_action(Box::new(crate::actions::TogglePreview), cx),
             )
-            .into_any_element(),
+            .icon(LucideIcon::Eye)
+            .checked(previewing),
         )
     })
-    .in_more()
 }
 
-/// Help, last in "More formatting": the messaging help, which had a row of
-/// its own under the box (#2156).
+/// The messaging help, last in the menu; it had a row of its own under the
+/// box (#2156).
 pub(crate) fn help_tool() -> Tool {
-    Tool::new(EXTRAS, 20, |_, cx| {
+    Tool::in_menu(Section::Help, |_| {
         Some(
-            style::tipped(
-                "composer.help.tip",
-                t!("help-label"),
-                super::format_bar::tool(
-                    "composer.help",
-                    t!("help-label"),
-                    LucideIcon::CircleQuestionMark,
-                    UiTheme::read(cx),
-                )
-                .on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(crate::messaging_help::ShowMessagingHelp), cx)
-                }),
-            )
-            .into_any_element(),
+            menu_commands::act("composer.help", t!("help-label"), |_, window, cx| {
+                window.dispatch_action(Box::new(crate::messaging_help::ShowMessagingHelp), cx)
+            })
+            .icon(LucideIcon::CircleQuestionMark),
         )
     })
-    .in_more()
 }
 
 /// The bar's spacing: each tool's width, the gap between items, and a
@@ -510,6 +517,7 @@ impl RenderOnce for ComposerBox {
             rows.update(cx, |rows, _| rows.room = None);
             let tools = self.tools;
             let id = self.id.clone();
+            let composer = self.composer.clone();
             frame
                 .flex_col()
                 .child(div().pt(breath).child(editor))
@@ -524,7 +532,7 @@ impl RenderOnce for ComposerBox {
                         .when(slide < 1. && beside, |row| row.mt(-bar * (1. - slide)))
                         .child(div().flex_1().min_w_0().h(tool).opacity(slide).child(
                             gpui_kit::container_query(move |size, window, cx| {
-                                format_row(&id, tools, size.width, window, cx)
+                                format_row(&id, &composer, tools, size.width, window, cx)
                             }),
                         ))
                         .child(right),
@@ -669,9 +677,10 @@ fn divider(theme: &UiTheme) -> gpui_kit::Div {
 }
 
 /// The formatting bar in `width`: the everyday tools that fit, then "More
-/// formatting" holding the rest.
+/// formatting options" with the rest.
 fn format_row(
     id: &str,
+    composer: &Entity<ComposerState>,
     tools: Vec<Tool>,
     width: Pixels,
     window: &mut Window,
@@ -679,110 +688,173 @@ fn format_row(
 ) -> AnyElement {
     let theme = UiTheme::read(cx).clone();
     let spacing = Spacing::of(&theme);
-    let built: Vec<(&Tool, AnyElement)> = tools
-        .iter()
-        .filter_map(|tool| (tool.build)(window, cx).map(|element| (tool, element)))
-        .collect();
-    let ranked: Vec<(u8, Option<u8>)> = built
-        .iter()
-        .map(|(tool, _)| (tool.group, (!tool.tucked).then_some(tool.rank)))
-        .collect();
+    let mut ranked = Vec::new();
+    let mut buttons = Vec::new();
+    let mut rows = Vec::new();
+    for tool in tools {
+        match tool.place {
+            Place::Bar { group, rank, build } => {
+                if let Some(button) = build(window, cx) {
+                    ranked.push((group, Some(rank)));
+                    buttons.push((group, button, tool.row));
+                }
+            }
+            Place::Menu(section) => rows.push((section, tool.row)),
+        }
+    }
+    // What is only in the menu gives "More" its slot.
+    ranked.extend(rows.first().map(|_| (EXTRAS, None)));
     let shown = fitting(&ranked, width, spacing);
-    let mut row = div()
+    let mut bar = div()
         .size_full()
         .flex()
         .items_center()
         .gap(spacing.gap)
         .overflow_hidden();
-    let mut hidden = Vec::new();
-    let mut group = None;
-    for ((tool, element), shown) in built.into_iter().zip(shown) {
+    let mut last = None;
+    for ((group, button, row), shown) in buttons.into_iter().zip(shown) {
         if !shown {
-            hidden.push(tool.build.clone());
+            rows.push((Section::Folded, row));
             continue;
         }
-        if group.is_some_and(|group| group != tool.group) {
-            row = row.child(divider(&theme));
+        if last.is_some_and(|last| last != group) {
+            bar = bar.child(divider(&theme));
         }
-        group = Some(tool.group);
-        row = row.child(element);
+        last = Some(group);
+        bar = bar.child(button);
     }
-    if !hidden.is_empty() {
-        if group.is_some() {
-            row = row.child(divider(&theme));
+    if !rows.is_empty() {
+        if last.is_some() {
+            bar = bar.child(divider(&theme));
         }
-        row = row.child(more_formatting(id, hidden, &theme, window, cx));
+        // Stable: each group keeps the tools' order.
+        rows.sort_by_key(|(section, _)| *section);
+        bar = bar.child(more_formatting(id, composer, rows, &theme, window, cx));
     }
-    row.into_any_element()
+    bar.into_any_element()
 }
 
-/// "More formatting": the tools the bar does not show, in a popover
-/// over the button, as the web app's hidden controls.
+/// The menu behind "…", kept while the bar shows. Its items are built when
+/// it opens, however it is opened, and not again until the next time.
+struct MoreMenu {
+    menu: Entity<MenuState>,
+    composer: Entity<ComposerState>,
+    /// What the menu would hold if it opened now.
+    rows: Vec<(Section, Row)>,
+    open: bool,
+    _subscriptions: [Subscription; 3],
+}
+
+impl MoreMenu {
+    fn new(composer: &Entity<ComposerState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let menu = cx.new(|cx| {
+            // An empty menu would not open; this item is replaced before
+            // it is ever drawn.
+            MenuState::new([MenuItem::separator()], cx)
+                .compact()
+                .consume_dismissing_press()
+        });
+        let subscriptions = [
+            cx.observe_in(&menu, window, |this, menu, _, cx| {
+                let opened = menu.read(cx).is_open();
+                if opened && !std::mem::replace(&mut this.open, opened) {
+                    let items = this.items(cx);
+                    menu.update(cx, |menu, cx| menu.set_items(items, cx));
+                }
+                this.open = opened;
+            }),
+            // A choice leaves the caret in the text. This comes before the
+            // choice runs, so a dialog it opens gives focus back there too.
+            cx.subscribe_in(&menu, window, |this, _, _: &MenuEvent, window, cx| {
+                this.focus_text(window, cx)
+            }),
+            // The box's shortcuts still work under the menu; one that ran
+            // is a choice as well.
+            cx.observe_keystrokes(|this, event, window, cx| {
+                let menu = this.menu.read(cx);
+                if event.action.is_some()
+                    && menu.is_open()
+                    && menu.focus_handle(cx).contains_focused(window, cx)
+                {
+                    this.menu
+                        .update(cx, |menu, cx| menu.close(false, window, cx));
+                    this.focus_text(window, cx);
+                }
+            }),
+        ];
+        Self {
+            menu,
+            composer: composer.clone(),
+            rows: Vec::new(),
+            open: false,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn focus_text(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer
+            .update(cx, |composer, cx| composer.focus(window, cx));
+    }
+
+    /// The rows that apply now, with a separator between their groups.
+    fn items(&self, cx: &mut App) -> Vec<MenuItem> {
+        let mut items = Vec::new();
+        let mut last = None;
+        for (section, row) in &self.rows {
+            let Some(item) = row(cx) else {
+                continue;
+            };
+            if last.is_some_and(|last| last != *section) {
+                items.push(MenuItem::separator());
+            }
+            last = Some(*section);
+            items.push(item);
+        }
+        items
+    }
+}
+
+/// "More formatting options": the tools the bar does not show, by name, in
+/// a menu over the button.
 fn more_formatting(
     id: &str,
-    hidden: Vec<Build>,
+    composer: &Entity<ComposerState>,
+    rows: Vec<(Section, Row)>,
     theme: &UiTheme,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    let label = t!("format-more");
-    let open = window.use_keyed_state(
-        SharedString::from(format!("{id}.format.more.open")),
+    let more = window.use_keyed_state(
+        SharedString::from(format!("{id}.format.more")),
         cx,
-        |_, _| false,
+        |window, cx| MoreMenu::new(composer, window, cx),
     );
-    let shown = *open.read(cx);
-    let trigger = style_button(
-        gpui_kit::base::Button::new(SharedString::from(format!("{id}.format.more")))
-            .accessibility_label(label.clone())
-            .child(
+    let menu = more.update(cx, |more, _| {
+        more.rows = rows;
+        more.composer = composer.clone();
+        more.menu.clone()
+    });
+    let label = t!("format-more");
+    let button_theme = theme.clone();
+    // The tooltip steps aside while the menu shows.
+    style::tipped_when(
+        !menu.read(cx).is_open(),
+        SharedString::from(format!("{id}.format.more.tip")),
+        label.clone(),
+        Menu::new(&menu, label)
+            .trigger(
                 lucide(LucideIcon::Ellipsis)
                     .size(scaled(theme, metrics::ICON_SMALL))
                     .text_color(theme.colors.muted_foreground),
-            ),
-        false,
-        ButtonVariant::Ghost,
-        ButtonSize::IconSm,
-        theme,
-    );
-    let theme = theme.clone();
-    // The tooltip steps aside while the popover shows, which opens above
-    // the bar as the web app's does.
-    style::tipped_when(
-        !shown,
-        SharedString::from(format!("{id}.format.more.tip")),
-        label,
-        gpui_kit::base::Popover::new(SharedString::from(format!("{id}.format.more.popover")))
-            .anchor(theme.direction.anchor(gpui_kit::Anchor::BottomLeft))
-            .offset(theme.space(1.))
-            .open(shown)
-            .on_open_change(move |next, _, cx| {
-                open.update(cx, |open, cx| {
-                    *open = *next;
-                    cx.notify();
-                })
-            })
-            .trigger(trigger)
-            .content(move |_, window, cx| {
-                div()
-                    .debug_selector(|| "composer.format.more.content".into())
-                    .flex()
-                    .flex_wrap()
-                    // Four to a row: what the bar never shows makes two.
-                    .max_w(
-                        scaled(&theme, 28. * 4.)
-                            + theme.space(0.5) * 3.
-                            + theme.space(3.)
-                            + style::hairline() * 2.,
-                    )
-                    .gap(theme.space(0.5))
-                    .p(theme.space(1.5))
-                    .rounded(theme.radius.lg)
-                    .border_1()
-                    .border_color(theme.colors.border)
-                    .bg(theme.colors.popover)
-                    .shadow(theme.shadows.md.to_vec())
-                    .children(hidden.iter().filter_map(|build| build(window, cx)))
+            )
+            .trigger_style_with(move |button| {
+                style_button(
+                    button,
+                    false,
+                    ButtonVariant::Ghost,
+                    ButtonSize::IconSm,
+                    &button_theme,
+                )
             }),
     )
 }

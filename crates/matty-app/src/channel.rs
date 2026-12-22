@@ -1100,8 +1100,9 @@ pub(crate) fn post_editor(
             let value = text.read(cx).value(cx);
             save(value, window, cx)
         });
-    let mut box_ = composer_box::ComposerBox::new(prefix.to_owned(), composer, cap)
-        .tools(format_bar::format_tools(composer, &editor.heading));
+    let mut box_ = composer_box::ComposerBox::new(prefix.to_owned(), composer, cap).tools(
+        format_bar::format_tools(composer, &editor.heading, &editor.date),
+    );
     if let Some(attach) = tools.attach {
         box_ = box_.attach(move |event, window, cx| attach(event, window, cx));
     }
@@ -12161,6 +12162,7 @@ impl ChannelView {
                                 .map(|editing| crate::post_row::EditBox {
                                     composer: editing.composer.clone(),
                                     heading: editing.heading.clone(),
+                                    date: this.jump_date.clone(),
                                     cap: this.composer_cap,
                                     removed: editing.removed.clone(),
                                     added: editing.added.uploads().to_vec(),
@@ -12546,7 +12548,7 @@ impl ChannelView {
         }
     }
 
-    fn composer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn composer(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let send_on = SettingsStore::global(cx).read(cx).get().send_on;
 
@@ -12587,7 +12589,10 @@ impl ChannelView {
         let tray = crate::attachments::upload_tray("composer", &self.tray, chips, cx);
         let mut key = gpui_kit::KeyContext::new_with_defaults(cx.platform_info().os);
         key.add("Composer"); // i18n-ignore: a key context
-        if self.draft_len == 0 {
+        // Up and Shift+Up mean the last message only from the text itself,
+        // not in a menu of the box.
+        let text = gpui_kit::Focusable::focus_handle(self.composer.read(cx), cx);
+        if self.draft_len == 0 && text.contains_focused(window, cx) {
             key.add("empty");
         }
         div()
@@ -12721,26 +12726,38 @@ impl ChannelView {
                 );
                 // After Mattermost's formatting: priority, which stays in
                 // sight longest, as in the web app. The rest is in "More
-                // formatting"; the box's chips say what is on.
+                // formatting options"; the box's chips say what is on.
                 let view = cx.entity().downgrade();
-                let extra = |rank: u8,
-                             build: fn(
-                    &Self,
-                    &mut Context<Self>,
-                ) -> Option<gpui_kit::AnyElement>| {
+                let row = |row: fn(&Self, &mut Context<Self>) -> Option<MenuItem>| {
                     let view = view.clone();
-                    composer_box::Tool::new(composer_box::EXTRAS, rank, move |_, cx| {
-                        view.upgrade()?.update(cx, |this, cx| build(this, cx))
-                    })
+                    move |cx: &mut gpui_kit::App| {
+                        view.upgrade()?.update(cx, |this, cx| row(this, cx))
+                    }
                 };
+                let button = view.clone();
+                let priority = composer_box::Tool::new(
+                    composer_box::EXTRAS,
+                    2,
+                    move |_, cx| {
+                        button
+                            .upgrade()?
+                            .update(cx, |this, cx| this.priority_button(cx))
+                    },
+                    row(Self::priority_row),
+                );
+                let message = composer_box::Section::Message;
                 let field =
                     composer_box::ComposerBox::new("composer", &self.composer, self.composer_cap)
-                        .tools(format_bar::format_tools(&self.composer, &self.heading_menu))
+                        .tools(format_bar::format_tools(
+                            &self.composer,
+                            &self.heading_menu,
+                            &self.jump_date,
+                        ))
                         .tools([
-                            extra(2, Self::priority_button),
-                            extra(3, Self::burn_button).in_more(),
+                            priority,
+                            composer_box::Tool::in_menu(message, row(Self::burn_row)),
+                            composer_box::Tool::in_menu(message, row(Self::saved_replies_row)),
                             composer_box::preview_tool(self.previewing),
-                            extra(14, Self::saved_replies_button).in_more(),
                             composer_box::help_tool(),
                         ])
                         .header(self.priority_tag(cx))
@@ -13221,7 +13238,7 @@ impl Render for ChannelView {
                                 self.dimmed,
                                 centered_row(
                                     centered_width(cx),
-                                    self.composer(cx).into_any_element(),
+                                    self.composer(window, cx).into_any_element(),
                                 ),
                             ))
                             .child(centered_row(

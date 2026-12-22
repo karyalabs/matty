@@ -4158,12 +4158,13 @@ impl RightPaneView {
     }
 
     /// The reply box's key context: a composer, empty while nothing is
-    /// typed in it, for the bindings `actions::COMPOSER` and
-    /// `actions::COMPOSER_EMPTY` name.
-    fn composer_context(&self, cx: &App) -> gpui_kit::KeyContext {
+    /// typed in it and it has focus itself (not a menu of the box), for the
+    /// bindings `actions::COMPOSER` and `actions::COMPOSER_EMPTY` name.
+    fn composer_context(&self, window: &Window, cx: &App) -> gpui_kit::KeyContext {
         let mut key = gpui_kit::KeyContext::new_with_defaults(cx.platform_info().os);
         key.add(actions::COMPOSER);
-        if self.draft_len == 0 {
+        let text = gpui_kit::Focusable::focus_handle(self.composer.read(cx), cx);
+        if self.draft_len == 0 && text.contains_focused(window, cx) {
             key.add("empty"); // i18n-ignore: a key context
         }
         key
@@ -6881,6 +6882,7 @@ impl RightPaneView {
                 crate::post_row::EditBox {
                     composer: editing.composer.clone(),
                     heading: editing.heading.clone(),
+                    date: self.date_dialog.clone(),
                     cap: self.composer_cap,
                     removed: editing.removed.clone(),
                     added: editing.added.uploads().to_vec(),
@@ -7004,6 +7006,7 @@ impl RightPaneView {
     fn thread(
         &mut self,
         thread: &std::rc::Rc<ThreadModel>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
@@ -7112,7 +7115,7 @@ impl RightPaneView {
                         // The reply box is a composer as the channel's is:
                         // its shortcuts in `actions::bindings()` reach it,
                         // and Up in it empty edits the user's latest reply.
-                        .key_context(self.composer_context(cx))
+                        .key_context(self.composer_context(window, cx))
                         .on_action(
                             cx.listener(|this, _: &actions::EditLastMessage, window, cx| {
                                 if let Some(id) = this.last_own_reply() {
@@ -7220,22 +7223,17 @@ impl RightPaneView {
                             .tools(crate::channel::format_bar::format_tools(
                                 &self.composer,
                                 &self.heading_menu,
+                                &self.date_dialog,
                             ))
                             .tools([
-                                crate::channel::composer_box::preview_tool(self.previewing),
                                 {
                                     let view = cx.entity().downgrade();
-                                    crate::channel::composer_box::Tool::new(
-                                        crate::channel::composer_box::EXTRAS,
-                                        14,
-                                        move |_, cx| {
-                                            view.upgrade()?.update(cx, |this, cx| {
-                                                this.saved_replies_button(cx)
-                                            })
-                                        },
+                                    crate::channel::composer_box::Tool::in_menu(
+                                        crate::channel::composer_box::Section::Message,
+                                        move |cx| view.upgrade()?.read(cx).saved_replies_row(cx),
                                     )
-                                    .in_more()
                                 },
+                                crate::channel::composer_box::preview_tool(self.previewing),
                                 crate::channel::composer_box::help_tool(),
                             ])
                             .attach(
@@ -11891,7 +11889,12 @@ impl Render for RightPaneView {
             Some(RightPaneContent::Thread(thread)) => root
                 .child(self.chromed_header(window, t!("pane-thread"), Some(thread.place()), cx))
                 .children(self.thread_only_chip(&thread, cx))
-                .child(div().flex_1().min_h_0().child(self.thread(&thread, cx))),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.thread(&thread, window, cx)),
+                ),
             Some(RightPaneContent::ChannelInfo(channel)) => root
                 .child(self.chromed_header(window, t!("pane-channel-info"), None, cx))
                 .child(

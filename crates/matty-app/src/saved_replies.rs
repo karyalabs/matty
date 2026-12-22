@@ -11,19 +11,18 @@
 
 use std::rc::Rc;
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, Global, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    App, AppContext as _, Context, Entity, Focusable as _, Global, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use matty_api::models::Preference;
 
 use crate::menu_commands::act_in;
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{self, TypeStyleExt as _};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonSize, ButtonVariant},
+    button::{Button, ButtonVariant},
     dialog::{DialogHandle, dialog_description, dialog_title},
     input::{Input, InputState, Textarea, TextareaState},
     menu::MenuItem,
@@ -532,37 +531,13 @@ fn write(
     }
 }
 
-/// The composer's saved replies button; a click opens the menu from
-/// [`menu_items`] at the pointer.
-pub fn composer_button(
-    id: &'static str,
-    on_open: impl Fn(gpui_kit::Point<gpui_kit::Pixels>, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> Option<AnyElement> {
-    if !editable(cx) {
-        return None;
-    }
-    let theme = UiTheme::read(cx);
-    Some(
-        style::tipped(
-            gpui_kit::ElementId::Name(format!("{id}.tip").into()),
-            t!("saved-replies"),
-            Button::new(id)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::IconSm)
-                .aria_label(t!("saved-replies"))
-                .child(
-                    lucide(LucideIcon::MessageSquareText)
-                        .size(scaled(theme, metrics::ICON_SMALL))
-                        .text_color(theme.colors.muted_foreground),
-                )
-                .opens_menu()
-                .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
-                    on_open(event.position(), window, cx)
-                }),
-        )
-        .into_any_element(),
-    )
+/// "Saved replies" in the composer's menu, holding [`menu_items`]; `None`
+/// where replies cannot be kept.
+pub fn composer_menu(items: impl FnOnce() -> Vec<MenuItem>, cx: &App) -> Option<MenuItem> {
+    editable(cx).then(|| {
+        MenuItem::submenu("composer.saved-replies", t!("saved-replies"), items())
+            .icon(LucideIcon::MessageSquareText)
+    })
 }
 
 /// Where a reply goes, for its placeholders (#1708): the channel's id

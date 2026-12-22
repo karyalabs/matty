@@ -530,7 +530,10 @@ burn-confirm-sender = This message will be permanently deleted for all recipient
 burn-confirm = Delete Now
 burn-reveal-offline = Couldn't reveal the message. Try again once you're connected.
 burn-button-title = Burn-on-read
-burn-button-hint = Message will be deleted for a recipient { $minutes } minutes after they open it
+burn-button-hint = { $minutes ->
+        [one] Deleted { $minutes } minute after it is opened
+       *[other] Deleted { $minutes } minutes after it is opened
+    }
 burn-label-minutes = BURN ON READ ({ $minutes }m)
 burn-label-hours = BURN ON READ ({ $hours }h)
 burn-label-hours-minutes = BURN ON READ ({ $hours }h { $minutes }m)

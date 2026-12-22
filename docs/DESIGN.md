@@ -763,12 +763,16 @@ machine falls back to Plex, and Settings says so.
   formatting bar under the text, then Aa, the paperclip, emoji, scheduling
   and Send at its right end. Bold, italic, strikethrough and Text style,
   link, code and quote, then the bulleted and numbered lists, then
-  priority. More formatting options (…) holds the rest at every width:
-  code block, checklist, table, date, burn-on-read, Preview, saved replies
-  and help. A priority or burn-on-read that is on is a chip at the top of
+  priority. More formatting options (…) is a menu with the rest at every
+  width, each row with an icon, its name in the command palette and its
+  key: code block, checklist, table and date (and in a table, what edits
+  it), then burn-on-read (checked while on) and saved replies, then
+  Preview and help. It is built when it opens. A choice gives focus back
+  to the text and acts on what is selected there. A priority or burn-on-read that is on is a chip at the top of
   the box, and the command palette has all of them while the bar is
   hidden. A 1px `input`-colored divider separates each pair of groups
-  shown. A bar that runs short folds more of itself into the same menu,
+  shown. A bar that runs short folds more of itself into the top of that
+  menu, in the bar's order,
   keeping bold, italic and priority longest. The
   fold is measured, dividers included, in the frame that draws it, so
   opening a thread never shows the old layout first. Aa or

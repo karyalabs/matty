@@ -15,6 +15,7 @@ use crate::t;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     embed::MessageEmbed,
+    menu::MenuItem,
     theme::UiTheme,
 };
 
@@ -129,40 +130,20 @@ pub fn composer_label(secs: u32) -> SharedString {
     }
 }
 
-/// The composer's flame button, which turns burn-on-read on or off for
+/// Burn-on-read in the composer's menu, which turns it on or off for
 /// the next message.
-pub fn composer_button(
+pub fn menu_item(
     id: &'static str,
     on: bool,
     secs: u32,
     toggle: impl Fn(&mut Window, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
-    let theme = UiTheme::read(cx);
-    let tip = format!(
-        "{}\n{}",
-        t!("burn-button-title"),
-        t!("burn-button-hint", minutes = (secs / 60).max(1))
-    );
-    style::tipped(
-        gpui_kit::ElementId::Name(format!("{id}.tip").into()),
-        SharedString::from(tip),
-        Button::new(id)
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::IconSm)
-            .aria_label(t!("burn-button-title"))
-            .child(
-                lucide(LucideIcon::Flame)
-                    .size(scaled(theme, metrics::ICON_SMALL))
-                    .text_color(if on {
-                        theme.colors.destructive
-                    } else {
-                        theme.colors.muted_foreground
-                    }),
-            )
-            .on_click(move |_, window, cx| toggle(window, cx)),
-    )
-    .into_any_element()
+) -> MenuItem {
+    crate::menu_commands::act(id, t!("burn-button-title"), move |_, window, cx| {
+        toggle(window, cx)
+    })
+    .icon(LucideIcon::Flame)
+    .description(t!("burn-button-hint", minutes = (secs / 60).max(1)))
+    .checked(on)
 }
 
 /// Above the composer while burn-on-read is on: "BURN ON READ (5m)",

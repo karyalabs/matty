@@ -150,12 +150,18 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
     cx.run_until_parked();
     cx.simulate_input("See **the plan** at https://example.com/plan");
     cx.run_until_parked();
-    // Preview is one of the buttons "…" holds.
+    // Preview is in the menu behind "…".
     click(&mut cx, "More formatting options");
-    click(&mut cx, "Preview");
+    audit(
+        &mut cx,
+        "More formatting options",
+        "Preview message",
+        &mut failures,
+    );
+    click(&mut cx, "Preview message");
     audit(&mut cx, "Message preview", "Preview", &mut failures);
-    click(&mut cx, "Preview");
     click(&mut cx, "More formatting options");
+    click(&mut cx, "Preview message");
     click(&mut cx, "Hide formatting");
     audit(
         &mut cx,

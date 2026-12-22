@@ -77,6 +77,32 @@ pub fn act_as(
     build(id.into(), label.into(), listed, Rc::new(run))
 }
 
+/// An item that does what the keymap row `binding` does, under that row's
+/// name and with its keys, as the palette lists the row.
+pub fn act_bound(
+    id: impl Into<SharedString>,
+    binding: &str,
+    run: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> MenuItem {
+    let row = crate::actions::bindings()
+        .into_iter()
+        .find(|row| row.label == binding);
+    let label = row.map_or_else(|| binding.to_owned().into(), |row| row.name());
+    let item = act(id, label, run);
+    match crate::actions::keys_for(binding) {
+        Some(keys) => item.shortcut(keys),
+        None => item,
+    }
+}
+
+/// The menu item for a command the palette lists by itself.
+pub fn of(command: ChannelCommand) -> MenuItem {
+    let run = command.run;
+    act(command.id, command.label, move |_, window, cx| {
+        run(window, cx)
+    })
+}
+
 /// Menu items the palette leaves out because another of its rows does the
 /// same: a menu id, or the start of a submenu's, and that row's (a menu id
 /// or a keymap label). The one list of what a menu holds that the palette

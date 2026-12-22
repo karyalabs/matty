@@ -14,7 +14,7 @@ What you type and leave unsent is kept as a draft, even when you switch channels
 
 ## Formatting
 
-Messages use Markdown, as in Mattermost: `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, code blocks between three backticks, `> quotes`, lists, tables, links and headings. The **formatting bar** ([[Ctrl+Alt+T]]) has buttons for the everyday ones; code blocks, checklists, tables, dates, Preview and saved replies are behind its **…** button. Shortcuts work on the selected text:
+Messages use Markdown, as in Mattermost: `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, code blocks between three backticks, `> quotes`, lists, tables, links and headings. The **formatting bar** ([[Ctrl+Alt+T]]) has buttons for the everyday ones; code blocks, checklists, tables, dates, Preview and saved replies are in its **…** menu, by name. Shortcuts work on the selected text:
 
 - [[Ctrl+B]] bold, [[Ctrl+I]] italic, [[Ctrl+Shift+X]] strikethrough, [[Ctrl+Shift+C]] inline code
 - [[Ctrl+Alt+K]] link, [[Shift+Alt+9]] quote, [[Shift+Alt+8]] bulleted list, [[Shift+Alt+7]] numbered list
