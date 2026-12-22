@@ -15,6 +15,11 @@ Fixed, Removed.
 
 ### Fixed
 
+- Autocomplete in a thread's reply box shows emoji and people's avatars, as in a channel.
+- People's online status shows on their avatars in a thread opened from **Threads**, and follows changes while the thread is open.
+- The button for unread mentions sits beside **Next unread** at the end of a channel. It covered it.
+- A click on the button for unread mentions no longer also opens the picture or file under it.
+- A message no longer keeps its hover buttons and highlight after the pointer leaves the window, and a sidebar row's text no longer stays highlighted after its background has gone.
 - On Linux with Wayland, dragging text from one app to another across Matty's window no longer cancels the drag on Sway and other wlroots desktops.
 
 ## [1.1.0] - 2026-12-22
@@ -65,15 +70,11 @@ Matty is simpler to use. Menus, Settings and the message box show what most peop
 - A message you hold until someone is online, schedule on this computer or set aside from a second pane or pop-out is kept for that channel and server. It was lost. If a message can't be kept, it goes back in the message box and Matty says so.
 - A pop-out window keeps focus when what you choose in it, such as **Mute channel**, doesn't open anything in the main window. When the main window shows another server and that is what's in the way, the pop-out says so.
 - When the server refuses something you did, such as an edit, a delete, a pin, a reaction or adding someone to a channel, Matty says what didn't happen and why, once, in the window you did it in. It said nothing, and a refused edit or pin stayed on screen as if it had worked. **Copy my text** on the notice keeps what you wrote in a refused edit.
-- Autocomplete in a thread's reply box shows emoji and people's avatars, as in a channel.
-- People's online status shows on their avatars in a thread opened from **Threads**, and follows changes while the thread is open.
 - Only a wrong password marks the password when you sign in. A server that can't be reached or is having trouble says so, and a token it doesn't accept is marked under the token.
 - **Reply with a saved reply** brings the reply along from split view's second pane and from a pop-out window. The thread opened empty.
 - **Channel info** follows the channel you switch to. It could stay on the one before, with that channel's Mute and Leave.
 - In split view, the command palette lists and runs the commands of the pane you're in. In the second pane it had none.
 - After **Next unread** at the end of a channel, what you type goes to the message box. A space opened the next unread channel instead.
-- The button for unread mentions sits beside **Next unread** at the end of a channel. It covered it.
-- A click on the button for unread mentions no longer also opens the picture or file under it.
 - **Jump to date** starts on the calendar, so the arrow keys and Enter pick a day.
 
 ## [1.0.3] - 2026-12-22
