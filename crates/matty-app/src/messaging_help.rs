@@ -3,8 +3,8 @@
 //! own keys filled in.
 
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
-    SharedString, Styled as _, Window, div,
+    App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    ScrollHandle, SharedString, Styled as _, Window, div,
 };
 
 use crate::actions::{format_keys, shortcut_for};
@@ -12,7 +12,7 @@ use crate::style::{self, TypeStyleExt as _};
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonVariant},
-    dialog::{DialogHandle, dialog_description, dialog_title},
+    dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     markdown::markdown,
     scroll_area::ScrollArea,
     theme::UiTheme,
@@ -134,6 +134,19 @@ impl MessagingHelpView {
         self.handle.open(window, cx);
         cx.notify();
     }
+}
+
+/// The dialog that shows `help`, for each window that has one.
+pub(crate) fn help_dialog(
+    help: &Entity<MessagingHelpView>,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let handle = help.read(cx).handle().clone();
+    let popup = dialog_popup("messaging-help.popup", t!("help-label"), cx)
+        .max_w(UiTheme::read(cx).space(180.))
+        .child(help.clone());
+    dialog("messaging-help", &handle, popup, window, cx)
 }
 
 impl Render for MessagingHelpView {

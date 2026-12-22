@@ -760,6 +760,8 @@ pub struct PopOutView {
     /// An integration's interactive dialog, when this window is where the
     /// user asked for it (#211).
     interactive_dialog: Entity<crate::interactive_dialog::InteractiveDialogView>,
+    /// The message box's help, in a window of its own.
+    messaging_help: Entity<crate::messaging_help::MessagingHelpView>,
     focus: FocusHandle,
     /// The channel opened with sync: its sidebar row was known.
     opened: bool,
@@ -964,6 +966,7 @@ impl PopOutView {
             content,
             toasts,
             interactive_dialog,
+            messaging_help: cx.new(|_| crate::messaging_help::MessagingHelpView::new()),
             focus,
             opened: false,
             kept_unread: false,
@@ -3028,6 +3031,7 @@ impl PopOutView {
     /// A dialog of this pane blocks its transcript (#2164).
     pub fn any_dialog_open(&self, cx: &gpui_kit::App) -> bool {
         self.interactive_dialog.read(cx).is_open()
+            || self.messaging_help.read(cx).handle().is_open()
             || match &self.content {
                 Content::Channel(view) => view.read(cx).any_dialog_open(cx),
                 Content::Thread(pane) => pane.read(cx).any_dialog_open(cx),
@@ -3081,6 +3085,13 @@ impl Render for PopOutView {
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
             .on_action(|_: &actions::ToggleFullScreen, window, _| window.toggle_fullscreen())
             .on_action(|_: &actions::ToggleDarkMode, _, cx| crate::toggle_dark_mode(cx))
+            .on_action(cx.listener(
+                |this, _: &crate::messaging_help::ShowMessagingHelp, window, cx| {
+                    this.messaging_help.update(cx, |help, cx| {
+                        help.open(crate::messaging_help::Page::default(), window, cx)
+                    });
+                },
+            ))
             .size_full()
             .relative()
             .flex()
@@ -3116,6 +3127,11 @@ impl Render for PopOutView {
                 ),
             )
             .child(self.interactive_dialog.clone())
+            .child(crate::messaging_help::help_dialog(
+                &self.messaging_help,
+                window,
+                cx,
+            ))
             .child(self.toasts.clone());
         crate::chrome::window_frame(root).into_any_element()
     }

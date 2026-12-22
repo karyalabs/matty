@@ -12510,12 +12510,8 @@ impl MainWindow {
                 window,
                 cx,
             ))
-            .child(dialog(
-                "messaging-help",
-                &self.messaging_help.read(cx).handle().clone(),
-                dialog_popup("messaging-help.popup", crate::t!("help-label"), cx)
-                    .max_w(UiTheme::read(cx).space(180.))
-                    .child(self.messaging_help.clone()),
+            .child(crate::messaging_help::help_dialog(
+                &self.messaging_help,
                 window,
                 cx,
             ))
