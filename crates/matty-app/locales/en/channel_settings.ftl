@@ -40,13 +40,13 @@ channel-convert-group-save = Convert
 channel-convert-group-enter-hint = Enter to convert
 
 channel-notifications-title = Notification preferences
-channel-notifications-description = For #{ $channel } only; Preferences sets the defaults.
+channel-notifications-description = For #{ $channel } only. The defaults are in Settings.
 channel-notifications-mute = Mute channel
 channel-notifications-mute-detail = No notifications, and it fades in the sidebar.
-channel-notifications-desktop = Desktop notifications
-channel-notifications-mobile = Mobile notifications
-channel-notifications-mobile-same = Use the same notification settings as desktop
-channel-notifications-mobile-same-detail = Mobile push notifications here follow your desktop choices above.
+channel-notifications-desktop = Notify me about
+channel-notifications-mobile = Notify my phone about
+channel-notifications-mobile-same = Same on my phone
+channel-notifications-mobile-same-detail = Phone notifications here follow your choices above.
 channel-notifications-ignore-everyone = Ignore @channel, @here and @all
 channel-notifications-ignore-everyone-detail = Mentions of everyone do not count as mentions here.
 channel-notifications-ignore-keywords = Ignore my keywords here
@@ -65,14 +65,16 @@ channel-notifications-auto-follow-detail = New threads here show in Threads.
 channel-notifications-reset = Reset to default
 # A channel's notification level.
 notify-level-default = Use my default
+# With what the account notifies about, such as "Mentions and direct messages".
+notify-level-default-is = Use my default ({ $level })
 notify-level-all = All new messages
 notify-level-mentions = Mentions and direct messages
 notify-level-none = Nothing
 channel-notifications-muted = This channel is muted
-channel-notifications-muted-detail = Its other notification preferences are off until you unmute it.
-channel-notifications-threads = Replies to threads I follow
+channel-notifications-muted-detail = Its other notification settings are off until you unmute it.
+channel-notifications-threads = Replies in threads I follow
 channel-notifications-threads-detail = Notify me about every reply in threads I follow, not only mentions.
-channel-notifications-sound = Notification sound
+channel-notifications-sound = Sound
 channel-notifications-sound-detail = Play a sound with desktop notifications from this channel.
 channel-notifications-sound-name = Sound for this channel
 

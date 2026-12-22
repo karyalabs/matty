@@ -15,6 +15,7 @@ use crate::t;
 use crate::ui::{
     alert::{Alert, AlertVariant},
     button::{Button, ButtonVariant},
+    collapsible::collapsible,
     color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState, ColorSwatch, Oklch},
     dialog::{DialogHandle, dialog_description, dialog_title},
     field::Field,
@@ -922,6 +923,9 @@ pub struct NotificationsView {
     /// Mobile follows the desktop choices, as Mattermost's "Use the same
     /// notification settings as desktop"; on while they already match.
     mobile_same: bool,
+    /// "More options" is open; it opens by itself when something behind it
+    /// differs from the default.
+    more: bool,
     handle: DialogHandle,
     /// The sound picker, made the first time the dialog opens.
     sounds: Option<(Entity<SelectState>, gpui_kit::Subscription)>,
@@ -947,6 +951,7 @@ impl NotificationsView {
             muted: false,
             prefs: ChannelNotifications::default(),
             mobile_same: true,
+            more: false,
             handle: DialogHandle::new(false),
             sounds: None,
         }
@@ -999,11 +1004,34 @@ impl NotificationsView {
         self.muted = muted;
         self.prefs = prefs;
         self.mobile_same = Self::mobile_matches(prefs);
+        self.more = self.changed_behind_more(cx) > 0;
         let sounds = self.sounds(window, cx);
         let name = SharedString::from(self.sound_name(cx).prop());
         sounds.update(cx, |state, cx| state.set_value(Some(name), window, cx));
         self.handle.open(window, cx);
         cx.notify();
+    }
+
+    /// How many choices behind "More options" differ from their defaults.
+    fn changed_behind_more(&self, cx: &App) -> usize {
+        let usual = ChannelNotifications::default();
+        let words = self
+            .words
+            .as_ref()
+            .is_some_and(|field| !field.read(cx).value().trim().is_empty());
+        [
+            !self.mobile_same,
+            self.prefs.ignore_channel_mentions != usual.ignore_channel_mentions,
+            self.keywords_ignored,
+            words,
+            self.spaced,
+            self.through_dnd,
+            self.prefs.mark_unread_mentions_only != usual.mark_unread_mentions_only,
+            self.prefs.auto_follow_threads != usual.auto_follow_threads,
+        ]
+        .into_iter()
+        .filter(|changed| *changed)
+        .count()
     }
 
     /// The sound this channel plays, its own or the account's.
@@ -1111,11 +1139,138 @@ impl NotificationsView {
         });
     }
 
+    /// What few people change for one channel, behind "More options".
+    fn more_rows(&self, defaults: NotifyDefaults, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let theme = UiTheme::read(cx).clone();
+        let (prefs, muted) = (self.prefs, self.muted);
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.space(5.))
+            .pt(theme.space(3.))
+            .child(self.switch_row(
+                "channel.notifications.mobile-same",
+                t!("channel-notifications-mobile-same"),
+                t!("channel-notifications-mobile-same-detail"),
+                self.mobile_same,
+                muted,
+                |this, next| this.mobile_same = next,
+                cx,
+            ))
+            .when(!self.mobile_same, |this| {
+                this.child(self.level_group(
+                    "channel.notifications.mobile",
+                    t!("channel-notifications-mobile"),
+                    prefs.mobile,
+                    defaults.mobile,
+                    |prefs, level| prefs.mobile = level,
+                    cx,
+                ))
+            })
+            .when(
+                !self.mobile_same && defaults.asks_threads(prefs.mobile, defaults.mobile),
+                |this| {
+                    this.child(self.switch_row(
+                        "channel.notifications.mobile-threads",
+                        t!("channel-notifications-threads"),
+                        t!("channel-notifications-threads-detail"),
+                        prefs.mobile_threads.unwrap_or(defaults.mobile_threads),
+                        muted,
+                        |this, next| this.prefs.mobile_threads = Some(next),
+                        cx,
+                    ))
+                },
+            )
+            .child(self.switch_row(
+                "channel.notifications.ignore-channel-mentions",
+                t!("channel-notifications-ignore-everyone"),
+                t!("channel-notifications-ignore-everyone-detail"),
+                prefs.ignore_channel_mentions,
+                muted,
+                |this, next| this.prefs.ignore_channel_mentions = next,
+                cx,
+            ))
+            .child(self.switch_row(
+                "channel.notifications.ignore-keywords",
+                t!("channel-notifications-ignore-keywords"),
+                t!("channel-notifications-ignore-keywords-detail"),
+                self.keywords_ignored,
+                muted,
+                |this, next| this.keywords_ignored = next,
+                cx,
+            ))
+            .children(self.words.clone().map(|field| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme.space(1.))
+                    .child(
+                        div()
+                            .type_style(style::UI, &theme)
+                            .text_color(theme.colors.foreground)
+                            .child(t!("channel-notifications-words")),
+                    )
+                    .child(
+                        div()
+                            .type_style(style::META, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(t!("channel-notifications-words-detail")),
+                    )
+                    .child(
+                        Input::new(&field)
+                            .disabled(muted)
+                            .aria_label(t!("channel-notifications-words")),
+                    )
+            }))
+            .child(self.switch_row(
+                "channel.notifications.spaced",
+                t!("channel-notifications-spaced"),
+                t!(
+                    "channel-notifications-spaced-detail",
+                    minutes = crate::main_window::NOTIFY_SPACING_MINUTES
+                ),
+                self.spaced,
+                muted,
+                |this, next| this.spaced = next,
+                cx,
+            ))
+            .when(crate::dnd_allow::editable(cx), |body| {
+                body.child(self.switch_row(
+                    "channel.notifications.through-dnd",
+                    t!("channel-notifications-through-dnd"),
+                    t!("channel-notifications-through-dnd-detail"),
+                    self.through_dnd,
+                    muted,
+                    |this, next| this.through_dnd = next,
+                    cx,
+                ))
+            })
+            .child(self.switch_row(
+                "channel.notifications.mentions-only",
+                t!("channel-notifications-mentions-only"),
+                t!("channel-notifications-mentions-only-detail"),
+                prefs.mark_unread_mentions_only,
+                muted,
+                |this, next| this.prefs.mark_unread_mentions_only = next,
+                cx,
+            ))
+            .child(self.switch_row(
+                "channel.notifications.auto-follow",
+                t!("channel-notifications-auto-follow"),
+                t!("channel-notifications-auto-follow-detail"),
+                prefs.auto_follow_threads,
+                muted,
+                |this, next| this.prefs.auto_follow_threads = next,
+                cx,
+            ))
+    }
+
     fn level_group(
         &self,
         id: &'static str,
         label: SharedString,
         value: NotifyLevel,
+        account: NotifyLevel,
         write: fn(&mut ChannelNotifications, NotifyLevel),
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -1131,7 +1286,15 @@ impl NotificationsView {
                     gpui_kit::ElementId::Name(format!("{id}.{}", level.id()).into()),
                     level.id(),
                 )
-                .label(level.label()),
+                // The default says what it comes to.
+                .label(if level == NotifyLevel::Default {
+                    t!(
+                        "notify-level-default-is",
+                        level = account.label().to_string()
+                    )
+                } else {
+                    level.label()
+                }),
             );
         }
         div()
@@ -1208,7 +1371,7 @@ impl NotificationsView {
 }
 
 impl Render for NotificationsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let prefs = self.prefs;
         let defaults = cx
@@ -1223,9 +1386,40 @@ impl Render for NotificationsView {
         } else {
             prefs.desktop
         };
-        let sound_shown = desktop != NotifyLevel::None;
+        let sound_off = muted || desktop == NotifyLevel::None;
         let sound_on = prefs.sound.unwrap_or(defaults.sound);
         let sounds = self.sounds.as_ref().map(|(state, _)| state.clone());
+        // Where everything or nothing notifies, replies do as the rest.
+        let asks_threads = defaults.asks_threads(prefs.desktop, defaults.desktop);
+        let threads = match desktop {
+            NotifyLevel::All => true,
+            NotifyLevel::None => false,
+            _ => prefs.desktop_threads.unwrap_or(defaults.desktop_threads),
+        };
+        let label = t!("channel-notifications-title");
+        let changed = self.changed_behind_more(cx);
+        let more = self.more;
+        let rest = more.then(|| self.more_rows(defaults, cx));
+        let more = div()
+            .flex()
+            .flex_col()
+            .child(
+                style::more_options_trigger(
+                    "channel.notifications.more",
+                    &label,
+                    more,
+                    changed,
+                    cx,
+                )
+                .px(gpui_kit::px(0.))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.more = !this.more;
+                    cx.notify();
+                })),
+            )
+            .child(
+                collapsible("channel.notifications.more.region", more, window, cx).children(rest),
+            );
         div()
             .flex_1()
             .min_h_0()
@@ -1257,6 +1451,14 @@ impl Render for NotificationsView {
                     .flex()
                     .flex_col()
                     .gap(theme.space(5.))
+                    .child(self.level_group(
+                        "channel.notifications.desktop",
+                        t!("channel-notifications-desktop"),
+                        prefs.desktop,
+                        defaults.desktop,
+                        |prefs, level| prefs.desktop = level,
+                        cx,
+                    ))
                     .child(self.switch_row(
                         "channel.notifications.mute",
                         t!("channel-notifications-mute"),
@@ -1275,167 +1477,46 @@ impl Render for NotificationsView {
                                 .description(t!("channel-notifications-muted-detail")),
                         )
                     })
-                    .child(self.level_group(
-                        "channel.notifications.desktop",
-                        t!("channel-notifications-desktop"),
-                        prefs.desktop,
-                        |prefs, level| prefs.desktop = level,
-                        cx,
-                    ))
-                    .when(
-                        defaults.asks_threads(prefs.desktop, defaults.desktop),
-                        |this| {
-                            this.child(self.switch_row(
-                                "channel.notifications.desktop-threads",
-                                t!("channel-notifications-threads"),
-                                t!("channel-notifications-threads-detail"),
-                                prefs.desktop_threads.unwrap_or(defaults.desktop_threads),
-                                muted,
-                                |this, next| this.prefs.desktop_threads = Some(next),
-                                cx,
-                            ))
-                        },
-                    )
-                    .when(sound_shown, |this| {
-                        this.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(theme.space(2.))
-                                .child(self.switch_row(
-                                    "channel.notifications.sound",
-                                    t!("channel-notifications-sound"),
-                                    t!("channel-notifications-sound-detail"),
-                                    sound_on,
-                                    muted,
-                                    |this, next| this.prefs.sound = Some(next),
-                                    cx,
-                                ))
-                                .when_some(sounds, |this, sounds| {
-                                    this.child(
-                                        div().w(scaled(&theme, metrics::FIELD_NARROW_WIDTH)).child(
-                                            Select::new(&sounds)
-                                                .aria_label(t!("channel-notifications-sound-name"))
-                                                .disabled(muted || !sound_on),
-                                        ),
-                                    )
-                                }),
-                        )
-                    })
-                    .child(self.switch_row(
-                        "channel.notifications.mobile-same",
-                        t!("channel-notifications-mobile-same"),
-                        t!("channel-notifications-mobile-same-detail"),
-                        self.mobile_same,
-                        muted,
-                        |this, next| this.mobile_same = next,
-                        cx,
-                    ))
-                    .when(!self.mobile_same, |this| {
-                        this.child(self.level_group(
-                            "channel.notifications.mobile",
-                            t!("channel-notifications-mobile"),
-                            prefs.mobile,
-                            |prefs, level| prefs.mobile = level,
+                    // Nobody follows threads with collapsed threads off.
+                    .when(defaults.threads_on, |this| {
+                        this.child(self.switch_row(
+                            "channel.notifications.desktop-threads",
+                            t!("channel-notifications-threads"),
+                            t!("channel-notifications-threads-detail"),
+                            threads,
+                            muted || !asks_threads,
+                            |this, next| this.prefs.desktop_threads = Some(next),
                             cx,
                         ))
                     })
-                    .when(
-                        !self.mobile_same && defaults.asks_threads(prefs.mobile, defaults.mobile),
-                        |this| {
-                            this.child(self.switch_row(
-                                "channel.notifications.mobile-threads",
-                                t!("channel-notifications-threads"),
-                                t!("channel-notifications-threads-detail"),
-                                prefs.mobile_threads.unwrap_or(defaults.mobile_threads),
-                                muted,
-                                |this, next| this.prefs.mobile_threads = Some(next),
-                                cx,
-                            ))
-                        },
-                    )
-                    .child(self.switch_row(
-                        "channel.notifications.ignore-channel-mentions",
-                        t!("channel-notifications-ignore-everyone"),
-                        t!("channel-notifications-ignore-everyone-detail"),
-                        prefs.ignore_channel_mentions,
-                        muted,
-                        |this, next| this.prefs.ignore_channel_mentions = next,
-                        cx,
-                    ))
-                    .child(self.switch_row(
-                        "channel.notifications.ignore-keywords",
-                        t!("channel-notifications-ignore-keywords"),
-                        t!("channel-notifications-ignore-keywords-detail"),
-                        self.keywords_ignored,
-                        muted,
-                        |this, next| this.keywords_ignored = next,
-                        cx,
-                    ))
-                    .children(self.words.clone().map(|field| {
+                    .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(theme.space(1.))
-                            .child(
-                                div()
-                                    .type_style(style::UI, &theme)
-                                    .text_color(theme.colors.foreground)
-                                    .child(t!("channel-notifications-words")),
-                            )
-                            .child(
-                                div()
-                                    .type_style(style::META, &theme)
-                                    .text_color(theme.colors.muted_foreground)
-                                    .child(t!("channel-notifications-words-detail")),
-                            )
-                            .child(
-                                Input::new(&field)
-                                    .disabled(muted)
-                                    .aria_label(t!("channel-notifications-words")),
-                            )
-                    }))
-                    .child(self.switch_row(
-                        "channel.notifications.spaced",
-                        t!("channel-notifications-spaced"),
-                        t!(
-                            "channel-notifications-spaced-detail",
-                            minutes = crate::main_window::NOTIFY_SPACING_MINUTES
-                        ),
-                        self.spaced,
-                        muted,
-                        |this, next| this.spaced = next,
-                        cx,
-                    ))
-                    .when(crate::dnd_allow::editable(cx), |body| {
-                        body.child(self.switch_row(
-                            "channel.notifications.through-dnd",
-                            t!("channel-notifications-through-dnd"),
-                            t!("channel-notifications-through-dnd-detail"),
-                            self.through_dnd,
-                            muted,
-                            |this, next| this.through_dnd = next,
-                            cx,
-                        ))
-                    })
-                    .child(self.switch_row(
-                        "channel.notifications.mentions-only",
-                        t!("channel-notifications-mentions-only"),
-                        t!("channel-notifications-mentions-only-detail"),
-                        prefs.mark_unread_mentions_only,
-                        muted,
-                        |this, next| this.prefs.mark_unread_mentions_only = next,
-                        cx,
-                    ))
-                    .child(self.switch_row(
-                        "channel.notifications.auto-follow",
-                        t!("channel-notifications-auto-follow"),
-                        t!("channel-notifications-auto-follow-detail"),
-                        prefs.auto_follow_threads,
-                        muted,
-                        |this, next| this.prefs.auto_follow_threads = next,
-                        cx,
-                    )),
+                            .gap(theme.space(2.))
+                            .child(self.switch_row(
+                                "channel.notifications.sound",
+                                t!("channel-notifications-sound"),
+                                t!("channel-notifications-sound-detail"),
+                                sound_on && desktop != NotifyLevel::None,
+                                sound_off,
+                                |this, next| this.prefs.sound = Some(next),
+                                cx,
+                            ))
+                            .when_some(
+                                sounds.filter(|_| sound_on && !sound_off),
+                                |this, sounds| {
+                                    this.child(
+                                        div()
+                                            .w(scaled(&theme, metrics::FIELD_NARROW_WIDTH))
+                                            .child(Select::new(&sounds).aria_label(t!(
+                                                "channel-notifications-sound-name"
+                                            ))),
+                                    )
+                                },
+                            ),
+                    )
+                    .child(more),
             )
             .child(
                 div()
@@ -1492,6 +1573,37 @@ mod tests {
         assert!(!defaults.asks_threads(NotifyLevel::None, defaults.desktop));
         let off = NotifyDefaults::of(&props, false);
         assert!(!off.asks_threads(NotifyLevel::Mentions, off.desktop));
+    }
+
+    /// "More options" is closed for a channel nobody touched, or where only
+    /// the controls in sight were, and open where something behind it was.
+    #[gpui_kit::test]
+    fn more_options_opens_where_something_in_it_was_changed(cx: &mut gpui_kit::TestAppContext) {
+        use crate::channel::ChannelNotifications;
+        cx.update(crate::test_support::init);
+        let window = cx.add_window(|_, _| super::NotificationsView::new());
+        let mut opens = |prefs: ChannelNotifications| {
+            window
+                .update(cx, |view, window, cx| {
+                    view.open("design".into(), "c1".into(), false, prefs, window, cx);
+                    view.more
+                })
+                .unwrap()
+        };
+        let usual = ChannelNotifications::default();
+        assert!(!opens(usual));
+        assert!(!opens(ChannelNotifications {
+            sound: Some(false),
+            ..usual
+        }));
+        assert!(opens(ChannelNotifications {
+            ignore_channel_mentions: true,
+            ..usual
+        }));
+        assert!(opens(ChannelNotifications {
+            mobile: NotifyLevel::None,
+            ..usual
+        }));
     }
 
     #[test]
