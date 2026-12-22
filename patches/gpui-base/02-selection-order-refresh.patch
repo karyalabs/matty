@@ -1,5 +1,5 @@
 diff --git a/src/text_selection.rs b/src/text_selection.rs
-index ef6a325..256cb45 100644
+index ef6a325..48ae337 100644
 --- a/src/text_selection.rs
 +++ b/src/text_selection.rs
 @@ -2147,7 +2147,8 @@ impl WindowSelectionState {
@@ -17,9 +17,25 @@ index ef6a325..256cb45 100644
              false
          } else {
 -            let refresh = order.dirty && !order.refresh_requested;
-+            // Only a selection reads the order. Without one the order stays
-+            // dirty, and the first frame of the next selection asks.
-+            let refresh = order.dirty && !order.refresh_requested && self.is_active();
++            // Only a selection across texts reads the order. Until there is
++            // one the order stays dirty, and its first frame asks.
++            let refresh = order.dirty && !order.refresh_requested && self.spans_participants();
              order.refresh_requested |= refresh;
              order.painted.clear();
              refresh
+@@ -2182,6 +2185,15 @@ impl WindowSelectionState {
+         refresh
+     }
+ 
++    /// Whether the selection runs from one participant to another, so that
++    /// document order decides what is between them.
++    fn spans_participants(&self) -> bool {
++        let id = |end: &Option<SelectionEndpoint>| end.as_ref()?.entity_id();
++        id(&self.anchor)
++            .zip(id(&self.cursor))
++            .is_some_and(|(anchor, cursor)| anchor != cursor)
++    }
++
+     fn schedule_finish_frame(&self) -> bool {
+         !self.finish_frame_scheduled.replace(true)
+     }

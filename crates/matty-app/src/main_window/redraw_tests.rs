@@ -4,7 +4,10 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext, px, size};
+use gpui_kit::{
+    Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
+    ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+};
 use matty_api::models::{Post, Reaction, Status, User};
 use matty_store::posts::ThreadSummary;
 use matty_store::sidebar::SidebarChannel;
@@ -425,6 +428,43 @@ fn a_server_event_leaves_an_open_thread_alone(cx: &mut TestAppContext) {
     check(&scene.run(), &expected);
 }
 
+/// Nor for a new message while a word is selected, as after copying it.
+#[gpui_kit::test]
+fn a_new_message_leaves_an_open_thread_alone_with_a_word_selected(cx: &mut TestAppContext) {
+    let mut scene = Scene::new(cx);
+    scene.open_thread();
+    // A double click on the first line of text down from the middle.
+    let word = (50..70).find_map(|line| {
+        let position = point(px(350.), px(line as f32 * 8.));
+        let (button, click_count) = (MouseButton::Left, 2);
+        scene.cx.simulate_event(MouseDownEvent {
+            button,
+            position,
+            click_count,
+            ..Default::default()
+        });
+        scene.cx.simulate_event(MouseUpEvent {
+            button,
+            position,
+            click_count,
+            ..Default::default()
+        });
+        scene.cx.run_until_parked();
+        let word = scene
+            .cx
+            .update(gpui_kit::base::TextSelection::selected_text);
+        (!word.is_empty()).then_some(word)
+    });
+    assert_eq!(word.as_deref().map(str::trim), Some("message"));
+    scene.settle();
+    let changes = scene.post_here();
+    let drew = views(&scene.send(changes));
+    assert!(
+        drew.contains("transcript") && !drew.contains("thread"),
+        "{drew}"
+    );
+}
+
 #[gpui_kit::test]
 fn a_server_event_leaves_the_second_split_pane_alone(cx: &mut TestAppContext) {
     let mut scene = Scene::new(cx);
@@ -441,40 +481,52 @@ fn a_server_event_leaves_the_second_split_pane_alone(cx: &mut TestAppContext) {
     check(&scene.run(), &expected);
 }
 
+/// Selects from `from` to `to` with the pointer, and returns the text.
+fn drag(from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) -> String {
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    cx.update(gpui_kit::base::TextSelection::selected_text)
+}
+
 /// Messages scrolled into view beside a thread that is not drawn again
 /// register after it, and out of order among themselves. A drag across them
 /// still selects, and copies, in reading order.
 #[gpui_kit::test]
 fn a_drag_over_rows_scrolled_in_selects_in_reading_order(cx: &mut TestAppContext) {
-    use gpui_kit::{Modifiers, MouseButton, ScrollDelta, ScrollEvent, point};
     let mut scene = Scene::new(cx);
     scene.open_thread();
     let cx = &mut *scene.cx;
-    for _ in 0..4 {
-        cx.simulate_event(ScrollEvent {
-            position: point(px(600.), px(400.)),
-            delta: ScrollDelta::Pixels(point(px(0.), px(150.))),
-            ..Default::default()
-        });
-        cx.run_until_parked();
-    }
-    let drag = |from, to, cx: &mut VisualTestContext| {
-        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
-        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
-        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
-        cx.run_until_parked();
-        let text = cx.update(gpui_kit::base::TextSelection::selected_text);
-        text.split_whitespace()
-            .filter_map(|word| word.parse().ok())
-            .collect::<Vec<usize>>()
+    let scroll_up = |cx: &mut VisualTestContext| {
+        for _ in 0..2 {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(600.), px(400.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(150.))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        }
     };
     let (top, bottom) = (point(px(345.), px(150.)), point(px(500.), px(600.)));
-    let down = drag(top, bottom, cx);
-    assert!(down.len() > 3, "several messages: {down:?}");
-    assert!(down.is_sorted(), "in reading order: {down:?}");
-    assert!(down[down.len() - 1] < 39, "scrolled up: {down:?}");
-    let up = drag(bottom, top, cx);
-    assert!(up.len() > 3 && up.is_sorted(), "dragged up: {up:?}");
+    let mut above = 40;
+    for round in 0..2 {
+        scroll_up(cx);
+        // Down, then up over the same messages.
+        for (from, to) in [(top, bottom), (bottom, top)] {
+            let messages: Vec<usize> = drag(from, to, cx)
+                .split_whitespace()
+                .filter_map(|word| word.parse().ok())
+                .collect();
+            assert!(messages.len() > 3, "round {round}: {messages:?}");
+            assert!(messages.is_sorted(), "round {round}: {messages:?}");
+            assert!(messages[0] <= above, "scrolled up: {messages:?}");
+            above = messages[0];
+        }
+        // A selection inside one message leaves the order of the rows
+        // scrolled in next unknown, until the next drag needs it.
+        drag(top, point(top.x + px(20.), top.y), cx);
+    }
 }
 
 /// How long the window takes to apply a snapshot of a full window of
