@@ -2,55 +2,12 @@
 //! composer has it; see [`crate::scheduled`]. A scheduled reply goes to the
 //! thread's channel with its root, so it posts in the thread.
 
-use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, SharedString, Window};
+use gpui_kit::{AnyElement, App, Context, SharedString, Window};
 
 use super::{RightPaneContent, RightPaneEvent, RightPaneView};
 use crate::attachments::{PostFile, SendGate};
-use crate::fields::TextEntity as _;
-use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
-use crate::surface::PostEvent;
+use crate::surface::PostHost as _;
 use crate::ui::menu::MenuItem;
-
-/// The schedule dialog for the reply composer, already wired to it.
-pub(super) fn schedule_dialog(
-    window: &mut Window,
-    cx: &mut Context<RightPaneView>,
-) -> (Entity<ScheduleDialog>, gpui_kit::Subscription) {
-    let dialog = cx.new(|cx| ScheduleDialog::new(window, cx));
-    let subscription = cx.subscribe_in(
-        &dialog,
-        window,
-        |this: &mut RightPaneView, _, event: &ScheduleDialogEvent, window, cx| {
-            let ScheduleDialogEvent::Confirm { at, .. } = event;
-            this.schedule(*at, window, cx);
-        },
-    );
-    (dialog, subscription)
-}
-
-/// The dialog behind "Remind me → Custom…" (#1021) in a thread.
-pub(super) fn remind_dialog(
-    window: &mut Window,
-    cx: &mut Context<RightPaneView>,
-) -> (Entity<ScheduleDialog>, gpui_kit::Subscription) {
-    let dialog = cx.new(|cx| ScheduleDialog::new(window, cx).for_reminder());
-    let subscription = cx.subscribe(
-        &dialog,
-        |this: &mut RightPaneView, _, event: &ScheduleDialogEvent, cx| {
-            let ScheduleDialogEvent::Confirm { at, .. } = event;
-            if let Some(post) = this.remind_post.take() {
-                cx.emit(
-                    PostEvent::Remind {
-                        post,
-                        at: crate::channel::RemindAt::At(at / 1000),
-                    }
-                    .into(),
-                );
-            }
-        },
-    );
-    (dialog, subscription)
-}
 
 impl RightPaneView {
     /// "Schedule message" beside Reply: the presets and "Custom time…".
@@ -136,7 +93,7 @@ impl RightPaneView {
     /// Schedules the reply the composer holds for `at` (ms) and clears it,
     /// as replying does. Blank text or files still uploading stay in the
     /// composer.
-    pub(super) fn schedule(&mut self, at: i64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn schedule_reply(&mut self, at: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(RightPaneContent::Thread(thread)) = self.content.as_ref() else {
             return;
         };
@@ -160,12 +117,7 @@ impl RightPaneView {
             .map(PostFile::from_upload)
             .map(|file| file.id)
             .collect();
-        self._draft_task = None;
-        if let Some(cleared) = self.draft.sent(cx) {
-            cx.emit(PostEvent::SaveDraft(cleared).into());
-        }
-        self.composer.set_text("", window, cx);
-        self.draft_len = 0;
+        self.clear_draft(window, cx);
         self.link.sent(&body);
         self._link_task = None;
         cx.emit(RightPaneEvent::Schedule {
@@ -183,6 +135,7 @@ impl RightPaneView {
 mod tests {
     use super::*;
     use crate::priority::Features;
+    use gpui_kit::Entity;
     use std::{cell::RefCell, rc::Rc};
 
     fn thread_pane(

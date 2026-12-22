@@ -16,8 +16,10 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::base::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 
+use crate::channel::{Burn, PostKind};
 use crate::fields::TextEntity as _;
 use crate::style::{self, TypeStyleExt as _, ghost_icon, glyph, id, metrics, scaled};
+use crate::surface::PostHost;
 use crate::t;
 use crate::ui::{
     input::{Input, InputEvent, InputState},
@@ -82,20 +84,20 @@ impl FindBar {
     }
 }
 
-/// A view with a find bar: where it keeps the bar, what matches, and how
-/// it shows a match and closes.
-pub trait FindHost: Sized + 'static {
-    fn find(&self) -> Option<&FindBar>;
-    fn find_mut(&mut self) -> Option<&mut FindBar>;
-    fn set_find(&mut self, find: Option<FindBar>);
-    /// The matches for `query` among the loaded posts, newest first.
-    fn find_matches(&self, query: &str, options: FindOptions) -> Vec<SharedString>;
-    /// Scrolls to and tints the match shown, or clears the tint.
-    fn show_find_match(&mut self, cx: &mut Context<Self>);
-    /// Closes the bar and puts focus back.
-    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>);
-    /// The loaded post `id`, for the list of matches.
-    fn find_post(&self, id: &str) -> Option<&crate::channel::Post>;
+/// The posts of `host` whose text matches `query` and can be read, newest
+/// first.
+fn find_matches<H: PostHost>(host: &H, query: &str, options: FindOptions) -> Vec<SharedString> {
+    let readable = host.posts().filter(|post| {
+        !matches!(
+            post.kind,
+            PostKind::System { .. } | PostKind::Unsupported(_)
+        ) && post.burn != Some(Burn::Concealed)
+    });
+    matching(
+        readable.map(|post| (&post.id, post.body.as_ref())),
+        query,
+        options,
+    )
 }
 
 /// A message's text around its first match, on one line: what comes
@@ -187,8 +189,8 @@ fn has(text: &str, query: &str, whole_word: bool) -> bool {
 }
 
 /// Opens the find bar, or selects its text when it is open.
-pub fn open<H: FindHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>) {
-    if let Some(find) = host.find() {
+pub(crate) fn open<H: PostHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>) {
+    if let Some(find) = host.find.as_ref() {
         let input = find.input.clone();
         input.update(cx, |input, cx| {
             input.select_all(window, cx);
@@ -207,7 +209,7 @@ pub fn open<H: FindHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>)
         },
     );
     input.update(cx, |input, cx| input.focus(window, cx));
-    host.set_find(Some(FindBar {
+    host.find = Some(FindBar {
         input,
         matches: Vec::new(),
         query: String::new(),
@@ -215,20 +217,20 @@ pub fn open<H: FindHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>)
         options: FindOptions::default(),
         listing: false,
         _subscription: subscription,
-    }));
+    });
     cx.notify();
 }
 
 /// Finds again after posts arrive, change or go, keeping the match shown
 /// when it is still there. Returns that match.
-pub fn refresh<H: FindHost>(host: &mut H) -> Option<SharedString> {
-    let find = host.find()?;
+pub(crate) fn refresh<H: PostHost>(host: &mut H) -> Option<SharedString> {
+    let find = host.find.as_ref()?;
     let shown = find.shown().cloned();
-    let matches = host.find_matches(&find.query, find.options);
+    let matches = find_matches(host, &find.query, find.options);
     let current = shown
         .as_ref()
         .and_then(|shown| matches.iter().position(|id| id == shown));
-    if let Some(find) = host.find_mut() {
+    if let Some(find) = host.find.as_mut() {
         find.current = current.unwrap_or_default();
         find.matches = matches;
     }
@@ -236,16 +238,16 @@ pub fn refresh<H: FindHost>(host: &mut H) -> Option<SharedString> {
 }
 
 /// Finds the bar's text again, from the newest match.
-fn refind<H: FindHost>(host: &mut H, cx: &mut Context<H>) {
-    let Some(find) = host.find() else {
+fn refind<H: PostHost>(host: &mut H, cx: &mut Context<H>) {
+    let Some(find) = host.find.as_ref() else {
         return;
     };
     let query = find.input.typed(cx);
     if query == find.query {
         return;
     }
-    let matches = host.find_matches(&query, find.options);
-    if let Some(find) = host.find_mut() {
+    let matches = find_matches(host, &query, find.options);
+    if let Some(find) = host.find.as_mut() {
         find.matches = matches;
         find.query = query;
         find.current = 0;
@@ -255,8 +257,8 @@ fn refind<H: FindHost>(host: &mut H, cx: &mut Context<H>) {
 
 /// Turns an option on or off and finds again, keeping the match shown
 /// when it still matches.
-fn set_options<H: FindHost>(host: &mut H, options: FindOptions, cx: &mut Context<H>) {
-    let Some(find) = host.find_mut() else {
+fn set_options<H: PostHost>(host: &mut H, options: FindOptions, cx: &mut Context<H>) {
+    let Some(find) = host.find.as_mut() else {
         return;
     };
     if find.options == options {
@@ -268,8 +270,8 @@ fn set_options<H: FindHost>(host: &mut H, options: FindOptions, cx: &mut Context
 }
 
 /// Shows the match `at` in the list.
-fn pick<H: FindHost>(host: &mut H, at: usize, cx: &mut Context<H>) {
-    let Some(find) = host.find_mut() else {
+fn pick<H: PostHost>(host: &mut H, at: usize, cx: &mut Context<H>) {
+    let Some(find) = host.find.as_mut() else {
         return;
     };
     if at < find.matches.len() {
@@ -279,8 +281,8 @@ fn pick<H: FindHost>(host: &mut H, at: usize, cx: &mut Context<H>) {
 }
 
 /// Lists every match under the bar, or stops listing.
-fn toggle_listing<H: FindHost>(host: &mut H, cx: &mut Context<H>) {
-    if let Some(find) = host.find_mut() {
+fn toggle_listing<H: PostHost>(host: &mut H, cx: &mut Context<H>) {
+    if let Some(find) = host.find.as_mut() {
         find.listing = !find.listing;
         cx.notify();
     }
@@ -288,8 +290,8 @@ fn toggle_listing<H: FindHost>(host: &mut H, cx: &mut Context<H>) {
 
 /// The next older match, or with `older` false the next newer one, round
 /// from the last to the first.
-fn step<H: FindHost>(host: &mut H, older: bool, cx: &mut Context<H>) {
-    let Some(find) = host.find_mut() else {
+fn step<H: PostHost>(host: &mut H, older: bool, cx: &mut Context<H>) {
+    let Some(find) = host.find.as_mut() else {
         return;
     };
     let count = find.matches.len();
@@ -304,13 +306,10 @@ fn step<H: FindHost>(host: &mut H, older: bool, cx: &mut Context<H>) {
     host.show_find_match(cx);
 }
 
-/// The bar, when open. `prefix` keeps element ids apart between hosts.
-pub fn bar<H: FindHost>(
-    host: &H,
-    prefix: &'static str,
-    cx: &mut Context<H>,
-) -> Option<impl IntoElement + use<H>> {
-    let find = host.find()?;
+/// The bar, when open.
+pub(crate) fn bar<H: PostHost>(host: &H, cx: &mut Context<H>) -> Option<impl IntoElement + use<H>> {
+    let find = host.find.as_ref()?;
+    let prefix = H::NAME;
     let theme = UiTheme::read(cx).clone();
     let query = find.input.read(cx).value();
     let count = find.matches.len();
@@ -417,7 +416,7 @@ pub fn bar<H: FindHost>(
             .take(LISTED)
             .enumerate()
             .filter_map(|(at, post_id)| {
-                let post = host.find_post(post_id)?;
+                let post = host.shown_post(post_id)?;
                 let (before, hit, after) = snippet(&post.body, &query, options)
                     .unwrap_or_else(|| (String::new(), String::new(), post.body.to_string()));
                 let shown = at == find.current;

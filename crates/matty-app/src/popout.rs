@@ -43,7 +43,7 @@ use crate::send_online::Keep;
 use crate::settings::{PopOutPlace, SettingsChanged, SettingsStore, WindowGeometry};
 use crate::sidebar::ChannelKind;
 use crate::style::{self, TypeStyleExt as _};
-use crate::surface::PostEvent;
+use crate::surface::{PostEvent, PostHost as _};
 use crate::t;
 use crate::ui::{
     markdown::selection_root,
@@ -1531,7 +1531,7 @@ impl PopOutView {
                 view.set_link_preview(&url, card, cx);
             }
             if let Some((id, image)) = update.full_image.take() {
-                view.set_full_image(id, image, cx);
+                view.set_full_image(&id, image, cx);
             }
             if let Some(bytes) = update.max_file_size {
                 view.set_max_file_size(bytes);
@@ -2321,13 +2321,13 @@ impl PopOutView {
             ChannelEvent::Post(PostEvent::CancelUpload(id)) => return live.cancel_upload(id),
             ChannelEvent::Post(PostEvent::ViewImages(ids)) => {
                 for (id, image) in live.full_images(ids) {
-                    view.update(cx, |view, cx| view.set_full_image(id, image, cx));
+                    view.update(cx, |view, cx| view.set_full_image(&id, image, cx));
                 }
                 return;
             }
             ChannelEvent::Post(PostEvent::ViewOriginal(id)) => {
                 for (id, image) in live.original_images(std::slice::from_ref(id)) {
-                    view.update(cx, |view, cx| view.set_full_image(id, image, cx));
+                    view.update(cx, |view, cx| view.set_full_image(&id, image, cx));
                 }
                 return;
             }

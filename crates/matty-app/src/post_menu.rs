@@ -16,8 +16,8 @@ use crate::channel::{
 };
 use crate::flag::FlagTarget;
 use crate::menu_commands;
-use crate::post_row::PostHost;
 use crate::style::id;
+use crate::surface::PostHost;
 use crate::t;
 use crate::ui::menu::MenuItem;
 
@@ -195,31 +195,9 @@ fn offered(name: &str, at: At) -> bool {
         .is_none_or(|(places, _)| places.contains(&at))
 }
 
-/// The view a message's menu opens in.
-pub(crate) trait MenuHost: PostHost {
-    /// Where the menu opens and what the user may do with `post` there.
-    fn menu_place(&self, post: &Post, cx: &App) -> Place;
-
-    /// Does what the user picked for `post`.
-    fn menu_act(&mut self, post: &Post, act: Act, window: &mut Window, cx: &mut Context<Self>);
-
-    /// Shows `items` at `at`. `opened` has the text selected when the menu
-    /// opened, for Quote, and whether the hover toolbar opened it, which
-    /// then stays.
-    fn show_menu(
-        &mut self,
-        post: &Post,
-        opened: (String, bool),
-        items: Vec<MenuItem>,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    );
-}
-
 /// Opens `post`'s menu at `at`, with `first` (a link's or a file's own
 /// rows) ahead of it. The hover toolbar's More opens the same one.
-pub(crate) fn open<H: MenuHost>(
+pub(crate) fn open<H: PostHost>(
     host: &mut H,
     post: &Post,
     first: Vec<MenuItem>,
@@ -254,7 +232,7 @@ pub(crate) fn open<H: MenuHost>(
 }
 
 /// `post`'s menu as commands for the palette, the most used first.
-pub(crate) fn commands<H: MenuHost>(
+pub(crate) fn commands<H: PostHost>(
     view: &WeakEntity<H>,
     post: &Post,
     place: &Place,
@@ -270,11 +248,11 @@ fn prefix(at: At) -> &'static str {
     }
 }
 
-fn items<H: MenuHost>(view: &WeakEntity<H>, post: &Post, place: &Place, cx: &App) -> Vec<MenuItem> {
+fn items<H: PostHost>(view: &WeakEntity<H>, post: &Post, place: &Place, cx: &App) -> Vec<MenuItem> {
     grouped(rows(view, post, place, cx))
 }
 
-fn rows<H: MenuHost>(view: &WeakEntity<H>, post: &Post, place: &Place, cx: &App) -> Vec<Vec<Row>> {
+fn rows<H: PostHost>(view: &WeakEntity<H>, post: &Post, place: &Place, cx: &App) -> Vec<Vec<Row>> {
     let menu = Builder {
         view,
         post: &Rc::new(post.clone()),
@@ -337,7 +315,7 @@ struct Builder<'a, H> {
     cx: &'a App,
 }
 
-impl<H: MenuHost> Builder<'_, H> {
+impl<H: PostHost> Builder<'_, H> {
     fn id(&self, name: &str) -> SharedString {
         format!("{}.{name}", prefix(self.place.at)).into()
     }
@@ -1055,7 +1033,7 @@ impl<H: MenuHost> Builder<'_, H> {
 /// Asks where to save `text`, offering `name`, and writes it there, saying
 /// how it went as `done` puts it.
 #[cfg(not(target_family = "wasm"))]
-fn save_file<H: MenuHost>(
+fn save_file<H: PostHost>(
     name: &str,
     text: &str,
     post: &Post,

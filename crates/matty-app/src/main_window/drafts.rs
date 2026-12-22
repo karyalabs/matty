@@ -9,6 +9,7 @@ use std::sync::Arc;
 use gpui_kit::{App, Context, SharedString, Window};
 
 use super::MainWindow;
+use crate::surface::PostHost as _;
 use crate::ui::toast::Notice;
 
 /// How long "Draft deleted · Undo" stays.

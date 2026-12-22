@@ -452,6 +452,10 @@ impl UploadTray {
         self.uploads.is_empty()
     }
 
+    pub(crate) fn has(&self, id: &str) -> bool {
+        self.uploads.iter().any(|upload| upload.id == id)
+    }
+
     /// Open immediately. The subscription owns the current read, so
     /// replacing this preview also cancels its pending lightbox update.
     pub(crate) fn preview<V: 'static>(

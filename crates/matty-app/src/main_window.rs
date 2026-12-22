@@ -40,7 +40,7 @@ use crate::sidebar::{SidebarEvent, SidebarModel, SidebarView, Step};
 use crate::style::{
     self, TypeStyleExt as _, ghost_icon, glyph, metrics, muted_icon, one_line, row, scaled,
 };
-use crate::surface::PostEvent;
+use crate::surface::{PostEvent, PostHost as _};
 use crate::switcher::{Switcher, SwitcherEvent};
 use crate::teams::TeamsModel;
 use crate::threads::{ThreadsEvent, ThreadsModel, ThreadsView};
@@ -4758,7 +4758,7 @@ impl MainWindow {
                 .clone()
                 .update(cx, |pane, cx| pane.set_full_image(&id, image.clone(), cx));
             self.channel
-                .update(cx, |view, cx| view.set_full_image(id, image, cx));
+                .update(cx, |view, cx| view.set_full_image(&id, image, cx));
         }
         if let Some((file_id, state)) = update.download {
             self.on_download(file_id, state, cx);
@@ -7263,7 +7263,7 @@ impl MainWindow {
                     .map(|live| live.full_images(ids))
                     .unwrap_or_default();
                 for (id, image) in here {
-                    view.update(cx, |view, cx| view.set_full_image(id, image, cx));
+                    view.update(cx, |view, cx| view.set_full_image(&id, image, cx));
                 }
             }
             ChannelEvent::Post(PostEvent::ViewOriginal(id)) => {
@@ -7273,7 +7273,7 @@ impl MainWindow {
                     .map(|live| live.original_images(std::slice::from_ref(id)))
                     .unwrap_or_default();
                 for (id, image) in here {
-                    view.update(cx, |view, cx| view.set_full_image(id, image, cx));
+                    view.update(cx, |view, cx| view.set_full_image(&id, image, cx));
                 }
             }
             ChannelEvent::Post(PostEvent::Retry(post)) => {
@@ -11013,7 +11013,7 @@ impl MainWindow {
             self.right_pane_open
                 && self
                     .right_pane
-                    .update(cx, |pane, cx| pane.put_back(root, text, window, cx))
+                    .update(cx, |pane, cx| pane.put_back_reply(root, text, window, cx))
         };
         if !put_back {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.to_string()));

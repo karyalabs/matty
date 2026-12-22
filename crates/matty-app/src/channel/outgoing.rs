@@ -2,80 +2,20 @@
 //! [`crate::priority`] and [`crate::scheduled`].
 
 use gpui_icons::LucideIcon;
-use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
-    SharedString, Window,
-};
+use gpui_kit::{AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Window};
 
 use super::{
     ChannelCommand, ChannelEvent, ChannelView, Post, PostKind, PostStatus, format_bar, jump_date,
 };
 use crate::attachments::{PostFile, SendGate};
 use crate::confirm::Confirm;
-use crate::fields::TextEntity as _;
 use crate::menu_commands;
 use crate::priority::{Choice, Features};
-use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
 use crate::style::{actions_row, link_xs, muted_icon, one_line, outline, row};
 use crate::surface::PostEvent;
+use crate::surface::PostHost as _;
 use crate::t;
 use crate::ui::menu::MenuItem;
-
-/// The schedule dialog for a channel composer, already wired to it.
-pub(super) fn schedule_dialog(
-    window: &mut Window,
-    cx: &mut Context<ChannelView>,
-) -> (Entity<ScheduleDialog>, gpui_kit::Subscription) {
-    let dialog = cx.new(|cx| ScheduleDialog::new(window, cx).with_repeat(window, cx));
-    let subscription = cx.subscribe_in(
-        &dialog,
-        window,
-        |this: &mut ChannelView, _, event: &ScheduleDialogEvent, window, cx| {
-            let ScheduleDialogEvent::Confirm { at, weeks, .. } = event;
-            this.schedule_weekly(*at, *weeks, window, cx);
-        },
-    );
-    (dialog, subscription)
-}
-
-/// The dialog behind "Remind me → Custom…" (#1021): its pick sets the
-/// reminder for the post it was opened on.
-pub(super) fn remind_dialog(
-    window: &mut Window,
-    cx: &mut Context<ChannelView>,
-) -> (Entity<ScheduleDialog>, gpui_kit::Subscription) {
-    let dialog = cx.new(|cx| ScheduleDialog::new(window, cx).for_reminder());
-    let subscription = cx.subscribe(
-        &dialog,
-        |this: &mut ChannelView, _, event: &ScheduleDialogEvent, cx| {
-            let ScheduleDialogEvent::Confirm { at, .. } = event;
-            if let Some(post) = this.remind_post.take() {
-                cx.emit(
-                    PostEvent::Remind {
-                        post,
-                        at: crate::channel::RemindAt::At(at / 1000),
-                    }
-                    .into(),
-                );
-            }
-        },
-    );
-    (dialog, subscription)
-}
-
-impl ChannelView {
-    /// Opens the reminder dialog for `post`.
-    pub(super) fn pick_reminder(
-        &mut self,
-        post: SharedString,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.remind_post = Some(post);
-        self.remind_dialog
-            .update(cx, |dialog, cx| dialog.open(None, None, window, cx));
-    }
-}
 
 /// Mattermost asks before a channel-wide mention in a channel with more
 /// members than this (`Constants.NOTIFY_ALL_MEMBERS`).
@@ -373,42 +313,6 @@ static SECRET: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
 /// Whether `text` looks like it holds a secret (#1504).
 pub(crate) fn mentions_secret(text: &str) -> bool {
     SECRET.is_match(text)
-}
-
-/// "Send without a file?" (#1492).
-pub(crate) fn ask_no_file(id: &'static str) -> Confirm {
-    Confirm {
-        id: id.into(),
-        title: t!("chan-no-file-title"),
-        detail: t!("chan-no-file-description"),
-        cancel: t!("chan-no-file-back"),
-        action: t!("chan-no-file-send"),
-        ..Default::default()
-    }
-}
-
-/// "You just sent this" (#1537).
-pub(crate) fn ask_duplicate(id: &'static str) -> Confirm {
-    Confirm {
-        id: id.into(),
-        title: t!("chan-duplicate-title"),
-        detail: t!("chan-duplicate-description"),
-        cancel: t!("chan-no-file-back"),
-        action: t!("chan-duplicate-send"),
-        ..Default::default()
-    }
-}
-
-/// "This looks like a secret" (#1504).
-pub(crate) fn ask_secret(id: &'static str) -> Confirm {
-    Confirm {
-        id: id.into(),
-        title: t!("chan-secret-title"),
-        detail: t!("chan-secret-description"),
-        cancel: t!("chan-no-file-back"),
-        action: t!("chan-no-file-send"),
-        ..Default::default()
-    }
 }
 
 /// How long a message counts as just sent, for the duplicate check.
@@ -826,34 +730,6 @@ impl ChannelView {
             }
         })
     }
-    /// "Send without a file?" (#1492): the message mentions an
-    /// attachment and the tray is empty.
-    pub(super) fn no_attachment_dialog(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl gpui_kit::IntoElement + use<> {
-        ask_no_file("channel.no-file").ask(&self.no_attachment, window, cx, |this, window, cx| {
-            if let Some(text) = this.held_send.take() {
-                this.send_checked(text, window, cx);
-            }
-        })
-    }
-
-    /// "You just sent this" (#1537): sends past it to the other
-    /// questions.
-    pub(super) fn duplicate_dialog(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl gpui_kit::IntoElement + use<> {
-        ask_duplicate("channel.duplicate").ask(&self.duplicate, window, cx, |this, window, cx| {
-            if let Some(text) = this.held_send.take() {
-                this.send_past_duplicate(text, window, cx);
-            }
-        })
-    }
-
     /// "Share a link to a private message?" (#2035): Send anyway goes
     /// on to the other questions, Go back keeps the draft.
     pub(super) fn private_link_dialog(
@@ -914,74 +790,6 @@ impl ChannelView {
             if let (Some(text), Some((typed, meant))) = (this.held_send.take(), fix) {
                 let fixed: SharedString = fix_mention(&text, &typed, &meant).into();
                 this.send_past_mistyped(fixed, window, cx);
-            }
-        })
-    }
-
-    /// "Send to this channel?" (#1669): names the channel by its own
-    /// name, not one the user gave it, then sends past it to the secret
-    /// check, or schedules the message held for it.
-    pub(super) fn guard_dialog(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl gpui_kit::IntoElement + use<> {
-        use crate::t;
-        let name = self
-            .model
-            .as_ref()
-            .map(|model| model.name.to_string())
-            .unwrap_or_default();
-        // Asked by the rule for channels others read (#1812): say why.
-        let by_rule = self.model.as_ref().and_then(|model| {
-            let settings = crate::settings::get(cx);
-            (!settings.guards(&model.id)).then_some(model)
-        });
-        let description = match by_rule {
-            Some(model) if model.shared => t!("chan-guard-shared", channel = name.clone()),
-            Some(model) => t!(
-                "chan-guard-guests",
-                channel = name.clone(),
-                count = model.guests
-            ),
-            None => t!("chan-guard-description", channel = name.clone()),
-        };
-        Confirm {
-            id: "channel.guard".into(),
-            title: t!("chan-guard-title", channel = name.clone()),
-            detail: description,
-            cancel: t!("chan-no-file-back"),
-            action: t!("chan-guard-send"),
-            ..Default::default()
-        }
-        .ask(&self.send_guard, window, cx, |this, window, cx| match this
-            .held_schedule
-            .take()
-        {
-            Some(at) => this.schedule_past_guard(at, window, cx),
-            None => {
-                if let Some(text) = this.held_send.take() {
-                    this.send_past_guard(text, window, cx);
-                }
-            }
-        })
-    }
-
-    /// "This looks like a secret" (#1504): sends past it to the
-    /// attachment check, or schedules the message held for it.
-    pub(super) fn secret_dialog(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl gpui_kit::IntoElement + use<> {
-        ask_secret("channel.secret").ask(&self.secret_check, window, cx, |this, window, cx| {
-            match this.held_schedule.take() {
-                Some(at) => this.schedule_unchecked(at, window, cx),
-                None => {
-                    if let Some(text) = this.held_send.take() {
-                        this.send_past_secret(text, window, cx);
-                    }
-                }
             }
         })
     }
@@ -1467,12 +1275,7 @@ impl ChannelView {
         if text.trim().is_empty() {
             return;
         }
-        self._draft_task = None;
-        if let Some(cleared) = self.draft.sent(cx) {
-            cx.emit(PostEvent::SaveDraft(cleared).into());
-        }
-        self.composer.set_text("", window, cx);
-        self.draft_len = 0;
+        self.clear_draft(window, cx);
         cx.emit(ChannelEvent::SetDraftAside(text.to_string().into()));
         cx.notify();
     }
@@ -1502,12 +1305,7 @@ impl ChannelView {
             return;
         }
         let body: SharedString = body.to_string().into();
-        self._draft_task = None;
-        if let Some(cleared) = self.draft.sent(cx) {
-            cx.emit(PostEvent::SaveDraft(cleared).into());
-        }
-        self.composer.set_text("", window, cx);
-        self.draft_len = 0;
+        self.clear_draft(window, cx);
         cx.emit(ChannelEvent::HoldForOnline(body));
         cx.notify();
     }
@@ -1805,61 +1603,8 @@ impl ChannelView {
         )
     }
 
-    /// Acknowledges `post`, or takes the acknowledgement back.
-    pub(super) fn acknowledge(
-        &mut self,
-        post: SharedString,
-        acknowledged: bool,
-        cx: &mut Context<Self>,
-    ) {
-        cx.emit(PostEvent::Acknowledge { post, acknowledged }.into());
-    }
-
-    /// Schedules what the composer holds for `at` (ms) and clears it, as a
-    /// send does. Blank text, text over the limit, or files still
-    /// uploading stay in the composer.
-    pub(crate) fn schedule(&mut self, at: i64, window: &mut Window, cx: &mut Context<Self>) {
-        self.schedule_weekly(at, 1, window, cx);
-    }
-
-    /// Schedules the composer's message for `at` and the same time in
-    /// each of the next weeks, `weeks` in all (#1784).
-    pub(super) fn schedule_weekly(
-        &mut self,
-        at: i64,
-        weeks: u8,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.schedule_weeks = weeks;
-        if self.guarded(cx) {
-            self.held_send = None;
-            self.held_schedule = Some(at);
-            self.send_guard.open(window, cx);
-            return;
-        }
-        self.schedule_past_guard(at, window, cx);
-    }
-
-    /// Schedules past "Send to this channel?": the secret check, then the
-    /// message.
-    pub(super) fn schedule_past_guard(
-        &mut self,
-        at: i64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let text = self.composer.read(cx).value(cx);
-        if crate::settings::get(cx).secret_check && mentions_secret(&text) {
-            self.held_schedule = Some(at);
-            self.secret_check.open(window, cx);
-            return;
-        }
-        self.schedule_unchecked(at, window, cx);
-    }
-
     /// Schedules the composer's message past the secret check (#1504).
-    pub(super) fn schedule_unchecked(
+    pub(super) fn schedule_message(
         &mut self,
         at: i64,
         window: &mut Window,
@@ -1880,12 +1625,7 @@ impl ChannelView {
             if !self.tray.is_empty() {
                 return;
             }
-            self._draft_task = None;
-            if let Some(cleared) = self.draft.sent(cx) {
-                cx.emit(PostEvent::SaveDraft(cleared).into());
-            }
-            self.composer.set_text("", window, cx);
-            self.draft_len = 0;
+            self.clear_draft(window, cx);
             self.schedule_weeks = 1;
             cx.emit(ChannelEvent::HoldUntil { text: body, at });
             cx.notify();
@@ -1902,12 +1642,7 @@ impl ChannelView {
             .map(PostFile::from_upload)
             .map(|file| file.id)
             .collect();
-        self._draft_task = None;
-        if let Some(cleared) = self.draft.sent(cx) {
-            cx.emit(PostEvent::SaveDraft(cleared).into());
-        }
-        self.composer.set_text("", window, cx);
-        self.draft_len = 0;
+        self.clear_draft(window, cx);
         let priority = self.take_priority(cx);
         cx.emit(ChannelEvent::Schedule {
             text: body,
@@ -2418,6 +2153,7 @@ mod tests {
         );
     }
     use super::*;
+    use gpui_kit::{AppContext as _, Entity};
 
     #[test]
     fn a_mention_a_letter_off_a_member_is_caught_and_fixed() {
@@ -2571,15 +2307,31 @@ mod tests {
             requested_ack: true,
             ..Default::default()
         };
-        cx.update(|_, cx| {
-            let bar = crate::priority::ack_bar("p1", Some(&shown), true, Rc::new(|_, _, _| {}), cx);
-            assert!(bar.is_some(), "the Acknowledge bar shows");
-            view.update(cx, |view, cx| view.acknowledge("p1".into(), true, cx));
+        let id = cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                let post = Rc::make_mut(view.model.as_mut().unwrap())
+                    .posts
+                    .last_mut()
+                    .unwrap();
+                post.priority = Some(shown);
+                post.status = PostStatus::Sent;
+                let id = post.id.clone();
+                view.remeasure(cx);
+                id
+            })
         });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let button = cx.update(|window, _| {
+            use gpui_kit::test::TestWindowExt as _;
+            window
+                .find(crate::style::id!("post.post.{id}.ack"))
+                .bounds()
+        });
+        cx.simulate_click(button.center(), Default::default());
         assert_eq!(
             events.borrow().as_slice(),
             [ChannelEvent::Post(PostEvent::Acknowledge {
-                post: "p1".into(),
+                post: id,
                 acknowledged: true
             })]
         );

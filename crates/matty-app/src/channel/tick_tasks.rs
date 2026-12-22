@@ -11,6 +11,7 @@ use gpui_kit::{
 
 use super::{Post, PostKind, PostStatus, editable_now};
 use crate::style::{self, TypeStyleExt as _, actions_row, col, outline, primary};
+use crate::surface::PostHost;
 use crate::t;
 use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
@@ -183,15 +184,6 @@ impl Ticks {
     }
 }
 
-/// The view a message's tasks are ticked in: the channel, or a thread.
-pub(crate) trait TickHost: Sized + 'static {
-    fn ticks(&mut self) -> &mut Ticks;
-
-    /// Saves `body` as the text of the message `post`, unless offline or
-    /// too long.
-    fn save_ticked(&mut self, post: SharedString, body: SharedString, cx: &mut Context<Self>);
-}
-
 /// Whether the menu offers "Tick tasks…" on this post: the user's own
 /// sent message, still editable, with a checklist.
 pub(crate) fn can_tick(post: &Post, cx: &App) -> bool {
@@ -203,7 +195,7 @@ pub(crate) fn can_tick(post: &Post, cx: &App) -> bool {
 }
 
 /// Opens the dialog for `post`.
-pub(crate) fn start<H: TickHost>(
+pub(crate) fn start<H: PostHost>(
     host: &mut H,
     post: &Post,
     window: &mut Window,
@@ -215,7 +207,7 @@ pub(crate) fn start<H: TickHost>(
     let tasks = tasks(&post.body);
     let adding =
         cx.new(|cx| InputState::new(window, cx).placeholder(t!("chan-tick-tasks-add-placeholder")));
-    let ticks = host.ticks();
+    let ticks = &mut host.ticks;
     ticks.ticking = Some(Ticking {
         adding,
         post: post.id.clone(),
@@ -227,8 +219,8 @@ pub(crate) fn start<H: TickHost>(
     cx.notify();
 }
 
-fn save<H: TickHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>) {
-    let ticks = host.ticks();
+fn save<H: PostHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>) {
+    let ticks = &mut host.ticks;
     let Some(ticking) = ticks.ticking.take() else {
         return;
     };
@@ -241,12 +233,12 @@ fn save<H: TickHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>) {
     }
 }
 
-pub(crate) fn dialog<H: TickHost>(
+pub(crate) fn dialog<H: PostHost>(
     host: &mut H,
     window: &mut Window,
     cx: &mut Context<H>,
 ) -> impl IntoElement + use<H> {
-    let ticks = host.ticks();
+    let ticks = &mut host.ticks;
     let theme = UiTheme::read(cx).clone();
     let mut list = col(&theme, 2.)
         .id("tick-tasks.list")
@@ -264,7 +256,7 @@ pub(crate) fn dialog<H: TickHost>(
                     .checked(checked)
                     .on_change(cx.listener(move |this, &next, _, cx| {
                         if let Some(tick) = this
-                            .ticks()
+                            .ticks
                             .ticking
                             .as_mut()
                             .and_then(|ticking| ticking.ticks.get_mut(index))
@@ -301,7 +293,7 @@ pub(crate) fn dialog<H: TickHost>(
                 .child(
                     outline("tick-tasks.cancel", t!("chan-cancel")).on_click(cx.listener(
                         |this, _, window, cx| {
-                            let ticks = this.ticks();
+                            let ticks = &mut this.ticks;
                             ticks.ticking = None;
                             ticks.dialog.close(window, cx);
                         },

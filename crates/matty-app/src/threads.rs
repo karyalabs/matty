@@ -19,7 +19,7 @@ use crate::style::{
     self, TypeStyleExt as _, col, ghost_sm, glyph, id, link_sm, link_xs, metrics, muted_icon,
     one_line, outline_sm, scaled,
 };
-use crate::surface::PostEvent;
+use crate::surface::{PostEvent, PostHost as _};
 use crate::t;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},

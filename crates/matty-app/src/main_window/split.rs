@@ -25,6 +25,7 @@ use crate::right_pane::RightPaneContent;
 use crate::settings::SplitPlace;
 use crate::style::TypeStyleExt as _;
 use crate::surface::PostEvent;
+use crate::surface::PostHost as _;
 use crate::ui::{
     resizable::{PaneLimits, Resizable},
     theme::UiTheme,

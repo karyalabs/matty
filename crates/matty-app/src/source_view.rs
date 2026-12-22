@@ -20,7 +20,7 @@ pub fn fenced(body: &str) -> String {
 /// text while it is open. `wide`, it is a message's tables and code
 /// blocks (#1664), shown rendered across most of the window instead.
 pub fn source_dialog(
-    id: &'static str,
+    id: SharedString,
     handle: &DialogHandle,
     body: Option<&SharedString>,
     wide: bool,

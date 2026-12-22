@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::channel::ChannelView;
 use crate::live::Live;
 use crate::settings::SettingsStore;
+use crate::surface::PostHost as _;
 
 /// One message waiting for its reader to come online.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

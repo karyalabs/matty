@@ -13,14 +13,17 @@ use gpui_kit::{
     Pixels, Point, SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 
+use crate::burn::BurnRequest;
 use crate::channel::{
-    Post, PostKind, PostStatus, copy_prefix, message_density, post_editor, post_markers, post_time,
-    queued, queued_marker, quick_reaction_buttons, reaction_tooltip,
+    Post, PostKind, PostStatus, copy_prefix, message_density, pin_icon, post_editor, post_markers,
+    post_time, queued, queued_marker, quick_reaction_buttons, reaction_tooltip, save_icon,
 };
-use crate::interactive::{ActionChoice, Menus};
+use crate::interactive::Menus;
+use crate::post_menu::{self, Act};
 use crate::style::{
     self, TypeStyleExt as _, ghost_icon, glyph, id, link_sm, muted_icon, outline_sm, row,
 };
+use crate::surface::{PostEvent, PostHost};
 use crate::t;
 use crate::ui::menu::MenuItem;
 use crate::ui::{
@@ -31,148 +34,6 @@ use crate::ui::{
     message::{Message, MessageHighlight, MessageStatus, message_action, message_actions},
     theme::UiTheme,
 };
-
-/// What a row's controls do in the pane that shows it.
-pub(crate) trait PostHost: crate::channel::CopyHost + Sized + 'static {
-    /// The start of the row's element ids: `post` in the channel, `thread`
-    /// in the thread pane.
-    const PREFIX: &'static str;
-
-    /// Sends a failed post again.
-    fn retry_post(&mut self, id: SharedString, cx: &mut Context<Self>);
-    /// Deletes a failed post, or dismisses an ephemeral one.
-    fn discard_post(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>);
-    /// Adds or removes the user's `emoji` on post `id`.
-    fn react_to(&mut self, id: SharedString, emoji: SharedString, cx: &mut Context<Self>);
-    /// Opens the emoji picker to react to post `id` beside `at`, the
-    /// pointer on the button that asked for it, or closes it when it is
-    /// already open for `id`.
-    fn pick_reaction(
-        &mut self,
-        id: SharedString,
-        at: Option<Point<Pixels>>,
-        cx: &mut Context<Self>,
-    );
-    /// Opens the emoji picker for the post being edited, `id`, beside `at`,
-    /// or closes it when it is already open for it; a pick goes into the
-    /// edit box.
-    fn pick_edit_emoji(
-        &mut self,
-        id: SharedString,
-        at: Option<Point<Pixels>>,
-        cx: &mut Context<Self>,
-    );
-    /// Whether the user may react to posts here; a moderated channel can
-    /// take that away.
-    fn may_react(&self) -> bool {
-        true
-    }
-    /// Whether `post`'s right-click menu is open, which holds the same
-    /// actions as its hover bar: the bar hides meanwhile (#2148).
-    fn context_menu_on(&self, _post: &str, _cx: &App) -> bool {
-        false
-    }
-    /// Whether the pane's post menu or a post's reaction picker is open,
-    /// which hides the toolbar's tooltips so they don't sit over it.
-    fn post_menu_open(&self, cx: &App) -> bool;
-    /// Opens the More menu for `post` at `at`.
-    fn open_post_menu_at(
-        &mut self,
-        post: &Post,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    );
-    /// Opens a link in a post's text.
-    fn open_post_link(&mut self, url: SharedString, cx: &mut Context<Self>);
-    /// Asks before opening a link whose text names another site (#1644).
-    fn confirm_link(
-        &mut self,
-        url: SharedString,
-        mismatch: crate::link_check::Mismatch,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    );
-    /// Opens the right-click menu of post `id` for a link `url` in its
-    /// text: [`link_items`] first, then the post's own menu (#757).
-    fn open_link_menu(
-        &mut self,
-        id: SharedString,
-        url: SharedString,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    );
-    /// Opens or downloads one of a post's files.
-    fn open_post_file(&mut self, file: SharedString, cx: &mut Context<Self>);
-    /// Copies a public link to one of a post's files.
-    fn copy_post_file_link(&mut self, file: SharedString, cx: &mut Context<Self>);
-    /// Copies one of a post's images at full resolution (`copy_image`
-    /// once the original is here).
-    fn copy_post_image(&mut self, file: SharedString, cx: &mut Context<Self>);
-    /// Opens the right-click menu of post `id` for its `file`:
-    /// [`file_items`] first, then the post's own menu.
-    fn open_file_menu(
-        &mut self,
-        id: SharedString,
-        file: SharedString,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    );
-    /// Reveals a burn-on-read post, which starts its countdown.
-    fn reveal_post(&mut self, id: SharedString, cx: &mut Context<Self>);
-    /// Asks to burn a burn-on-read post now: for the reader, or for
-    /// everyone when `mine`.
-    fn burn_post_now(&mut self, id: SharedString, mine: bool, cx: &mut Context<Self>);
-    /// Opens a post the client can't draw in the browser.
-    fn open_in_browser(&mut self, post: SharedString, cx: &mut Context<Self>);
-    /// Opens the image viewer at a post's `index`th file image.
-    fn open_post_image(
-        &mut self,
-        post: &Post,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    );
-    /// Opens the image viewer at a linked image of a post.
-    fn open_linked_post_image(
-        &mut self,
-        post: &Post,
-        url: SharedString,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    );
-    /// Acknowledges a priority post, or takes the acknowledgement back.
-    fn acknowledge_post(&mut self, post: SharedString, acknowledged: bool, cx: &mut Context<Self>);
-    /// Runs an attachment button or menu choice.
-    fn run_post_action(&mut self, choice: ActionChoice, cx: &mut Context<Self>);
-    /// Shows a quoted post in its channel.
-    fn jump_to_post(&mut self, channel: SharedString, post: SharedString, cx: &mut Context<Self>);
-    /// Takes the link preview off the user's own post `post`.
-    fn remove_link_preview(&mut self, post: SharedString, cx: &mut Context<Self>);
-    /// Collapses or expands a post's link previews.
-    fn collapse_post_previews(
-        &mut self,
-        post: SharedString,
-        collapsed: bool,
-        cx: &mut Context<Self>,
-    );
-    /// Leaves the inline editor without saving.
-    fn cancel_post_edit(&mut self, window: &mut Window, cx: &mut Context<Self>);
-    /// Saves the inline editor's text.
-    fn save_post_edit(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>);
-    /// Takes `file` off the post being edited; it goes when the edit is
-    /// saved, as in Mattermost's edit box. A file the edit added is
-    /// dropped and stops uploading.
-    fn remove_edit_file(&mut self, file: SharedString, cx: &mut Context<Self>);
-    /// Opens the edit history of the user's post `id`.
-    fn open_edit_history(&mut self, id: SharedString, cx: &mut Context<Self>);
-    /// Opens the file picker to add files to the post being edited.
-    fn attach_edit_files(&mut self, window: &mut Window, cx: &mut Context<Self>);
-    /// Uploads a file added to the edit box again after it failed.
-    fn retry_edit_upload(&mut self, file: SharedString, cx: &mut Context<Self>);
-}
 
 /// The ids of the post's files an edit keeps, when it removed or added
 /// any; None leaves the post's files alone.
@@ -473,7 +334,9 @@ pub(crate) fn post_message<H: PostHost>(
             let (view, id) = (view.clone(), id.clone());
             move |emoji, _, cx| {
                 let emoji = emoji.clone();
-                with(&view, cx, |this, cx| this.react_to(id.clone(), emoji, cx))
+                with(&view, cx, |this, cx| {
+                    this.toggle_reaction(id.clone(), emoji, cx)
+                })
             }
         })
         .children(parts.above_body);
@@ -509,8 +372,14 @@ pub(crate) fn post_message<H: PostHost>(
             burn,
             crate::channel::now_ms(),
             move |_, cx| {
-                with(&burn_view, cx, |this, cx| {
-                    this.burn_post_now(burn_id.clone(), mine, cx)
+                with(&burn_view, cx, |_, cx| {
+                    cx.emit(
+                        PostEvent::Burn(BurnRequest::Now {
+                            post: burn_id.clone(),
+                            mine,
+                        })
+                        .into(),
+                    )
                 })
             },
             cx,
@@ -522,8 +391,8 @@ pub(crate) fn post_message<H: PostHost>(
         let (history, history_id) = (view.clone(), id.clone());
         let open_history = post.mine.then(|| {
             Rc::new(move |_: &mut Window, cx: &mut App| {
-                with(&history, cx, |this, cx| {
-                    this.open_edit_history(history_id.clone(), cx)
+                with(&history, cx, |_, cx| {
+                    cx.emit(PostEvent::OpenEditHistory(history_id.clone()).into())
                 })
             }) as crate::channel::OpenEditHistory
         });
@@ -542,8 +411,14 @@ pub(crate) fn post_message<H: PostHost>(
         post.priority.as_ref(),
         post.status == PostStatus::Sent,
         Rc::new(move |acknowledged, _, cx| {
-            with(&ack_view, cx, |this, cx| {
-                this.acknowledge_post(ack_post.clone(), acknowledged, cx)
+            with(&ack_view, cx, |_, cx| {
+                cx.emit(
+                    PostEvent::Acknowledge {
+                        post: ack_post.clone(),
+                        acknowledged,
+                    }
+                    .into(),
+                )
             })
         }),
         cx,
@@ -757,8 +632,8 @@ fn edit_box<H: PostHost>(
         editor,
         files,
         crate::channel::EditTools { attach, emoji },
-        move |window, cx| with(&cancel, cx, |this, cx| this.cancel_post_edit(window, cx)),
-        move |text, window, cx| with(&save, cx, |this, cx| this.save_post_edit(text, window, cx)),
+        move |window, cx| with(&cancel, cx, |this, cx| this.cancel_edit(window, cx)),
+        move |text, window, cx| with(&save, cx, |this, cx| this.save_edit(text, window, cx)),
         cx,
     )
     .into_any_element()
@@ -834,7 +709,11 @@ fn body<H: PostHost>(
             element_id::<H>(id, "reveal"),
             &post.author,
             crate::priority::Features::read(cx).burn_on_read,
-            move |_, cx| with(&view, cx, |this, cx| this.reveal_post(reveal.clone(), cx)),
+            move |_, cx| {
+                with(&view, cx, |_, cx| {
+                    cx.emit(PostEvent::Burn(BurnRequest::Reveal(reveal.clone())).into())
+                })
+            },
             cx,
         );
     }
@@ -871,8 +750,8 @@ fn body<H: PostHost>(
             let history_id = id.clone();
             crate::links::EditedMark::new(post.mine.then(|| {
                 let open: crate::links::OpenHistory = std::sync::Arc::new(move |_, cx| {
-                    with(&history, cx, |this, cx| {
-                        this.open_edit_history(history_id.clone(), cx)
+                    with(&history, cx, |_, cx| {
+                        cx.emit(PostEvent::OpenEditHistory(history_id.clone()).into())
                     })
                 });
                 open
@@ -957,7 +836,9 @@ fn unsupported_card<H: PostHost>(
                         t!("chan-open-in-browser"),
                     )
                     .on_click(move |_, _, cx| {
-                        with(&view, cx, |this, cx| this.open_in_browser(open.clone(), cx))
+                        with(&view, cx, |_, cx| {
+                            cx.emit(PostEvent::OpenInBrowser(open.clone()).into())
+                        })
                     }),
                 ),
         )
@@ -1047,7 +928,6 @@ pub(crate) fn author_status(prefix: &str, post: &Post, cx: &App) -> Option<AnyEl
 pub(crate) fn hover_actions<H: PostHost>(
     view: &WeakEntity<H>,
     post: &Post,
-    extra: Vec<AnyElement>,
     cx: &App,
 ) -> AnyElement {
     let id = post.id.clone();
@@ -1094,7 +974,7 @@ pub(crate) fn hover_actions<H: PostHost>(
             &id,
             move |emoji, cx| {
                 with(&quick_view, cx, |this, cx| {
-                    this.react_to(quick_id.clone(), emoji, cx)
+                    this.toggle_reaction(quick_id.clone(), emoji, cx)
                 })
             },
             cx,
@@ -1128,7 +1008,7 @@ pub(crate) fn hover_actions<H: PostHost>(
                     .debug_selector(move || selector.clone()),
                 )
             })
-            .children(extra);
+            .children(chosen_actions(view, post, menu_open, cx));
     }
     let (tip, label, button) = tipped("more", t!("chan-more-actions"), LucideIcon::Ellipsis, cx);
     let (more_view, more_post) = (view.clone(), Rc::new(post.clone()));
@@ -1142,36 +1022,85 @@ pub(crate) fn hover_actions<H: PostHost>(
                 .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
                     let at = event.position();
                     with(&more_view, cx, |this, cx| {
-                        this.open_post_menu_at(&more_post, at, window, cx)
+                        post_menu::open(this, &more_post, Vec::new(), true, at, window, cx)
                     })
                 }),
         ))
         .into_any_element()
 }
 
-/// A toolbar button that `extra` can hold: `label` as tooltip, unless the
-/// post menu is open.
-pub(crate) fn extra_action<H: PostHost>(
+/// The toolbar buttons the user chose (#1663, #1674): save unless turned
+/// off, and forward, copy link, mark as unread and pin when turned on. The
+/// channel has Reply too; in the thread pane the thread is open already.
+fn chosen_actions<H: PostHost>(
     view: &WeakEntity<H>,
-    post: &SharedString,
-    part: &str,
-    icon: LucideIcon,
-    label: SharedString,
-    on_click: impl Fn(&mut H, &mut Window, &mut Context<H>) + 'static,
+    post: &Post,
+    menu_open: bool,
     cx: &App,
-) -> AnyElement {
-    let menu_open = view
-        .upgrade()
-        .is_some_and(|host| host.read(cx).post_menu_open(cx));
-    let view = view.clone();
-    style::tipped_when(
-        !menu_open,
-        element_id::<H>(post, &format!("{part}.tip")),
-        label.clone(),
-        message_action(element_id::<H>(post, part), icon, label, cx)
-            .on_click(move |_, window, cx| with(&view, cx, |this, cx| on_click(this, window, cx))),
-    )
-    .into_any_element()
+) -> Vec<AnyElement> {
+    let buttons = crate::settings::get(cx).hover_buttons;
+    let button = |part: &str, icon: LucideIcon, label: SharedString, act: fn() -> Act| {
+        let (view, id) = (view.clone(), post.id.clone());
+        let button = message_action(element_id::<H>(&id, part), icon, label.clone(), cx);
+        style::tipped_when(
+            !menu_open,
+            element_id::<H>(&id, &format!("{part}.tip")),
+            label,
+            button.on_click(move |_, window, cx| {
+                with(&view, cx, |this, cx| {
+                    if let Some(post) = this.shown_post(&id).cloned() {
+                        this.menu_act(&post, act(), window, cx);
+                    }
+                })
+            }),
+        )
+        .into_any_element()
+    };
+    let reply = t!("chan-reply-in-thread");
+    let pin = if post.pinned {
+        t!("chan-unpin")
+    } else {
+        t!("chan-pin")
+    };
+    let save = if post.saved {
+        t!("chan-unsave")
+    } else {
+        t!("chan-save")
+    };
+    [
+        (buttons.reply && H::REPLIES).then(|| {
+            button("reply", LucideIcon::MessageSquareReply, reply, || {
+                Act::Reply
+            })
+        }),
+        buttons.forward.then(|| {
+            button("forward", LucideIcon::Forward, t!("chan-forward"), || {
+                Act::Forward
+            })
+        }),
+        buttons.copy_link.then(|| {
+            button("copy-link", LucideIcon::Link, t!("chan-copy-link"), || {
+                Act::CopyLink
+            })
+        }),
+        buttons.mark_unread.then(|| {
+            button(
+                "unread",
+                LucideIcon::MailOpen,
+                t!("chan-mark-unread"),
+                || Act::Unread,
+            )
+        }),
+        buttons
+            .pin
+            .then(|| button("pin", pin_icon(post.pinned), pin, || Act::Pin)),
+        buttons
+            .save
+            .then(|| button("save", save_icon(post.saved), save, || Act::Save)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// A link's own menu items (#757): open it, copy it, then a separator

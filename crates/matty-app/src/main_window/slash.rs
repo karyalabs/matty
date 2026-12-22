@@ -9,6 +9,7 @@ use gpui_kit::{Context, Window};
 
 use super::{MainWindow, settings_pages::COLLAPSE_PREVIEWS};
 use crate::slash::Request;
+use crate::surface::PostHost as _;
 
 impl MainWindow {
     /// Does what a composer's slash command asks.

@@ -8,6 +8,7 @@ use gpui_kit::{Context, Window};
 
 use super::{Ask, Content, PopOutView};
 use crate::slash::Request;
+use crate::surface::PostHost as _;
 
 impl PopOutView {
     /// Does what the composer's slash command asks.

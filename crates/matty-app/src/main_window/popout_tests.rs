@@ -19,6 +19,7 @@ use crate::popout::{Host, PopOutView, Target};
 use crate::right_pane::RightPaneEvent;
 use crate::settings::{SavedAccount, Settings};
 use crate::surface::PostEvent;
+use crate::surface::PostHost as _;
 
 const HERE: &str = "http://localhost";
 const ELSEWHERE: &str = "http://elsewhere";
