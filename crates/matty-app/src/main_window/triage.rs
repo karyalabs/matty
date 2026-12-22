@@ -19,10 +19,7 @@ impl MainWindow {
         let mut destination = self.unread_destination(step, cx);
         match destination {
             Some(Destination::Channel(id)) => return self.triage_to(id, window, cx),
-            Some(Destination::Threads) => {
-                self.walked(THREADS_ID.into(), cx);
-                return self.show_threads(cx);
-            }
+            Some(Destination::Threads) => return self.triage_to_threads(cx),
             _ => {}
         }
         if let Some(Destination::Team(..)) = destination {
@@ -43,7 +40,33 @@ impl MainWindow {
         if let Some(id) = wrapped {
             self.triage_walk.clear();
             self.triage_to(id, window, cx);
+        } else if self.threads_wait(cx) {
+            self.triage_to_threads(cx);
         }
+    }
+
+    /// Opens Threads on the walk; coming to it a second time starts the
+    /// walk over.
+    fn triage_to_threads(&mut self, cx: &mut Context<Self>) {
+        if self.has_walked(THREADS_ID, cx) {
+            self.triage_walk.clear();
+        }
+        self.walked(THREADS_ID.into(), cx);
+        self.show_threads(cx);
+    }
+
+    /// Whether this team has unread threads and Threads is not open.
+    fn threads_wait(&self, cx: &gpui_kit::App) -> bool {
+        let shown = self.sidebar.read(cx).shown();
+        shown.unread_threads.max(shown.thread_mentions) > 0 && !self.threads_open
+    }
+
+    /// Whether this walk reached `id` in the team on screen.
+    fn has_walked(&self, id: &str, cx: &gpui_kit::App) -> bool {
+        let team = self.current_team(cx);
+        self.triage_walk
+            .iter()
+            .any(|(in_team, seen)| *in_team == team && seen.as_ref() == id)
     }
 
     /// Where the next (or previous) unread step goes, in the one order the
@@ -57,19 +80,10 @@ impl MainWindow {
     /// keeps the walk from moving on.
     pub(super) fn unread_destination(&self, step: Step, cx: &gpui_kit::App) -> Option<Destination> {
         let shown = self.sidebar.read(cx).shown();
-        let team = self.current_team(cx);
-        let walked = |id: &str| {
-            self.triage_walk
-                .iter()
-                .any(|(in_team, seen)| *in_team == team && seen.as_ref() == id)
-        };
-        if let Some(id) = shown.next_unread(step, |id| walked(id)) {
+        if let Some(id) = shown.next_unread(step, |id| self.has_walked(id, cx)) {
             return Some(Destination::Channel(id));
         }
-        if shown.unread_threads.max(shown.thread_mentions) > 0
-            && !self.threads_open
-            && !walked(THREADS_ID)
-        {
+        if self.threads_wait(cx) && !self.has_walked(THREADS_ID, cx) {
             return Some(Destination::Threads);
         }
         if let Some(team) = self.unread_team(step, cx) {
@@ -78,7 +92,10 @@ impl MainWindow {
         if let Some(index) = self.unread_server(step, cx) {
             return Some(Destination::Server(index));
         }
-        shown.next_unread(step, |_| false).map(Destination::Channel)
+        shown
+            .next_unread(step, |_| false)
+            .map(Destination::Channel)
+            .or_else(|| self.threads_wait(cx).then_some(Destination::Threads))
     }
 
     /// Notes that this walk reached `id` in the team on screen.
@@ -286,6 +303,42 @@ fn next_unread_team<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With every channel read, a walk that was in Threads already comes
+    /// round to it again, and the end of a channel still offers it.
+    #[gpui_kit::test]
+    fn the_walk_comes_back_to_unread_threads(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::test_support::init);
+        let window = cx.add_window(MainWindow::new);
+        window
+            .update(cx, |main, window, cx| {
+                let general = SharedString::from("general");
+                main.selected_channel = Some(general.clone());
+                main.sidebar.update(cx, |sidebar, cx| {
+                    let mut model = crate::preview::sidebar();
+                    for row in model.categories.iter_mut().flat_map(|c| &mut c.rows) {
+                        row.unread = false;
+                        row.mentions = 0;
+                    }
+                    model.unread_threads = 1;
+                    sidebar.set_model(model, cx);
+                });
+                for _ in 0..2 {
+                    main.offer_next_unread(cx);
+                    assert_eq!(
+                        main.next_unread_offer(cx).map(|next| next.name),
+                        Some(t!("sidebar-threads"))
+                    );
+                    main.step_unread(Step::Next, window, cx);
+                    assert!(main.threads_open);
+                    // In Threads there is nowhere else to go.
+                    assert_eq!(main.unread_destination(Step::Next, cx), None);
+                    main.open_channel(general.clone(), window, cx);
+                    assert!(!main.threads_open);
+                }
+            })
+            .unwrap();
+    }
 
     #[test]
     fn triage_moves_to_the_nearest_team_with_unreads() {
