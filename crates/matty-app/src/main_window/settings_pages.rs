@@ -2987,7 +2987,12 @@ impl MainWindow {
         rows.into_iter()
             .map(|(name, id, here)| {
                 let row_id: SharedString = format!("preferences.own-choices.{id}").into();
-                let choices = right_pane::own_choices(&id, cx);
+                let choices = (right_pane::own_choices(&id, cx).into_iter())
+                    .map(|c| profile::PersonChoice {
+                        label: c.label,
+                        undo: c.undo,
+                    })
+                    .collect();
                 let channel: SharedString = id.into();
                 let open = here.then(|| {
                     outline_sm(id!("{row_id}.open"), t!("prefs-own-choices-open")).on_click(
@@ -2996,7 +3001,6 @@ impl MainWindow {
                         }),
                     )
                 });
-                let choices = choices.into_iter().map(|c| (c.label, c.undo)).collect();
                 choice_row(row_id, name, t!("prefs-own-choices"), choices, open, cx)
             })
             .collect()
@@ -3019,9 +3023,7 @@ impl MainWindow {
         rows.sort_by_key(|row| row.0.to_lowercase());
         rows.into_iter()
             .filter_map(|(name, id)| {
-                let choices: Vec<_> = (profile::person_choices(&id, cx).into_iter())
-                    .map(|choice| (choice.label, choice.undo))
-                    .collect();
+                let choices = profile::person_choices(&id, cx);
                 let row_id = format!("preferences.people-choices.{id}").into();
                 let label = t!("prefs-people-choices");
                 (!choices.is_empty()).then(|| choice_row(row_id, name, label, choices, None, cx))
@@ -4691,15 +4693,15 @@ fn choice_row(
     id: SharedString,
     name: SharedString,
     also: SharedString,
-    choices: Vec<(SharedString, Rc<dyn Fn(&mut App)>)>,
+    choices: Vec<profile::PersonChoice>,
     open: Option<Button>,
     cx: &mut Context<MainWindow>,
 ) -> Row {
-    let summary: Vec<String> = choices.iter().map(|(label, _)| label.to_string()).collect();
+    let summary: Vec<String> = choices.iter().map(|c| c.label.to_string()).collect();
     let reset = ghost_sm(id!("{id}.reset"), t!("prefs-own-choices-reset")).on_click(cx.listener(
         move |_, _, _, cx| {
-            for (_, undo) in &choices {
-                undo(cx);
+            for choice in &choices {
+                (choice.undo)(cx);
             }
             cx.notify();
         },

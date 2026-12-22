@@ -26,8 +26,8 @@ use crate::fields::TextEntity as _;
 use crate::priority::{Choice, Features};
 use crate::settings::ClockFormat;
 use crate::style::{
-    self, TypeStyleExt as _, actions_row, closes, col, ghost_icon, id, metrics, muted_icon,
-    outline, primary, scaled,
+    self, TypeStyleExt as _, actions_row, cancel, col, ghost_icon, id, metrics, muted_icon,
+    primary, scaled,
 };
 use crate::t;
 use crate::ui::select::SelectState;
@@ -577,10 +577,11 @@ impl Render for ScheduleDialog {
             }))
             .child(
                 actions_row(&theme)
-                    .child(
-                        outline("schedule.cancel", t!("schedule-cancel"))
-                            .on_click(closes(&self.handle)),
-                    )
+                    .child(cancel(
+                        "schedule.cancel",
+                        t!("schedule-cancel"),
+                        &self.handle,
+                    ))
                     .child(
                         primary(
                             "schedule.save",

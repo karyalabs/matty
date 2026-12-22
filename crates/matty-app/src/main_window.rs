@@ -4372,7 +4372,7 @@ impl MainWindow {
     fn finish_sign_in(
         &mut self,
         server: String,
-        signing_in: impl std::future::Future<Output = Result<crate::live::Session, SignInFailure>>
+        signing_in: impl std::future::Future<Output = Result<matty_api::SignedIn, SignInFailure>>
         + 'static,
         view: &Entity<LoginView>,
         window: &mut Window,

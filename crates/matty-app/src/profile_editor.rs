@@ -85,9 +85,7 @@ impl ProfileFields {
             email: changed(&self.email, &before.email)
                 .filter(|_| before.email_editable)
                 .map(|email| email.to_lowercase()),
-            password: None,
-            timezone: None,
-            props: None,
+            ..ProfilePatch::default()
         }
     }
 }
@@ -215,6 +213,39 @@ pub fn picture_problem(path: &std::path::Path) -> Option<SharedString> {
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     (!PICTURE_TYPES.contains(&extension.as_str())).then(|| t!("profile-picture-type"))
+}
+
+/// Asks for an image file and hands `done` its bytes and name, or why it
+/// can't be used: `wrong_type` for one the server doesn't take.
+pub(crate) fn pick_image<V: 'static>(
+    prompt: SharedString,
+    wrong_type: SharedString,
+    done: impl FnOnce(&mut V, Result<(Vec<u8>, String), SharedString>, &mut Context<V>) + 'static,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) {
+    let chosen = crate::attachments::choose_files(false, Some(prompt), cx);
+    cx.spawn_in(window, async move |this, cx| {
+        let Some(file) = chosen.await.into_iter().next() else {
+            return;
+        };
+        let name = file.file_name().unwrap_or_else(|| "picture".into());
+        let picked = if picture_problem(std::path::Path::new(&name)).is_some() {
+            Err(wrong_type)
+        } else {
+            cx.background_executor()
+                .spawn(async move { file.read() })
+                .await
+                .map(|bytes| (bytes, name))
+                .map_err(|_| t!("profile-picture-unreadable"))
+        };
+        this.update(cx, |this, cx| {
+            done(this, picked, cx);
+            cx.notify();
+        })
+        .ok();
+    })
+    .detach();
 }
 
 struct Inputs {
@@ -426,41 +457,22 @@ impl ProfileEditor {
 
     /// Asks for an image file and sends it as the new picture.
     fn pick_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen =
-            crate::attachments::choose_files(false, Some(t!("profile-picture-prompt")), cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let Some(file) = chosen.await.into_iter().next() else {
-                return;
-            };
-            let name = file.file_name().unwrap_or_else(|| "picture".into());
-            if let Some(problem) = picture_problem(std::path::Path::new(&name)) {
-                this.update(cx, |this, cx| {
-                    this.picture_error = Some(problem);
-                    cx.notify();
-                })
-                .ok();
-                return;
-            }
-            let bytes = cx
-                .background_executor()
-                .spawn(async move { file.read() })
-                .await;
-            this.update(cx, |this, cx| {
-                match bytes {
-                    Ok(bytes) => {
-                        this.picture_error = None;
-                        this.before.custom_picture = true;
-                        cx.emit(Request::SetPicture {
-                            picture: Some((bytes, name)),
-                        });
-                    }
-                    Err(_) => this.picture_error = Some(t!("profile-picture-unreadable")),
+        pick_image(
+            t!("profile-picture-prompt"),
+            t!("profile-picture-type"),
+            |this: &mut Self, picked, cx| match picked {
+                Ok(picture) => {
+                    this.picture_error = None;
+                    this.before.custom_picture = true;
+                    cx.emit(Request::SetPicture {
+                        picture: Some(picture),
+                    });
                 }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+                Err(problem) => this.picture_error = Some(problem),
+            },
+            window,
+            cx,
+        );
     }
 
     fn remove_picture(&mut self, cx: &mut Context<Self>) {
@@ -532,17 +544,13 @@ impl ProfileEditor {
     fn typed(&self, cx: &gpui_kit::App) -> ProfileFields {
         let value = |input: &Entity<InputState>| input.read(cx).value().to_string();
         ProfileFields {
-            user_id: self.before.user_id.clone(),
-            custom_picture: self.before.custom_picture,
             first_name: value(&self.inputs.first_name),
             last_name: value(&self.inputs.last_name),
             nickname: value(&self.inputs.nickname),
             position: value(&self.inputs.position),
             username: value(&self.inputs.username),
             email: value(&self.inputs.email),
-            email_editable: self.before.email_editable,
-            sign_in: self.before.sign_in.clone(),
-            locks: self.before.locks,
+            ..self.before.clone()
         }
     }
 
@@ -615,6 +623,23 @@ impl ProfileEditor {
             .when(note, |locked| {
                 locked.child(div().muted(theme).child(t!("profile-handled-externally")))
             })
+    }
+
+    /// [`Self::field`], or [`Self::locked`] with `saved` when `locked`.
+    fn unless_locked(
+        locked: bool,
+        id: &'static str,
+        input: &Entity<InputState>,
+        label: SharedString,
+        saved: &str,
+        description: Option<SharedString>,
+        theme: &UiTheme,
+    ) -> gpui_kit::AnyElement {
+        if locked {
+            Self::locked(label, saved.to_owned(), true, theme).into_any_element()
+        } else {
+            Self::field(id, input, label, description).into_any_element()
+        }
     }
 
     fn field(
@@ -696,57 +721,33 @@ impl Render for ProfileEditor {
                                 None,
                             )))
                     })
-                    .map(|fields| {
-                        if locks.nickname {
-                            fields.child(Self::locked(
-                                t!("profile-nickname"),
-                                self.before.nickname.clone(),
-                                true,
-                                &theme,
-                            ))
-                        } else {
-                            fields.child(Self::field(
-                                "profile.edit.nickname",
-                                &self.inputs.nickname,
-                                t!("profile-nickname"),
-                                None,
-                            ))
-                        }
-                    })
-                    .map(|fields| {
-                        if locks.position {
-                            fields.child(Self::locked(
-                                t!("profile-position"),
-                                self.before.position.clone(),
-                                true,
-                                &theme,
-                            ))
-                        } else {
-                            fields.child(Self::field(
-                                "profile.edit.position",
-                                &self.inputs.position,
-                                t!("profile-position"),
-                                Some(t!("profile-position-hint")),
-                            ))
-                        }
-                    })
-                    .map(|fields| {
-                        if locks.username {
-                            fields.child(Self::locked(
-                                t!("profile-username"),
-                                self.before.username.clone(),
-                                true,
-                                &theme,
-                            ))
-                        } else {
-                            fields.child(Self::field(
-                                "profile.edit.username",
-                                &self.inputs.username,
-                                t!("profile-username"),
-                                Some(username_hint),
-                            ))
-                        }
-                    })
+                    .child(Self::unless_locked(
+                        locks.nickname,
+                        "profile.edit.nickname",
+                        &self.inputs.nickname,
+                        t!("profile-nickname"),
+                        &self.before.nickname,
+                        None,
+                        &theme,
+                    ))
+                    .child(Self::unless_locked(
+                        locks.position,
+                        "profile.edit.position",
+                        &self.inputs.position,
+                        t!("profile-position"),
+                        &self.before.position,
+                        Some(t!("profile-position-hint")),
+                        &theme,
+                    ))
+                    .child(Self::unless_locked(
+                        locks.username,
+                        "profile.edit.username",
+                        &self.inputs.username,
+                        t!("profile-username"),
+                        &self.before.username,
+                        Some(username_hint),
+                        &theme,
+                    ))
                     .when(self.before.email_editable, |fields| {
                         fields.child(Self::field(
                             "profile.edit.email",
@@ -759,21 +760,16 @@ impl Render for ProfileEditor {
                     // sign-in service, and notifications still go there.
                     .when(!self.before.email_editable, |fields| {
                         fields.child(
-                            col(&theme, 1.)
-                                .child(
-                                    div()
-                                        .text(style::LABEL, theme.colors.foreground, &theme)
-                                        .child(t!("profile-email")),
-                                )
-                                .child(
-                                    div()
-                                        .text(style::UI, theme.colors.foreground, &theme)
-                                        .child(self.before.email.clone()),
-                                )
-                                .child(div().muted(&theme).child(t!(
-                                    "profile-email-sso",
-                                    service = service_name(&self.before.sign_in)
-                                ))),
+                            Self::locked(
+                                t!("profile-email"),
+                                self.before.email.clone(),
+                                false,
+                                &theme,
+                            )
+                            .child(div().muted(&theme).child(t!(
+                                "profile-email-sso",
+                                service = service_name(&self.before.sign_in)
+                            ))),
                         )
                     })
                     .when(email_changed, |fields| {

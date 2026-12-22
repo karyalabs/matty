@@ -1196,11 +1196,8 @@ impl Engine {
                     }
                 }
                 Command::Bookmark(command) => {
-                    let client = self
-                        .session
-                        .as_ref()
-                        .filter(|session| !session.user_id.is_empty())
-                        .map(|session| session.client.clone());
+                    let session = self.session.as_ref().filter(|s| !s.user_id.is_empty());
+                    let client = session.map(|session| session.client.clone());
                     bookmarks::command(&tx, client, &self.loaded, command, dirty)?;
                 }
                 Command::App(command) => {
@@ -2462,6 +2459,19 @@ impl Engine {
         Ok(tx.commit()?)
     }
 
+    /// The client and user to ask with, once the account has loaded.
+    fn signed_in(&self) -> Option<(Client, String)> {
+        let session = self.session.as_ref()?;
+        (!session.user_id.is_empty()).then(|| (session.client.clone(), session.user_id.clone()))
+    }
+
+    /// As [`Self::signed_in`], for what `key` names: none while it is
+    /// already on its way.
+    fn ask_once(&mut self, key: String) -> Option<(Client, String)> {
+        let asking = self.signed_in()?;
+        self.fetching.insert(key).then_some(asking)
+    }
+
     /// Answers from the media cache, or fetches the image; it comes back
     /// as [`Loaded::Image`].
     fn image(&mut self, file_id: String, size: ImageSize, dirty: &mut Dirty) {
@@ -2503,18 +2513,10 @@ impl Engine {
                 },
                 ImageSize::Original => client.file(&file_id, None).await,
             };
-            let image = match fetched {
-                Ok(Fetched::Fresh {
-                    bytes,
-                    content_type,
-                    ..
-                }) => Some((bytes, content_type.unwrap_or_else(|| "image/jpeg".into()))),
-                Ok(Fetched::NotModified) => None,
-                Err(error) => {
-                    tracing::warn!(%error, ?size, "a file's image did not load");
-                    None
-                }
-            };
+            let image = fetched
+                .inspect_err(|error| tracing::warn!(%error, ?size, "a file's image did not load"))
+                .ok()
+                .and_then(|fetched| fresh(fetched, "image/jpeg"));
             let _ = results.send(Loaded::Image {
                 file_id,
                 size,
@@ -2534,25 +2536,15 @@ impl Engine {
             });
             return;
         }
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, _)) = self.ask_once(format!("opengraph/{url}")) else {
             return;
         };
-        if !self.fetching.insert(format!("opengraph/{url}")) {
-            return;
-        }
-        let client = session.client.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
-            let graph = match client.opengraph(&url).await {
-                Ok(graph) if !graph.title.is_empty() || !graph.description.is_empty() => {
-                    Some(graph)
-                }
-                Ok(_) => None,
-                Err(error) => {
-                    tracing::debug!(%error, "no link preview");
-                    None
-                }
-            };
+            let graph = (client.opengraph(&url).await)
+                .inspect_err(|error| tracing::debug!(%error, "no link preview"))
+                .ok()
+                .filter(|graph| !graph.title.is_empty() || !graph.description.is_empty());
             let _ = results.send(Loaded::LinkPreview { url, graph });
         });
     }
@@ -2564,12 +2556,7 @@ impl Engine {
             .capabilities
             .as_ref()
             .and_then(|capabilities| capabilities.giphy_key.clone());
-        let client = self
-            .session
-            .as_ref()
-            .filter(|s| !s.user_id.is_empty())
-            .map(|session| session.client.clone());
-        let (Some(key), Some(client)) = (key, client) else {
+        let (Some(key), Some((client, _))) = (key, self.signed_in()) else {
             dirty.direct.push(ChangeSet::Gifs {
                 query,
                 offset,
@@ -2580,16 +2567,11 @@ impl Engine {
         let results = self.loaded.clone();
         let api = self.giphy_api.clone();
         matty_api::rt::spawn(async move {
-            let page = match client
+            let page = client
                 .gifs_from(&api, &key, &query, offset, GIF_PAGE, &lang)
                 .await
-            {
-                Ok(page) => Some(page),
-                Err(error) => {
-                    tracing::debug!(%error, "no GIFs");
-                    None
-                }
-            };
+                .inspect_err(|error| tracing::debug!(%error, "no GIFs"))
+                .ok();
             let _ = results.send(Loaded::change(ChangeSet::Gifs {
                 query,
                 offset,
@@ -2603,12 +2585,9 @@ impl Engine {
     /// thread opened from a search), or with `before` the page before that
     /// reply (#122); it comes back as [`Loaded::Thread`].
     fn fetch_thread(&mut self, root_id: String, before: Option<(i64, String)>, dirty: &mut Dirty) {
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, _)) = self.ask_once(format!("thread/{root_id}")) else {
             return;
         };
-        if !self.fetching.insert(format!("thread/{root_id}")) {
-            return;
-        }
         let older = before.is_some();
         if older {
             let pages = self.thread_pages.entry(root_id.clone()).or_default();
@@ -2622,7 +2601,6 @@ impl Engine {
             }
             None => ThreadQuery::latest(THREAD_PAGE),
         };
-        let client = session.client.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
             let (posts, gone) = match client.post_thread(&root_id, &query).await {
@@ -2644,15 +2622,13 @@ impl Engine {
     /// Reads the page of a team's followed threads after `last`, the
     /// oldest one listed (#122); it comes back as [`Loaded::MoreThreads`].
     fn fetch_more_threads(&mut self, team_id: String, last: Option<String>, dirty: &mut Dirty) {
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, user_id)) = self.signed_in() else {
             return;
         };
         let pages = self.thread_list_pages.entry(team_id.clone()).or_default();
         pages.loading = true;
         pages.failed = false;
         dirty.thread_lists.insert(team_id.clone());
-        let client = session.client.clone();
-        let user_id = session.user_id.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
             let query = ThreadsQuery {
@@ -2673,14 +2649,9 @@ impl Engine {
     /// view opens, since the last time it did; they come back as
     /// [`Loaded::Threads`]. Offline, the view shows what is cached.
     fn fetch_thread_list(&mut self, team_id: String, since: Option<i64>) {
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, user_id)) = self.ask_once(format!("threads/{team_id}")) else {
             return;
         };
-        if !self.fetching.insert(format!("threads/{team_id}")) {
-            return;
-        }
-        let client = session.client.clone();
-        let user_id = session.user_id.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
             let query = ThreadsQuery {
@@ -2715,46 +2686,24 @@ impl Engine {
             });
             return;
         }
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, _)) = self.ask_once(key) else {
             return;
         };
-        if !self.fetching.insert(key) {
-            return;
-        }
         let proxy = self
             .capabilities
             .as_ref()
             .is_some_and(|capabilities| capabilities.image_proxy);
-        let client = session.client.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
-            // Through the server's image proxy when it has one (#159).
-            let fetched = client.remote_image(&url, proxy).await;
-            let image = match fetched {
-                Ok(Fetched::Fresh {
-                    bytes,
-                    content_type: Some(content_type),
-                    ..
-                }) if content_type.starts_with("image/") => Some((bytes, content_type)),
-                // Some hosts (S3 buckets behind Figma's previews, #756)
-                // serve images untyped; the app reads the format from the
-                // bytes and drops what isn't one.
-                Ok(Fetched::Fresh {
-                    bytes,
-                    content_type: None,
-                    ..
-                }) => Some((bytes, "application/octet-stream".into())),
-                Ok(Fetched::Fresh {
-                    bytes,
-                    content_type: Some(content_type),
-                    ..
-                }) if content_type.contains("octet-stream") => Some((bytes, content_type)),
-                Ok(_) => None,
-                Err(error) => {
-                    tracing::debug!(%error, proxy, "no outside image");
-                    None
-                }
-            };
+            // Through the server's image proxy when it has one (#159). Some
+            // hosts (S3 buckets behind Figma's previews, #756) serve images
+            // untyped; the app reads the format from the bytes and drops
+            // what isn't one.
+            let image = (client.remote_image(&url, proxy).await)
+                .inspect_err(|error| tracing::debug!(%error, proxy, "no outside image"))
+                .ok()
+                .and_then(|fetched| fresh(fetched, "application/octet-stream"))
+                .filter(|(_, kind)| kind.starts_with("image/") || kind.contains("octet-stream"));
             let _ = results.send(Loaded::RemoteImage { url, image });
         });
     }
@@ -2785,14 +2734,13 @@ impl Engine {
             });
             return;
         }
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, _)) = self.signed_in() else {
             dirty.direct.push(empty(id));
             return;
         };
         if !self.fetching.insert(key) {
             return;
         }
-        let client = session.client.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
             let fetched = match picture {
@@ -2800,18 +2748,10 @@ impl Engine {
                 Picture::Emoji => client.emoji_image(&id, None).await,
                 Picture::TeamIcon => client.team_icon(&id, None).await,
             };
-            let image = match fetched {
-                Ok(Fetched::Fresh {
-                    bytes,
-                    content_type,
-                    ..
-                }) => Some((bytes, content_type.unwrap_or_else(|| "image/png".into()))),
-                Ok(Fetched::NotModified) => None,
-                Err(error) => {
-                    tracing::debug!(%error, ?picture, id, "no picture");
-                    None
-                }
-            };
+            let image = fetched
+                .inspect_err(|error| tracing::debug!(%error, ?picture, id, "no picture"))
+                .ok()
+                .and_then(|fetched| fresh(fetched, "image/png"));
             let _ = results.send(Loaded::Picture {
                 picture,
                 id,
@@ -2859,8 +2799,7 @@ impl Engine {
     /// before this run started, too. Without a session they wait for the
     /// next connection; a later one gets its own wake.
     fn send_held_deletes(&mut self, dirty: &mut Dirty) -> Result<(), StoreError> {
-        let connected = self.session.as_ref().is_some_and(|s| !s.user_id.is_empty());
-        if !connected {
+        if self.signed_in().is_none() {
             return Ok(());
         }
         let now = posts::now_ms();
@@ -2989,8 +2928,7 @@ impl Engine {
     }
 
     /// Writes loaded results in order. Runs of WebSocket events share one
-    /// transaction, like a batch of commands.
-    /// Writes each result on its own: one that fails, as when another
+    /// transaction, like a batch of commands. Writes each result on its own: one that fails, as when another
     /// process holds the database past the busy timeout, is logged and the
     /// rest still land. Stopping at the first error dropped the results
     /// after it, among them images that then never came (#881).
@@ -4707,11 +4645,11 @@ impl Engine {
     /// without their replies, so their newest page comes again with them
     /// (#123).
     fn fetch_replies(&self) {
-        let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+        let Some((client, _)) = self.signed_in() else {
             return;
         };
         for channel_id in self.open_channels.iter().cloned() {
-            let client = session.client.clone();
+            let client = client.clone();
             let results = self.loaded.clone();
             matty_api::rt::spawn(async move {
                 match client
@@ -5177,6 +5115,19 @@ pub(crate) fn link_previews(enabled: bool, preferences: &[Preference]) -> bool {
         && !preferences.iter().any(|p| {
             p.category == "display_settings" && p.name == "link_previews" && p.value == "false"
         })
+}
+
+/// What came back, with its type or `untyped`; nothing when the cached copy
+/// is still current.
+fn fresh(fetched: Fetched, untyped: &str) -> Option<(Vec<u8>, String)> {
+    match fetched {
+        Fetched::Fresh {
+            bytes,
+            content_type,
+            ..
+        } => Some((bytes, content_type.unwrap_or_else(|| untyped.into()))),
+        Fetched::NotModified => None,
+    }
 }
 
 /// The media cache key for one of a file's images.

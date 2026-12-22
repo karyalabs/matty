@@ -19,7 +19,7 @@ use matty_api::models::{
     Channel, ChannelMember, ChannelStats, FileInfo, FlagConfig, Post as ServerPost, Preference,
     ScheduledPost, TeamMember, User,
 };
-use matty_api::{AccessToken, ApiError, Client, ProbeError, ServerCapabilities};
+use matty_api::{AccessToken, ApiError, Client, ProbeError, ServerCapabilities, SignedIn};
 use matty_sync::{
     ChangeSet, Command, CommandError, Connection, ImageSize, Listing, Outgoing, Picture, Request,
     SidebarChannel, SidebarSection, SyncHandle, TeamWithUnreads, UploadState,
@@ -6077,17 +6077,24 @@ fn supported(capabilities: ServerCapabilities) -> Result<ServerCapabilities, Str
     }
 }
 
-/// A signed-in session, ready to hand to sync.
-pub struct Session {
-    pub client: Client,
-    pub user: User,
+/// What the server answered a sign-in to `url` with, as the card shows it;
+/// `None` when there was no network thread to ask on.
+fn signed_in(
+    url: &str,
+    with: SignInWith,
+    answer: Option<Result<SignedIn, ApiError>>,
+) -> Result<SignedIn, SignInFailure> {
+    match answer {
+        Some(answer) => answer.map_err(|error| sign_in_error(url, with, &error)),
+        None => Err(SignInFailure::Message(STOPPED.into())),
+    }
 }
 
 /// Signs in to `url` with a login id and password, an MFA code once the
 /// server asked for one, and `ldap_only` for AD/LDAP. `device_id` stays
 /// empty: the server only takes a push-notification device there
 /// (PLAN §6.3).
-pub async fn sign_in(url: String, sign_in: PasswordSignIn) -> Result<Session, SignInFailure> {
+pub async fn sign_in(url: String, sign_in: PasswordSignIn) -> Result<SignedIn, SignInFailure> {
     let address = url.clone();
     let with = if sign_in.ldap_only {
         SignInWith::Ldap
@@ -6104,31 +6111,17 @@ pub async fn sign_in(url: String, sign_in: PasswordSignIn) -> Result<Session, Si
         };
         Client::new(&url)?.login(&credentials).await
     });
-    match answer.recv().await {
-        Ok(Ok(signed_in)) => Ok(Session {
-            client: signed_in.client,
-            user: signed_in.user,
-        }),
-        Ok(Err(error)) => Err(sign_in_error(&address, with, &error)),
-        Err(_) => Err(SignInFailure::Message(STOPPED.into())),
-    }
+    signed_in(&address, with, answer.recv().await.ok())
 }
 
 /// Signs in with a personal access token.
-pub async fn sign_in_with_token(url: String, token: String) -> Result<Session, SignInFailure> {
+pub async fn sign_in_with_token(url: String, token: String) -> Result<SignedIn, SignInFailure> {
     let address = url.clone();
     let answer =
         matty_sync::io::run(
             async move { Client::new(&url)?.login_personal_access_token(&token).await },
         );
-    match answer.recv().await {
-        Ok(Ok(signed_in)) => Ok(Session {
-            client: signed_in.client,
-            user: signed_in.user,
-        }),
-        Ok(Err(error)) => Err(sign_in_error(&address, SignInWith::Token, &error)),
-        Err(_) => Err(SignInFailure::Message(STOPPED.into())),
-    }
+    signed_in(&address, SignInWith::Token, answer.recv().await.ok())
 }
 
 /// Finishes browser SSO with the `server_token` from the `mattermost://`
@@ -6136,21 +6129,14 @@ pub async fn sign_in_with_token(url: String, token: String) -> Result<Session, S
 pub async fn sign_in_with_desktop_token(
     url: String,
     server_token: String,
-) -> Result<Session, SignInFailure> {
+) -> Result<SignedIn, SignInFailure> {
     let address = url.clone();
     let answer = matty_sync::io::run(async move {
         Client::new(&url)?
             .login_desktop_token(&server_token, "")
             .await
     });
-    match answer.recv().await {
-        Ok(Ok(signed_in)) => Ok(Session {
-            client: signed_in.client,
-            user: signed_in.user,
-        }),
-        Ok(Err(error)) => Err(sign_in_error(&address, SignInWith::Browser, &error)),
-        Err(_) => Err(SignInFailure::Message(STOPPED.into())),
-    }
+    signed_in(&address, SignInWith::Browser, answer.recv().await.ok())
 }
 
 /// A team's followed threads and their cached root posts, as sync sent
@@ -6222,10 +6208,6 @@ pub fn methods(
     }
 }
 
-/// The account to remember after `user` signs in to `server`.
-/// The search terms for the user's recent mentions: `@username`, the first
-/// name and keywords, leaving out `@channel`, `@all` and `@here` as the
-/// webapp does.
 /// The words of a search that its results highlight, as Mattermost
 /// highlights them: plain words and `prefix*` words, and quoted phrases;
 /// not `from:`, `in:` and the dates, excluded `-words`, or the `@names`
@@ -6261,6 +6243,9 @@ fn search_marks(terms: &str) -> Vec<String> {
     marks
 }
 
+/// The search terms for the user's recent mentions: `@username`, the first
+/// name and keywords, leaving out `@channel`, `@all` and `@here` as the
+/// webapp does.
 fn mention_terms(keys: &MentionKeys) -> String {
     std::iter::once(format!("@{}", keys.username))
         .chain(keys.first_name.clone())
@@ -6270,6 +6255,7 @@ fn mention_terms(keys: &MentionKeys) -> String {
         .join(" ")
 }
 
+/// The account to remember after `user` signs in to `server`.
 pub fn saved_account(server: &str, user: &User) -> SavedAccount {
     let display_name = transcript::display_name(user);
     SavedAccount {

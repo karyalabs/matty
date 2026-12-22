@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{
-    self, TypeStyleExt as _, actions_row, closes, col, ghost, ghost_sm, outline, outline_sm,
+    self, TypeStyleExt as _, actions_row, cancel, col, ghost, ghost_sm, outline, outline_sm,
     primary, row,
 };
 use crate::t;
@@ -212,41 +212,22 @@ impl TeamSettingsView {
         let Some(team_id) = self.team_id().cloned() else {
             return;
         };
-        let chosen =
-            crate::attachments::choose_files(false, Some(t!("team-settings-icon-prompt")), cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let Some(file) = chosen.await.into_iter().next() else {
-                return;
-            };
-            let name = file.file_name().unwrap_or_else(|| "icon".into());
-            if crate::profile_editor::picture_problem(std::path::Path::new(&name)).is_some() {
-                this.update(cx, |this, cx| {
-                    this.icon_error = Some(t!("team-settings-icon-type"));
-                    cx.notify();
-                })
-                .ok();
-                return;
-            }
-            let bytes = cx
-                .background_executor()
-                .spawn(async move { file.read() })
-                .await;
-            this.update(cx, |this, cx| {
-                match bytes {
-                    Ok(bytes) => {
-                        this.icon_error = None;
-                        cx.emit(Request::SetTeamIcon {
-                            team_id: team_id.to_string(),
-                            icon: Some((bytes, name)),
-                        });
-                    }
-                    Err(_) => this.icon_error = Some(t!("profile-picture-unreadable")),
+        crate::profile_editor::pick_image(
+            t!("team-settings-icon-prompt"),
+            t!("team-settings-icon-type"),
+            move |this: &mut Self, picked, cx| match picked {
+                Ok(icon) => {
+                    this.icon_error = None;
+                    cx.emit(Request::SetTeamIcon {
+                        team_id: team_id.to_string(),
+                        icon: Some(icon),
+                    });
                 }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+                Err(problem) => this.icon_error = Some(problem),
+            },
+            window,
+            cx,
+        );
     }
 
     fn remove_icon(&mut self, cx: &mut Context<Self>) {
@@ -445,10 +426,11 @@ impl Render for TeamSettingsView {
             .when(!group_synced, |form| form.child(invite))
             .child(
                 actions_row(&theme)
-                    .child(
-                        outline("team-settings.cancel", t!("channel-settings-cancel"))
-                            .on_click(closes(&self.handle)),
-                    )
+                    .child(cancel(
+                        "team-settings.cancel",
+                        t!("channel-settings-cancel"),
+                        &self.handle,
+                    ))
                     .child(
                         primary("team-settings.save", t!("channel-settings-save"))
                             .disabled(!self.can_save(cx))
