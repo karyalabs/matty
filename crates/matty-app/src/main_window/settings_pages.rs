@@ -1739,7 +1739,6 @@ impl MainWindow {
                     style::row(&theme, 2.)
                         // One still on a pending id has no message to show.
                         .when(!crate::nudges::unsent(nudge), |buttons| {
-                            let view = view.clone();
                             let clicked = matty_notify::Clicked {
                                 channel_id: nudge.channel_id.clone(),
                                 post_id: nudge.post_id.clone(),
@@ -1760,15 +1759,14 @@ impl MainWindow {
                                     "prefs-reminders-open-label",
                                     excerpt = nudge.excerpt.clone()
                                 ))
-                                .on_click(move |_, _, cx| {
-                                    let clicked = clicked.clone();
-                                    view.update(cx, |this, cx| {
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        let clicked = clicked.clone();
                                         this.in_main_window(cx, move |this, window, cx| {
                                             this.open_notification(clicked, window, cx)
                                         })
-                                    })
-                                    .ok();
-                                }),
+                                    },
+                                )),
                             )
                         })
                         .child(
@@ -2748,7 +2746,6 @@ impl MainWindow {
         let mut threads_on = false;
         if let Some((true, on)) = self.collapsed_threads {
             threads_on = on;
-            let view = view.clone();
             unread = unread.row(
                 Row::new(
                     "preferences.collapsed-threads",
@@ -2759,10 +2756,9 @@ impl MainWindow {
                     Switch::new("preferences.collapsed-threads.switch")
                         .checked(on)
                         .aria_label(t!("prefs-collapsed-threads"))
-                        .on_change(move |&next, _, cx| {
-                            view.update(cx, |this, cx| this.set_collapsed_threads(next, cx))
-                                .ok();
-                        }),
+                        .on_change(cx.listener(move |this, &next, _, cx| {
+                            this.set_collapsed_threads(next, cx)
+                        })),
                 ),
             );
         }
@@ -3186,7 +3182,6 @@ impl MainWindow {
                 .collect();
             let undos: Vec<_> = choices.into_iter().map(|choice| choice.undo).collect();
             let row_id: SharedString = format!("preferences.own-choices.{id}").into();
-            let open_view = view.clone();
             let reset_view = view.clone();
             let channel: SharedString = id.clone().into();
             group.push(
@@ -3199,14 +3194,10 @@ impl MainWindow {
                             .when(here, |buttons| {
                                 buttons.child(
                                     outline_sm(id!("{row_id}.open"), t!("prefs-own-choices-open"))
-                                        .on_click(move |_, window, cx| {
+                                        .on_click(cx.listener(move |this, _, window, cx| {
                                             let channel = channel.clone();
-                                            open_view
-                                                .update(cx, |this, cx| {
-                                                    this.open_in_focused_pane(channel, window, cx)
-                                                })
-                                                .ok();
-                                        }),
+                                            this.open_in_focused_pane(channel, window, cx)
+                                        })),
                                 )
                             })
                             .child(
@@ -4010,7 +4001,6 @@ impl MainWindow {
         // (matty_notify::MATTERMOST_SOUNDS): not in the browser, which plays
         // its own chimes, nor on Windows.
         let own_sounds = matty_notify::MATTERMOST_SOUNDS.then(|| {
-            let view = view.clone();
             Row::new(
                 "preferences.mattermost-sounds",
                 t!("prefs-mattermost-sounds"),
@@ -4021,10 +4011,9 @@ impl MainWindow {
                     .checked(local.mattermost_sounds)
                     .disabled(!user.desktop_sound)
                     .aria_label(t!("prefs-mattermost-sounds"))
-                    .on_change(move |&next, _, cx| {
-                        view.update(cx, |this, cx| this.choose_sound_style(next, cx))
-                            .ok();
-                    }),
+                    .on_change(
+                        cx.listener(move |this, &next, _, cx| this.choose_sound_style(next, cx)),
+                    ),
             )
             .rare(local.mattermost_sounds != usual.mattermost_sounds)
         });
@@ -4208,7 +4197,6 @@ impl MainWindow {
             .row(dnd_reply);
         if features.automatic_replies {
             let active = on("auto_responder_active", false);
-            let view = view.clone();
             quiet = quiet
                 .row(
                     Row::new("preferences.auto-reply", t!("prefs-auto-reply-label"))
@@ -4217,10 +4205,9 @@ impl MainWindow {
                             Switch::new("preferences.auto-reply.switch")
                                 .checked(active)
                                 .aria_label(t!("prefs-auto-reply-label"))
-                                .on_change(move |&next, _, cx| {
-                                    view.update(cx, |this, cx| this.set_auto_reply(next, cx))
-                                        .ok();
-                                }),
+                                .on_change(cx.listener(move |this, &next, _, cx| {
+                                    this.set_auto_reply(next, cx)
+                                })),
                         )
                         .also(t!("prefs-auto-reply"))
                         .account(),

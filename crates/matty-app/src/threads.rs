@@ -1276,17 +1276,13 @@ impl ThreadsView {
         let Some(row) = self.model.threads.iter().find(|row| row.id() == root) else {
             return;
         };
-        let view = cx.entity().downgrade();
         let saved = self
             .is_saved
             .as_ref()
             .is_some_and(|is_saved| is_saved(row.id(), cx));
         let emit = |id: &'static str, label: SharedString, event: ThreadsEvent| {
-            let view = view.clone();
-            let item = MenuItem::new(id, label).on_click(move |_, _, cx| {
-                view.update(cx, |this, cx| this.on_row_menu(event.clone(), cx))
-                    .ok();
-            });
+            let item = MenuItem::new(id, label)
+                .on_click(cx.listener(move |this, _, _, cx| this.on_row_menu(event.clone(), cx)));
             match id {
                 "threads.row.open-in-channel" => item.icon(LucideIcon::MessageSquareShare),
                 "threads.row.open-in-window" => item.icon(LucideIcon::AppWindow),

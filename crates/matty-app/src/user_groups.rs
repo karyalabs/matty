@@ -852,21 +852,16 @@ impl Render for GroupEditorView {
             Some(problem) if !handle_now.is_empty() || self.tried => handle_field.error(problem),
             _ => handle_field.description(t!("group-editor-handle-hint", handle = handle_now)),
         };
-        let view = cx.weak_entity();
         let tags: Vec<_> = self
             .picked
             .iter()
             .map(|person| {
-                let view = view.clone();
                 let removed = person.clone();
                 Tag::new(
                     id!("group-editor.picked.{}", person.username),
                     person.display_name.clone(),
                 )
-                .on_remove(move |_, _, cx| {
-                    view.update(cx, |this, cx| this.toggle(removed.clone(), cx))
-                        .ok();
-                })
+                .on_remove(cx.listener(move |this, _, _, cx| this.toggle(removed.clone(), cx)))
                 .into_any_element()
             })
             .collect();

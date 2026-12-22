@@ -481,7 +481,6 @@ impl TeamsModel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let view = cx.entity().downgrade();
         let event = TeamsEvent::Leave {
             id: team.id.clone(),
             name: team.name.clone(),
@@ -490,15 +489,12 @@ impl TeamsModel {
             id: team.id.clone(),
             name: team.name.clone(),
         };
-        let invite_view = view.clone();
         let mut items = Vec::new();
         if team.rights.invite {
             items.push(
                 MenuItem::new("teams.team.invite", t!("teams-invite"))
                     .icon(LucideIcon::UserPlus)
-                    .on_click(move |_, _, cx| {
-                        invite_view.update(cx, |_, cx| cx.emit(invite.clone())).ok();
-                    }),
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(invite.clone()))),
             );
         }
         let members = TeamsEvent::Members {
@@ -506,33 +502,22 @@ impl TeamsModel {
             name: team.name.clone(),
             manage: team.manage,
         };
-        let members_view = view.clone();
         items.push(
             MenuItem::new("teams.team.members", members_label(team.manage))
                 .icon(LucideIcon::Users)
-                .on_click(move |_, _, cx| {
-                    members_view
-                        .update(cx, |_, cx| cx.emit(members.clone()))
-                        .ok();
-                }),
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(members.clone()))),
         );
         if team.manage {
             let settings = TeamsEvent::Settings {
                 id: team.id.clone(),
             };
-            let settings_view = view.clone();
             items.push(
                 MenuItem::new("teams.team.settings", t!("teams-settings"))
                     .icon(LucideIcon::Settings)
-                    .on_click(move |_, _, cx| {
-                        settings_view
-                            .update(cx, |_, cx| cx.emit(settings.clone()))
-                            .ok();
-                    }),
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(settings.clone()))),
             );
         }
         let mute_id = team.id.clone();
-        let mute_view = view.clone();
         items.push(
             MenuItem::new(
                 "teams.team.mute",
@@ -547,11 +532,7 @@ impl TeamsModel {
             } else {
                 LucideIcon::BellOff
             })
-            .on_click(move |_, _, cx| {
-                mute_view
-                    .update(cx, |this, cx| this.toggle_team_mute(&mute_id, cx))
-                    .ok();
-            }),
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_team_mute(&mute_id, cx))),
         );
         if team.leavable() {
             items.push(
@@ -770,7 +751,6 @@ impl TeamsModel {
 
     /// The More menu: the teams whose tabs did not fit, then joining.
     fn refresh_more(&mut self, cx: &mut Context<Self>) {
-        let view = cx.entity().downgrade();
         let mut items = Vec::new();
         for team in self
             .teams
@@ -778,11 +758,8 @@ impl TeamsModel {
             .filter(|team| self.hidden.contains(&team.id))
         {
             let id = team.id.clone();
-            let view = view.clone();
             let mut item = MenuItem::new(id!("teams.more.{}", team.id), team.name.clone())
-                .on_click(move |_, _, cx| {
-                    view.update(cx, |this, cx| this.select(id.clone(), cx)).ok();
-                });
+                .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)));
             if let Some(badge) = unread_mark(team.mentions, team.unread) {
                 item = item.trailing(badge);
             }
@@ -790,13 +767,10 @@ impl TeamsModel {
         }
         if may_join(&self.teams) {
             items.push(MenuItem::separator());
-            let view = view.clone();
             items.push(
                 MenuItem::new("teams.more.join", t!("teams-join"))
                     .icon(LucideIcon::Plus)
-                    .on_click(move |_, _, cx| {
-                        view.update(cx, |_, cx| cx.emit(TeamsEvent::Join)).ok();
-                    }),
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(TeamsEvent::Join))),
             );
         }
         self.more.update(cx, |menu, cx| menu.set_items(items, cx));

@@ -1193,22 +1193,17 @@ impl NewMessageView {
     /// The ticked people as removable tags above the list.
     fn picked(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let view = cx.weak_entity();
         div()
             .flex()
             .flex_wrap()
             .gap(theme.space(1.5))
             .children(self.selected.iter().map(|person| {
-                let view = view.clone();
                 let removed = person.clone();
                 Tag::new(
                     id!("new-message.picked.{}", person.username),
                     person.display_name.clone(),
                 )
-                .on_remove(move |_, _, cx| {
-                    view.update(cx, |this, cx| this.toggle(removed.clone(), cx))
-                        .ok();
-                })
+                .on_remove(cx.listener(move |this, _, _, cx| this.toggle(removed.clone(), cx)))
             }))
     }
 }

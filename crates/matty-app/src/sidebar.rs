@@ -1066,12 +1066,9 @@ impl SidebarView {
     /// The plus menu's entries for what the team's roles allow: a guest
     /// gets no Browse, Create or Invite (#1282).
     fn plus_items(rights: crate::teams::TeamRights, cx: &mut Context<Self>) -> Vec<MenuItem> {
-        let view = cx.weak_entity();
         let item = |id: &'static str, label: SharedString, event: SidebarEvent| {
-            let view = view.clone();
-            MenuItem::new(id, label).on_click(move |_, _, cx| {
-                view.update(cx, |_, cx| cx.emit(event.clone())).ok();
-            })
+            MenuItem::new(id, label)
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
         };
         let mut items = vec![
             item(
@@ -1716,12 +1713,9 @@ impl SidebarView {
             return;
         }
         let custom = category.kind == CategoryKind::Custom;
-        let view = cx.weak_entity();
         let emit = |id: &'static str, label: SharedString, event: SidebarEvent| {
-            let view = view.clone();
-            let item = MenuItem::new(id, label).on_click(move |_, _, cx| {
-                view.update(cx, |_, cx| cx.emit(event.clone())).ok();
-            });
+            let item = MenuItem::new(id, label)
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())));
             match Self::menu_icon(id) {
                 Some(icon) => item.icon(icon),
                 None => item,
@@ -1744,20 +1738,16 @@ impl SidebarView {
                 }),
             MenuItem::separator(),
             {
-                let view = view.clone();
                 let read = unread.clone();
                 MenuItem::new("sidebar.category.read", t!("sidebar-mark-category-read"))
                     .icon(LucideIcon::CheckCheck)
                     .disabled(unread.is_empty())
-                    .on_click(move |_, _, cx| {
-                        view.update(cx, |this, cx| {
-                            for id in &read {
-                                this.mark_read(id, cx);
-                            }
-                            cx.emit(SidebarEvent::MarkCategoryRead(read.clone()));
-                        })
-                        .ok();
-                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        for id in &read {
+                            this.mark_read(id, cx);
+                        }
+                        cx.emit(SidebarEvent::MarkCategoryRead(read.clone()));
+                    }))
             },
         ];
         if category.kind == CategoryKind::Direct {
@@ -1842,17 +1832,14 @@ impl SidebarView {
         } else if category.kind != CategoryKind::Direct {
             // For a while, as a channel can be (#1763).
             let choices = MuteFor::ALL.map(|choice| {
-                let (view, id) = (view.clone(), id.clone());
+                let id = id.clone();
                 MenuItem::new(choice.id("sidebar.category.mute"), choice.label()).on_click(
-                    move |_, _, cx| {
-                        view.update(cx, |_, cx| {
-                            cx.emit(SidebarEvent::MuteCategoryFor {
-                                id: id.clone(),
-                                choice,
-                            })
+                    cx.listener(move |_, _, _, cx| {
+                        cx.emit(SidebarEvent::MuteCategoryFor {
+                            id: id.clone(),
+                            choice,
                         })
-                        .ok();
-                    },
+                    }),
                 )
             });
             items.push(
@@ -1906,7 +1893,7 @@ impl SidebarView {
                 .icon(LucideIcon::ArrowUpDown),
         );
         {
-            let (view, id) = (view.clone(), id.clone());
+            let id = id.clone();
             let collapsed = category.collapsed;
             items.push(MenuItem::separator());
             items.push(
@@ -1924,10 +1911,7 @@ impl SidebarView {
                     LucideIcon::ChevronsDownUp
                 })
                 .shortcut("alt-click")
-                .on_click(move |_, _, cx| {
-                    view.update(cx, |this, cx| this.toggle_all_categories(&id, cx))
-                        .ok();
-                }),
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_all_categories(&id, cx))),
             );
         }
         items.push(MenuItem::separator());
@@ -2070,7 +2054,6 @@ impl SidebarView {
     /// The menu of a picked row while several are picked: how many, then
     /// what applies to them all.
     fn picked_items(&self, cx: &Context<Self>) -> Vec<MenuItem> {
-        let view = cx.weak_entity();
         let rows: Vec<ChannelRow> = self
             .picked
             .iter()
@@ -2090,21 +2073,17 @@ impl SidebarView {
             MenuItem::separator(),
         ];
         items.push({
-            let view = view.clone();
             MenuItem::new("sidebar.picked.read", t!("sidebar-mark-read"))
                 .icon(LucideIcon::CheckCheck)
                 .disabled(unread.is_empty())
-                .on_click(move |_, _, cx| {
-                    view.update(cx, |this, cx| {
-                        for id in &unread {
-                            this.mark_read(id, cx);
-                        }
-                        this.picked.clear();
-                        cx.emit(SidebarEvent::MarkCategoryRead(unread.clone()));
-                        cx.notify();
-                    })
-                    .ok();
-                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    for id in &unread {
+                        this.mark_read(id, cx);
+                    }
+                    this.picked.clear();
+                    cx.emit(SidebarEvent::MarkCategoryRead(unread.clone()));
+                    cx.notify();
+                }))
         });
         let targets: Vec<MenuItem> = self
             .model
@@ -2117,23 +2096,20 @@ impl SidebarView {
                         .all(|row| category.rows.iter().any(|other| other.id == row.id))
             })
             .map(|category| {
-                let (view, category_id) = (view.clone(), category.id.clone());
+                let category_id = category.id.clone();
                 let ids: Vec<SharedString> = rows.iter().map(|row| row.id.clone()).collect();
                 MenuItem::new(
                     SharedString::from(format!("sidebar.picked.move.{}", category.id)),
                     category.name.clone(),
                 )
-                .on_click(move |_, _, cx| {
-                    view.update(cx, |this, cx| {
-                        this.picked.clear();
-                        cx.emit(SidebarEvent::MoveToCategory {
-                            channel_ids: ids.clone(),
-                            category_id: category_id.clone(),
-                        });
-                        cx.notify();
-                    })
-                    .ok();
-                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.picked.clear();
+                    cx.emit(SidebarEvent::MoveToCategory {
+                        channel_ids: ids.clone(),
+                        category_id: category_id.clone(),
+                    });
+                    cx.notify();
+                }))
             })
             .collect();
         if !targets.is_empty() {

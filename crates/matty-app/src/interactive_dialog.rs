@@ -840,14 +840,13 @@ impl InteractiveDialogView {
             }
             Control::Bool(checked) => {
                 let name = element.name.clone();
-                let view = cx.weak_entity();
-                let checkbox = Checkbox::new(id("checkbox")).checked(*checked).on_change(
-                    move |&next, _, cx| {
-                        let name = name.clone();
-                        view.update(cx, |this, cx| this.set_bool(&name, next, cx))
-                            .ok();
-                    },
-                );
+                let checkbox =
+                    Checkbox::new(id("checkbox"))
+                        .checked(*checked)
+                        .on_change(cx.listener(move |this, &next, _, cx| {
+                            let name = name.clone();
+                            this.set_bool(&name, next, cx)
+                        }));
                 // The placeholder is the text beside the box; with one, the
                 // field's name heads it.
                 let beside: Option<SharedString> =
@@ -875,7 +874,6 @@ impl InteractiveDialogView {
             }
             Control::Radio(choice) => {
                 let name = element.name.clone();
-                let view = cx.weak_entity();
                 // An optional choice can be taken back, as in the official
                 // client; a radio group alone can't be emptied.
                 let clear = (!required && !disabled && choice.is_some()).then(|| {
@@ -896,13 +894,10 @@ impl InteractiveDialogView {
                             .label(option.text.clone()),
                     );
                 }
-                let group = group.on_change(move |next, _, cx| {
-                    let name = name.clone();
-                    view.update(cx, |this, cx| {
+                let group =
+                    group.on_change(cx.listener(move |this, next: &SharedString, _, cx| {
                         this.set_choice(&name, Some(next.clone()), cx)
-                    })
-                    .ok();
-                });
+                    }));
                 let field = Field::from_control(id("radio-field"), group)
                     .label(label)
                     .required(required)

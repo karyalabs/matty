@@ -7420,26 +7420,21 @@ impl RightPaneView {
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let with = self.search_with;
-        let view = cx.entity().downgrade();
         let chip = |id: &'static str,
                     label: SharedString,
                     glyph: LucideIcon,
                     on: bool,
                     flip: fn(&mut SearchWith)| {
-            let view = view.clone();
             crate::ui::toggle::Toggle::new(id)
                 .variant(crate::ui::toggle::ToggleVariant::Outline)
                 .size(crate::ui::toggle::ToggleSize::Sm)
                 .pressed(on)
                 .aria_label(label.clone())
-                .on_change(move |_, _, cx| {
-                    view.update(cx, |this, cx| {
-                        flip(&mut this.search_with);
-                        this.remember_search_with(cx);
-                        cx.notify();
-                    })
-                    .ok();
-                })
+                .on_change(cx.listener(move |this, _, _, cx| {
+                    flip(&mut this.search_with);
+                    this.remember_search_with(cx);
+                    cx.notify();
+                }))
                 .child(
                     style::row(&theme, 1.5)
                         .child(
@@ -7845,8 +7840,7 @@ impl RightPaneView {
                     .map(|newer| newer.post.body.clone());
                 let showing = newer.is_some() && self.history_changes.contains_key(&item.post.id);
                 let toggle = newer.clone().map(|newer| {
-                    let (view, id, older) =
-                        (view.clone(), item.post.id.clone(), item.post.body.clone());
+                    let (id, older) = (item.post.id.clone(), item.post.body.clone());
                     link_xs(
                         id!("right-pane.edit-history.{index}.changes"),
                         if showing {
@@ -7855,18 +7849,15 @@ impl RightPaneView {
                             t!("pane-show-changes")
                         },
                     )
-                    .on_click(move |_, _, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         let id = id.clone();
-                        view.update(cx, |this, cx| {
-                            if this.history_changes.remove(&id).is_none() {
-                                let changes = matty_markdown::word_diff(&older, &newer);
-                                this.history_changes
-                                    .insert(id, changes.map(std::rc::Rc::new));
-                            }
-                            cx.notify();
-                        })
-                        .ok();
-                    })
+                        if this.history_changes.remove(&id).is_none() {
+                            let changes = matty_markdown::word_diff(&older, &newer);
+                            this.history_changes
+                                .insert(id, changes.map(std::rc::Rc::new));
+                        }
+                        cx.notify();
+                    }))
                 });
                 let changes = self
                     .history_changes
@@ -8662,12 +8653,9 @@ impl RightPaneView {
             .child(
                 style::row(theme, 1.)
                     .when(done_tab && done > 0, |row| {
-                        let view = view.clone();
                         row.child(
                             ghost_sm("right-pane.saved.clear-done", t!("pane-saved-clear-done"))
-                                .on_click(move |_, _, cx| {
-                                    view.update(cx, |pane, cx| pane.clear_done(cx)).ok();
-                                }),
+                                .on_click(cx.listener(move |pane, _, _, cx| pane.clear_done(cx))),
                         )
                     })
                     .child({
@@ -8678,9 +8666,7 @@ impl RightPaneView {
                         )
                         .disabled(!can_copy)
                         .child(muted_icon(LucideIcon::ListChecks, metrics::ICON, theme))
-                        .on_click(move |_, _, cx| {
-                            view.update(cx, |pane, cx| pane.copy_checklist(cx)).ok();
-                        })
+                        .on_click(cx.listener(move |pane, _, _, cx| pane.copy_checklist(cx)))
                         .anchored_tooltip(|_, cx| {
                             crate::ui::tooltip::text_tooltip(t!("pane-saved-copy-checklist"), cx)
                         })
@@ -9025,15 +9011,11 @@ impl RightPaneView {
                         .opens_menu()
                         .on_click(cx.listener(
                             move |this, event: &gpui_kit::ClickEvent, window, cx| {
-                                let view = cx.entity().downgrade();
                                 let item =
                                     MenuItem::new("right-pane.mentions.handle-all", label.clone())
-                                        .on_click(move |_, _, cx| {
-                                            view.update(cx, |pane, cx| {
-                                                pane.handle_all_mentions(cx)
-                                            })
-                                            .ok();
-                                        });
+                                        .on_click(cx.listener(move |pane, _, _, cx| {
+                                            pane.handle_all_mentions(cx)
+                                        }));
                                 this.open_menu(
                                     "mentions.more",
                                     vec![item],

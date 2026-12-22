@@ -827,15 +827,12 @@ impl BookmarksBar {
         let Some(model) = &self.model else {
             return Vec::new();
         };
-        let view = cx.entity().downgrade();
         let at = model.bookmarks.iter().position(|b| b.id == bookmark.id);
         let last = model.bookmarks.len().saturating_sub(1);
         let id = |name: &str| id!("{prefix}.{}.{name}", bookmark.id);
         let item = |name: &str, label: SharedString, run: BarAction| {
-            let view = view.clone();
-            let item = MenuItem::new(id(name), label).on_click(move |_, window, cx| {
-                view.update(cx, |this, cx| run(this, window, cx)).ok();
-            });
+            let item = MenuItem::new(id(name), label)
+                .on_click(cx.listener(move |this, _, window, cx| run(this, window, cx)));
             match name {
                 "open" => item.icon(LucideIcon::ExternalLink),
                 "download" => item.icon(LucideIcon::Download),

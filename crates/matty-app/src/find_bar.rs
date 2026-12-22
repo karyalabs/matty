@@ -326,16 +326,12 @@ pub fn bar<H: FindHost>(
     } else {
         t!("chan-find-count", current = find.current + 1, count = count)
     };
-    let view = cx.weak_entity();
     let id = |name: &str| id!("{prefix}.find.{name}");
     let step_button = |name: &str, label: SharedString, glyph: LucideIcon, older: bool| {
-        let view = view.clone();
         ghost_icon(id(name), label)
             .disabled(count == 0)
             .child(style::muted_icon(glyph, metrics::ICON, &theme))
-            .on_click(move |_, _, cx| {
-                view.update(cx, |this, cx| step(this, older, cx)).ok();
-            })
+            .on_click(cx.listener(move |this, _, _, cx| step(this, older, cx)))
     };
     let options = find.options;
     let field = find.input.read(cx).focus_handle(cx);
@@ -345,7 +341,6 @@ pub fn bar<H: FindHost>(
                          on: bool,
                          set: fn(FindOptions) -> FindOptions| {
         use crate::ui::tooltip::AnchoredTooltip as _;
-        let view = view.clone();
         let tip = label.clone();
         let toggle = Toggle::new(id(name))
             .size(ToggleSize::Sm)
@@ -355,10 +350,7 @@ pub fn bar<H: FindHost>(
             .aria_label(label)
             .pressed(on)
             .when(on, |toggle| toggle.bg(theme.colors.accent))
-            .on_change(move |_, _, cx| {
-                view.update(cx, |this, cx| set_options(this, set(options), cx))
-                    .ok();
-            })
+            .on_change(cx.listener(move |this, _, _, cx| set_options(this, set(options), cx)))
             .child(crate::style::glyph(
                 glyph,
                 metrics::ICON,
@@ -380,11 +372,9 @@ pub fn bar<H: FindHost>(
                 window.on_next_frame(move |window, cx| window.focus(&field, cx));
             })
     };
-    let close = view.clone();
     let listing = find.listing;
     let list_toggle = {
         use crate::ui::tooltip::AnchoredTooltip as _;
-        let view = view.clone();
         let label = t!("chan-find-list");
         let tip = label.clone();
         let field = field.clone();
@@ -398,9 +388,7 @@ pub fn bar<H: FindHost>(
                     .aria_label(label)
                     .pressed(listing)
                     .when(listing, |toggle| toggle.bg(theme.colors.accent))
-                    .on_change(move |_, _, cx| {
-                        view.update(cx, |this, cx| toggle_listing(this, cx)).ok();
-                    })
+                    .on_change(cx.listener(move |this, _, _, cx| toggle_listing(this, cx)))
                     .child(glyph(
                         LucideIcon::List,
                         metrics::ICON,
@@ -432,7 +420,6 @@ pub fn bar<H: FindHost>(
                 let post = host.find_post(post_id)?;
                 let (before, hit, after) = snippet(&post.body, &query, options)
                     .unwrap_or_else(|| (String::new(), String::new(), post.body.to_string()));
-                let view = view.clone();
                 let shown = at == find.current;
                 Some(
                     style::row(&theme, 2.)
@@ -442,9 +429,7 @@ pub fn bar<H: FindHost>(
                         .cursor_pointer()
                         .when(shown, |row| row.bg(theme.colors.accent))
                         .hover(|row| row.bg(theme.colors.accent))
-                        .on_click(move |_, _, cx| {
-                            view.update(cx, |this, cx| pick(this, at, cx)).ok();
-                        })
+                        .on_click(cx.listener(move |this, _, _, cx| pick(this, at, cx)))
                         .child(
                             div()
                                 .flex_none()
@@ -562,11 +547,7 @@ pub fn bar<H: FindHost>(
         .child(
             ghost_icon(id("close"), t!("chan-find-close"))
                 .child(style::muted_icon(LucideIcon::X, metrics::ICON, &theme))
-                .on_click(move |_, window, cx| {
-                    close
-                        .update(cx, |this, cx| this.close_find(window, cx))
-                        .ok();
-                }),
+                .on_click(cx.listener(move |this, _, window, cx| this.close_find(window, cx))),
         )))
 }
 
