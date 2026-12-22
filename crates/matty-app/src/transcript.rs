@@ -1245,10 +1245,9 @@ mod tests {
                 id: "f1".into(),
                 name: "notes.pdf".into(),
                 size: 2048,
-                preview: None,
                 width: 640,
                 height: 400,
-                missing: false,
+                ..Default::default()
             }]
         );
     }

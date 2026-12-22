@@ -5,56 +5,21 @@
 //! person.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{Root, click_at, find, in_text_field, message, primary, settle};
 use std::time::Duration;
 
-use gpui_kit::test::ElementSnapshot;
 use gpui_kit::{
-    AnyView, IntoElement, Modifiers, MouseButton, Pixels, Point, Render, TestAppContext,
-    VisualTestContext, point, px,
+    Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px,
 };
 use matty_app::actions::Platform;
 
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
-
 fn open(cx: &mut TestAppContext) -> VisualTestContext {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     cx.update(|window, _| window.activate_window());
     settle(&mut cx);
     cx
-}
-
-/// Lets timers and animations run out, then draws.
-fn settle(cx: &mut VisualTestContext) {
-    for _ in 0..3 {
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.executor().advance_clock(Duration::from_millis(400));
-    }
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-}
-
-fn find(cx: &mut VisualTestContext, label: &str) -> Option<ElementSnapshot> {
-    use gpui_kit::test::TestQueryExt as _;
-    cx.update(|window, _| {
-        window
-            .elements()
-            .into_iter()
-            .find(|element| element.label() == Some(label))
-    })
 }
 
 fn center(cx: &mut VisualTestContext, label: &str) -> Point<Pixels> {
@@ -66,13 +31,6 @@ fn center(cx: &mut VisualTestContext, label: &str) -> Point<Pixels> {
 
 fn hover(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_move(at, None, Modifiers::none());
-    settle(cx);
-}
-
-fn click_at(cx: &mut VisualTestContext, at: Point<Pixels>) {
-    cx.simulate_mouse_move(at, None, Modifiers::none());
-    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     settle(cx);
 }
 
@@ -90,29 +48,6 @@ fn pinned(cx: &mut VisualTestContext) -> bool {
 /// The sidebar's rows are on screen, pinned or peeking.
 fn listed(cx: &mut VisualTestContext) -> bool {
     find(cx, "general, current destination").is_some()
-}
-
-fn message(cx: &mut VisualTestContext) -> String {
-    find(cx, "Message")
-        .and_then(|composer| composer.value().map(|value| value.to_string()))
-        .unwrap_or_default()
-}
-
-fn in_text_field(cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, _| {
-        window
-            .context_stack()
-            .iter()
-            .any(|context| context.contains("Input"))
-    })
-}
-
-/// Cmd on macOS, Ctrl elsewhere.
-fn primary(key: &str) -> String {
-    match Platform::current() {
-        Platform::MacOs => format!("cmd-{key}"),
-        Platform::Other => format!("ctrl-{key}"),
-    }
 }
 
 /// The pointer far from the sidebar, its edge and the header.

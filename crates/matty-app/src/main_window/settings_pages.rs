@@ -28,11 +28,14 @@ use crate::settings::{
     ThemeSource, UpdateChannel, WeekStart,
 };
 use crate::sidebar::Presence;
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{
+    self, TypeStyleExt as _, actions_row, col, ghost_icon, ghost_sm, glyph, id, link_sm, metrics,
+    muted_icon, outline_sm, scaled,
+};
 use crate::t;
 use crate::ui::{
     alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
-    button::{Button, ButtonSize, ButtonVariant, style_button},
+    button::{ButtonSize, ButtonVariant, style_button},
     collapsible::collapsible,
     dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
     input::{Input, InputEvent, InputState},
@@ -172,11 +175,7 @@ pub(crate) fn section_list(
         };
         list = list.child(
             SidebarItem::new(section.id(), section.label())
-                .icon(
-                    lucide(section.icon())
-                        .size(scaled(theme, metrics::ICON))
-                        .text_color(color),
-                )
+                .icon(glyph(section.icon(), metrics::ICON, color, theme))
                 .surface(true)
                 .selected(current)
                 // Selection is a neutral fill two steps from the list, as on
@@ -405,12 +404,7 @@ impl Row {
             .when_some(self.control, |item, control| item.actions(control))
             .stacked(self.stacked)
             .when(self.small, |item| item.size(ItemSize::Sm))
-            .children(kept.map(|text: SharedString| {
-                div()
-                    .type_style(style::META, theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(text)
-            }))
+            .children(kept.map(|text: SharedString| div().muted(theme).child(text)))
     }
 }
 
@@ -486,15 +480,8 @@ fn group_label(label: SharedString, tag: &GroupTag, theme: &UiTheme) -> Div {
     let tag = match tag {
         GroupTag::None => None,
         GroupTag::Synced => Some(
-            div()
-                .flex()
-                .items_center()
-                .gap(theme.space(1.))
-                .child(
-                    lucide(LucideIcon::Cloud)
-                        .size(scaled(theme, metrics::ICON_TINY))
-                        .text_color(theme.colors.muted_foreground),
-                )
+            style::row(theme, 1.)
+                .child(muted_icon(LucideIcon::Cloud, metrics::ICON_TINY, theme))
                 .child(t!("prefs-synced")),
         ),
         GroupTag::Note(note) => Some(div().child(note.clone())),
@@ -506,15 +493,10 @@ fn group_label(label: SharedString, tag: &GroupTag, theme: &UiTheme) -> Div {
         .gap(theme.space(3.))
         .child(
             div()
-                .type_style(style::GROUP_LABEL, theme)
-                .text_color(theme.colors.foreground)
+                .text(style::GROUP_LABEL, theme.colors.foreground, theme)
                 .child(label),
         )
-        .children(tag.map(|tag| {
-            tag.type_style(style::META, theme)
-                .text_color(theme.colors.muted_foreground)
-                .truncate()
-        }))
+        .children(tag.map(|tag| tag.muted(theme).truncate()))
 }
 
 /// What a card needs to draw its "More options": which are open, and what
@@ -602,10 +584,7 @@ fn render_group(
         Some(go) => group_link(&group_id, group.label, go),
         None => group_label(group.label, &group.tag, &theme),
     };
-    let whole = div()
-        .flex()
-        .flex_col()
-        .gap(theme.space(2.))
+    let whole = col(&theme, 2.)
         .child(label)
         .children(card)
         .children(group.after.map(|after| div().flex().child(after)));
@@ -663,12 +642,9 @@ fn more_options(
 /// A search result's heading, which goes to the card on its page.
 fn group_link(id: &SharedString, label: SharedString, go: Go) -> Div {
     div().flex().child(
-        Button::new(SharedString::from(format!("{id}.go")))
-            .variant(ButtonVariant::Link)
-            .size(ButtonSize::Sm)
+        link_sm(SharedString::from(format!("{id}.go")), label.clone())
             .px(gpui_kit::px(0.))
             .aria_label(t!("settings-search-go", place = label.to_string()))
-            .label(label)
             .on_click(move |_, window, cx| go(window, cx)),
     )
 }
@@ -760,17 +736,10 @@ fn render_page(
                 .id("preferences.section-title")
                 .role(gpui_kit::Role::Heading)
                 .aria_level(2)
-                .type_style(style::PAGE_TITLE, theme)
-                .text_color(theme.colors.foreground)
+                .text(style::PAGE_TITLE, theme.colors.foreground, theme)
                 .child(title),
         )
-        .children(summary.map(|summary| {
-            div()
-                .mt(theme.space(1.))
-                .type_style(style::META, theme)
-                .text_color(theme.colors.muted_foreground)
-                .child(summary)
-        }))
+        .children(summary.map(|summary| div().mt(theme.space(1.)).muted(theme).child(summary)))
         .child(
             div()
                 .mt(theme.space(6.))
@@ -1097,11 +1066,9 @@ impl MainWindow {
         if after == before {
             return;
         }
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::SetPreferences {
-                preferences: preferences(&after),
-            });
-        }
+        self.send(matty_sync::Command::SetPreferences {
+            preferences: preferences(&after),
+        });
     }
 
     /// Takes the account's settings the server sent into the local file.
@@ -1293,11 +1260,9 @@ impl MainWindow {
         if self.notify_props.as_ref() == Some(&next) {
             return;
         }
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::SetNotifyProps {
-                notify_props: next.clone(),
-            });
-        }
+        self.send(matty_sync::Command::SetNotifyProps {
+            notify_props: next.clone(),
+        });
         self.notify_props = Some(next);
         cx.notify();
     }
@@ -1311,9 +1276,7 @@ impl MainWindow {
         if current == on {
             return;
         }
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::SetCollapsedThreads { on });
-        }
+        self.send(matty_sync::Command::SetCollapsedThreads { on });
         self.collapsed_threads = Some((choice, on));
         cx.notify();
     }
@@ -1416,9 +1379,7 @@ impl MainWindow {
         if cards.is_empty() {
             return div()
                 .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
+                .centered()
                 .p(theme.space(8.))
                 .child(style::empty_state(
                     LucideIcon::Search,
@@ -1611,14 +1572,14 @@ impl MainWindow {
                 Row::new("preferences.hidden-messages", label)
                     .description(t!("prefs-hidden-messages-detail", count = posts))
                     .control(
-                        Button::new("preferences.hidden-messages.show")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("prefs-hidden-messages-show"))
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                crate::hidden_users::show_all_posts(cx);
-                                cx.notify();
-                            })),
+                        outline_sm(
+                            "preferences.hidden-messages.show",
+                            t!("prefs-hidden-messages-show"),
+                        )
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            crate::hidden_users::show_all_posts(cx);
+                            cx.notify();
+                        })),
                     )
                     .local()
                     // Folded, but nothing the user set.
@@ -1671,15 +1632,9 @@ impl MainWindow {
                         view.update(cx, |_, cx| cx.notify()).ok();
                     }))
             });
-            row = row.stacked().control(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(theme.space(1.5))
-                    .children(tags),
-            );
+            row = row
+                .stacked()
+                .control(style::row(&theme, 1.5).w_full().flex_wrap().children(tags));
         }
         row
     }
@@ -1864,10 +1819,7 @@ impl MainWindow {
                     }
                 })
                 .control(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(2.))
+                    style::row(&theme, 2.)
                         // One still on a pending id has no message to show.
                         .when(!crate::nudges::unsent(nudge), |buttons| {
                             let view = view.clone();
@@ -1881,12 +1833,12 @@ impl MainWindow {
                                 },
                             };
                             buttons.child(
-                                Button::new(SharedString::from(format!(
-                                    "preferences.reply-reminders.{post}.open"
-                                )))
-                                .variant(ButtonVariant::Outline)
-                                .size(ButtonSize::Sm)
-                                .label(t!("prefs-reminders-open"))
+                                outline_sm(
+                                    SharedString::from(format!(
+                                        "preferences.reply-reminders.{post}.open"
+                                    )),
+                                    t!("prefs-reminders-open"),
+                                )
                                 .aria_label(t!(
                                     "prefs-reminders-open-label",
                                     excerpt = nudge.excerpt.clone()
@@ -1903,12 +1855,12 @@ impl MainWindow {
                             )
                         })
                         .child(
-                            Button::new(SharedString::from(format!(
-                                "preferences.reply-reminders.{post}.cancel"
-                            )))
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("prefs-reminders-cancel"))
+                            outline_sm(
+                                SharedString::from(format!(
+                                    "preferences.reply-reminders.{post}.cancel"
+                                )),
+                                t!("prefs-reminders-cancel"),
+                            )
                             .aria_label(t!(
                                 "prefs-reminders-cancel-label",
                                 excerpt = nudge.excerpt.clone()
@@ -1971,15 +1923,9 @@ impl MainWindow {
                         view.update(cx, |_, cx| cx.notify()).ok();
                     }))
             });
-            row = row.stacked().control(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(theme.space(1.5))
-                    .children(tags),
-            );
+            row = row
+                .stacked()
+                .control(style::row(&theme, 1.5).w_full().flex_wrap().children(tags));
         }
         row
     }
@@ -2042,15 +1988,9 @@ impl MainWindow {
                             },
                         ))
                 });
-            row = row.stacked().control(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(theme.space(1.5))
-                    .children(tags),
-            );
+            row = row
+                .stacked()
+                .control(style::row(&theme, 1.5).w_full().flex_wrap().children(tags));
         }
         row
     }
@@ -2184,10 +2124,7 @@ impl MainWindow {
         vec![
             schedule,
             Row::new("preferences.quiet-hours.span", t!("prefs-quiet-hours-span")).control(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
+                style::row(&theme, 2.)
                     .child(
                         div()
                             .w(scaled(&theme, 120.))
@@ -2410,12 +2347,12 @@ impl MainWindow {
             Row::new("preferences.download-folder", t!("prefs-download-folder"))
                 .description(download_folder)
                 .control(
-                    Button::new("preferences.download-folder.change")
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Sm)
-                        .aria_label(t!("prefs-download-folder-change-label"))
-                        .label(t!("prefs-download-folder-change"))
-                        .on_click(cx.listener(|this, _, _, cx| this.choose_download_folder(cx))),
+                    outline_sm(
+                        "preferences.download-folder.change",
+                        t!("prefs-download-folder-change"),
+                    )
+                    .aria_label(t!("prefs-download-folder-change-label"))
+                    .on_click(cx.listener(|this, _, _, cx| this.choose_download_folder(cx))),
                 ),
         );
         let status = self.updater.read(cx).status();
@@ -2464,15 +2401,15 @@ impl MainWindow {
             )
             .description(status_text)
             .control(
-                Button::new("preferences.check-updates.button")
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
-                    .aria_label(t!("prefs-check-updates"))
-                    .label(t!("prefs-check-updates-button"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.updater
-                            .update(cx, |updater, cx| updater.check_now(window, cx))
-                    })),
+                outline_sm(
+                    "preferences.check-updates.button",
+                    t!("prefs-check-updates-button"),
+                )
+                .aria_label(t!("prefs-check-updates"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.updater
+                        .update(cx, |updater, cx| updater.check_now(window, cx))
+                })),
             ),
         );
         if updates_itself {
@@ -2521,12 +2458,12 @@ impl MainWindow {
                 Row::new("preferences.usage-what", t!("prefs-usage-what"))
                     .description(t!("prefs-usage-what-detail"))
                     .control(
-                        Button::new("preferences.usage-what.button")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .aria_label(t!("prefs-usage-what-label"))
-                            .label(t!("prefs-usage-what-button"))
-                            .on_click(|_, _, cx| cx.open_url(crate::usage::PRIVACY_URL)),
+                        outline_sm(
+                            "preferences.usage-what.button",
+                            t!("prefs-usage-what-button"),
+                        )
+                        .aria_label(t!("prefs-usage-what-label"))
+                        .on_click(|_, _, cx| cx.open_url(crate::usage::PRIVACY_URL)),
                     ),
             );
         vec![startup, files, updates, privacy]
@@ -3404,7 +3341,6 @@ impl MainWindow {
 
     /// Whether others see when the user was last online.
     fn last_active_row(&self, cx: &mut Context<Self>) -> Row {
-        let view = cx.entity().downgrade();
         let on = self
             .live
             .as_ref()
@@ -3415,18 +3351,15 @@ impl MainWindow {
                 Switch::new("preferences.last-active.switch")
                     .checked(on)
                     .aria_label(t!("prefs-last-active"))
-                    .on_change(move |&next, _, cx| {
-                        view.update(cx, |this, cx| {
-                            if let Some(live) = this.live.as_mut() {
-                                live.set_my_prop(
-                                    "show_last_active",
-                                    if next { "true" } else { "false" },
-                                );
-                            }
-                            cx.notify();
-                        })
-                        .ok();
-                    }),
+                    .on_change(cx.listener(move |this, &next, _, cx| {
+                        if let Some(live) = this.live.as_mut() {
+                            live.set_my_prop(
+                                "show_last_active",
+                                if next { "true" } else { "false" },
+                            );
+                        }
+                        cx.notify();
+                    })),
             )
             .account()
     }
@@ -3522,37 +3455,25 @@ impl MainWindow {
                             .gap(gpui_kit::px(6.))
                             .when(here, |buttons| {
                                 buttons.child(
-                                    Button::new(gpui_kit::ElementId::Name(
-                                        format!("{row_id}.open").into(),
-                                    ))
-                                    .variant(ButtonVariant::Outline)
-                                    .size(ButtonSize::Sm)
-                                    .label(t!("prefs-own-choices-open"))
-                                    .on_click(
-                                        move |_, window, cx| {
+                                    outline_sm(id!("{row_id}.open"), t!("prefs-own-choices-open"))
+                                        .on_click(move |_, window, cx| {
                                             let channel = channel.clone();
                                             open_view
                                                 .update(cx, |this, cx| {
                                                     this.open_in_focused_pane(channel, window, cx)
                                                 })
                                                 .ok();
-                                        },
-                                    ),
+                                        }),
                                 )
                             })
                             .child(
-                                Button::new(gpui_kit::ElementId::Name(
-                                    format!("{row_id}.reset").into(),
-                                ))
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::Sm)
-                                .label(t!("prefs-own-choices-reset"))
-                                .on_click(move |_, _, cx| {
-                                    for undo in &undos {
-                                        undo(cx);
-                                    }
-                                    reset_view.update(cx, |_, cx| cx.notify()).ok();
-                                }),
+                                ghost_sm(id!("{row_id}.reset"), t!("prefs-own-choices-reset"))
+                                    .on_click(move |_, _, cx| {
+                                        for undo in &undos {
+                                            undo(cx);
+                                        }
+                                        reset_view.update(cx, |_, cx| cx.notify()).ok();
+                                    }),
                             ),
                     ),
             );
@@ -3609,16 +3530,14 @@ impl MainWindow {
                     .also(label.clone())
                     .description(summary.join(" · "))
                     .control(
-                        Button::new(gpui_kit::ElementId::Name(format!("{row_id}.reset").into()))
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Sm)
-                            .label(t!("prefs-own-choices-reset"))
-                            .on_click(move |_, _, cx| {
+                        ghost_sm(id!("{row_id}.reset"), t!("prefs-own-choices-reset")).on_click(
+                            move |_, _, cx| {
                                 for undo in &undos {
                                     undo(cx);
                                 }
                                 reset_view.update(cx, |_, cx| cx.notify()).ok();
-                            }),
+                            },
+                        ),
                     ),
             );
         }
@@ -3722,27 +3641,23 @@ impl MainWindow {
                     .flex()
                     .gap(theme.space(2.))
                     .children((!labels_text.is_empty()).then(|| {
-                        Button::new("preferences.mention-lists.copy")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("prefs-mention-lists-copy"))
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                    labels_text.clone(),
-                                ));
-                                super::style_library::say(
-                                    t!("prefs-mention-lists-copied"),
-                                    false,
-                                    cx,
-                                );
-                            })
+                        outline_sm(
+                            "preferences.mention-lists.copy",
+                            t!("prefs-mention-lists-copy"),
+                        )
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                labels_text.clone(),
+                            ));
+                            super::style_library::say(t!("prefs-mention-lists-copied"), false, cx);
+                        })
                     }))
                     .child(
-                        Button::new("preferences.mention-lists.paste")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("prefs-mention-lists-paste"))
-                            .on_click(cx.listener(|this, _, _, cx| this.paste_mention_lists(cx))),
+                        outline_sm(
+                            "preferences.mention-lists.paste",
+                            t!("prefs-mention-lists-paste"),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.paste_mention_lists(cx))),
                     ),
             )
             .rare(false),
@@ -3894,14 +3809,12 @@ impl MainWindow {
             .collect::<Vec<_>>()
             .join("\n");
         let copy = (!rules.is_empty()).then(|| {
-            Button::new("preferences.link-rules.copy")
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Sm)
-                .label(t!("prefs-link-rules-copy"))
-                .on_click(move |_, _, cx| {
+            outline_sm("preferences.link-rules.copy", t!("prefs-link-rules-copy")).on_click(
+                move |_, _, cx| {
                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()));
                     super::style_library::say(t!("prefs-link-rules-copied"), false, cx);
-                })
+                },
+            )
         });
         vec![
             kept,
@@ -3909,10 +3822,7 @@ impl MainWindow {
                 .description(t!("prefs-link-rules-share-detail"))
                 .control(
                     div().flex().gap(theme.space(2.)).children(copy).child(
-                        Button::new("preferences.link-rules.paste")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("prefs-link-rules-paste"))
+                        outline_sm("preferences.link-rules.paste", t!("prefs-link-rules-paste"))
                             .on_click(cx.listener(|this, _, _, cx| this.paste_link_rules(cx))),
                     ),
                 ),
@@ -4062,15 +3972,7 @@ impl MainWindow {
             Row::new("preferences.dictionary", t!("prefs-dictionary"))
                 .description(t!("prefs-dictionary-detail"))
                 .stacked()
-                .control(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(theme.space(1.5))
-                        .children(tags),
-                )
+                .control(style::row(&theme, 1.5).w_full().flex_wrap().children(tags))
                 .rare(true),
         )
     }
@@ -4364,10 +4266,7 @@ impl MainWindow {
         let sound_row = Row::new("preferences.desktop-sound", t!("prefs-sound"))
             .description(t!("prefs-sound-detail"))
             .control(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(3.))
+                style::row(&theme, 3.)
                     .child(
                         div().w(scaled(&theme, metrics::FIELD_NARROW_WIDTH)).child(
                             Select::new(&sound)
@@ -4764,18 +4663,18 @@ impl MainWindow {
             t!("prefs-test-notification-detail")
         })
         .control(
-            Button::new("preferences.test-notification.button")
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Sm)
-                .disabled(sent)
-                .label(t!("prefs-test-notification-send"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(live) = &this.live {
-                        live.send(matty_sync::Command::SendTestNotification);
-                        this.test_notification_sent = true;
-                        cx.notify();
-                    }
-                })),
+            outline_sm(
+                "preferences.test-notification.button",
+                t!("prefs-test-notification-send"),
+            )
+            .disabled(sent)
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(live) = &this.live {
+                    live.send(matty_sync::Command::SendTestNotification);
+                    this.test_notification_sent = true;
+                    cx.notify();
+                }
+            })),
         )
         .also(t!("prefs-troubleshoot"))
     }
@@ -4794,17 +4693,17 @@ impl MainWindow {
                 Row::new("preferences.browser-permission", t!("prefs-browser-off"))
                     .description(t!("prefs-browser-off-detail"))
                     .control(
-                        Button::new("preferences.browser-permission.button")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("prefs-browser-allow"))
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.spawn(async move |this, cx| {
-                                    matty_notify::ask_permission().await;
-                                    this.update(cx, |_, cx| cx.notify()).ok();
-                                })
-                                .detach();
-                            })),
+                        outline_sm(
+                            "preferences.browser-permission.button",
+                            t!("prefs-browser-allow"),
+                        )
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.spawn(async move |this, cx| {
+                                matty_notify::ask_permission().await;
+                                this.update(cx, |_, cx| cx.notify()).ok();
+                            })
+                            .detach();
+                        })),
                     )
             }
         };
@@ -4916,11 +4815,8 @@ impl MainWindow {
                 Row::new("preferences.open-logs", t!("prefs-logs"))
                     .description(t!("prefs-logs-detail"))
                     .control(
-                        Button::new("preferences.open-logs.button")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
+                        outline_sm("preferences.open-logs.button", t!("prefs-open-logs"))
                             .aria_label(t!("prefs-open-logs-label"))
-                            .label(t!("prefs-open-logs"))
                             .on_click(|_, _, cx| {
                                 if let Some(dir) = crate::logging::default_dir() {
                                     let _ = std::fs::create_dir_all(&dir);
@@ -4963,11 +4859,11 @@ impl MainWindow {
                 Row::new("preferences.clear-cache", t!("prefs-clear-cache"))
                     .description(t!("prefs-clear-cache-detail"))
                     .control(
-                        Button::new("preferences.clear-cache.button")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("prefs-clear-cache-button"))
-                            .on_click(move |_, window, cx| clear.open(window, cx)),
+                        outline_sm(
+                            "preferences.clear-cache.button",
+                            t!("prefs-clear-cache-button"),
+                        )
+                        .on_click(move |_, window, cx| clear.open(window, cx)),
                     ),
             );
         let reset = Group::new("preferences.reset", t!("prefs-reset"))
@@ -4975,41 +4871,38 @@ impl MainWindow {
                 Row::new("preferences.reset-appearance", t!("prefs-reset-appearance"))
                     .description(t!("prefs-reset-appearance-detail"))
                     .control(
-                        Button::new("preferences.reset-appearance.button")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("prefs-reset-button"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                // At once, with Undo (#2145).
-                                let before = this.settings.read(cx).get().clone();
-                                this.settings
-                                    .update(cx, |store, cx| store.update(cx, reset_appearance));
-                                let settings = this.settings.downgrade();
-                                super::style_library::say_with_undo(
-                                    t!("prefs-reset-appearance-done"),
-                                    move |cx| {
-                                        let before = before.clone();
-                                        settings
-                                            .update(cx, |store, cx| {
-                                                store.update(cx, |settings| {
-                                                    restore_appearance(settings, &before)
-                                                })
+                        outline_sm(
+                            "preferences.reset-appearance.button",
+                            t!("prefs-reset-button"),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            // At once, with Undo (#2145).
+                            let before = this.settings.read(cx).get().clone();
+                            this.settings
+                                .update(cx, |store, cx| store.update(cx, reset_appearance));
+                            let settings = this.settings.downgrade();
+                            super::style_library::say_with_undo(
+                                t!("prefs-reset-appearance-done"),
+                                move |cx| {
+                                    let before = before.clone();
+                                    settings
+                                        .update(cx, |store, cx| {
+                                            store.update(cx, |settings| {
+                                                restore_appearance(settings, &before)
                                             })
-                                            .ok();
-                                    },
-                                    cx,
-                                );
-                            })),
+                                        })
+                                        .ok();
+                                },
+                                cx,
+                            );
+                        })),
                     ),
             )
             .row(
                 Row::new("preferences.reset-all", t!("prefs-reset-all"))
                     .description(t!("prefs-reset-all-detail"))
                     .control(
-                        Button::new("preferences.reset-all.button")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("prefs-reset-all-button"))
+                        outline_sm("preferences.reset-all.button", t!("prefs-reset-all-button"))
                             .on_click(move |_, window, cx| reset_all.open(window, cx)),
                     ),
             );
@@ -5026,28 +4919,32 @@ impl MainWindow {
                                 .flex()
                                 .gap(theme.space(2.))
                                 .child(
-                                    Button::new("preferences.transfer.save")
-                                        .variant(ButtonVariant::Outline)
-                                        .size(ButtonSize::Sm)
-                                        .label(t!("prefs-transfer-save"))
-                                        .on_click(move |_, _, cx| {
+                                    outline_sm(
+                                        "preferences.transfer.save",
+                                        t!("prefs-transfer-save"),
+                                    )
+                                    .on_click(
+                                        move |_, _, cx| {
                                             super::style_library::save_settings_file(
                                                 &save_store,
                                                 cx,
                                             )
-                                        }),
+                                        },
+                                    ),
                                 )
                                 .child(
-                                    Button::new("preferences.transfer.open")
-                                        .variant(ButtonVariant::Outline)
-                                        .size(ButtonSize::Sm)
-                                        .label(t!("prefs-transfer-open"))
-                                        .on_click(move |_, _, cx| {
+                                    outline_sm(
+                                        "preferences.transfer.open",
+                                        t!("prefs-transfer-open"),
+                                    )
+                                    .on_click(
+                                        move |_, _, cx| {
                                             super::style_library::open_settings_file(
                                                 &open_store,
                                                 cx,
                                             )
-                                        }),
+                                        },
+                                    ),
                                 ),
                         ),
                 ),
@@ -5091,9 +4988,7 @@ impl MainWindow {
             let view = view.clone();
             move |_, _, cx| {
                 view.update(cx, |this, _| {
-                    if let Some(live) = &this.live {
-                        live.send(matty_sync::Command::ClearMedia);
-                    }
+                    this.send(matty_sync::Command::ClearMedia);
                 })
                 .ok();
                 true
@@ -5279,11 +5174,7 @@ impl MainWindow {
         )
         .child(Input::new(&input).aria_label(t!("prefs-styles-name")))
         .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(theme.space(2.))
-                .pt(theme.space(2.))
+            actions_row(&theme)
                 .child(
                     alert_dialog_cancel("preferences.rename-style.cancel")
                         .variant(ButtonVariant::Outline)
@@ -5387,11 +5278,7 @@ impl MainWindow {
             )
             .child(Input::new(&input).aria_label(t!("prefs-server-rename-label")))
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
                         alert_dialog_cancel("preferences.rename-server.cancel")
                             .variant(ButtonVariant::Outline)
@@ -5516,23 +5403,18 @@ fn select(
 /// then Mattermost's five, lightest first (#209).
 fn skin_tones(chosen: Option<usize>, theme: &UiTheme) -> gpui_kit::Stateful<Div> {
     const HANDS: [&str; 6] = ["👋", "👋🏻", "👋🏼", "👋🏽", "👋🏾", "👋🏿"];
-    let mut row = div()
+    let mut row = style::row(theme, 1.5)
         .id("preferences.skin-tone.swatches")
         .role(gpui_kit::Role::RadioGroup)
-        .aria_label(t!("prefs-skin-tone"))
-        .flex()
-        .items_center()
-        .gap(theme.space(1.5));
+        .aria_label(t!("prefs-skin-tone"));
     for (index, hand) in HANDS.iter().enumerate() {
         let tone = index.checked_sub(1);
         let selected = tone == chosen;
         row = row.child(
-            Button::new(gpui_kit::ElementId::Name(
-                format!("preferences.skin-tone.{index}").into(),
-            ))
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::IconSm)
-            .aria_label(t!("prefs-skin-tone-option", tone = index))
+            ghost_icon(
+                id!("preferences.skin-tone.{index}"),
+                t!("prefs-skin-tone-option", tone = index),
+            )
             .rounded_full()
             .border_2()
             .border_color(if selected {
@@ -5609,12 +5491,9 @@ pub(crate) fn choices(
         .value([SharedString::from(value)]);
     for (option, text) in options {
         group = group.item(
-            ToggleGroupItem::new(
-                gpui_kit::ElementId::Name(format!("{id}.{option}").into()),
-                *option,
-            )
-            .aria_label(text.clone())
-            .child(text.clone()),
+            ToggleGroupItem::new(id!("{id}.{option}"), *option)
+                .aria_label(text.clone())
+                .child(text.clone()),
         );
     }
     group.on_change(move |next, _, cx| {
@@ -5635,12 +5514,9 @@ fn site_tags(
     theme: &UiTheme,
 ) -> Div {
     let theme_muted = theme.colors.muted_foreground;
-    div()
+    style::row(theme, 1.5)
         .w_full()
-        .flex()
         .flex_wrap()
-        .items_center()
-        .gap(theme.space(1.5))
         .when(sites.is_empty(), |list| {
             list.child(
                 div()
@@ -5716,12 +5592,9 @@ fn keyword_editor(
             })
             .child(Tag::new(tag_id, keyword).on_remove(move |_, _, cx| on_remove(&removed, cx)))
     });
-    div()
+    style::row(theme, 1.5)
         .w_full()
-        .flex()
         .flex_wrap()
-        .items_center()
-        .gap(theme.space(1.5))
         .children(tags)
         .child(
             div()
@@ -5757,10 +5630,7 @@ impl MainWindow {
                 ToggleGroupItem::new(id, value)
                     .aria_label(text.clone())
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(1.5))
+                        style::row(&theme, 1.5)
                             .child(lucide(glyph).size(scaled(&theme, metrics::ICON_SMALL)))
                             .child(text),
                     )
@@ -5838,20 +5708,12 @@ impl MainWindow {
             })
             .clone();
         let (_, shown_name) = super::style_library::shown(&settings, cx);
-        let button = |id: &'static str, label: SharedString| {
-            Button::new(id)
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Sm)
-                .label(label)
-        };
+        let button = |id: &'static str, label: SharedString| outline_sm(id, label);
         let (new_store, paste_store, open_store) = (store.clone(), store.clone(), store.clone());
         let share_theme = theme.clone();
-        let actions = div()
+        let actions = style::row(&theme, 2.)
             .w_full()
-            .flex()
             .flex_wrap()
-            .items_center()
-            .gap(theme.space(2.))
             .child(
                 button(
                     "preferences.style.new",
@@ -5872,18 +5734,9 @@ impl MainWindow {
             .child(div().flex_1())
             .child(
                 Menu::new(&share, t!("prefs-style-share"))
-                    .trigger(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(1.))
-                            .child(t!("prefs-style-share"))
-                            .child(
-                                lucide(LucideIcon::ChevronDown)
-                                    .size(scaled(&theme, metrics::ICON_SMALL))
-                                    .text_color(theme.colors.muted_foreground),
-                            ),
-                    )
+                    .trigger(style::row(&theme, 1.).child(t!("prefs-style-share")).child(
+                        style::muted_icon(LucideIcon::ChevronDown, metrics::ICON_SMALL, &theme),
+                    ))
                     .trigger_style_with(move |button| {
                         style_button(
                             button,
@@ -5894,11 +5747,8 @@ impl MainWindow {
                         )
                     }),
             );
-        let gallery = div()
+        let gallery = col(&theme, 4.)
             .w_full()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
             .child(super::style_library::gallery(&store, cards, columns, cx))
             .child(actions)
             .when(!failing.is_empty(), |gallery| {
@@ -5970,12 +5820,7 @@ impl MainWindow {
                                 .w(scaled(&theme, 120.))
                                 .child(Input::new(&input).aria_label(t!("prefs-accent-hex"))),
                         )
-                        .child(
-                            div()
-                                .type_style(style::META, &theme)
-                                .text_color(theme.colors.muted_foreground)
-                                .child(t!("prefs-accent-hex-detail")),
-                        ),
+                        .child(div().muted(&theme).child(t!("prefs-accent-hex-detail"))),
                 )
             });
         let (ui_font, code_font, fonts_under) = self.font_controls(window, cx);
@@ -5997,12 +5842,9 @@ impl MainWindow {
         for (name, scale) in TEXT_SIZES {
             let text = format!("{}%", (scale * 100.).round());
             size_group = size_group.item(
-                ToggleGroupItem::new(
-                    gpui_kit::ElementId::Name(format!("preferences.text-size.{name}").into()),
-                    *name,
-                )
-                .aria_label(t!("prefs-text-size-option", size = text.clone()))
-                .child(text),
+                ToggleGroupItem::new(id!("preferences.text-size.{name}"), *name)
+                    .aria_label(t!("prefs-text-size-option", size = text.clone()))
+                    .child(text),
             );
         }
         let size_group = size_group.on_change(move |next, _, cx| {
@@ -6118,23 +5960,16 @@ impl MainWindow {
         let theme = UiTheme::read(cx).clone();
         let settings = self.settings.read(cx).get().clone();
         let usual = Settings::default();
-        let view = cx.entity().downgrade();
         let unread_section = Switch::new("preferences.unread-section.switch")
             .checked(settings.unread_section)
             .aria_label(t!("prefs-unread-section"))
-            .on_change({
-                let view = view.clone();
-                move |&next, _, cx| {
-                    view.update(cx, |this, cx| {
-                        this.set_synced(
-                            |s| s.unread_section = next,
-                            |s| unread_section_preference(s.unread_section),
-                            cx,
-                        )
-                    })
-                    .ok();
-                }
-            });
+            .on_change(cx.listener(move |this, &next, _, cx| {
+                this.set_synced(
+                    |s| s.unread_section = next,
+                    |s| unread_section_preference(s.unread_section),
+                    cx,
+                )
+            }));
         let dm_value = match settings.visible_dms {
             10 => "10",
             15 => "15",
@@ -6336,31 +6171,26 @@ impl MainWindow {
                     .get(index)
                     .filter(|_| !shown)
                     .and_then(|s| crate::teams::unread_badge(s.mentions, s.unread, cx));
-                let controls = div()
-                    .flex()
-                    .items_center()
-                    .gap(UiTheme::read(cx).space(2.))
+                let controls = style::row(UiTheme::read(cx), 2.)
                     .children(badge)
                     .when(!shown, |row| {
                         row.child(
-                            Button::new(gpui_kit::ElementId::Name(format!("{id}.switch").into()))
-                                .variant(ButtonVariant::Outline)
-                                .size(ButtonSize::Sm)
-                                .label(t!("prefs-server-switch"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            outline_sm(id!("{id}.switch"), t!("prefs-server-switch")).on_click(
+                                cx.listener(move |this, _, _, cx| {
                                     this.in_main_window(cx, move |this, window, cx| {
                                         this.switch_server(index, window, cx)
                                     })
-                                })),
+                                }),
+                            ),
                         )
                     })
                     .child(
                         Menu::new(&menu, t!("prefs-server-options", server = name.to_string()))
-                            .trigger(
-                                lucide(LucideIcon::Ellipsis)
-                                    .size(scaled(UiTheme::read(cx), metrics::ICON))
-                                    .text_color(UiTheme::read(cx).colors.muted_foreground),
-                            )
+                            .trigger(muted_icon(
+                                LucideIcon::Ellipsis,
+                                metrics::ICON,
+                                UiTheme::read(cx),
+                            ))
                             .trigger_style_with({
                                 let theme = UiTheme::read(cx).clone();
                                 move |button| {
@@ -6388,19 +6218,15 @@ impl MainWindow {
                     main.update(cx, |this, cx| this.move_server(from, to, cx))
                         .ok();
                 })
-                .after(
-                    div().child(
-                        Button::new("preferences.add-server")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("prefs-add-server"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.in_main_window(cx, |this, window, cx| {
-                                    this.add_server(None, window, cx)
-                                })
-                            })),
+                .after(div().child(
+                    outline_sm("preferences.add-server", t!("prefs-add-server")).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.in_main_window(cx, |this, window, cx| {
+                                this.add_server(None, window, cx)
+                            })
+                        }),
                     ),
-                ),
+                )),
         ];
         let server_name = current
             .and_then(|index| servers.get(index))
@@ -6422,38 +6248,29 @@ impl MainWindow {
                     row = row.description(t!("prefs-team-current"));
                 }
                 row.control(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(UiTheme::read(cx).space(2.))
+                    style::row(UiTheme::read(cx), 2.)
                         .children(badge)
                         .when(!shown, |controls| {
                             controls.child(
-                                Button::new(gpui_kit::ElementId::Name(
-                                    format!("{id}.switch").into(),
-                                ))
-                                .variant(ButtonVariant::Outline)
-                                .size(ButtonSize::Sm)
-                                .label(t!("prefs-team-switch"))
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
+                                outline_sm(id!("{id}.switch"), t!("prefs-team-switch")).on_click(
+                                    cx.listener(move |this, _, _, cx| {
                                         let team = team_id.clone();
                                         this.in_main_window(cx, move |this, window, cx| {
                                             this.switch_team(team, window, cx)
                                         })
-                                    },
-                                )),
+                                    }),
+                                ),
                             )
                         })
                         // A primary team's menu would hold nothing.
                         .when(team.leavable(), |controls| {
                             controls.child(
                                 Menu::new(&menu, t!("teams-options", team = team.name.to_string()))
-                                    .trigger(
-                                        lucide(LucideIcon::Ellipsis)
-                                            .size(scaled(UiTheme::read(cx), metrics::ICON))
-                                            .text_color(UiTheme::read(cx).colors.muted_foreground),
-                                    )
+                                    .trigger(muted_icon(
+                                        LucideIcon::Ellipsis,
+                                        metrics::ICON,
+                                        UiTheme::read(cx),
+                                    ))
                                     .trigger_style_with({
                                         let theme = UiTheme::read(cx).clone();
                                         move |button| {
@@ -6477,15 +6294,13 @@ impl MainWindow {
                 .rows(team_rows)
                 .after(div().when(may_join, |after| {
                     after.child(
-                        Button::new("preferences.join-team")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("prefs-join-team"))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                        outline_sm("preferences.join-team", t!("prefs-join-team")).on_click(
+                            cx.listener(|this, _, _, cx| {
                                 this.in_main_window(cx, |this, window, cx| {
                                     this.join_team(window, cx)
                                 })
-                            })),
+                            }),
+                        ),
                     )
                 })),
         );
@@ -6659,9 +6474,7 @@ impl MainWindow {
         ];
         looks.extend(crate::style::Preset::ALL.into_iter().map(|preset| {
             MenuItem::new(
-                gpui_kit::ElementId::Name(
-                    format!("preferences.server.style.{}", preset.id()).into(),
-                ),
+                id!("preferences.server.style.{}", preset.id()),
                 super::style_library::preset_name(preset),
             )
             .checked(style.as_deref() == Some(preset.id()))
@@ -6711,36 +6524,22 @@ pub(super) fn confirm_popup(
     cx: &mut App,
 ) -> gpui_kit::Stateful<Div> {
     let theme = UiTheme::read(cx).clone();
-    dialog_popup(
-        gpui_kit::ElementId::Name(format!("{id}.popup").into()),
-        title.clone(),
-        cx,
-    )
-    .child(dialog_title(gpui_kit::ElementId::Name(format!("{id}.title").into()), cx).child(title))
-    .child(
-        dialog_description(
-            gpui_kit::ElementId::Name(format!("{id}.description").into()),
-            cx,
+    dialog_popup(id!("{id}.popup"), title.clone(), cx)
+        .child(dialog_title(id!("{id}.title"), cx).child(title))
+        .child(dialog_description(id!("{id}.description"), cx).child(description))
+        .child(
+            actions_row(&theme)
+                .child(
+                    alert_dialog_cancel(id!("{id}.cancel"))
+                        .variant(ButtonVariant::Outline)
+                        .label(t!("prefs-cancel")),
+                )
+                .child(
+                    alert_dialog_action(id!("{id}.confirm"))
+                        .variant(ButtonVariant::Destructive)
+                        .label(action),
+                ),
         )
-        .child(description),
-    )
-    .child(
-        div()
-            .flex()
-            .justify_end()
-            .gap(theme.space(2.))
-            .pt(theme.space(2.))
-            .child(
-                alert_dialog_cancel(gpui_kit::ElementId::Name(format!("{id}.cancel").into()))
-                    .variant(ButtonVariant::Outline)
-                    .label(t!("prefs-cancel")),
-            )
-            .child(
-                alert_dialog_action(gpui_kit::ElementId::Name(format!("{id}.confirm").into()))
-                    .variant(ButtonVariant::Destructive)
-                    .label(action),
-            ),
-    )
 }
 
 /// Says that some of a Mattermost theme's color pairs fall below WCAG AA
@@ -6781,16 +6580,11 @@ fn contrast_warning(failing: &[crate::contrast::Pair], theme: &UiTheme) -> Div {
                 .variant(TagVariant::Destructive)
                 .icon(LucideIcon::TriangleExclamationPoint),
         )
-        .child(
-            div()
-                .type_style(style::META, theme)
-                .text_color(theme.colors.muted_foreground)
-                .child(t!(
-                    "prefs-contrast-warning",
-                    count = failing.len(),
-                    examples = examples,
-                )),
-        )
+        .child(div().muted(theme).child(t!(
+            "prefs-contrast-warning",
+            count = failing.len(),
+            examples = examples,
+        )))
 }
 
 #[cfg(test)]
@@ -7095,7 +6889,6 @@ mod tests {
 
     impl gpui_kit::Render for Probe {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let view = cx.entity().downgrade();
             div()
                 .size_full()
                 .flex()
@@ -7112,13 +6905,10 @@ mod tests {
                         .child(section_list(
                             self.selected,
                             false,
-                            move |section, _, cx| {
-                                view.update(cx, |probe, cx| {
-                                    probe.selected = section;
-                                    cx.notify();
-                                })
-                                .ok();
-                            },
+                            cx.processor(move |probe, section, _, cx| {
+                                probe.selected = section;
+                                cx.notify();
+                            }),
                             cx,
                         )),
                 )
@@ -7127,10 +6917,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn the_keyboard_walks_the_section_list(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let window = cx.add_window(|window, cx| {
             window.activate_window();
             Probe {
@@ -7197,10 +6984,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_keyword_tag_removes_its_keyword(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let window = cx.add_window(|window, cx| Keywords {
             input: gpui_kit::AppContext::new(cx, |cx| {
                 crate::ui::input::InputState::new(window, cx)

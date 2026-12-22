@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 
 use super::MainWindow;
-use crate::style::{metrics, scaled};
+use crate::style::{metrics, row, scaled};
 use crate::t;
 use crate::ui::menu::MenuItem;
 use crate::ui::theme::UiTheme;
@@ -196,12 +196,9 @@ impl MainWindow {
             theme.colors.foreground
         };
         Some(
-            div()
+            row(theme, 1.)
                 .id("banner.outbox.open")
                 .flex_shrink_0()
-                .flex()
-                .items_center()
-                .gap(theme.space(1.))
                 .cursor_pointer()
                 // On the words alone: the menu inside takes the text style.
                 .child(div().underline().child(label))

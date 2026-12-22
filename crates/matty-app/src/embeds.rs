@@ -18,6 +18,7 @@ use matty_api::models::{EmbedKind, MessageAttachment, Post, PostImage};
 use serde_json::Value;
 
 use crate::attachments::PostFile;
+use crate::style::{col, id, row};
 use crate::t;
 use crate::ui::attachment::Attachment;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
@@ -39,7 +40,7 @@ pub enum Embed {
 }
 
 /// A post quoted from a permalink in the message.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QuotedPost {
     pub post_id: SharedString,
     pub channel_id: SharedString,
@@ -140,7 +141,7 @@ impl EmbedImage {
 }
 
 /// A message attachment's text.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AttachmentCard {
     /// `good`, `warning`, `danger` or a hex color; empty for the default.
     pub color: SharedString,
@@ -537,13 +538,10 @@ pub fn post_embeds(
 ) -> impl IntoElement + use<> {
     let theme = crate::ui::theme::UiTheme::read(cx).clone();
     let density = crate::channel::message_density(cx);
-    div()
-        .flex()
-        .flex_col()
-        .gap(theme.space(2.))
+    col(&theme, 2.)
         .pt(theme.space(1.))
         .children(embeds.iter().enumerate().map(|(index, embed)| {
-            let element_id = gpui_kit::ElementId::Name(format!("post.{id}.embed.{index}").into());
+            let element_id = id!("post.{id}.embed.{index}");
             match embed {
                 Embed::Link(link) => {
                     let toggle = on_toggle.clone();
@@ -638,7 +636,7 @@ fn quoted_element(
     let mut card = QuotedMessage::new(element_id, quoted.author.clone())
         .density(density)
         .body(markdown(
-            gpui_kit::ElementId::Name(format!("post.{id}.embed.{index}.quote").into()),
+            id!("post.{id}.embed.{index}.quote"),
             quoted.message.clone(),
             cx,
         ));
@@ -710,10 +708,7 @@ fn image_element(
                 .size(theme.space(3.5))
                 .text_color(theme.colors.muted_foreground),
         );
-    let header = div()
-        .flex()
-        .items_center()
-        .gap(theme.space(1.))
+    let header = row(theme, 1.)
         .max_w(theme.space(120.))
         .child(
             text::xs(div(), theme)
@@ -780,8 +775,7 @@ fn attachment_element(
     density: crate::ui::embed::MessageDensity,
     cx: &App,
 ) -> MessageEmbed {
-    let text_id =
-        |part: &str| gpui_kit::ElementId::Name(format!("post.{id}.embed.{index}.{part}").into());
+    let text_id = |part: &str| id!("post.{id}.embed.{index}.{part}");
     let mut card = MessageEmbed::new(element_id).density(density);
     if !attachment.color.is_empty() {
         card = card.color_str(&attachment.color);
@@ -1113,10 +1107,7 @@ mod tests {
         Rc<std::cell::Cell<Option<bool>>>,
         gpui_kit::VisualTestContext,
     ) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let toggled = Rc::new(std::cell::Cell::new(None));
         let window = cx.add_window({
             let toggled = toggled.clone();

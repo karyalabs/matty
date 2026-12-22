@@ -13,7 +13,10 @@ use gpui_kit::{
 use crate::channel::ReplySummary;
 use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView, ThreadModel};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{
+    self, TypeStyleExt as _, col, ghost_sm, id, link_sm, link_xs, metrics, muted_icon, outline_sm,
+    scaled,
+};
 use crate::t;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
@@ -595,9 +598,7 @@ impl ThreadsView {
         }
         let theme = UiTheme::read(cx).clone();
         let row = div()
-            .flex()
-            .items_center()
-            .justify_center()
+            .centered()
             .gap(theme.space(2.))
             .px(theme.space(3.))
             .py(theme.space(3.))
@@ -606,20 +607,16 @@ impl ThreadsView {
             .debug_selector(|| "threads.more".into());
         Some(if self.model.failed {
             row.child(t!("threads-more-failed"))
-                .child(
-                    div().debug_selector(|| "threads.more.retry".into()).child(
-                        Button::new("threads.more.retry")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Sm)
-                            .label(t!("threads-retry"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.model.failed = false;
-                                this.loading_more = true;
-                                cx.emit(ThreadsEvent::LoadMore);
-                                cx.notify();
-                            })),
-                    ),
-                )
+                .child(div().debug_selector(|| "threads.more.retry".into()).child(
+                    ghost_sm("threads.more.retry", t!("threads-retry")).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.model.failed = false;
+                            this.loading_more = true;
+                            cx.emit(ThreadsEvent::LoadMore);
+                            cx.notify();
+                        },
+                    )),
+                ))
                 .into_any_element()
         } else {
             row.child(
@@ -680,7 +677,6 @@ impl ThreadsView {
         use crate::ui::tooltip::AnchoredTooltip as _;
         let theme = UiTheme::read(cx).clone();
         let tip = label.clone();
-        let view = cx.entity().downgrade();
         Toggle::new(id)
             .size(ToggleSize::Sm)
             .h(scaled(&theme, 30.))
@@ -688,13 +684,10 @@ impl ThreadsView {
             .aria_label(label)
             .pressed(on)
             .when(on, |toggle| toggle.bg(theme.colors.accent))
-            .on_change(move |&pressed, _, cx| {
-                view.update(cx, |this, cx| {
-                    set(this, pressed);
-                    cx.notify();
-                })
-                .ok();
-            })
+            .on_change(cx.listener(move |this, &pressed, _, cx| {
+                set(this, pressed);
+                cx.notify();
+            }))
             .child(text)
             .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tip.clone(), cx))
     }
@@ -708,11 +701,11 @@ impl ThreadsView {
             Input::new(&self.filter).aria_label(label),
         )
         .addon(
-            InputGroupAddon::new("threads.filter-text.icon").child(
-                lucide(LucideIcon::Search)
-                    .size(scaled(&theme, metrics::ICON_SMALL))
-                    .text_color(theme.colors.muted_foreground),
-            ),
+            InputGroupAddon::new("threads.filter-text.icon").child(muted_icon(
+                LucideIcon::Search,
+                metrics::ICON_SMALL,
+                &theme,
+            )),
         )
         .h(scaled(&theme, 30.));
         if filtering {
@@ -723,47 +716,29 @@ impl ThreadsView {
                     .button(
                         InputGroupButton::new("threads.filter-text.clear")
                             .aria_label(clear)
-                            .child(
-                                lucide(LucideIcon::X)
-                                    .size(scaled(&theme, metrics::ICON_SMALL))
-                                    .text_color(theme.colors.muted_foreground),
-                            )
-                            .on_click({
-                                let view = cx.entity().downgrade();
-                                move |_, window, cx| {
-                                    view.update(cx, |this, cx| {
-                                        this.filter.update(cx, |filter, cx| {
-                                            filter.set_value("", window, cx)
-                                        });
-                                        cx.notify();
-                                    })
-                                    .ok();
-                                }
-                            }),
+                            .child(muted_icon(LucideIcon::X, metrics::ICON_SMALL, &theme))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.filter
+                                    .update(cx, |filter, cx| filter.set_value("", window, cx));
+                                cx.notify();
+                            })),
                     ),
             );
         }
         // "Threads here" (#1696): which channel, and a way back to all.
         let channel = self.channel.as_ref().map(|(_, name)| {
-            div()
-                .flex()
-                .items_center()
-                .gap(theme.space(1.))
+            style::row(&theme, 1.)
                 .min_w_0()
                 .text_size(theme.text(12.))
                 .text_color(theme.colors.muted_foreground)
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
+                        .fill_w()
                         .truncate()
                         .child(t!("threads-channel-only", channel = name.to_string())),
                 )
                 .child(
-                    Button::new("threads.channel.all")
-                        .variant(ButtonVariant::Link)
-                        .size(ButtonSize::Sm)
-                        .label(t!("threads-channel-all"))
+                    link_sm("threads.channel.all", t!("threads-channel-all"))
                         .on_click(cx.listener(|this, _, _, cx| this.set_channel(None, cx))),
                 )
         });
@@ -771,11 +746,8 @@ impl ThreadsView {
             .into_iter()
             .filter(|on| *on)
             .count();
-        let fields = div()
-            .flex()
-            .items_center()
-            .gap(theme.space(2.))
-            .child(div().flex_1().min_w_0().child(field))
+        let fields = style::row(&theme, 2.)
+            .child(div().fill_w().child(field))
             .child(
                 style::filters("threads.filters", self.filters_open, active, &theme).on_change(
                     cx.listener(|this, &open, _, cx| {
@@ -785,11 +757,8 @@ impl ThreadsView {
                 ),
             );
         let options = self.filters_open.then(|| {
-            div()
-                .flex()
-                .items_center()
+            style::row(&theme, 1.)
                 .flex_wrap()
-                .gap(theme.space(1.))
                 .child(self.narrow_toggle(
                     "threads.filter.mine",
                     t!("threads-filter-mine").into_any_element(),
@@ -820,15 +789,12 @@ impl ThreadsView {
                     ),
                 )
         });
-        div()
+        col(&theme, 1.)
             .flex_shrink_0()
             .px(scaled(&theme, metrics::GUTTER))
             .py(theme.space(2.))
             .border_b(style::hairline())
             .border_color(theme.colors.border)
-            .flex()
-            .flex_col()
-            .gap(theme.space(1.))
             .child(fields)
             .children(options)
             .children(channel)
@@ -848,14 +814,10 @@ impl ThreadsView {
     }
 
     fn search_button(cx: &mut Context<Self>) -> Button {
-        Button::new("threads.search")
-            .variant(ButtonVariant::Link)
-            .size(ButtonSize::Sm)
-            .label(t!("threads-search"))
-            .on_click(cx.listener(|this, _, _, cx| {
-                let query: SharedString = this.filter.read(cx).value().trim().to_owned().into();
-                cx.emit(ThreadsEvent::Search(query));
-            }))
+        link_sm("threads.search", t!("threads-search")).on_click(cx.listener(|this, _, _, cx| {
+            let query: SharedString = this.filter.read(cx).value().trim().to_owned().into();
+            cx.emit(ThreadsEvent::Search(query));
+        }))
     }
 
     /// Under a filtered list: the filter sees only the threads loaded so
@@ -898,10 +860,7 @@ impl ThreadsView {
                 div()
                     .debug_selector(|| "threads.filter.load-more".into())
                     .child(
-                        Button::new("threads.filter.load-more")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Sm)
-                            .label(t!("threads-filter-load-more"))
+                        ghost_sm("threads.filter.load-more", t!("threads-filter-load-more"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.loading_more = true;
                                 cx.emit(ThreadsEvent::LoadMore);
@@ -954,29 +913,22 @@ impl ThreadsView {
         }
         let theme = UiTheme::read(cx).clone();
         Some(
-            div()
-                .flex()
-                .items_center()
-                .gap(theme.space(1.5))
+            style::row(&theme, 1.5)
                 .px(theme.space(5.))
                 .pb(theme.space(1.))
-                .type_style(style::META, &theme)
-                .text_color(theme.colors.muted_foreground)
-                .child(
-                    lucide(LucideIcon::BellMinus)
-                        .size(scaled(&theme, metrics::ICON_SMALL))
-                        .text_color(theme.colors.muted_foreground),
-                )
+                .muted(&theme)
+                .child(muted_icon(
+                    LucideIcon::BellMinus,
+                    metrics::ICON_SMALL,
+                    &theme,
+                ))
                 .child(div().min_w_0().truncate().child(t!(
                     "threads-quiet-count",
                     count = count,
                     days = QUIET_DAYS
                 )))
                 .child(
-                    Button::new("threads.unfollow-quiet")
-                        .variant(ButtonVariant::Link)
-                        .size(ButtonSize::Xs)
-                        .label(t!("threads-unfollow-quiet"))
+                    link_xs("threads.unfollow-quiet", t!("threads-unfollow-quiet"))
                         .on_click(cx.listener(|this, _, _, cx| this.unfollow_quiet(cx))),
                 )
                 .into_any_element(),
@@ -987,33 +939,29 @@ impl ThreadsView {
     /// that shows or hides them (#1640).
     fn snoozed_row(&self, count: usize, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let theme = UiTheme::read(cx).clone();
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.space(1.5))
+        style::row(&theme, 1.5)
             .px(theme.space(5.))
             .pb(theme.space(1.))
-            .type_style(style::META, &theme)
-            .text_color(theme.colors.muted_foreground)
-            .child(
-                lucide(LucideIcon::AlarmClock)
-                    .size(scaled(&theme, metrics::ICON_SMALL))
-                    .text_color(theme.colors.muted_foreground),
-            )
+            .muted(&theme)
+            .child(muted_icon(
+                LucideIcon::AlarmClock,
+                metrics::ICON_SMALL,
+                &theme,
+            ))
             .child(t!("threads-snoozed-count", count = count))
             .child(
-                Button::new("threads.snoozed.toggle")
-                    .variant(ButtonVariant::Link)
-                    .size(ButtonSize::Xs)
-                    .label(if self.show_snoozed {
+                link_xs(
+                    "threads.snoozed.toggle",
+                    if self.show_snoozed {
                         t!("threads-snoozed-hide")
                     } else {
                         t!("threads-snoozed-show")
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_snoozed = !this.show_snoozed;
-                        cx.notify();
-                    })),
+                    },
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_snoozed = !this.show_snoozed;
+                    cx.notify();
+                })),
             )
             .into_any_element()
     }
@@ -1165,15 +1113,12 @@ impl ThreadsView {
                 .px(theme.space(2.5))
                 .child(text)
         };
-        div()
+        style::row(&theme, 3.)
             .flex_shrink_0()
             .min_h(scaled(&theme, metrics::HEADER_HEIGHT))
             .px(scaled(&theme, metrics::GUTTER))
-            .flex()
             .flex_wrap()
-            .items_center()
             .justify_between()
-            .gap(theme.space(3.))
             .border_b(style::hairline())
             .border_color(theme.colors.border)
             .child(
@@ -1184,8 +1129,7 @@ impl ThreadsView {
                     .gap(theme.space(3.))
                     .child(
                         div()
-                            .type_style(style::TITLE, &theme)
-                            .text_color(theme.colors.foreground)
+                            .text(style::TITLE, theme.colors.foreground, &theme)
                             .child(t!("threads-title")),
                     )
                     .child(
@@ -1239,11 +1183,7 @@ impl ThreadsView {
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Icon)
                         .aria_label(label)
-                        .child(
-                            lucide(LucideIcon::CheckCheck)
-                                .size(scaled(&theme, metrics::ICON))
-                                .text_color(theme.colors.muted_foreground),
-                        )
+                        .child(muted_icon(LucideIcon::CheckCheck, metrics::ICON, &theme))
                         .on_click(cx.listener(|this, _, _, cx| this.mark_all_read(cx))),
                 );
                 this.child(crate::chrome::exclude_from_drag(div()).child(button))
@@ -1292,14 +1232,12 @@ impl ThreadsView {
                     }))
             });
             let show = (!self.unread_only).then(|| {
-                Button::new("threads.show-unread")
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
-                    .label(t!("threads-show-unread"))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                outline_sm("threads.show-unread", t!("threads-show-unread")).on_click(cx.listener(
+                    |this, _, _, cx| {
                         this.unread_only = true;
                         cx.notify();
-                    }))
+                    },
+                ))
             });
             let theme = UiTheme::read(cx).clone();
             style::empty_state(
@@ -1324,21 +1262,14 @@ impl ThreadsView {
                                 .children(open)
                                 .children(show),
                         )
-                        .child(
-                            div()
-                                .type_style(style::META, &theme)
-                                .text_color(theme.colors.muted_foreground)
-                                .child(t!("threads-pick-hint")),
-                        ),
+                        .child(div().muted(&theme).child(t!("threads-pick-hint"))),
                 ),
             )
         };
         let theme = UiTheme::read(cx);
         div()
             .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
+            .centered()
             .p(theme.space(6.))
             .child(state)
             .into_any_element()
@@ -1464,9 +1395,7 @@ impl ThreadsView {
                         .map(|after| {
                             let (root, until) = (root.to_string(), after.due_ms(&now));
                             MenuItem::new(
-                                gpui_kit::ElementId::Name(
-                                    format!("threads.row.snooze.{}", after.key()).into(),
-                                ),
+                                id!("threads.row.snooze.{}", after.key()),
                                 after.label(&now),
                             )
                             .on_click(move |_, _, cx| {
@@ -1565,7 +1494,7 @@ impl ThreadsView {
             }
         });
         div()
-            .id(gpui_kit::ElementId::Name(format!("threads.{id}").into()))
+            .id(id!("threads.{id}"))
             .role(gpui_kit::Role::Button)
             .aria_label(t!(
                 "threads-row-label",
@@ -1628,43 +1557,35 @@ impl ThreadsView {
                     .invisible()
                     .group_hover(ROW_GROUP, |style| style.visible())
                     .child(
-                        Button::new(gpui_kit::ElementId::Name(
-                            format!("threads.{}.options", row.id()).into(),
-                        ))
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::IconSm)
-                        .aria_label(t!("threads-options"))
-                        .child(
-                            lucide(LucideIcon::Ellipsis)
-                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                .text_color(theme.colors.foreground),
-                        )
-                        .opens_menu()
-                        .on_click(cx.listener(
-                            move |this, event: &gpui_kit::ClickEvent, window, cx| {
-                                cx.stop_propagation();
-                                this.open_row_menu(&menu_id, event.position(), window, cx)
-                            },
-                        )),
+                        Button::new(id!("threads.{}.options", row.id()))
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::IconSm)
+                            .aria_label(t!("threads-options"))
+                            .child(
+                                lucide(LucideIcon::Ellipsis)
+                                    .size(scaled(&theme, metrics::ICON_SMALL))
+                                    .text_color(theme.colors.foreground),
+                            )
+                            .opens_menu()
+                            .on_click(cx.listener(
+                                move |this, event: &gpui_kit::ClickEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    this.open_row_menu(&menu_id, event.position(), window, cx)
+                                },
+                            )),
                     ),
             )
             .child(crate::avatars::with_picture(
-                Avatar::new(gpui_kit::ElementId::Name(
-                    format!("threads.{}.avatar", row.id()).into(),
-                ))
-                .size(AvatarSize::Default)
-                .initials(initial)
-                .aria_label(root.author.clone()),
+                Avatar::new(id!("threads.{}.avatar", row.id()))
+                    .size(AvatarSize::Default)
+                    .initials(initial)
+                    .aria_label(root.author.clone()),
                 &root.author_id,
                 cx,
             ))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                col(&theme, 1.)
+                    .fill_w()
                     .child(
                         div()
                             .flex()
@@ -1676,34 +1597,30 @@ impl ThreadsView {
                                         .flex_shrink_0()
                                         .self_center()
                                         .debug_selector(|| "threads.row.pinned".into())
-                                        .child(
-                                            lucide(LucideIcon::Pin)
-                                                .size(scaled(&theme, metrics::ICON_TINY))
-                                                .text_color(theme.colors.muted_foreground),
-                                        ),
+                                        .child(muted_icon(
+                                            LucideIcon::Pin,
+                                            metrics::ICON_TINY,
+                                            &theme,
+                                        )),
                                 )
                             })
                             .child(
                                 div()
-                                    .type_style(style::UI_STRONG, &theme)
-                                    .text_color(theme.colors.foreground)
+                                    .text(style::UI_STRONG, theme.colors.foreground, &theme)
                                     .child(root.author.clone()),
                             )
                             .children(tag_dot.map(|dot| dot.self_center()))
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
+                                    .fill_w()
                                     .truncate()
-                                    .type_style(style::META, &theme)
-                                    .text_color(theme.colors.muted_foreground)
+                                    .muted(&theme)
                                     .child(t!("threads-in-channel", channel = channel.clone())),
                             )
                             .child(
                                 // The options button takes its place on hover.
                                 div()
-                                    .type_style(style::META, &theme)
-                                    .text_color(theme.colors.muted_foreground)
+                                    .muted(&theme)
                                     .group_hover(ROW_GROUP, |style| style.invisible())
                                     .child(last_reply_ago(
                                         &row.summary,
@@ -1731,8 +1648,7 @@ impl ThreadsView {
                             .flex()
                             .gap(theme.space(1.))
                             .min_w_0()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
+                            .muted(&theme)
                             .child(
                                 div()
                                     .flex_shrink_0()
@@ -1740,13 +1656,10 @@ impl ThreadsView {
                                     .text_color(theme.colors.foreground)
                                     .child(t!("threads-latest-by", name = author.to_string())),
                             )
-                            .child(div().flex_1().min_w_0().truncate().child(text))
+                            .child(div().fill_w().truncate().child(text))
                     }))
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(2.))
+                        style::row(&theme, 2.)
                             .pt(theme.space(0.5))
                             .child(
                                 crate::avatars::group(
@@ -1764,56 +1677,46 @@ impl ThreadsView {
                             )
                             .child(
                                 div()
-                                    .type_style(
+                                    .text(
                                         if unread {
                                             style::UI_STRONG
                                         } else {
                                             style::META
                                         },
+                                        if unread {
+                                            theme.colors.primary
+                                        } else {
+                                            theme.colors.muted_foreground
+                                        },
                                         &theme,
                                     )
-                                    .text_color(if unread {
-                                        theme.colors.primary
-                                    } else {
-                                        theme.colors.muted_foreground
-                                    })
                                     .child(replies),
                             )
                             // A reply reminder on the root (#1746), as its
                             // message shows it.
                             .children(waiting.map(|tip| {
                                 style::tipped(
-                                    gpui_kit::ElementId::Name(
-                                        format!("threads.{id_for_waiting}.waiting").into(),
-                                    ),
+                                    id!("threads.{id_for_waiting}.waiting"),
                                     tip,
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(theme.space(1.))
-                                        .type_style(style::META, &theme)
-                                        .text_color(theme.colors.muted_foreground)
-                                        .child(
-                                            lucide(LucideIcon::AlarmClock)
-                                                .size(scaled(&theme, metrics::ICON_TINY))
-                                                .text_color(theme.colors.muted_foreground),
-                                        )
+                                    style::row(&theme, 1.)
+                                        .muted(&theme)
+                                        .child(muted_icon(
+                                            LucideIcon::AlarmClock,
+                                            metrics::ICON_TINY,
+                                            &theme,
+                                        ))
                                         .child(t!("nudge-marker")),
                                 )
                             })),
                     )
                     .children(snoozed.map(|snoozed| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(1.))
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
-                            .child(
-                                lucide(LucideIcon::AlarmClock)
-                                    .size(scaled(&theme, metrics::ICON_SMALL))
-                                    .text_color(theme.colors.muted_foreground),
-                            )
+                        style::row(&theme, 1.)
+                            .muted(&theme)
+                            .child(muted_icon(
+                                LucideIcon::AlarmClock,
+                                metrics::ICON_SMALL,
+                                &theme,
+                            ))
                             .child(snoozed)
                     })),
             )
@@ -1868,13 +1771,9 @@ impl ThreadsView {
         let actions = gpuicn::empty::EmptyContent::new()
             .when(filtered || self.unread_only, |actions| {
                 actions.child(
-                    Button::new("threads.reset")
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Sm)
-                        .label(t!("threads-clear-filters"))
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.clear_filters(window, cx)),
-                        ),
+                    outline_sm("threads.reset", t!("threads-clear-filters")).on_click(
+                        cx.listener(|this, _, window, cx| this.clear_filters(window, cx)),
+                    ),
                 )
             })
             .when(self.compact || self.selected.is_some(), |actions| {
@@ -1882,8 +1781,7 @@ impl ThreadsView {
             });
         div()
             .id("threads.empty")
-            .flex_1()
-            .min_h_0()
+            .fill_h()
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -1963,15 +1861,14 @@ fn root_preview(
         return div().child(preview.to_owned()).into_any_element();
     }
     if let Some(file) = root.files.first() {
-        return div()
-            .flex()
-            .items_center()
-            .gap(theme.space(1.5))
+        return style::row(theme, 1.5)
             .child(
-                lucide(crate::attachments::icon_for(&file.name))
-                    .size(scaled(theme, metrics::ICON_SMALL))
-                    .text_color(theme.colors.muted_foreground)
-                    .flex_shrink_0(),
+                muted_icon(
+                    crate::attachments::icon_for(&file.name),
+                    metrics::ICON_SMALL,
+                    theme,
+                )
+                .flex_shrink_0(),
             )
             .child(
                 div()
@@ -2185,8 +2082,7 @@ impl Render for ThreadsView {
                 } else {
                     div()
                         .id("threads.list")
-                        .flex_1()
-                        .min_h_0()
+                        .fill_h()
                         .child(
                             gpui_kit::list(
                                 self.list.clone(),
@@ -2208,7 +2104,7 @@ impl Render for ThreadsView {
                 t!("threads-options"),
             ))
             .when(!self.compact, |row| {
-                row.child(div().flex_1().min_w_0().h_full().child(if show_detail {
+                row.child(div().fill_w().h_full().child(if show_detail {
                     crate::main_window::cached_pane(&self.detail)
                 } else {
                     // An empty top row over the picker, as the thread's
@@ -2229,12 +2125,7 @@ impl Render for ThreadsView {
                             window,
                             cx,
                         ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_h_0()
-                                .child(self.pick_a_thread(&row_indices, cx)),
-                        )
+                        .child(div().fill_h().child(self.pick_a_thread(&row_indices, cx)))
                         .into_any_element()
                 }))
             })
@@ -2291,10 +2182,7 @@ mod tests {
     /// except one the user brought back before.
     #[gpui_kit::test]
     fn quiet_threads_are_unfollowed_by_themselves_once_a_day(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let long_ago = crate::clock::now().timestamp().as_millisecond() - 40 * 24 * 60 * 60 * 1000;
         let mut model = crate::preview::threads();
         for row in &mut model.threads {
@@ -2370,10 +2258,7 @@ mod tests {
     /// frame of scrolling costs the same with 300 threads as with 10.
     #[gpui_kit::test]
     fn a_long_list_builds_only_the_rows_on_screen(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let window =
             cx.add_window(|window, cx| ThreadsView::new(many_threads(300), "me", window, cx));
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
@@ -2399,10 +2284,7 @@ mod tests {
     /// what the list has of it.
     #[gpui_kit::test]
     fn a_picked_thread_shows_once_its_replies_come(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let mut model = many_threads(3);
         // t1 and t2 come from the server without their replies.
         for row in &mut model.threads[1..] {
@@ -2463,10 +2345,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn the_end_of_the_list_asks_for_more_threads(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let model = |more, failed| ThreadsModel {
             more,
             failed,
@@ -2516,10 +2395,7 @@ mod tests {
     /// to load more instead of paging on its own.
     #[gpui_kit::test]
     fn a_filter_narrows_the_list_and_pages_only_when_asked(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let model = ThreadsModel {
             more: true,
             ..crate::preview::threads()
@@ -2589,10 +2465,7 @@ mod tests {
     /// its mentions as a badge.
     #[gpui_kit::test]
     fn rows_count_unread_replies_and_badge_mentions(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let model = crate::preview::threads();
         let summary = |root: &str| {
             model

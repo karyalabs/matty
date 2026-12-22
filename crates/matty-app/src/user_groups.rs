@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, Global,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -14,11 +14,13 @@ use gpui_kit::{
 use matty_api::models::Group;
 
 use crate::profile::UserProfile;
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{
+    self, TypeStyleExt as _, col, id, metrics, muted_icon, outline, outline_sm, primary, scaled,
+};
 use crate::t;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
-    button::{Button, ButtonSize, ButtonVariant},
+    button::{Button, ButtonVariant},
     checkbox::Checkbox,
     composer::ComposerSuggestion,
     dialog::{DialogHandle, dialog_description, dialog_title},
@@ -229,19 +231,14 @@ impl UserGroupsView {
             (group.source == "custom" && !archived).then(|| UserGroups::is_mine(cx, &group.id));
         let restore_id = group.id.clone();
         let group_id = group.id.clone();
-        div()
-            .id(gpui_kit::ElementId::Name(
-                format!("user-groups.{}", group.name).into(),
-            ))
+        style::row(&theme, 3.)
+            .id(id!("user-groups.{}", group.name))
             .role(gpui_kit::Role::Button)
             .aria_label(group.display_name.clone())
             .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
             .px(theme.space(2.))
             .mx(theme.space(-2.))
             .rounded(theme.radius.md)
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
             .cursor_pointer()
             .hover(|style| style.bg(theme.colors.accent))
             .on_click(
@@ -253,14 +250,8 @@ impl UserGroupsView {
                     .size(scaled(&theme, 24.))
                     .rounded_full()
                     .bg(theme.colors.muted)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        lucide(LucideIcon::Users)
-                            .size(scaled(&theme, 14.))
-                            .text_color(theme.colors.muted_foreground),
-                    ),
+                    .centered()
+                    .child(muted_icon(LucideIcon::Users, 14., &theme)),
             )
             // The handle gives way first, so the name stays readable.
             .child(
@@ -268,46 +259,39 @@ impl UserGroupsView {
                     .flex_shrink_0()
                     .max_w(scaled(&theme, 200.))
                     .truncate()
-                    .type_style(style::UI, &theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::UI, theme.colors.foreground, &theme)
                     .child(group.display_name.clone()),
             )
             .child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
+                    .muted(&theme)
                     .child(format!("@{}", group.name)),
             )
             .child(div().flex_1())
             .child(
                 div()
                     .flex_shrink_0()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
+                    .muted(&theme)
                     .child(t!("user-groups-members", count = group.member_count)),
             )
             .when_some(membership, |row, mine| {
                 row.child(
                     // A click on the button must not also open the group.
                     div()
-                        .id(gpui_kit::ElementId::Name(
-                            format!("user-groups.{}.membership-cell", group.name).into(),
-                        ))
+                        .id(id!("user-groups.{}.membership-cell", group.name))
                         .flex_shrink_0()
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(
-                            Button::new(gpui_kit::ElementId::Name(
-                                format!("user-groups.{}.membership", group.name).into(),
-                            ))
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(if mine {
-                                t!("user-groups-leave")
-                            } else {
-                                t!("user-groups-join")
-                            })
+                            outline_sm(
+                                id!("user-groups.{}.membership", group.name),
+                                if mine {
+                                    t!("user-groups-leave")
+                                } else {
+                                    t!("user-groups-join")
+                                },
+                            )
                             .aria_label(if mine {
                                 t!("user-groups-leave-named", name = group.display_name.clone())
                             } else {
@@ -328,18 +312,14 @@ impl UserGroupsView {
             .when(archived, |row| {
                 row.child(
                     div()
-                        .id(gpui_kit::ElementId::Name(
-                            format!("user-groups.{}.restore-cell", group.name).into(),
-                        ))
+                        .id(id!("user-groups.{}.restore-cell", group.name))
                         .flex_shrink_0()
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(
-                            Button::new(gpui_kit::ElementId::Name(
-                                format!("user-groups.{}.restore", group.name).into(),
-                            ))
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("user-groups-restore"))
+                            outline_sm(
+                                id!("user-groups.{}.restore", group.name),
+                                t!("user-groups-restore"),
+                            )
                             .aria_label(t!(
                                 "user-groups-restore-named",
                                 name = group.display_name.clone()
@@ -379,16 +359,9 @@ impl Render for UserGroupsView {
         };
         let any_archived =
             !UserGroups::archived(cx).is_empty() || self.showing == Showing::Archived;
-        let view = cx.entity().downgrade();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                col(&theme, 1.)
                     .child(dialog_title("user-groups.title", cx).child(t!("user-groups-title")))
                     .child(
                         dialog_description("user-groups.description", cx)
@@ -420,35 +393,28 @@ impl Render for UserGroupsView {
                             t!("user-groups-archived"),
                         ))
                     })
-                    .on_change(move |value, _, cx| {
-                        view.update(cx, |this, cx| {
-                            this.showing = match value.as_ref() {
-                                "mine" => Showing::Mine,
-                                "archived" => Showing::Archived,
-                                _ => Showing::All,
-                            };
-                            cx.notify();
-                        })
-                        .ok();
-                    }),
+                    .on_change(cx.listener(move |this, value: &SharedString, _, cx| {
+                        this.showing = match value.as_ref() {
+                            "mine" => Showing::Mine,
+                            "archived" => Showing::Archived,
+                            _ => Showing::All,
+                        };
+                        cx.notify();
+                    })),
             )
             .child(Input::new(&self.search).aria_label(t!("user-groups-search")))
             .child(
-                div()
+                col(&theme, 0.5)
                     .id("user-groups.list")
                     .overflow_y_scroll()
                     .max_h(scaled(&theme, metrics::ROW_HEIGHT * 10.))
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(0.5))
                     .when_some(empty, |list, empty| {
                         list.child(
                             div()
                                 .w_full()
                                 .py(theme.space(6.))
                                 .text_center()
-                                .type_style(style::UI, &theme)
-                                .text_color(theme.colors.muted_foreground)
+                                .text(style::UI, theme.colors.muted_foreground, &theme)
                                 .child(empty),
                         )
                     })
@@ -463,23 +429,21 @@ impl Render for UserGroupsView {
                     .child(
                         div().when(crate::priority::Features::read(cx).custom_groups, |this| {
                             this.child(
-                                Button::new("user-groups.create")
-                                    .variant(ButtonVariant::Outline)
-                                    .label(t!("user-groups-create"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
+                                outline("user-groups.create", t!("user-groups-create")).on_click(
+                                    cx.listener(|this, _, window, cx| {
                                         this.handle.close(window, cx);
                                         cx.emit(UserGroupsEvent::Create);
-                                    })),
+                                    }),
+                                ),
                             )
                         }),
                     )
                     .child(
-                        Button::new("user-groups.close")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("team-members-close"))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        outline("user-groups.close", t!("team-members-close")).on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.handle.close(window, cx);
-                            })),
+                            }),
+                        ),
                     ),
             )
     }
@@ -833,49 +797,36 @@ impl GroupEditorView {
         let initial = person.display_name.to_string();
         let checked = self.is_picked(&person.user_id);
         let (clicked, ticked) = (person.clone(), person.clone());
-        let view = cx.weak_entity();
-        div()
-            .id(gpui_kit::ElementId::Name(
-                format!("group-editor.{username}").into(),
-            ))
+        style::row(&theme, 3.)
+            .id(id!("group-editor.{username}"))
             .role(gpui_kit::Role::Button)
             .aria_label(person.display_name.clone())
             .h(scaled(&theme, metrics::ROW_HEIGHT + 4.))
             .px(theme.space(2.))
             .mx(theme.space(-2.))
             .rounded(theme.radius.md)
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
             .cursor_pointer()
             .hover(|style| style.bg(theme.colors.accent))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(clicked.clone(), cx)))
             .child(
                 div()
-                    .id(gpui_kit::ElementId::Name(
-                        format!("group-editor.{username}.tick").into(),
-                    ))
+                    .id(id!("group-editor.{username}.tick"))
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
-                        Checkbox::new(gpui_kit::ElementId::Name(
-                            format!("group-editor.{username}.checkbox").into(),
-                        ))
-                        .checked(checked)
-                        .aria_label(person.display_name.clone())
-                        .on_change(move |_, _, cx| {
-                            view.update(cx, |this, cx| this.toggle(ticked.clone(), cx))
-                                .ok();
-                        }),
+                        Checkbox::new(id!("group-editor.{username}.checkbox"))
+                            .checked(checked)
+                            .aria_label(person.display_name.clone())
+                            .on_change(
+                                cx.listener(move |this, _, _, cx| this.toggle(ticked.clone(), cx)),
+                            ),
                     ),
             )
             .child(
                 div().flex_shrink_0().child(crate::avatars::with_picture(
-                    Avatar::new(gpui_kit::ElementId::Name(
-                        format!("group-editor.{username}.avatar").into(),
-                    ))
-                    .size(AvatarSize::Sm)
-                    .initials(initial)
-                    .aria_label(person.display_name.clone()),
+                    Avatar::new(id!("group-editor.{username}.avatar"))
+                        .size(AvatarSize::Sm)
+                        .initials(initial)
+                        .aria_label(person.display_name.clone()),
                     &person.user_id,
                     cx,
                 )),
@@ -885,16 +836,14 @@ impl GroupEditorView {
                     .flex_shrink_0()
                     .max_w(scaled(&theme, 180.))
                     .truncate()
-                    .type_style(style::UI, &theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::UI, theme.colors.foreground, &theme)
                     .child(person.display_name.clone()),
             )
             .child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
+                    .muted(&theme)
                     .child(format!("@{username}")),
             )
     }
@@ -941,9 +890,7 @@ impl Render for GroupEditorView {
                 let view = view.clone();
                 let removed = person.clone();
                 Tag::new(
-                    gpui_kit::ElementId::Name(
-                        format!("group-editor.picked.{}", person.username).into(),
-                    ),
+                    id!("group-editor.picked.{}", person.username),
                     person.display_name.clone(),
                 )
                 .on_remove(move |_, _, cx| {
@@ -959,29 +906,19 @@ impl Render for GroupEditorView {
             .map(|person| self.person_row(person, cx).into_any_element())
             .collect();
         let nobody = self.tried && self.picked.is_empty();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                col(&theme, 1.)
                     .child(dialog_title("group-editor.title", cx).child(title))
                     .child(dialog_description("group-editor.description", cx).child(description)),
             )
             .child(name_field)
             .child(handle_field)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(2.))
+                col(&theme, 2.)
                     .child(
                         div()
-                            .type_style(style::UI, &theme)
-                            .text_color(theme.colors.foreground)
+                            .text(style::UI, theme.colors.foreground, &theme)
                             .child(t!("group-editor-people", count = self.picked.len())),
                     )
                     .when(!tags.is_empty(), |column| {
@@ -997,8 +934,7 @@ impl Render for GroupEditorView {
                     .when(nobody, |column| {
                         column.child(
                             div()
-                                .type_style(style::META, &theme)
-                                .text_color(theme.colors.destructive)
+                                .text(style::META, theme.colors.destructive, &theme)
                                 .child(t!("group-editor-nobody")),
                         )
                     })
@@ -1013,10 +949,7 @@ impl Render for GroupEditorView {
                     ),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
+                style::row(&theme, 2.)
                     .when(editing, |footer| {
                         footer.child(
                             Button::new("group-editor.archive")
@@ -1033,21 +966,20 @@ impl Render for GroupEditorView {
                     })
                     .child(div().flex_1())
                     .child(
-                        Button::new("group-editor.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("group-editor-cancel"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
-                            ),
+                        outline("group-editor.cancel", t!("group-editor-cancel")).on_click(
+                            cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
+                        ),
                     )
                     .child(
-                        Button::new("group-editor.save")
-                            .label(if editing {
+                        primary(
+                            "group-editor.save",
+                            if editing {
                                 t!("group-editor-save")
                             } else {
                                 t!("group-editor-create")
-                            })
-                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                            },
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
             )
     }

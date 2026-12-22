@@ -9,10 +9,9 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
-use crate::style::{self, TypeStyleExt as _};
+use crate::style::{self, TypeStyleExt as _, col, outline, primary};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonVariant},
     dialog::{DialogHandle, dialog_description, dialog_title},
     theme::UiTheme,
 };
@@ -310,10 +309,7 @@ impl Render for AboutView {
         let details = details(&self.app, &self.servers);
         let label_width = theme.space(32.);
         let section = |heading: SharedString, rows: Vec<(SharedString, SharedString)>| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(theme.space(2.))
+            col(&theme, 2.)
                 .child(div().type_style(style::UI_STRONG, &theme).child(heading))
                 .children(rows.into_iter().map(|(label, value)| {
                     div()
@@ -326,29 +322,20 @@ impl Render for AboutView {
                                 .text_color(theme.colors.muted_foreground)
                                 .child(label),
                         )
-                        .child(div().flex_1().min_w_0().child(value))
+                        .child(div().fill_w().child(value))
                 }))
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                col(&theme, 1.)
                     .child(dialog_title("about.title", cx).child(t!("about-title")))
                     .child(dialog_description("about.description", cx).child(t!("about-detail"))),
             )
             .child(
-                div()
+                col(&theme, 5.)
                     .id("about.body")
                     .max_h(theme.space(110.))
                     .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(5.))
                     .type_style(style::UI, &theme)
                     .children(
                         sections(&self.app, &self.servers)
@@ -362,28 +349,28 @@ impl Render for AboutView {
                     .justify_end()
                     .gap(theme.space(2.))
                     .child(
-                        Button::new("about.copy")
-                            .variant(ButtonVariant::Outline)
-                            .label(if self.copied {
+                        outline(
+                            "about.copy",
+                            if self.copied {
                                 t!("about-copied")
                             } else {
                                 t!("about-copy")
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                    details.clone(),
-                                ));
-                                this.copied = true;
-                                cx.notify();
-                            })),
+                            },
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                details.clone(),
+                            ));
+                            this.copied = true;
+                            cx.notify();
+                        })),
                     )
                     .child(
-                        Button::new("about.close")
-                            .variant(ButtonVariant::Default)
-                            .label(t!("about-close"))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        primary("about.close", t!("about-close")).on_click(cx.listener(
+                            |this, _, window, cx| {
                                 this.handle.close(window, cx);
-                            })),
+                            },
+                        )),
                     ),
             )
     }

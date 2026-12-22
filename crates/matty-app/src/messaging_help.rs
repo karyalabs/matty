@@ -8,10 +8,9 @@ use gpui_kit::{
 };
 
 use crate::actions::{format_keys, shortcut_for};
-use crate::style::{self, TypeStyleExt as _};
+use crate::style::{self, TypeStyleExt as _, col, primary};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonVariant},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     markdown::markdown,
     scroll_area::ScrollArea,
@@ -183,15 +182,9 @@ impl Render for MessagingHelpView {
             })
             .ok();
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(3.))
+        col(&theme, 3.)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                col(&theme, 1.)
                     .child(dialog_title("messaging-help.title", cx).child(t!("help-title")))
                     .child(
                         dialog_description("messaging-help.description", cx)
@@ -218,16 +211,13 @@ impl Render for MessagingHelpView {
                             )),
                     ),
             )
-            .child(
-                div().flex().justify_end().child(
-                    Button::new("messaging-help.close")
-                        .variant(ButtonVariant::Default)
-                        .label(t!("help-close"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.handle.close(window, cx);
-                        })),
-                ),
-            )
+            .child(div().flex().justify_end().child(
+                primary("messaging-help.close", t!("help-close")).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.handle.close(window, cx);
+                    },
+                )),
+            ))
     }
 }
 

@@ -9,12 +9,12 @@
 //! `menu_commands::SAME_AS`, beside that row.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{Root, draw};
 use std::collections::{BTreeMap, BTreeSet};
 
-use gpui_kit::{
-    AnyView, ElementId, IntoElement, Modifiers, MouseButton, Render, TestAppContext,
-    VisualTestContext,
-};
+use gpui_kit::{AnyView, ElementId, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use matty_app::{actions, test_support};
 
 /// Menu items the palette leaves out, and why.
@@ -22,18 +22,6 @@ const NOT_LISTED: &[(&str, &str)] = &[(
     "post.menu.search-selection",
     "it searches the words selected in the message, which the menu names",
 )];
-
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
 
 fn open(cx: &mut TestAppContext) -> (AnyView, VisualTestContext) {
     cx.update(|cx| {
@@ -47,11 +35,6 @@ fn open(cx: &mut TestAppContext) -> (AnyView, VisualTestContext) {
     cx.update(|window, _| window.activate_window());
     draw(&mut cx);
     (view, cx)
-}
-
-fn draw(cx: &mut VisualTestContext) {
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 fn press(keys: &str, cx: &mut VisualTestContext) {

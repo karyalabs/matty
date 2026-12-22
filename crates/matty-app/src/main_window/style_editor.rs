@@ -11,8 +11,9 @@ use gpui_kit::{
 use super::style_preview::{self, Look};
 use crate::contrast::{self, Kind};
 use crate::settings::{Settings, SettingsStore};
+use crate::style::col;
 use crate::style::{
-    self, Greys, Radius, StyleSpec, TypeStyleExt as _,
+    Greys, Radius, StyleSpec, TypeStyleExt as _,
     palette::{self, Contrast, Sidebar},
 };
 use crate::t;
@@ -357,19 +358,11 @@ pub(super) fn editor(store: &Entity<SettingsStore>, cx: &mut App) -> Editor {
         },
     );
     let readability = Readability::of(&spec);
-    let accent = div()
+    let accent = col(&theme, 2.)
         .w_full()
-        .flex()
-        .flex_col()
-        .gap(theme.space(2.))
         .child(ColorPicker::new(&picker).swatches(swatches))
         .when(readability.adjusted, |accent| {
-            accent.child(
-                div()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(t!("prefs-accent-adjusted")),
-            )
+            accent.child(div().muted(&theme).child(t!("prefs-accent-adjusted")))
         });
     let preview = div()
         .w_full()

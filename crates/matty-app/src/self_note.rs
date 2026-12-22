@@ -8,10 +8,10 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, Styled as _, Window, div,
 };
 
+use crate::style::{col, outline, primary, row};
 use crate::t;
 use crate::ui::{
     UiTheme,
-    button::{Button, ButtonVariant},
     dialog::{DialogHandle, dialog_description, dialog_title},
     input::{Input, InputEvent, InputState},
 };
@@ -134,10 +134,7 @@ impl Render for SelfNote {
             Held::TooLong => t!("self-note-too-long", max = self.max_chars),
             Held::Offline => t!("self-note-offline"),
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
+        col(&theme, 2.)
             .child(dialog_title("self-note.title", cx).child(t!("self-note-title")))
             .child(
                 dialog_description("self-note.description", cx).child(t!("self-note-description")),
@@ -154,29 +151,25 @@ impl Render for SelfNote {
                     .child(text)
             }))
             .child(
-                div()
-                    .flex()
-                    .items_center()
+                row(&theme, 2.)
                     .justify_end()
-                    .gap(theme.space(2.))
                     .pt(theme.space(2.))
                     .child(
-                        Button::new("self-note.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("self-note-cancel"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
-                            ),
+                        outline("self-note.cancel", t!("self-note-cancel")).on_click(
+                            cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
+                        ),
                     )
                     .child(
-                        Button::new("self-note.send")
-                            .label(if self.held == Some(Held::Secret) {
+                        primary(
+                            "self-note.send",
+                            if self.held == Some(Held::Secret) {
                                 t!("self-note-send-anyway")
                             } else {
                                 t!("self-note-send")
-                            })
-                            .disabled(empty)
-                            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
+                            },
+                        )
+                        .disabled(empty)
+                        .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
                     ),
             )
     }

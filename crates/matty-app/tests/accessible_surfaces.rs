@@ -11,20 +11,10 @@
 //! platform still takes a manual pass: `docs/journeys/m2-screen-readers.md`.
 #![allow(clippy::unwrap_used)]
 
-use gpui_kit::{Action, AnyView, AppContext as _, IntoElement, Render, VisualTestContext};
+mod common;
+
+use gpui_kit::{Action, AppContext as _, VisualTestContext};
 use matty_app::actions;
-
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
 
 /// Audits every open window once `surface` shows, which it does when one
 /// of them draws `expected`.
@@ -110,10 +100,7 @@ fn close(cx: &mut VisualTestContext) {
 #[gpui_kit::test]
 fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) {
     // Its own test binary, so turning the fixtures on touches nothing else.
-    matty_app::preview::set("priority".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "priority");
     cx.update(|window, _| window.activate_window());
     // Tall enough that the urgent post draws above the latest ones.
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(3000.)));

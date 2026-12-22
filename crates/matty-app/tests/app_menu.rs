@@ -7,42 +7,18 @@
 #![allow(clippy::unwrap_used)]
 #![cfg(not(target_os = "macos"))]
 
+mod common;
+
+use common::{Root, placed};
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::{AnyView, IntoElement, Modifiers, Render, VisualTestContext};
-
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
-
-fn labels(cx: &mut VisualTestContext) -> Vec<(String, gpui_kit::Point<gpui_kit::Pixels>)> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .iter()
-            .filter_map(|element| {
-                let label = element.label()?.to_string();
-                Some((label, element.bounds().center()))
-            })
-            .collect()
-    })
-}
+use gpui_kit::{Modifiers, VisualTestContext};
 
 /// Clicks the element labelled `label`, or else the first whose label
 /// starts with it (a menu item's label goes on with its shortcut).
 fn click(cx: &mut VisualTestContext, label: &str) {
-    let drawn = labels(cx);
+    let drawn = placed(cx);
     let (_, at) = drawn
         .iter()
         .find(|(drawn, _)| drawn == label)
@@ -55,7 +31,7 @@ fn click(cx: &mut VisualTestContext, label: &str) {
 
 /// Opens the account menu and rests the pointer on its Help.
 fn open_account_help(cx: &mut VisualTestContext) {
-    let drawn = labels(cx);
+    let drawn = placed(cx);
     // The footer's account button, below any message author of that name.
     let (_, account) = drawn
         .iter()
@@ -65,7 +41,7 @@ fn open_account_help(cx: &mut VisualTestContext) {
         .clone();
     cx.simulate_click(account, Modifiers::none());
     cx.run_until_parked();
-    let drawn = labels(cx);
+    let drawn = placed(cx);
     let (_, help) = drawn
         .iter()
         .find(|(label, _)| label == "Help")
@@ -99,7 +75,7 @@ fn the_account_menu_opens_about_matty_and_copies_its_details(cx: &mut gpui_kit::
     let (mut cx, _) = open(cx);
     // The server menu keeps to servers and Quit.
     click(&mut cx, "Matty Community");
-    let drawn: Vec<String> = labels(&mut cx).into_iter().map(|(l, _)| l).collect();
+    let drawn: Vec<String> = placed(&mut cx).into_iter().map(|(l, _)| l).collect();
     let has = |drawn: &[String], label: &str| drawn.iter().any(|l| l.starts_with(label));
     assert!(has(&drawn, "Quit Matty"), "{drawn:?}");
     for moved in ["About Matty", "Settings\u{2026}"] {
@@ -110,7 +86,7 @@ fn the_account_menu_opens_about_matty_and_copies_its_details(cx: &mut gpui_kit::
     cx.run_until_parked();
 
     open_account_help(&mut cx);
-    let drawn: Vec<String> = labels(&mut cx).into_iter().map(|(l, _)| l).collect();
+    let drawn: Vec<String> = placed(&mut cx).into_iter().map(|(l, _)| l).collect();
     for expected in [
         "Settings\u{2026}",
         "Keyboard shortcuts",
@@ -124,7 +100,7 @@ fn the_account_menu_opens_about_matty_and_copies_its_details(cx: &mut gpui_kit::
     assert!(!has(&drawn, "Check for updates"));
 
     click(&mut cx, "About Matty\u{2026}");
-    let drawn: Vec<String> = labels(&mut cx).into_iter().map(|(l, _)| l).collect();
+    let drawn: Vec<String> = placed(&mut cx).into_iter().map(|(l, _)| l).collect();
     assert!(
         drawn.iter().any(|label| label == "Copy details"),
         "no About dialog: {drawn:?}"
@@ -145,7 +121,7 @@ fn the_account_menu_opens_about_matty_and_copies_its_details(cx: &mut gpui_kit::
         assert!(copied.contains(server), "{server:?} missing from {copied}");
     }
     assert!(copied.contains("\nSystem: "), "{copied}");
-    let drawn: Vec<String> = labels(&mut cx).into_iter().map(|(l, _)| l).collect();
+    let drawn: Vec<String> = placed(&mut cx).into_iter().map(|(l, _)| l).collect();
     assert!(drawn.iter().any(|label| label == "Copied"), "{drawn:?}");
 
     // The command palette opens it too.
@@ -156,7 +132,7 @@ fn the_account_menu_opens_about_matty_and_copies_its_details(cx: &mut gpui_kit::
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    let drawn: Vec<String> = labels(&mut cx).into_iter().map(|(l, _)| l).collect();
+    let drawn: Vec<String> = placed(&mut cx).into_iter().map(|(l, _)| l).collect();
     assert!(
         drawn.iter().any(|label| label == "Copy details"),
         "the palette did not open About Matty: {drawn:?}"

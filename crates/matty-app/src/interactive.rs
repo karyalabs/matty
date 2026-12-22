@@ -19,6 +19,7 @@ use gpui_kit::{
 use matty_api::models::{Post as ApiPost, PostAction, User};
 
 use crate::embeds::Embed;
+use crate::style::{id, row};
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::ui::select::{Select, SelectEvent, SelectItem, SelectState};
 use crate::ui::spinner::Spinner;
@@ -33,7 +34,7 @@ pub fn is_ephemeral(post: &ApiPost) -> bool {
 }
 
 /// A button or menu on an attachment.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ActionCard {
     pub id: SharedString,
     /// The button's label, or the menu's placeholder.
@@ -479,7 +480,7 @@ pub fn actions(
     let theme = UiTheme::read(cx).clone();
     let post_id: SharedString = post_id.to_owned().into();
     let controls = actions.iter().filter_map(|action| {
-        let id = ElementId::Name(format!("{element_id}.action.{}", action.id).into());
+        let id = id!("{element_id}.action.{}", action.id);
         let off = action.disabled || action.pending;
         match &action.menu {
             Some(menu) => {
@@ -541,13 +542,11 @@ pub fn actions(
                         on_action(choice.clone(), window, cx)
                     })
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(1.5))
+                        row(&theme, 1.5)
                             .when(action.pending, |label| {
-                                label.child(Spinner::new(ElementId::Name(
-                                    format!("{element_id}.action.{}.spinner", action.id).into(),
+                                label.child(Spinner::new(id!(
+                                    "{element_id}.action.{}.spinner",
+                                    action.id
                                 )))
                             })
                             .child(action.name.clone()),
@@ -613,10 +612,7 @@ mod tests {
             id: "a".into(),
             name: "Go".into(),
             style: style.into(),
-            disabled: false,
-            cookie: "".into(),
-            menu: None,
-            pending: false,
+            ..Default::default()
         };
         let tint = |style: &str| action(style).tint(&theme);
         assert_eq!(tint("#3f51b5"), gpui_kit::Rgba::try_from("#3f51b5").ok());
@@ -781,10 +777,7 @@ mod tests {
     /// turned off, or already waiting for the server, takes no press.
     #[gpui_kit::test]
     fn buttons_send_their_choice_unless_off_or_waiting(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let mut embeds = crate::embeds::from_post(&interactive_post());
         let Embed::Attachment(card) = &mut embeds[0] else {
             panic!("an attachment");

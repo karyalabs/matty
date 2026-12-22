@@ -6,10 +6,11 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
 };
 
+use crate::style::{actions_row, outline, primary};
 use crate::t;
 use crate::ui::{
     alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
-    button::{Button, ButtonVariant},
+    button::ButtonVariant,
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     field::Field,
     input::{InputEvent, InputState},
@@ -168,23 +169,16 @@ impl CategoryDialogs {
                 ),
             )
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
-                        Button::new("category.name.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("category-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        outline("category.name.cancel", t!("category-cancel")).on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.name.close(window, cx);
-                            })),
+                            }),
+                        ),
                     )
                     .child(
-                        Button::new("category.name.save")
-                            .variant(ButtonVariant::Default)
-                            .label(action)
+                        primary("category.name.save", action)
                             .disabled(!usable)
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
@@ -215,11 +209,7 @@ impl CategoryDialogs {
                     .child(t!("category-delete-description")),
             )
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
                         alert_dialog_cancel("category.delete.cancel")
                             .variant(ButtonVariant::Outline)

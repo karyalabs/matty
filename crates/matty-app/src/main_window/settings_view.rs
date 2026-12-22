@@ -22,7 +22,7 @@ use super::MainWindow;
 use super::settings_pages::{Section, section_list};
 use crate::actions::{self, CloseWindow, FocusSearch};
 use crate::settings::{SettingsChanged, SettingsStore};
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{self, TypeStyleExt as _, col, metrics, muted_icon, row, scaled};
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
@@ -373,11 +373,11 @@ impl SettingsView {
             Input::new(&self.search).aria_label(t!("settings-search")),
         )
         .addon(
-            InputGroupAddon::new("settings.search.icon").child(
-                lucide(LucideIcon::Search)
-                    .size(scaled(theme, metrics::ICON_SMALL))
-                    .text_color(theme.colors.muted_foreground),
-            ),
+            InputGroupAddon::new("settings.search.icon").child(muted_icon(
+                LucideIcon::Search,
+                metrics::ICON_SMALL,
+                theme,
+            )),
         )
         .h(scaled(theme, 30.))
         .bg(theme.colors.background)
@@ -400,14 +400,10 @@ impl SettingsView {
             matty_update::Channel::Beta => t!("settings-version-beta", version = crate::VERSION),
             matty_update::Channel::Stable => t!("settings-version", version = crate::VERSION),
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(0.5))
+        col(theme, 0.5)
             .px(theme.space(3.))
             .pb(theme.space(3.))
-            .type_style(style::META, theme)
-            .text_color(theme.colors.muted_foreground)
+            .muted(theme)
             .children(signed_in.map(|line| div().truncate().child(line)))
             .child(div().truncate().child(version))
     }
@@ -455,22 +451,15 @@ impl Render for SettingsView {
                 }
             })
         });
-        let view = cx.entity().downgrade();
         let list = (!compact || self.sections_open).then(|| {
             section_list(
                 section,
                 !query.is_empty(),
-                move |section, window, cx| {
-                    view.update(cx, |this, cx| this.show(section, window, cx))
-                        .ok();
-                },
+                cx.processor(move |this, section, window, cx| this.show(section, window, cx)),
                 cx,
             )
         });
-        let search = div()
-            .flex()
-            .items_center()
-            .gap(theme.space(2.))
+        let search = row(&theme, 2.)
             .p(theme.space(3.))
             .children(compact.then(|| {
                 style::tipped(
@@ -495,7 +484,7 @@ impl Render for SettingsView {
                         })),
                 )
             }))
-            .child(div().flex_1().min_w_0().child(self.search_field(&theme)));
+            .child(div().fill_w().child(self.search_field(&theme)));
         let sidebar = div()
             .flex_shrink_0()
             .flex()
@@ -514,26 +503,21 @@ impl Render for SettingsView {
             sidebar
                 .h_full()
                 .child(search)
-                .child(div().flex_1().min_h_0().px(theme.space(1.)).child(list))
+                .child(div().fill_h().px(theme.space(1.)).child(list))
                 .child(self.footer(&theme, cx))
         } else {
             sidebar.child(search)
         };
         let body = page.map(|page| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .bg(theme.colors.background)
-                .child(
-                    ScrollArea::new(("settings.page", section.index()))
-                        .aria_label(section.label())
-                        .track_scroll(&self.scrolls[section.index()])
-                        .size_full()
-                        .child(page),
-                )
+            div().fill_w().min_h_0().bg(theme.colors.background).child(
+                ScrollArea::new(("settings.page", section.index()))
+                    .aria_label(section.label())
+                    .track_scroll(&self.scrolls[section.index()])
+                    .size_full()
+                    .child(page),
+            )
         });
-        let layout = div().flex_1().min_h_0().flex();
+        let layout = div().fill_h().flex();
         let layout = if compact { layout.flex_col() } else { layout };
         let layout = layout.child(sidebar).children(body);
         let root = div()

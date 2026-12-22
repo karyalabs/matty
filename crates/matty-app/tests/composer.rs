@@ -4,26 +4,15 @@
 //! frame the box narrows, the reply box alike, and Help under both.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{Root, click_at, find, in_text_field, message, primary, settle};
 use std::time::Duration;
 
 use gpui_kit::test::ElementSnapshot;
 use gpui_kit::{
-    AnyView, Bounds, IntoElement, Modifiers, MouseButton, Pixels, Point, Render, TestAppContext,
-    VisualTestContext, px, size,
+    AnyView, Bounds, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, px, size,
 };
-use matty_app::actions::Platform;
-
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
 
 fn open(cx: &mut TestAppContext, width: f32) -> VisualTestContext {
     open_main(cx, width).1
@@ -45,17 +34,6 @@ fn open_main(cx: &mut TestAppContext, width: f32) -> (AnyView, VisualTestContext
     (main.unwrap(), cx)
 }
 
-/// Lets timers and animations run out, then draws.
-fn settle(cx: &mut VisualTestContext) {
-    for _ in 0..3 {
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.executor().advance_clock(Duration::from_millis(400));
-    }
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-}
-
 fn all(cx: &mut VisualTestContext, label: &str) -> Vec<ElementSnapshot> {
     use gpui_kit::test::TestQueryExt as _;
     cx.update(|window, _| {
@@ -67,49 +45,15 @@ fn all(cx: &mut VisualTestContext, label: &str) -> Vec<ElementSnapshot> {
     })
 }
 
-fn find(cx: &mut VisualTestContext, label: &str) -> Option<ElementSnapshot> {
-    all(cx, label).into_iter().next()
-}
-
 fn bounds(cx: &mut VisualTestContext, label: &str) -> Bounds<Pixels> {
     find(cx, label)
         .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
         .bounds()
 }
 
-fn click_at(cx: &mut VisualTestContext, at: Point<Pixels>) {
-    cx.simulate_mouse_move(at, None, Modifiers::none());
-    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-    settle(cx);
-}
-
 fn click(cx: &mut VisualTestContext, label: &str) {
     let at = bounds(cx, label).center();
     click_at(cx, at);
-}
-
-fn message(cx: &mut VisualTestContext) -> String {
-    find(cx, "Message")
-        .and_then(|composer| composer.value().map(|value| value.to_string()))
-        .unwrap_or_default()
-}
-
-fn in_text_field(cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, _| {
-        window
-            .context_stack()
-            .iter()
-            .any(|context| context.contains("Input"))
-    })
-}
-
-/// Cmd on macOS, Ctrl elsewhere.
-fn primary(key: &str) -> String {
-    match Platform::current() {
-        Platform::MacOs => format!("cmd-{key}"),
-        Platform::Other => format!("ctrl-{key}"),
-    }
 }
 
 /// The channel's message box.

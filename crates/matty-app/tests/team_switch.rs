@@ -5,32 +5,10 @@
 //! Back returns to the other team's channel.
 #![allow(clippy::unwrap_used)]
 
-use gpui_kit::{AnyView, IntoElement, Modifiers, MouseButton, Render, VisualTestContext};
+mod common;
 
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
-
-/// The labels of everything drawn now.
-fn labels(cx: &mut VisualTestContext) -> Vec<String> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .filter_map(|element| element.label().map(|label| label.to_string()))
-            .collect()
-    })
-}
+use common::{has, open_row};
+use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
 
 fn click(cx: &mut VisualTestContext, label: &str) {
     click_where(cx, |l| l == label, label)
@@ -53,22 +31,6 @@ fn click_where(cx: &mut VisualTestContext, matches: impl Fn(&str) -> bool, label
     cx.run_until_parked();
 }
 
-/// The sidebar row marked open.
-fn open_row(cx: &mut VisualTestContext) -> String {
-    labels(cx)
-        .into_iter()
-        .find_map(|label| {
-            label
-                .strip_suffix(", current destination")
-                .map(str::to_owned)
-        })
-        .unwrap_or_default()
-}
-
-fn has(cx: &mut VisualTestContext, label: &str) -> bool {
-    labels(cx).iter().any(|drawn| drawn == label)
-}
-
 fn keys(n: &str) -> String {
     if cfg!(target_os = "macos") {
         format!("cmd-alt-{n}")
@@ -82,10 +44,7 @@ fn picking_a_team_shows_its_sidebar_and_remembers_where_you_were(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     // Its own test binary, so turning the fixtures on touches nothing else.
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     cx.run_until_parked();
     assert_eq!(open_row(&mut cx), "general");
     assert!(has(&mut cx, "help-desk") && !has(&mut cx, "critique"));

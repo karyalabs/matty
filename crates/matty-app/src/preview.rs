@@ -677,10 +677,7 @@ fn preview_actions() -> Vec<crate::interactive::ActionCard> {
         id: id.into(),
         name: name.into(),
         style: style.into(),
-        disabled: false,
-        cookie: "".into(),
-        menu: None,
-        pending: false,
+        ..Default::default()
     };
     vec![
         ActionCard {
@@ -715,10 +712,7 @@ fn thread_actions() -> Vec<crate::interactive::ActionCard> {
         id: id.into(),
         name: name.into(),
         style: style.into(),
-        disabled: false,
-        cookie: "".into(),
-        menu: None,
-        pending: false,
+        ..Default::default()
     };
     vec![
         button("approve-2", "Approve", "primary"),
@@ -1118,13 +1112,6 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         .flat_map(|category| category.rows)
         .find(|row| row.id.as_ref() == id)?;
     let post = |id: &str, author: &str, time: &str, day: &str, body: &str| Post {
-        ai_generated: None,
-        burn: None,
-        remote: false,
-        webhook: None,
-        tag: None,
-        author_status: None,
-        created_ms: 0,
         kind: crate::channel::PostKind::Regular,
         id: id.into(),
         author: author.into(),
@@ -1133,31 +1120,14 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         day: day.into(),
         date: full_date(day),
         body: body.into(),
-        reactions: vec![],
-        mentions_me: false,
-        channel_mentions: Default::default(),
         own_mentions: crate::links::OwnMentions {
             username: "arya".into(),
             channel_wide: true,
             groups: std::sync::Arc::from([]),
             marks: std::sync::Arc::from([]),
         },
-        edited: false,
-        edited_since_read: false,
-        continues: false,
-        mine: false,
-        saved: false,
-        pinned: false,
         status: PostStatus::Sent,
-        not_sent: None,
-        replies: None,
-        follow_message: None,
-        root_id: "".into(),
-        reply_to: None,
-        files: vec![],
-        embeds: vec![],
-        image_sizes: vec![],
-        priority: None,
+        ..Default::default()
     };
     let reaction = |emoji: &str, count: usize, mine: bool, users: &[&str]| PostReaction {
         emoji: emoji.into(),
@@ -1236,9 +1206,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
             embeds: vec![crate::embeds::Embed::Attachment(
                 crate::embeds::AttachmentCard {
                     color: "good".into(),
-                    pretext: "".into(),
                     author: "GitHub Actions".into(),
-                    author_link: "".into(),
                     title: "Build 1482 passed".into(),
                     title_link: "https://github.com/karyalabs/matty/actions".into(),
                     text: "All checks are green on `release-2026-11`.".into(),
@@ -1255,11 +1223,8 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
                         },
                     ],
                     footer: "matty / ci.yml".into(),
-                    image: None,
-                    author_icon: None,
-                    footer_icon: None,
-                    thumb: None,
                     actions: preview_actions(),
+                    ..Default::default()
                 },
             )],
             webhook: Some(crate::webhooks::Webhook::default()),
@@ -1439,10 +1404,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
                 id: "f-notes".into(),
                 name: "review-notes.pdf".into(),
                 size: 2_516_582,
-                preview: None,
-                width: 0,
-                height: 0,
-                missing: false,
+                ..Default::default()
             },
             // A name too long for its card, which shows it whole on hover.
             PostFile {
@@ -1450,10 +1412,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
                 name: "Sidebar review checklist for the design guild, with open questions.pdf"
                     .into(),
                 size: 184_320,
-                preview: None,
-                width: 0,
-                height: 0,
-                missing: false,
+                ..Default::default()
             },
         ],
         ..post(
@@ -1653,13 +1612,8 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         _ => (posts, false, Some(7)),
     };
     Some(ChannelModel {
-        members_loaded: false,
-        link: None,
         // `MATTY_PREVIEW=offline` shows the empty channel as not saved here.
-        offline: connection() == crate::main_window::ConnectionState::Offline,
-        archived: false,
-        deactivated: false,
-        // `MATTY_PREVIEW=banner` licenses banners, with one on general.
+        offline: connection() == crate::main_window::ConnectionState::Offline, // `MATTY_PREVIEW=banner` licenses banners, with one on general.
         banner: (value().as_deref() == Some("banner")).then(|| {
             if id == "general" {
                 matty_api::models::ChannelBanner {
@@ -1671,7 +1625,6 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
                 Default::default()
             }
         }),
-        shared: false,
         id: row.id.clone(),
         name: row.name.clone(),
         kind: row.kind.clone(),
@@ -1685,17 +1638,13 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
             ChannelKind::Group { members } => members,
             _ => 42,
         },
-        pinned: posts.iter().filter(|post| post.pinned).count(),
-        files: 0,
-        // A channel with guests says so in its header.
+        pinned: posts.iter().filter(|post| post.pinned).count(), // A channel with guests says so in its header.
         guests: if id == "general" { 2 } else { 0 },
-        timezones: 0,
         favorite: id == "design",
         muted: id == "random",
         purpose: (id == "release-2026-11").then(|| {
             "Everything about shipping the November release: checklist, blockers, go/no-go.".into()
         }),
-        created: None,
         person: row.person.as_ref().and_then(|person| {
             profiles()
                 .into_iter()
@@ -1704,14 +1653,12 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         }),
         loading,
         posts,
-        first_unread,
-        // A short limit on one channel shows the counter without a novel.
+        first_unread, // A short limit on one channel shows the counter without a novel.
         max_post_size: if id == "help-desk" {
             200
         } else {
             DEFAULT_MAX_POST_SIZE
-        },
-        // The private release channel is one the user only belongs to:
+        }, // The private release channel is one the user only belongs to:
         // its roles grant neither admin nor member management (#208).
         // A private channel the user only belongs to.
         rights: if id == "release-2026-11" {
@@ -1744,13 +1691,13 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
                 _ => true,
             })
             .collect(),
-        notifications: Default::default(),
         typing: match id {
             _ if !show_activity() => vec![],
             "general" => vec!["Priya Nair".into()],
             "design" => vec!["Sam Okafor".into(), "Lena Fischer".into()],
             _ => vec![],
         },
+        ..Default::default()
     })
 }
 
@@ -2064,13 +2011,6 @@ pub fn incoming(channel_id: &str) -> Vec<Post> {
         return vec![];
     }
     let post = |id: &str, author: &str, time: &str, body: &str| Post {
-        ai_generated: None,
-        burn: None,
-        remote: false,
-        webhook: None,
-        tag: None,
-        author_status: None,
-        created_ms: 0,
         kind: crate::channel::PostKind::Regular,
         id: id.into(),
         author: author.into(),
@@ -2079,26 +2019,8 @@ pub fn incoming(channel_id: &str) -> Vec<Post> {
         day: "Today".into(),
         date: full_date("Today"),
         body: body.into(),
-        reactions: vec![],
-        mentions_me: false,
-        channel_mentions: Default::default(),
-        own_mentions: Default::default(),
-        edited: false,
-        edited_since_read: false,
-        continues: false,
-        mine: false,
-        saved: false,
-        pinned: false,
         status: PostStatus::Sent,
-        not_sent: None,
-        replies: None,
-        follow_message: None,
-        root_id: "".into(),
-        reply_to: None,
-        files: vec![],
-        embeds: vec![],
-        image_sizes: vec![],
-        priority: None,
+        ..Default::default()
     };
     vec![
         post("p10", "Jonas Weber", "08:41", "Found it, thanks!"),
@@ -2127,12 +2049,7 @@ pub fn directory() -> Vec<DirectoryChannel> {
         members,
         joined: joined.iter().any(|j| j.as_ref() == id),
         handle: id.into(),
-        archived: false,
-        private: false,
-        last_viewed_at: None,
-        muted: false,
-        created_at: 0,
-        last_post_at: 0,
+        ..Default::default()
     };
     vec![
         entry(
@@ -2214,37 +2131,15 @@ pub fn empty_channel(
         _ => 1,
     };
     ChannelModel {
-        members_loaded: false,
-        link: None,
-        offline: false,
-        archived: false,
-        deactivated: false,
-        banner: None,
-        shared: false,
         id,
         name,
         kind,
-        header: None,
         members,
-        pinned: 0,
-        files: 0,
-        guests: 0,
-        timezones: 0,
-        favorite: false,
-        muted: false,
         purpose,
-        created: None,
-        person: None,
-        loading: false,
-        posts: vec![],
-        first_unread: None,
         max_post_size: DEFAULT_MAX_POST_SIZE,
-        rights: crate::channel::ChannelRights::default(),
         delete_others: true,
-        admins: Vec::new(),
         profiles: profiles(),
-        notifications: Default::default(),
-        typing: vec![],
+        ..Default::default()
     }
 }
 
@@ -2480,7 +2375,6 @@ pub fn profiles() -> Vec<UserProfile> {
                    presence,
                    status: Option<(&str, &str)>,
                    time_zone: Option<&str>| UserProfile {
-        attributes: None,
         user_id: format!("u-{username}").into(),
         username: username.into(),
         display_name: display_name.into(),
@@ -2493,12 +2387,9 @@ pub fn profiles() -> Vec<UserProfile> {
             duration: Default::default(),
         }),
         time_zone: time_zone.map(Into::into),
-        tag: None,
         email: Some(format!("{username}@example.com").into()),
-        last_active: None,
         full_name: Some(display_name.into()),
-        role: None,
-        own: false,
+        ..Default::default()
     };
     vec![
         profile(
@@ -2552,26 +2443,8 @@ pub fn profiles() -> Vec<UserProfile> {
 pub fn drafts() -> DraftsModel {
     DraftsModel {
         drafts: vec![
-            Draft {
-                channel_id: "design".into(),
-                channel_name: "design".into(),
-                direct: false,
-                thread_root: None,
-                body: "Proposal for the empty states: one icon in a tinted circle, a `title` line and **one** sentence, never a paragraph. Screens in the PR.".into(),
-                updated: "Today 10:12".into(),
-                stale: false,
-                aside: None,
-            },
-            Draft {
-                channel_id: "general".into(),
-                channel_name: "general".into(),
-                direct: false,
-                thread_root: Some("p5".into()),
-                body: "Also added it to the README so nobody has to ask again.".into(),
-                updated: "Yesterday 17:03".into(),
-                stale: false,
-                aside: None,
-            },
+            Draft { channel_id: "design".into(), channel_name: "design".into(), body: "Proposal for the empty states: one icon in a tinted circle, a `title` line and **one** sentence, never a paragraph. Screens in the PR.".into(), updated: "Today 10:12".into(), ..Default::default() },
+            Draft { channel_id: "general".into(), channel_name: "general".into(), thread_root: Some("p5".into()), body: "Also added it to the README so nobody has to ask again.".into(), updated: "Yesterday 17:03".into(), ..Default::default() },
         ],
     }
 }
@@ -2678,13 +2551,6 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
         .find(|post| post.id.as_ref() == post_id)?
         .clone();
     let reply = |id: &str, author: &str, time: &str, body: &str, continues: bool| Post {
-        ai_generated: None,
-        burn: None,
-        remote: false,
-        webhook: None,
-        tag: None,
-        author_status: None,
-        created_ms: 0,
         kind: crate::channel::PostKind::Regular,
         id: format!("{}-{id}", root.id).into(),
         author: author.into(),
@@ -2693,26 +2559,10 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
         day: root.day.clone(),
         date: root.date.clone(),
         body: body.into(),
-        reactions: vec![],
-        mentions_me: false,
-        channel_mentions: Default::default(),
-        own_mentions: Default::default(),
-        edited: false,
-        edited_since_read: false,
         continues,
         mine: author == "Arya",
-        saved: false,
-        pinned: false,
         status: PostStatus::Sent,
-        not_sent: None,
-        replies: None,
-        follow_message: None,
-        root_id: "".into(),
-        reply_to: None,
-        files: vec![],
-        embeds: vec![],
-        image_sizes: vec![],
-        priority: None,
+        ..Default::default()
     };
     // Build Bot's thread carries the deploy conversation (#211): a reply
     // with its own buttons and an answer only the viewer sees.
@@ -2720,8 +2570,6 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
         return Some(ThreadModel {
             channel_id: channel.id.clone(),
             channel_name: channel.name.clone(),
-            direct: false,
-            closed: None,
             replies: vec![
                 reply(
                     "r1",
@@ -2734,19 +2582,11 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
                     embeds: vec![crate::embeds::Embed::Attachment(
                         crate::embeds::AttachmentCard {
                             color: "warning".into(),
-                            pretext: "".into(),
-                            author: "".into(),
-                            author_link: "".into(),
                             title: "Deploy 1482 to eu-central-1".into(),
-                            title_link: "".into(),
                             text: "Waiting for a second approval before traffic shifts.".into(),
-                            fields: vec![],
                             footer: "matty / deploy.yml".into(),
-                            image: None,
-                            author_icon: None,
-                            footer_icon: None,
-                            thumb: None,
                             actions: thread_actions(),
+                            ..Default::default()
                         },
                     )],
                     // Posted through the deploy webhook: its glyph, not
@@ -2777,17 +2617,12 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
                 ..root
             },
             following: true,
-            new_from: None,
             reply_count: 3,
-            older: false,
-            failed_older: false,
-            no_reactions: false,
             rights: crate::right_pane::ThreadRights {
                 delete_others: true,
                 ..Default::default()
             },
-            waiting_on: Vec::new(),
-            people: Vec::new(),
+            ..Default::default()
         });
     }
     let direct = matches!(
@@ -2862,7 +2697,6 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
         channel_id: channel.id.clone(),
         channel_name: channel.name.clone(),
         direct,
-        closed: None,
         reply_count: if older { 12 } else { replies.len() },
         replies,
         root: Post {
@@ -2870,16 +2704,12 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
             ..root
         },
         following: true,
-        new_from: None,
         older,
-        failed_older: false,
-        no_reactions: false,
         rights: crate::right_pane::ThreadRights {
             delete_others: true,
             ..Default::default()
         },
-        waiting_on: Vec::new(),
-        people: Vec::new(),
+        ..Default::default()
     })
 }
 

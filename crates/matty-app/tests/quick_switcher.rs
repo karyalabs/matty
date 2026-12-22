@@ -5,19 +5,10 @@
 //! servers" lists the other servers' channels; picking one switches server.
 #![allow(clippy::unwrap_used)]
 
-use gpui_kit::{AnyView, IntoElement, Modifiers, MouseButton, Render, VisualTestContext};
+mod common;
 
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
+use common::{has, open_row};
+use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
 
 fn draw(cx: &mut VisualTestContext) -> Vec<gpui_kit::test::ElementSnapshot> {
     cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -33,10 +24,6 @@ fn labels(cx: &mut VisualTestContext) -> Vec<String> {
         .into_iter()
         .filter_map(|element| element.label().map(str::to_owned))
         .collect()
-}
-
-fn has(cx: &mut VisualTestContext, label: &str) -> bool {
-    labels(cx).iter().any(|drawn| drawn == label)
 }
 
 /// The switcher's rows, top to bottom, as far as they are drawn.
@@ -60,18 +47,6 @@ fn click(cx: &mut VisualTestContext, label: &str) {
     cx.run_until_parked();
 }
 
-/// The sidebar row marked open.
-fn open_row(cx: &mut VisualTestContext) -> String {
-    labels(cx)
-        .into_iter()
-        .find_map(|label| {
-            label
-                .strip_suffix(", current destination")
-                .map(str::to_owned)
-        })
-        .unwrap_or_default()
-}
-
 fn switcher(cx: &mut VisualTestContext, query: &str) {
     let keys = if cfg!(target_os = "macos") {
         "cmd-k"
@@ -92,10 +67,7 @@ fn switcher(cx: &mut VisualTestContext, query: &str) {
 #[gpui_kit::test]
 fn the_switcher_reaches_every_team_and_other_servers(cx: &mut gpui_kit::TestAppContext) {
     // Its own test binary, so turning the fixtures on touches nothing else.
-    matty_app::preview::set("servers".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "servers");
     // Typing reaches a field only in the active window.
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
@@ -170,10 +142,7 @@ fn the_switcher_reaches_every_team_and_other_servers(cx: &mut gpui_kit::TestAppC
 /// pick's rows listed.
 #[gpui_kit::test]
 fn typing_right_after_opening_reaches_the_field_every_time(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("servers".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "servers");
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     let open = if cfg!(target_os = "macos") {
@@ -212,10 +181,7 @@ fn typing_right_after_opening_reaches_the_field_every_time(cx: &mut gpui_kit::Te
 
 #[gpui_kit::test]
 fn ctrl_enter_opens_the_pick_in_a_new_window(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("servers".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "servers");
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     let before = cx.update(|_, cx| cx.windows().len());
@@ -239,10 +205,7 @@ fn ctrl_enter_opens_the_pick_in_a_new_window(cx: &mut gpui_kit::TestAppContext) 
 
 #[gpui_kit::test]
 fn alt_enter_opens_the_pick_in_split_view(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("servers".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "servers");
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     let composers =
@@ -264,10 +227,7 @@ fn alt_enter_opens_the_pick_in_split_view(cx: &mut gpui_kit::TestAppContext) {
 /// from there, and the search key in the switcher takes the words along.
 #[gpui_kit::test]
 fn the_sidebars_field_also_searches_messages(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("servers".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "servers");
     let cx = &mut cx;
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(800.)));
     cx.update(|window, _| window.activate_window());

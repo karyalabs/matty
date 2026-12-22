@@ -24,12 +24,10 @@ impl MainWindow {
         if acknowledged {
             self.persistent.stop(post.as_ref());
         }
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::Acknowledge {
-                post_id: post.to_string(),
-                acknowledged,
-            });
-        }
+        self.send(matty_sync::Command::Acknowledge {
+            post_id: post.to_string(),
+            acknowledged,
+        });
     }
 }
 

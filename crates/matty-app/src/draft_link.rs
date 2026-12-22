@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 
 use crate::embeds::{LinkCard, first_link};
+use crate::style::id;
 
 /// How long typing pauses before the draft's link is asked about.
 pub const PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
@@ -99,7 +100,7 @@ impl DraftLink {
         let card = self.link.as_ref()?.1.as_ref()?;
         let title = self.titled().map(|_| {
             div().flex().justify_end().pt(theme.space(1.)).child(
-                Button::new(gpui_kit::ElementId::Name(format!("{id}.use-title").into()))
+                Button::new(id!("{id}.use-title"))
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)
                     .aria_label(crate::t!("embed-use-title-label"))

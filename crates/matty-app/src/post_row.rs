@@ -17,7 +17,7 @@ use crate::channel::{
     queued, queued_marker, quick_reaction_buttons, reaction_tooltip,
 };
 use crate::interactive::{ActionChoice, Menus};
-use crate::style::{self, TypeStyleExt as _};
+use crate::style::{self, TypeStyleExt as _, ghost_icon, id, link_sm, outline_sm, row};
 use crate::t;
 use crate::ui::menu::MenuItem;
 use crate::ui::{
@@ -356,7 +356,7 @@ fn sent_at(post: &Post, time: &str, author_zone: Option<&str>, cx: &App) -> Shar
 }
 
 fn element_id<H: PostHost>(id: &str, part: &str) -> gpui_kit::ElementId {
-    gpui_kit::ElementId::Name(format!("{}.{id}.{part}", H::PREFIX).into())
+    id!("{}.{id}.{part}", H::PREFIX)
 }
 
 /// Runs `f` on the host behind `view`, if it is still there.
@@ -391,95 +391,90 @@ pub(crate) fn post_message<H: PostHost>(
         .then(|| crate::channel::task_progress(&post.body))
         .flatten();
     let shown_time = crate::channel::shown_time(post, status, &time, cx);
-    let row = Message::new(gpui_kit::ElementId::Name(
-        format!("{}.{id}", H::PREFIX).into(),
-    ))
-    .author(post.author.clone())
-    .when_some(
-        parts.author.or_else(|| {
-            // Where the host draws no name of its own (the thread pane and
-            // listings), a bot, guest or out-of-office reply still carries
-            // its tag.
-            let status = author_status(H::PREFIX, post, cx);
-            (post.tag.is_some() || status.is_some() || post.ai_generated.is_some()).then(|| {
-                gpui_kit::div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(1.5))
-                    .child(post.author.clone())
-                    .children(status)
-                    .children(post.tag.map(|tag| crate::profile::author_tag(tag, cx)))
-                    .children(
-                        post.ai_generated
-                            .clone()
-                            .map(|tip| crate::profile::ai_mark(tip, cx)),
-                    )
-                    .into_any_element()
-            })
-        }),
-        |row, name| row.author_element(name),
-    )
-    .timestamp(shown_time.clone())
-    .gutter_time(shown_time)
-    // Not on a phone: there is no drag across posts to copy, and iOS
-    // draws the hidden markers as dots in the gutter.
-    .when(!gpui_kit::is_mobile(), |row| {
-        row.copy_prefix(copy_prefix(post, cx))
-            // A copy that takes the whole message looks it up in this view.
-            .copy_source(crate::channel::copy_source_key(view, &id))
-    })
-    .when(
-        matches!(status, PostStatus::Sent | PostStatus::Ephemeral) && !post.date.is_empty(),
-        |row| row.timestamp_tooltip(sent_at(post, &time, parts.author_zone, cx)),
-    )
-    // A queued post (#195), or one waiting for a reply, keeps its header so its
-    // clock shows, as does a checklist for its count (#1733).
-    .continuation(parts.continuation && !queued(post, away) && waiting.is_none() && tasks.is_none())
-    .density(message_density(cx))
-    .highlight(parts.highlight)
-    // A faint tint on the user's own messages (#1645), under any other
-    // highlight; continuation rows get it too, so a run reads as one block.
-    .when(
-        post.mine
-            && parts.highlight == MessageHighlight::None
-            && crate::settings::SettingsStore::try_global(cx)
-                .is_some_and(|store| store.read(cx).get().tint_own),
-        |row| row.bg(theme.colors.primary.opacity(0.05)),
-    )
-    .avatar(parts.avatar)
-    .status(match status {
-        // Dimmed while its delete waits (#1542).
-        PostStatus::Sent if held => MessageStatus::Pending,
-        PostStatus::Sent | PostStatus::Ephemeral => MessageStatus::Sent,
-        PostStatus::Pending => MessageStatus::Pending,
-        PostStatus::Failed => MessageStatus::Failed,
-    })
-    .on_retry({
-        let (view, id) = (view.clone(), id.clone());
-        move |_, _, cx| with(&view, cx, |this, cx| this.retry_post(id.clone(), cx))
-    })
-    .on_delete({
-        let (view, id) = (view.clone(), id.clone());
-        move |_, window, cx| {
-            with(&view, cx, |this, cx| {
-                this.discard_post(id.clone(), window, cx)
-            })
-        }
-    })
-    .reactions(
-        post.reactions.iter().map(|reaction| {
+    let row = Message::new(id!("{}.{id}", H::PREFIX))
+        .author(post.author.clone())
+        .when_some(
+            parts.author.or_else(|| {
+                // Where the host draws no name of its own (the thread pane and
+                // listings), a bot, guest or out-of-office reply still carries
+                // its tag.
+                let status = author_status(H::PREFIX, post, cx);
+                (post.tag.is_some() || status.is_some() || post.ai_generated.is_some()).then(|| {
+                    style::row(&theme, 1.5)
+                        .child(post.author.clone())
+                        .children(status)
+                        .children(post.tag.map(|tag| crate::profile::author_tag(tag, cx)))
+                        .children(
+                            post.ai_generated
+                                .clone()
+                                .map(|tip| crate::profile::ai_mark(tip, cx)),
+                        )
+                        .into_any_element()
+                })
+            }),
+            |row, name| row.author_element(name),
+        )
+        .timestamp(shown_time.clone())
+        .gutter_time(shown_time)
+        // Not on a phone: there is no drag across posts to copy, and iOS
+        // draws the hidden markers as dots in the gutter.
+        .when(!gpui_kit::is_mobile(), |row| {
+            row.copy_prefix(copy_prefix(post, cx))
+                // A copy that takes the whole message looks it up in this view.
+                .copy_source(crate::channel::copy_source_key(view, &id))
+        })
+        .when(
+            matches!(status, PostStatus::Sent | PostStatus::Ephemeral) && !post.date.is_empty(),
+            |row| row.timestamp_tooltip(sent_at(post, &time, parts.author_zone, cx)),
+        )
+        // A queued post (#195), or one waiting for a reply, keeps its header so its
+        // clock shows, as does a checklist for its count (#1733).
+        .continuation(
+            parts.continuation && !queued(post, away) && waiting.is_none() && tasks.is_none(),
+        )
+        .density(message_density(cx))
+        .highlight(parts.highlight)
+        // A faint tint on the user's own messages (#1645), under any other
+        // highlight; continuation rows get it too, so a run reads as one block.
+        .when(
+            post.mine
+                && parts.highlight == MessageHighlight::None
+                && crate::settings::SettingsStore::try_global(cx)
+                    .is_some_and(|store| store.read(cx).get().tint_own),
+            |row| row.bg(theme.colors.primary.opacity(0.05)),
+        )
+        .avatar(parts.avatar)
+        .status(match status {
+            // Dimmed while its delete waits (#1542).
+            PostStatus::Sent if held => MessageStatus::Pending,
+            PostStatus::Sent | PostStatus::Ephemeral => MessageStatus::Sent,
+            PostStatus::Pending => MessageStatus::Pending,
+            PostStatus::Failed => MessageStatus::Failed,
+        })
+        .on_retry({
+            let (view, id) = (view.clone(), id.clone());
+            move |_, _, cx| with(&view, cx, |this, cx| this.retry_post(id.clone(), cx))
+        })
+        .on_delete({
+            let (view, id) = (view.clone(), id.clone());
+            move |_, window, cx| {
+                with(&view, cx, |this, cx| {
+                    this.discard_post(id.clone(), window, cx)
+                })
+            }
+        })
+        .reactions(post.reactions.iter().map(|reaction| {
             crate::emoji::reaction(&reaction.emoji, reaction.count, reaction.mine, cx)
-        }),
-    )
-    .reaction_tooltip(reaction_tooltip(post.reactions.clone()))
-    .on_reaction({
-        let (view, id) = (view.clone(), id.clone());
-        move |emoji, _, cx| {
-            let emoji = emoji.clone();
-            with(&view, cx, |this, cx| this.react_to(id.clone(), emoji, cx))
-        }
-    })
-    .children(parts.above_body);
+        }))
+        .reaction_tooltip(reaction_tooltip(post.reactions.clone()))
+        .on_reaction({
+            let (view, id) = (view.clone(), id.clone());
+            move |emoji, _, cx| {
+                let emoji = emoji.clone();
+                with(&view, cx, |this, cx| this.react_to(id.clone(), emoji, cx))
+            }
+        })
+        .children(parts.above_body);
     // A hidden person's post folds to one line (#1490).
     let folded = (!post.mine && matches!(post.kind, PostKind::Regular) && parts.editor.is_none())
         .then(|| crate::hidden_users::folds(&post.author_id, &post.id, &post.body, cx))
@@ -565,12 +560,7 @@ pub(crate) fn post_message<H: PostHost>(
     if status == PostStatus::Failed
         && let Some(reason) = &post.not_sent
     {
-        row = row.footer(
-            gpui_kit::div()
-                .type_style(style::META, &theme)
-                .text_color(theme.colors.muted_foreground)
-                .child(reason.clone()),
-        );
+        row = row.footer(gpui_kit::div().muted(&theme).child(reason.clone()));
     }
     // A meeting link gets a Join button (#1706), opened the way a click
     // on the link opens it.
@@ -586,10 +576,7 @@ pub(crate) fn post_message<H: PostHost>(
                     .variant(ButtonVariant::Outline)
                     .size(ButtonSize::Sm)
                     .child(
-                        gpui_kit::div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(1.5))
+                        style::row(&theme, 1.5)
                             .child(
                                 gpui_icons::lucide(LucideIcon::Video)
                                     .size(style::scaled(&theme, style::metrics::ICON_SMALL))
@@ -652,10 +639,7 @@ fn deleting_bar<H: PostHost>(id: &SharedString, body: &str, theme: &UiTheme) -> 
     };
     let button = |part: &str, label: SharedString, spoken: SharedString, now: bool| {
         let post = id.clone();
-        Button::new(element_id::<H>(id, part))
-            .variant(ButtonVariant::Link)
-            .size(ButtonSize::Sm)
-            .label(label)
+        link_sm(element_id::<H>(id, part), label)
             .aria_label(spoken)
             .on_click(move |_, _, cx| {
                 // The row under it opens the thread on a click.
@@ -667,12 +651,8 @@ fn deleting_bar<H: PostHost>(id: &SharedString, body: &str, theme: &UiTheme) -> 
                 }
             })
     };
-    div()
-        .flex()
-        .items_center()
-        .gap(theme.space(2.))
-        .type_style(style::META, theme)
-        .text_color(theme.colors.muted_foreground)
+    row(theme, 2.)
+        .muted(theme)
         .child(t!("chan-deleting"))
         .child(button(
             "deleting.undo",
@@ -711,13 +691,10 @@ fn edit_box<H: PostHost>(
         .map(|file| {
             let remove = view.clone();
             let file_id = file.id.clone();
-            let mut chip = Attachment::new(
-                gpui_kit::ElementId::Name(format!("{prefix}.file.{}", file.id).into()),
-                file.name.clone(),
-            )
-            .meta(file.meta())
-            .icon(crate::attachments::icon_for(&file.name))
-            .status(AttachmentStatus::Ready);
+            let mut chip = Attachment::new(id!("{prefix}.file.{}", file.id), file.name.clone())
+                .meta(file.meta())
+                .icon(crate::attachments::icon_for(&file.name))
+                .status(AttachmentStatus::Ready);
             if sent {
                 chip = chip.on_remove(move |_, _, cx| {
                     with(&remove, cx, |this, cx| {
@@ -799,12 +776,8 @@ fn waiting_marker<H: PostHost>(id: &str, due_ms: i64, theme: &UiTheme, cx: &App)
     style::tipped(
         element_id::<H>(id, "nudge-marker"),
         tip,
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.space(1.))
-            .type_style(style::META, theme)
-            .text_color(muted)
+        row(theme, 1.)
+            .text(style::META, muted, theme)
             .child(
                 gpui_icons::lucide(LucideIcon::AlarmClock)
                     .size(style::scaled(theme, style::metrics::ICON_TINY))
@@ -825,12 +798,9 @@ fn edit_tool(
     theme: &UiTheme,
 ) -> AnyElement {
     style::tipped(
-        gpui_kit::ElementId::Name(format!("{prefix}.{name}.tip").into()),
+        id!("{prefix}.{name}.tip"),
         label.clone(),
-        Button::new(gpui_kit::ElementId::Name(format!("{prefix}.{name}").into()))
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::IconSm)
-            .aria_label(label)
+        ghost_icon(id!("{prefix}.{name}"), label)
             .child(
                 gpui_icons::lucide(icon)
                     .size(style::scaled(theme, style::metrics::ICON_SMALL))
@@ -926,29 +896,23 @@ fn folded_body<H: PostHost>(
 ) -> AnyElement {
     let theme = UiTheme::read(cx).clone();
     let post = id.clone();
-    gpui_kit::div()
-        .flex()
-        .items_center()
-        .gap(theme.space(2.))
-        .type_style(style::META, &theme)
-        .text_color(theme.colors.muted_foreground)
+    row(&theme, 2.)
+        .muted(&theme)
         .child(match fold {
             crate::hidden_users::Fold::Person => t!("hidden-post"),
             crate::hidden_users::Fold::Word => t!("hidden-post-word"),
             crate::hidden_users::Fold::Message => t!("hidden-post-message"),
         })
         .child(
-            Button::new(element_id::<H>(id, "show-hidden"))
-                .variant(ButtonVariant::Link)
-                .size(ButtonSize::Sm)
-                .label(t!("hidden-post-show"))
-                .on_click(move |_, _, cx| match fold {
+            link_sm(element_id::<H>(id, "show-hidden"), t!("hidden-post-show")).on_click(
+                move |_, _, cx| match fold {
                     // A message the user hid comes back for good.
                     crate::hidden_users::Fold::Message => {
                         crate::hidden_users::hide_post(&post, false, cx)
                     }
                     _ => crate::hidden_users::show(&post, cx),
-                }),
+                },
+            ),
         )
         .into_any_element()
 }
@@ -991,13 +955,13 @@ fn unsupported_card<H: PostHost>(
                         .child(t!("chan-unsupported")),
                 )
                 .child(
-                    Button::new(element_id::<H>(id, "open-in-browser"))
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Sm)
-                        .label(t!("chan-open-in-browser"))
-                        .on_click(move |_, _, cx| {
-                            with(&view, cx, |this, cx| this.open_in_browser(open.clone(), cx))
-                        }),
+                    outline_sm(
+                        element_id::<H>(id, "open-in-browser"),
+                        t!("chan-open-in-browser"),
+                    )
+                    .on_click(move |_, _, cx| {
+                        with(&view, cx, |this, cx| this.open_in_browser(open.clone(), cx))
+                    }),
                 ),
         )
 }
@@ -1224,15 +1188,12 @@ pub(crate) fn link_items<H: PostHost>(
 ) -> Vec<MenuItem> {
     let open = {
         let (view, url) = (view.clone(), url.clone());
-        MenuItem::new(
-            gpui_kit::ElementId::Name(format!("{}.link.open", H::PREFIX).into()),
-            t!("chan-open-link"),
-        )
-        .icon(LucideIcon::ExternalLink)
-        .on_click(move |_, _, cx| {
-            let url = url.clone();
-            with(&view, cx, |this, cx| this.open_post_link(url, cx))
-        })
+        MenuItem::new(id!("{}.link.open", H::PREFIX), t!("chan-open-link"))
+            .icon(LucideIcon::ExternalLink)
+            .on_click(move |_, _, cx| {
+                let url = url.clone();
+                with(&view, cx, |this, cx| this.open_post_link(url, cx))
+            })
     };
     let mut items = vec![open];
     let all = crate::channel::web_links(post, cx);
@@ -1241,7 +1202,7 @@ pub(crate) fn link_items<H: PostHost>(
         let count = all.len();
         items.push(
             MenuItem::new(
-                gpui_kit::ElementId::Name(format!("{}.link.open-all", H::PREFIX).into()),
+                id!("{}.link.open-all", H::PREFIX),
                 t!("chan-open-all-links", count = count),
             )
             .icon(LucideIcon::ExternalLink)
@@ -1256,20 +1217,17 @@ pub(crate) fn link_items<H: PostHost>(
     if !url.starts_with("matty:") {
         let url = url.clone();
         items.push(
-            MenuItem::new(
-                gpui_kit::ElementId::Name(format!("{}.link.copy", H::PREFIX).into()),
-                t!("chan-copy-link-address"),
-            )
-            .icon(LucideIcon::Link)
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(url.to_string()))
-            }),
+            MenuItem::new(id!("{}.link.copy", H::PREFIX), t!("chan-copy-link-address"))
+                .icon(LucideIcon::Link)
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(url.to_string()))
+                }),
         );
     }
     if let Some(host) = previewed_site(url, post, cx) {
         items.push(
             MenuItem::new(
-                gpui_kit::ElementId::Name(format!("{}.link.mute-previews", H::PREFIX).into()),
+                id!("{}.link.mute-previews", H::PREFIX),
                 t!("chan-mute-previews", host = host.clone()),
             )
             .icon(LucideIcon::EyeOff)
@@ -1286,7 +1244,7 @@ pub(crate) fn link_items<H: PostHost>(
     if let Some(host) = asked_site(url, post, cx) {
         items.push(
             MenuItem::new(
-                gpui_kit::ElementId::Name(format!("{}.link.trust-images", H::PREFIX).into()),
+                id!("{}.link.trust-images", H::PREFIX),
                 t!("chan-trust-images", host = host.clone()),
             )
             .icon(LucideIcon::ShieldCheck)
@@ -1374,15 +1332,12 @@ pub(crate) fn file_items<H: PostHost>(
 ) -> Vec<MenuItem> {
     let download = {
         let (view, file) = (view.clone(), file.clone());
-        MenuItem::new(
-            gpui_kit::ElementId::Name(format!("{}.file.download", H::PREFIX).into()),
-            t!("chan-download"),
-        )
-        .icon(LucideIcon::Download)
-        .on_click(move |_, _, cx| {
-            let file = file.clone();
-            with(&view, cx, |this, cx| this.open_post_file(file, cx))
-        })
+        MenuItem::new(id!("{}.file.download", H::PREFIX), t!("chan-download"))
+            .icon(LucideIcon::Download)
+            .on_click(move |_, _, cx| {
+                let file = file.clone();
+                with(&view, cx, |this, cx| this.open_post_file(file, cx))
+            })
     };
     let mut items = vec![download];
     // Every file of the post at once, as the official media gallery's
@@ -1393,7 +1348,7 @@ pub(crate) fn file_items<H: PostHost>(
         let ids: Vec<SharedString> = files.iter().map(|file| file.id.clone()).collect();
         items.push(
             MenuItem::new(
-                gpui_kit::ElementId::Name(format!("{}.file.download-all", H::PREFIX).into()),
+                id!("{}.file.download-all", H::PREFIX),
                 t!("chan-download-all", count = files.len()),
             )
             .icon(LucideIcon::Download)
@@ -1419,22 +1374,19 @@ pub(crate) fn file_items<H: PostHost>(
     if is_image {
         let (view, file) = (view.clone(), file.clone());
         items.push(
-            MenuItem::new(
-                gpui_kit::ElementId::Name(format!("{}.file.copy-image", H::PREFIX).into()),
-                t!("chan-copy-image"),
-            )
-            .icon(LucideIcon::Image)
-            .on_click(move |_, _, cx| {
-                let file = file.clone();
-                with(&view, cx, |this, cx| this.copy_post_image(file, cx))
-            }),
+            MenuItem::new(id!("{}.file.copy-image", H::PREFIX), t!("chan-copy-image"))
+                .icon(LucideIcon::Image)
+                .on_click(move |_, _, cx| {
+                    let file = file.clone();
+                    with(&view, cx, |this, cx| this.copy_post_image(file, cx))
+                }),
         );
     }
     if crate::priority::Features::read(cx).public_links {
         let (view, file) = (view.clone(), file.clone());
         items.push(
             MenuItem::new(
-                gpui_kit::ElementId::Name(format!("{}.file.public-link", H::PREFIX).into()),
+                id!("{}.file.public-link", H::PREFIX),
                 t!("chan-copy-public-link"),
             )
             .icon(LucideIcon::Link)
@@ -1508,7 +1460,7 @@ pub(crate) struct LightboxMenu {
 
 impl LightboxMenu {
     pub(crate) fn items(self, prefix: &str) -> Vec<MenuItem> {
-        let id = |part: &str| gpui_kit::ElementId::Name(format!("{prefix}.lightbox.{part}").into());
+        let id = |part: &str| id!("{prefix}.lightbox.{part}");
         let mut items = Vec::new();
         if let Some(copy) = self.copy {
             items.push(

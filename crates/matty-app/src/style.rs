@@ -12,14 +12,16 @@ pub mod palette;
 pub mod share;
 
 use gpui_kit::{
-    App, ElementId, FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Rgba, SharedString, Styled, div, prelude::FluentBuilder as _, px,
+    App, Div, ElementId, FontWeight, Global, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Rgba, SharedString, Styled, Svg, div, prelude::FluentBuilder as _,
+    px,
 };
 
 use gpui_icons::{LucideIcon, lucide};
 use serde::{Deserialize, Serialize};
 
 use crate::ui::avatar::Avatar;
+use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
@@ -471,6 +473,31 @@ pub trait TypeStyleExt: Styled + Sized {
             .font_weight(style.weight)
     }
 
+    /// Text in `style` and `color`.
+    fn text(self, style: TypeStyle, color: impl Into<Hsla>, theme: &UiTheme) -> Self {
+        self.type_style(style, theme).text_color(color)
+    }
+
+    /// Small quiet text: [`META`] in the muted color.
+    fn muted(self, theme: &UiTheme) -> Self {
+        self.text(META, theme.colors.muted_foreground, theme)
+    }
+
+    /// Takes the width its row has left, and shrinks below its content's.
+    fn fill_w(self) -> Self {
+        self.flex_1().min_w_0()
+    }
+
+    /// Takes the height its column has left, and shrinks below its content's.
+    fn fill_h(self) -> Self {
+        self.flex_1().min_h_0()
+    }
+
+    /// Puts its children in the middle, both ways.
+    fn centered(self) -> Self {
+        self.flex().items_center().justify_center()
+    }
+
     /// Draws emoji the body font lacks, such as ✅, ❤ or ⚠, from the
     /// platform's color emoji font, as Mattermost shows them. Without this
     /// the system's own fallback order can pick a black and white symbol
@@ -483,6 +510,83 @@ pub trait TypeStyleExt: Styled + Sized {
 }
 
 impl<T: Styled> TypeStyleExt for T {}
+
+/// Children side by side, centered on the row, `gap` spacing units apart.
+#[track_caller]
+pub fn row(theme: &UiTheme, gap: f32) -> Div {
+    div().flex().items_center().gap(theme.space(gap))
+}
+
+/// Children one under the other, `gap` spacing units apart.
+#[track_caller]
+pub fn col(theme: &UiTheme, gap: f32) -> Div {
+    div().flex().flex_col().gap(theme.space(gap))
+}
+
+/// The buttons at the end of a dialog.
+#[track_caller]
+pub fn actions_row(theme: &UiTheme) -> Div {
+    div()
+        .flex()
+        .justify_end()
+        .gap(theme.space(2.))
+        .pt(theme.space(2.))
+}
+
+/// `icon` in `color`, `size` px wide at zoom 1.
+pub fn glyph(icon: LucideIcon, size: f32, color: impl Into<Hsla>, theme: &UiTheme) -> Svg {
+    lucide(icon).size(scaled(theme, size)).text_color(color)
+}
+
+/// A quiet [`glyph`].
+pub fn muted_icon(icon: LucideIcon, size: f32, theme: &UiTheme) -> Svg {
+    glyph(icon, size, theme.colors.muted_foreground, theme)
+}
+
+macro_rules! labeled_buttons {
+    ($($(#[$doc:meta])* $name:ident: $variant:ident, $size:ident;)+) => {$(
+        $(#[$doc])*
+        pub fn $name(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+            Button::new(id)
+                .variant(ButtonVariant::$variant)
+                .size(ButtonSize::$size)
+                .label(label)
+        }
+    )+};
+}
+
+labeled_buttons! {
+    /// A view's or dialog's main action.
+    primary: Default, Default;
+    /// A plain outlined button, such as a dialog's Cancel.
+    outline: Outline, Default;
+    /// A small outlined button.
+    outline_sm: Outline, Sm;
+    /// A button without a frame.
+    ghost: Ghost, Default;
+    /// A small button without a frame.
+    ghost_sm: Ghost, Sm;
+    /// A small button that reads as a link.
+    link_sm: Link, Sm;
+    /// A link in a line of small text.
+    link_xs: Link, Xs;
+}
+
+/// A small icon button without a frame; `label` names it for a screen reader.
+pub fn ghost_icon(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    Button::new(id)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::IconSm)
+        .aria_label(label)
+}
+
+/// An element id from a format string, as `id!("post.{id}.reply")`.
+macro_rules! id {
+    ($($arg:tt)+) => {
+        ::gpui_kit::ElementId::Name(format!($($arg)+).into())
+    };
+}
+pub(crate) use id;
 
 /// The color emoji fonts each platform ships, best first. Families that
 /// are not installed are skipped when the font loads.

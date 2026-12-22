@@ -10,26 +10,17 @@
 //! focus where a user has it and asks GPUI which action ran.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{Root, draw};
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyView, IntoElement, KeyBinding, KeyBindingContextPredicate, KeyContext, Modifiers,
-    MouseButton, Render, TestAppContext, VisualTestContext,
+    KeyBinding, KeyBindingContextPredicate, KeyContext, Modifiers, MouseButton, TestAppContext,
+    VisualTestContext,
 };
 use matty_app::actions::{self, Platform};
-
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
 
 /// Rows that are not expected to run an action here, and why.
 const ELSEWHERE: &[(&str, &str)] = &[
@@ -76,11 +67,6 @@ enum Place {
     Reply,
     /// On a row of the sidebar's list.
     Sidebar,
-}
-
-fn draw(cx: &mut VisualTestContext) {
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 fn open(cx: &mut TestAppContext) -> VisualTestContext {

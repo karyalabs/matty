@@ -19,7 +19,10 @@ use gpui_kit::{
 use matty_api::models::{BookmarkKind, ChannelBookmark};
 
 use crate::attachments::{Upload, UploadSource};
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{
+    self, TypeStyleExt as _, actions_row, col, id, metrics, muted_icon, outline, primary, row,
+    scaled,
+};
 use crate::t;
 use crate::ui::{
     alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
@@ -450,15 +453,9 @@ impl Render for BookmarkEditor {
             } else {
                 t!("bookmark-emoji-link-hint")
             });
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                col(&theme, 1.)
                     .child(dialog_title("bookmark.edit.title", cx).child(self.title()))
                     .child(dialog_description("bookmark.edit.description", cx).child(
                         if self.file.is_some() {
@@ -482,29 +479,25 @@ impl Render for BookmarkEditor {
             .child(name_field)
             .child(emoji_field)
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
-                        Button::new("bookmark.edit.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("bookmark-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        outline("bookmark.edit.cancel", t!("bookmark-cancel")).on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.handle.close(window, cx);
-                            })),
+                            }),
+                        ),
                     )
                     .child(
                         div().debug_selector(|| "bookmark-edit-save".into()).child(
-                            Button::new("bookmark.edit.save")
-                                .variant(ButtonVariant::Default)
-                                .label(if self.editing.is_some() {
+                            primary(
+                                "bookmark.edit.save",
+                                if self.editing.is_some() {
                                     t!("bookmark-save")
                                 } else {
                                     t!("bookmark-add")
-                                })
-                                .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                                },
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                         ),
                     ),
             )
@@ -613,7 +606,7 @@ impl BookmarksBar {
 
     /// "Add a link…" and "Add a file…", for the Add button and More menu.
     fn add_items(prefix: &str, cx: &mut Context<Self>) -> Vec<MenuItem> {
-        let id = |name: &str| gpui_kit::ElementId::Name(format!("{prefix}.{name}").into());
+        let id = |name: &str| id!("{prefix}.{name}");
         let (link, file) = (cx.entity().downgrade(), cx.entity().downgrade());
         vec![
             MenuItem::new(id("link"), t!("bookmark-add-link-item"))
@@ -770,7 +763,7 @@ impl BookmarksBar {
         let rows = bookmarks.iter().map(|bookmark| {
             let (view, bookmark) = (view.clone(), bookmark.clone());
             SortableRow::new(
-                gpui_kit::ElementId::Name(format!("bookmark.{}.drag", bookmark.id).into()),
+                id!("bookmark.{}.drag", bookmark.id),
                 bookmark.name.clone(),
                 move |_: &mut Window, cx: &mut gpui_kit::App| {
                     view.update(cx, |this, cx| this.chip(&bookmark, cx).into_any_element())
@@ -841,9 +834,7 @@ impl BookmarksBar {
         let view = cx.entity().downgrade();
         let at = model.bookmarks.iter().position(|b| b.id == bookmark.id);
         let last = model.bookmarks.len().saturating_sub(1);
-        let id = |name: &str| {
-            gpui_kit::ElementId::Name(format!("{prefix}.{}.{name}", bookmark.id).into())
-        };
+        let id = |name: &str| id!("{prefix}.{}.{name}", bookmark.id);
         let item = |name: &str, label: SharedString, run: BarAction| {
             let view = view.clone();
             let item = MenuItem::new(id(name), label).on_click(move |_, window, cx| {
@@ -943,7 +934,7 @@ impl BookmarksBar {
             for bookmark in &model.bookmarks {
                 items.push(
                     MenuItem::submenu(
-                        gpui_kit::ElementId::Name(format!("bookmarks.more.{}", bookmark.id).into()),
+                        id!("bookmarks.more.{}", bookmark.id),
                         bookmark.name.clone(),
                         self.actions(bookmark, "bookmarks.more", cx),
                     )
@@ -1005,7 +996,7 @@ impl BookmarksBar {
             Target::File { .. } => t!("bookmark-file-label", name = bookmark.name.to_string()),
         };
         style::tipped(
-            gpui_kit::ElementId::Name(format!("bookmark.{}.tip", bookmark.id).into()),
+            id!("bookmark.{}.tip", bookmark.id),
             tip,
             div()
                 .debug_selector({
@@ -1027,24 +1018,21 @@ impl BookmarksBar {
                     }),
                 )
                 .child(
-                    Button::new(gpui_kit::ElementId::Name(
-                        format!("bookmark.{}", bookmark.id).into(),
-                    ))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .aria_label(label)
-                    .px(theme.space(2.))
-                    .gap(theme.space(1.5))
-                    .type_style(style::UI, &theme)
-                    .text_color(theme.colors.foreground)
-                    .on_click(cx.listener(move |this, _, _, cx| this.open(&open, cx)))
-                    .child(Self::icon(bookmark, &theme, cx))
-                    .child(
-                        div()
-                            .max_w(px(MAX_CHIP_WIDTH))
-                            .truncate()
-                            .child(bookmark.name.clone()),
-                    ),
+                    Button::new(id!("bookmark.{}", bookmark.id))
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .aria_label(label)
+                        .px(theme.space(2.))
+                        .gap(theme.space(1.5))
+                        .text(style::UI, theme.colors.foreground, &theme)
+                        .on_click(cx.listener(move |this, _, _, cx| this.open(&open, cx)))
+                        .child(Self::icon(bookmark, &theme, cx))
+                        .child(
+                            div()
+                                .max_w(px(MAX_CHIP_WIDTH))
+                                .truncate()
+                                .child(bookmark.name.clone()),
+                        ),
                 ),
         )
     }
@@ -1069,11 +1057,7 @@ impl BookmarksBar {
                     .child(t!("bookmark-delete-hint")),
             )
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
                         alert_dialog_cancel("bookmark.delete.cancel")
                             .variant(ButtonVariant::Outline)
@@ -1111,22 +1095,16 @@ impl Render for BookmarksBar {
                 .collect()
         };
         let empty = model.bookmarks.is_empty();
-        div()
+        row(&theme, 1.)
             .id("bookmarks")
             .flex_shrink_0()
             .h(scaled(&theme, 36.))
             .px(scaled(&theme, metrics::GUTTER) - theme.space(2.))
-            .flex()
-            .items_center()
-            .gap(theme.space(1.))
             .border_b(style::hairline())
             .border_color(theme.colors.border)
             .child(
-                div()
+                row(&theme, 1.)
                     .id("bookmarks.list")
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(1.))
                     .min_w_0()
                     .overflow_x_scroll()
                     .children(chips),
@@ -1134,17 +1112,10 @@ impl Render for BookmarksBar {
             .when(model.can_edit && !full, |bar| {
                 let add = Menu::new(&self.add_menu, t!("bookmark-add-title"))
                     .trigger(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(1.5))
+                        row(&theme, 1.5)
                             .text_color(theme.colors.muted_foreground)
                             .type_style(style::UI, &theme)
-                            .child(
-                                lucide(LucideIcon::Plus)
-                                    .size(scaled(&theme, metrics::ICON_SMALL))
-                                    .text_color(theme.colors.muted_foreground),
-                            )
+                            .child(muted_icon(LucideIcon::Plus, metrics::ICON_SMALL, &theme))
                             .when(empty, |trigger| trigger.child(t!("bookmark-add-title"))),
                     )
                     .trigger_style_with({
@@ -1175,11 +1146,11 @@ impl Render for BookmarksBar {
                     "bookmarks.more.tip",
                     t!("bookmark-actions"),
                     Menu::new(&self.more, t!("bookmark-actions"))
-                        .trigger(
-                            lucide(LucideIcon::Ellipsis)
-                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                .text_color(theme.colors.muted_foreground),
-                        )
+                        .trigger(muted_icon(
+                            LucideIcon::Ellipsis,
+                            metrics::ICON_SMALL,
+                            &theme,
+                        ))
                         .trigger_style_with({
                             let theme = theme.clone();
                             move |button| {
@@ -1233,10 +1204,7 @@ mod tests {
     fn host(
         cx: &mut gpui_kit::TestAppContext,
     ) -> (gpui_kit::VisualTestContext, Entity<BookmarksBar>, Events) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let events = Rc::new(RefCell::new(Vec::new()));
         let window = cx.add_window({
             let events = events.clone();

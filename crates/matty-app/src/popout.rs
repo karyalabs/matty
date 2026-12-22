@@ -3092,7 +3092,6 @@ impl Render for PopOutView {
                 .into_any_element();
         }
         let title = self.title(cx);
-        let view = cx.weak_entity();
         let content = match &self.content {
             Content::Channel(view) => crate::main_window::channel_pane(view),
             Content::Thread(pane) => crate::main_window::cached_pane(pane),
@@ -3123,13 +3122,10 @@ impl Render for PopOutView {
                 TitleBar::new()
                     .page(true)
                     .h(px(style::metrics::TITLE_BAR_HEIGHT))
-                    .on_close(move |_, window, cx| {
-                        view.update(cx, |this, cx| this.close(window, cx)).ok();
-                    })
+                    .on_close(cx.listener(move |this, _, window, cx| this.close(window, cx)))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .fill_w()
                             .flex()
                             .justify_center()
                             .truncate()
@@ -3138,7 +3134,7 @@ impl Render for PopOutView {
                     ),
             )
             .child(
-                div().flex_1().min_h_0().w_full().child(
+                div().fill_h().w_full().child(
                     selection_root("pop-out.selection")
                         .size_full()
                         .child(content),

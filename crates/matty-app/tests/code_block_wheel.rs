@@ -2,25 +2,12 @@
 //! never moves sideways unless its code is wider than it is.
 #![allow(clippy::unwrap_used)]
 
-use gpui_kit::{AnyView, Bounds, IntoElement, Pixels, Render, VisualTestContext};
+mod common;
 
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
+use gpui_kit::{Bounds, Pixels, VisualTestContext};
 
 fn open(cx: &mut gpui_kit::TestAppContext, preview: &str) -> VisualTestContext {
-    matty_app::preview::set(preview.into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let cx = VisualTestContext::from_window(window.into(), cx);
+    let cx = common::main_window(cx, preview);
     cx.run_until_parked();
     cx
 }

@@ -10,10 +10,9 @@ use gpui_kit::{
 use super::MainWindow;
 use crate::fonts::{self, AddError};
 use crate::settings::{Settings, SettingsStore};
-use crate::style::{self, MONO, SANS, TypeStyleExt as _};
+use crate::style::{self, MONO, SANS, TypeStyleExt as _, outline_sm};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonSize, ButtonVariant},
     combobox::combobox,
     select::{SelectEvent, SelectItem, SelectState},
     theme::UiTheme,
@@ -235,12 +234,7 @@ impl MainWindow {
         }
         let settings = self.settings.read(cx).get().clone();
         let missing = fonts::chosen(&settings, cx).missing;
-        let note = |text: SharedString, color| {
-            div()
-                .type_style(style::META, &theme)
-                .text_color(color)
-                .child(text)
-        };
+        let note = |text: SharedString, color| div().text(style::META, color, &theme).child(text);
         let menu = |state: &Entity<SelectState>, label: SharedString| {
             div()
                 .w(gpui_kit::px(220.))
@@ -261,13 +255,9 @@ impl MainWindow {
             .when(!cfg!(target_family = "wasm"), |group| {
                 group
                     .child(
-                        Button::new("preferences.font-add")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("prefs-font-add"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.add_font_file(window, cx)),
-                            ),
+                        outline_sm("preferences.font-add", t!("prefs-font-add")).on_click(
+                            cx.listener(|this, _, window, cx| this.add_font_file(window, cx)),
+                        ),
                     )
                     .child(note(
                         t!("prefs-font-add-hint"),

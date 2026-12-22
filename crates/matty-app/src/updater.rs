@@ -617,10 +617,7 @@ mod tests {
     fn the_prompt_never_shows_while_the_composer_has_unsent_text_and_focus(
         cx: &mut TestAppContext,
     ) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let (composer, cx) = cx.add_window_view(|window, cx| ComposerState::new(4, window, cx));
         let (toasts, prompt) = cx.update(|window, cx| {
             watch_composer(&composer, cx);
@@ -686,10 +683,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn later_or_closing_puts_the_prompt_off_until_the_next_check(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let (toasts, cx) = cx.add_window_view(|_, cx| ToastState::new(cx));
         let prompt = cx.update(|_, cx| {
             cx.new(|cx| {
@@ -763,10 +757,7 @@ mod tests {
     }
     #[gpui_kit::test]
     fn check_for_updates_always_answers(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let (toasts, cx) = cx.add_window_view(|_, cx| ToastState::new(cx));
         let prompt = cx.update(|_, cx| cx.new(|cx| UpdatePrompt::new(toasts.clone(), cx)));
         let showing = |cx: &mut gpui_kit::VisualTestContext, id: &str| {
@@ -815,10 +806,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_background_check_stays_quiet(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let (toasts, cx) = cx.add_window_view(|_, cx| ToastState::new(cx));
         let prompt = cx.update(|_, cx| cx.new(|cx| UpdatePrompt::new(toasts.clone(), cx)));
         for outcome in [Outcome::UpToDate, Outcome::Failed("offline".into())] {

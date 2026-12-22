@@ -9,7 +9,9 @@ use gpui_kit::{
     div, prelude::FluentBuilder as _,
 };
 
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{
+    self, TypeStyleExt as _, actions_row, ghost_icon, id, metrics, muted_icon, scaled,
+};
 use crate::t;
 use crate::ui::{
     alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
@@ -22,7 +24,7 @@ use crate::ui::{
 };
 
 /// One unsent message, as the list shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Draft {
     pub channel_id: SharedString,
     pub channel_name: SharedString,
@@ -422,11 +424,7 @@ impl DraftsView {
             .child(dialog_title("drafts.confirm.title", cx).child(title))
             .child(dialog_description("drafts.confirm.description", cx).child(text))
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
                         alert_dialog_cancel("drafts.confirm.cancel")
                             .variant(ButtonVariant::Outline)
@@ -586,17 +584,10 @@ impl DraftsView {
         };
         let theme = UiTheme::read(cx);
         style::tipped(
-            gpui_kit::ElementId::Name(format!("{id}.tip").into()),
+            id!("{id}.tip"),
             label.clone(),
-            Button::new(gpui_kit::ElementId::Name(id.into()))
-                .size(ButtonSize::IconSm)
-                .variant(ButtonVariant::Ghost)
-                .aria_label(label)
-                .child(
-                    lucide(LucideIcon::Ellipsis)
-                        .size(scaled(theme, metrics::ICON))
-                        .text_color(theme.colors.muted_foreground),
-                )
+            ghost_icon(gpui_kit::ElementId::Name(id.into()), label)
+                .child(muted_icon(LucideIcon::Ellipsis, metrics::ICON, theme))
                 .opens_menu()
                 .on_click(cx.listener(move |this, event, window, cx| {
                     this.open_actions(draft.as_ref(), event, window, cx)
@@ -609,7 +600,6 @@ impl DraftsView {
         let count = self.model.drafts.len();
         let tabs = self.scheduled_tab(cx).map(|scheduled| {
             let scheduled = scheduled.read(cx).rows().len();
-            let view = cx.entity().downgrade();
             crate::ui::tabs::Tabs::new("drafts.tabs")
                 .when(self.chrome.stacked, |tabs| {
                     tabs.size(crate::ui::tabs::TabsSize::Sm)
@@ -636,13 +626,12 @@ impl DraftsView {
                         n => t!("drafts-scheduled-count", count = n),
                     },
                 ))
-                .on_change(move |value, _, cx| {
-                    view.update(cx, |this, cx| this.show_scheduled(value == "scheduled", cx))
-                        .ok();
-                })
+                .on_change(cx.listener(move |this, value, _, cx| {
+                    this.show_scheduled(value == "scheduled", cx)
+                }))
         });
         let tabbed = tabs.is_some();
-        div()
+        style::row(&theme, 2.)
             .flex_shrink_0()
             .min_h(scaled(&theme, metrics::HEADER_HEIGHT))
             .px(if self.chrome.stacked {
@@ -650,10 +639,7 @@ impl DraftsView {
             } else {
                 scaled(&theme, metrics::GUTTER)
             })
-            .flex()
             .flex_wrap()
-            .items_center()
-            .gap(theme.space(2.))
             .border_b(style::hairline())
             .border_color(theme.colors.border)
             .when(!tabbed, |header| {
@@ -663,15 +649,10 @@ impl DraftsView {
                             .type_style(style::TITLE, &theme)
                             .child(t!("drafts-title")),
                     )
-                    .child(
-                        div()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
-                            .child(match count {
-                                0 => SharedString::default(),
-                                n => t!("drafts-unsent", count = n),
-                            }),
-                    )
+                    .child(div().muted(&theme).child(match count {
+                        0 => SharedString::default(),
+                        n => t!("drafts-unsent", count = n),
+                    }))
             })
             .children(tabs.map(|tabs| crate::chrome::exclude_from_drag(div()).child(tabs)))
             .when(count > 0 && !(tabbed && self.scheduled_tab), |header| {
@@ -816,8 +797,7 @@ impl MessageRow<'_> {
         let ring = theme.colors.ring;
         let content = gpui_kit::base::Button::new(gpui_kit::ElementId::Name(id.into()))
             .accessibility_label(label)
-            .flex_1()
-            .min_w_0()
+            .fill_w()
             .flex()
             .flex_col()
             .items_start()
@@ -840,11 +820,8 @@ impl MessageRow<'_> {
                     .justify_between()
                     .gap_x(theme.space(2.))
                     .child(
-                        div()
+                        style::row(theme, 1.)
                             .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(1.))
                             .child(
                                 lucide(icon)
                                     .flex_shrink_0()
@@ -855,28 +832,29 @@ impl MessageRow<'_> {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .type_style(style::UI_STRONG, theme)
-                                    .text_color(theme.colors.foreground)
+                                    .text(style::UI_STRONG, theme.colors.foreground, theme)
                                     .child(destination),
                             ),
                     )
                     .child(
                         div()
                             .min_w_0()
-                            .type_style(style::META, theme)
-                            .text_color(if self.failed {
-                                theme.colors.destructive
-                            } else {
-                                muted
-                            })
+                            .text(
+                                style::META,
+                                if self.failed {
+                                    theme.colors.destructive
+                                } else {
+                                    muted
+                                },
+                                theme,
+                            )
                             .child(self.when),
                     ),
             )
             .when(!preview.is_empty(), |el| {
                 el.child(
                     div()
-                        .type_style(style::BODY, theme)
-                        .text_color(theme.colors.foreground)
+                        .text(style::BODY, theme.colors.foreground, theme)
                         .w_full()
                         .truncate()
                         .child(preview),
@@ -885,8 +863,7 @@ impl MessageRow<'_> {
             .when(!self.details.is_empty(), |el| {
                 el.child(
                     div()
-                        .type_style(style::META, theme)
-                        .text_color(muted)
+                        .text(style::META, muted, theme)
                         .w_full()
                         .child(self.details),
                 )
@@ -1004,8 +981,7 @@ impl Render for DraftsView {
             div()
                 .id("drafts.list")
                 .w_full()
-                .flex_1()
-                .min_h_0()
+                .fill_h()
                 .overflow_y_scroll()
                 .py(theme.space(1.))
                 .flex()
@@ -1053,12 +1029,9 @@ mod tests {
         let draft = Draft {
             channel_id: "c".into(),
             channel_name: "Garden Club".into(),
-            direct: false,
-            thread_root: None,
             body: "Bring **seed trays** on Friday".into(),
             updated: "now".into(),
-            stale: false,
-            aside: None,
+            ..Default::default()
         };
         assert!(draft_matches(&draft, "seed"));
         assert!(draft_matches(&draft, "garden friday"));
@@ -1070,12 +1043,9 @@ mod tests {
         let draft = |channel: &str, body: &str| Draft {
             channel_id: channel.to_lowercase().into(),
             channel_name: channel.into(),
-            direct: false,
-            thread_root: None,
             body: body.into(),
             updated: "now".into(),
-            stale: false,
-            aside: None,
+            ..Default::default()
         };
         let drafts = vec![
             (0, draft("Random", "newest")),

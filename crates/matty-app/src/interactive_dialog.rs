@@ -22,9 +22,10 @@ use gpui_kit::{
 use matty_api::models::{DialogElement, OpenDialogRequest, SubmitDialogResponse};
 use serde_json::Value;
 
+use crate::style::{col, id, link_xs, outline, row};
 use crate::ui::{
     alert::{Alert, AlertVariant},
-    button::{Button, ButtonSize, ButtonVariant},
+    button::Button,
     checkbox::Checkbox,
     dialog::{
         DialogChangeReason, DialogHandle, dialog, dialog_close, dialog_footer, dialog_header,
@@ -711,9 +712,7 @@ impl InteractiveDialogView {
     ) -> gpui_kit::AnyElement {
         let theme = UiTheme::read(cx).clone();
         let element = &field.element;
-        let id = |part: &str| {
-            gpui_kit::ElementId::Name(format!("interactive-dialog.field.{index}.{part}").into())
-        };
+        let id = |part: &str| id!("interactive-dialog.field.{index}.{part}");
         let label: SharedString = if element.display_name.is_empty() {
             element.name.clone().into()
         } else {
@@ -879,16 +878,12 @@ impl InteractiveDialogView {
                 // An optional choice can be taken back, as in the official
                 // client; a radio group alone can't be emptied.
                 let clear = (!required && !disabled && choice.is_some()).then(|| {
-                    let (name, view) = (name.clone(), view.clone());
-                    Button::new(id("radio-clear"))
-                        .variant(ButtonVariant::Link)
-                        .size(ButtonSize::Xs)
+                    let name = name.clone();
+                    link_xs(id("radio-clear"), crate::t!("dialog-radio-clear"))
                         .px_0()
-                        .label(crate::t!("dialog-radio-clear"))
-                        .on_click(move |_, _, cx| {
-                            view.update(cx, |this, cx| this.set_choice(&name, None, cx))
-                                .ok();
-                        })
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.set_choice(&name, None, cx)),
+                        )
                 });
                 let mut group = RadioGroup::new(id("radio"));
                 if let Some(choice) = choice {
@@ -1098,23 +1093,12 @@ impl Render for InteractiveDialogView {
                                 )
                         })
                     })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(theme.space(5.))
-                            .children(fields),
-                    )
+                    .child(col(&theme, 5.).children(fields))
                     .child(
                         dialog_footer(cx)
-                            .child(
-                                Button::new("interactive-dialog.cancel")
-                                    .variant(ButtonVariant::Outline)
-                                    .label("Cancel")
-                                    .on_click(
-                                        cx.listener(|this, _, window, cx| this.cancel(window, cx)),
-                                    ),
-                            )
+                            .child(outline("interactive-dialog.cancel", "Cancel").on_click(
+                                cx.listener(|this, _, window, cx| this.cancel(window, cx)),
+                            ))
                             .child(
                                 div()
                                     .debug_selector(|| "interactive-dialog-submit".into())
@@ -1128,10 +1112,7 @@ impl Render for InteractiveDialogView {
                                             .disabled(submitting)
                                             .on_click(cx.listener(|this, _, _, cx| this.submit(cx)))
                                             .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(theme.space(1.5))
+                                                row(&theme, 1.5)
                                                     .when(submitting, |label| {
                                                         label.child(Spinner::new(
                                                             "interactive-dialog.spinner",
@@ -1337,10 +1318,7 @@ mod tests {
     /// field after it; a refused submission goes to the first wrong field.
     #[gpui_kit::test]
     fn focus_goes_to_the_first_control_then_the_first_error(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let mut ask = (*request()).clone();
         ask.dialog.elements.insert(
             0,
@@ -1388,10 +1366,7 @@ mod tests {
     /// about a field shows under it, and its yes closes the dialog.
     #[gpui_kit::test]
     fn submitting_shows_field_errors_and_closes_when_taken(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let window = cx.add_window({
             let sent = sent.clone();
@@ -1546,10 +1521,7 @@ mod tests {
     /// answer leaves it open.
     #[gpui_kit::test]
     fn a_refresh_field_asks_for_the_form_again(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let window = cx.add_window({
             let sent = sent.clone();
@@ -1659,10 +1631,7 @@ mod tests {
     /// Cancel tells an integration that asked to hear.
     #[gpui_kit::test]
     fn cancel_notifies_when_asked(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let window = cx.add_window({
             let sent = sent.clone();

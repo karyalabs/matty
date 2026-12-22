@@ -286,8 +286,7 @@ mod tests {
     #[gpui_kit::test]
     fn drafts_are_underlined_once_typing_pauses(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
+            crate::init_for_tests(cx);
             use_test_dictionary(cx);
         });
         let (composer, cx) = cx.add_window_view(|window, cx| ComposerState::new(4, window, cx));

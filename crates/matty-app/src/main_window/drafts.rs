@@ -277,14 +277,7 @@ impl MainWindow {
             return;
         };
         if !moving.uploads.is_empty() {
-            self.toasts.update(cx, |toasts, cx| {
-                toasts.push(
-                    "move-draft",
-                    Notice::new(crate::t!("drafts-move-files"))
-                        .timeout(std::time::Duration::from_secs(6)),
-                    cx,
-                );
-            });
+            self.toast("move-draft", crate::t!("drafts-move-files"), 6, cx);
             return;
         }
         let there = DraftBook::get(cx, &target).unwrap_or_default();
@@ -393,14 +386,7 @@ impl MainWindow {
                 .as_ref()
                 .is_some_and(|live| !live.can_take_files(&files, scheduling))
         {
-            self.toasts.update(cx, |toasts, cx| {
-                toasts.push(
-                    "draft-files",
-                    Notice::new(crate::t!("chan-draft-files-pending"))
-                        .timeout(std::time::Duration::from_secs(6)),
-                    cx,
-                );
-            });
+            self.toast("draft-files", crate::t!("chan-draft-files-pending"), 6, cx);
             return None;
         }
         Some((key, files))
@@ -476,14 +462,12 @@ impl MainWindow {
         if !self.channel.read(cx).draft_files_match(&key, &[])
             || DraftBook::get(cx, &key).is_some_and(|kept| !kept.uploads.is_empty())
         {
-            self.toasts.update(cx, |toasts, cx| {
-                toasts.push(
-                    "restore-aside",
-                    Notice::new(crate::t!("chan-restore-aside-files"))
-                        .timeout(std::time::Duration::from_secs(6)),
-                    cx,
-                );
-            });
+            self.toast(
+                "restore-aside",
+                crate::t!("chan-restore-aside-files"),
+                6,
+                cx,
+            );
             return;
         }
         let mut taken = None;
@@ -761,13 +745,8 @@ mod tests {
         // A delete in the Drafts view is the user's own: the box empties.
         let shown = Draft {
             channel_id: key.channel_id.clone(),
-            channel_name: SharedString::default(),
-            direct: false,
-            thread_root: None,
             body: "A longer answer goes on".into(),
-            updated: SharedString::default(),
-            stale: false,
-            aside: None,
+            ..Default::default()
         };
         cx.update(|window, cx| main.update(cx, |main, cx| main.drop_draft(&shown, window, cx)));
         cx.run_until_parked();

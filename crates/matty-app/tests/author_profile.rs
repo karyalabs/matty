@@ -2,31 +2,10 @@
 //! a click pins it open, and a click elsewhere closes it.
 #![allow(clippy::unwrap_used)]
 
-use gpui_kit::{AnyView, IntoElement, Modifiers, Render, VisualTestContext};
+mod common;
 
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
-
-fn labels(cx: &mut VisualTestContext) -> Vec<String> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .filter_map(|element| element.label().map(|label| label.to_string()))
-            .collect()
-    })
-}
+use common::labels;
+use gpui_kit::{Modifiers, VisualTestContext};
 
 /// The center of the last element labelled `label`: the newest post's.
 fn center(cx: &mut VisualTestContext, label: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
@@ -51,10 +30,7 @@ fn card_open(cx: &mut VisualTestContext) -> bool {
 #[gpui_kit::test]
 fn the_author_name_opens_the_profile_card(cx: &mut gpui_kit::TestAppContext) {
     // Its own test binary, so turning the fixtures on touches nothing else.
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     // The newest post in #general is Lena Fischer's.

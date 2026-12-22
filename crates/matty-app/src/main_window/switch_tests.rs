@@ -355,13 +355,9 @@ fn a_draft_set_aside_during_a_held_switch_belongs_to_the_channel_on_screen(
     assert_eq!(channel, "town");
     let draft = crate::drafts::Draft {
         channel_id: channel.into(),
-        channel_name: Default::default(),
-        direct: false,
-        thread_root: None,
         body: "for later".into(),
-        updated: Default::default(),
-        stale: false,
         aside: Some(at),
+        ..Default::default()
     };
     view.update(cx, |this, cx| this.drop_aside(&draft, true, cx));
     cx.run_until_parked();

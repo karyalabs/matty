@@ -7,9 +7,9 @@ use gpui_kit::{
     Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
+use crate::style::{actions_row, ghost, outline};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonVariant},
     calendar::{Calendar, CalendarDate, CalendarState},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     theme::UiTheme,
@@ -111,31 +111,25 @@ impl Render for SearchBetween {
                 }),
             ))
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .when_some(self.from, |row, _| {
                         row.child(
-                            Button::new("search-between.back")
-                                .variant(ButtonVariant::Ghost)
-                                .label(t!("search-between-back"))
-                                .on_click(cx.listener(|this, _, _, cx| {
+                            ghost("search-between.back", t!("search-between-back")).on_click(
+                                cx.listener(|this, _, _, cx| {
                                     this.from = None;
                                     this.reset_calendar(cx);
                                     cx.notify();
-                                })),
+                                }),
+                            ),
                         )
                     })
                     .child(
-                        Button::new("search-between.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("search-between-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        outline("search-between.cancel", t!("search-between-cancel")).on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.from = None;
                                 this.handle.close(window, cx);
-                            })),
+                            }),
+                        ),
                     ),
             );
         dialog("search-between", &self.handle, popup, window, cx)

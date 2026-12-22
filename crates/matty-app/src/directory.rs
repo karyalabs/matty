@@ -10,7 +10,10 @@ use gpui_kit::{
 
 use crate::profile::UserProfile;
 use crate::sidebar::Presence;
-use crate::style::{self, Palette, TypeStyleExt as _, metrics, scaled};
+use crate::style::{
+    self, Palette, TypeStyleExt as _, actions_row, col, ghost, glyph, id, link_sm, metrics,
+    muted_icon, outline, outline_sm, primary, scaled,
+};
 use crate::t;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
@@ -27,7 +30,7 @@ use crate::ui::{
 };
 
 /// A public channel the user may browse to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DirectoryChannel {
     pub id: SharedString,
     pub name: SharedString,
@@ -421,7 +424,6 @@ impl BrowseView {
         let (row_id, button_id, tick_id) = (id.clone(), id.clone(), id.clone());
         let picking_row = picking.is_some();
         let ticked = picking_row && self.ticked.contains(&id);
-        let tick_view = cx.entity().downgrade();
         let detail = match picking {
             Some(now) => channel.last_viewed_at.map(|at| last_opened(at, now)),
             None => channel.purpose.clone(),
@@ -434,31 +436,25 @@ impl BrowseView {
             (false, true) => LucideIcon::Lock,
             (false, false) => LucideIcon::Hash,
         };
-        let button = if joined {
-            Button::new(gpui_kit::ElementId::Name(
-                format!("browse.{id}.view").into(),
-            ))
-            .variant(ButtonVariant::Outline)
-            .size(ButtonSize::Sm)
-            .label(t!("browse-view"))
-            .w(theme.space(16.))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_channel(button_id.clone(), window, cx)
-            }))
-        } else {
-            Button::new(gpui_kit::ElementId::Name(
-                format!("browse.{id}.join").into(),
-            ))
-            .variant(ButtonVariant::Default)
-            .size(ButtonSize::Sm)
-            .label(t!("browse-join"))
-            .w(theme.space(16.))
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.join(button_id.clone(), window, cx)),
-            )
-        };
-        div()
-            .id(gpui_kit::ElementId::Name(format!("browse.{id}").into()))
+        let button =
+            if joined {
+                outline_sm(id!("browse.{id}.view"), t!("browse-view"))
+                    .w(theme.space(16.))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_channel(button_id.clone(), window, cx)
+                    }))
+            } else {
+                Button::new(id!("browse.{id}.join"))
+                    .variant(ButtonVariant::Default)
+                    .size(ButtonSize::Sm)
+                    .label(t!("browse-join"))
+                    .w(theme.space(16.))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.join(button_id.clone(), window, cx)
+                    }))
+            };
+        style::row(&theme, 3.)
+            .id(id!("browse.{id}"))
             .role(gpui_kit::Role::Button)
             .aria_label(if picking.is_some() {
                 t!("browse-tick-channel", channel = channel.name.to_string())
@@ -470,9 +466,6 @@ impl BrowseView {
             .px(theme.space(2.))
             .py(theme.space(1.5))
             .rounded(theme.radius.md)
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
             .cursor_pointer()
             .hover(|style| style.bg(theme.colors.accent))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -486,76 +479,55 @@ impl BrowseView {
             }))
             .when(picking_row, |row| {
                 row.child(
-                    Checkbox::new(gpui_kit::ElementId::Name(
-                        format!("browse.{id}.tick").into(),
-                    ))
-                    .checked(ticked)
-                    .aria_label(t!(
-                        "browse-tick-channel",
-                        channel = channel.name.to_string()
-                    ))
-                    .on_change(move |&next, _, cx| {
-                        tick_view
-                            .update(cx, |this, cx| this.tick(tick_id.clone(), next, cx))
-                            .ok();
-                    }),
+                    Checkbox::new(id!("browse.{id}.tick"))
+                        .checked(ticked)
+                        .aria_label(t!(
+                            "browse-tick-channel",
+                            channel = channel.name.to_string()
+                        ))
+                        .on_change(cx.listener(move |this, &next, _, cx| {
+                            this.tick(tick_id.clone(), next, cx)
+                        })),
                 )
             })
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .fill_w()
                     .flex()
                     .flex_wrap()
                     .gap_x(theme.space(1.5))
                     .gap_y(theme.space(0.5))
                     .items_center()
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(1.5))
+                        style::row(&theme, 1.5)
                             .min_w_0()
-                            .child(
-                                lucide(icon)
-                                    .size(scaled(&theme, metrics::ICON_SMALL))
-                                    .text_color(muted),
-                            )
+                            .child(glyph(icon, metrics::ICON_SMALL, muted, &theme))
                             .child(
                                 div()
                                     .truncate()
-                                    .type_style(style::UI_STRONG, &theme)
-                                    .text_color(theme.colors.foreground)
+                                    .text(style::UI_STRONG, theme.colors.foreground, &theme)
                                     .child(channel.name.clone()),
                             )
                             .when(compact, |row| row.w_full()),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
+                        style::row(&theme, 1.5)
                             .flex_wrap()
-                            .gap(theme.space(1.5))
                             // No count is known offline; every channel has
                             // at least one member.
                             .when(channel.members > 0, |row| {
                                 row.child(
                                     div()
                                         .flex_shrink_0()
-                                        .type_style(style::META, &theme)
-                                        .text_color(muted)
+                                        .text(style::META, muted, &theme)
                                         .child(members),
                                 )
                             })
                             .when(picking_row && channel.muted, |row| {
                                 row.child(
-                                    div()
+                                    style::row(&theme, 0.5)
                                         .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .gap(theme.space(0.5))
-                                        .type_style(style::META, &theme)
-                                        .text_color(muted)
+                                        .text(style::META, muted, &theme)
                                         .child(
                                             lucide(LucideIcon::BellOff)
                                                 .size(scaled(&theme, metrics::ICON_SMALL))
@@ -566,13 +538,9 @@ impl BrowseView {
                             })
                             .when(channel.joined && !channel.archived && !picking_row, |row| {
                                 row.child(
-                                    div()
+                                    style::row(&theme, 0.5)
                                         .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .gap(theme.space(0.5))
-                                        .type_style(style::META, &theme)
-                                        .text_color(theme.colors.success)
+                                        .text(style::META, theme.colors.success, &theme)
                                         .child(
                                             lucide(LucideIcon::Check)
                                                 .size(scaled(&theme, metrics::ICON_SMALL))
@@ -586,8 +554,7 @@ impl BrowseView {
                         div()
                             .w_full()
                             .truncate()
-                            .type_style(style::META, &theme)
-                            .text_color(muted)
+                            .text(style::META, muted, &theme)
                             .child(purpose)
                     })),
             )
@@ -607,11 +574,8 @@ impl BrowseView {
             .filter(|channel| channel.private && shown.contains(&channel.id))
             .count();
         let none = count == 0;
-        let row = div()
-            .flex()
-            .items_center()
+        let row = style::row(&theme, 2.)
             .justify_between()
-            .gap(theme.space(2.))
             .pt(theme.space(3.))
             .border_t_1()
             .border_color(theme.colors.border);
@@ -619,10 +583,8 @@ impl BrowseView {
             return row
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .type_style(style::UI, &theme)
-                        .text_color(theme.colors.foreground)
+                        .fill_w()
+                        .text(style::UI, theme.colors.foreground, &theme)
                         .child(t!("browse-leave-confirm", count = count, private = private)),
                 )
                 .child(
@@ -630,14 +592,12 @@ impl BrowseView {
                         .flex()
                         .gap(theme.space(2.))
                         .child(
-                            Button::new("browse.stale.cancel")
-                                .variant(ButtonVariant::Outline)
-                                .size(ButtonSize::Sm)
-                                .label(t!("browse-cancel"))
-                                .on_click(cx.listener(|this, _, _, cx| {
+                            outline_sm("browse.stale.cancel", t!("browse-cancel")).on_click(
+                                cx.listener(|this, _, _, cx| {
                                     this.confirm_leave = false;
                                     cx.notify();
-                                })),
+                                }),
+                            ),
                         )
                         .child(
                             Button::new("browse.stale.leave-confirm")
@@ -650,8 +610,7 @@ impl BrowseView {
         }
         row.child(
             div()
-                .type_style(style::META, &theme)
-                .text_color(theme.colors.muted_foreground)
+                .muted(&theme)
                 .child(t!("browse-selected", count = count)),
         )
         .child(
@@ -659,10 +618,7 @@ impl BrowseView {
                 .flex()
                 .gap(theme.space(2.))
                 .child(
-                    Button::new("browse.stale.mute")
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Sm)
-                        .label(t!("browse-mute", count = count))
+                    outline_sm("browse.stale.mute", t!("browse-mute", count = count))
                         .disabled(none)
                         .on_click(cx.listener(|this, _, _, cx| this.mute_ticked(cx))),
                 )
@@ -698,8 +654,7 @@ fn directory_virtual_list(
                 .w_full()
                 .py(theme.space(6.))
                 .text_center()
-                .type_style(style::UI, theme)
-                .text_color(theme.colors.muted_foreground)
+                .text(style::UI, theme.colors.muted_foreground, theme)
                 .child(empty()),
         );
     }
@@ -816,48 +771,29 @@ impl Render for BrowseView {
                 })
                 .ok();
             });
-        let hide_view = cx.entity().downgrade();
-        let hide_joined_box = div()
-            .flex()
-            .items_center()
-            .gap(theme.space(2.))
+        let hide_joined_box = style::row(&theme, 2.)
             .child(
                 Checkbox::new("browse.hide-joined")
                     .checked(self.hide_joined)
                     .disabled(matches!(kind, BrowseKind::Archived | BrowseKind::Stale))
                     .aria_label(t!("browse-hide-joined"))
-                    .on_change(move |&next, _, cx| {
-                        hide_view
-                            .update(cx, |this, cx| {
-                                this.hide_joined = next;
-                                cx.notify();
-                            })
-                            .ok();
-                    }),
+                    .on_change(cx.listener(move |this, &next, _, cx| {
+                        this.hide_joined = next;
+                        cx.notify();
+                    })),
             )
             .child(
                 div()
-                    .type_style(style::UI, &theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::UI, theme.colors.foreground, &theme)
                     .child(t!("browse-hide-joined")),
             );
-        let create_view = cx.entity().downgrade();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
             .child(
-                div()
-                    .flex()
+                style::row(&theme, 2.)
                     .flex_wrap()
                     .justify_between()
-                    .items_center()
-                    .gap(theme.space(2.))
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(theme.space(1.))
+                        col(&theme, 1.)
                             .min_w_0()
                             .child(dialog_title("browse.title", cx).child(t!("browse-title")))
                             .child(dialog_description("browse.description", cx).child(
@@ -885,26 +821,17 @@ impl Render for BrowseView {
                     )
                     .when(self.can_create, |row| {
                         row.child(
-                            Button::new("browse.create")
-                                .variant(ButtonVariant::Outline)
-                                .size(ButtonSize::Sm)
-                                .label(t!("create-channel-title"))
-                                .on_click(move |_, window, cx| {
-                                    create_view
-                                        .update(cx, |this, cx| {
-                                            this.handle.close(window, cx);
-                                            cx.emit(DirectoryEvent::OpenCreate);
-                                        })
-                                        .ok();
+                            outline_sm("browse.create", t!("create-channel-title")).on_click(
+                                cx.listener(move |this, _, window, cx| {
+                                    this.handle.close(window, cx);
+                                    cx.emit(DirectoryEvent::OpenCreate);
                                 }),
+                            ),
                         )
                     }),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
+                style::row(&theme, 2.)
                     .flex_wrap()
                     .child(
                         div()
@@ -925,12 +852,9 @@ impl Render for BrowseView {
                     }),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
+                style::row(&theme, 2.)
                     .flex_wrap()
                     .justify_between()
-                    .gap(theme.space(2.))
                     .when(any_private || any_archived || any_stale, |row| {
                         row.child(
                             div()
@@ -1195,11 +1119,8 @@ impl NewMessageView {
         let chosen = profile.clone();
         let ticked = profile.clone();
         let checked = self.is_selected(&profile.user_id);
-        let box_view = cx.weak_entity();
-        div()
-            .id(gpui_kit::ElementId::Name(
-                format!("new-message.{username}").into(),
-            ))
+        style::row(&theme, 3.)
+            .id(id!("new-message.{username}"))
             .role(gpui_kit::Role::Button)
             .aria_label(t!(
                 "new-message-person",
@@ -1209,34 +1130,25 @@ impl NewMessageView {
             .flex_shrink_0()
             .px(theme.space(2.))
             .rounded(theme.radius.md)
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
             .cursor_pointer()
             .hover(|style| style.bg(theme.colors.accent))
             .on_click(cx.listener(move |this, _, window, cx| this.pick(chosen.clone(), window, cx)))
             // Ticking someone never also messages them from the row.
             .child(
                 div()
-                    .id(gpui_kit::ElementId::Name(
-                        format!("new-message.{username}.tick").into(),
-                    ))
+                    .id(id!("new-message.{username}.tick"))
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
-                        Checkbox::new(gpui_kit::ElementId::Name(
-                            format!("new-message.{username}.checkbox").into(),
-                        ))
-                        .checked(checked)
-                        .disabled(!checked && self.is_full())
-                        .aria_label(t!(
-                            "new-message-add-to-group",
-                            name = profile.display_name.to_string()
-                        ))
-                        .on_change(move |_, _, cx| {
-                            box_view
-                                .update(cx, |this, cx| this.toggle(ticked.clone(), cx))
-                                .ok();
-                        }),
+                        Checkbox::new(id!("new-message.{username}.checkbox"))
+                            .checked(checked)
+                            .disabled(!checked && self.is_full())
+                            .aria_label(t!(
+                                "new-message-add-to-group",
+                                name = profile.display_name.to_string()
+                            ))
+                            .on_change(
+                                cx.listener(move |this, _, _, cx| this.toggle(ticked.clone(), cx)),
+                            ),
                     ),
             )
             .child(
@@ -1244,12 +1156,10 @@ impl NewMessageView {
                     .relative()
                     .flex_shrink_0()
                     .child(crate::avatars::with_picture(
-                        Avatar::new(gpui_kit::ElementId::Name(
-                            format!("new-message.{username}.avatar").into(),
-                        ))
-                        .size(AvatarSize::Sm)
-                        .initials(initial)
-                        .aria_label(profile.display_name.clone()),
+                        Avatar::new(id!("new-message.{username}.avatar"))
+                            .size(AvatarSize::Sm)
+                            .initials(initial)
+                            .aria_label(profile.display_name.clone()),
                         &profile.user_id,
                         cx,
                     ))
@@ -1268,23 +1178,20 @@ impl NewMessageView {
             .child(
                 div()
                     .flex()
-                    .flex_1()
-                    .min_w_0()
+                    .fill_w()
                     .flex_col()
                     .child(
                         div()
                             .min_w_0()
                             .truncate()
-                            .type_style(style::UI_STRONG, &theme)
-                            .text_color(theme.colors.foreground)
+                            .text(style::UI_STRONG, theme.colors.foreground, &theme)
                             .child(profile.display_name.clone()),
                     )
                     .child(
                         div()
                             .min_w_0()
                             .truncate()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
+                            .muted(&theme)
                             .child(format!("@{username}")),
                     ),
             )
@@ -1295,8 +1202,7 @@ impl NewMessageView {
                             .ml_auto()
                             .max_w(gpui_kit::relative(0.35))
                             .truncate()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
+                            .muted(&theme)
                             .child(position),
                     )
                 })
@@ -1315,9 +1221,7 @@ impl NewMessageView {
                 let view = view.clone();
                 let removed = person.clone();
                 Tag::new(
-                    gpui_kit::ElementId::Name(
-                        format!("new-message.picked.{}", person.username).into(),
-                    ),
+                    id!("new-message.picked.{}", person.username),
                     person.display_name.clone(),
                 )
                 .on_remove(move |_, _, cx| {
@@ -1354,15 +1258,9 @@ impl Render for NewMessageView {
         } else {
             t!("new-message-group-room", count = GROUP_MAX_OTHERS - count)
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                col(&theme, 1.)
                     .child(dialog_title("new-message.title", cx).child(t!("new-message-title")))
                     .child(dialog_description("new-message.description", cx).child(note)),
             )
@@ -1389,25 +1287,19 @@ impl Render for NewMessageView {
                 },
             ))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
+                style::row(&theme, 2.)
                     .flex_wrap()
                     .justify_end()
                     .child(
-                        Button::new("new-message.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("directory-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        outline("new-message.cancel", t!("directory-cancel")).on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.handle.close(window, cx);
-                            })),
+                            }),
+                        ),
                     )
                     .when(count > 0, |row| {
                         row.child(
-                            Button::new("new-message.go")
-                                .variant(ButtonVariant::Default)
-                                .label(t!("new-message-go", count = count))
+                            primary("new-message.go", t!("new-message-go", count = count))
                                 .on_click(cx.listener(|this, _, window, cx| this.go(window, cx))),
                         )
                     }),
@@ -1610,18 +1502,11 @@ impl CreateChannelView {
         // another script, needs an address typed by hand.
         if handle.chars().count() < 2 {
             return Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(1.))
-                    .type_style(style::META, theme)
-                    .text_color(theme.colors.destructive)
+                style::row(theme, 1.)
+                    .text(style::META, theme.colors.destructive, theme)
                     .child(t!("create-channel-url-needed"))
                     .child(
-                        Button::new("create-channel.url.edit")
-                            .variant(ButtonVariant::Link)
-                            .size(ButtonSize::Sm)
-                            .label(t!("create-channel-url-edit"))
+                        link_sm("create-channel.url.edit", t!("create-channel-url-edit"))
                             .on_click(cx.listener(|this, _, window, cx| this.edit_url(window, cx))),
                     )
                     .into_any_element(),
@@ -1633,19 +1518,14 @@ impl CreateChannelView {
                 .items_center()
                 .gap(theme.space(1.))
                 .min_w_0()
-                .type_style(style::META, theme)
-                .text_color(theme.colors.muted_foreground)
+                .muted(theme)
                 .child(
                     div()
-                        .min_w_0()
-                        .flex_1()
+                        .fill_w()
                         .child(t!("create-channel-url", url = format!("{prefix}{handle}"))),
                 )
                 .child(
-                    Button::new("create-channel.url.edit")
-                        .variant(ButtonVariant::Link)
-                        .size(ButtonSize::Sm)
-                        .label(t!("create-channel-url-edit"))
+                    link_sm("create-channel.url.edit", t!("create-channel-url-edit"))
                         .on_click(cx.listener(|this, _, window, cx| this.edit_url(window, cx))),
                 )
                 .into_any_element(),
@@ -1681,16 +1561,9 @@ impl Render for CreateChannelView {
         }
         let address = self.address(&theme, cx);
         let can_create = self.can_create(cx);
-        let view = cx.weak_entity();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                col(&theme, 1.)
                     .child(
                         dialog_title("create-channel.title", cx).child(t!("create-channel-title")),
                     )
@@ -1716,14 +1589,10 @@ impl Render for CreateChannelView {
                     .description(t!("create-channel-purpose-hint")),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(2.))
+                col(&theme, 2.)
                     .child(
                         div()
-                            .type_style(style::UI_STRONG, &theme)
-                            .text_color(theme.colors.foreground)
+                            .text(style::UI_STRONG, theme.colors.foreground, &theme)
                             .child(t!("create-channel-visibility")),
                     )
                     .child(
@@ -1740,44 +1609,29 @@ impl Render for CreateChannelView {
                                     .label(t!("create-channel-private-label"))
                                     .disabled(!self.rights.create_private),
                             )
-                            .on_change(move |value, _, cx| {
-                                view.update(cx, |this, cx| {
-                                    this.private = value.as_ref() == "private";
-                                    cx.notify();
-                                })
-                                .ok();
-                            }),
-                    )
-                    .child(
-                        div()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
-                            .child(if self.private {
-                                t!("create-channel-private")
-                            } else {
-                                t!("create-channel-public")
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
-                    .child(
-                        Button::new("create-channel.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("directory-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.handle.close(window, cx);
+                            .on_change(cx.listener(move |this, value: &SharedString, _, cx| {
+                                this.private = value.as_ref() == "private";
+                                cx.notify();
                             })),
                     )
+                    .child(div().muted(&theme).child(if self.private {
+                        t!("create-channel-private")
+                    } else {
+                        t!("create-channel-public")
+                    })),
+            )
+            .child(
+                actions_row(&theme)
                     .child(
-                        Button::new("create-channel.create")
-                            .variant(ButtonVariant::Default)
+                        outline("create-channel.cancel", t!("directory-cancel")).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.handle.close(window, cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        primary("create-channel.create", t!("create-channel-create"))
                             .disabled(!can_create)
-                            .label(t!("create-channel-create"))
                             .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
                     ),
             )
@@ -2015,14 +1869,10 @@ impl AddMembersView {
     fn invite_as(&self, as_guest: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let view = cx.weak_entity();
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
+        style::row(&theme, 3.)
             .child(
                 div()
-                    .type_style(style::UI, &theme)
-                    .text_color(theme.colors.muted_foreground)
+                    .text(style::UI, theme.colors.muted_foreground, &theme)
                     .child(t!("invite-as")),
             )
             .child(
@@ -2078,18 +1928,12 @@ impl AddMembersView {
             .as_ref()
             .is_some_and(|team| team.guest_channels.contains(id));
         let (row_id, box_id) = (id.clone(), id.clone());
-        let box_view = cx.weak_entity();
-        div()
-            .id(gpui_kit::ElementId::Name(
-                format!("invite.guest-channel.{id}").into(),
-            ))
+        style::row(&theme, 3.)
+            .id(id!("invite.guest-channel.{id}"))
             .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
             .flex_shrink_0()
             .px(theme.space(2.))
             .rounded(theme.radius.md)
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
             .cursor_pointer()
             .hover(|style| style.bg(theme.colors.accent))
             .on_click(
@@ -2099,40 +1943,31 @@ impl AddMembersView {
                 // The row toggles on a click too; a click on the box must
                 // not reach it, or the box toggles twice.
                 div()
-                    .id(gpui_kit::ElementId::Name(
-                        format!("invite.guest-channel.{id}.checkbox-cell").into(),
-                    ))
+                    .id(id!("invite.guest-channel.{id}.checkbox-cell"))
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
-                        Checkbox::new(gpui_kit::ElementId::Name(
-                            format!("invite.guest-channel.{id}.checkbox").into(),
-                        ))
-                        .checked(checked)
-                        .aria_label(name.clone())
-                        .on_change(move |_, _, cx| {
-                            box_view
-                                .update(cx, |this, cx| {
-                                    this.toggle_guest_channel(box_id.clone(), cx)
-                                })
-                                .ok();
-                        }),
+                        Checkbox::new(id!("invite.guest-channel.{id}.checkbox"))
+                            .checked(checked)
+                            .aria_label(name.clone())
+                            .on_change(cx.listener(move |this, _, _, cx| {
+                                this.toggle_guest_channel(box_id.clone(), cx)
+                            })),
                     ),
             )
-            .child(
-                lucide(if channel.private {
+            .child(muted_icon(
+                if channel.private {
                     LucideIcon::Lock
                 } else {
                     LucideIcon::Hash
-                })
-                .size(scaled(&theme, 14.))
-                .text_color(theme.colors.muted_foreground),
-            )
+                },
+                14.,
+                &theme,
+            ))
             .child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .type_style(style::UI, &theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::UI, theme.colors.foreground, &theme)
                     .child(name.clone()),
             )
     }
@@ -2274,16 +2109,13 @@ impl AddMembersView {
             .flex()
             .flex_col()
             .child(
-                div()
+                style::row(&theme, 3.)
                     .id("add-members.list-select")
                     .role(gpui_kit::Role::Button)
                     .aria_label(label.clone())
                     .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
                     .px(theme.space(2.))
                     .rounded(theme.radius.md)
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(3.))
                     .when(count > 0, |row| {
                         row.cursor_pointer()
                             .hover(|style| style.bg(theme.colors.accent))
@@ -2295,25 +2127,22 @@ impl AddMembersView {
                         div()
                             .flex_shrink_0()
                             .size(scaled(&theme, 24.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                lucide(LucideIcon::ListChecks)
-                                    .size(scaled(&theme, 14.))
-                                    .text_color(theme.colors.muted_foreground),
-                            ),
+                            .centered()
+                            .child(muted_icon(LucideIcon::ListChecks, 14., &theme)),
                     )
                     .child(
                         div()
                             .min_w_0()
                             .truncate()
-                            .type_style(style::UI, &theme)
-                            .text_color(if count > 0 {
-                                theme.colors.foreground
-                            } else {
-                                theme.colors.muted_foreground
-                            })
+                            .text(
+                                style::UI,
+                                if count > 0 {
+                                    theme.colors.foreground
+                                } else {
+                                    theme.colors.muted_foreground
+                                },
+                                &theme,
+                            )
                             .child(label),
                     ),
             )
@@ -2322,8 +2151,7 @@ impl AddMembersView {
                     div()
                         .px(theme.space(2.))
                         .pb(theme.space(1.))
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
+                        .muted(&theme)
                         .child(t!(
                             "add-members-list-missing",
                             count = missing.len(),
@@ -2346,18 +2174,13 @@ impl AddMembersView {
         let theme = UiTheme::read(cx).clone();
         let group_id = group.id.clone();
         let pending = self.group_pending.as_deref() == Some(group.id.as_str());
-        div()
-            .id(gpui_kit::ElementId::Name(
-                format!("add-members.group.{}", group.name).into(),
-            ))
+        style::row(&theme, 3.)
+            .id(id!("add-members.group.{}", group.name))
             .role(gpui_kit::Role::Button)
             .aria_label(t!("add-members-group", name = group.display_name.clone()))
             .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
             .px(theme.space(2.))
             .rounded(theme.radius.md)
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
             .cursor_pointer()
             .hover(|style| style.bg(theme.colors.accent))
             .on_click(cx.listener(move |this, _, _, cx| this.pick_group(group_id.clone(), cx)))
@@ -2365,44 +2188,30 @@ impl AddMembersView {
                 div()
                     .flex_shrink_0()
                     .size(scaled(&theme, 24.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        lucide(LucideIcon::Users)
-                            .size(scaled(&theme, 14.))
-                            .text_color(theme.colors.muted_foreground),
-                    ),
+                    .centered()
+                    .child(muted_icon(LucideIcon::Users, 14., &theme)),
             )
             .child(
                 div()
                     .flex_shrink_0()
                     .max_w(scaled(&theme, 180.))
                     .truncate()
-                    .type_style(style::UI, &theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::UI, theme.colors.foreground, &theme)
                     .child(group.display_name.clone()),
             )
             .child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
+                    .muted(&theme)
                     .child(format!("@{}", group.name)),
             )
             .child(div().flex_1())
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(if pending {
-                        t!("add-members-group-finding")
-                    } else {
-                        t!("add-members-group-pick", count = group.member_count)
-                    }),
-            )
+            .child(div().flex_shrink_0().muted(&theme).child(if pending {
+                t!("add-members-group-finding")
+            } else {
+                t!("add-members-group-pick", count = group.member_count)
+            }))
     }
 
     /// A guest invite's custom message: a link until picked, as the
@@ -2418,11 +2227,8 @@ impl AddMembersView {
             None => div()
                 .flex()
                 .child(
-                    Button::new("invite.guest-message-set")
-                        .variant(ButtonVariant::Link)
-                        .size(ButtonSize::Sm)
+                    link_sm("invite.guest-message-set", t!("invite-guest-message-set"))
                         .px_0()
-                        .label(t!("invite-guest-message-set"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             let message = cx.new(|cx| {
                                 TextareaState::new(window, cx)
@@ -2532,41 +2338,28 @@ impl AddMembersView {
         let theme = UiTheme::read(cx).clone();
         let initial = profile.display_name.to_string();
         let username = profile.username.clone();
-        div()
-            .id(gpui_kit::ElementId::Name(
-                format!("add-members.member.{username}").into(),
-            ))
+        style::row(&theme, 3.)
+            .id(id!("add-members.member.{username}"))
             .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
             .px(theme.space(2.))
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
             .child(
-                Checkbox::new(gpui_kit::ElementId::Name(
-                    format!("add-members.member.{username}.checkbox").into(),
-                ))
-                .checked(true)
-                .disabled(true)
-                .aria_label(t!(
-                    "add-members-already-in-label",
-                    name = profile.display_name.to_string()
-                )),
+                Checkbox::new(id!("add-members.member.{username}.checkbox"))
+                    .checked(true)
+                    .disabled(true)
+                    .aria_label(t!(
+                        "add-members-already-in-label",
+                        name = profile.display_name.to_string()
+                    )),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(3.))
-                    .min_w_0()
-                    .flex_1()
+                style::row(&theme, 3.)
+                    .fill_w()
                     .opacity(0.6)
                     .child(crate::avatars::with_picture(
-                        Avatar::new(gpui_kit::ElementId::Name(
-                            format!("add-members.member.{username}.avatar").into(),
-                        ))
-                        .size(AvatarSize::Sm)
-                        .initials(initial)
-                        .aria_label(profile.display_name.clone()),
+                        Avatar::new(id!("add-members.member.{username}.avatar"))
+                            .size(AvatarSize::Sm)
+                            .initials(initial)
+                            .aria_label(profile.display_name.clone()),
                         &profile.user_id,
                         cx,
                     ))
@@ -2574,24 +2367,21 @@ impl AddMembersView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .type_style(style::UI, &theme)
-                            .text_color(theme.colors.foreground)
+                            .text(style::UI, theme.colors.foreground, &theme)
                             .child(profile.display_name.clone()),
                     )
                     .child(
                         div()
                             .min_w_0()
                             .truncate()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
+                            .muted(&theme)
                             .child(format!("@{username}")),
                     ),
             )
             .child(
                 div()
                     .flex_none()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
+                    .muted(&theme)
                     .child(t!("add-members-already-in")),
             )
     }
@@ -2602,17 +2392,11 @@ impl AddMembersView {
         let initial = profile.display_name.to_string();
         let username = profile.username.clone();
         let (row_id, box_id) = (profile.user_id.clone(), profile.user_id.clone());
-        let box_view = cx.weak_entity();
-        div()
-            .id(gpui_kit::ElementId::Name(
-                format!("add-members.{username}").into(),
-            ))
+        style::row(&theme, 3.)
+            .id(id!("add-members.{username}"))
             .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
             .px(theme.space(2.))
             .rounded(theme.radius.md)
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
             .cursor_pointer()
             .hover(|style| style.bg(theme.colors.accent))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(row_id.clone(), cx)))
@@ -2620,30 +2404,22 @@ impl AddMembersView {
                 // The row toggles on a click too; a click on the box must
                 // not reach it, or the box toggles twice.
                 div()
-                    .id(gpui_kit::ElementId::Name(
-                        format!("add-members.{username}.checkbox-cell").into(),
-                    ))
+                    .id(id!("add-members.{username}.checkbox-cell"))
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
-                        Checkbox::new(gpui_kit::ElementId::Name(
-                            format!("add-members.{username}.checkbox").into(),
-                        ))
-                        .checked(checked)
-                        .aria_label(profile.display_name.clone())
-                        .on_change(move |_, _, cx| {
-                            box_view
-                                .update(cx, |this, cx| this.toggle(box_id.clone(), cx))
-                                .ok();
-                        }),
+                        Checkbox::new(id!("add-members.{username}.checkbox"))
+                            .checked(checked)
+                            .aria_label(profile.display_name.clone())
+                            .on_change(
+                                cx.listener(move |this, _, _, cx| this.toggle(box_id.clone(), cx)),
+                            ),
                     ),
             )
             .child(crate::avatars::with_picture(
-                Avatar::new(gpui_kit::ElementId::Name(
-                    format!("add-members.{username}.avatar").into(),
-                ))
-                .size(AvatarSize::Sm)
-                .initials(initial)
-                .aria_label(profile.display_name.clone()),
+                Avatar::new(id!("add-members.{username}.avatar"))
+                    .size(AvatarSize::Sm)
+                    .initials(initial)
+                    .aria_label(profile.display_name.clone()),
                 &profile.user_id,
                 cx,
             ))
@@ -2651,16 +2427,14 @@ impl AddMembersView {
                 div()
                     .min_w_0()
                     .truncate()
-                    .type_style(style::UI, &theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::UI, theme.colors.foreground, &theme)
                     .child(profile.display_name.clone()),
             )
             .child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
+                    .muted(&theme)
                     .child(format!("@{username}")),
             )
     }
@@ -2785,15 +2559,9 @@ impl Render for AddMembersView {
                 ),
             )
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                col(&theme, 1.)
                     .child(dialog_title("add-members.title", cx).child(title))
                     .child(dialog_description("add-members.description", cx).child(description)),
             )
@@ -2817,8 +2585,7 @@ impl Render for AddMembersView {
                             .w_full()
                             .py(theme.space(6.))
                             .text_center()
-                            .type_style(style::UI, &theme)
-                            .text_color(theme.colors.muted_foreground)
+                            .text(style::UI, theme.colors.muted_foreground, &theme)
                             .child(if self.loading {
                                 t!("add-members-loading")
                             } else if as_guest && query.is_empty() {
@@ -2841,14 +2608,16 @@ impl Render for AddMembersView {
                                 |empty| {
                                     empty.child(
                                         div().flex().justify_center().child(
-                                            Button::new("add-members.invite-to-team")
-                                                .variant(ButtonVariant::Link)
-                                                .size(ButtonSize::Sm)
-                                                .label(t!("add-members-invite-to-team"))
-                                                .on_click(cx.listener(|this, _, window, cx| {
+                                            link_sm(
+                                                "add-members.invite-to-team",
+                                                t!("add-members-invite-to-team"),
+                                            )
+                                            .on_click(
+                                                cx.listener(|this, _, window, cx| {
                                                     this.handle.close(window, cx);
                                                     cx.emit(AddMembersEvent::InviteToTeamInstead);
-                                                })),
+                                                }),
+                                            ),
                                         ),
                                     )
                                 },
@@ -2920,33 +2689,31 @@ impl Render for AddMembersView {
                         |row, copied| {
                             row.child(
                                 div().flex_1().flex().justify_start().child(
-                                    Button::new("invite.copy-link")
-                                        .variant(ButtonVariant::Ghost)
-                                        .label(if copied {
+                                    ghost(
+                                        "invite.copy-link",
+                                        if copied {
                                             t!("invite-link-copied")
                                         } else {
                                             t!("invite-copy-link")
-                                        })
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.copy_invite_link(cx)),
-                                        ),
+                                        },
+                                    )
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.copy_invite_link(cx)),
+                                    ),
                                 ),
                             )
                         },
                     )
                     .child(
-                        Button::new("add-members.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("directory-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        outline("add-members.cancel", t!("directory-cancel")).on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.handle.close(window, cx);
-                            })),
+                            }),
+                        ),
                     )
                     .child(
-                        Button::new("add-members.add")
-                            .variant(ButtonVariant::Default)
+                        primary("add-members.add", add_label)
                             .disabled(!can_send)
-                            .label(add_label)
                             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
                     ),
             )
@@ -3218,33 +2985,24 @@ impl JoinTeamView {
             None if typed => Some((t!("teams-create-short"), theme.colors.destructive)),
             None => None,
         };
-        div()
+        col(&theme, 1.5)
             .pt(theme.space(3.))
             .border_t_1()
             .border_color(theme.colors.border)
-            .flex()
-            .flex_col()
-            .gap(theme.space(1.5))
             .child(
                 div()
-                    .type_style(style::UI_STRONG, &theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::UI_STRONG, theme.colors.foreground, &theme)
                     .child(t!("teams-create-label")),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
+                style::row(&theme, 2.)
                     .child(
-                        div().flex_1().min_w_0().child(
+                        div().fill_w().child(
                             Input::new(&self.create).aria_label(t!("teams-create-placeholder")),
                         ),
                     )
                     .child(
-                        Button::new("join-team.create")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("teams-create-button"))
+                        outline("join-team.create", t!("teams-create-button"))
                             .disabled(new_team.is_none())
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.create_team(window, cx)),
@@ -3253,8 +3011,7 @@ impl JoinTeamView {
             )
             .children(hint.map(|(text, color)| {
                 div()
-                    .type_style(style::META, &theme)
-                    .text_color(color)
+                    .text(style::META, color, &theme)
                     .truncate()
                     .child(text)
             }))
@@ -3267,55 +3024,44 @@ impl JoinTeamView {
         let (row_id, button_id) = (id.clone(), id.clone());
         let icon =
             crate::teams::team_icon(&crate::teams::Team::new(id.clone(), team.name.clone()), cx);
-        div()
-            .id(gpui_kit::ElementId::Name(format!("join-team.{id}").into()))
+        style::row(&theme, 3.)
+            .id(id!("join-team.{id}"))
             .role(gpui_kit::Role::Button)
             .aria_label(t!("teams-join-team", team = team.name.to_string()))
             .px(theme.space(2.))
             .py(theme.space(1.5))
             .rounded(theme.radius.md)
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
             .cursor_pointer()
             .hover(|style| style.bg(theme.colors.accent))
             .on_click(cx.listener(move |this, _, window, cx| this.join(row_id.clone(), window, cx)))
             .child(icon)
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(0.5))
+                col(&theme, 0.5)
+                    .fill_w()
                     .child(
                         div()
                             .truncate()
-                            .type_style(style::UI_STRONG, &theme)
-                            .text_color(theme.colors.foreground)
+                            .text(style::UI_STRONG, theme.colors.foreground, &theme)
                             .child(team.name.clone()),
                     )
                     .children(team.description.clone().map(|description| {
                         div()
                             .truncate()
-                            .type_style(style::META, &theme)
-                            .text_color(muted)
+                            .text(style::META, muted, &theme)
                             .child(description)
                     })),
             )
             .child(
-                Button::new(gpui_kit::ElementId::Name(
-                    format!("join-team.{id}.join").into(),
-                ))
-                .variant(ButtonVariant::Default)
-                .size(ButtonSize::Sm)
-                .label(t!("teams-join-button"))
-                .aria_label(t!("teams-join-team", team = team.name.to_string()))
-                .w(theme.space(16.))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.join(button_id.clone(), window, cx)
-                })),
+                Button::new(id!("join-team.{id}.join"))
+                    .variant(ButtonVariant::Default)
+                    .size(ButtonSize::Sm)
+                    .label(t!("teams-join-button"))
+                    .aria_label(t!("teams-join-team", team = team.name.to_string()))
+                    .w(theme.space(16.))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.join(button_id.clone(), window, cx)
+                    })),
             )
     }
 }
@@ -3333,8 +3079,7 @@ impl Render for JoinTeamView {
                 .py(theme.space(4.))
                 .px(theme.space(2.))
                 .text_center()
-                .type_style(style::UI, &theme)
-                .text_color(theme.colors.muted_foreground)
+                .text(style::UI, theme.colors.muted_foreground, &theme)
                 .child(text)
                 .into_any_element()
         };
@@ -3408,15 +3153,9 @@ impl Render for JoinTeamView {
                 window.focus(&focus, cx);
             }
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                col(&theme, 1.)
                     .child(dialog_title("join-team.title", cx).child(t!("teams-join-title")))
                     .child(
                         dialog_description("join-team.description", cx)
@@ -3454,40 +3193,29 @@ impl Render for JoinTeamView {
                 )
             })
             .child(
-                div()
+                col(&theme, 1.5)
                     .pt(theme.space(3.))
                     .border_t_1()
                     .border_color(theme.colors.border)
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.5))
                     .child(
                         div()
-                            .type_style(style::UI_STRONG, &theme)
-                            .text_color(theme.colors.foreground)
+                            .text(style::UI_STRONG, theme.colors.foreground, &theme)
                             .child(t!("teams-invite-label")),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(2.))
-                            .child(div().flex_1().min_w_0().child(
+                        style::row(&theme, 2.)
+                            .child(div().fill_w().child(
                                 Input::new(&self.invite).aria_label(t!("teams-invite-placeholder")),
                             ))
                             .child(
-                                Button::new("join-team.invite")
-                                    .variant(ButtonVariant::Outline)
-                                    .label(t!("teams-invite-join"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.join_invite(window, cx)
-                                    })),
+                                outline("join-team.invite", t!("teams-invite-join")).on_click(
+                                    cx.listener(|this, _, window, cx| this.join_invite(window, cx)),
+                                ),
                             ),
                     )
                     .children(self.invite_error.clone().map(|error| {
                         div()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.destructive)
+                            .text(style::META, theme.colors.destructive, &theme)
                             .child(error)
                     })),
             )
@@ -3505,17 +3233,8 @@ mod tests {
             user_id: format!("id-{name}").into(),
             username: name.to_string().into(),
             display_name: name.to_string().into(),
-            position: None,
             presence: Presence::Offline,
-            status: None,
-            time_zone: None,
-            tag: None,
-            email: None,
-            last_active: None,
-            full_name: None,
-            role: None,
-            own: false,
-            attributes: None,
+            ..Default::default()
         };
         let profiles = [person("ada"), person("grace"), person("alan")];
         let members = [person("linus")];
@@ -3538,16 +3257,11 @@ mod tests {
             |name: &str, members: usize, created_at: i64, last_post_at: i64| DirectoryChannel {
                 id: name.to_string().into(),
                 name: name.to_string().into(),
-                purpose: None,
                 members,
-                joined: false,
                 handle: name.to_string().into(),
-                archived: false,
-                private: false,
-                last_viewed_at: None,
-                muted: false,
                 created_at,
                 last_post_at,
+                ..Default::default()
             };
         let all = [
             channel("art", 3, 10, 300),
@@ -3574,16 +3288,11 @@ mod tests {
         let channel = |handle: &str, seen: Option<i64>| DirectoryChannel {
             id: handle.to_string().into(),
             name: handle.to_string().into(),
-            purpose: None,
             members: 5,
             joined: seen.is_some(),
             handle: handle.to_string().into(),
-            archived: false,
-            private: false,
             last_viewed_at: seen,
-            muted: false,
-            created_at: 0,
-            last_post_at: 0,
+            ..Default::default()
         };
         let old = now - STALE_AFTER_MS;
         assert!(stale(&channel("book-swap", Some(old)), now));

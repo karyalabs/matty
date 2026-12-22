@@ -11,10 +11,9 @@ use gpui_kit::{
 use crate::actions::shortcut_for;
 use crate::main_window::settings_pages::choices;
 use crate::settings::{Settings, SettingsStore, ThemeChoice, ThemeSource};
-use crate::style::{self, TypeStyleExt as _};
+use crate::style::{self, TypeStyleExt as _, col, outline, outline_sm, primary, row};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog_description, dialog_title},
     item::{Item, ItemGroup},
     markdown::markdown,
@@ -129,17 +128,15 @@ impl WelcomeView {
                 .title(t!("welcome-notifications"))
                 .description(t!("welcome-notifications-detail"))
                 .actions(
-                    Button::new("welcome.notifications")
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Sm)
-                        .label(t!("prefs-browser-allow"))
-                        .on_click(cx.listener(|_, _, _, cx| {
+                    outline_sm("welcome.notifications", t!("prefs-browser-allow")).on_click(
+                        cx.listener(|_, _, _, cx| {
                             cx.spawn(async move |this, cx| {
                                 matty_notify::ask_permission().await;
                                 this.update(cx, |_, cx| cx.notify()).ok();
                             })
                             .detach();
-                        })),
+                        }),
+                    ),
                 )
         })
     }
@@ -154,10 +151,7 @@ impl Render for WelcomeView {
             .collect();
         let choose: Option<ItemGroup> =
             (!rows.is_empty()).then(|| ItemGroup::new("welcome.choices").children(rows));
-        let body: Div = div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        let body: Div = col(&theme, 4.)
             .child(dialog_title("welcome.title", cx).child(t!("welcome-title")))
             .child(
                 dialog_description("welcome.description", cx)
@@ -167,30 +161,23 @@ impl Render for WelcomeView {
             .children(choose)
             .child(
                 div()
-                    .type_style(style::UI, &theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::UI, theme.colors.foreground, &theme)
                     .child(t!("welcome-usage")),
             );
         body.child(
-            div()
-                .flex()
+            row(&theme, 2.)
                 .flex_wrap()
                 .justify_between()
-                .items_center()
-                .gap(theme.space(2.))
                 .child(
-                    Button::new("welcome.guide")
-                        .variant(ButtonVariant::Outline)
-                        .label(t!("welcome-guide"))
-                        .on_click(cx.listener(|this, _, window, cx| {
+                    outline("welcome.guide", t!("welcome-guide")).on_click(cx.listener(
+                        |this, _, window, cx| {
                             this.handle.close(window, cx);
                             cx.open_url(GUIDE_URL);
-                        })),
+                        },
+                    )),
                 )
                 .child(
-                    Button::new("welcome.done")
-                        .variant(ButtonVariant::Default)
-                        .label(t!("welcome-done"))
+                    primary("welcome.done", t!("welcome-done"))
                         .on_click(cx.listener(|this, _, window, cx| this.handle.close(window, cx))),
                 ),
         )

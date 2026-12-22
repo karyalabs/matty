@@ -10,7 +10,9 @@ use gpui_kit::{
 };
 
 use crate::sidebar::Presence;
-use crate::style::{self, Palette, TypeStyleExt as _, metrics, scaled};
+use crate::style::{
+    self, Palette, TypeStyleExt as _, col, ghost_icon, id, metrics, muted_icon, row, scaled,
+};
 use crate::t;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
@@ -20,7 +22,7 @@ use crate::ui::{
 };
 
 /// What the card knows about a user; sync fills it from the server.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UserProfile {
     /// The server's user id, which sync needs to open a direct message.
     pub user_id: SharedString,
@@ -128,11 +130,7 @@ pub fn author_tag(tag: AuthorTag, cx: &App) -> gpui_kit::AnyElement {
             .id("author.remote")
             .flex_shrink_0()
             .flex()
-            .child(
-                lucide(LucideIcon::Blend)
-                    .size(scaled(theme, metrics::ICON_SMALL))
-                    .text_color(theme.colors.muted_foreground),
-            )
+            .child(muted_icon(LucideIcon::Blend, metrics::ICON_SMALL, theme))
             .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tag.label(), cx))
             .into_any_element();
     }
@@ -148,11 +146,7 @@ pub fn ai_mark(tooltip: SharedString, cx: &App) -> gpui_kit::AnyElement {
         .id("author.ai-generated")
         .flex_shrink_0()
         .flex()
-        .child(
-            lucide(LucideIcon::Sparkles)
-                .size(scaled(theme, metrics::ICON_SMALL))
-                .text_color(theme.colors.muted_foreground),
-        )
+        .child(muted_icon(LucideIcon::Sparkles, metrics::ICON_SMALL, theme))
         .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tooltip.clone(), cx))
         .into_any_element()
 }
@@ -171,11 +165,11 @@ pub fn note_mark(user_id: &str, cx: &App) -> Option<gpui_kit::AnyElement> {
             .id("author.note")
             .flex_shrink_0()
             .flex()
-            .child(
-                lucide(LucideIcon::StickyNote)
-                    .size(scaled(theme, metrics::ICON_SMALL))
-                    .text_color(theme.colors.muted_foreground),
-            )
+            .child(muted_icon(
+                LucideIcon::StickyNote,
+                metrics::ICON_SMALL,
+                theme,
+            ))
             .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tip.clone(), cx))
             .into_any_element(),
     )
@@ -609,25 +603,23 @@ fn find_messages(
     let theme = UiTheme::read(cx).clone();
     let username = profile.username.clone();
     Some(
-        Button::new(gpui_kit::ElementId::Name(
-            format!("profile.{id}.find").into(),
-        ))
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Sm)
-        .aria_label(t!("profile-find-messages"))
-        .child(
-            lucide(LucideIcon::Search)
-                .size(scaled(&theme, metrics::ICON))
-                .text_color(theme.colors.foreground),
-        )
-        .child(t!("profile-find-messages"))
-        .on_click(move |_, window, cx| {
-            let channel = channel.as_ref().and_then(|channel| channel(cx));
-            if let Some(on_close) = &on_close {
-                on_close(window, cx);
-            }
-            find(username.clone(), channel, cx)
-        }),
+        Button::new(id!("profile.{id}.find"))
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Sm)
+            .aria_label(t!("profile-find-messages"))
+            .child(
+                lucide(LucideIcon::Search)
+                    .size(scaled(&theme, metrics::ICON))
+                    .text_color(theme.colors.foreground),
+            )
+            .child(t!("profile-find-messages"))
+            .on_click(move |_, window, cx| {
+                let channel = channel.as_ref().and_then(|channel| channel(cx));
+                if let Some(on_close) = &on_close {
+                    on_close(window, cx);
+                }
+                find(username.clone(), channel, cx)
+            }),
     )
 }
 
@@ -644,19 +636,17 @@ gpui_kit::actions!(
 /// "Add to channel" as a quiet button, on the card and the pane (#212).
 fn add_to_channel(id: &SharedString, on_add: ProfileAction, cx: &App) -> Button {
     let theme = UiTheme::read(cx).clone();
-    Button::new(gpui_kit::ElementId::Name(
-        format!("profile.{id}.add-to-channel").into(),
-    ))
-    .variant(ButtonVariant::Ghost)
-    .size(ButtonSize::Sm)
-    .aria_label(t!("profile-add-to-channel"))
-    .child(
-        lucide(LucideIcon::UserPlus)
-            .size(scaled(&theme, metrics::ICON))
-            .text_color(theme.colors.foreground),
-    )
-    .child(t!("profile-add-to-channel"))
-    .on_click(move |_, window, cx| on_add(window, cx))
+    Button::new(id!("profile.{id}.add-to-channel"))
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Sm)
+        .aria_label(t!("profile-add-to-channel"))
+        .child(
+            lucide(LucideIcon::UserPlus)
+                .size(scaled(&theme, metrics::ICON))
+                .text_color(theme.colors.foreground),
+        )
+        .child(t!("profile-add-to-channel"))
+        .on_click(move |_, window, cx| on_add(window, cx))
 }
 
 fn presence_color(profile: &UserProfile, theme: &UiTheme, palette: &Palette) -> gpui_kit::Rgba {
@@ -699,10 +689,7 @@ fn copy_button(
     style::tipped(
         SharedString::from(format!("{id}.tip")),
         tip,
-        Button::new(gpui_kit::ElementId::Name(id))
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::IconSm)
-            .aria_label(label)
+        ghost_icon(gpui_kit::ElementId::Name(id), label)
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()));
@@ -756,18 +743,13 @@ fn identity(
 ) -> gpui_kit::Div {
     let theme = UiTheme::read(cx).clone();
     let initial = profile.display_name.to_string();
-    div()
-        .flex()
-        .items_center()
-        .gap(theme.space(3.))
+    style::row(&theme, 3.)
         .child(style::with_presence(
             crate::avatars::with_picture(
-                Avatar::new(gpui_kit::ElementId::Name(
-                    format!("profile.{id}.avatar").into(),
-                ))
-                .size(AvatarSize::Lg)
-                .initials(initial)
-                .aria_label(profile.display_name.clone()),
+                Avatar::new(id!("profile.{id}.avatar"))
+                    .size(AvatarSize::Lg)
+                    .initials(initial)
+                    .aria_label(profile.display_name.clone()),
                 &profile.user_id,
                 cx,
             ),
@@ -777,15 +759,11 @@ fn identity(
             cx,
         ))
         .child(
-            div()
+            col(&theme, 0.5)
                 .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(theme.space(0.5))
                 .child(
                     div()
-                        .type_style(style::TITLE, &theme)
-                        .text_color(foreground)
+                        .text(style::TITLE, foreground, &theme)
                         .truncate()
                         .child(
                             profile
@@ -795,12 +773,8 @@ fn identity(
                         ),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(1.5))
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
+                    style::row(&theme, 1.5)
+                        .muted(&theme)
                         .child(format!("@{}", profile.username))
                         .when(!profile.username.is_empty(), |row| {
                             row.child(copy_button(
@@ -818,12 +792,7 @@ fn identity(
                         .position
                         .clone()
                         .filter(|_| position)
-                        .map(|position| {
-                            div()
-                                .type_style(style::UI, &theme)
-                                .text_color(foreground)
-                                .child(position)
-                        }),
+                        .map(|position| div().text(style::UI, foreground, &theme).child(position)),
                 ),
         )
 }
@@ -833,10 +802,7 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
     let theme = UiTheme::read(cx).clone();
     let dot = presence_color(profile, &theme, &Palette::read(cx));
     let detail = |glyph: gpui_kit::AnyElement, text: String| {
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.space(2.))
+        row(&theme, 2.)
             .child(
                 div()
                     .w(scaled(&theme, metrics::ICON_SMALL))
@@ -846,15 +812,11 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
             )
             .child(
                 div()
-                    .type_style(style::UI, &theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::UI, theme.colors.foreground, &theme)
                     .child(text),
             )
     };
-    div()
-        .flex()
-        .flex_col()
-        .gap(theme.space(1.5))
+    col(&theme, 1.5)
         .child(
             detail(
                 div()
@@ -871,8 +833,7 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
                     .and_then(|at| last_online(at.get(), &crate::clock::now()))
                     .map(|label| {
                         div()
-                            .type_style(style::UI, &theme)
-                            .text_color(theme.colors.muted_foreground)
+                            .text(style::UI, theme.colors.muted_foreground, &theme)
                             .child(format!("· {label}"))
                     }),
             ),
@@ -882,10 +843,7 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
                 &crate::clock::now(),
                 crate::settings::ClockFormat::current(cx),
             );
-            div()
-                .flex()
-                .items_center()
-                .gap(theme.space(2.))
+            row(&theme, 2.)
                 .child(
                     div()
                         .w(scaled(&theme, metrics::ICON_SMALL))
@@ -930,25 +888,21 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
                         .cursor_pointer()
                         .on_click(move |_, window, cx| on_set_status(window, cx))
                         .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(theme.space(2.))
+                            row(&theme, 2.)
                                 .child(
                                     div()
                                         .w(scaled(&theme, metrics::ICON_SMALL))
                                         .flex()
                                         .justify_center()
-                                        .child(
-                                            lucide(LucideIcon::FaceSlightlySmilingPlus)
-                                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                                .text_color(theme.colors.muted_foreground),
-                                        ),
+                                        .child(style::muted_icon(
+                                            LucideIcon::FaceSlightlySmilingPlus,
+                                            metrics::ICON_SMALL,
+                                            &theme,
+                                        )),
                                 )
                                 .child(
                                     div()
-                                        .type_style(style::UI, &theme)
-                                        .text_color(theme.colors.primary)
+                                        .text(style::UI, theme.colors.primary, &theme)
                                         .child(t!("profile-set-status")),
                                 ),
                         ),
@@ -959,10 +913,7 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
             let address = email.clone();
             // The copy button sits beside the link, not in it, so a copy
             // does not also open the mail app.
-            div()
-                .flex()
-                .items_center()
-                .gap(theme.space(1.))
+            row(&theme, 1.)
                 .child(
                     div()
                         .id("profile.email")
@@ -971,9 +922,7 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
                         .cursor_pointer()
                         .on_click(move |_, _, cx| cx.open_url(&format!("mailto:{address}")))
                         .child(detail(
-                            lucide(LucideIcon::Mail)
-                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                .text_color(theme.colors.muted_foreground)
+                            style::muted_icon(LucideIcon::Mail, metrics::ICON_SMALL, &theme)
                                 .into_any_element(),
                             email.to_string(),
                         )),
@@ -1004,9 +953,7 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
                 })
                 .map(|time| {
                     detail(
-                        lucide(LucideIcon::Clock)
-                            .size(scaled(&theme, metrics::ICON_SMALL))
-                            .text_color(theme.colors.muted_foreground)
+                        style::muted_icon(LucideIcon::Clock, metrics::ICON_SMALL, &theme)
                             .into_any_element(),
                         time.to_string(),
                     )
@@ -1018,9 +965,7 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
                 .flatten()
                 .map(|line| {
                     detail(
-                        lucide(LucideIcon::MessagesSquare)
-                            .size(scaled(&theme, metrics::ICON_SMALL))
-                            .text_color(theme.colors.muted_foreground)
+                        style::muted_icon(LucideIcon::MessagesSquare, metrics::ICON_SMALL, &theme)
                             .into_any_element(),
                         line.to_string(),
                     )
@@ -1044,36 +989,32 @@ fn buttons(
             .gap(theme.space(2.))
             .pt(theme.space(1.))
             .child(
-                Button::new(gpui_kit::ElementId::Name(
-                    format!("profile.{id}.edit").into(),
-                ))
-                .variant(ButtonVariant::Default)
-                .size(ButtonSize::Sm)
-                .aria_label(t!("profile-edit-title"))
-                .flex_1()
-                .child(
-                    lucide(LucideIcon::Pencil)
-                        .size(scaled(&theme, metrics::ICON))
-                        .text_color(theme.colors.primary_foreground),
-                )
-                .child(t!("profile-edit-title"))
-                .on_click(move |_, window, cx| on_mention(window, cx)),
+                Button::new(id!("profile.{id}.edit"))
+                    .variant(ButtonVariant::Default)
+                    .size(ButtonSize::Sm)
+                    .aria_label(t!("profile-edit-title"))
+                    .flex_1()
+                    .child(
+                        lucide(LucideIcon::Pencil)
+                            .size(scaled(&theme, metrics::ICON))
+                            .text_color(theme.colors.primary_foreground),
+                    )
+                    .child(t!("profile-edit-title"))
+                    .on_click(move |_, window, cx| on_mention(window, cx)),
             )
             .child(
-                Button::new(gpui_kit::ElementId::Name(
-                    format!("profile.{id}.message").into(),
-                ))
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Sm)
-                .aria_label(t!("profile-message-yourself"))
-                .flex_1()
-                .child(
-                    lucide(LucideIcon::MessageSquare)
-                        .size(scaled(&theme, metrics::ICON))
-                        .text_color(theme.colors.foreground),
-                )
-                .child(t!("profile-message"))
-                .on_click(move |_, window, cx| on_message(window, cx)),
+                Button::new(id!("profile.{id}.message"))
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .aria_label(t!("profile-message-yourself"))
+                    .flex_1()
+                    .child(
+                        lucide(LucideIcon::MessageSquare)
+                            .size(scaled(&theme, metrics::ICON))
+                            .text_color(theme.colors.foreground),
+                    )
+                    .child(t!("profile-message"))
+                    .on_click(move |_, window, cx| on_message(window, cx)),
             );
     }
     div()
@@ -1081,36 +1022,32 @@ fn buttons(
         .gap(theme.space(2.))
         .pt(theme.space(1.))
         .child(
-            Button::new(gpui_kit::ElementId::Name(
-                format!("profile.{id}.message").into(),
-            ))
-            .variant(ButtonVariant::Default)
-            .size(ButtonSize::Sm)
-            .aria_label(t!("profile-message"))
-            .flex_1()
-            .child(
-                lucide(LucideIcon::MessageSquare)
-                    .size(scaled(&theme, metrics::ICON))
-                    .text_color(theme.colors.primary_foreground),
-            )
-            .child(t!("profile-message"))
-            .on_click(move |_, window, cx| on_message(window, cx)),
+            Button::new(id!("profile.{id}.message"))
+                .variant(ButtonVariant::Default)
+                .size(ButtonSize::Sm)
+                .aria_label(t!("profile-message"))
+                .flex_1()
+                .child(
+                    lucide(LucideIcon::MessageSquare)
+                        .size(scaled(&theme, metrics::ICON))
+                        .text_color(theme.colors.primary_foreground),
+                )
+                .child(t!("profile-message"))
+                .on_click(move |_, window, cx| on_message(window, cx)),
         )
         .child(
-            Button::new(gpui_kit::ElementId::Name(
-                format!("profile.{id}.mention").into(),
-            ))
-            .variant(ButtonVariant::Outline)
-            .size(ButtonSize::Sm)
-            .aria_label(t!("profile-mention"))
-            .flex_1()
-            .child(
-                lucide(LucideIcon::AtSign)
-                    .size(scaled(&theme, metrics::ICON))
-                    .text_color(theme.colors.foreground),
-            )
-            .child(t!("profile-mention"))
-            .on_click(move |_, window, cx| on_mention(window, cx)),
+            Button::new(id!("profile.{id}.mention"))
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .aria_label(t!("profile-mention"))
+                .flex_1()
+                .child(
+                    lucide(LucideIcon::AtSign)
+                        .size(scaled(&theme, metrics::ICON))
+                        .text_color(theme.colors.foreground),
+                )
+                .child(t!("profile-mention"))
+                .on_click(move |_, window, cx| on_mention(window, cx)),
         )
 }
 
@@ -1125,23 +1062,9 @@ fn profile_switch(
     cx: &App,
 ) -> impl IntoElement {
     let theme = UiTheme::read(cx).clone();
-    div()
-        .flex()
-        .items_center()
-        .gap(theme.space(2.))
-        .child(
-            lucide(icon)
-                .size(scaled(&theme, metrics::ICON))
-                .text_color(theme.colors.muted_foreground),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .type_style(style::META, &theme)
-                .text_color(theme.colors.muted_foreground)
-                .child(label.clone()),
-        )
+    row(&theme, 2.)
+        .child(muted_icon(icon, metrics::ICON, &theme))
+        .child(div().fill_w().muted(&theme).child(label.clone()))
         .child(
             crate::ui::switch::Switch::new(gpui_kit::ElementId::Name(id))
                 .checked(checked)
@@ -1207,16 +1130,8 @@ fn mention_lists_row(
     }
     let theme = UiTheme::read(cx).clone();
     Some(
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(1.5))
-            .child(
-                div()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(t!("profile-mention-lists")),
-            )
+        col(&theme, 1.5)
+            .child(div().muted(&theme).child(t!("profile-mention-lists")))
             .child(
                 div()
                     .flex()
@@ -1227,8 +1142,9 @@ fn mention_lists_row(
                         let full =
                             !on && list.people.len() >= crate::settings::MENTION_LIST_PEOPLE_MAX;
                         let (name, username) = (list.name.clone(), username.clone());
-                        crate::ui::toggle::Toggle::new(gpui_kit::ElementId::Name(
-                            format!("profile.{id}.mention-list.{}", list.name).into(),
+                        crate::ui::toggle::Toggle::new(id!(
+                            "profile.{id}.mention-list.{}",
+                            list.name
                         ))
                         .variant(crate::ui::toggle::ToggleVariant::Outline)
                         .size(crate::ui::toggle::ToggleSize::Sm)
@@ -1428,41 +1344,30 @@ fn note_row(
         .when(has_note, |row| row.items_start())
         .when(!has_note, |row| row.items_center())
         .gap(theme.space(2.))
+        .child(muted_icon(LucideIcon::StickyNote, metrics::ICON, &theme))
         .child(
-            lucide(LucideIcon::StickyNote)
-                .size(scaled(&theme, metrics::ICON))
-                .text_color(theme.colors.muted_foreground),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(theme.space(0.5))
+            col(&theme, 0.5)
+                .fill_w()
                 .children(note.map(|note| {
                     div()
                         .whitespace_normal()
                         .line_clamp(8)
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.popover_foreground)
+                        .text(style::META, theme.colors.popover_foreground, &theme)
                         .child(note)
                 }))
                 .child(
                     div().flex().child(
-                        Button::new(gpui_kit::ElementId::Name(
-                            format!("profile.{id}.note").into(),
-                        ))
-                        .variant(ButtonVariant::Link)
-                        .size(ButtonSize::Sm)
-                        .h_auto()
-                        .px_0()
-                        .aria_label(label.clone())
-                        .child(label)
-                        .on_click(move |_, window, cx| {
-                            on_close(window, cx);
-                            crate::user_notes::edit(user_id.clone(), name.clone(), window, cx)
-                        }),
+                        Button::new(id!("profile.{id}.note"))
+                            .variant(ButtonVariant::Link)
+                            .size(ButtonSize::Sm)
+                            .h_auto()
+                            .px_0()
+                            .aria_label(label.clone())
+                            .child(label)
+                            .on_click(move |_, window, cx| {
+                                on_close(window, cx);
+                                crate::user_notes::edit(user_id.clone(), name.clone(), window, cx)
+                            }),
                     ),
                 ),
         )
@@ -1492,7 +1397,7 @@ pub fn profile_card(
     };
     let find = find_messages(id, profile, Some(close()), channel, cx);
     popover_popup(
-        gpui_kit::ElementId::Name(format!("profile.{id}").into()),
+        id!("profile.{id}"),
         t!(
             "profile-card-label",
             name = profile.display_name.to_string()
@@ -1551,14 +1456,12 @@ pub fn profile_card(
                     .flex_wrap()
                     .gap(theme.space(2.))
                     .children(on_view.map(|on_view| {
-                        Button::new(gpui_kit::ElementId::Name(
-                            format!("profile.{id}.view").into(),
-                        ))
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Sm)
-                        .aria_label(t!("profile-view"))
-                        .child(t!("profile-view"))
-                        .on_click(move |_, window, cx| on_view(window, cx))
+                        Button::new(id!("profile.{id}.view"))
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .aria_label(t!("profile-view"))
+                            .child(t!("profile-view"))
+                            .on_click(move |_, window, cx| on_view(window, cx))
                     }))
                     .children(on_add_to_channel.map(|on_add| add_to_channel(id, on_add, cx)))
                     .children(find),
@@ -1578,54 +1481,43 @@ fn attributes(id: &SharedString, profile: &UserProfile, cx: &App) -> Option<gpui
         .filter(|list| !list.is_empty())?;
     let theme = UiTheme::read(cx).clone();
     Some(
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
-            .children(attributes.iter().enumerate().map(|(index, attribute)| {
-                let link = match attribute.kind {
-                    _ if attribute.value.is_empty() => None,
-                    ProfileValueKind::Text => None,
-                    ProfileValueKind::Phone => Some(format!("tel:{}", attribute.value)),
-                    ProfileValueKind::Email => Some(format!("mailto:{}", attribute.value)),
-                    ProfileValueKind::Url if attribute.value.contains("://") => {
-                        Some(attribute.value.clone())
-                    }
-                    ProfileValueKind::Url => Some(format!("https://{}", attribute.value)),
-                };
-                let value = match attribute.value.as_str() {
-                    "" => "—".to_owned(),
-                    value => value.to_owned(),
-                };
-                div()
-                    .id(gpui_kit::ElementId::Name(
-                        format!("{id}.attribute.{index}").into(),
-                    ))
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(0.5))
-                    .child(
-                        div()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
-                            .child(attribute.label.clone()),
-                    )
-                    .child(
-                        div()
-                            .type_style(style::UI, &theme)
-                            .text_color(if link.is_some() {
+        col(&theme, 2.).children(attributes.iter().enumerate().map(|(index, attribute)| {
+            let link = match attribute.kind {
+                _ if attribute.value.is_empty() => None,
+                ProfileValueKind::Text => None,
+                ProfileValueKind::Phone => Some(format!("tel:{}", attribute.value)),
+                ProfileValueKind::Email => Some(format!("mailto:{}", attribute.value)),
+                ProfileValueKind::Url if attribute.value.contains("://") => {
+                    Some(attribute.value.clone())
+                }
+                ProfileValueKind::Url => Some(format!("https://{}", attribute.value)),
+            };
+            let value = match attribute.value.as_str() {
+                "" => "—".to_owned(),
+                value => value.to_owned(),
+            };
+            col(&theme, 0.5)
+                .id(id!("{id}.attribute.{index}"))
+                .child(div().muted(&theme).child(attribute.label.clone()))
+                .child(
+                    div()
+                        .text(
+                            style::UI,
+                            if link.is_some() {
                                 theme.colors.primary
                             } else {
                                 theme.colors.foreground
-                            })
-                            .child(value),
-                    )
-                    .when_some(link, |row, link| {
-                        row.role(gpui_kit::Role::Link)
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| cx.open_url(&link))
-                    })
-            })),
+                            },
+                            &theme,
+                        )
+                        .child(value),
+                )
+                .when_some(link, |row, link| {
+                    row.role(gpui_kit::Role::Link)
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| cx.open_url(&link))
+                })
+        })),
     )
 }
 
@@ -1641,31 +1533,19 @@ pub fn profile_pane(
     let theme = UiTheme::read(cx).clone();
     let id: SharedString = format!("pane.{}", profile.user_id).into();
     let field = |label: SharedString, value: SharedString| {
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(0.5))
+        col(&theme, 0.5)
+            .child(div().muted(&theme).child(label))
             .child(
                 div()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(label),
-            )
-            .child(
-                div()
-                    .type_style(style::UI, &theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::UI, theme.colors.foreground, &theme)
                     .child(value),
             )
     };
-    div()
+    col(&theme, 4.)
         .id(gpui_kit::ElementId::Name(id.clone()))
         .size_full()
         .overflow_y_scroll()
         .p(theme.space(4.))
-        .flex()
-        .flex_col()
-        .gap(theme.space(4.))
         .child(identity(
             &id,
             profile,
@@ -1693,10 +1573,7 @@ pub fn profile_pane(
         ))
         .children(attributes(&id, profile, cx))
         .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(theme.space(3.))
+            col(&theme, 3.)
                 .pt(theme.space(3.))
                 .border_t(style::hairline())
                 .border_color(theme.colors.border)
@@ -1754,20 +1631,13 @@ mod tests {
     #[test]
     fn local_times_group_people_by_clock() {
         let person = |zone: Option<&str>, tag| UserProfile {
-            attributes: None,
             user_id: "u".into(),
             username: "u".into(),
             display_name: "u".into(),
-            position: None,
             presence: crate::sidebar::Presence::Offline,
-            status: None,
             time_zone: zone.map(Into::into),
             tag,
-            email: None,
-            last_active: None,
-            full_name: None,
-            role: None,
-            own: false,
+            ..Default::default()
         };
         let people = [
             person(Some("Europe/Berlin"), None),

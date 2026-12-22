@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::channel::{Post, PostStatus};
 use crate::menu_commands;
 use crate::settings::SettingsStore;
+use crate::style::id;
 use crate::t;
 use crate::ui::menu::MenuItem;
 
@@ -158,17 +159,14 @@ pub fn send_menu_items(
     let mut items = Vec::new();
     if heading {
         items.push(MenuItem::label(
-            gpui_kit::ElementId::Name(format!("{prefix}.send-remind.heading").into()),
+            id!("{prefix}.send-remind.heading"),
             t!("nudge-send-and-remind"),
         ));
     }
     items.extend(After::offered(&now).into_iter().map(|after| {
         let send = send.clone();
-        MenuItem::new(
-            gpui_kit::ElementId::Name(format!("{prefix}.send-remind.{after:?}").into()),
-            after.label(&now),
-        )
-        .on_click(move |_, window, cx| send(after.due_ms(&crate::clock::now()), window, cx))
+        MenuItem::new(id!("{prefix}.send-remind.{after:?}"), after.label(&now))
+            .on_click(move |_, window, cx| send(after.due_ms(&crate::clock::now()), window, cx))
     }));
     items
 }
@@ -378,12 +376,8 @@ pub fn menu_item(prefix: &str, post: &Post, channel: &SharedString, cx: &App) ->
         )
     });
     Some(
-        MenuItem::submenu(
-            gpui_kit::ElementId::Name(format!("{prefix}.nudge").into()),
-            menu.clone(),
-            items,
-        )
-        .icon(gpui_icons::LucideIcon::BellRing),
+        MenuItem::submenu(id!("{prefix}.nudge"), menu.clone(), items)
+            .icon(gpui_icons::LucideIcon::BellRing),
     )
 }
 

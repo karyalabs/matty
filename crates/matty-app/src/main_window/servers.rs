@@ -27,9 +27,7 @@ impl MainWindow {
             self.start_live(account, window, cx);
             // Tells the views too, so they refuse what needs the server (#163).
             self.set_connection(ConnectionState::Offline, cx);
-            if let Some(live) = &self.live {
-                live.send(matty_sync::Command::ShowCache);
-            }
+            self.send(matty_sync::Command::ShowCache);
             return true;
         }
         let Some(token) = crate::secrets::load(account) else {
@@ -419,11 +417,9 @@ impl MainWindow {
                     view.open(id.clone(), name.clone(), *manage, window, cx);
                     view.set_group_synced(group_synced, cx);
                 });
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::TeamPeople {
-                        team_id: id.to_string(),
-                    });
-                }
+                self.send(matty_sync::Command::TeamPeople {
+                    team_id: id.to_string(),
+                });
             }
             TeamsEvent::Leave { id, name } => {
                 self.ask_leave_team(id.clone(), name.clone(), window, cx)
@@ -622,12 +618,10 @@ impl MainWindow {
         self.team_invite_view.update(cx, |view, cx| {
             view.open_for_team(name, people, channels, group_synced, window, cx)
         });
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::TeamNonMembers {
-                team_id: id.to_string(),
-                group_constrained: group_synced,
-            });
-        }
+        self.send(matty_sync::Command::TeamNonMembers {
+            team_id: id.to_string(),
+            group_constrained: group_synced,
+        });
     }
 
     pub(super) fn on_team_invite_event(
@@ -697,11 +691,9 @@ impl MainWindow {
         };
         self.team_settings
             .update(cx, |view, cx| view.open(team, window, cx));
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::TeamSettings {
-                team_id: id.to_string(),
-            });
-        }
+        self.send(matty_sync::Command::TeamSettings {
+            team_id: id.to_string(),
+        });
     }
 
     /// Integrations (#1071) for the shown team, with its channels from the
@@ -744,13 +736,11 @@ impl MainWindow {
                 user_id,
                 admin,
             } => {
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::TeamAdmin {
-                        team_id: team_id.to_string(),
-                        user_id: user_id.to_string(),
-                        admin: *admin,
-                    });
-                }
+                self.send(matty_sync::Command::TeamAdmin {
+                    team_id: team_id.to_string(),
+                    user_id: user_id.to_string(),
+                    admin: *admin,
+                });
             }
             TeamMembersEvent::EditGroup { group_id, people } => {
                 let group = crate::user_groups::UserGroups::read(cx)
@@ -762,12 +752,10 @@ impl MainWindow {
                 }
             }
             TeamMembersEvent::Remove { team_id, user_id } => {
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::RemoveFromTeam {
-                        team_id: team_id.to_string(),
-                        user_id: user_id.to_string(),
-                    });
-                }
+                self.send(matty_sync::Command::RemoveFromTeam {
+                    team_id: team_id.to_string(),
+                    user_id: user_id.to_string(),
+                });
             }
         }
     }

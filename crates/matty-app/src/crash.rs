@@ -11,12 +11,11 @@
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui_kit::{
-    Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
-};
+use gpui_kit::{Context, IntoElement, ParentElement as _, Render, SharedString, Window, div};
 use regex::Regex;
 
 use crate::report::Report;
+use crate::style::actions_row;
 use crate::t;
 use crate::ui::{
     alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
@@ -322,11 +321,7 @@ impl Render for CrashPrompt {
             .child(dialog_title("crash.title", cx).child(title))
             .child(dialog_description("crash.description", cx).child(t!("crash-detail")))
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
                         alert_dialog_cancel("crash.dismiss")
                             .variant(ButtonVariant::Outline)

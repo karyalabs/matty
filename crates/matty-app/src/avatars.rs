@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 use gpui_kit::{App, ElementId, Global, Image, SharedString};
 
+use crate::style::id;
 use crate::ui::avatar::Avatar;
 use crate::ui::avatar_group::AvatarGroup;
 
@@ -283,7 +284,7 @@ pub fn group<'a>(
         AvatarGroup::new(ElementId::Name(id.to_owned().into())),
         |group, (index, (name, user_id))| {
             let initial = name.to_string();
-            let face = Avatar::new(ElementId::Name(format!("{id}.{index}").into()))
+            let face = Avatar::new(id!("{id}.{index}"))
                 .initials(initial)
                 .aria_label(name.clone());
             group.person(name.clone(), with_picture(face, user_id, cx))

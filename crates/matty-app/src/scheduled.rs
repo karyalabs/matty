@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Global,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -21,11 +21,14 @@ use matty_api::models::ScheduledPost;
 use crate::dnd;
 use crate::priority::{Choice, Features};
 use crate::settings::ClockFormat;
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{
+    self, TypeStyleExt as _, actions_row, col, ghost_icon, id, metrics, muted_icon, outline,
+    primary, scaled,
+};
 use crate::t;
 use crate::ui::{
     alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
-    button::{Button, ButtonSize, ButtonVariant},
+    button::ButtonVariant,
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     input::{Textarea, TextareaState},
     menu::{MenuItem, MenuState},
@@ -260,10 +263,7 @@ pub fn menu_items(
                     user = person.display_name.to_string()
                 ))
             });
-        let mut item = MenuItem::new(
-            gpui_kit::ElementId::Name(format!("schedule.{}", preset.id).into()),
-            preset.label,
-        );
+        let mut item = MenuItem::new(id!("schedule.{}", preset.id), preset.label);
         if let Some(theirs) = theirs {
             item = item.description(theirs);
         }
@@ -304,18 +304,15 @@ pub fn composer_button(
     let theme = UiTheme::read(cx);
     Some(
         style::tipped(
-            gpui_kit::ElementId::Name(format!("{id}.tip").into()),
+            id!("{id}.tip"),
             t!("schedule-message"),
-            Button::new(id)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::IconSm)
-                .aria_label(t!("schedule-message"))
+            ghost_icon(id, t!("schedule-message"))
                 .disabled(!enabled)
-                .child(
-                    lucide(LucideIcon::CalendarClock)
-                        .size(scaled(theme, metrics::ICON_SMALL))
-                        .text_color(theme.colors.muted_foreground),
-                )
+                .child(muted_icon(
+                    LucideIcon::CalendarClock,
+                    metrics::ICON_SMALL,
+                    theme,
+                ))
                 .opens_menu()
                 .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
                     on_open(event.position(), window, cx)
@@ -353,18 +350,14 @@ pub fn composer_hint(
     };
     let theme = UiTheme::read(cx);
     Some(
-        div()
+        style::row(theme, 1.5)
             .pb(theme.space(1.5))
-            .flex()
-            .items_center()
-            .gap(theme.space(1.5))
-            .type_style(style::META, theme)
-            .text_color(theme.colors.muted_foreground)
-            .child(
-                lucide(LucideIcon::CalendarClock)
-                    .size(scaled(theme, metrics::ICON_TINY))
-                    .text_color(theme.colors.muted_foreground),
-            )
+            .muted(theme)
+            .child(muted_icon(
+                LucideIcon::CalendarClock,
+                metrics::ICON_TINY,
+                theme,
+            ))
             .child(text)
             .child(
                 div()
@@ -586,51 +579,38 @@ impl Render for ScheduleDialog {
             .when(picked.is_none(), |popup| {
                 popup.child(
                     div()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.destructive)
+                        .text(style::META, theme.colors.destructive, &theme)
                         .child(t!("schedule-time-passed")),
                 )
             })
             .children(self.repeat.as_ref().filter(|_| !editing).map(|repeat| {
-                div()
+                col(&theme, 1.)
                     .pt(theme.space(2.))
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
-                    .child(
-                        div()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
-                            .child(t!("schedule-repeat")),
-                    )
+                    .child(div().muted(&theme).child(t!("schedule-repeat")))
                     .child(crate::ui::select::Select::new(repeat).aria_label(t!("schedule-repeat")))
             }))
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
-                        Button::new("schedule.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("schedule-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        outline("schedule.cancel", t!("schedule-cancel")).on_click(cx.listener(
+                            |this, _, window, cx| {
                                 this.handle.close(window, cx);
-                            })),
+                            },
+                        )),
                     )
                     .child(
-                        Button::new("schedule.save")
-                            .variant(ButtonVariant::Default)
-                            .label(if self.reminder {
+                        primary(
+                            "schedule.save",
+                            if self.reminder {
                                 t!("remind-confirm")
                             } else if editing {
                                 t!("schedule-save")
                             } else {
                                 t!("schedule-confirm")
-                            })
-                            .disabled(picked.is_none())
-                            .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+                            },
+                        )
+                        .disabled(picked.is_none())
+                        .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
                     ),
             );
         dialog("schedule", &self.handle, popup, window, cx)
@@ -811,11 +791,7 @@ impl ScheduledView {
             .child(dialog_title("scheduled.confirm.title", cx).child(title))
             .child(dialog_description("scheduled.confirm.description", cx).child(text))
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
                         alert_dialog_cancel("scheduled.confirm.cancel")
                             .variant(ButtonVariant::Outline)
@@ -891,23 +867,14 @@ impl ScheduledView {
         let options = row.clone();
         let label = t!("scheduled-options");
         let menu = style::tipped(
-            gpui_kit::ElementId::Name(format!("scheduled.{index}.options.tip").into()),
+            id!("scheduled.{index}.options.tip"),
             label.clone(),
-            Button::new(gpui_kit::ElementId::Name(
-                format!("scheduled.{index}.options").into(),
-            ))
-            .size(ButtonSize::IconSm)
-            .variant(ButtonVariant::Ghost)
-            .aria_label(label)
-            .child(
-                lucide(LucideIcon::Ellipsis)
-                    .size(scaled(&theme, metrics::ICON))
-                    .text_color(theme.colors.muted_foreground),
-            )
-            .opens_menu()
-            .on_click(cx.listener(move |this, event, window, cx| {
-                this.open_actions(&options, event, window, cx)
-            })),
+            ghost_icon(id!("scheduled.{index}.options"), label)
+                .child(muted_icon(LucideIcon::Ellipsis, metrics::ICON, &theme))
+                .opens_menu()
+                .on_click(cx.listener(move |this, event, window, cx| {
+                    this.open_actions(&options, event, window, cx)
+                })),
         );
         let failed = !row.post.error_code.is_empty();
         let mut details = Choice::from_api(row.post.metadata.priority.as_ref()).summary();
@@ -953,8 +920,7 @@ impl Render for ScheduledView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let root = div()
-            .flex_1()
-            .min_h_0()
+            .fill_h()
             .flex()
             .flex_col()
             .child(crate::pointer_menu::host(
@@ -974,8 +940,7 @@ impl Render for ScheduledView {
         root.child(
             div()
                 .id("scheduled.list")
-                .flex_1()
-                .min_h_0()
+                .fill_h()
                 .overflow_y_scroll()
                 .py(theme.space(1.))
                 .flex()

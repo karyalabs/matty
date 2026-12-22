@@ -10,10 +10,9 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
 };
 
-use crate::style::{self, TypeStyleExt as _};
+use crate::style::{TypeStyleExt as _, actions_row, col, outline, outline_sm, primary, row};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog_description, dialog_title},
     input::{Input, InputEvent, InputState},
     theme::UiTheme,
@@ -157,10 +156,7 @@ impl Render for FileRename {
             let focus = self.input.read(cx).focus_handle(cx);
             window.on_next_frame(move |window, cx| window.focus(&focus, cx));
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
+        col(&theme, 2.)
             .child(dialog_title("file-rename.title", cx).child(t!("file-rename-title")))
             .child(
                 dialog_description("file-rename.description", cx)
@@ -170,52 +166,33 @@ impl Render for FileRename {
             // With other files, this one can go earlier or later (#1766).
             .when(count > 1, |body| {
                 body.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(2.))
+                    row(&theme, 2.)
+                        .child(div().flex_1().muted(&theme).child(t!(
+                            "file-rename-place",
+                            at = at + 1,
+                            count = count
+                        )))
                         .child(
-                            div()
-                                .flex_1()
-                                .type_style(style::META, &theme)
-                                .text_color(theme.colors.muted_foreground)
-                                .child(t!("file-rename-place", at = at + 1, count = count)),
-                        )
-                        .child(
-                            Button::new("file-rename.earlier")
-                                .variant(ButtonVariant::Outline)
-                                .size(ButtonSize::Sm)
+                            outline_sm("file-rename.earlier", t!("file-rename-earlier"))
                                 .disabled(at == 0)
-                                .label(t!("file-rename-earlier"))
                                 .on_click(cx.listener(|this, _, _, cx| this.shift(true, cx))),
                         )
                         .child(
-                            Button::new("file-rename.later")
-                                .variant(ButtonVariant::Outline)
-                                .size(ButtonSize::Sm)
+                            outline_sm("file-rename.later", t!("file-rename-later"))
                                 .disabled(at + 1 >= count)
-                                .label(t!("file-rename-later"))
                                 .on_click(cx.listener(|this, _, _, cx| this.shift(false, cx))),
                         ),
                 )
             })
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
-                        Button::new("file-rename.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("file-rename-cancel"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
-                            ),
+                        outline("file-rename.cancel", t!("file-rename-cancel")).on_click(
+                            cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
+                        ),
                     )
                     .child(
-                        Button::new("file-rename.save")
-                            .label(t!("file-rename-save"))
+                        primary("file-rename.save", t!("file-rename-save"))
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
             )

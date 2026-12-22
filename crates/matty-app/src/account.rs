@@ -9,7 +9,7 @@ use gpui_kit::{
     Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 
 use crate::actions::{AddServer, OpenSettings};
 use crate::custom_status::{self, Duration, StatusLine};
@@ -17,7 +17,10 @@ use crate::dnd::{self, DURATIONS, DndDuration};
 use crate::menu_commands::{self, Recording};
 use crate::settings::ClockFormat;
 use crate::sidebar::Presence;
-use crate::style::{self, Palette, TypeStyleExt as _, metrics, scaled};
+use crate::style::{
+    self, Palette, TypeStyleExt as _, actions_row, ghost, ghost_icon, metrics, muted_icon, outline,
+    primary, row, scaled,
+};
 use crate::t;
 use crate::ui::{
     alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
@@ -95,10 +98,7 @@ fn with_presence_mark(item: MenuItem, presence: Presence) -> MenuItem {
                 (LucideIcon::Circle, theme.colors.muted_foreground)
             }
         };
-        lucide(glyph)
-            .size(scaled(theme, metrics::ICON_SMALL))
-            .text_color(color)
-            .into_any_element()
+        style::glyph(glyph, metrics::ICON_SMALL, color, theme).into_any_element()
     })
 }
 
@@ -683,14 +683,12 @@ impl AccountView {
         let mut durations: Vec<MenuItem> = DURATIONS
             .iter()
             .map(|(duration, name)| {
-                let (view, duration) = (view.clone(), *duration);
+                let duration = *duration;
                 menu_commands::act_in(
                     label,
                     format!("account.dnd.{name}"),
                     duration.label(),
-                    move |_, _, cx| {
-                        view.update(cx, |this, cx| this.set_dnd(duration, cx)).ok();
-                    },
+                    cx.listener(move |this, _, _, cx| this.set_dnd(duration, cx)),
                 )
             })
             .collect();
@@ -731,23 +729,16 @@ impl AccountView {
                 ),
             )
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
-                        Button::new("account.dnd.custom.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("account-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        outline("account.dnd.custom.cancel", t!("account-cancel")).on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.custom.close(window, cx);
-                            })),
+                            }),
+                        ),
                     )
                     .child(
-                        Button::new("account.dnd.custom.save")
-                            .variant(ButtonVariant::Default)
-                            .label(t!("account-done"))
+                        primary("account.dnd.custom.save", t!("account-done"))
                             .disabled(end.is_none())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if let Some(end) = this.custom_end(cx) {
@@ -821,43 +812,32 @@ impl AccountView {
             theme.colors.sidebar,
             cx,
         );
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.space(2.5))
-            .min_w_0()
-            .child(avatar)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .text_left()
-                    .child(
-                        div()
-                            .truncate()
-                            .type_style(style::UI_STRONG, &theme)
-                            .text_color(theme.colors.sidebar_foreground)
-                            .child(self.account.display_name.clone()),
-                    )
-                    .child(
-                        div()
-                            .id("account.status.line")
-                            .role(gpui_kit::Role::Status)
-                            .aria_label(label)
-                            .test_support()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(1.))
-                            .min_w_0()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.sidebar_muted_foreground())
-                            .children(emoji)
-                            .when_some((!line.is_empty()).then_some(line), |this, line| {
-                                this.child(div().min_w_0().truncate().child(line))
-                            }),
-                    ),
-            )
+        row(&theme, 2.5).min_w_0().child(avatar).child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .text_left()
+                .child(
+                    div()
+                        .truncate()
+                        .text(style::UI_STRONG, theme.colors.sidebar_foreground, &theme)
+                        .child(self.account.display_name.clone()),
+                )
+                .child(
+                    row(&theme, 1.)
+                        .id("account.status.line")
+                        .role(gpui_kit::Role::Status)
+                        .aria_label(label)
+                        .test_support()
+                        .min_w_0()
+                        .text(style::META, theme.colors.sidebar_muted_foreground(), &theme)
+                        .children(emoji)
+                        .when_some((!line.is_empty()).then_some(line), |this, line| {
+                            this.child(div().min_w_0().truncate().child(line))
+                        }),
+                ),
+        )
     }
 
     fn status_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -953,7 +933,7 @@ impl AccountView {
             .justify_start()
             .gap(theme.space(2.))
             .child(custom_status::emoji(&emoji, scaled(&theme, 16.), cx))
-            .child(div().flex_1().min_w_0().truncate().text_left().child(text))
+            .child(div().fill_w().truncate().text_left().child(text))
             .child(
                 div()
                     .flex_shrink_0()
@@ -971,8 +951,7 @@ impl AccountView {
             div()
                 .pt(theme.space(2.))
                 .px(theme.space(3.))
-                .type_style(crate::style::LABEL, &theme)
-                .text_color(theme.colors.muted_foreground)
+                .text(crate::style::LABEL, theme.colors.muted_foreground, &theme)
                 .child(label.to_uppercase())
         };
         let mut suggestions = div().flex().flex_col();
@@ -988,14 +967,10 @@ impl AccountView {
                 let pauses = preset.pauses;
                 let text = preset.text.clone();
                 suggestions = suggestions.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(1.))
+                    style::row(&theme, 1.)
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
+                                .fill_w()
                                 .on_any_mouse_down(cx.listener(
                                     move |this, _: &gpui_kit::MouseDownEvent, _, cx| {
                                         this.status_pauses = pauses;
@@ -1005,18 +980,14 @@ impl AccountView {
                                 .child(offer(PRESET_OFFSET + index, item, cx)),
                         )
                         .child(
-                            Button::new(gpui_kit::ElementId::NamedInteger(
-                                "account.status.preset.remove".into(),
-                                index as u64,
-                            ))
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::IconSm)
-                            .aria_label(t!("status-preset-remove", text = text.clone()))
-                            .child(
-                                lucide(LucideIcon::X)
-                                    .size(scaled(&theme, 14.))
-                                    .text_color(theme.colors.muted_foreground),
+                            ghost_icon(
+                                gpui_kit::ElementId::NamedInteger(
+                                    "account.status.preset.remove".into(),
+                                    index as u64,
+                                ),
+                                t!("status-preset-remove", text = text.clone()),
                             )
+                            .child(muted_icon(LucideIcon::X, 14., &theme))
                             .on_click(cx.listener(
                                 move |_, _, _, cx| {
                                     let text = text.clone();
@@ -1064,11 +1035,8 @@ impl AccountView {
             )
             .child(suggestions)
             .child(
-                div()
+                style::row(&theme, 2.)
                     .pt(theme.space(2.))
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
                     .child(
                         div()
                             .type_style(crate::style::UI, &theme)
@@ -1122,43 +1090,33 @@ impl AccountView {
                     }),
             )
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
                         div().flex_1().child(
-                            Button::new("account.status.keep")
-                                .variant(ButtonVariant::Ghost)
-                                .label(t!("status-preset-keep"))
+                            ghost("account.status.keep", t!("status-preset-keep"))
                                 .disabled(!can_keep)
                                 .on_click(cx.listener(|this, _, _, cx| this.keep_preset(cx))),
                         ),
                     )
                     .when(has_status, |row| {
                         row.child(
-                            Button::new("account.status.clear-button")
-                                .variant(ButtonVariant::Ghost)
-                                .label(t!("status-clear"))
-                                .on_click(cx.listener(|this, _, window, cx| {
+                            ghost("account.status.clear-button", t!("status-clear")).on_click(
+                                cx.listener(|this, _, window, cx| {
                                     this.set_status(None, cx);
                                     this.status.close(window, cx);
-                                })),
+                                }),
+                            ),
                         )
                     })
                     .child(
-                        Button::new("account.status.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("account-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        outline("account.status.cancel", t!("account-cancel")).on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.status.close(window, cx);
-                            })),
+                            }),
+                        ),
                     )
                     .child(
-                        Button::new("account.status.save")
-                            .variant(ButtonVariant::Default)
-                            .label(t!("account-done"))
+                        primary("account.status.save", t!("account-done"))
                             .disabled(picks_date && picked_end.is_none())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.save_status(window, cx);
@@ -1183,11 +1141,7 @@ impl AccountView {
                     .child(t!("account-sign-out-hint")),
             )
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
                         alert_dialog_cancel("account.sign-out.cancel")
                             .variant(ButtonVariant::Outline)
@@ -1245,15 +1199,13 @@ impl Render for AccountView {
         };
         div()
             .flex()
-            .flex_1()
-            .min_w_0()
+            .fill_w()
             .items_center()
             .child(
                 // The whole row up to the footer's buttons opens the menu,
                 // not just the avatar and name.
                 Menu::new(&self.menu, label)
-                    .flex_1()
-                    .min_w_0()
+                    .fill_w()
                     .trigger(self.trigger(cx))
                     .trigger_style_with(move |button| {
                         style_button(
@@ -1305,10 +1257,7 @@ mod tests {
     /// presence from it must not panic (#613).
     #[gpui_kit::test]
     fn choosing_a_presence_from_the_menu_does_not_crash(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let window =
             cx.add_window(|window, cx| AccountView::new(shown(Presence::Online, None), window, cx));
         let view = window.root(cx).unwrap();
@@ -1329,10 +1278,7 @@ mod tests {
     /// word: the footer drew the text only. The emoji leads the line now.
     #[gpui_kit::test]
     fn the_footer_shows_the_status_emoji(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let status = |emoji: &str, text: &str| StatusLine {
             emoji: emoji.into(),
             text: text.into(),

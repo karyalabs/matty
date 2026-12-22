@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use web_time::Instant;
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, Focusable as _, Global,
@@ -26,7 +26,7 @@ use gpui_kit::{
 
 use crate::menu_commands;
 use crate::settings::SettingsStore;
-use crate::style::{self, metrics, scaled};
+use crate::style::{self, TypeStyleExt as _, metrics, muted_icon, scaled};
 use crate::t;
 use crate::ui::button::{ButtonSize, ButtonVariant, style_button};
 use crate::ui::composer::{Composer, ComposerState};
@@ -414,15 +414,15 @@ impl RenderOnce for ComposerBox {
                         .text_color(theme.colors.muted_foreground)
                         .child("Aa"), // i18n-ignore: a glyph, like an icon
                 )
-                .child(
-                    lucide(if shown {
+                .child(muted_icon(
+                    if shown {
                         LucideIcon::ChevronUp
                     } else {
                         LucideIcon::ChevronDown
-                    })
-                    .size(scaled(&theme, 12.))
-                    .text_color(theme.colors.muted_foreground),
-                )
+                    },
+                    12.,
+                    &theme,
+                ))
                 .on_click(|_, _, cx| toggle_format_bar(cx)),
         );
         let attach = self
@@ -441,11 +441,8 @@ impl RenderOnce for ComposerBox {
                     .on_click(move |event, window, cx| attach(event, window, cx)),
                 )
             });
-        let right = div()
-            .flex()
+        let right = style::row(&theme, 0.5)
             .flex_none()
-            .items_center()
-            .gap(theme.space(0.5))
             .when(!mobile, |right| right.child(toggle).child(divider(&theme)))
             .children(attach)
             .children(self.trailing);
@@ -522,15 +519,12 @@ impl RenderOnce for ComposerBox {
                 .flex_col()
                 .child(div().pt(breath).child(editor))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(1.))
+                    style::row(&theme, 1.)
                         .px(inset)
                         .pt(lead)
                         .pb(lift)
                         .when(slide < 1. && beside, |row| row.mt(-bar * (1. - slide)))
-                        .child(div().flex_1().min_w_0().h(tool).opacity(slide).child(
+                        .child(div().fill_w().h(tool).opacity(slide).child(
                             gpui_kit::container_query(move |size, window, cx| {
                                 format_row(&id, &composer, tools, size.width, window, cx)
                             }),
@@ -842,11 +836,7 @@ fn more_formatting(
         SharedString::from(format!("{id}.format.more.tip")),
         label.clone(),
         Menu::new(&menu, label)
-            .trigger(
-                lucide(LucideIcon::Ellipsis)
-                    .size(scaled(theme, metrics::ICON_SMALL))
-                    .text_color(theme.colors.muted_foreground),
-            )
+            .trigger(muted_icon(LucideIcon::Ellipsis, metrics::ICON_SMALL, theme))
             .trigger_style_with(move |button| {
                 style_button(
                     button,

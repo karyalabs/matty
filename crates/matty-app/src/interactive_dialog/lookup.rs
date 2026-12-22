@@ -347,10 +347,7 @@ mod tests {
     /// goes to the App with its label.
     #[gpui_kit::test]
     fn a_dynamic_select_asks_as_the_user_types(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let events = Rc::new(RefCell::new(Vec::new()));
         let window = cx.add_window({
             let events = events.clone();

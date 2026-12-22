@@ -202,10 +202,7 @@ mod tests {
     /// line.
     #[gpui_kit::test]
     fn commands_autocomplete_run_and_show_refusals(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let general = crate::preview::channel("general").unwrap();
         let channel_id = general.id.clone();
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -356,10 +353,7 @@ mod tests {
     /// the line, and a line that is no longer a command closes them.
     #[gpui_kit::test]
     fn arguments_are_suggested_for_the_whole_line(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let general = crate::preview::channel("general").unwrap();
         let channel_id = general.id.clone();
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -457,10 +451,7 @@ mod tests {
     /// and the line stays; `/code` still posts, as a code block.
     #[gpui_kit::test]
     fn offline_commands_are_refused_but_code_posts(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let general = crate::preview::channel("general").unwrap();
         let (view, cx) = cx.add_window_view(|window, cx| {
             ChannelView::new(Some(general.clone()), "me", window, cx)

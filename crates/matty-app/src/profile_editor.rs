@@ -13,12 +13,13 @@ use matty_api::ProfilePatch;
 use matty_api::models::ProfileField;
 use serde_json::Value;
 
-use crate::style::{self, TypeStyleExt as _};
+use crate::style::{
+    self, TypeStyleExt as _, actions_row, col, ghost_sm, outline, outline_sm, primary, row,
+};
 use crate::t;
 
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
-    button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     field::Field,
     input::{InputEvent, InputState},
@@ -495,63 +496,46 @@ impl ProfileEditor {
             cx,
         );
         if self.before.locks.picture {
-            return div()
-                .flex()
-                .items_center()
-                .gap(theme.space(3.))
+            return row(&theme, 3.)
                 .child(avatar)
+                .child(div().muted(&theme).child(t!("profile-handled-externally")));
+        }
+        row(&theme, 3.).child(avatar).child(
+            col(&theme, 1.)
                 .child(
                     div()
-                        .type_style(crate::style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(t!("profile-handled-externally")),
-                );
-        }
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
-            .child(avatar)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(theme.space(2.))
-                            .child(
-                                Button::new("profile.edit.picture")
-                                    .variant(ButtonVariant::Outline)
-                                    .size(ButtonSize::Sm)
-                                    .label(t!("profile-picture-upload"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
+                        .flex()
+                        .gap(theme.space(2.))
+                        .child(
+                            outline_sm("profile.edit.picture", t!("profile-picture-upload"))
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| {
                                         this.pick_picture(window, cx)
-                                    })),
-                            )
-                            .children(self.before.custom_picture.then(|| {
-                                Button::new("profile.edit.picture.remove")
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::Sm)
-                                    .label(t!("profile-picture-remove"))
-                                    .on_click(cx.listener(|this, _, _, cx| this.remove_picture(cx)))
-                            })),
-                    )
-                    .child(
-                        div()
-                            .type_style(crate::style::META, &theme)
-                            .text_color(match self.picture_error {
+                                    }),
+                                ),
+                        )
+                        .children(self.before.custom_picture.then(|| {
+                            ghost_sm("profile.edit.picture.remove", t!("profile-picture-remove"))
+                                .on_click(cx.listener(|this, _, _, cx| this.remove_picture(cx)))
+                        })),
+                )
+                .child(
+                    div()
+                        .text(
+                            crate::style::META,
+                            match self.picture_error {
                                 Some(_) => theme.colors.destructive,
                                 None => theme.colors.muted_foreground,
-                            })
-                            .child(
-                                self.picture_error
-                                    .clone()
-                                    .unwrap_or_else(|| t!("profile-picture-hint")),
-                            ),
-                    ),
-            )
+                            },
+                            &theme,
+                        )
+                        .child(
+                            self.picture_error
+                                .clone()
+                                .unwrap_or_else(|| t!("profile-picture-hint")),
+                        ),
+                ),
+        )
     }
 
     fn typed(&self, cx: &gpui_kit::App) -> ProfileFields {
@@ -628,29 +612,19 @@ impl ProfileEditor {
     /// A field the sign-in service owns: its value, and why it can't be
     /// changed here when `note`.
     fn locked(label: SharedString, value: String, note: bool, theme: &UiTheme) -> gpui_kit::Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(1.))
+        col(theme, 1.)
             .child(
                 div()
-                    .type_style(style::LABEL, theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::LABEL, theme.colors.foreground, theme)
                     .child(label),
             )
             .child(
                 div()
-                    .type_style(style::UI, theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::UI, theme.colors.foreground, theme)
                     .child(value),
             )
             .when(note, |locked| {
-                locked.child(
-                    div()
-                        .type_style(style::META, theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(t!("profile-handled-externally")),
-                )
+                locked.child(div().muted(theme).child(t!("profile-handled-externally")))
             })
     }
 
@@ -693,17 +667,11 @@ impl Render for ProfileEditor {
                 dialog_description("profile.edit.description", cx).child(t!("profile-edit-hint")),
             )
             .child(
-                div()
+                col(&theme, 3.)
                     .pt(theme.space(2.))
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(3.))
                     .child(picture)
                     .child(if locks.name {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(theme.space(1.))
+                        col(&theme, 1.)
                             .child(
                                 div()
                                     .flex()
@@ -721,12 +689,7 @@ impl Render for ProfileEditor {
                                         &theme,
                                     ))),
                             )
-                            .child(
-                                div()
-                                    .type_style(style::META, &theme)
-                                    .text_color(theme.colors.muted_foreground)
-                                    .child(t!("profile-handled-externally")),
-                            )
+                            .child(div().muted(&theme).child(t!("profile-handled-externally")))
                     } else {
                         div()
                             .flex()
@@ -807,31 +770,21 @@ impl Render for ProfileEditor {
                     // sign-in service, and notifications still go there.
                     .when(!self.before.email_editable, |fields| {
                         fields.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(theme.space(1.))
+                            col(&theme, 1.)
                                 .child(
                                     div()
-                                        .type_style(style::LABEL, &theme)
-                                        .text_color(theme.colors.foreground)
+                                        .text(style::LABEL, theme.colors.foreground, &theme)
                                         .child(t!("profile-email")),
                                 )
                                 .child(
                                     div()
-                                        .type_style(style::UI, &theme)
-                                        .text_color(theme.colors.foreground)
+                                        .text(style::UI, theme.colors.foreground, &theme)
                                         .child(self.before.email.clone()),
                                 )
-                                .child(
-                                    div()
-                                        .type_style(style::META, &theme)
-                                        .text_color(theme.colors.muted_foreground)
-                                        .child(t!(
-                                            "profile-email-sso",
-                                            service = service_name(&self.before.sign_in)
-                                        )),
-                                ),
+                                .child(div().muted(&theme).child(t!(
+                                    "profile-email-sso",
+                                    service = service_name(&self.before.sign_in)
+                                ))),
                         )
                     })
                     .when(email_changed, |fields| {
@@ -870,10 +823,7 @@ impl Render for ProfileEditor {
                             )
                             .when(!synced, |shown| {
                                 shown.child(
-                                    div()
-                                        .type_style(style::META, &theme)
-                                        .text_color(theme.colors.muted_foreground)
-                                        .child(t!("profile-attribute-managed")),
+                                    div().muted(&theme).child(t!("profile-attribute-managed")),
                                 )
                             })
                             .into_any_element(),
@@ -881,23 +831,16 @@ impl Render for ProfileEditor {
                     })),
             )
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
-                        Button::new("profile.edit.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("profile-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        outline("profile.edit.cancel", t!("profile-cancel")).on_click(cx.listener(
+                            |this, _, window, cx| {
                                 this.dialog.close(window, cx);
-                            })),
+                            },
+                        )),
                     )
                     .child(
-                        Button::new("profile.edit.save")
-                            .variant(ButtonVariant::Default)
-                            .label(t!("profile-save"))
+                        primary("profile.edit.save", t!("profile-save"))
                             .disabled(!usable)
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),

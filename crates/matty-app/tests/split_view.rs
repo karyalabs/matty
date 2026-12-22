@@ -9,37 +9,11 @@
 //! main window's.
 #![allow(clippy::unwrap_used)]
 
-use gpui_kit::{AnyView, IntoElement, Modifiers, MouseButton, Render, VisualTestContext};
+mod common;
+
+use common::{Root, has, labels, settle};
+use gpui_kit::{AnyView, Modifiers, MouseButton, VisualTestContext};
 use matty_app::settings::{SettingsStore, SplitPlace};
-
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
-
-/// The labels of everything drawn now.
-fn labels(cx: &mut VisualTestContext) -> Vec<String> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .filter_map(|element| element.label().map(|label| label.to_string()))
-            .collect()
-    })
-}
-
-fn has(cx: &mut VisualTestContext, label: &str) -> bool {
-    labels(cx).iter().any(|drawn| drawn == label)
-}
 
 fn click(cx: &mut VisualTestContext, label: &str) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -396,18 +370,6 @@ fn typing_on_the_second_pane_goes_to_its_composer(cx: &mut gpui_kit::TestAppCont
     assert_eq!(composers.len(), 2, "{composers:?}");
     assert_eq!(right.1, "hi", "the second pane's composer");
     assert_eq!(left.1, "", "not the main one");
-}
-
-/// Lets timers run out, then draws.
-fn settle(cx: &mut VisualTestContext) {
-    for _ in 0..3 {
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(400));
-    }
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 /// A draft is marked in the sidebar only while its pane is out of sight:

@@ -5,6 +5,7 @@ use gpui_kit::InteractiveElement as _;
 use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::{App, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div};
 
+use crate::style::id;
 use crate::t;
 use crate::ui::dialog::{DialogHandle, dialog, dialog_close, dialog_popup, dialog_title};
 
@@ -29,7 +30,7 @@ pub fn source_dialog(
     if !handle.is_open() {
         return dialog(id, handle, div(), window, cx);
     }
-    let element_id = |part: &str| gpui_kit::ElementId::Name(format!("{id}.{part}").into());
+    let element_id = |part: &str| id!("{id}.{part}");
     let body = body.map_or("", |body| body.as_ref());
     let source: SharedString = if wide {
         body.to_string().into()

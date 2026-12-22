@@ -16,7 +16,10 @@ use matty_api::models::{
 use matty_sync::IntegrationChange;
 
 use crate::priority::Features;
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{
+    self, TypeStyleExt as _, col, ghost_sm, id, metrics, muted_icon, outline, outline_sm, primary,
+    scaled,
+};
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
@@ -1095,92 +1098,66 @@ impl IntegrationsView {
         let edited = id.clone();
         let tokened = id.clone();
         let enabled = id.clone();
-        div()
-            .id(gpui_kit::ElementId::Name(
-                format!("integrations.row.{id}").into(),
-            ))
+        style::row(&theme, 3.)
+            .id(id!("integrations.row.{id}"))
             .min_h(scaled(&theme, metrics::ROW_HEIGHT + 12.))
             .py(theme.space(1.5))
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
             .child(
                 div()
                     .flex_shrink_0()
                     .size(scaled(&theme, 28.))
                     .rounded(theme.radius.md)
                     .bg(theme.colors.muted)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        lucide(match self.kind {
+                    .centered()
+                    .child(muted_icon(
+                        match self.kind {
                             Kind::Webhooks => LucideIcon::Webhook,
                             Kind::Outgoing => LucideIcon::Send,
                             Kind::Commands => LucideIcon::SquareSlash,
                             Kind::Bots => LucideIcon::Bot,
                             Kind::Apps => LucideIcon::KeyRound,
                             Kind::Connections => LucideIcon::Link,
-                        })
-                        .size(scaled(&theme, 15.))
-                        .text_color(theme.colors.muted_foreground),
-                    ),
+                        },
+                        15.,
+                        &theme,
+                    )),
             )
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .fill_w()
                     .flex()
                     .flex_col()
                     .child(
                         div()
                             .truncate()
-                            .type_style(style::UI, &theme)
-                            .text_color(theme.colors.foreground)
+                            .text(style::UI, theme.colors.foreground, &theme)
                             .child(title),
                     )
-                    .child(
-                        div()
-                            .truncate()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
-                            .child(detail),
-                    ),
+                    .child(div().truncate().muted(&theme).child(detail)),
             )
             .when(disabled, |row| {
                 row.child(
-                    Button::new(gpui_kit::ElementId::Name(
-                        format!("integrations.enable.{id}").into(),
-                    ))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .label(t!("integrations-enable"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_bot_active(enabled.clone(), true, cx)
-                    })),
+                    ghost_sm(id!("integrations.enable.{id}"), t!("integrations-enable")).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.set_bot_active(enabled.clone(), true, cx)
+                        }),
+                    ),
                 )
             })
             .when(bot && !disabled && !confirming, |row| {
                 row.child(
-                    Button::new(gpui_kit::ElementId::Name(
-                        format!("integrations.token.{id}").into(),
-                    ))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .label(t!("integrations-add-token"))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.make_token(tokened.clone(), cx)),
-                    ),
+                    ghost_sm(id!("integrations.token.{id}"), t!("integrations-add-token"))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.make_token(tokened.clone(), cx)),
+                        ),
                 )
             })
             .when(renewing, |row| {
                 row.child(
-                    Button::new(gpui_kit::ElementId::Name(
-                        format!("integrations.keep-secret.{kept}").into(),
-                    ))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .label(t!("integrations-keep"))
+                    ghost_sm(
+                        id!("integrations.keep-secret.{kept}"),
+                        t!("integrations-keep"),
+                    )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.confirm_secret = None;
                         cx.notify();
@@ -1189,70 +1166,60 @@ impl IntegrationsView {
             })
             .when(app && !confirming, |row| {
                 row.child(
-                    Button::new(gpui_kit::ElementId::Name(
-                        format!("integrations.secret.{id}").into(),
-                    ))
-                    .variant(if renewing {
-                        ButtonVariant::Destructive
-                    } else {
-                        ButtonVariant::Ghost
-                    })
-                    .size(ButtonSize::Sm)
-                    .label(if renewing {
-                        t!("integrations-new-secret-confirm")
-                    } else {
-                        t!("integrations-new-secret")
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.regenerate_secret(secreted.clone(), cx)
-                    })),
+                    Button::new(id!("integrations.secret.{id}"))
+                        .variant(if renewing {
+                            ButtonVariant::Destructive
+                        } else {
+                            ButtonVariant::Ghost
+                        })
+                        .size(ButtonSize::Sm)
+                        .label(if renewing {
+                            t!("integrations-new-secret-confirm")
+                        } else {
+                            t!("integrations-new-secret")
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.regenerate_secret(secreted.clone(), cx)
+                        })),
                 )
             })
             .when(!disabled && !confirming && !renewing, |row| {
                 row.child(
-                    Button::new(gpui_kit::ElementId::Name(
-                        format!("integrations.edit.{id}").into(),
-                    ))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .label(t!("integrations-edit"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.start_form(Some(edited.clone()), window, cx)
-                    })),
+                    ghost_sm(id!("integrations.edit.{id}"), t!("integrations-edit")).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.start_form(Some(edited.clone()), window, cx)
+                        }),
+                    ),
                 )
             })
             .when(confirming, |row| {
                 row.child(
-                    Button::new(gpui_kit::ElementId::Name(
-                        format!("integrations.keep.{id}").into(),
-                    ))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .label(t!("integrations-keep"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm_delete = None;
-                        cx.notify();
-                    })),
+                    ghost_sm(id!("integrations.keep.{id}"), t!("integrations-keep")).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.confirm_delete = None;
+                            cx.notify();
+                        }),
+                    ),
                 )
             })
             .when(!disabled && !renewing, |row| {
                 row.child(
-                    Button::new(gpui_kit::ElementId::Name(
-                        format!("integrations.delete.{id}").into(),
-                    ))
-                    .variant(if confirming {
-                        ButtonVariant::Destructive
-                    } else {
-                        ButtonVariant::Ghost
-                    })
-                    .size(ButtonSize::Sm)
-                    .label(match (confirming, bot) {
-                        (true, true) => t!("integrations-disable-confirm"),
-                        (true, false) => t!("integrations-delete-confirm"),
-                        (false, true) => t!("integrations-disable"),
-                        (false, false) => t!("integrations-delete"),
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.delete(deleted.clone(), cx))),
+                    Button::new(id!("integrations.delete.{id}"))
+                        .variant(if confirming {
+                            ButtonVariant::Destructive
+                        } else {
+                            ButtonVariant::Ghost
+                        })
+                        .size(ButtonSize::Sm)
+                        .label(match (confirming, bot) {
+                            (true, true) => t!("integrations-disable-confirm"),
+                            (true, false) => t!("integrations-delete-confirm"),
+                            (false, true) => t!("integrations-disable"),
+                            (false, false) => t!("integrations-delete"),
+                        })
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.delete(deleted.clone(), cx)),
+                        ),
                 )
             })
     }
@@ -1409,8 +1376,7 @@ impl IntegrationsView {
                         .w_full()
                         .py(theme.space(6.))
                         .text_center()
-                        .type_style(style::UI, &theme)
-                        .text_color(theme.colors.muted_foreground)
+                        .text(style::UI, theme.colors.muted_foreground, &theme)
                         .child(empty),
                 )
             })
@@ -1423,7 +1389,7 @@ impl IntegrationsView {
         let name = Field::new("integrations.name", &self.name).label(t!("integrations-name"));
         let description = Field::new("integrations.description", &self.description)
             .label(t!("integrations-description"));
-        let body = div().flex().flex_col().gap(theme.space(3.));
+        let body = col(&theme, 3.);
         match self.kind {
             Kind::Webhooks => {
                 let mut channel = Field::from_control(
@@ -1504,22 +1470,15 @@ impl IntegrationsView {
                     Some(problem) => callbacks.error(problem),
                     None => callbacks.description(t!("integrations-app-callbacks-hint")),
                 };
-                let view = cx.weak_entity();
-                let trusted = div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
+                let trusted = style::row(&theme, 2.)
                     .child(
                         Checkbox::new("integrations.trusted")
                             .checked(self.trusted)
                             .aria_label(t!("integrations-trusted"))
-                            .on_change(move |&next, _, cx| {
-                                view.update(cx, |this, cx| {
-                                    this.trusted = next;
-                                    cx.notify();
-                                })
-                                .ok();
-                            }),
+                            .on_change(cx.listener(move |this, &next, _, cx| {
+                                this.trusted = next;
+                                cx.notify();
+                            })),
                     )
                     .child(
                         div()
@@ -1527,16 +1486,10 @@ impl IntegrationsView {
                             .flex_col()
                             .child(
                                 div()
-                                    .type_style(style::UI, &theme)
-                                    .text_color(theme.colors.foreground)
+                                    .text(style::UI, theme.colors.foreground, &theme)
                                     .child(t!("integrations-trusted")),
                             )
-                            .child(
-                                div()
-                                    .type_style(style::META, &theme)
-                                    .text_color(theme.colors.muted_foreground)
-                                    .child(t!("integrations-trusted-hint")),
-                            ),
+                            .child(div().muted(&theme).child(t!("integrations-trusted-hint"))),
                     );
                 body.child(name)
                     .child(description)
@@ -1658,27 +1611,19 @@ impl IntegrationsView {
                     Select::new(&self.method).aria_label(t!("integrations-method")),
                 )
                 .label(t!("integrations-method"));
-                let view = cx.weak_entity();
-                let autocomplete = div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
+                let autocomplete = style::row(&theme, 2.)
                     .child(
                         Checkbox::new("integrations.autocomplete")
                             .checked(self.autocomplete)
                             .aria_label(t!("integrations-autocomplete"))
-                            .on_change(move |&next, _, cx| {
-                                view.update(cx, |this, cx| {
-                                    this.autocomplete = next;
-                                    cx.notify();
-                                })
-                                .ok();
-                            }),
+                            .on_change(cx.listener(move |this, &next, _, cx| {
+                                this.autocomplete = next;
+                                cx.notify();
+                            })),
                     )
                     .child(
                         div()
-                            .type_style(style::UI, &theme)
-                            .text_color(theme.colors.foreground)
+                            .text(style::UI, theme.colors.foreground, &theme)
                             .child(t!("integrations-autocomplete")),
                     );
                 body.child(trigger)
@@ -1713,16 +1658,10 @@ impl IntegrationsView {
                 theme.colors.destructive,
             ),
         };
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
+        style::row(&theme, 3.)
             .child(
-                Button::new("integrations.validate")
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
+                outline_sm("integrations.validate", t!("integrations-validate"))
                     .disabled(self.check == Check::Checking || self.mode == Mode::Saving)
-                    .label(t!("integrations-validate"))
                     .on_click(cx.listener(|this, _, _, cx| this.validate(cx))),
             )
             .when(self.check == Check::Works, |row| {
@@ -1733,12 +1672,7 @@ impl IntegrationsView {
                 )
             })
             .when_some(note, |row, note| {
-                row.child(
-                    div()
-                        .type_style(style::META, &theme)
-                        .text_color(color)
-                        .child(note),
-                )
+                row.child(div().text(style::META, color, &theme).child(note))
             })
     }
 
@@ -1753,26 +1687,17 @@ impl IntegrationsView {
                 .map(|bot| bot.username.clone())
                 .unwrap_or_default();
             let user_id = id.to_owned();
-            return div()
-                .flex()
-                .flex_col()
-                .gap(theme.space(3.))
+            return col(&theme, 3.)
                 .child(
                     div()
-                        .type_style(style::UI, &theme)
-                        .text_color(theme.colors.foreground)
+                        .text(style::UI, theme.colors.foreground, &theme)
                         .child(t!("integrations-bot-created", username = username)),
                 )
-                .child(
-                    div().flex().child(
-                        Button::new("integrations.bot-token")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("integrations-add-token"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.make_token(user_id.clone(), cx)
-                            })),
+                .child(div().flex().child(
+                    outline("integrations.bot-token", t!("integrations-add-token")).on_click(
+                        cx.listener(move |this, _, _, cx| this.make_token(user_id.clone(), cx)),
                     ),
-                )
+                ))
                 .into_any_element();
         }
         let (note, secret) = match self.kind {
@@ -1808,14 +1733,10 @@ impl IntegrationsView {
     ) -> gpui_kit::AnyElement {
         let theme = UiTheme::read(cx).clone();
         let copy = secret.clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
+        col(&theme, 2.)
             .child(
                 div()
-                    .type_style(style::UI, &theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::UI, theme.colors.foreground, &theme)
                     .child(note),
             )
             .child(
@@ -1826,24 +1747,24 @@ impl IntegrationsView {
                     .rounded(theme.radius.md)
                     .bg(theme.colors.muted)
                     .font_family(theme.fonts.mono.clone())
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::META, theme.colors.foreground, &theme)
                     .child(secret),
             )
             .child(
                 div().flex().child(
-                    Button::new("integrations.copy")
-                        .variant(ButtonVariant::Outline)
-                        .label(if self.copied {
+                    outline(
+                        "integrations.copy",
+                        if self.copied {
                             t!("integrations-copied")
                         } else {
                             t!("integrations-copy")
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
-                            this.copied = true;
-                            cx.notify();
-                        })),
+                        },
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                        this.copied = true;
+                        cx.notify();
+                    })),
                 ),
             )
             .into_any_element()
@@ -1959,12 +1880,10 @@ impl Render for IntegrationsView {
             window.on_next_frame(move |window, cx| window.focus(&focus, cx));
         }
         let (title, description) = self.title();
-        let view = cx.entity().downgrade();
         let body = match &self.mode {
             Mode::List => self.list(cx),
             Mode::Saving if self.making_token => div()
-                .type_style(style::UI, &theme)
-                .text_color(theme.colors.muted_foreground)
+                .text(style::UI, theme.colors.muted_foreground, &theme)
                 .child(t!("integrations-loading"))
                 .into_any_element(),
             Mode::Form | Mode::Saving => self.form(cx),
@@ -1986,59 +1905,54 @@ impl Render for IntegrationsView {
                 self.secret_view(t!("integrations-app-made", id = id), secret, cx)
             }
         };
-        let footer = div().flex().items_center().gap(theme.space(2.));
+        let footer = style::row(&theme, 2.);
         let footer = match &self.mode {
             Mode::List => footer
                 .child(
-                    Button::new("integrations.add")
-                        .variant(ButtonVariant::Outline)
-                        .label(match self.kind {
+                    outline(
+                        "integrations.add",
+                        match self.kind {
                             Kind::Webhooks => t!("integrations-add-hook"),
                             Kind::Outgoing => t!("integrations-add-outgoing"),
                             Kind::Commands => t!("integrations-add-command"),
                             Kind::Bots => t!("integrations-add-bot"),
                             Kind::Apps => t!("integrations-add-app"),
                             Kind::Connections => t!("integrations-add-connection"),
-                        })
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.start_form(None, window, cx)),
-                        ),
+                        },
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.start_form(None, window, cx))),
                 )
                 .child(div().flex_1())
                 .child(
-                    Button::new("integrations.close")
-                        .variant(ButtonVariant::Outline)
-                        .label(t!("team-members-close"))
+                    outline("integrations.close", t!("team-members-close"))
                         .on_click(cx.listener(|this, _, window, cx| this.handle.close(window, cx))),
                 ),
             Mode::Form | Mode::Saving => footer
                 .child(div().flex_1())
                 .child(
-                    Button::new("integrations.cancel")
-                        .variant(ButtonVariant::Outline)
-                        .label(t!("group-editor-cancel"))
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    outline("integrations.cancel", t!("group-editor-cancel")).on_click(
+                        cx.listener(|this, _, _, cx| {
                             this.mode = Mode::List;
                             this.error = None;
                             this.refocus = true;
                             cx.notify();
-                        })),
+                        }),
+                    ),
                 )
                 .child(
-                    Button::new("integrations.save")
+                    primary("integrations.save", t!("integrations-save"))
                         .disabled(self.mode == Mode::Saving)
-                        .label(t!("integrations-save"))
                         .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                 ),
             Mode::Created(_) | Mode::Secret(_) | Mode::AppMade { .. } => {
                 footer.child(div().flex_1()).child(
-                    Button::new("integrations.done")
-                        .label(t!("integrations-done"))
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    primary("integrations.done", t!("integrations-done")).on_click(cx.listener(
+                        |this, _, _, cx| {
                             this.mode = Mode::List;
                             this.refocus = true;
                             cx.notify();
-                        })),
+                        },
+                    )),
                 )
             }
         };
@@ -2048,7 +1962,7 @@ impl Render for IntegrationsView {
                 .selected(self.kind.id()),
             |tabs, kind| {
                 tabs.item(Tab::new(
-                    gpui_kit::ElementId::Name(format!("integrations.tabs.{}", kind.id()).into()),
+                    id!("integrations.tabs.{}", kind.id()),
                     kind.id(),
                     match kind {
                         Kind::Webhooks => t!("integrations-hooks"),
@@ -2061,22 +1975,16 @@ impl Render for IntegrationsView {
                 ))
             },
         );
-        div()
+        col(&theme, 4.)
             .track_focus(&self.focus)
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                col(&theme, 1.)
                     .child(dialog_title("integrations.title", cx).child(title))
                     .child(dialog_description("integrations.description", cx).child(description)),
             )
             .when(self.mode == Mode::List, |column| {
-                column.child(tabs.on_change(move |value, _, cx| {
-                    view.update(cx, |this, cx| {
+                column.child(tabs.on_change(cx.listener(
+                    move |this, value: &SharedString, _, cx| {
                         this.kind = match value.as_ref() {
                             "commands" => Kind::Commands,
                             "bots" => Kind::Bots,
@@ -2088,15 +1996,13 @@ impl Render for IntegrationsView {
                         this.confirm_delete = None;
                         this.confirm_secret = None;
                         cx.notify();
-                    })
-                    .ok();
-                }))
+                    },
+                )))
             })
             .when_some(self.error.clone(), |column, error| {
                 column.child(
                     div()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.destructive)
+                        .text(style::META, theme.colors.destructive, &theme)
                         .child(error),
                 )
             })
@@ -2140,10 +2046,7 @@ mod tests {
     /// New secret asks first: the old secret dies at once (#2145).
     #[gpui_kit::test]
     fn a_new_secret_is_asked_for_twice(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let window = cx.add_window(IntegrationsView::new);
         let view = window.root(cx).unwrap();
         let asked = std::rc::Rc::new(std::cell::Cell::new(0));

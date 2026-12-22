@@ -3,20 +3,11 @@
 //! each under the page and card that keeps it.
 #![allow(clippy::unwrap_used)]
 
-use gpui_kit::{AnyView, IntoElement, Render, TestAppContext, VisualTestContext};
+mod common;
+
+use common::Root;
+use gpui_kit::{TestAppContext, VisualTestContext};
 use matty_app::{actions, test_support};
-
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
 
 #[gpui_kit::test]
 fn a_search_finds_what_a_person_means(cx: &mut TestAppContext) {

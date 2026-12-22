@@ -7,7 +7,7 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -17,7 +17,7 @@ use super::composer_box::{Section, Tool};
 use super::{ChannelCommand, unwrap_selection};
 use crate::menu_commands;
 use crate::settings::SettingsStore;
-use crate::style::{self, metrics, scaled};
+use crate::style::{self, ghost_icon, metrics, scaled};
 use crate::t;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant, style_button};
 use crate::ui::composer::ComposerState;
@@ -2036,15 +2036,7 @@ pub(crate) fn tool(
     glyph: LucideIcon,
     theme: &UiTheme,
 ) -> Button {
-    Button::new(id)
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::IconSm)
-        .aria_label(label)
-        .child(
-            lucide(glyph)
-                .size(scaled(theme, metrics::ICON_SMALL))
-                .text_color(theme.colors.muted_foreground),
-        )
+    ghost_icon(id, label).child(style::muted_icon(glyph, metrics::ICON_SMALL, theme))
 }
 
 /// A format a button applies to the composer.
@@ -2136,11 +2128,11 @@ pub(crate) fn format_tools(
                         "composer.format.style.tip",
                         t!("format-text-style"),
                         Menu::new(&heading, t!("format-text-style"))
-                            .trigger(
-                                lucide(LucideIcon::LetterH)
-                                    .size(scaled(&theme, metrics::ICON_SMALL))
-                                    .text_color(theme.colors.muted_foreground),
-                            )
+                            .trigger(style::muted_icon(
+                                LucideIcon::LetterH,
+                                metrics::ICON_SMALL,
+                                &theme,
+                            ))
                             .trigger_style_with(move |button| {
                                 style_button(
                                     button.aria_label(t!("format-text-style")),

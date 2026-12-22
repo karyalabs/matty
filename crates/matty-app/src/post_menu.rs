@@ -17,6 +17,7 @@ use crate::channel::{
 use crate::flag::FlagTarget;
 use crate::menu_commands;
 use crate::post_row::PostHost;
+use crate::style::id;
 use crate::t;
 use crate::ui::menu::MenuItem;
 
@@ -236,7 +237,7 @@ pub(crate) fn open<H: MenuHost>(
         let (view, post) = (cx.entity().downgrade(), post.clone());
         rows.push(
             MenuItem::new(
-                gpui_kit::ElementId::Name(format!("{}.search-selection", prefix(place.at)).into()),
+                id!("{}.search-selection", prefix(place.at)),
                 t!("chan-search-selection", text = shown),
             )
             .icon(LucideIcon::Search)
@@ -1199,8 +1200,7 @@ mod tests {
 
     fn init(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
+            crate::init_for_tests(cx);
             crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
                 store.update(cx, |settings| {
                     settings.issue_link = "https://example.com/new?title={title}".into();

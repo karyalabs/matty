@@ -20,9 +20,9 @@ use gpui_kit::{
 };
 use matty_api::models::Preference;
 
+use crate::style::{col, outline, primary, row};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonVariant},
     dialog::{DialogHandle, dialog_description, dialog_title},
     input::{Input, InputEvent, InputState},
     theme::UiTheme,
@@ -651,10 +651,7 @@ impl Render for NoteEditor {
             .map_or(Kind::Person, |(key, _)| split(key).0);
         let length = self.input.read(cx).value().chars().count();
         let max = kind.max();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
+        col(&theme, 2.)
             .child(dialog_title("note.title", cx).child(match kind {
                 Kind::Channel => t!("note-title-channel", name = name),
                 Kind::Saved => t!("note-title-saved", name = name),
@@ -676,10 +673,7 @@ impl Render for NoteEditor {
                 t!("note-label")
             }))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
+                row(&theme, 2.)
                     .pt(theme.space(2.))
                     .child(
                         div()
@@ -693,16 +687,12 @@ impl Render for NoteEditor {
                             .child(format!("{length} / {max}")),
                     )
                     .child(
-                        Button::new("note.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("note-cancel"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
-                            ),
+                        outline("note.cancel", t!("note-cancel")).on_click(
+                            cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
+                        ),
                     )
                     .child(
-                        Button::new("note.save")
-                            .label(t!("note-save"))
+                        primary("note.save", t!("note-save"))
                             .disabled(length > max)
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),

@@ -10,29 +10,16 @@
 //! that would drag or zoom the window by mistake fails these tests.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use gpui_kit::{
-    AnyView, Bounds, Decorations, IntoElement, Modifiers, MouseButton, NavigationDirection, Pixels,
-    Point, Render, Tiling, VisualTestContext, point, px, size,
+    Bounds, Decorations, Modifiers, MouseButton, NavigationDirection, Pixels, Point, Tiling,
+    VisualTestContext, point, px, size,
 };
-
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
 
 fn preview(cx: &mut gpui_kit::TestAppContext) -> VisualTestContext {
     // Preview mode is set once per process, so every test needs the long group name.
-    matty_app::preview::set("long-names".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let cx = VisualTestContext::from_window(window.into(), cx);
+    let cx = common::main_window(cx, "long-names");
     cx.run_until_parked();
     cx
 }

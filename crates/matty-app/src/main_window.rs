@@ -34,7 +34,9 @@ use crate::settings::{
     SettingsChanged, SettingsStore, WindowGeometry, ZOOM_STEP,
 };
 use crate::sidebar::{SidebarEvent, SidebarModel, SidebarView, Step};
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{
+    self, TypeStyleExt as _, actions_row, ghost_icon, metrics, muted_icon, row, scaled,
+};
 use crate::switcher::{Switcher, SwitcherEvent};
 use crate::teams::TeamsModel;
 use crate::threads::{ThreadsEvent, ThreadsModel, ThreadsView};
@@ -785,14 +787,12 @@ impl MainWindow {
         // The GIF picker's searches go to this window's sync (#958).
         let gif_search = crate::gifs::GifSearch::global(cx);
         cx.subscribe(&gif_search, |this, _, ask: &crate::gifs::Ask, _| {
-            if let Some(live) = &this.live {
-                live.send(matty_sync::Command::SearchGifs {
-                    query: ask.query.clone(),
-                    offset: ask.offset,
-                    // Matty speaks English only so far.
-                    lang: "en".into(),
-                });
-            }
+            this.send(matty_sync::Command::SearchGifs {
+                query: ask.query.clone(),
+                offset: ask.offset,
+                // Matty speaks English only so far.
+                lang: "en".into(),
+            });
         })
         .detach();
         // Coming back to the window views the open channel if its newest
@@ -977,13 +977,11 @@ impl MainWindow {
                     this.edit_group(None, Vec::new(), window, cx)
                 }
                 crate::user_groups::UserGroupsEvent::Restore(group_id) => {
-                    if let Some(live) = &this.live {
-                        live.send(matty_sync::Command::ChangeGroup(
-                            matty_sync::GroupChange::Restore {
-                                group_id: group_id.clone(),
-                            },
-                        ));
-                    }
+                    this.send(matty_sync::Command::ChangeGroup(
+                        matty_sync::GroupChange::Restore {
+                            group_id: group_id.clone(),
+                        },
+                    ));
                 }
                 crate::user_groups::UserGroupsEvent::Membership { group_id, join } => {
                     if let Some(live) = &this.live {
@@ -1019,9 +1017,7 @@ impl MainWindow {
             window,
             |this, _, event: &crate::integrations::IntegrationsEvent, _, _| {
                 let crate::integrations::IntegrationsEvent::Change(change) = event;
-                if let Some(live) = &this.live {
-                    live.send(matty_sync::Command::ChangeIntegration(change.clone()));
-                }
+                this.send(matty_sync::Command::ChangeIntegration(change.clone()));
             },
         )
         .detach();
@@ -1117,11 +1113,9 @@ impl MainWindow {
         cx.subscribe(
             &profile_editor,
             |this, _, chosen: &crate::profile_editor::PictureChosen, _| {
-                if let Some(live) = &this.live {
-                    live.send(matty_sync::Command::SetPicture {
-                        picture: chosen.0.clone(),
-                    });
-                }
+                this.send(matty_sync::Command::SetPicture {
+                    picture: chosen.0.clone(),
+                });
             },
         )
         .detach();
@@ -1137,11 +1131,9 @@ impl MainWindow {
         cx.subscribe(
             &profile_editor,
             |this, _, saved: &crate::profile_editor::ProfileSaved, _| {
-                if let Some(live) = &this.live {
-                    live.send(matty_sync::Command::UpdateProfile {
-                        patch: saved.0.clone(),
-                    });
-                }
+                this.send(matty_sync::Command::UpdateProfile {
+                    patch: saved.0.clone(),
+                });
             },
         )
         .detach();
@@ -1177,9 +1169,7 @@ impl MainWindow {
                         status: crate::live::status(*presence).into(),
                         dnd_end_time: *dnd_end,
                     };
-                    if let Some(live) = &this.live {
-                        live.send(command());
-                    }
+                    this.send(command());
                     if this.settings.read(cx).get().status_everywhere {
                         this.tell_other_servers(command, cx);
                     }
@@ -1188,9 +1178,7 @@ impl MainWindow {
                     let command = || matty_sync::Command::SetCustomStatus {
                         status: status.clone(),
                     };
-                    if let Some(live) = &this.live {
-                        live.send(command());
-                    }
+                    this.send(command());
                     if this.settings.read(cx).get().status_everywhere {
                         this.tell_other_servers(command, cx);
                     }
@@ -1288,14 +1276,9 @@ impl MainWindow {
                     DraftsEvent::Schedule { draft, at } => {
                         this.schedule_draft(draft, *at, window, cx)
                     }
-                    DraftsEvent::Copied => this.toasts.update(cx, |toasts, cx| {
-                        toasts.push(
-                            "copy-draft",
-                            Notice::new(crate::t!("drafts-copied"))
-                                .timeout(std::time::Duration::from_secs(4)),
-                            cx,
-                        );
-                    }),
+                    DraftsEvent::Copied => {
+                        this.toast("copy-draft", crate::t!("drafts-copied"), 4, cx)
+                    }
                 }
             },
         )
@@ -1426,21 +1409,17 @@ impl MainWindow {
                                 .sidebar
                                 .update(cx, |sidebar, cx| sidebar.set_peek(id, posts, cx));
                         }
-                        if let Some(live) = &this.live {
-                            live.send(matty_sync::Command::Peek {
-                                channel_id: id.to_string(),
-                            });
-                        }
+                        this.send(matty_sync::Command::Peek {
+                            channel_id: id.to_string(),
+                        });
                         return;
                     }
                     SidebarEvent::MarkRead(id) => {
                         let undo = this.undo_read_point(id, cx);
-                        if let Some(live) = &this.live {
-                            live.send(matty_sync::Command::ViewChannel {
-                                channel_id: id.to_string(),
-                                prev_channel_id: String::new(),
-                            });
-                        }
+                        this.send(matty_sync::Command::ViewChannel {
+                            channel_id: id.to_string(),
+                            prev_channel_id: String::new(),
+                        });
                         let id = id.clone();
                         this.sidebar
                             .update(cx, |sidebar, cx| sidebar.mark_read(&id, cx));
@@ -1469,14 +1448,7 @@ impl MainWindow {
                     }
                     SidebarEvent::CopyId(id) => {
                         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(id.to_string()));
-                        return this.toasts.update(cx, |toasts, cx| {
-                            toasts.push(
-                                "copy-id",
-                                Notice::new(crate::t!("notice-id-copied"))
-                                    .timeout(std::time::Duration::from_secs(4)),
-                                cx,
-                            );
-                        });
+                        return this.toast("copy-id", crate::t!("notice-id-copied"), 4, cx);
                     }
                     SidebarEvent::AddMembers(id) => {
                         if this.selected_channel.as_ref() != Some(id) {
@@ -1515,12 +1487,10 @@ impl MainWindow {
                             .update(cx, |dialogs, cx| dialogs.delete(id, name, window, cx));
                     }
                     SidebarEvent::MoveCategory { id, up } => {
-                        if let Some(live) = &this.live {
-                            live.send(matty_sync::Command::MoveCategory {
-                                category_id: id.to_string(),
-                                up: *up,
-                            });
-                        }
+                        this.send(matty_sync::Command::MoveCategory {
+                            category_id: id.to_string(),
+                            up: *up,
+                        });
                         return;
                     }
                     SidebarEvent::MuteCategory { id, muted } => {
@@ -1537,12 +1507,10 @@ impl MainWindow {
                         return this.view_channels(&ids);
                     }
                     SidebarEvent::SortCategory { id, sorting } => {
-                        if let Some(live) = &this.live {
-                            live.send(matty_sync::Command::SortCategory {
-                                category_id: id.to_string(),
-                                sorting: sorting.server_name().to_owned(),
-                            });
-                        }
+                        this.send(matty_sync::Command::SortCategory {
+                            category_id: id.to_string(),
+                            sorting: sorting.server_name().to_owned(),
+                        });
                         return;
                     }
                     SidebarEvent::MoveChannel {
@@ -1550,22 +1518,18 @@ impl MainWindow {
                         channel_id,
                         up,
                     } => {
-                        if let Some(live) = &this.live {
-                            live.send(matty_sync::Command::MoveChannel {
-                                category_id: category_id.to_string(),
-                                channel_id: channel_id.to_string(),
-                                up: *up,
-                            });
-                        }
+                        this.send(matty_sync::Command::MoveChannel {
+                            category_id: category_id.to_string(),
+                            channel_id: channel_id.to_string(),
+                            up: *up,
+                        });
                         return;
                     }
                     SidebarEvent::PlaceCategory { id, index } => {
-                        if let Some(live) = &this.live {
-                            live.send(matty_sync::Command::PlaceCategory {
-                                category_id: id.to_string(),
-                                index: *index,
-                            });
-                        }
+                        this.send(matty_sync::Command::PlaceCategory {
+                            category_id: id.to_string(),
+                            index: *index,
+                        });
                         return;
                     }
                     SidebarEvent::PlaceChannel {
@@ -1573,25 +1537,21 @@ impl MainWindow {
                         category_id,
                         index,
                     } => {
-                        if let Some(live) = &this.live {
-                            live.send(matty_sync::Command::PlaceChannel {
-                                channel_id: channel_id.to_string(),
-                                category_id: category_id.to_string(),
-                                index: *index,
-                            });
-                        }
+                        this.send(matty_sync::Command::PlaceChannel {
+                            channel_id: channel_id.to_string(),
+                            category_id: category_id.to_string(),
+                            index: *index,
+                        });
                         return;
                     }
                     SidebarEvent::MoveToCategory {
                         channel_ids,
                         category_id,
                     } => {
-                        if let Some(live) = &this.live {
-                            live.send(matty_sync::Command::MoveToCategory {
-                                channel_ids: channel_ids.iter().map(ToString::to_string).collect(),
-                                category_id: category_id.to_string(),
-                            });
-                        }
+                        this.send(matty_sync::Command::MoveToCategory {
+                            channel_ids: channel_ids.iter().map(ToString::to_string).collect(),
+                            category_id: category_id.to_string(),
+                        });
                         return;
                     }
                 };
@@ -2128,9 +2088,7 @@ impl MainWindow {
         self.login = None;
         self.show_demo_banner(cx);
         self.run_live(&account, Ok(Live::start_with(sync, &account)), window, cx);
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::ShowCache);
-        }
+        self.send(matty_sync::Command::ShowCache);
     }
 
     /// Every half minute, looks whether a pause of notifications ended
@@ -2337,11 +2295,9 @@ impl MainWindow {
                 let preference = crate::dnd_allow::preference(user_id, allow);
                 window_view
                     .update(cx, |this, _| {
-                        if let Some(live) = &this.live {
-                            live.send(matty_sync::Command::SetPreferences {
-                                preferences: vec![preference],
-                            });
-                        }
+                        this.send(matty_sync::Command::SetPreferences {
+                            preferences: vec![preference],
+                        });
                     })
                     .ok();
             },
@@ -2354,11 +2310,9 @@ impl MainWindow {
                 cx.defer(move |cx| {
                     window_view
                         .update(cx, |this, _| {
-                            if let Some(live) = &this.live {
-                                live.send(matty_sync::Command::SetPreferences {
-                                    preferences: vec![preference],
-                                });
-                            }
+                            this.send(matty_sync::Command::SetPreferences {
+                                preferences: vec![preference],
+                            });
                         })
                         .ok();
                 });
@@ -2474,13 +2428,11 @@ impl MainWindow {
                 cx.defer(move |cx| {
                     window_view
                         .update(cx, |this, _| {
-                            if let Some(live) = &this.live {
-                                live.send(if done {
-                                    matty_sync::Command::SetPreferences { preferences }
-                                } else {
-                                    matty_sync::Command::DeletePreferences { preferences }
-                                });
-                            }
+                            this.send(if done {
+                                matty_sync::Command::SetPreferences { preferences }
+                            } else {
+                                matty_sync::Command::DeletePreferences { preferences }
+                            });
                         })
                         .ok();
                 });
@@ -2493,13 +2445,11 @@ impl MainWindow {
                 cx.defer(move |cx| {
                     window_view
                         .update(cx, |this, _| {
-                            if let Some(live) = &this.live {
-                                live.send(if saving {
-                                    matty_sync::Command::SetPreferences { preferences }
-                                } else {
-                                    matty_sync::Command::DeletePreferences { preferences }
-                                });
-                            }
+                            this.send(if saving {
+                                matty_sync::Command::SetPreferences { preferences }
+                            } else {
+                                matty_sync::Command::DeletePreferences { preferences }
+                            });
                         })
                         .ok();
                 });
@@ -2513,9 +2463,7 @@ impl MainWindow {
                     cx.defer(move |cx| {
                         window_view
                             .update(cx, |this, _| {
-                                if let Some(live) = &this.live {
-                                    live.send(command);
-                                }
+                                this.send(command);
                             })
                             .ok();
                     });
@@ -2813,6 +2761,27 @@ impl MainWindow {
         }
     }
 
+    /// Asks sync for `command`; without a session there is nobody to ask.
+    pub(crate) fn send(&self, command: matty_sync::Command) {
+        if let Some(live) = &self.live {
+            live.send(command);
+        }
+    }
+
+    /// Says `text` for `secs` seconds. A toast already up under `id` is
+    /// replaced.
+    pub(crate) fn toast(
+        &self,
+        id: impl Into<SharedString>,
+        text: impl Into<SharedString>,
+        secs: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let notice = Notice::new(text).timeout(std::time::Duration::from_secs(secs));
+        self.toasts
+            .update(cx, |toasts, cx| toasts.push(id, notice, cx));
+    }
+
     /// Tells the user a file was saved: the file name as the title, the
     /// folder below it, and "Show in folder" to reveal it.
     pub fn push_download_toast(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
@@ -2870,14 +2839,7 @@ impl MainWindow {
             priority: None,
         });
         let name = self.channel_name(to, cx);
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "forward",
-                Notice::new(format!("Forwarded to {name}"))
-                    .timeout(std::time::Duration::from_secs(4)),
-                cx,
-            );
-        });
+        self.toast("forward", format!("Forwarded to {name}"), 4, cx);
     }
 
     /// Files the sidebar's new channels into categories by the user's
@@ -2983,14 +2945,7 @@ impl MainWindow {
                 Some(format!("{} on {}", row.1.name, channels.name))
             })
             .unwrap_or_else(|| "the other server".to_string());
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "forward",
-                Notice::new(format!("Forwarded to {name}"))
-                    .timeout(std::time::Duration::from_secs(4)),
-                cx,
-            );
-        });
+        self.toast("forward", format!("Forwarded to {name}"), 4, cx);
     }
 
     /// The channel's real name, as others know it, for the dialogs that
@@ -3277,13 +3232,7 @@ impl MainWindow {
             reason: event.reason.clone(),
             comment: event.comment.clone(),
         });
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "flag",
-                Notice::new(crate::t!("flag-sent")).timeout(std::time::Duration::from_secs(4)),
-                cx,
-            );
-        });
+        self.toast("flag", crate::t!("flag-sent"), 4, cx);
     }
 
     fn flag_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3398,11 +3347,9 @@ impl MainWindow {
             root,
             ..
         } = self.moving_mine.remove(at);
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::DeletePost {
-                post_id: original.to_string(),
-            });
-        }
+        self.send(matty_sync::Command::DeletePost {
+            post_id: original.to_string(),
+        });
         let view = cx.weak_entity();
         self.toasts.update(cx, |toasts, cx| {
             toasts.push(
@@ -3498,17 +3445,12 @@ impl MainWindow {
             post_id: moving.post.to_string(),
             channel_id: moving.to.to_string(),
         });
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "move-thread",
-                Notice::new(crate::t!(
-                    "move-thread-moved",
-                    name = moving.name.to_string()
-                ))
-                .timeout(std::time::Duration::from_secs(4)),
-                cx,
-            );
-        });
+        self.toast(
+            "move-thread",
+            crate::t!("move-thread-moved", name = moving.name.to_string()),
+            4,
+            cx,
+        );
     }
 
     /// Reveals a burn-on-read post, asks before burning one now, or drops
@@ -3534,11 +3476,9 @@ impl MainWindow {
                 cx.notify();
             }
             BurnRequest::Expired(post) => {
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::ForgetPost {
-                        post_id: post.to_string(),
-                    });
-                }
+                self.send(matty_sync::Command::ForgetPost {
+                    post_id: post.to_string(),
+                });
             }
         }
     }
@@ -3648,12 +3588,10 @@ impl MainWindow {
         if self.refused_offline("mark unread", cx) {
             return;
         }
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::MarkChannelUnread {
-                channel_id: id.to_string(),
-                after_ms: since,
-            });
-        }
+        self.send(matty_sync::Command::MarkChannelUnread {
+            channel_id: id.to_string(),
+            after_ms: since,
+        });
         self.show_unread(id, cx);
     }
 
@@ -3663,12 +3601,10 @@ impl MainWindow {
         if self.refused_offline("mark unread", cx) {
             return;
         }
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::MarkChannelUnread {
-                channel_id: id.to_string(),
-                after_ms: 0,
-            });
-        }
+        self.send(matty_sync::Command::MarkChannelUnread {
+            channel_id: id.to_string(),
+            after_ms: 0,
+        });
         self.show_unread(id, cx);
     }
 
@@ -3702,14 +3638,7 @@ impl MainWindow {
     }
 
     fn reminder_set(&mut self, at: crate::channel::RemindAt, cx: &mut Context<Self>) {
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "reminder",
-                Notice::new(crate::popout::reminder_notice(at, cx))
-                    .timeout(std::time::Duration::from_secs(4)),
-                cx,
-            );
-        });
+        self.toast("reminder", crate::popout::reminder_notice(at, cx), 4, cx);
     }
 
     /// A post's permalink in the open channel, or the preview's stand-in.
@@ -4148,14 +4077,7 @@ impl MainWindow {
             return;
         };
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(lines.join("\n")));
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "copy-link",
-                Notice::new(crate::t!("notice-links-copied"))
-                    .timeout(std::time::Duration::from_secs(4)),
-                cx,
-            );
-        });
+        self.toast("copy-link", crate::t!("notice-links-copied"), 4, cx);
     }
 
     /// Asks where to save the search results shown as Markdown (#1868)
@@ -4203,14 +4125,7 @@ impl MainWindow {
             return;
         };
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "copy-link",
-                Notice::new(crate::t!("notice-checklist-copied"))
-                    .timeout(std::time::Duration::from_secs(4)),
-                cx,
-            );
-        });
+        self.toast("copy-link", crate::t!("notice-checklist-copied"), 4, cx);
     }
 
     /// Puts a post on the clipboard as a quote with its source (#1530).
@@ -4238,14 +4153,7 @@ impl MainWindow {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
             quote.text(link.as_deref()),
         ));
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "copy-link",
-                Notice::new(crate::t!("notice-quote-copied"))
-                    .timeout(std::time::Duration::from_secs(4)),
-                cx,
-            );
-        });
+        self.toast("copy-link", crate::t!("notice-quote-copied"), 4, cx);
     }
 
     /// Puts a channel's link on the clipboard and says so (#754).
@@ -4274,14 +4182,12 @@ impl MainWindow {
             )
             .collect();
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(lines.join("\n")));
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "copy-channel-list",
-                Notice::new(crate::t!("notice-channel-list-copied", count = lines.len()))
-                    .timeout(std::time::Duration::from_secs(4)),
-                cx,
-            );
-        });
+        self.toast(
+            "copy-channel-list",
+            crate::t!("notice-channel-list-copied", count = lines.len()),
+            4,
+            cx,
+        );
     }
 
     /// Copy image for a file: its original, at full resolution, now when
@@ -4338,14 +4244,7 @@ impl MainWindow {
             return;
         };
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(link));
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "copy-link",
-                Notice::new(crate::t!("notice-link-copied"))
-                    .timeout(std::time::Duration::from_secs(4)),
-                cx,
-            );
-        });
+        self.toast("copy-link", crate::t!("notice-link-copied"), 4, cx);
     }
 
     /// Offline (the banner says so), refuses an action that needs the
@@ -5102,9 +5001,7 @@ impl MainWindow {
                         .cloned()
                         .collect()
                 });
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::WatchUsers { ids });
-                }
+                self.send(matty_sync::Command::WatchUsers { ids });
                 for user_id in &online {
                     self.say_online(user_id, cx);
                 }
@@ -5481,11 +5378,9 @@ impl MainWindow {
                         settings.update(cx, |s| s.sign_in_server(account.clone()))
                     });
                     this.start_live(&account, window, cx);
-                    if let Some(live) = &this.live {
-                        live.send(matty_sync::Command::Connect {
-                            client: session.client,
-                        });
-                    }
+                    this.send(matty_sync::Command::Connect {
+                        client: session.client,
+                    });
                     this.login = None;
                     this.login_server = None;
                     // The sign-in field that had focus is gone; without
@@ -6090,12 +5985,10 @@ impl MainWindow {
     /// Renames the sidebar row for `id` after a rename from the header.
     /// Sends a channel's new name, header or purpose to the server.
     fn patch_channel(&self, id: &str, patch: matty_api::ChannelPatch) {
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::PatchChannel {
-                channel_id: id.to_owned(),
-                patch,
-            });
-        }
+        self.send(matty_sync::Command::PatchChannel {
+            channel_id: id.to_owned(),
+            patch,
+        });
     }
 
     fn rename_row(&mut self, id: &str, name: SharedString, cx: &mut Context<Self>) {
@@ -6118,12 +6011,10 @@ impl MainWindow {
     /// Moves `id` into or out of Favorites in the sidebar and on the open
     /// channel's header star. Sync owes the server-side category move.
     fn set_favorite(&mut self, id: SharedString, favorite: bool, cx: &mut Context<Self>) {
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::SetFavorite {
-                channel_id: id.to_string(),
-                favorite,
-            });
-        }
+        self.send(matty_sync::Command::SetFavorite {
+            channel_id: id.to_string(),
+            favorite,
+        });
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.set_favorite(&id, favorite, cx));
         if self.shown_channel(cx).as_ref() == Some(&id) {
@@ -6138,15 +6029,13 @@ impl MainWindow {
     fn set_muted(&mut self, id: SharedString, muted: bool, cx: &mut Context<Self>) {
         // A mute or unmute by hand replaces a timed one.
         self.set_mute_end(&id, None, cx);
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::SetChannelNotifications {
-                channel_id: id.to_string(),
-                props: std::collections::HashMap::from([(
-                    "mark_unread".to_string(),
-                    if muted { "mention" } else { "all" }.to_string(),
-                )]),
-            });
-        }
+        self.send(matty_sync::Command::SetChannelNotifications {
+            channel_id: id.to_string(),
+            props: std::collections::HashMap::from([(
+                "mark_unread".to_string(),
+                if muted { "mention" } else { "all" }.to_string(),
+            )]),
+        });
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.set_muted(&id, muted, cx));
         if self.shown_channel(cx).as_ref() == Some(&id) {
@@ -6174,12 +6063,10 @@ impl MainWindow {
         until: Option<i64>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::MuteCategory {
-                category_id: id.to_string(),
-                muted,
-            });
-        }
+        self.send(matty_sync::Command::MuteCategory {
+            category_id: id.to_string(),
+            muted,
+        });
         let id = id.to_string();
         let known = self.settings.read(cx).get().category_mute_end(&id);
         if known.is_some() || until.is_some() {
@@ -6212,11 +6099,9 @@ impl MainWindow {
             None if expiries.remove(id).is_none() => return,
             None => {}
         }
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::SetPreferences {
-                preferences: vec![crate::timed_mute::preference(id, until)],
-            });
-        }
+        self.send(matty_sync::Command::SetPreferences {
+            preferences: vec![crate::timed_mute::preference(id, until)],
+        });
         cx.set_global(MuteExpiries(expiries));
         self.time_next_unmute(cx);
     }
@@ -6318,11 +6203,9 @@ impl MainWindow {
     fn close_direct(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         // A held switch first shows the channel it switches to.
         self.end_pending_open(window, cx);
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::CloseDirect {
-                channel_id: id.to_string(),
-            });
-        }
+        self.send(matty_sync::Command::CloseDirect {
+            channel_id: id.to_string(),
+        });
         let mut model = self.sidebar.read(cx).model().clone();
         let closed: Vec<crate::sidebar::ChannelRow> = model
             .categories
@@ -6372,11 +6255,9 @@ impl MainWindow {
         let note_key = crate::user_notes::channel_key(&id);
         let note = crate::user_notes::note(&note_key, cx);
         crate::user_notes::set(&note_key, "", cx);
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::LeaveChannel {
-                channel_id: id.to_string(),
-            });
-        }
+        self.send(matty_sync::Command::LeaveChannel {
+            channel_id: id.to_string(),
+        });
         self.offer_rejoin(&id, note, cx);
         self.drop_channel(id, window, cx);
     }
@@ -6437,11 +6318,9 @@ impl MainWindow {
     /// Archives the channel (#208); like leaving, it goes from the sidebar
     /// at once.
     fn archive_channel(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::ArchiveChannel {
-                channel_id: id.to_string(),
-            });
-        }
+        self.send(matty_sync::Command::ArchiveChannel {
+            channel_id: id.to_string(),
+        });
         self.drop_channel(id, window, cx);
     }
 
@@ -6865,8 +6744,8 @@ impl MainWindow {
     ) {
         if let Some(id) = self.direct_channel(&user_id, cx) {
             self.open_in_focused_pane(id, window, cx);
-        } else if let Some(live) = &self.live {
-            live.send(matty_sync::Command::OpenDirect {
+        } else {
+            self.send(matty_sync::Command::OpenDirect {
                 user_ids: vec![user_id.to_string()],
             });
         }
@@ -6955,13 +6834,7 @@ impl MainWindow {
             }
             ChannelEvent::Notice(text) => {
                 let text = text.clone();
-                self.toasts.update(cx, |toasts, cx| {
-                    toasts.push(
-                        "channel-notice",
-                        Notice::new(text).timeout(std::time::Duration::from_secs(4)),
-                        cx,
-                    );
-                });
+                self.toast("channel-notice", text, 4, cx);
             }
             ChannelEvent::OpenPinned => self.show_pinned(cx),
             ChannelEvent::HoldForOnline(text) => {
@@ -7171,12 +7044,10 @@ impl MainWindow {
                 self.acknowledge(post, *acknowledged, cx)
             }
             ChannelEvent::ToggleReaction { post, emoji } => {
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::ToggleReaction {
-                        post_id: post.to_string(),
-                        emoji_name: crate::transcript::emoji_name(emoji),
-                    });
-                }
+                self.send(matty_sync::Command::ToggleReaction {
+                    post_id: post.to_string(),
+                    emoji_name: crate::transcript::emoji_name(emoji),
+                });
             }
             ChannelEvent::Delete(post) => {
                 if let Some(live) = &self.live {
@@ -7347,11 +7218,9 @@ impl MainWindow {
             }
             ChannelEvent::InvitePeople => self.invite_to_current_team(window, cx),
             ChannelEvent::GroupMembers(group_id) => {
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::GroupMembers {
-                        group_id: group_id.clone(),
-                    });
-                }
+                self.send(matty_sync::Command::GroupMembers {
+                    group_id: group_id.clone(),
+                });
             }
             ChannelEvent::AddMembers(people) => {
                 if let (Some(live), Some(id)) = (&self.live, &here) {
@@ -7540,19 +7409,15 @@ impl MainWindow {
                 }
             }
             ChannelEvent::Retry(post) => {
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::Retry {
-                        pending_post_id: post.to_string(),
-                    });
-                }
+                self.send(matty_sync::Command::Retry {
+                    pending_post_id: post.to_string(),
+                });
             }
             ChannelEvent::Discard(post) => {
                 crate::nudges::cancel(post, cx);
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::Discard {
-                        pending_post_id: post.to_string(),
-                    });
-                }
+                self.send(matty_sync::Command::Discard {
+                    pending_post_id: post.to_string(),
+                });
             }
             ChannelEvent::ToggleSave(post) => {
                 if let Some(live) = self.live.as_mut() {
@@ -7585,11 +7450,9 @@ impl MainWindow {
             }
             ChannelEvent::Slash(request) => self.slash(request, window, cx),
             ChannelEvent::RemoveLinkPreview(post) => {
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::RemoveLinkPreview {
-                        post_id: post.to_string(),
-                    });
-                }
+                self.send(matty_sync::Command::RemoveLinkPreview {
+                    post_id: post.to_string(),
+                });
             }
             ChannelEvent::PostAction(choice) => {
                 if let Some(live) = &mut self.live {
@@ -7675,13 +7538,7 @@ impl MainWindow {
             }
             RightPaneEvent::Notice(text) => {
                 let text = text.clone();
-                self.toasts.update(cx, |toasts, cx| {
-                    toasts.push(
-                        "channel-notice",
-                        Notice::new(text).timeout(std::time::Duration::from_secs(4)),
-                        cx,
-                    );
-                });
+                self.toast("channel-notice", text, 4, cx);
             }
             RightPaneEvent::Offline(action) => self.say_offline(action, cx),
             RightPaneEvent::Close if pane == self.threads.read(cx).detail() => {
@@ -7704,13 +7561,7 @@ impl MainWindow {
                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(found.0.join(", ")));
                 }
                 let text = thread_emails_notice(&found, *partial);
-                self.toasts.update(cx, |toasts, cx| {
-                    toasts.push(
-                        "channel-notice",
-                        Notice::new(text).timeout(std::time::Duration::from_secs(4)),
-                        cx,
-                    );
-                });
+                self.toast("channel-notice", text, 4, cx);
             }
             RightPaneEvent::MentionPeople { ids, partial } => {
                 let Some(live) = self.live.as_ref() else {
@@ -7728,13 +7579,7 @@ impl MainWindow {
                     None => Some(crate::t!("notice-mention-nobody")),
                 };
                 if let Some(text) = notice {
-                    self.toasts.update(cx, |toasts, cx| {
-                        toasts.push(
-                            "channel-notice",
-                            Notice::new(text).timeout(std::time::Duration::from_secs(4)),
-                            cx,
-                        );
-                    });
+                    self.toast("channel-notice", text, 4, cx);
                 }
             }
             RightPaneEvent::SaveMentionList { name, ids, partial } => {
@@ -7892,11 +7737,9 @@ impl MainWindow {
             }
             // Those that tell the server go to the channel they name.
             RightPaneEvent::Unarchive(id) => {
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::UnarchiveChannel {
-                        channel_id: id.to_string(),
-                    });
-                }
+                self.send(matty_sync::Command::UnarchiveChannel {
+                    channel_id: id.to_string(),
+                });
             }
             RightPaneEvent::RemoveMember {
                 channel_id,
@@ -7963,15 +7806,13 @@ impl MainWindow {
             RightPaneEvent::ToggleMute { channel, muted } => {
                 let muted = *muted;
                 self.set_mute_end(channel, None, cx);
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::SetChannelNotifications {
-                        channel_id: channel.to_string(),
-                        props: std::collections::HashMap::from([(
-                            "mark_unread".to_string(),
-                            if muted { "mention" } else { "all" }.to_string(),
-                        )]),
-                    });
-                }
+                self.send(matty_sync::Command::SetChannelNotifications {
+                    channel_id: channel.to_string(),
+                    props: std::collections::HashMap::from([(
+                        "mark_unread".to_string(),
+                        if muted { "mention" } else { "all" }.to_string(),
+                    )]),
+                });
                 if let Some(view) = self.info_view(channel, cx) {
                     view.update(cx, |view, cx| view.set_muted(muted, cx));
                 }
@@ -8134,11 +7975,9 @@ impl MainWindow {
                 }
             }
             RightPaneEvent::Retry(post) => {
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::Retry {
-                        pending_post_id: post.to_string(),
-                    });
-                }
+                self.send(matty_sync::Command::Retry {
+                    pending_post_id: post.to_string(),
+                });
             }
             RightPaneEvent::SaveEdit {
                 post,
@@ -8157,21 +7996,17 @@ impl MainWindow {
             }
             RightPaneEvent::Discard(post) => {
                 crate::nudges::cancel(post, cx);
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::Discard {
-                        pending_post_id: post.to_string(),
-                    });
-                }
+                self.send(matty_sync::Command::Discard {
+                    pending_post_id: post.to_string(),
+                });
             }
             RightPaneEvent::ToggleReaction { post, emoji } => {
                 // Before #620 this fell through: a reaction from the
                 // thread pane never reached the server.
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::ToggleReaction {
-                        post_id: post.to_string(),
-                        emoji_name: crate::transcript::emoji_name(emoji),
-                    });
-                }
+                self.send(matty_sync::Command::ToggleReaction {
+                    post_id: post.to_string(),
+                    emoji_name: crate::transcript::emoji_name(emoji),
+                });
             }
             RightPaneEvent::OpenThread(root) => self.open_thread(root.clone(), cx),
             RightPaneEvent::Back => {
@@ -8191,11 +8026,9 @@ impl MainWindow {
             }
             RightPaneEvent::Slash(request) => self.slash(request, window, cx),
             RightPaneEvent::RemoveLinkPreview(post) => {
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::RemoveLinkPreview {
-                        post_id: post.to_string(),
-                    });
-                }
+                self.send(matty_sync::Command::RemoveLinkPreview {
+                    post_id: post.to_string(),
+                });
             }
             RightPaneEvent::PostAction(choice) => {
                 if let Some(live) = &mut self.live {
@@ -8361,14 +8194,12 @@ impl MainWindow {
         self.right_pane
             .update(cx, |pane, cx| pane.type_search(scope.into(), window, cx));
         if left_out > 0 {
-            self.toasts.update(cx, |toasts, cx| {
-                toasts.push(
-                    "search-category",
-                    Notice::new(crate::t!("notice-search-category-cut", count = left_out))
-                        .timeout(std::time::Duration::from_secs(5)),
-                    cx,
-                );
-            });
+            self.toast(
+                "search-category",
+                crate::t!("notice-search-category-cut", count = left_out),
+                5,
+                cx,
+            );
         }
     }
 
@@ -8731,17 +8562,15 @@ impl MainWindow {
             self.right_pane_open = false;
             self.end_peek();
             let keys = actions::shortcut_for("Focus mode");
-            self.toasts.update(cx, |toasts, cx| {
-                toasts.push(
-                    "focus-mode",
-                    Notice::new(match keys {
-                        Some(keys) => crate::t!("focus-mode-on", keys = keys.to_string()),
-                        None => crate::t!("focus-mode-on-plain"),
-                    })
-                    .timeout(std::time::Duration::from_secs(4)),
-                    cx,
-                );
-            });
+            self.toast(
+                "focus-mode",
+                match keys {
+                    Some(keys) => crate::t!("focus-mode-on", keys = keys.to_string()),
+                    None => crate::t!("focus-mode-on-plain"),
+                },
+                4,
+                cx,
+            );
         }
         // The composer keeps the caret, whatever was focused in the parts
         // that hid.
@@ -9471,9 +9300,7 @@ impl MainWindow {
     /// The offline banner's Retry now: the socket redials at once and the
     /// banner shows the attempt (#162).
     fn retry_connection(&mut self, cx: &mut Context<Self>) {
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::Reconnect);
-        }
+        self.send(matty_sync::Command::Reconnect);
         self.set_connection(ConnectionState::Reconnecting { attempt: 1 }, cx);
         // Asked for, so the attempt shows at once, grace or not.
         if self.banner == ConnectionState::Online && self.connection != ConnectionState::Online {
@@ -9515,20 +9342,17 @@ impl MainWindow {
                 .h(theme.space(8.))
                 .pr(scaled(&theme, metrics::GUTTER))
                 .pl(std::mem::take(inset).max(scaled(&theme, metrics::GUTTER)))
-                .flex()
-                .items_center()
-                .justify_center()
+                .centered()
                 .gap(theme.space(2.))
                 .bg(theme.colors.muted)
                 .border_b(style::hairline())
                 .border_color(theme.colors.border)
-                .type_style(style::UI, &theme)
-                .text_color(theme.colors.foreground)
-                .child(
-                    lucide(LucideIcon::ScreenShare)
-                        .size(scaled(&theme, metrics::ICON_SMALL))
-                        .text_color(theme.colors.muted_foreground),
-                )
+                .text(style::UI, theme.colors.foreground, &theme)
+                .child(muted_icon(
+                    LucideIcon::ScreenShare,
+                    metrics::ICON_SMALL,
+                    &theme,
+                ))
                 .child(div().min_w_0().truncate().child({
                     let direct = self.settings.read(cx).get().sharing_hides_direct;
                     match (self.sharing_holds(cx), direct) {
@@ -9594,15 +9418,12 @@ impl MainWindow {
         });
         let text = announcement.text.clone();
         Some(
-            div()
+            row(&theme, 2.)
                 .id("announcement")
                 .flex_shrink_0()
                 .min_h(theme.space(8.))
                 .pr(scaled(&theme, metrics::GUTTER))
                 .pl(std::mem::take(inset).max(scaled(&theme, metrics::GUTTER)))
-                .flex()
-                .items_center()
-                .gap(theme.space(2.))
                 .bg(background)
                 .text_color(foreground)
                 .type_style(style::UI, &theme)
@@ -9613,8 +9434,7 @@ impl MainWindow {
                 )
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
+                        .fill_w()
                         .flex()
                         .justify_center()
                         .max_h(theme.space(16.))
@@ -9623,10 +9443,7 @@ impl MainWindow {
                 )
                 .when(announcement.dismissible, |bar| {
                     bar.child(
-                        Button::new("announcement.close")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::IconSm)
-                            .aria_label("Close announcement")
+                        ghost_icon("announcement.close", "Close announcement")
                             .child(
                                 lucide(LucideIcon::X)
                                     .size(scaled(&theme, metrics::ICON_SMALL))
@@ -9695,9 +9512,7 @@ impl MainWindow {
             .h(theme.space(8.))
             .pr(scaled(&theme, metrics::GUTTER))
             .pl((*inset).max(scaled(&theme, metrics::GUTTER)))
-            .flex()
-            .items_center()
-            .justify_center()
+            .centered()
             .gap(theme.space(2.))
             .bg(if offline {
                 theme.colors.destructive.opacity(0.08)
@@ -9706,8 +9521,7 @@ impl MainWindow {
             })
             .border_b(style::hairline())
             .border_color(theme.colors.border)
-            .type_style(style::UI, &theme)
-            .text_color(foreground)
+            .text(style::UI, foreground, &theme)
             .child(div().flex_shrink_0().flex().child(icon))
             // In a narrow window the words give way, so the button after
             // them stays on screen.
@@ -10139,11 +9953,7 @@ impl MainWindow {
                 .label(crate::t!("mark-all-read-quiet"))
             })
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
                         alert_dialog_cancel("mark-all-read.cancel")
                             .variant(ButtonVariant::Outline)
@@ -10188,11 +9998,7 @@ impl MainWindow {
                     .child(crate::t!("close-read-detail")),
             )
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
                         alert_dialog_cancel("close-read.cancel")
                             .variant(ButtonVariant::Outline)
@@ -10326,11 +10132,7 @@ impl MainWindow {
                 .label(crate::t!("reset-status-quiet"))
             })
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
                         alert_dialog_cancel("reset-status.cancel")
                             .variant(ButtonVariant::Outline)
@@ -10885,14 +10687,7 @@ impl MainWindow {
         });
         self.channel
             .update(cx, |channel, cx| channel.rebuild_header_menu(cx));
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "notify-only-off",
-                Notice::new(crate::t!("chan-notify-only-off"))
-                    .timeout(std::time::Duration::from_secs(8)),
-                cx,
-            );
-        });
+        self.toast("notify-only-off", crate::t!("chan-notify-only-off"), 8, cx);
     }
 
     /// Once a day on this computer, one notification for the saved
@@ -11011,13 +10806,7 @@ impl MainWindow {
             }
         };
         if let Some(text) = notice {
-            self.toasts.update(cx, |toasts, cx| {
-                toasts.push(
-                    "channel-notice",
-                    Notice::new(text).timeout(std::time::Duration::from_secs(4)),
-                    cx,
-                );
-            });
+            self.toast("channel-notice", text, 4, cx);
         }
     }
 
@@ -11134,13 +10923,7 @@ impl MainWindow {
             store.update(cx, |s| crate::memos::add(&mut s.memos, memo))
         });
         self.time_memos(cx);
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "memo-snoozed",
-                Notice::new(crate::t!("memo-snoozed")).timeout(std::time::Duration::from_secs(4)),
-                cx,
-            );
-        });
+        self.toast("memo-snoozed", crate::t!("memo-snoozed"), 4, cx);
     }
 
     /// Opens "Remind me in a while" (#1700).
@@ -11265,14 +11048,12 @@ impl MainWindow {
         self.time_nudges(cx);
         let clock = self.settings.read(cx).get().clock;
         let when = crate::scheduled::when_label(request.due_ms, &crate::clock::now(), clock);
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                format!("nudge.{post}"),
-                Notice::new(crate::t!("nudge-set", when = when.to_string()))
-                    .timeout(std::time::Duration::from_secs(4)),
-                cx,
-            );
-        });
+        self.toast(
+            format!("nudge.{post}"),
+            crate::t!("nudge-set", when = when.to_string()),
+            4,
+            cx,
+        );
     }
 
     /// Stops waiting on the messages `arrival`, from someone else,
@@ -11414,14 +11195,12 @@ impl MainWindow {
             store.update(cx, |s| crate::nudges::add(&mut s.nudges, nudge))
         });
         self.time_nudges(cx);
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "nudge-again",
-                Notice::new(crate::t!("nudge-set", when = when.to_string()))
-                    .timeout(std::time::Duration::from_secs(4)),
-                cx,
-            );
-        });
+        self.toast(
+            "nudge-again",
+            crate::t!("nudge-set", when = when.to_string()),
+            4,
+            cx,
+        );
     }
 
     /// Undo send (#1489): when the user wants a moment to take a message
@@ -11467,14 +11246,7 @@ impl MainWindow {
                             if web_time::Instant::now() < deadline {
                                 this.undo_send(&held, &channel, &root, &text, window, cx);
                             } else {
-                                this.toasts.update(cx, |toasts, cx| {
-                                    toasts.push(
-                                        "undo-send-late",
-                                        Notice::new(crate::t!("undo-send-late"))
-                                            .timeout(std::time::Duration::from_secs(4)),
-                                        cx,
-                                    );
-                                });
+                                this.toast("undo-send-late", crate::t!("undo-send-late"), 4, cx);
                             }
                         })
                         .ok();
@@ -11522,14 +11294,7 @@ impl MainWindow {
         };
         if !put_back {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.to_string()));
-            self.toasts.update(cx, |toasts, cx| {
-                toasts.push(
-                    "undo-send-copied",
-                    Notice::new(crate::t!("undo-send-copied"))
-                        .timeout(std::time::Duration::from_secs(4)),
-                    cx,
-                );
-            });
+            self.toast("undo-send-copied", crate::t!("undo-send-copied"), 4, cx);
         }
     }
 
@@ -11726,13 +11491,7 @@ impl MainWindow {
         let account = self.nudge_account(cx);
         let live = self.live.as_ref();
         if let Some(notice) = crate::send_online::keep(view, text, how, account, live, window, cx) {
-            self.toasts.update(cx, |toasts, cx| {
-                toasts.push(
-                    "kept-text",
-                    Notice::new(notice).timeout(std::time::Duration::from_secs(4)),
-                    cx,
-                );
-            });
+            self.toast("kept-text", notice, 4, cx);
         }
         self.text_kept(cx);
     }
@@ -11788,20 +11547,12 @@ impl MainWindow {
         } else {
             crate::t!("chan-held-sent", count = taken.len(), name = name)
         };
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "held-sent",
-                Notice::new(text).timeout(std::time::Duration::from_secs(6)),
-                cx,
-            );
-        });
+        self.toast("held-sent", text, 6, cx);
     }
 
     /// Sends plain `text` to `channel_id`, as the composer would.
     fn send_text(&self, channel_id: &str, text: &str) {
-        if let Some(live) = &self.live {
-            live.send(crate::send_online::send_command(channel_id, text));
-        }
+        self.send(crate::send_online::send_command(channel_id, text));
     }
 
     /// `user_id` is online: if the user asked to hear about it, says so
@@ -11820,11 +11571,9 @@ impl MainWindow {
             return;
         };
         crate::online_watch::forget(user_id, cx);
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::DeletePreferences {
-                preferences: vec![crate::online_watch::preference(user_id)],
-            });
-        }
+        self.send(matty_sync::Command::DeletePreferences {
+            preferences: vec![crate::online_watch::preference(user_id)],
+        });
         let notification = matty_notify::Notification {
             title: crate::t!(
                 "online-watch-title",
@@ -12054,9 +11803,7 @@ impl MainWindow {
                             let command = || matty_sync::Command::SetCustomStatus {
                                 status: Some(status.clone()),
                             };
-                            if let Some(live) = &this.live {
-                                live.send(command());
-                            }
+                            this.send(command());
                             if this.settings.read(cx).get().status_everywhere {
                                 this.tell_other_servers(command, cx);
                             }
@@ -12127,12 +11874,10 @@ impl MainWindow {
                 channel_id,
                 user_ids,
             } if external => {
-                if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::AddMembers {
-                        channel_id,
-                        user_ids,
-                    });
-                }
+                self.send(matty_sync::Command::AddMembers {
+                    channel_id,
+                    user_ids,
+                });
             }
             LinkTarget::AddToChannel { .. } => {}
             LinkTarget::Hashtag(tag) => self.search(format!("#{tag}").into(), window, cx),
@@ -12166,9 +11911,7 @@ impl MainWindow {
     ) {
         self.team_members
             .update(cx, |view, cx| view.open_group(&group, window, cx));
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::GroupMembers { group_id: group.id });
-        }
+        self.send(matty_sync::Command::GroupMembers { group_id: group.id });
     }
 
     /// The group editor (#1068): a new group, or `group` with its `people`.
@@ -13057,8 +12800,7 @@ impl Render for MainWindow {
                     .terms_page(cx)
                     .unwrap_or_else(|| div().into_any_element()),
                 Some(login) => div()
-                    .flex_1()
-                    .min_h_0()
+                    .fill_h()
                     .w_full()
                     .child(login.clone())
                     .into_any_element(),
@@ -13066,14 +12808,13 @@ impl Render for MainWindow {
                 // right pane, so a drag can select text across messages and
                 // Cmd/Ctrl+C copies it in reading order (PLAN §4.2).
                 None => div()
-                    .flex_1()
-                    .min_h_0()
+                    .fill_h()
                     .w_full()
                     .relative()
                     .child(
                         selection_root("window.selection")
                             .flex()
-                            .child(div().flex_1().min_w_0().h_full().child(frame)),
+                            .child(div().fill_w().h_full().child(frame)),
                     )
                     .children(peek)
                     .into_any_element(),

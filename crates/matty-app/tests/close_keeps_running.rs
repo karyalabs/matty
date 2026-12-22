@@ -5,19 +5,10 @@
 //! arrived while it was closed.
 #![allow(clippy::unwrap_used)]
 
-use gpui_kit::{AnyView, IntoElement, Render, TestAppContext, VisualTestContext};
+mod common;
 
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
+use common::Root;
+use gpui_kit::{TestAppContext, VisualTestContext};
 
 fn open(cx: &mut TestAppContext) -> (VisualTestContext, std::rc::Rc<std::cell::Cell<usize>>) {
     matty_app::preview::set("1".into());

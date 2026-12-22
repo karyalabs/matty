@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 
 use crate::menu_commands;
-use crate::style::{self, Palette, TypeStyleExt as _, metrics, scaled};
+use crate::style::{self, Palette, TypeStyleExt as _, id, metrics, outline_sm, scaled};
 use crate::t;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
@@ -68,11 +68,12 @@ struct OutOfView {
 }
 
 /// A user's presence, as Mattermost reports it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Presence {
     Online,
     Away,
     Dnd,
+    #[default]
     Offline,
     /// The server's `ooo`: an automatic reply is on (#979). Only the
     /// server sets it.
@@ -80,12 +81,17 @@ pub enum Presence {
 }
 
 /// What a sidebar row points at, which decides its icon.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum ChannelKind {
+    #[default]
     Public,
     Private,
-    Direct { presence: Presence },
-    Group { members: usize },
+    Direct {
+        presence: Presence,
+    },
+    Group {
+        members: usize,
+    },
 }
 
 impl ChannelKind {
@@ -873,7 +879,7 @@ fn out_of_view(
 
 /// A stable element id from a prefix and a server id.
 fn element_id(prefix: &str, id: &SharedString) -> gpui_kit::ElementId {
-    gpui_kit::ElementId::Name(format!("{prefix}.{id}").into())
+    id!("{prefix}.{id}")
 }
 
 /// What the sidebar asks the window to do.
@@ -2323,8 +2329,7 @@ impl SidebarView {
             .size(ButtonSize::Sm)
             .aria_label(t!("sidebar-team-menu"))
             .px(theme.space(2.))
-            .type_style(style::TITLE, &theme)
-            .text_color(theme.colors.sidebar_foreground)
+            .text(style::TITLE, theme.colors.sidebar_foreground, &theme)
             .child(self.team_name.clone())
             .child(
                 lucide(LucideIcon::ChevronDown)
@@ -2381,8 +2386,7 @@ impl SidebarView {
                     .items_center()
                     .child(
                         crate::chrome::exclude_from_drag(div())
-                            .flex_1()
-                            .min_w_0()
+                            .fill_w()
                             .flex()
                             .child(server),
                     )
@@ -2423,8 +2427,7 @@ impl SidebarView {
             .on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(crate::actions::QuickSwitcher), cx)
             })
-            .flex_1()
-            .min_w_0()
+            .fill_w()
             .h(height)
             .pl(theme.space(2.))
             .pr(theme.space(1.))
@@ -2442,8 +2445,7 @@ impl SidebarView {
             )
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .fill_w()
                     .truncate()
                     .text_left()
                     .child(t!("sidebar-jump")),
@@ -2511,20 +2513,16 @@ impl SidebarView {
                         .debug_selector(|| "sidebar.filter.dot".into()),
                 )
             });
-        div()
+        style::row(&theme, 1.5)
             .px(scaled(&theme, 10.))
             .pb(theme.space(2.))
-            .flex()
-            .items_center()
-            .gap(theme.space(1.5))
             .child(
                 style::tipped(
                     "sidebar.jump.tip",
                     crate::actions::tooltip_text(&t!("sidebar-jump-tip"), "Quick switcher"),
                     jump.w_full(),
                 )
-                .flex_1()
-                .min_w_0(),
+                .fill_w(),
             )
             .child(style::tipped("sidebar.filter.tip", filter_tip, filter))
     }
@@ -2588,23 +2586,14 @@ impl SidebarView {
                     .size(scaled(&theme, metrics::ICON))
                     .text_color(theme.colors.sidebar_muted_foreground()),
             );
-        div()
+        style::row(&theme, 0.5)
             .h(scaled(&theme, 48.))
             .w_full()
-            .flex()
-            .items_center()
-            .gap(theme.space(0.5))
             .pl(theme.space(2.))
             .pr(theme.space(2.))
             .border_t_1()
             .border_color(theme.colors.sidebar_border)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .children(self.account.clone()),
-            )
+            .child(div().fill_w().flex().children(self.account.clone()))
             .child(style::tipped(
                 "sidebar.settings.tip",
                 crate::actions::tooltip_text(&t!("sidebar-settings"), "Settings"),
@@ -2659,12 +2648,7 @@ impl SidebarView {
             .text_color(theme.colors.primary_foreground),
         )
         .child(label);
-        div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .h(scaled(&theme, PILL_ROOM))
-            .child(pill)
+        div().centered().h(scaled(&theme, PILL_ROOM)).child(pill)
     }
 
     /// Records where an unread row painted, in the tree's content space.
@@ -2762,27 +2746,16 @@ impl SidebarView {
         } else {
             t!("sidebar-peek-unread")
         };
-        let header = div()
-            .flex()
-            .items_center()
-            .gap(theme.space(2.))
+        let header = style::row(&theme, 2.)
             .child(Self::row_icon(row, &theme, theme.colors.popover, false, cx))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .fill_w()
                     .truncate()
-                    .type_style(style::UI_STRONG, &theme)
-                    .text_color(theme.colors.popover_foreground)
+                    .text(style::UI_STRONG, theme.colors.popover_foreground, &theme)
                     .child(row.name.clone()),
             )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(note),
-            );
+            .child(div().flex_shrink_0().muted(&theme).child(note));
         let posts = posts.iter().map(|post| {
             let initial = post.author.to_string();
             div()
@@ -2802,8 +2775,7 @@ impl SidebarView {
                 })
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
+                        .fill_w()
                         .flex()
                         .flex_col()
                         .child(
@@ -2822,15 +2794,13 @@ impl SidebarView {
                                 .child(
                                     div()
                                         .flex_shrink_0()
-                                        .type_style(style::META, &theme)
-                                        .text_color(theme.colors.muted_foreground)
+                                        .muted(&theme)
                                         .child(clock.format(post.time)),
                                 ),
                         )
                         .child(
                             div()
-                                .type_style(style::UI, &theme)
-                                .text_color(theme.colors.popover_foreground)
+                                .text(style::UI, theme.colors.popover_foreground, &theme)
                                 .line_clamp(3)
                                 // One paragraph: the clamp counts lines, not
                                 // the gaps between them.
@@ -2849,13 +2819,9 @@ impl SidebarView {
             .justify_end()
             .gap(theme.space(2.))
             .child(
-                Button::new("sidebar.peek.read")
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
-                    .label(t!("sidebar-peek-read"))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(SidebarEvent::MarkRead(read.clone()))
-                    })),
+                outline_sm("sidebar.peek.read", t!("sidebar-peek-read")).on_click(
+                    cx.listener(move |_, _, _, cx| cx.emit(SidebarEvent::MarkRead(read.clone()))),
+                ),
             )
             .child(
                 Button::new("sidebar.peek.open")
@@ -2960,9 +2926,7 @@ impl SidebarView {
     fn draft_icon(theme: &UiTheme) -> impl IntoElement + use<> {
         div()
             .size(scaled(theme, metrics::ROW_SLOT))
-            .flex()
-            .items_center()
-            .justify_center()
+            .centered()
             .child(
                 lucide(LucideIcon::Pencil)
                     .size(scaled(theme, metrics::ICON))
@@ -2989,13 +2953,7 @@ impl SidebarView {
             theme.colors.sidebar_muted_foreground()
         };
         let boxed = |inner: gpui_kit::AnyElement| {
-            div()
-                .size(slot)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(inner)
-                .into_any_element()
+            div().size(slot).centered().child(inner).into_any_element()
         };
         match &row.kind {
             ChannelKind::Public | ChannelKind::Private if row.shared => boxed(
@@ -3021,9 +2979,7 @@ impl SidebarView {
                     .size(icon_size)
                     .rounded(theme.radius.sm)
                     .bg(theme.colors.sidebar_accent)
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .centered()
                     .text_size(theme.text(10.))
                     .line_height(theme.text(10.))
                     .font_weight(gpui_kit::FontWeight::MEDIUM)
@@ -3180,10 +3136,7 @@ impl SidebarView {
             let hint: Option<SharedString> = until;
             item = item
                 .label_suffix(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(1.5))
+                    style::row(&theme, 1.5)
                         .child(crate::custom_status::emoji(
                             &status.emoji,
                             scaled(&theme, metrics::ICON_SMALL),
@@ -3271,10 +3224,7 @@ impl SidebarView {
         // where the options button takes their place, as in Mattermost.
         if !trailing.is_empty() {
             item = item.trailing(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(1.5))
+                style::row(&theme, 1.5)
                     .group_hover(ROW_GROUP, |style| style.invisible())
                     .children(trailing),
             );
@@ -3387,9 +3337,7 @@ impl SidebarView {
                 .icon(
                     div()
                         .size(scaled(&theme, metrics::ROW_SLOT))
-                        .flex()
-                        .items_center()
-                        .justify_center()
+                        .centered()
                         .child(
                             lucide(glyph)
                                 .size(scaled(&theme, metrics::ICON))
@@ -3518,8 +3466,7 @@ impl SidebarView {
             .items_center()
             .justify_start()
             .gap(theme.space(1.))
-            .type_style(SECTION, &theme)
-            .text_color(theme.colors.sidebar_muted_foreground())
+            .text(SECTION, theme.colors.sidebar_muted_foreground(), &theme)
             // Alt+click folds or opens every category at once (#1549), as
             // Slack does with its sections.
             .on_click(
@@ -3921,8 +3868,7 @@ impl Render for SidebarView {
                                 .px(theme.space(2.))
                                 .flex()
                                 .items_center()
-                                .type_style(SECTION, &theme)
-                                .text_color(theme.colors.sidebar_muted_foreground())
+                                .text(SECTION, theme.colors.sidebar_muted_foreground(), &theme)
                                 .child(label),
                         )
                         .children((0..rows).map(|row| sidebar_menu_skeleton(row % 2 == 0, cx))),

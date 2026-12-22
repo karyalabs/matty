@@ -30,7 +30,10 @@ use crate::post_row::{self, PostHost, RowParts, post_message};
 use crate::profile::{ProfileActions, UserProfile, profile_card, profile_pane};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
 use crate::sidebar::{ChannelKind, Presence};
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{
+    self, TypeStyleExt as _, actions_row, col, ghost_icon, ghost_sm, id, link_sm, link_xs, metrics,
+    muted_icon, outline, outline_sm, row, scaled,
+};
 use crate::t;
 use crate::ui::{
     alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
@@ -66,7 +69,7 @@ const EDIT_UPLOAD_PREFIX: &str = "thread-upload-edit";
 type VersionChanges = std::rc::Rc<Vec<(matty_markdown::Change, String)>>;
 
 /// A thread: its root post and the replies loaded for it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadModel {
     /// The thread's channel, where its reply draft belongs.
     pub channel_id: SharedString,
@@ -3512,12 +3515,6 @@ impl RightPaneView {
         let now = crate::channel::now_ms();
         let (time, day, date, continues) = crate::channel::outgoing_stamp(&thread.replies, now);
         let reply = Post {
-            ai_generated: None,
-            burn: None,
-            remote: false,
-            webhook: None,
-            tag: None,
-            author_status: None,
             created_ms: now,
             id: format!("{root}-pending-{seq}").into(),
             author: me.clone(),
@@ -3527,26 +3524,12 @@ impl RightPaneView {
             day,
             date,
             body: body.clone(),
-            reactions: vec![],
-            mentions_me: false,
-            channel_mentions: Default::default(),
-            own_mentions: Default::default(),
-            edited: false,
-            edited_since_read: false,
             continues,
             mine: true,
-            saved: false,
-            pinned: false,
             status: PostStatus::outgoing(),
-            not_sent: None,
-            replies: None,
-            follow_message: None,
             root_id: root.clone(),
-            reply_to: None,
             files,
-            embeds: vec![],
-            image_sizes: vec![],
-            priority: None,
+            ..Default::default()
         };
         // A reply answers the mentions of the user in the thread so far
         // (#1643): they move to Recent mentions' Handled tab.
@@ -4149,9 +4132,7 @@ impl RightPaneView {
                 )
             });
         div()
-            .id(gpui_kit::ElementId::Name(
-                format!("thread.{id}.{slot}.click").into(),
-            ))
+            .id(id!("thread.{id}.{slot}.click"))
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(popover)
             .into_any_element()
@@ -4542,29 +4523,21 @@ impl RightPaneView {
         let theme = UiTheme::read(cx).clone();
         let shown = name.to_string();
         Some(
-            div()
+            row(&theme, 1.)
                 .px(theme.space(4.))
                 .pb(theme.space(1.))
-                .flex()
-                .items_center()
-                .gap(theme.space(1.))
                 .child(
                     div()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
+                        .muted(&theme)
                         .child(t!("pane-saved-only", channel = shown.clone())),
                 )
                 .child(
-                    Button::new("right-pane.saved-in.clear")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::IconSm)
-                        .aria_label(t!("pane-saved-only-clear", channel = shown))
-                        .child(
-                            lucide(LucideIcon::X)
-                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                .text_color(theme.colors.muted_foreground),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.set_saved_in(None, cx))),
+                    ghost_icon(
+                        "right-pane.saved-in.clear",
+                        t!("pane-saved-only-clear", channel = shown),
+                    )
+                    .child(muted_icon(LucideIcon::X, metrics::ICON_SMALL, &theme))
+                    .on_click(cx.listener(|this, _, _, cx| this.set_saved_in(None, cx))),
                 ),
         )
     }
@@ -5193,9 +5166,7 @@ impl RightPaneView {
             return div().into_any_element();
         }
         let row = div()
-            .flex()
-            .items_center()
-            .justify_center()
+            .centered()
             .gap(theme.space(2.))
             .px(theme.space(4.))
             .py(theme.space(3.))
@@ -5218,18 +5189,16 @@ impl RightPaneView {
                     div()
                         .debug_selector(|| "right-pane.older.retry".into())
                         .child(
-                            Button::new("right-pane.older.retry")
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::Sm)
-                                .label(t!("pane-older-retry"))
-                                .on_click(cx.listener(|this, _, _, cx| {
+                            ghost_sm("right-pane.older.retry", t!("pane-older-retry")).on_click(
+                                cx.listener(|this, _, _, cx| {
                                     if let Some(RightPaneContent::Thread(thread)) =
                                         &mut this.content
                                     {
                                         std::rc::Rc::make_mut(thread).failed_older = false;
                                     }
                                     this.request_older(cx);
-                                })),
+                                }),
+                            ),
                         ),
                 )
                 .into_any_element()
@@ -5598,8 +5567,7 @@ impl RightPaneView {
                 .child(
                     div()
                         .flex_1()
-                        .type_style(style::BODY, &theme)
-                        .text_color(theme.colors.foreground)
+                        .text(style::BODY, theme.colors.foreground, &theme)
                         .child(t!("chan-picked", count = count)),
                 )
                 .child(
@@ -5610,30 +5578,21 @@ impl RightPaneView {
                         .on_click(cx.listener(|this, _, window, cx| this.quote_picked(window, cx))),
                 )
                 .child(
-                    Button::new("right-pane.picking.save")
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Sm)
+                    outline_sm("right-pane.picking.save", t!("chan-save"))
                         .disabled(count == 0)
-                        .label(t!("chan-save"))
                         .on_click(cx.listener(|this, _, window, cx| this.save_picked(window, cx))),
                 )
                 .child(
-                    Button::new("right-pane.picking.copy-links")
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Sm)
+                    outline_sm("right-pane.picking.copy-links", t!("chan-copy-links"))
                         .disabled(count == 0)
-                        .label(t!("chan-copy-links"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.copy_picked_links(window, cx)),
                         ),
                 )
                 .when(cfg!(not(target_family = "wasm")), |bar| {
                     bar.child(
-                        Button::new("right-pane.picking.save-file")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
+                        outline_sm("right-pane.picking.save-file", t!("chan-save-picked-file"))
                             .disabled(count == 0)
-                            .label(t!("chan-save-picked-file"))
                             .on_click(
                                 cx.listener(|this, _, window, cx| {
                                     this.save_picked_file(window, cx)
@@ -5642,30 +5601,21 @@ impl RightPaneView {
                     )
                 })
                 .child(
-                    Button::new("right-pane.picking.copy")
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Sm)
+                    outline_sm("right-pane.picking.copy", t!("chan-copy-text"))
                         .disabled(count == 0)
-                        .label(t!("chan-copy-text"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.copy_picked(false, window, cx)),
                         ),
                 )
                 .child(
-                    Button::new("right-pane.picking.copy-markdown")
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Sm)
+                    outline_sm("right-pane.picking.copy-markdown", t!("chan-copy-markdown"))
                         .disabled(count == 0)
-                        .label(t!("chan-copy-markdown"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.copy_picked(true, window, cx)),
                         ),
                 )
                 .child(
-                    Button::new("right-pane.picking.cancel")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Sm)
-                        .label(t!("chan-cancel"))
+                    ghost_sm("right-pane.picking.cancel", t!("chan-cancel"))
                         .on_click(cx.listener(|this, _, window, cx| this.stop_picking(window, cx))),
                 )
                 .into_any_element(),
@@ -5727,18 +5677,14 @@ impl RightPaneView {
             _ => false,
         };
         if open {
-            let view = cx.entity().downgrade();
             items.push(MenuItem::separator());
             items.push(
                 MenuItem::new("right-pane.send.to-channel", t!("pane-reply-to-channel")).on_click(
-                    move |_, window, cx| {
-                        view.update(cx, |this, cx| {
-                            this.to_channel_next = true;
-                            let text = this.composer.read(cx).value(cx);
-                            this.reply(text, window, cx)
-                        })
-                        .ok();
-                    },
+                    cx.listener(move |this, _, window, cx| {
+                        this.to_channel_next = true;
+                        let text = this.composer.read(cx).value(cx);
+                        this.reply(text, window, cx)
+                    }),
                 ),
             );
         }
@@ -5795,17 +5741,13 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
         let at = self.picker_at.filter(|_| self.picker_open)?;
-        let view = cx.entity().downgrade();
         Some(crate::post_row::reaction_picker(
             &self.picker,
             at,
-            move |pressed, window, cx| {
-                view.update(cx, |this, cx| {
-                    this.picker_closed_by = this.picker_target.clone().map(|id| (id, pressed));
-                    this.close_picker(window, cx);
-                })
-                .ok();
-            },
+            cx.processor(move |this, pressed, window, cx| {
+                this.picker_closed_by = this.picker_target.clone().map(|id| (id, pressed));
+                this.close_picker(window, cx);
+            }),
             window,
             cx,
         ))
@@ -6024,25 +5966,14 @@ impl RightPaneView {
             _ => t!("pane-back"),
         };
         let action = |id: &'static str, label: SharedString, glyph: LucideIcon| {
-            Button::new(id)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::IconSm)
-                .aria_label(label)
-                .child(
-                    lucide(glyph)
-                        .size(scaled(&theme, metrics::ICON))
-                        .text_color(muted),
-                )
+            ghost_icon(id, label).child(style::glyph(glyph, metrics::ICON, muted, &theme))
         };
-        div()
+        style::row(&theme, 2.)
             .flex_shrink_0()
             .h(scaled(&theme, metrics::HEADER_HEIGHT))
             .pl(theme.space(4.))
             .pr(theme.space(2.))
-            .flex()
-            .items_center()
             .justify_between()
-            .gap(theme.space(2.))
             .border_b(style::hairline())
             .border_color(theme.colors.border)
             .child(
@@ -6064,8 +5995,7 @@ impl RightPaneView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .type_style(style::TITLE, &theme)
-                            .text_color(theme.colors.foreground)
+                            .text(style::TITLE, theme.colors.foreground, &theme)
                             .child(title),
                     )
                     .children(subtitle.map(|text| {
@@ -6075,8 +6005,7 @@ impl RightPaneView {
                             // The place gives up its room before the title.
                             .flex_shrink(style::YIELD_FIRST)
                             .truncate()
-                            .type_style(style::META, &theme)
-                            .text_color(muted)
+                            .text(style::META, muted, &theme)
                             .child(text)
                             // A thread's channel goes to the thread in it,
                             // as Mattermost's thread header does.
@@ -6316,11 +6245,9 @@ impl RightPaneView {
             return crate::webhooks::avatar(id, webhook, &post.author, cx);
         }
         let avatar = crate::avatars::with_picture(
-            Avatar::new(gpui_kit::ElementId::Name(
-                format!("thread.{id}.avatar").into(),
-            ))
-            .size(AvatarSize::Default)
-            .initials(initial),
+            Avatar::new(id!("thread.{id}.avatar"))
+                .size(AvatarSize::Default)
+                .initials(initial),
             &post.author_id,
             cx,
         );
@@ -6377,10 +6304,7 @@ impl RightPaneView {
             return Some(popover);
         }
         Some(
-            div()
-                .flex()
-                .items_center()
-                .gap(UiTheme::read(cx).space(1.5))
+            row(UiTheme::read(cx), 1.5)
                 .child(popover)
                 .children(status)
                 .children(tag.map(|tag| crate::profile::author_tag(tag, cx)))
@@ -6533,15 +6457,11 @@ impl RightPaneView {
                 .iter()
                 .map(|name| format!("@{name}"))
                 .collect();
-            div()
+            style::row(&theme, 1.5)
                 .id("right-pane.waiting-on")
                 .px(theme.space(4.))
                 .pt(theme.space(2.))
-                .flex()
-                .items_center()
-                .gap(theme.space(1.5))
-                .type_style(style::META, &theme)
-                .text_color(theme.colors.muted_foreground)
+                .muted(&theme)
                 .child(
                     lucide(LucideIcon::Hourglass)
                         .size(theme.space(3.5))
@@ -6568,38 +6488,30 @@ impl RightPaneView {
                 // line can go for this thread.
                 .child({
                     let (view, root) = (view.clone(), thread.root.id.clone());
-                    Button::new("right-pane.waiting-dismiss")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::IconSm)
-                        .aria_label(t!("pane-waiting-dismiss-label", names = names.join(", ")))
-                        .child(
-                            lucide(LucideIcon::X)
-                                .size(theme.space(3.5))
-                                .text_color(theme.colors.muted_foreground),
-                        )
-                        .on_click(move |_, _, cx| {
-                            set_waiting_shown(&root, false, cx);
-                            // A mis-click can be undone (#1624).
-                            view.update(cx, |_, cx| {
-                                cx.emit(RightPaneEvent::WaitingPutAway(root.clone()))
-                            })
-                            .ok();
+                    ghost_icon(
+                        "right-pane.waiting-dismiss",
+                        t!("pane-waiting-dismiss-label", names = names.join(", ")),
+                    )
+                    .child(
+                        lucide(LucideIcon::X)
+                            .size(theme.space(3.5))
+                            .text_color(theme.colors.muted_foreground),
+                    )
+                    .on_click(move |_, _, cx| {
+                        set_waiting_shown(&root, false, cx);
+                        // A mis-click can be undone (#1624).
+                        view.update(cx, |_, cx| {
+                            cx.emit(RightPaneEvent::WaitingPutAway(root.clone()))
                         })
+                        .ok();
+                    })
                 })
         });
         div().flex().flex_col().children(waiting).child(
-            div()
-                .flex()
-                .items_center()
-                .gap(theme.space(3.))
+            style::row(&theme, 3.)
                 .px(theme.space(4.))
                 .py(theme.space(2.))
-                .child(
-                    div()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(label),
-                )
+                .child(div().muted(&theme).child(label))
                 .child(div().flex_1().h(style::hairline()).bg(theme.colors.border))
                 .when(files > 0, |row| {
                     use crate::ui::tooltip::AnchoredTooltip as _;
@@ -6610,11 +6522,11 @@ impl RightPaneView {
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
                             .aria_label(tip.clone())
-                            .child(
-                                lucide(LucideIcon::Paperclip)
-                                    .size(scaled(&theme, metrics::ICON_SMALL))
-                                    .text_color(theme.colors.muted_foreground),
-                            )
+                            .child(muted_icon(
+                                LucideIcon::Paperclip,
+                                metrics::ICON_SMALL,
+                                &theme,
+                            ))
                             .label(files.to_string())
                             .on_click(move |_, _, cx| {
                                 let root = root.clone();
@@ -6646,15 +6558,15 @@ impl RightPaneView {
                             })
                             .size(ButtonSize::IconSm)
                             .aria_label(label)
-                            .child(
-                                lucide(if muted {
+                            .child(muted_icon(
+                                if muted {
                                     LucideIcon::BellOff
                                 } else {
                                     LucideIcon::Bell
-                                })
-                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                .text_color(theme.colors.muted_foreground),
-                            )
+                                },
+                                metrics::ICON_SMALL,
+                                &theme,
+                            ))
                             .on_click(move |_, _, cx| {
                                 if let Some(store) = SettingsStore::try_global(cx) {
                                     let root = root.clone();
@@ -6749,16 +6661,12 @@ impl RightPaneView {
             .filter(|reply| self.shows_reply(reply))
             .count();
         Some(
-            div()
+            row(&theme, 1.)
                 .px(theme.space(4.))
                 .pb(theme.space(1.))
-                .flex()
-                .items_center()
-                .gap(theme.space(1.))
                 .child(
                     div()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
+                        .muted(&theme)
                         .child(t!(
                             "pane-thread-only",
                             name = name.to_string(),
@@ -6772,15 +6680,8 @@ impl RightPaneView {
                         }),
                 )
                 .child(
-                    Button::new("right-pane.thread-only.clear")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::IconSm)
-                        .aria_label(t!("pane-thread-only-clear"))
-                        .child(
-                            lucide(LucideIcon::X)
-                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                .text_color(theme.colors.muted_foreground),
-                        )
+                    ghost_icon("right-pane.thread-only.clear", t!("pane-thread-only-clear"))
+                        .child(muted_icon(LucideIcon::X, metrics::ICON_SMALL, &theme))
                         .on_click(cx.listener(|this, _, _, cx| this.set_thread_only(None, cx))),
                 ),
         )
@@ -6805,45 +6706,41 @@ impl RightPaneView {
         let files = thread_files(thread);
         let count = files.len();
         let ids: Vec<SharedString> = files.iter().map(|found| found.file.id.clone()).collect();
-        div()
+        row(&theme, 2.)
             .flex_shrink_0()
             .px(theme.space(2.))
             .py(theme.space(1.))
-            .flex()
-            .items_center()
             .justify_between()
-            .gap(theme.space(2.))
             .child(
                 Button::new("right-pane.thread-files.back")
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)
-                    .child(
-                        lucide(LucideIcon::ArrowLeft)
-                            .size(scaled(&theme, metrics::ICON_SMALL))
-                            .text_color(theme.colors.muted_foreground),
-                    )
+                    .child(muted_icon(
+                        LucideIcon::ArrowLeft,
+                        metrics::ICON_SMALL,
+                        &theme,
+                    ))
                     .label(t!("pane-back-thread"))
                     .on_click(cx.listener(|this, _, _, cx| this.show_thread_files(None, cx))),
             )
             .child(
                 div()
                     .pr(theme.space(2.))
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
+                    .muted(&theme)
                     .child(t!("pane-thread-files-count", count = count)),
             )
             // Every file of the loaded thread, quietly (#1823).
             .when(count > 1, |bar| {
                 bar.child(
-                    Button::new("right-pane.thread-files.download-all")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Sm)
-                        .label(t!("pane-thread-files-download"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            for file in crate::post_row::quiet_downloads(&ids, cx) {
-                                this.open_post_file(file, cx);
-                            }
-                        })),
+                    ghost_sm(
+                        "right-pane.thread-files.download-all",
+                        t!("pane-thread-files-download"),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        for file in crate::post_row::quiet_downloads(&ids, cx) {
+                            this.open_post_file(file, cx);
+                        }
+                    })),
                 )
             })
     }
@@ -6992,13 +6889,7 @@ impl RightPaneView {
                         .get(index - THREAD_HEAD)
                         .is_some_and(|reply| only.as_ref().is_none_or(|id| *id == reply.author_id)))
         })
-        .on_select({
-            let view = cx.entity().downgrade();
-            move |&index, window, cx| {
-                view.update(cx, |this, cx| this.select_row(index, window, cx))
-                    .ok();
-            }
-        })
+        .on_select(cx.listener(move |this, &index, window, cx| this.select_row(index, window, cx)))
         .on_key({
             let view = cx.entity().downgrade();
             move |event, selected, window, cx| {
@@ -7373,26 +7264,16 @@ impl RightPaneView {
                 });
                 let copy = saved.clone();
                 body.child(
-                    div()
+                    style::row(&theme, 2.)
                         .px(theme.space(4.))
                         .pt(theme.space(2.))
-                        .flex()
-                        .items_center()
                         .flex_wrap()
                         .justify_between()
-                        .gap(theme.space(2.))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .type_style(style::META, &theme)
-                                .text_color(theme.colors.muted_foreground)
-                                .child(t!(
-                                    "pane-search-count",
-                                    count = shown.len(),
-                                    query = model.query.to_string(),
-                                )),
-                        )
+                        .child(div().min_w_0().truncate().muted(&theme).child(t!(
+                            "pane-search-count",
+                            count = shown.len(),
+                            query = model.query.to_string(),
+                        )))
                         .when(!shown.is_empty(), |row| {
                             row.child(
                                 div()
@@ -7457,12 +7338,9 @@ impl RightPaneView {
         )
         .when(self.filters_open && in_muted > 0, |body| {
             body.child(
-                div()
+                style::row(&theme, 2.)
                     .px(theme.space(4.))
                     .pt(theme.space(2.))
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
                     .child(
                         crate::ui::checkbox::Checkbox::new("right-pane.search.hide-muted")
                             .checked(hide_muted)
@@ -7479,8 +7357,7 @@ impl RightPaneView {
                     )
                     .child(
                         div()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
+                            .muted(&theme)
                             .child(t!("pane-search-hide-muted", count = in_muted)),
                     ),
             )
@@ -7579,13 +7456,13 @@ impl RightPaneView {
         // runs again with `-in:` it.
         if let Some((handle, name)) = handle {
             row = row.child(
-                Button::new("right-pane.search.channel.leave-out")
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
-                    .label(t!("pane-search-leave-out", channel = name.to_string()))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.search_without(format!("-in:{handle}"), window, cx);
-                    })),
+                outline_sm(
+                    "right-pane.search.channel.leave-out",
+                    t!("pane-search-leave-out", channel = name.to_string()),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.search_without(format!("-in:{handle}"), window, cx);
+                })),
             );
         }
         row
@@ -7635,10 +7512,7 @@ impl RightPaneView {
                     .ok();
                 })
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(1.5))
+                    style::row(&theme, 1.5)
                         .child(
                             lucide(glyph)
                                 .size(px(14.))
@@ -7647,13 +7521,10 @@ impl RightPaneView {
                         .child(label),
                 )
         };
-        div()
+        style::row(&theme, 1.)
             .px(theme.space(4.))
             .pt(theme.space(1.))
-            .flex()
             .flex_wrap()
-            .items_center()
-            .gap(theme.space(1.))
             .child(chip(
                 "right-pane.search.with-files",
                 t!("pane-search-with-files"),
@@ -7693,8 +7564,7 @@ impl RightPaneView {
                 row.child(
                     div()
                         .pl(theme.space(1.))
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
+                        .muted(&theme)
                         .child(t!("pane-search-with-hidden", count = hidden)),
                 )
             })
@@ -7703,8 +7573,7 @@ impl RightPaneView {
                 row.child(
                     div()
                         .pl(theme.space(1.))
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
+                        .muted(&theme)
                         .child(t!("pane-search-oldest-loaded")),
                 )
             })
@@ -7714,7 +7583,6 @@ impl RightPaneView {
     /// (#207).
     fn search_tabs(&self, model: &SearchModel, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let view = cx.entity().downgrade();
         let more = if model.more { "+" } else { "" };
         div().px(theme.space(4.)).pt(theme.space(2.)).child(
             crate::ui::tabs::Tabs::new("right-pane.search.tabs")
@@ -7738,13 +7606,10 @@ impl RightPaneView {
                     "files",
                     t!("pane-search-files-tab", count = model.files.len()),
                 ))
-                .on_change(move |value, _, cx| {
-                    view.update(cx, |this, cx| {
-                        this.search_files_tab = value == "files";
-                        cx.notify();
-                    })
-                    .ok();
-                }),
+                .on_change(cx.listener(move |this, value, _, cx| {
+                    this.search_files_tab = value == "files";
+                    cx.notify();
+                })),
         )
     }
 
@@ -7765,8 +7630,7 @@ impl RightPaneView {
                 .flex_1()
                 .px(theme.space(4.))
                 .py(theme.space(3.))
-                .type_style(style::META, &theme)
-                .text_color(theme.colors.muted_foreground)
+                .muted(&theme)
                 .child(t!("pane-loading"))
                 .into_any_element(),
             Some([]) => style::centered_empty(
@@ -7777,8 +7641,7 @@ impl RightPaneView {
             )
             .into_any_element(),
             Some(files) => div()
-                .flex_1()
-                .min_h_0()
+                .fill_h()
                 .flex()
                 .flex_col()
                 .child(self.list_filter_row(cx))
@@ -7821,34 +7684,25 @@ impl RightPaneView {
             })
             .filter(|found| author.as_ref().is_none_or(|author| found.author == *author))
             .collect();
-        let filter = div()
+        let filter = row(&theme, 2.)
             .px(theme.space(4.))
             .pb(theme.space(1.))
-            .flex()
-            .items_center()
-            .gap(theme.space(2.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .children(author.map(|author| {
-                        Button::new("right-pane.files.author")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ButtonSize::Sm)
-                            .aria_label(t!("pane-files-from-clear", name = author.to_string()))
-                            .child(t!("pane-files-from", name = author.to_string()))
-                            .child(
-                                lucide(LucideIcon::X)
-                                    .size(px(12.))
-                                    .text_color(theme.colors.foreground),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.file_author = None;
-                                cx.notify();
-                            }))
-                    })),
-            )
+            .child(div().fill_w().flex().children(author.map(|author| {
+                Button::new("right-pane.files.author")
+                    .variant(ButtonVariant::Secondary)
+                    .size(ButtonSize::Sm)
+                    .aria_label(t!("pane-files-from-clear", name = author.to_string()))
+                    .child(t!("pane-files-from", name = author.to_string()))
+                    .child(
+                        lucide(LucideIcon::X)
+                            .size(px(12.))
+                            .text_color(theme.colors.foreground),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.file_author = None;
+                        cx.notify();
+                    }))
+            })))
             .child(div().w(theme.space(44.)).child(
                 crate::ui::select::Select::new(&self.file_kind).aria_label(t!("pane-file-kind")),
             ));
@@ -7856,8 +7710,7 @@ impl RightPaneView {
             div()
                 .py(theme.space(6.))
                 .text_center()
-                .type_style(style::UI, &theme)
-                .text_color(theme.colors.muted_foreground)
+                .text(style::UI, theme.colors.muted_foreground, &theme)
                 .child(t!("pane-file-kind-none"))
         });
         let files_key: FilesKey = (
@@ -7870,8 +7723,7 @@ impl RightPaneView {
         if shown_files.is_empty() {
             return div()
                 .id("right-pane.search.files")
-                .flex_1()
-                .min_h_0()
+                .fill_h()
                 .flex()
                 .flex_col()
                 .py(theme.space(2.))
@@ -7893,8 +7745,7 @@ impl RightPaneView {
         let bottom_pad = theme.space(2.);
         div()
             .id("right-pane.search.files")
-            .flex_1()
-            .min_h_0()
+            .fill_h()
             .flex()
             .flex_col()
             .pt(theme.space(2.))
@@ -7920,21 +7771,14 @@ impl RightPaneView {
                         .border_b(style::hairline())
                         .border_color(theme.colors.border)
                         .child(
-                            div()
+                            row(&theme, 2.)
                                 .px(theme.space(4.))
                                 .pb(theme.space(1.))
-                                .flex()
-                                .items_center()
                                 .justify_between()
-                                .gap(theme.space(2.))
                                 .child(
-                                    div()
+                                    row(&theme, 1.)
                                         .min_w_0()
-                                        .flex()
-                                        .items_center()
-                                        .gap(theme.space(1.))
-                                        .type_style(style::META, &theme)
-                                        .text_color(theme.colors.muted_foreground)
+                                        .muted(&theme)
                                         .when(with_channel, |line| {
                                             line.child(
                                                 div().flex_shrink_0().child(format!("{channel} ·")),
@@ -7943,29 +7787,28 @@ impl RightPaneView {
                                         // Their name narrows the list to their
                                         // files (#1790).
                                         .child(
-                                            Button::new(gpui_kit::ElementId::Name(
-                                                format!(
+                                            link_xs(
+                                                id!(
                                                     "right-pane.search.files.{}.author",
                                                     found.file.id
-                                                )
-                                                .into(),
-                                            ))
-                                            .variant(ButtonVariant::Link)
-                                            .size(ButtonSize::Xs)
-                                            .label(found.author.clone())
+                                                ),
+                                                found.author.clone(),
+                                            )
                                             .aria_label(t!(
                                                 "pane-files-only-from",
                                                 name = found.author.to_string()
                                             ))
-                                            .on_click(move |_, _, cx| {
-                                                let author = author.clone();
-                                                author_view
-                                                    .update(cx, |this, cx| {
-                                                        this.file_author = Some(author);
-                                                        cx.notify();
-                                                    })
-                                                    .ok();
-                                            }),
+                                            .on_click(
+                                                move |_, _, cx| {
+                                                    let author = author.clone();
+                                                    author_view
+                                                        .update(cx, |this, cx| {
+                                                            this.file_author = Some(author);
+                                                            cx.notify();
+                                                        })
+                                                        .ok();
+                                                },
+                                            ),
                                         )
                                         .child(
                                             div()
@@ -7975,13 +7818,10 @@ impl RightPaneView {
                                         ),
                                 )
                                 .child(
-                                    Button::new(gpui_kit::ElementId::Name(
-                                        format!("right-pane.search.files.{}.jump", found.file.id)
-                                            .into(),
-                                    ))
-                                    .variant(ButtonVariant::Link)
-                                    .size(ButtonSize::Xs)
-                                    .label(t!("pane-jump"))
+                                    link_xs(
+                                        id!("right-pane.search.files.{}.jump", found.file.id),
+                                        t!("pane-jump"),
+                                    )
                                     .on_click(
                                         move |_, _, cx| {
                                             let event = RightPaneEvent::Jump {
@@ -7997,9 +7837,7 @@ impl RightPaneView {
                             div()
                                 .px(theme.space(4.))
                                 .child(crate::attachments::listed_file(
-                                    gpui_kit::ElementId::Name(
-                                        format!("right-pane.search.files.{}", found.file.id).into(),
-                                    ),
+                                    id!("right-pane.search.files.{}", found.file.id),
                                     &found.file,
                                     move |window, cx| {
                                         let (files, caption) =
@@ -8023,8 +7861,7 @@ impl RightPaneView {
                         .when(index + 1 == total_files, |item| item.pb(bottom_pad))
                         .into_any_element()
                 })
-                .flex_1()
-                .min_h_0(),
+                .fill_h(),
             )
             .into_any_element()
     }
@@ -8042,8 +7879,7 @@ impl RightPaneView {
                 .flex_1()
                 .px(theme.space(4.))
                 .py(theme.space(3.))
-                .type_style(style::META, &theme)
-                .text_color(theme.colors.muted_foreground)
+                .muted(&theme)
                 .child(t!("pane-loading"))
                 .into_any_element();
         }
@@ -8055,8 +7891,7 @@ impl RightPaneView {
             .unwrap_or_default();
         div()
             .id("right-pane.edit-history")
-            .flex_1()
-            .min_h_0()
+            .fill_h()
             .overflow_y_scroll()
             .py(theme.space(2.))
             .children(versions.iter().enumerate().map(|(index, item)| {
@@ -8072,12 +7907,10 @@ impl RightPaneView {
                         item.post.body.clone(),
                         current_body.clone(),
                     );
-                    Button::new(gpui_kit::ElementId::Name(
-                        format!("right-pane.edit-history.{index}.restore").into(),
-                    ))
-                    .variant(ButtonVariant::Link)
-                    .size(ButtonSize::Xs)
-                    .label(t!("pane-restore"))
+                    link_xs(
+                        id!("right-pane.edit-history.{index}.restore"),
+                        t!("pane-restore"),
+                    )
                     .on_click(move |_, _, cx| {
                         let event = RightPaneEvent::RestoreVersion {
                             post: post.clone(),
@@ -8096,16 +7929,14 @@ impl RightPaneView {
                 let toggle = newer.clone().map(|newer| {
                     let (view, id, older) =
                         (view.clone(), item.post.id.clone(), item.post.body.clone());
-                    Button::new(gpui_kit::ElementId::Name(
-                        format!("right-pane.edit-history.{index}.changes").into(),
-                    ))
-                    .variant(ButtonVariant::Link)
-                    .size(ButtonSize::Xs)
-                    .label(if showing {
-                        t!("pane-hide-changes")
-                    } else {
-                        t!("pane-show-changes")
-                    })
+                    link_xs(
+                        id!("right-pane.edit-history.{index}.changes"),
+                        if showing {
+                            t!("pane-hide-changes")
+                        } else {
+                            t!("pane-show-changes")
+                        },
+                    )
                     .on_click(move |_, _, cx| {
                         let id = id.clone();
                         view.update(cx, |this, cx| {
@@ -8141,20 +7972,8 @@ impl RightPaneView {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(
-                                div()
-                                    .type_style(style::META, &theme)
-                                    .text_color(theme.colors.muted_foreground)
-                                    .child(caption),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(theme.space(3.))
-                                    .children(toggle)
-                                    .children(restore),
-                            ),
+                            .child(div().muted(&theme).child(caption))
+                            .child(row(&theme, 3.).children(toggle).children(restore)),
                     )
                     .children(changes)
                     .when(!showing, |this| {
@@ -8240,56 +8059,44 @@ impl RightPaneView {
         let theme = UiTheme::read(cx).clone();
         let (open_root, follow_root) = (root.clone(), root.clone());
         let following = summary.following;
-        div()
+        row(&theme, 2.)
             .pl(scaled(&theme, metrics::GUTTER) + theme.space(8.))
             .pr(theme.space(4.))
-            .flex()
-            .items_center()
-            .gap(theme.space(2.))
             .child(
-                Button::new(gpui_kit::ElementId::Name(
-                    format!("listed.{root}.replies").into(),
-                ))
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .aria_label(t!("chan-replies", count = summary.count))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(1.))
-                        .text_color(theme.colors.link())
-                        .child(
-                            lucide(LucideIcon::MessageSquare)
-                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                .text_color(theme.colors.link()),
-                        )
-                        .child(t!("chan-replies", count = summary.count)),
-                )
-                .on_click(
-                    cx.listener(move |this, _, _, cx| {
+                Button::new(id!("listed.{root}.replies"))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .aria_label(t!("chan-replies", count = summary.count))
+                    .child(
+                        row(&theme, 1.)
+                            .text_color(theme.colors.link())
+                            .child(
+                                lucide(LucideIcon::MessageSquare)
+                                    .size(scaled(&theme, metrics::ICON_SMALL))
+                                    .text_color(theme.colors.link()),
+                            )
+                            .child(t!("chan-replies", count = summary.count)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_listed_thread(open_root.clone(), cx)
-                    }),
-                ),
+                    })),
             )
             .child(
-                Button::new(gpui_kit::ElementId::Name(
-                    format!("listed.{root}.follow").into(),
-                ))
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .label(if following {
-                    t!("chan-following")
-                } else {
-                    t!("chan-follow")
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_listed_following(&follow_root, !following, cx);
-                    cx.emit(RightPaneEvent::ToggleFollow {
-                        root: follow_root.clone(),
-                        following: !following,
-                    });
-                })),
+                Button::new(id!("listed.{root}.follow"))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .label(if following {
+                        t!("chan-following")
+                    } else {
+                        t!("chan-follow")
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_listed_following(&follow_root, !following, cx);
+                        cx.emit(RightPaneEvent::ToggleFollow {
+                            root: follow_root.clone(),
+                            following: !following,
+                        });
+                    })),
             )
     }
 
@@ -8360,30 +8167,23 @@ impl RightPaneView {
     /// header when they come `first`, with no tabs above them.
     fn mention_filters(&self, first: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let view = cx.entity().downgrade();
         let label = t!("pane-search-no-bots");
         let no_bots = crate::ui::toggle::Toggle::new("right-pane.mentions.no-bots")
             .variant(crate::ui::toggle::ToggleVariant::Outline)
             .pressed(self.mention_no_bots)
             .aria_label(label.clone())
-            .on_change(move |_, _, cx| {
-                view.update(cx, |this, cx| {
-                    this.mention_no_bots = !this.mention_no_bots;
-                    let no_bots = this.mention_no_bots;
-                    if let Some(store) = SettingsStore::try_global(cx) {
-                        store.update(cx, |store, cx| {
-                            store.update(cx, |settings| settings.search_no_bots = no_bots)
-                        });
-                    }
-                    cx.notify();
-                })
-                .ok();
-            })
+            .on_change(cx.listener(move |this, _, _, cx| {
+                this.mention_no_bots = !this.mention_no_bots;
+                let no_bots = this.mention_no_bots;
+                if let Some(store) = SettingsStore::try_global(cx) {
+                    store.update(cx, |store, cx| {
+                        store.update(cx, |settings| settings.search_no_bots = no_bots)
+                    });
+                }
+                cx.notify();
+            }))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(1.5))
+                row(&theme, 1.5)
                     .child(
                         lucide(LucideIcon::BotOff)
                             .size(px(14.))
@@ -8398,13 +8198,13 @@ impl RightPaneView {
             .flex()
             .gap(theme.space(2.))
             .child(
-                div().flex_1().min_w_0().child(
+                div().fill_w().child(
                     crate::ui::select::Select::new(&self.mention_date)
                         .aria_label(t!("pane-mentions-date")),
                 ),
             )
             .child(
-                div().flex_1().min_w_0().child(
+                div().fill_w().child(
                     crate::ui::select::Select::new(&self.mention_type)
                         .aria_label(t!("pane-mentions-type")),
                 ),
@@ -8416,23 +8216,16 @@ impl RightPaneView {
     fn unreads_filters(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let label = t!("pane-unreads-mentions");
-        let view = cx.entity().downgrade();
         let mentions = crate::ui::toggle::Toggle::new("right-pane.unreads.mentions")
             .variant(crate::ui::toggle::ToggleVariant::Outline)
             .pressed(self.unreads_mentions)
             .aria_label(label.clone())
-            .on_change(move |_, _, cx| {
-                view.update(cx, |this, cx| {
-                    this.unreads_mentions = !this.unreads_mentions;
-                    cx.notify();
-                })
-                .ok();
-            })
+            .on_change(cx.listener(move |this, _, _, cx| {
+                this.unreads_mentions = !this.unreads_mentions;
+                cx.notify();
+            }))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(1.5))
+                row(&theme, 1.5)
                     .child(
                         lucide(LucideIcon::AtSign)
                             .size(px(14.))
@@ -8440,13 +8233,10 @@ impl RightPaneView {
                     )
                     .child(label),
             );
-        div()
+        row(&theme, 2.)
             .px(theme.space(4.))
             .py(theme.space(1.))
-            .flex()
-            .items_center()
-            .gap(theme.space(2.))
-            .child(div().flex_1().min_w_0().child(self.list_filter_input(cx)))
+            .child(div().fill_w().child(self.list_filter_input(cx)))
             .child(mentions)
     }
 
@@ -8537,8 +8327,7 @@ impl RightPaneView {
                 .flex_1()
                 .px(theme.space(4.))
                 .py(theme.space(3.))
-                .type_style(style::META, &theme)
-                .text_color(theme.colors.muted_foreground)
+                .muted(&theme)
                 .child(t!("pane-loading"))
                 .into_any_element();
         }
@@ -8567,8 +8356,7 @@ impl RightPaneView {
         let image_width = self.inline_image_width(cx);
         div()
             .id(id)
-            .flex_1()
-            .min_h_0()
+            .fill_h()
             .child(
                 gpui_kit::list(
                     list,
@@ -8579,18 +8367,16 @@ impl RightPaneView {
                                 .pb(pad_y)
                                 .when(index == 0, |item| item.pt(pad_y))
                                 .child(
-                                    Button::new(gpui_kit::ElementId::Name(
-                                        format!("{id}.more").into(),
-                                    ))
-                                    .variant(ButtonVariant::Outline)
-                                    .size(ButtonSize::Sm)
+                                    outline_sm(
+                                        id!("{id}.more"),
+                                        if loading {
+                                            t!("pane-search-loading-more")
+                                        } else {
+                                            t!("pane-search-more")
+                                        },
+                                    )
                                     .w_full()
                                     .disabled(loading)
-                                    .label(if loading {
-                                        t!("pane-search-loading-more")
-                                    } else {
-                                        t!("pane-search-more")
-                                    })
                                     .on_click(cx.listener(
                                         |_, _, _, cx| cx.emit(RightPaneEvent::SearchMore),
                                     )),
@@ -8631,16 +8417,14 @@ impl RightPaneView {
                             .flatten();
                         let note_button = (saved && crate::user_notes::editable(cx)).then(|| {
                             let (key, author) = (note_key.clone(), item.post.author.clone());
-                            Button::new(gpui_kit::ElementId::Name(
-                                format!("{id}.{}.note", item.post.id).into(),
-                            ))
-                            .variant(ButtonVariant::Link)
-                            .size(ButtonSize::Xs)
-                            .label(if note.is_some() {
-                                t!("pane-saved-note-edit")
-                            } else {
-                                t!("pane-saved-note-add")
-                            })
+                            link_xs(
+                                id!("{id}.{}.note", item.post.id),
+                                if note.is_some() {
+                                    t!("pane-saved-note-edit")
+                                } else {
+                                    t!("pane-saved-note-add")
+                                },
+                            )
                             .on_click(move |_, window, cx| {
                                 crate::user_notes::edit(
                                     key.clone().into(),
@@ -8656,44 +8440,30 @@ impl RightPaneView {
                             .border_b(style::hairline())
                             .border_color(theme.colors.border)
                             .child(
-                                div()
+                                style::row(&theme, 2.)
                                     .px(theme.space(4.))
                                     .pb(theme.space(1.))
-                                    .flex()
-                                    .items_center()
                                     .justify_between()
-                                    .gap(theme.space(2.))
                                     .children(tag_dot)
+                                    .child(div().fill_w().truncate().muted(&theme).child(
+                                        if channel.is_empty() {
+                                            item.post.day.to_string()
+                                        } else {
+                                            format!("{channel} · {}", item.post.day)
+                                        },
+                                    ))
                                     .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .type_style(style::META, &theme)
-                                            .text_color(theme.colors.muted_foreground)
-                                            .child(if channel.is_empty() {
-                                                item.post.day.to_string()
-                                            } else {
-                                                format!("{channel} · {}", item.post.day)
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
+                                        style::row(&theme, 3.)
                                             .flex_shrink_0()
-                                            .gap(theme.space(3.))
                                             .children(due_button)
                                             .children(note_button)
                                             .children(later)
                                             .children(mark)
                                             .child(
-                                                Button::new(gpui_kit::ElementId::Name(
-                                                    format!("{id}.{}.jump", item.post.id).into(),
-                                                ))
-                                                .variant(ButtonVariant::Link)
-                                                .size(ButtonSize::Xs)
-                                                .label(t!("pane-jump"))
+                                                link_xs(
+                                                    id!("{id}.{}.jump", item.post.id),
+                                                    t!("pane-jump"),
+                                                )
                                                 .on_click(move |_, _, cx| {
                                                     let event = RightPaneEvent::Jump {
                                                         channel: jump_channel.clone(),
@@ -8707,19 +8477,15 @@ impl RightPaneView {
                                     ),
                             )
                             .children(note.map(|note| {
-                                div()
+                                style::row(&theme, 1.5)
                                     .mx(theme.space(4.))
                                     .mb(theme.space(1.))
-                                    .flex()
-                                    .items_center()
-                                    .gap(theme.space(1.5))
-                                    .type_style(style::META, &theme)
-                                    .text_color(theme.colors.muted_foreground)
-                                    .child(
-                                        lucide(LucideIcon::StickyNote)
-                                            .size(scaled(&theme, metrics::ICON_TINY))
-                                            .text_color(theme.colors.muted_foreground),
-                                    )
+                                    .muted(&theme)
+                                    .child(muted_icon(
+                                        LucideIcon::StickyNote,
+                                        metrics::ICON_TINY,
+                                        &theme,
+                                    ))
                                     .child(div().min_w_0().child(note))
                             }))
                             .child(Self::post_row(
@@ -8783,22 +8549,18 @@ impl RightPaneView {
                           label: SharedString,
                           prefix: &'static str,
                           cx: &mut Context<Self>| {
-                Button::new(id)
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
-                    .label(label)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let current = this.search.read(cx).value().trim_end().to_string();
-                        let text = if current.is_empty() {
-                            prefix.to_string()
-                        } else {
-                            format!("{current} {prefix}")
-                        };
-                        this.suggestions = suggestions(&text, &this.hints);
-                        this.suggestion_at = None;
-                        this.type_search(text.into(), window, cx);
-                        cx.notify();
-                    }))
+                outline_sm(id, label).on_click(cx.listener(move |this, _, window, cx| {
+                    let current = this.search.read(cx).value().trim_end().to_string();
+                    let text = if current.is_empty() {
+                        prefix.to_string()
+                    } else {
+                        format!("{current} {prefix}")
+                    };
+                    this.suggestions = suggestions(&text, &this.hints);
+                    this.suggestion_at = None;
+                    this.type_search(text.into(), window, cx);
+                    cx.notify();
+                }))
             };
             div()
                 .flex()
@@ -8819,10 +8581,7 @@ impl RightPaneView {
                     cx,
                 ))
                 .child(
-                    Button::new("right-pane.search-mine")
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Sm)
-                        .label(t!("pane-search-mine"))
+                    outline_sm("right-pane.search-mine", t!("pane-search-mine"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(RightPaneEvent::SearchMine))),
                 )
         });
@@ -8842,14 +8601,12 @@ impl RightPaneView {
                 .flex_1()
                 .px(theme.space(4.))
                 .py(theme.space(3.))
-                .type_style(style::META, &theme)
-                .text_color(muted)
+                .text(style::META, muted, &theme)
                 .child(t!("pane-searching", query = model.query.to_string()))
                 .into_any_element()
         } else {
             div()
-                .flex_1()
-                .min_h_0()
+                .fill_h()
                 .flex()
                 .flex_col()
                 .when(!model.files.is_empty(), |body| {
@@ -8864,19 +8621,15 @@ impl RightPaneView {
                 .into_any_element()
         };
         div()
-            .flex_1()
-            .min_h_0()
+            .fill_h()
             .flex()
             .flex_col()
             .child(
-                div()
+                col(&theme, 1.5)
                     .flex_shrink_0()
                     .px(theme.space(4.))
                     .pt(theme.space(3.))
                     .pb(theme.space(2.))
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.5))
                     .border_b(style::hairline())
                     .border_color(theme.colors.border)
                     // Caught on the way down, before the field moves its cursor.
@@ -8887,19 +8640,13 @@ impl RightPaneView {
                         cx.listener(|this, _: &MoveUp, _, cx| this.step_suggestion(false, cx)),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(2.))
-                            .child(div().flex_1().min_w_0().child(
+                        style::row(&theme, 2.)
+                            .child(div().fill_w().child(
                                 Input::new(&self.search).aria_label(t!("pane-search-placeholder")),
                             ))
                             .when(!model.query.is_empty(), |row| {
                                 row.child(
-                                    Button::new("right-pane.search-reset")
-                                        .variant(ButtonVariant::Ghost)
-                                        .size(ButtonSize::IconSm)
-                                        .aria_label(t!("pane-search-reset"))
+                                    ghost_icon("right-pane.search-reset", t!("pane-search-reset"))
                                         .child(
                                             lucide(LucideIcon::X)
                                                 .size(theme.space(4.))
@@ -9005,28 +8752,19 @@ impl RightPaneView {
                     .ok();
                 }
             });
-        div()
+        style::row(theme, 2.)
             .px(theme.space(4.))
             .pt(theme.space(2.))
             .pb(theme.space(1.))
-            .flex()
             .flex_wrap()
-            .items_center()
             .justify_between()
-            .gap(theme.space(2.))
             .child(tabs)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(1.))
+                style::row(theme, 1.)
                     .when(done_tab && done > 0, |row| {
                         let view = view.clone();
                         row.child(
-                            Button::new("right-pane.saved.clear-done")
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::Sm)
-                                .label(t!("pane-saved-clear-done"))
+                            ghost_sm("right-pane.saved.clear-done", t!("pane-saved-clear-done"))
                                 .on_click(move |_, _, cx| {
                                     view.update(cx, |pane, cx| pane.clear_done(cx)).ok();
                                 }),
@@ -9034,25 +8772,18 @@ impl RightPaneView {
                     })
                     .child({
                         use crate::ui::tooltip::AnchoredTooltip as _;
-                        Button::new("right-pane.saved.copy-checklist")
-                            .disabled(!can_copy)
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::IconSm)
-                            .aria_label(t!("pane-saved-copy-checklist"))
-                            .child(
-                                lucide(LucideIcon::ListChecks)
-                                    .size(scaled(theme, metrics::ICON))
-                                    .text_color(theme.colors.muted_foreground),
-                            )
-                            .on_click(move |_, _, cx| {
-                                view.update(cx, |pane, cx| pane.copy_checklist(cx)).ok();
-                            })
-                            .anchored_tooltip(|_, cx| {
-                                crate::ui::tooltip::text_tooltip(
-                                    t!("pane-saved-copy-checklist"),
-                                    cx,
-                                )
-                            })
+                        ghost_icon(
+                            "right-pane.saved.copy-checklist",
+                            t!("pane-saved-copy-checklist"),
+                        )
+                        .disabled(!can_copy)
+                        .child(muted_icon(LucideIcon::ListChecks, metrics::ICON, theme))
+                        .on_click(move |_, _, cx| {
+                            view.update(cx, |pane, cx| pane.copy_checklist(cx)).ok();
+                        })
+                        .anchored_tooltip(|_, cx| {
+                            crate::ui::tooltip::text_tooltip(t!("pane-saved-copy-checklist"), cx)
+                        })
                     }),
             )
     }
@@ -9122,37 +8853,33 @@ impl RightPaneView {
         let late = due.is_some_and(|date| date < today);
         let view = cx.entity().downgrade();
         let post = post_id.to_string();
-        Button::new(gpui_kit::ElementId::Name(
-            format!("{id}.{post_id}.due").into(),
-        ))
-        .variant(ButtonVariant::Link)
-        .size(ButtonSize::Xs)
-        .when(late, |button| button.text_color(theme.colors.warning))
-        .label(label)
-        .opens_menu()
-        .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
-            let at = event.position();
-            let items = due_menu(&post, due, today);
-            view.update(cx, |this, cx| {
-                this.open_menu(format!("due.{post}"), items, at, window, cx)
+        Button::new(id!("{id}.{post_id}.due"))
+            .variant(ButtonVariant::Link)
+            .size(ButtonSize::Xs)
+            .when(late, |button| button.text_color(theme.colors.warning))
+            .label(label)
+            .opens_menu()
+            .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
+                let at = event.position();
+                let items = due_menu(&post, due, today);
+                view.update(cx, |this, cx| {
+                    this.open_menu(format!("due.{post}"), items, at, window, cx)
+                })
+                .ok();
             })
-            .ok();
-        })
     }
 
     fn saved_mark(id: &str, post_id: &SharedString, cx: &App) -> Button {
         let done = crate::saved_done::done(post_id, cx);
         let post = post_id.to_string();
-        Button::new(gpui_kit::ElementId::Name(
-            format!("{id}.{post_id}.done").into(),
-        ))
-        .variant(ButtonVariant::Link)
-        .size(ButtonSize::Xs)
-        .label(if done {
-            t!("pane-saved-undo-done")
-        } else {
-            t!("pane-saved-mark-done")
-        })
+        link_xs(
+            id!("{id}.{post_id}.done"),
+            if done {
+                t!("pane-saved-undo-done")
+            } else {
+                t!("pane-saved-mark-done")
+            },
+        )
         .on_click(move |_, _, cx| crate::saved_done::set(std::slice::from_ref(&post), !done, cx))
     }
 
@@ -9183,48 +8910,41 @@ impl RightPaneView {
             None if until.is_some() => t!("pane-mentions-wake"),
             None => t!("pane-mentions-later"),
         };
-        Button::new(gpui_kit::ElementId::Name(
-            format!("{id}.{}.later", post.id).into(),
-        ))
-        .variant(ButtonVariant::Link)
-        .size(ButtonSize::Xs)
-        .label(label)
-        .aria_label(if until.is_some() {
-            t!("pane-mentions-wake-label", author = post.author.to_string())
-        } else {
-            t!(
-                "pane-mentions-later-label",
-                author = post.author.to_string()
-            )
-        })
-        .when(until.is_none(), |button| button.opens_menu())
-        .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
-            if until.is_some() {
-                crate::thread_snooze::set_mention(&post_id, None, cx);
-                return;
-            }
-            let now = crate::clock::now();
-            let items = crate::nudges::After::offered(&now)
-                .into_iter()
-                .map(|after| {
-                    let (post, at) = (post_id.clone(), after.due_ms(&now));
-                    MenuItem::new(
-                        gpui_kit::ElementId::Name(
-                            format!("right-pane.mentions.later.{}", after.key()).into(),
-                        ),
-                        after.label(&now),
-                    )
-                    .on_click(move |_, _, cx| {
-                        crate::thread_snooze::set_mention(&post, Some(at), cx)
-                    })
-                })
-                .collect();
-            let at = event.position();
-            view.update(cx, |this, cx| {
-                this.open_menu(format!("later.{post_id}"), items, at, window, cx)
+        link_xs(id!("{id}.{}.later", post.id), label)
+            .aria_label(if until.is_some() {
+                t!("pane-mentions-wake-label", author = post.author.to_string())
+            } else {
+                t!(
+                    "pane-mentions-later-label",
+                    author = post.author.to_string()
+                )
             })
-            .ok();
-        })
+            .when(until.is_none(), |button| button.opens_menu())
+            .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
+                if until.is_some() {
+                    crate::thread_snooze::set_mention(&post_id, None, cx);
+                    return;
+                }
+                let now = crate::clock::now();
+                let items = crate::nudges::After::offered(&now)
+                    .into_iter()
+                    .map(|after| {
+                        let (post, at) = (post_id.clone(), after.due_ms(&now));
+                        MenuItem::new(
+                            id!("right-pane.mentions.later.{}", after.key()),
+                            after.label(&now),
+                        )
+                        .on_click(move |_, _, cx| {
+                            crate::thread_snooze::set_mention(&post, Some(at), cx)
+                        })
+                    })
+                    .collect();
+                let at = event.position();
+                view.update(cx, |this, cx| {
+                    this.open_menu(format!("later.{post_id}"), items, at, window, cx)
+                })
+                .ok();
+            })
     }
 
     /// Draws Recent mentions again when the next snoozed mention comes
@@ -9261,16 +8981,14 @@ impl RightPaneView {
     fn mention_mark(id: &str, post: &crate::channel::Post, cx: &App) -> impl IntoElement + use<> {
         let done = crate::saved_done::mention_done(&post.id, cx);
         let post_id = post.id.to_string();
-        let button = Button::new(gpui_kit::ElementId::Name(
-            format!("{id}.{}.done", post.id).into(),
-        ))
-        .variant(ButtonVariant::Link)
-        .size(ButtonSize::Xs)
-        .label(if done {
-            t!("pane-saved-undo-done")
-        } else {
-            t!("pane-mentions-mark-done")
-        })
+        let button = link_xs(
+            id!("{id}.{}.done", post.id),
+            if done {
+                t!("pane-saved-undo-done")
+            } else {
+                t!("pane-mentions-mark-done")
+            },
+        )
         .aria_label(if done {
             t!(
                 "pane-mentions-undo-done-label",
@@ -9286,7 +9004,7 @@ impl RightPaneView {
             crate::saved_done::set_mentions(std::slice::from_ref(&post_id), !done, cx)
         });
         style::tipped(
-            gpui_kit::ElementId::Name(format!("{id}.{}.done.tip", post.id).into()),
+            id!("{id}.{}.done.tip", post.id),
             if done {
                 t!("pane-mentions-undo-done-tip")
             } else {
@@ -9385,13 +9103,10 @@ impl RightPaneView {
         // Counted and done on the same mentions, those the filters show
         // (#2169).
         let handle = handle.filter(|(shown, filtered)| *shown > usize::from(!filtered));
-        div()
+        style::row(&theme, 2.)
             .px(theme.space(4.))
             .py(theme.space(1.))
-            .flex()
-            .items_center()
-            .gap(theme.space(2.))
-            .child(div().flex_1().min_w_0().child(self.list_filter_input(cx)))
+            .child(div().fill_w().child(self.list_filter_input(cx)))
             .when_some(handle, |row, (shown, filtered)| {
                 let label = if filtered {
                     t!("pane-mentions-handle-shown", count = shown)
@@ -9406,11 +9121,7 @@ impl RightPaneView {
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Icon)
                         .aria_label(more)
-                        .child(
-                            lucide(LucideIcon::Ellipsis)
-                                .size(scaled(&theme, metrics::ICON))
-                                .text_color(theme.colors.muted_foreground),
-                        )
+                        .child(muted_icon(LucideIcon::Ellipsis, metrics::ICON, &theme))
                         .opens_menu()
                         .on_click(cx.listener(
                             move |this, event: &gpui_kit::ClickEvent, window, cx| {
@@ -9480,22 +9191,20 @@ impl RightPaneView {
                 let on = query.split_whitespace().any(|word| word == term);
                 let run = with_date(query, &term);
                 Some(
-                    Button::new(gpui_kit::ElementId::Name(
-                        format!("right-pane.search.date.{preset:?}").into(),
-                    ))
-                    .variant(if on {
-                        ButtonVariant::Secondary
-                    } else {
-                        ButtonVariant::Outline
-                    })
-                    .size(ButtonSize::Sm)
-                    // The date in use shows a tick as well as its fill (#2169).
-                    .when(on, |chip| chip.child(date_tick(&theme)))
-                    .label(preset.label())
-                    .aria_label(t!("pane-search-date", date = preset.label().to_string()))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(RightPaneEvent::Search(run.clone().into()))
-                    })),
+                    Button::new(id!("right-pane.search.date.{preset:?}"))
+                        .variant(if on {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Outline
+                        })
+                        .size(ButtonSize::Sm)
+                        // The date in use shows a tick as well as its fill (#2169).
+                        .when(on, |chip| chip.child(date_tick(&theme)))
+                        .label(preset.label())
+                        .aria_label(t!("pane-search-date", date = preset.label().to_string()))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(RightPaneEvent::Search(run.clone().into()))
+                        })),
                 )
             }))
             .child({
@@ -9573,53 +9282,44 @@ impl RightPaneView {
                     .enumerate()
                     .map(|(index, suggestion)| {
                         let insert = suggestion.insert.clone();
-                        Button::new(gpui_kit::ElementId::Name(
-                            format!("right-pane.search.suggestion.{index}").into(),
-                        ))
-                        .variant(if self.suggestion_at == Some(index) {
-                            ButtonVariant::Secondary
-                        } else {
-                            ButtonVariant::Ghost
-                        })
-                        .w_full()
-                        .justify_start()
-                        .aria_label(t!(
-                            "pane-search-suggestion",
-                            query = suggestion.insert.to_string()
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(theme.space(2.))
-                                .min_w_0()
-                                .when_some(suggestion.user_id.clone(), |row, user_id| {
-                                    let initial = suggestion.label.to_string();
-                                    row.child(crate::avatars::with_picture(
-                                        Avatar::new(gpui_kit::ElementId::Name(
-                                            format!("right-pane.search.suggestion.{index}.avatar")
-                                                .into(),
+                        Button::new(id!("right-pane.search.suggestion.{index}"))
+                            .variant(if self.suggestion_at == Some(index) {
+                                ButtonVariant::Secondary
+                            } else {
+                                ButtonVariant::Ghost
+                            })
+                            .w_full()
+                            .justify_start()
+                            .aria_label(t!(
+                                "pane-search-suggestion",
+                                query = suggestion.insert.to_string()
+                            ))
+                            .child(
+                                style::row(&theme, 2.)
+                                    .min_w_0()
+                                    .when_some(suggestion.user_id.clone(), |row, user_id| {
+                                        let initial = suggestion.label.to_string();
+                                        row.child(crate::avatars::with_picture(
+                                            Avatar::new(id!(
+                                                "right-pane.search.suggestion.{index}.avatar"
+                                            ))
+                                            .size(AvatarSize::Sm)
+                                            .initials(initial)
+                                            .aria_label(suggestion.label.clone()),
+                                            &user_id,
+                                            cx,
                                         ))
-                                        .size(AvatarSize::Sm)
-                                        .initials(initial)
-                                        .aria_label(suggestion.label.clone()),
-                                        &user_id,
-                                        cx,
-                                    ))
-                                })
-                                .child(div().truncate().child(suggestion.label.clone()))
-                                .child(
-                                    div()
-                                        .type_style(style::META, &theme)
-                                        .text_color(muted)
-                                        .child(suggestion.detail.clone()),
-                                ),
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
+                                    })
+                                    .child(div().truncate().child(suggestion.label.clone()))
+                                    .child(
+                                        div()
+                                            .text(style::META, muted, &theme)
+                                            .child(suggestion.detail.clone()),
+                                    ),
+                            )
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 this.accept_suggestion(insert.clone(), window, cx)
-                            },
-                        ))
+                            }))
                     }),
             )
     }
@@ -9665,12 +9365,7 @@ impl RightPaneView {
         use crate::ui::tooltip::AnchoredTooltip as _;
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
-        let heading = |label: SharedString| {
-            div()
-                .type_style(style::LABEL, &theme)
-                .text_color(muted)
-                .child(label)
-        };
+        let heading = |label: SharedString| div().text(style::LABEL, muted, &theme).child(label);
         let full = pinned.len() >= crate::settings::PINNED_SEARCHES;
         let names: Vec<Option<String>> = {
             let settings = SettingsStore::global(cx).read(cx).get();
@@ -9696,71 +9391,59 @@ impl RightPaneView {
                 .as_ref()
                 .filter(|(named, _)| is_pinned && named == query)
                 .map(|(_, input)| input.clone());
-            div()
+            style::row(&theme, 1.)
                 .w_full()
-                .flex()
-                .items_center()
-                .gap(theme.space(1.))
                 .when_some(editing.clone(), |this, input| {
                     this.child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .fill_w()
                             .child(Input::new(&input).aria_label(t!("pane-search-name-label"))),
                     )
                 })
                 .when(editing.is_none(), |this| {
                     this.child(
-                        Button::new(gpui_kit::ElementId::Name(
-                            format!("right-pane.{list}.{index}").into(),
-                        ))
-                        .variant(ButtonVariant::Ghost)
-                        .flex_1()
-                        .min_w_0()
-                        .justify_start()
-                        .aria_label(t!("pane-recent-again", query = query.clone()))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(theme.space(2.))
-                                .min_w_0()
-                                .child(
-                                    lucide(if is_pinned {
-                                        LucideIcon::Pin
-                                    } else {
-                                        LucideIcon::Clock
-                                    })
-                                    .size(theme.space(4.))
-                                    .text_color(muted),
-                                )
-                                .map(|label| match &name {
-                                    // The name, then the query it runs (#1884).
-                                    Some(name) => label
-                                        .child(div().flex_shrink_0().child(name.clone()))
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_color(muted)
-                                                .child(query.clone()),
-                                        ),
-                                    None => label.child(div().truncate().child(query.clone())),
-                                }),
-                        )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(RightPaneEvent::Search(run.clone()))
-                        })),
+                        Button::new(id!("right-pane.{list}.{index}"))
+                            .variant(ButtonVariant::Ghost)
+                            .fill_w()
+                            .justify_start()
+                            .aria_label(t!("pane-recent-again", query = query.clone()))
+                            .child(
+                                style::row(&theme, 2.)
+                                    .min_w_0()
+                                    .child(
+                                        lucide(if is_pinned {
+                                            LucideIcon::Pin
+                                        } else {
+                                            LucideIcon::Clock
+                                        })
+                                        .size(theme.space(4.))
+                                        .text_color(muted),
+                                    )
+                                    .map(|label| match &name {
+                                        // The name, then the query it runs (#1884).
+                                        Some(name) => label
+                                            .child(div().flex_shrink_0().child(name.clone()))
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_color(muted)
+                                                    .child(query.clone()),
+                                            ),
+                                        None => label.child(div().truncate().child(query.clone())),
+                                    }),
+                            )
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(RightPaneEvent::Search(run.clone()))
+                            })),
                     )
                 })
                 .when(is_pinned && editing.is_none(), |this| {
                     this.child(
-                        Button::new(gpui_kit::ElementId::Name(
-                            format!("right-pane.{list}.{index}.name").into(),
-                        ))
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::IconSm)
-                        .aria_label(t!("pane-search-name"))
+                        ghost_icon(
+                            id!("right-pane.{list}.{index}.name"),
+                            t!("pane-search-name"),
+                        )
                         .child(
                             lucide(LucideIcon::Pencil)
                                 .size(theme.space(3.5))
@@ -9782,16 +9465,14 @@ impl RightPaneView {
                         } else {
                             t!("pane-search-pin")
                         };
-                        Button::new(gpui_kit::ElementId::Name(
-                            format!("right-pane.{list}.{index}.pin").into(),
-                        ))
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::IconSm)
-                        .aria_label(if is_pinned {
-                            t!("pane-search-unpin")
-                        } else {
-                            t!("pane-search-pin")
-                        })
+                        ghost_icon(
+                            id!("right-pane.{list}.{index}.pin"),
+                            if is_pinned {
+                                t!("pane-search-unpin")
+                            } else {
+                                t!("pane-search-pin")
+                            },
+                        )
                         .child(
                             lucide(if is_pinned {
                                 LucideIcon::PinOff
@@ -9828,8 +9509,7 @@ impl RightPaneView {
             .collect();
         div()
             .id("right-pane.recent-searches")
-            .flex_1()
-            .min_h_0()
+            .fill_h()
             .overflow_y_scroll()
             .px(theme.space(2.))
             .py(theme.space(2.))
@@ -9857,10 +9537,7 @@ impl RightPaneView {
                         .justify_between()
                         .child(heading(t!("pane-recent-searches")))
                         .child(
-                            Button::new("right-pane.recent-searches.clear")
-                                .variant(ButtonVariant::Link)
-                                .size(ButtonSize::Xs)
-                                .label(t!("pane-recent-clear"))
+                            link_xs("right-pane.recent-searches.clear", t!("pane-recent-clear"))
                                 .on_click(cx.listener(|_, _, _, cx| {
                                     SettingsStore::global(cx).update(cx, |store, cx| {
                                         store
@@ -9906,42 +9583,30 @@ impl RightPaneView {
             };
             undos.push(on_change.clone());
             items.push(
-                div()
+                row(theme, 2.)
                     .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .fill_w()
                             .flex()
                             .flex_col()
                             .child(
                                 div()
-                                    .type_style(style::UI, theme)
-                                    .text_color(theme.colors.foreground)
+                                    .text(style::UI, theme.colors.foreground, theme)
                                     .child(label.clone()),
                             )
-                            .child(
-                                div()
-                                    .type_style(style::META, theme)
-                                    .text_color(theme.colors.muted_foreground)
-                                    .child(place),
-                            ),
+                            .child(div().muted(theme).child(place)),
                     )
                     .child(
-                        crate::ui::switch::Switch::new(gpui_kit::ElementId::Name(
-                            format!("info.mine.{name}").into(),
-                        ))
-                        .checked(true)
-                        .aria_label(label)
-                        .on_change(move |&next, window, cx| {
-                            if !next {
-                                on_change(cx);
-                                window.refresh();
-                            }
-                        }),
+                        crate::ui::switch::Switch::new(id!("info.mine.{name}"))
+                            .checked(true)
+                            .aria_label(label)
+                            .on_change(move |&next, window, cx| {
+                                if !next {
+                                    on_change(cx);
+                                    window.refresh();
+                                }
+                            }),
                     ),
             );
         }
@@ -9953,22 +9618,17 @@ impl RightPaneView {
             .justify_between()
             .child(
                 div()
-                    .type_style(style::LABEL, theme)
-                    .text_color(theme.colors.muted_foreground)
+                    .text(style::LABEL, theme.colors.muted_foreground, theme)
                     .child(t!("pane-mine-title").to_uppercase()),
             )
             .when(count >= 2, |title| {
-                title.child(
-                    Button::new("info.mine.reset")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Sm)
-                        .label(t!("pane-mine-reset"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.resetting = undos.clone();
-                            this.reset_mine.open(window, cx);
-                            cx.notify();
-                        })),
-                )
+                title.child(ghost_sm("info.mine.reset", t!("pane-mine-reset")).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        this.resetting = undos.clone();
+                        this.reset_mine.open(window, cx);
+                        cx.notify();
+                    }),
+                ))
             });
         Some(
             div()
@@ -10036,15 +9696,14 @@ impl RightPaneView {
             .when(has_note, |row| row.items_start())
             .when(!has_note, |row| row.items_center())
             .gap(theme.space(2.))
-            .child(
-                lucide(LucideIcon::StickyNote)
-                    .size(scaled(theme, metrics::ICON_SMALL))
-                    .text_color(theme.colors.muted_foreground),
-            )
+            .child(muted_icon(
+                LucideIcon::StickyNote,
+                metrics::ICON_SMALL,
+                theme,
+            ))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .fill_w()
                     .flex()
                     .flex_col()
                     .gap(theme.space(0.5))
@@ -10140,17 +9799,17 @@ impl RightPaneView {
         let info_id = channel.id.clone();
         let add_text = |id: &'static str, field: ChannelField, cx: &mut Context<Self>| {
             let edited = info_id.clone();
-            Button::new(id)
-                .variant(ButtonVariant::Link)
-                .size(ButtonSize::Sm)
-                .px_0()
-                .label(match field {
+            link_sm(
+                id,
+                match field {
                     ChannelField::Purpose => t!("pane-add-purpose"),
                     _ => t!("pane-add-header"),
-                })
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(RightPaneEvent::EditChannel(edited.clone(), field))
-                }))
+                },
+            )
+            .px_0()
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(RightPaneEvent::EditChannel(edited.clone(), field))
+            }))
         };
         let pencil = |group: &'static str, field: ChannelField, cx: &mut Context<Self>| {
             let edited = info_id.clone();
@@ -10162,10 +9821,7 @@ impl RightPaneView {
             // Always in view: this is where a channel is renamed and its
             // header and purpose are edited.
             div().flex_none().child(
-                Button::new(gpui_kit::ElementId::Name(format!("{group}.edit").into()))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::IconSm)
-                    .aria_label(label)
+                ghost_icon(id!("{group}.edit"), label)
                     .child(
                         lucide(LucideIcon::Pencil)
                             .size(scaled(&theme, metrics::ICON_SMALL))
@@ -10181,16 +9837,10 @@ impl RightPaneView {
             _ => None,
         };
         let direct = person.is_some();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
+        col(&theme, 2.)
             .children(person.map(|person| {
                 let initial = person.display_name.to_string();
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(3.))
+                style::row(&theme, 3.)
                     .child(style::with_presence(
                         crate::avatars::with_picture(
                             Avatar::new("info.person.avatar")
@@ -10213,33 +9863,26 @@ impl RightPaneView {
                             .child(
                                 div()
                                     .truncate()
-                                    .type_style(style::TITLE, &theme)
-                                    .text_color(theme.colors.foreground)
+                                    .text(style::TITLE, theme.colors.foreground, &theme)
                                     .child(person.display_name.clone()),
                             )
                             .children(person.position.clone().map(|position| {
                                 div()
                                     .truncate()
-                                    .type_style(style::UI, &theme)
-                                    .text_color(muted)
+                                    .text(style::UI, muted, &theme)
                                     .child(position)
                             })),
                     )
             }))
             .when(!direct, |about| {
                 about.child(
-                    div()
+                    style::row(&theme, 1.5)
                         .group("info-name")
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(1.5))
-                        .type_style(style::TITLE, &theme)
-                        .text_color(theme.colors.foreground)
-                        .children(kind_icon.map(|glyph| {
-                            lucide(glyph)
-                                .size(scaled(&theme, metrics::ICON))
-                                .text_color(muted)
-                        }))
+                        .text(style::TITLE, theme.colors.foreground, &theme)
+                        .children(
+                            kind_icon
+                                .map(|glyph| style::glyph(glyph, metrics::ICON, muted, &theme)),
+                        )
                         .child(div().min_w_0().child(channel.name.clone()))
                         .when(may_edit && kind_icon.is_some(), |row| {
                             row.child(pencil("info-name", ChannelField::Name, cx))
@@ -10254,10 +9897,8 @@ impl RightPaneView {
                     .gap(theme.space(1.5))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .type_style(style::BODY, &theme)
-                            .text_color(theme.colors.foreground)
+                            .fill_w()
+                            .text(style::BODY, theme.colors.foreground, &theme)
                             .child(text),
                     )
                     .when(may_edit && kind_icon.is_some(), |row| {
@@ -10282,26 +9923,21 @@ impl RightPaneView {
                     .flex()
                     .items_start()
                     .gap(theme.space(1.5))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .type_style(style::UI, &theme)
-                            .text_color(muted)
-                            .child(crate::links::markdown_body(
-                                "info.header.body",
-                                &text,
-                                &[],
-                                move |url, _, cx| {
-                                    let url = url.clone();
-                                    link_view
-                                        .update(cx, |this, cx| this.open_post_link(url, cx))
-                                        .ok();
-                                },
-                                None,
-                                cx,
-                            )),
-                    )
+                    .child(div().fill_w().text(style::UI, muted, &theme).child(
+                        crate::links::markdown_body(
+                            "info.header.body",
+                            &text,
+                            &[],
+                            move |url, _, cx| {
+                                let url = url.clone();
+                                link_view
+                                    .update(cx, |this, cx| this.open_post_link(url, cx))
+                                    .ok();
+                            },
+                            None,
+                            cx,
+                        ),
+                    ))
                     .when(may_edit, |row| {
                         row.child(pencil("info-header", ChannelField::Header, cx))
                     })
@@ -10324,25 +9960,23 @@ impl RightPaneView {
                     .filter(|handle| !handle.is_empty())
                     .map(|handle| {
                         div()
-                            .type_style(style::META, &theme)
-                            .text_color(muted)
+                            .text(style::META, muted, &theme)
                             .child(t!("pane-channel-handle", handle = handle.to_string()))
                     }),
             )
             // Who made it and when (#1567), which Mattermost shows only at
             // the very top of the channel's history.
-            .children(channel.created.clone().map(|line| {
-                div()
-                    .type_style(style::META, &theme)
-                    .text_color(muted)
-                    .child(line)
-            }))
+            .children(
+                channel
+                    .created
+                    .clone()
+                    .map(|line| div().text(style::META, muted, &theme).child(line)),
+            )
             // As in Mattermost, for people who script against the API or
             // report a problem.
             .child(
                 div()
-                    .type_style(style::META, &theme)
-                    .text_color(muted)
+                    .text(style::META, muted, &theme)
                     .child(t!("pane-channel-id", id = channel.id.to_string())),
             )
     }
@@ -10372,10 +10006,7 @@ impl RightPaneView {
                 .size(ButtonSize::Sm)
                 .aria_label(text.clone())
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(1.5))
+                    row(&theme, 1.5)
                         .child(
                             lucide(glyph)
                                 .size(scaled(&theme, metrics::ICON_SMALL))
@@ -10494,10 +10125,7 @@ impl RightPaneView {
         let only_for_me = Self::only_for_me(channel, &theme, cx);
         let tasks = Self::channel_tasks(channel, &theme, cx);
         // Leaving sits on its own line, away from the toggles.
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
+        col(&theme, 2.)
             .items_start()
             .child(actions)
             .children(note)
@@ -10510,10 +10138,7 @@ impl RightPaneView {
                         .size(ButtonSize::Sm)
                         .aria_label(t!("pane-leave-channel"))
                         .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(theme.space(1.5))
+                            row(&theme, 1.5)
                                 .text_color(theme.colors.destructive)
                                 .child(
                                     lucide(LucideIcon::LogOut)
@@ -10544,28 +10169,21 @@ impl RightPaneView {
                     theme.colors.foreground
                 };
                 let label = task.label(Some(channel));
-                Button::new(gpui_kit::ElementId::Name(
-                    format!("info.task.{task:?}").into(),
-                ))
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Sm)
-                .aria_label(label.clone())
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(1.5))
-                        .text_color(color)
-                        .children(task.icon().map(|glyph| {
-                            lucide(glyph)
-                                .size(scaled(theme, metrics::ICON_SMALL))
-                                .text_color(color)
-                        }))
-                        .child(label),
-                )
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(RightPaneEvent::ChannelTask(id.clone(), task))
-                }))
+                Button::new(id!("info.task.{task:?}"))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .aria_label(label.clone())
+                    .child(
+                        row(theme, 1.5)
+                            .text_color(color)
+                            .children(task.icon().map(|glyph| {
+                                style::glyph(glyph, metrics::ICON_SMALL, color, theme)
+                            }))
+                            .child(label),
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(RightPaneEvent::ChannelTask(id.clone(), task))
+                    }))
             })
             .collect()
     }
@@ -10582,8 +10200,7 @@ impl RightPaneView {
         let muted = theme.colors.muted_foreground;
         let label = |text: String| {
             div()
-                .type_style(style::LABEL, &theme)
-                .text_color(muted)
+                .text(style::LABEL, muted, &theme)
                 .child(text.to_uppercase())
         };
         let manage_channel = channel.id.clone();
@@ -10596,13 +10213,10 @@ impl RightPaneView {
                 t!("pane-members", count = channel.members).to_string(),
             ))
             .child(
-                div()
-                    .flex()
+                style::row(&theme, 1.)
                     .flex_wrap()
                     .justify_end()
                     .min_w_0()
-                    .items_center()
-                    .gap(theme.space(1.))
                     // Only a whole list is copied: with some still
                     // to load, "all members" below comes first.
                     .when(channel.members_loaded, |row| {
@@ -10752,10 +10366,7 @@ impl RightPaneView {
                                 .size(ButtonSize::Xs)
                                 .aria_label(t!("pane-add-members"))
                                 .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(theme.space(1.))
+                                    style::row(&theme, 1.)
                                         .child(
                                             lucide(LucideIcon::UserPlus)
                                                 .size(scaled(&theme, metrics::ICON_SMALL))
@@ -10943,8 +10554,7 @@ impl RightPaneView {
                         InfoEntry::MembersGuestHint => div()
                             .pb(gap_row)
                             .mb(theme.space(1.))
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
+                            .muted(&theme)
                             .child(t!("pane-guests-only-removable"))
                             .into_any_element(),
                         InfoEntry::SectionHeading(title) => div()
@@ -10952,8 +10562,7 @@ impl RightPaneView {
                             .pb(gap_row)
                             .child(
                                 div()
-                                    .type_style(style::LABEL, &theme)
-                                    .text_color(muted)
+                                    .text(style::LABEL, muted, &theme)
                                     .child(title.to_uppercase()),
                             )
                             .into_any_element(),
@@ -10984,13 +10593,15 @@ impl RightPaneView {
                             div()
                                 .pt(gap_row)
                                 .child(
-                                    Button::new("info.members.all")
-                                        .variant(ButtonVariant::Ghost)
-                                        .size(ButtonSize::Sm)
-                                        .label(t!("pane-all-members", count = channel_rc.members))
-                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                    ghost_sm(
+                                        "info.members.all",
+                                        t!("pane-all-members", count = channel_rc.members),
+                                    )
+                                    .on_click(cx.listener(
+                                        move |_, _, _, cx| {
                                             cx.emit(RightPaneEvent::LoadMembers(cid.clone()))
-                                        })),
+                                        },
+                                    )),
                                 )
                                 .into_any_element()
                         }
@@ -11048,14 +10659,10 @@ impl RightPaneView {
         let known: usize = times.iter().map(|time| time.people).sum();
         let partial = known < channel.members;
         Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(theme.space(1.5))
+            col(theme, 1.5)
                 .child(
                     div()
-                        .type_style(style::LABEL, theme)
-                        .text_color(muted)
+                        .text(style::LABEL, muted, theme)
                         .child(t!("pane-local-times").to_uppercase()),
                 )
                 .child(div().flex().flex_wrap().gap(theme.space(1.5)).children(
@@ -11074,8 +10681,7 @@ impl RightPaneView {
                             .rounded(theme.radius.md)
                             .border_1()
                             .border_color(theme.colors.border)
-                            .type_style(style::META, theme)
-                            .text_color(color)
+                            .text(style::META, color, theme)
                             .child(
                                 lucide(if time.late {
                                     LucideIcon::Moon
@@ -11098,8 +10704,7 @@ impl RightPaneView {
                         .flex()
                         .items_center()
                         .gap(theme.space(1.))
-                        .type_style(style::META, theme)
-                        .text_color(muted)
+                        .text(style::META, muted, theme)
                         .child(
                             lucide(LucideIcon::Briefcase)
                                 .size(scaled(theme, metrics::ICON_TINY))
@@ -11115,16 +10720,11 @@ impl RightPaneView {
                         })
                 }))
                 .when(partial, |block| {
-                    block.child(
-                        div()
-                            .type_style(style::META, theme)
-                            .text_color(muted)
-                            .child(t!(
-                                "pane-local-times-partial",
-                                known = known,
-                                count = channel.members
-                            )),
-                    )
+                    block.child(div().text(style::META, muted, theme).child(t!(
+                        "pane-local-times-partial",
+                        known = known,
+                        count = channel.members
+                    )))
                 }),
         )
     }
@@ -11198,270 +10798,257 @@ impl RightPaneView {
         let username = profile.username.clone();
         let (row_profile, card_profile) = (profile.clone(), profile.clone());
         let (message_view, mention_view) = (view.clone(), view.clone());
-        popover(gpui_kit::ElementId::Name(
-            format!("info.member.{username}.popover").into(),
-        ))
-        .offset(px(4.))
-        .trigger_with(move |_, _, cx| {
-            let (role_view, role_profile) = (menu_view.clone(), menu_profile.clone());
-            let (menu_view, menu_profile) = (menu_view.clone(), menu_profile.clone());
-            let (role_channel, menu_channel) = (menu_channel.clone(), menu_channel.clone());
-            div()
-                .id(gpui_kit::ElementId::Name(
-                    format!("info.member.{}", row_profile.username).into(),
-                ))
-                .when(roles || removable, |row| {
-                    row.on_mouse_down(
-                        gpui_kit::MouseButton::Right,
-                        move |event: &gpui_kit::MouseDownEvent, window, cx| {
-                            let items = Self::member_items(
-                                &menu_view,
-                                &menu_channel,
-                                &menu_profile,
-                                admin,
-                                (roles, removable),
-                            );
-                            let at = event.position;
-                            menu_view
-                                .update(cx, |this, cx| {
-                                    this.open_menu(
-                                        format!("member.{}", menu_profile.user_id),
-                                        items,
-                                        at,
-                                        window,
-                                        cx,
-                                    )
-                                })
-                                .ok();
-                        },
-                    )
-                })
-                .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
-                .px(theme.space(2.))
-                .rounded(theme.radius.md)
-                .flex()
-                .items_center()
-                .gap(theme.space(3.))
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.colors.accent))
-                .child(style::with_presence(
-                    crate::avatars::with_picture(
-                        Avatar::new(gpui_kit::ElementId::Name(
-                            format!("info.member.{}.avatar", row_profile.username).into(),
-                        ))
-                        .size(AvatarSize::Sm)
-                        .initials(initial.clone())
-                        .aria_label(row_profile.display_name.clone()),
-                        &row_profile.user_id,
+        popover(id!("info.member.{username}.popover"))
+            .offset(px(4.))
+            .trigger_with(move |_, _, cx| {
+                let (role_view, role_profile) = (menu_view.clone(), menu_profile.clone());
+                let (menu_view, menu_profile) = (menu_view.clone(), menu_profile.clone());
+                let (role_channel, menu_channel) = (menu_channel.clone(), menu_channel.clone());
+                div()
+                    .id(id!("info.member.{}", row_profile.username))
+                    .when(roles || removable, |row| {
+                        row.on_mouse_down(
+                            gpui_kit::MouseButton::Right,
+                            move |event: &gpui_kit::MouseDownEvent, window, cx| {
+                                let items = Self::member_items(
+                                    &menu_view,
+                                    &menu_channel,
+                                    &menu_profile,
+                                    admin,
+                                    (roles, removable),
+                                );
+                                let at = event.position;
+                                menu_view
+                                    .update(cx, |this, cx| {
+                                        this.open_menu(
+                                            format!("member.{}", menu_profile.user_id),
+                                            items,
+                                            at,
+                                            window,
+                                            cx,
+                                        )
+                                    })
+                                    .ok();
+                            },
+                        )
+                    })
+                    .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
+                    .px(theme.space(2.))
+                    .rounded(theme.radius.md)
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(3.))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.colors.accent))
+                    .child(style::with_presence(
+                        crate::avatars::with_picture(
+                            Avatar::new(id!("info.member.{}.avatar", row_profile.username))
+                                .size(AvatarSize::Sm)
+                                .initials(initial.clone())
+                                .aria_label(row_profile.display_name.clone()),
+                            &row_profile.user_id,
+                            cx,
+                        ),
+                        24.,
+                        style::shown_presence(row_profile.presence, row_profile.tag),
+                        theme.colors.background,
                         cx,
-                    ),
-                    24.,
-                    style::shown_presence(row_profile.presence, row_profile.tag),
-                    theme.colors.background,
-                    cx,
-                ))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .type_style(style::UI, &theme)
-                        .text_color(theme.colors.foreground)
-                        .child(row_profile.display_name.clone()),
-                )
-                .children(crate::profile::note_mark(&row_profile.user_id, cx))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(format!("@{}", row_profile.username)),
-                )
-                .when(managing && (roles || removable), |row| {
-                    let (menu_view, menu_profile) = (role_view, role_profile);
-                    let menu_channel = role_channel;
-                    // The row's own press opens the profile card; the role
-                    // button keeps its press to itself.
-                    row.child(div().flex_1()).child(
+                    ))
+                    .child(
                         div()
-                            .flex_shrink_0()
-                            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation()
-                            })
-                            .child(
-                                Button::new(gpui_kit::ElementId::Name(
-                                    format!("info.member.{}.role", row_profile.username).into(),
-                                ))
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::Xs)
-                                .flex_shrink_0()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(theme.space(1.))
-                                        .child(if admin {
-                                            t!("pane-admin")
-                                        } else {
-                                            t!("pane-member")
-                                        })
-                                        .child(
-                                            lucide(LucideIcon::ChevronDown)
-                                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                                .text_color(theme.colors.muted_foreground),
-                                        ),
-                                )
-                                .opens_menu()
-                                .on_click(
-                                    move |event: &gpui_kit::ClickEvent, window, cx| {
-                                        cx.stop_propagation();
-                                        let items = Self::member_items(
-                                            &menu_view,
-                                            &menu_channel,
-                                            &menu_profile,
-                                            admin,
-                                            (roles, removable),
-                                        );
-                                        let at = event.position();
-                                        menu_view
-                                            .update(cx, |this, cx| {
-                                                this.open_menu(
-                                                    format!("member.{}", menu_profile.user_id),
-                                                    items,
-                                                    at,
-                                                    window,
-                                                    cx,
-                                                )
-                                            })
-                                            .ok();
-                                    },
-                                ),
-                            ),
+                            .min_w_0()
+                            .truncate()
+                            .text(style::UI, theme.colors.foreground, &theme)
+                            .child(row_profile.display_name.clone()),
                     )
-                })
-                .when(admin && !(managing && (roles || removable)), |row| {
-                    row.child(
-                        Badge::new(t!("pane-admin"))
-                            .variant(BadgeVariant::Secondary)
-                            .flex_shrink_0()
-                            .h(theme.space(4.5))
-                            .px(theme.space(1.5))
-                            .text_size(theme.text(10.)),
+                    .children(crate::profile::note_mark(&row_profile.user_id, cx))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .muted(&theme)
+                            .child(format!("@{}", row_profile.username)),
                     )
-                })
-                // Their clock, where it differs from the user's, so whom to
-                // ask is clear without opening each card (#1713).
-                .when_some(
-                    (!managing)
-                        .then(|| row_profile.time_zone.clone())
-                        .flatten()
-                        .filter(|_| row_profile.tag != Some(crate::profile::AuthorTag::Bot))
-                        .and_then(|zone| {
-                            crate::profile::clock_elsewhere(
-                                &zone,
-                                &crate::clock::zone(),
-                                jiff::Timestamp::now(),
-                            )
-                        }),
-                    |row, (minutes, late)| {
-                        let time = crate::settings::ClockFormat::current(cx).format(minutes);
+                    .when(managing && (roles || removable), |row| {
+                        let (menu_view, menu_profile) = (role_view, role_profile);
+                        let menu_channel = role_channel;
+                        // The row's own press opens the profile card; the role
+                        // button keeps its press to itself.
                         row.child(div().flex_1()).child(
                             div()
                                 .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .gap(theme.space(1.))
-                                .type_style(style::META, &theme)
-                                .text_color(theme.colors.muted_foreground)
-                                .when(late, |time| {
-                                    time.child(
-                                        lucide(LucideIcon::Moon)
-                                            .size(scaled(&theme, metrics::ICON_SMALL)),
-                                    )
+                                .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation()
                                 })
-                                .child(t!("pane-member-local-time", time = time)),
+                                .child(
+                                    Button::new(id!("info.member.{}.role", row_profile.username))
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::Xs)
+                                        .flex_shrink_0()
+                                        .child(
+                                            style::row(&theme, 1.)
+                                                .child(if admin {
+                                                    t!("pane-admin")
+                                                } else {
+                                                    t!("pane-member")
+                                                })
+                                                .child(muted_icon(
+                                                    LucideIcon::ChevronDown,
+                                                    metrics::ICON_SMALL,
+                                                    &theme,
+                                                )),
+                                        )
+                                        .opens_menu()
+                                        .on_click(
+                                            move |event: &gpui_kit::ClickEvent, window, cx| {
+                                                cx.stop_propagation();
+                                                let items = Self::member_items(
+                                                    &menu_view,
+                                                    &menu_channel,
+                                                    &menu_profile,
+                                                    admin,
+                                                    (roles, removable),
+                                                );
+                                                let at = event.position();
+                                                menu_view
+                                                    .update(cx, |this, cx| {
+                                                        this.open_menu(
+                                                            format!(
+                                                                "member.{}",
+                                                                menu_profile.user_id
+                                                            ),
+                                                            items,
+                                                            at,
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    })
+                                                    .ok();
+                                            },
+                                        ),
+                                ),
                         )
+                    })
+                    .when(admin && !(managing && (roles || removable)), |row| {
+                        row.child(
+                            Badge::new(t!("pane-admin"))
+                                .variant(BadgeVariant::Secondary)
+                                .flex_shrink_0()
+                                .h(theme.space(4.5))
+                                .px(theme.space(1.5))
+                                .text_size(theme.text(10.)),
+                        )
+                    })
+                    // Their clock, where it differs from the user's, so whom to
+                    // ask is clear without opening each card (#1713).
+                    .when_some(
+                        (!managing)
+                            .then(|| row_profile.time_zone.clone())
+                            .flatten()
+                            .filter(|_| row_profile.tag != Some(crate::profile::AuthorTag::Bot))
+                            .and_then(|zone| {
+                                crate::profile::clock_elsewhere(
+                                    &zone,
+                                    &crate::clock::zone(),
+                                    jiff::Timestamp::now(),
+                                )
+                            }),
+                        |row, (minutes, late)| {
+                            let time = crate::settings::ClockFormat::current(cx).format(minutes);
+                            row.child(div().flex_1()).child(
+                                style::row(&theme, 1.)
+                                    .flex_shrink_0()
+                                    .muted(&theme)
+                                    .when(late, |time| {
+                                        time.child(
+                                            lucide(LucideIcon::Moon)
+                                                .size(scaled(&theme, metrics::ICON_SMALL)),
+                                        )
+                                    })
+                                    .child(t!("pane-member-local-time", time = time)),
+                            )
+                        },
+                    )
+                    .into_any_element()
+            })
+            .content(move |_, _, cx| {
+                let (message_profile, mention_profile) =
+                    (card_profile.clone(), card_profile.clone());
+                let (message_view, mention_view) = (message_view.clone(), mention_view.clone());
+                let channel_view = mention_view.clone();
+                if card_profile.attributes.is_none() {
+                    let (view, user_id) = (message_view.clone(), card_profile.user_id.clone());
+                    cx.defer(move |cx| {
+                        view.update(cx, |_, cx| cx.emit(RightPaneEvent::ProfileShown(user_id)))
+                            .ok();
+                    });
+                }
+                let (close_message, close_mention, close_view) =
+                    (cx.entity(), cx.entity(), cx.entity());
+                let (view_view, view_profile) = (mention_view.clone(), card_profile.clone());
+                let (add_view, add_profile, close_add) =
+                    (mention_view.clone(), card_profile.clone(), cx.entity());
+                let own = card_profile.own;
+                let (close_status, close_card) = (cx.entity(), cx.entity());
+                profile_card(
+                    &username,
+                    &card_profile,
+                    ProfileActions {
+                        on_message: Box::new(move |window, cx| {
+                            close_message.update(cx, |state, cx| state.dismiss(window, cx));
+                            let event = RightPaneEvent::OpenDirect {
+                                user_id: message_profile.user_id.clone(),
+                                username: message_profile.username.clone(),
+                                display_name: message_profile.display_name.clone(),
+                            };
+                            message_view.update(cx, |_, cx| cx.emit(event)).ok();
+                        }),
+                        on_mention: Box::new(move |window, cx| {
+                            close_mention.update(cx, |state, cx| state.dismiss(window, cx));
+                            if own {
+                                window.dispatch_action(Box::new(crate::profile::EditProfile), cx);
+                                return;
+                            }
+                            let event = RightPaneEvent::Mention(mention_profile.username.clone());
+                            mention_view.update(cx, |_, cx| cx.emit(event)).ok();
+                        }),
+                        on_view: Some(Box::new(move |window, cx| {
+                            close_view.update(cx, |state, cx| state.dismiss(window, cx));
+                            let event = RightPaneEvent::ViewProfile(view_profile.clone());
+                            view_view.update(cx, |_, cx| cx.emit(event)).ok();
+                        })),
+                        on_add_to_channel: (!own).then(|| -> crate::profile::ProfileAction {
+                            Box::new(move |window, cx| {
+                                close_add.update(cx, |state, cx| state.dismiss(window, cx));
+                                let event = RightPaneEvent::AddToChannel(add_profile.clone());
+                                add_view.update(cx, |_, cx| cx.emit(event)).ok();
+                            })
+                        }),
+                        on_set_status: own.then(|| -> crate::profile::ProfileAction {
+                            Box::new(move |window, cx| {
+                                close_status.update(cx, |state, cx| state.dismiss(window, cx));
+                                window.dispatch_action(Box::new(crate::profile::SetStatus), cx);
+                            })
+                        }),
+                        on_close: Box::new(move |window, cx| {
+                            close_card.update(cx, |state, cx| state.dismiss(window, cx));
+                        }),
+                        channel: Some(Box::new({
+                            let view = channel_view;
+                            move |cx| match &view.upgrade()?.read(cx).content {
+                                Some(RightPaneContent::ChannelInfo(channel)) => {
+                                    Some(channel.id.clone())
+                                }
+                                Some(RightPaneContent::Thread(thread)) => {
+                                    Some(thread.channel_id.clone())
+                                }
+                                _ => None,
+                            }
+                        })),
                     },
+                    cx,
                 )
-                .into_any_element()
-        })
-        .content(move |_, _, cx| {
-            let (message_profile, mention_profile) = (card_profile.clone(), card_profile.clone());
-            let (message_view, mention_view) = (message_view.clone(), mention_view.clone());
-            let channel_view = mention_view.clone();
-            if card_profile.attributes.is_none() {
-                let (view, user_id) = (message_view.clone(), card_profile.user_id.clone());
-                cx.defer(move |cx| {
-                    view.update(cx, |_, cx| cx.emit(RightPaneEvent::ProfileShown(user_id)))
-                        .ok();
-                });
-            }
-            let (close_message, close_mention, close_view) =
-                (cx.entity(), cx.entity(), cx.entity());
-            let (view_view, view_profile) = (mention_view.clone(), card_profile.clone());
-            let (add_view, add_profile, close_add) =
-                (mention_view.clone(), card_profile.clone(), cx.entity());
-            let own = card_profile.own;
-            let (close_status, close_card) = (cx.entity(), cx.entity());
-            profile_card(
-                &username,
-                &card_profile,
-                ProfileActions {
-                    on_message: Box::new(move |window, cx| {
-                        close_message.update(cx, |state, cx| state.dismiss(window, cx));
-                        let event = RightPaneEvent::OpenDirect {
-                            user_id: message_profile.user_id.clone(),
-                            username: message_profile.username.clone(),
-                            display_name: message_profile.display_name.clone(),
-                        };
-                        message_view.update(cx, |_, cx| cx.emit(event)).ok();
-                    }),
-                    on_mention: Box::new(move |window, cx| {
-                        close_mention.update(cx, |state, cx| state.dismiss(window, cx));
-                        if own {
-                            window.dispatch_action(Box::new(crate::profile::EditProfile), cx);
-                            return;
-                        }
-                        let event = RightPaneEvent::Mention(mention_profile.username.clone());
-                        mention_view.update(cx, |_, cx| cx.emit(event)).ok();
-                    }),
-                    on_view: Some(Box::new(move |window, cx| {
-                        close_view.update(cx, |state, cx| state.dismiss(window, cx));
-                        let event = RightPaneEvent::ViewProfile(view_profile.clone());
-                        view_view.update(cx, |_, cx| cx.emit(event)).ok();
-                    })),
-                    on_add_to_channel: (!own).then(|| -> crate::profile::ProfileAction {
-                        Box::new(move |window, cx| {
-                            close_add.update(cx, |state, cx| state.dismiss(window, cx));
-                            let event = RightPaneEvent::AddToChannel(add_profile.clone());
-                            add_view.update(cx, |_, cx| cx.emit(event)).ok();
-                        })
-                    }),
-                    on_set_status: own.then(|| -> crate::profile::ProfileAction {
-                        Box::new(move |window, cx| {
-                            close_status.update(cx, |state, cx| state.dismiss(window, cx));
-                            window.dispatch_action(Box::new(crate::profile::SetStatus), cx);
-                        })
-                    }),
-                    on_close: Box::new(move |window, cx| {
-                        close_card.update(cx, |state, cx| state.dismiss(window, cx));
-                    }),
-                    channel: Some(Box::new({
-                        let view = channel_view;
-                        move |cx| match &view.upgrade()?.read(cx).content {
-                            Some(RightPaneContent::ChannelInfo(channel)) => {
-                                Some(channel.id.clone())
-                            }
-                            Some(RightPaneContent::Thread(thread)) => {
-                                Some(thread.channel_id.clone())
-                            }
-                            _ => None,
-                        }
-                    })),
-                },
-                cx,
-            )
-        })
+            })
     }
 
     /// "Send without a file?" before a reply that mentions one (#1492).
@@ -11627,11 +11214,7 @@ impl RightPaneView {
                 }),
             )
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
                         alert_dialog_cancel("channel.leave.cancel")
                             .variant(ButtonVariant::Outline)
@@ -11639,17 +11222,16 @@ impl RightPaneView {
                     )
                     .when_some(mute_id, |row, channel| {
                         row.child(
-                            Button::new("channel.leave.mute")
-                                .variant(ButtonVariant::Outline)
-                                .label(t!("pane-leave-mute-instead"))
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                            outline("channel.leave.mute", t!("pane-leave-mute-instead")).on_click(
+                                cx.listener(move |this, _, window, cx| {
                                     handle.close(window, cx);
                                     this.mutate_info(|channel| channel.muted = true, cx);
                                     cx.emit(RightPaneEvent::ToggleMute {
                                         channel: channel.clone(),
                                         muted: true,
                                     });
-                                })),
+                                }),
+                            ),
                         )
                     })
                     .child(
@@ -11944,20 +11526,10 @@ impl Render for RightPaneView {
             Some(RightPaneContent::Thread(thread)) => root
                 .child(self.chromed_header(window, t!("pane-thread"), Some(thread.place()), cx))
                 .children(self.thread_only_chip(&thread, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .child(self.thread(&thread, window, cx)),
-                ),
+                .child(div().fill_h().child(self.thread(&thread, window, cx))),
             Some(RightPaneContent::ChannelInfo(channel)) => root
                 .child(self.chromed_header(window, t!("pane-channel-info"), None, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .child(self.channel_info(&channel, cx)),
-                ),
+                .child(div().fill_h().child(self.channel_info(&channel, cx))),
             Some(RightPaneContent::ChannelFiles {
                 channel_name,
                 direct,
@@ -12160,7 +11732,7 @@ impl Render for RightPaneView {
                 let (message_profile, username) = (profile.clone(), profile.username.clone());
                 let own = profile.own;
                 root.child(self.chromed_header(window, t!("pane-profile"), None, cx))
-                    .child(div().flex_1().min_h_0().child(profile_pane(
+                    .child(div().fill_h().child(profile_pane(
                         &profile,
                         Box::new(move |_, cx| {
                             let event = RightPaneEvent::OpenDirect {
@@ -12215,8 +11787,7 @@ fn closed_note(note: SharedString, theme: &UiTheme) -> impl IntoElement + use<> 
         .border_1()
         .border_color(theme.colors.border)
         .bg(theme.colors.muted)
-        .type_style(style::UI, theme)
-        .text_color(theme.colors.foreground)
+        .text(style::UI, theme.colors.foreground, theme)
         .child(note)
 }
 
@@ -12228,38 +11799,25 @@ fn archived_note(
     theme: &UiTheme,
     cx: &mut Context<RightPaneView>,
 ) -> impl IntoElement + use<> {
-    div()
+    row(theme, 2.5)
         .px(theme.space(3.))
         .py(theme.space(2.5))
         .rounded(theme.radius.lg)
         .border_1()
         .border_color(theme.colors.border)
         .bg(theme.colors.muted)
-        .flex()
-        .items_center()
-        .gap(theme.space(2.5))
-        .child(
-            lucide(LucideIcon::Archive)
-                .size(scaled(theme, metrics::ICON_SMALL))
-                .text_color(theme.colors.muted_foreground),
-        )
+        .child(muted_icon(LucideIcon::Archive, metrics::ICON_SMALL, theme))
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .type_style(style::UI, theme)
-                .text_color(theme.colors.foreground)
+                .fill_w()
+                .text(style::UI, theme.colors.foreground, theme)
                 .child(t!("pane-archived")),
         )
         .when(may_unarchive, |note| {
             note.child(
-                Button::new("info.unarchive")
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
-                    .label(t!("chan-unarchive"))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(RightPaneEvent::Unarchive(channel_id.clone()))
-                    })),
+                outline_sm("info.unarchive", t!("chan-unarchive")).on_click(cx.listener(
+                    move |_, _, _, cx| cx.emit(RightPaneEvent::Unarchive(channel_id.clone())),
+                )),
             )
         })
 }
@@ -12654,12 +12212,9 @@ fn due_menu(post: &str, due: Option<jiff::civil::Date>, today: jiff::civil::Date
             let date = date?;
             let post = post.to_string();
             Some(
-                MenuItem::new(
-                    gpui_kit::ElementId::Name(format!("saved.due.{name}").into()),
-                    label,
-                )
-                .description(SharedString::from(date.strftime("%a %b %-d").to_string()))
-                .on_click(move |_, _, cx| crate::user_notes::set_due(&post, Some(date), cx)),
+                MenuItem::new(id!("saved.due.{name}"), label)
+                    .description(SharedString::from(date.strftime("%a %b %-d").to_string()))
+                    .on_click(move |_, _, cx| crate::user_notes::set_due(&post, Some(date), cx)),
             )
         })
         .collect();
@@ -12694,20 +12249,11 @@ mod tests {
     #[test]
     fn the_member_list_is_one_person_a_line() {
         let person = |username: &str, display_name: &str| UserProfile {
-            attributes: None,
             user_id: username.into(),
             username: username.into(),
             display_name: display_name.into(),
-            position: None,
             presence: Presence::Online,
-            status: None,
-            time_zone: None,
-            tag: None,
-            email: None,
-            last_active: None,
-            full_name: None,
-            role: None,
-            own: false,
+            ..Default::default()
         };
         assert_eq!(
             super::member_list(&[
@@ -12722,20 +12268,12 @@ mod tests {
     #[test]
     fn copied_emails_leave_out_the_user_bots_and_count_hidden_ones() {
         let person = |name: &str, email: Option<&str>| UserProfile {
-            attributes: None,
             user_id: name.into(),
             username: name.into(),
             display_name: name.into(),
-            position: None,
             presence: Presence::Online,
-            status: None,
-            time_zone: None,
-            tag: None,
             email: email.map(Into::into),
-            last_active: None,
-            full_name: None,
-            role: None,
-            own: false,
+            ..Default::default()
         };
         let me = UserProfile {
             own: true,
@@ -12906,41 +12444,15 @@ mod tests {
 
     fn post(id: &str) -> Post {
         Post {
-            ai_generated: None,
-            burn: None,
-            remote: false,
-            webhook: None,
-            tag: None,
-            author_status: None,
-            created_ms: 0,
             id: id.to_string().into(),
             author: "Ada".into(),
-            author_id: SharedString::default(),
             kind: crate::channel::PostKind::Regular,
             time: 600,
             day: "Today".into(),
-            date: SharedString::default(),
             body: format!("Reply {id}").into(),
-            reactions: vec![],
-            mentions_me: false,
-            channel_mentions: Default::default(),
-            own_mentions: Default::default(),
-            edited: false,
-            edited_since_read: false,
-            continues: false,
-            mine: false,
-            saved: false,
-            pinned: false,
             status: PostStatus::Sent,
-            not_sent: None,
-            replies: None,
-            follow_message: None,
             root_id: "root".into(),
-            reply_to: None,
-            files: vec![],
-            embeds: vec![],
-            image_sizes: vec![],
-            priority: None,
+            ..Default::default()
         }
     }
 
@@ -12950,10 +12462,7 @@ mod tests {
             id: name.to_string().into(),
             name: name.to_string().into(),
             size: 1,
-            preview: None,
-            width: 0,
-            height: 0,
-            missing: false,
+            ..Default::default()
         };
         let mut model = thread(0..3, false, false);
         model.root.files = vec![file("spec.pdf")];
@@ -13023,22 +12532,15 @@ mod tests {
         ThreadModel {
             channel_id: "c-town".into(),
             channel_name: "town".into(),
-            direct: false,
-            closed: None,
             root: Post {
                 root_id: SharedString::default(),
                 ..post("root")
             },
             replies: replies.map(|i| post(&format!("r{i}"))).collect(),
-            following: false,
-            new_from: None,
             reply_count: 500,
             older,
             failed_older: failed,
-            no_reactions: false,
-            rights: ThreadRights::default(),
-            waiting_on: Vec::new(),
-            people: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -13110,10 +12612,7 @@ mod tests {
         Rc<RefCell<Vec<RightPaneEvent>>>,
         gpui_kit::VisualTestContext,
     ) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
         let events = Rc::new(RefCell::new(Vec::new()));
@@ -13186,20 +12685,11 @@ mod tests {
             view.update(cx, |pane, cx| {
                 pane.set_profiles(
                     vec![UserProfile {
-                        attributes: None,
                         user_id: "ada".into(),
                         username: "ada".into(),
                         display_name: "Ada".into(),
-                        position: None,
                         presence: Presence::Online,
-                        status: None,
-                        time_zone: None,
-                        tag: None,
-                        email: None,
-                        last_active: None,
-                        full_name: None,
-                        role: None,
-                        own: false,
+                        ..Default::default()
                     }],
                     cx,
                 );
@@ -13298,9 +12788,7 @@ mod tests {
         let trigger = |cx: &mut gpui_kit::VisualTestContext, slot: &str| {
             use gpui_kit::test::TestWindowExt as _;
             let id = gpui_kit::ElementId::NamedChild(
-                std::sync::Arc::new(gpui_kit::ElementId::Name(
-                    format!("thread.root.{slot}.0").into(),
-                )),
+                std::sync::Arc::new(id!("thread.root.{slot}.0")),
                 "trigger".into(),
             );
             cx.update(|window, _| window.find(id).bounds())
@@ -13573,15 +13061,10 @@ mod tests {
     /// #107: single keys act on the selected thread row as in the channel.
     #[gpui_kit::test]
     fn single_keys_act_on_the_selected_reply(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let thread = ThreadModel {
             channel_id: "c-town".into(),
             channel_name: "town".into(),
-            direct: false,
-            closed: None,
             root: post("root"),
             replies: vec![Post {
                 mine: true,
@@ -13589,14 +13072,8 @@ mod tests {
                 ..post("r1")
             }],
             following: true,
-            new_from: None,
             reply_count: 1,
-            older: false,
-            failed_older: false,
-            no_reactions: false,
-            rights: ThreadRights::default(),
-            waiting_on: Vec::new(),
-            people: Vec::new(),
+            ..Default::default()
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
@@ -13684,10 +13161,7 @@ mod tests {
     /// edited, and emptying it asks to delete it for everyone.
     #[gpui_kit::test]
     fn a_sent_reply_is_edited_or_deleted(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let mine = Post {
             mine: true,
             status: PostStatus::Sent,
@@ -13697,22 +13171,14 @@ mod tests {
         let thread = ThreadModel {
             channel_id: "c-town".into(),
             channel_name: "town".into(),
-            direct: false,
-            closed: None,
             root: Post {
                 mine: true,
                 ..post("root")
             },
             replies: vec![mine],
             following: true,
-            new_from: None,
             reply_count: 1,
-            older: false,
-            failed_older: false,
-            no_reactions: false,
-            rights: ThreadRights::default(),
-            waiting_on: Vec::new(),
-            people: Vec::new(),
+            ..Default::default()
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
@@ -13765,10 +13231,7 @@ mod tests {
     /// pane by id, and the save sends them with the reply's own files.
     #[gpui_kit::test]
     fn an_edit_adds_files_to_a_reply(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let mine = Post {
             mine: true,
             status: PostStatus::Sent,
@@ -13777,29 +13240,18 @@ mod tests {
                 id: "f1".into(),
                 name: "slides.pdf".into(),
                 size: 10,
-                preview: None,
-                width: 0,
-                height: 0,
-                missing: false,
+                ..Default::default()
             }],
             ..post("r1")
         };
         let thread = ThreadModel {
             channel_id: "c-town".into(),
             channel_name: "town".into(),
-            direct: false,
-            closed: None,
             root: post("root"),
             replies: vec![mine],
             following: true,
-            new_from: None,
             reply_count: 1,
-            older: false,
-            failed_older: false,
-            no_reactions: false,
-            rights: ThreadRights::default(),
-            waiting_on: Vec::new(),
-            people: Vec::new(),
+            ..Default::default()
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
@@ -13847,10 +13299,7 @@ mod tests {
     /// from the thread, as in the channel, and sync hears of both.
     #[gpui_kit::test]
     fn a_queued_reply_can_be_edited_or_discarded(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let waiting = |id: &str, body: &str| Post {
             mine: true,
             status: PostStatus::Pending,
@@ -13862,8 +13311,6 @@ mod tests {
         let thread = ThreadModel {
             channel_id: "c-town".into(),
             channel_name: "town".into(),
-            direct: false,
-            closed: None,
             root: post("root"),
             replies: vec![
                 Post {
@@ -13873,14 +13320,8 @@ mod tests {
                 waiting("me:2", "Pushing the fix now."),
             ],
             following: true,
-            new_from: None,
             reply_count: 2,
-            older: false,
-            failed_older: false,
-            no_reactions: false,
-            rights: ThreadRights::default(),
-            waiting_on: Vec::new(),
-            people: Vec::new(),
+            ..Default::default()
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
@@ -13968,10 +13409,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_threads_reply_draft_survives_switching_threads(cx: &mut gpui_kit::TestAppContext) {
         use crate::composer_draft::SAVE_PAUSE;
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let posts = crate::preview::channel("general").unwrap().posts;
         let thread = |index: usize| {
             RightPaneContent::Thread(std::rc::Rc::new(
@@ -14046,10 +13484,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_reply_drafts_link_is_previewed_once_and_can_be_removed(cx: &mut gpui_kit::TestAppContext) {
         use crate::draft_link::PAUSE;
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let posts = crate::preview::channel("general").unwrap().posts;
         let thread = RightPaneContent::Thread(std::rc::Rc::new(
             crate::preview::thread("general", &posts[0].id).unwrap(),
@@ -14122,10 +13557,7 @@ mod tests {
     /// that reply only.
     #[gpui_kit::test]
     fn a_reply_can_also_go_to_the_channel_once(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let posts = crate::preview::channel("general").unwrap().posts;
         let model = crate::preview::thread("general", &posts[0].id).unwrap();
         let name = model.channel_name.clone();

@@ -3,19 +3,10 @@
 //! when the list was reached from the keyboard (#505).
 #![allow(clippy::unwrap_used)]
 
-use gpui_kit::{AnyView, IntoElement, Modifiers, MouseButton, Render, VisualTestContext};
+mod common;
 
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
+use common::labels;
+use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
 
 /// The sidebar row named `name`; the open one is "name, current destination".
 fn row(cx: &mut VisualTestContext, name: &str) -> gpui_kit::test::ElementSnapshot {
@@ -46,10 +37,7 @@ fn is_open(cx: &mut VisualTestContext, name: &str) -> bool {
 
 #[gpui_kit::test]
 fn a_clicked_channel_focuses_the_composer_and_keeps_its_place(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     cx.run_until_parked();
 
     let (random, town_square) = (row_top(&mut cx, "random"), row_top(&mut cx, "town-square"));
@@ -80,10 +68,7 @@ fn a_clicked_channel_focuses_the_composer_and_keeps_its_place(cx: &mut gpui_kit:
 /// working without a click in the composer first.
 #[gpui_kit::test]
 fn shortcuts_keep_working_after_focus_is_lost(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
@@ -115,29 +100,13 @@ fn shortcuts_keep_working_after_focus_is_lost(cx: &mut gpui_kit::TestAppContext)
     assert!(options > 0, "Cmd/Ctrl+K did not open the quick switcher");
 }
 
-/// The labels of everything drawn now.
-fn labels(cx: &mut VisualTestContext) -> Vec<String> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .filter_map(|element| element.label().map(str::to_owned))
-            .collect()
-    })
-}
-
 /// A channel picked in the quick switcher opens with the caret in its
 /// composer, as in the official clients, so Shift+Up right after it
 /// replies to the last message: the benchmark's large-thread step pressed
 /// it and Matty, with focus handed back to the window, did nothing.
 #[gpui_kit::test]
 fn a_switcher_pick_focuses_the_composer_for_shift_up(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     // Nothing in the window holds focus, as after launch or a closed menu.

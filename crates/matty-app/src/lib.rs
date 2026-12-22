@@ -525,6 +525,13 @@ fn follow_links(links: async_channel::Receiver<String>, cx: &mut App) {
     .detach();
 }
 
+/// The theme and in-memory settings, which every view reads as it draws.
+#[cfg(test)]
+pub(crate) fn init_for_tests(cx: &mut gpui_kit::App) {
+    ui::theme::init(cx);
+    settings::SettingsStore::init(None, cx);
+}
+
 /// Hooks for the crate's integration tests: the app set up as `launch` does
 /// it, without logging, menus or a real window. Not part of Matty's API.
 #[doc(hidden)]

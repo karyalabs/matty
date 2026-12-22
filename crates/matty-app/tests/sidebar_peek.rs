@@ -3,19 +3,9 @@
 //! focus inside, and Escape closes it and gives focus back to the row.
 #![allow(clippy::unwrap_used)]
 
-use gpui_kit::{AnyView, IntoElement, Render, VisualTestContext};
+mod common;
 
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
+use gpui_kit::VisualTestContext;
 
 /// Whether something labelled `label` is drawn, and whether it has focus.
 fn drawn(cx: &mut VisualTestContext, label: &str) -> Option<bool> {
@@ -32,10 +22,7 @@ fn drawn(cx: &mut VisualTestContext, label: &str) -> Option<bool> {
 
 #[gpui_kit::test]
 fn space_on_an_unread_row_opens_its_card_and_escape_returns(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     cx.run_until_parked();
 
     // Tab into the list, at the open channel, and step down to the unread
@@ -106,10 +93,7 @@ fn rest(cx: &mut VisualTestContext, at: gpui_kit::Point<gpui_kit::Pixels>, held:
 }
 
 fn preview(cx: &mut gpui_kit::TestAppContext) -> VisualTestContext {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let cx = VisualTestContext::from_window(window.into(), cx);
+    let cx = common::main_window(cx, "1");
     cx.run_until_parked();
     cx
 }

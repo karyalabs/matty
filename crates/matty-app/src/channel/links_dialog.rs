@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use super::{Burn, ChannelView, Post, PostStatus};
-use crate::style::{self, TypeStyleExt as _};
+use crate::style::{self, TypeStyleExt as _, ghost_sm, id};
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
@@ -178,21 +178,19 @@ impl LinksDialog {
                         .clone();
                     let (view, handle) = (view.clone(), handle.clone());
                     Some(
-                        Button::new(gpui_kit::ElementId::Name(
-                            format!("links.jump.{post}").into(),
-                        ))
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Xs)
-                        .label(t!("chan-links-jump"))
-                        .on_click(move |_, window, cx| {
-                            handle.close(window, cx);
-                            view.update(cx, |this, cx| {
-                                this.reset(window, cx);
-                                cx.emit(LinksEvent::Jump(post.clone()));
+                        Button::new(id!("links.jump.{post}"))
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .label(t!("chan-links-jump"))
+                            .on_click(move |_, window, cx| {
+                                handle.close(window, cx);
+                                view.update(cx, |this, cx| {
+                                    this.reset(window, cx);
+                                    cx.emit(LinksEvent::Jump(post.clone()));
+                                })
+                                .ok();
                             })
-                            .ok();
-                        })
-                        .into_any_element(),
+                            .into_any_element(),
                     )
                 },
                 cx,
@@ -232,15 +230,16 @@ impl Render for LinksDialog {
                         .border_t(style::hairline())
                         .border_color(theme.colors.border)
                         .child(
-                            Button::new("links.copy-all")
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::Sm)
-                                .label(if copied {
+                            ghost_sm(
+                                "links.copy-all",
+                                if copied {
                                     t!("chan-links-copied", count = shown)
                                 } else {
                                     t!("chan-links-copy-all", count = shown)
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                                },
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     let query = this.command.read(cx).query(cx);
                                     let clean = super::format_bar::cleans_links(cx);
                                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
@@ -248,7 +247,8 @@ impl Render for LinksDialog {
                                     ));
                                     this.copied = Some(query);
                                     cx.notify();
-                                })),
+                                },
+                            )),
                         ),
                 )
             });

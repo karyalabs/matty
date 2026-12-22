@@ -12,6 +12,7 @@ use gpui_kit::{
 use serde::{Deserialize, Serialize};
 
 use crate::settings::SettingsStore;
+use crate::style::{self, TypeStyleExt as _, col, ghost, ghost_sm, id, outline, primary};
 use crate::t;
 use crate::ui::{
     UiTheme,
@@ -286,20 +287,18 @@ impl Render for MemoDialog {
             .flex_wrap()
             .gap(theme.space(1.))
             .children(WAITS.into_iter().map(|minutes| {
-                Button::new(gpui_kit::ElementId::Name(
-                    format!("memo.wait.{minutes}").into(),
-                ))
-                .variant(if minutes == self.wait {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .size(ButtonSize::Sm)
-                .label(wait_label(minutes))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.wait = minutes;
-                    cx.notify();
-                }))
+                Button::new(id!("memo.wait.{minutes}"))
+                    .variant(if minutes == self.wait {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .size(ButtonSize::Sm)
+                    .label(wait_label(minutes))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.wait = minutes;
+                        cx.notify();
+                    }))
             }))
             .child(
                 Button::new("memo.wait.at")
@@ -326,27 +325,22 @@ impl Render for MemoDialog {
             .into_iter()
             .enumerate()
             .map(|(index, (repeat, label))| {
-                Button::new(gpui_kit::ElementId::Name(
-                    format!("memo.repeat.{index}").into(),
-                ))
-                .variant(if repeat == self.repeat {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .size(ButtonSize::Sm)
-                .label(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.repeat = repeat;
-                    cx.notify();
-                }))
+                Button::new(id!("memo.repeat.{index}"))
+                    .variant(if repeat == self.repeat {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .size(ButtonSize::Sm)
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.repeat = repeat;
+                        cx.notify();
+                    }))
             }),
         );
         let list = (!waiting.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(theme.space(1.))
+            col(&theme, 1.)
                 .pt(theme.space(2.))
                 .child(
                     div()
@@ -366,17 +360,11 @@ impl Render for MemoDialog {
                         }
                         None => {}
                     }
-                    div()
-                        .id(gpui_kit::ElementId::Name(
-                            format!("memo.row.{index}").into(),
-                        ))
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(2.))
+                    style::row(&theme, 2.)
+                        .id(id!("memo.row.{index}"))
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
+                                .fill_w()
                                 .flex()
                                 .flex_col()
                                 .child(div().truncate().child(memo.text.clone()))
@@ -390,35 +378,26 @@ impl Render for MemoDialog {
                         .child({
                             let changing = editing.as_ref() == Some(&memo);
                             let memo = memo.clone();
-                            Button::new(gpui_kit::ElementId::Name(
-                                format!("memo.change.{index}").into(),
-                            ))
-                            .variant(if changing {
-                                ButtonVariant::Secondary
-                            } else {
-                                ButtonVariant::Ghost
-                            })
-                            .size(ButtonSize::Sm)
-                            .label(t!("memo-change"))
-                            .on_click(cx.listener(
-                                move |this, _, window, cx| this.change(&memo, window, cx),
-                            ))
+                            Button::new(id!("memo.change.{index}"))
+                                .variant(if changing {
+                                    ButtonVariant::Secondary
+                                } else {
+                                    ButtonVariant::Ghost
+                                })
+                                .size(ButtonSize::Sm)
+                                .label(t!("memo-change"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.change(&memo, window, cx)
+                                }))
                         })
                         .child(
-                            Button::new(gpui_kit::ElementId::Name(
-                                format!("memo.remove.{index}").into(),
-                            ))
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Sm)
-                            .label(t!("memo-remove"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.remove(&memo, cx))),
+                            ghost_sm(id!("memo.remove.{index}"), t!("memo-remove")).on_click(
+                                cx.listener(move |this, _, _, cx| this.remove(&memo, cx)),
+                            ),
                         )
                 }))
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
+        col(&theme, 2.)
             .child(dialog_title("memo.title", cx).child(t!("memo-title")))
             .child(dialog_description("memo.description", cx).child(t!("memo-description")))
             .child(Input::new(&self.input).aria_label(t!("memo-title")))
@@ -440,39 +419,32 @@ impl Render for MemoDialog {
             .child(repeats)
             .when_some(list, |dialog, list| dialog.child(list))
             .child(
-                div()
-                    .flex()
-                    .items_center()
+                style::row(&theme, 2.)
                     .justify_end()
-                    .gap(theme.space(2.))
                     .pt(theme.space(2.))
                     .child(
-                        Button::new("memo.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("memo-close"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
-                            ),
+                        outline("memo.cancel", t!("memo-close")).on_click(
+                            cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
+                        ),
                     )
                     .when(editing.is_some(), |row| {
                         row.child(
-                            Button::new("memo.stop-changing")
-                                .variant(ButtonVariant::Ghost)
-                                .label(t!("memo-change-cancel"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.stop_changing(window, cx)
-                                })),
+                            ghost("memo.stop-changing", t!("memo-change-cancel")).on_click(
+                                cx.listener(|this, _, window, cx| this.stop_changing(window, cx)),
+                            ),
                         )
                     })
                     .child(
-                        Button::new("memo.set")
-                            .label(if editing.is_some() {
+                        primary(
+                            "memo.set",
+                            if editing.is_some() {
                                 t!("memo-save")
                             } else {
                                 t!("memo-set")
-                            })
-                            .disabled(empty || past)
-                            .on_click(cx.listener(|this, _, window, cx| this.set(window, cx))),
+                            },
+                        )
+                        .disabled(empty || past)
+                        .on_click(cx.listener(|this, _, window, cx| this.set(window, cx))),
                     ),
             )
     }

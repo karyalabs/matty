@@ -4,61 +4,17 @@
 //! their group message.
 #![allow(clippy::unwrap_used)]
 
-use gpui_kit::{AnyView, IntoElement, Modifiers, Render, VisualTestContext};
+mod common;
 
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
-
-fn labels(cx: &mut VisualTestContext) -> Vec<(String, gpui_kit::Point<gpui_kit::Pixels>)> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .iter()
-            .filter_map(|element| {
-                let label = element.label()?.to_string();
-                Some((label, element.bounds().center()))
-            })
-            .collect()
-    })
-}
-
-fn find(cx: &mut VisualTestContext, name: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
-    let drawn = labels(cx);
-    drawn
-        .iter()
-        .rev()
-        .find(|(label, _)| label == name)
-        .map(|(_, at)| *at)
-        .unwrap_or_else(|| {
-            let names: Vec<_> = drawn.iter().map(|(label, _)| label).collect();
-            panic!("{name} did not draw: {names:?}")
-        })
-}
-
-fn drew(cx: &mut VisualTestContext, name: &str) -> bool {
-    labels(cx).iter().any(|(label, _)| label == name)
-}
+use common::{drew, middle, placed};
+use gpui_kit::{Modifiers, VisualTestContext};
 
 fn open_new_message(cx: &mut gpui_kit::TestAppContext) -> VisualTestContext {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     cx.run_until_parked();
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
     cx.run_until_parked();
-    let open = find(&mut cx, "New message in Direct messages");
+    let open = middle(&mut cx, "New message in Direct messages");
     cx.simulate_click(open, Modifiers::none());
     cx.run_until_parked();
     assert!(drew(&mut cx, "Search people"), "the dialog opened");
@@ -67,7 +23,7 @@ fn open_new_message(cx: &mut gpui_kit::TestAppContext) -> VisualTestContext {
 
 /// The sidebar marks the open conversation.
 fn shows_conversation_with(cx: &mut VisualTestContext, name: &str) -> bool {
-    labels(cx)
+    placed(cx)
         .iter()
         .any(|(label, _)| label.starts_with(name) && label.ends_with("current destination"))
 }
@@ -76,7 +32,7 @@ fn shows_conversation_with(cx: &mut VisualTestContext, name: &str) -> bool {
 fn clicking_a_person_opens_their_direct_message(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = open_new_message(cx);
     // The dialog avatar draws after the same name in the transcript.
-    let at = find(&mut cx, "Lena Fischer");
+    let at = middle(&mut cx, "Lena Fischer");
     cx.simulate_click(at, Modifiers::none());
     cx.run_until_parked();
     assert!(!drew(&mut cx, "Search people"), "the dialog closed");
@@ -86,7 +42,7 @@ fn clicking_a_person_opens_their_direct_message(cx: &mut gpui_kit::TestAppContex
 #[gpui_kit::test]
 fn enter_messages_the_first_match(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = open_new_message(cx);
-    let search = find(&mut cx, "Search people");
+    let search = middle(&mut cx, "Search people");
     cx.simulate_click(search, Modifiers::none());
     cx.simulate_input("lena");
     cx.simulate_keystrokes("enter");
@@ -96,7 +52,7 @@ fn enter_messages_the_first_match(cx: &mut gpui_kit::TestAppContext) {
 }
 
 fn click(cx: &mut VisualTestContext, name: &str) {
-    let at = find(cx, name);
+    let at = middle(cx, name);
     cx.simulate_click(at, Modifiers::none());
     cx.run_until_parked();
 }
@@ -110,7 +66,7 @@ fn ticking_people_and_go_opens_their_group_message(cx: &mut gpui_kit::TestAppCon
         "ticking keeps the dialog open"
     );
     // Once a group is being picked, a click on the row ticks too.
-    let drawn = labels(&mut cx);
+    let drawn = placed(&mut cx);
     let search = drawn
         .iter()
         .position(|(label, _)| label == "Search people")

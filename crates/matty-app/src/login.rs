@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use crate::settings::{RecentServer, SettingsStore};
-use crate::style::{self, TypeStyleExt as _, scaled};
+use crate::style::{self, TypeStyleExt as _, col, ghost, glyph, id, muted_icon, row, scaled};
 use crate::t;
 use crate::ui::{
     alert::{Alert, AlertVariant},
@@ -754,10 +754,8 @@ impl LoginView {
             .aria_label(label.clone())
             .on_click(cx.listener(move |this, _, window, cx| this.submit(submit, window, cx)))
             .when(busy, |button| {
-                button.child(
-                    Spinner::new(gpui_kit::ElementId::Name(format!("{id}.spinner").into()))
-                        .color(theme.colors.primary_foreground),
-                )
+                button
+                    .child(Spinner::new(id!("{id}.spinner")).color(theme.colors.primary_foreground))
             })
             .child(label)
     }
@@ -779,11 +777,7 @@ impl LoginView {
                     .button(
                         InputGroupButton::new("login.password.reveal")
                             .aria_label(label)
-                            .child(
-                                lucide(icon)
-                                    .size(scaled(&theme, 14.))
-                                    .text_color(theme.colors.muted_foreground),
-                            )
+                            .child(muted_icon(icon, 14., &theme))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.show_password = !shown;
                                 this.password
@@ -807,8 +801,7 @@ impl LoginView {
                 .flex()
                 .items_start()
                 .gap(theme.space(2.))
-                .type_style(style::META, &theme)
-                .text_color(theme.colors.destructive)
+                .text(style::META, theme.colors.destructive, &theme)
                 .child(
                     lucide(LucideIcon::CircleExclamationPoint)
                         .size(scaled(&theme, 14.))
@@ -817,7 +810,7 @@ impl LoginView {
                         .mt(theme.space(0.5)),
                 )
                 // Wraps inside the card instead of running past it.
-                .child(div().flex_1().min_w_0().child(error))
+                .child(div().fill_w().child(error))
         })
     }
 
@@ -829,10 +822,7 @@ impl LoginView {
 
     fn server_step(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
             .child(Field::new("login.server", &self.server).label(t!("login-address")))
             // Keep Continue and Cancel in place for a one-line URL error.
             // Longer errors still wrap and grow with the card.
@@ -854,8 +844,7 @@ impl LoginView {
                         .items_center()
                         .justify_center()
                         .gap_x(theme.space(1.))
-                        .type_style(style::UI, &theme)
-                        .text_color(theme.colors.muted_foreground)
+                        .text(style::UI, theme.colors.muted_foreground, &theme)
                         .child(t!("login-no-server"))
                         .child(
                             Button::new("login.demo")
@@ -891,16 +880,10 @@ impl LoginView {
                     .update(cx, |field, cx| field.set_value(url.clone(), window, cx));
                 this.submit(Submit::Server, window, cx);
             }))
-            .child(
-                lucide(LucideIcon::Server)
-                    .size(scaled(&theme, 14.))
-                    .text_color(muted)
-                    .flex_shrink_0(),
-            )
+            .child(glyph(LucideIcon::Server, 14., muted, &theme).flex_shrink_0())
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .fill_w()
                     .truncate()
                     .text_color(theme.colors.foreground)
                     .child(server.name.clone()),
@@ -909,20 +892,15 @@ impl LoginView {
                 row.child(
                     div()
                         .flex_shrink_0()
-                        .type_style(style::META, &theme)
-                        .text_color(muted)
+                        .text(style::META, muted, &theme)
                         .child(host),
                 )
             })
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
+        col(&theme, 2.)
             .child(
                 div()
-                    .type_style(style::LABEL, &theme)
-                    .text_color(muted)
+                    .text(style::LABEL, muted, &theme)
                     .child(t!("login-recent")),
             )
             .children(rows)
@@ -936,31 +914,20 @@ impl LoginView {
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
-        let server_row = div()
-            .flex()
-            .items_center()
+        let server_row = row(&theme, 2.)
             .justify_between()
-            .gap(theme.space(2.))
             .px(theme.space(3.))
             .h(theme.space(9.))
             .rounded(theme.radius.md)
             .bg(theme.colors.muted)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
+                row(&theme, 2.)
                     .min_w_0()
-                    .child(
-                        lucide(LucideIcon::Server)
-                            .size(scaled(&theme, 14.))
-                            .text_color(muted),
-                    )
+                    .child(glyph(LucideIcon::Server, 14., muted, &theme))
                     .child(
                         div()
                             .truncate()
-                            .type_style(style::UI_STRONG, &theme)
-                            .text_color(theme.colors.foreground)
+                            .text(style::UI_STRONG, theme.colors.foreground, &theme)
                             .child(server_name.clone()),
                     ),
             )
@@ -977,21 +944,14 @@ impl LoginView {
             );
         let password_form = methods.password || methods.ldap;
         let login_label = methods.login_label(self.picked_ldap);
-        let mut card = div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
-            .child(server_row);
+        let mut card = style::col(&theme, 4.).child(server_row);
         if password_form {
             card = card
                 .when(methods.ldap_choice(), |card| {
                     card.child(self.method_choice(cx))
                 })
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(theme.space(3.))
+                    style::col(&theme, 3.)
                         .child(Field::new("login.login-id", &self.login_id).label(login_label))
                         .child({
                             let field =
@@ -1030,50 +990,36 @@ impl LoginView {
             let buttons = methods.sso.iter().enumerate().map(|(index, provider)| {
                 let provider = *provider;
                 let name = methods.sso_name(provider).to_string();
-                Button::new(gpui_kit::ElementId::Name(
-                    format!("login.sso.{}", provider.label()).into(),
-                ))
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Lg)
-                .when(index == 0 && !password_form, |button| {
-                    let focus = self.first_provider.clone();
-                    let theme = theme.clone();
-                    let busy = self.model.busy;
-                    button.style_with(move |base| {
-                        style_button(
-                            base.track_focus(&focus),
-                            busy,
-                            ButtonVariant::Outline,
-                            ButtonSize::Lg,
-                            &theme,
-                        )
+                Button::new(id!("login.sso.{}", provider.label()))
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Lg)
+                    .when(index == 0 && !password_form, |button| {
+                        let focus = self.first_provider.clone();
+                        let theme = theme.clone();
+                        let busy = self.model.busy;
+                        button.style_with(move |base| {
+                            style_button(
+                                base.track_focus(&focus),
+                                busy,
+                                ButtonVariant::Outline,
+                                ButtonSize::Lg,
+                                &theme,
+                            )
+                        })
                     })
-                })
-                .w_full()
-                .disabled(self.model.busy)
-                .aria_label(t!("login-continue-with", provider = name.clone()))
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(LoginEvent::Sso(provider))))
-                .child(
-                    lucide(LucideIcon::ExternalLink)
-                        .size(scaled(&theme, 14.))
-                        .text_color(muted),
-                )
-                .child(t!("login-continue-with", provider = name))
+                    .w_full()
+                    .disabled(self.model.busy)
+                    .aria_label(t!("login-continue-with", provider = name.clone()))
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(LoginEvent::Sso(provider))))
+                    .child(glyph(LucideIcon::ExternalLink, 14., muted, &theme))
+                    .child(t!("login-continue-with", provider = name))
             });
-            card = card.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(2.))
-                    .children(buttons),
-            );
+            card = card.child(style::col(&theme, 2.).children(buttons));
         }
         if let Some(url) = methods.sign_up.clone() {
             card = card.child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .centered()
                     .gap(theme.space(1.))
                     .text_size(theme.text(13.))
                     .text_color(muted)
@@ -1116,11 +1062,8 @@ impl LoginView {
                 .child(token_toggle)
                 .when(self.show_token, |col| {
                     col.child(
-                        div()
+                        style::col(&theme, 3.)
                             .w_full()
-                            .flex()
-                            .flex_col()
-                            .gap(theme.space(3.))
                             .child({
                                 let field = Field::new("login.token", &self.token)
                                     .label(t!("login-token"))
@@ -1181,15 +1124,9 @@ impl LoginView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(2.))
+                col(&theme, 2.)
                     .child(field_title(cx).child(t!(
                         "login-mfa-code-for",
                         digits = MFA_CODE_LEN,
@@ -1240,19 +1177,13 @@ impl LoginView {
         } else {
             t!("login-waiting-for", provider = name.to_string())
         };
-        let status_row = div()
-            .flex()
-            .items_center()
-            .gap(theme.space(2.))
+        let status_row = style::row(&theme, 2.)
             .px(theme.space(3.))
             .h(theme.space(9.))
             .rounded(theme.radius.md)
             .bg(theme.colors.muted)
             .child(if failed {
-                lucide(LucideIcon::Server)
-                    .size(scaled(&theme, 14.))
-                    .text_color(muted)
-                    .into_any_element()
+                glyph(LucideIcon::Server, 14., muted, &theme).into_any_element()
             } else {
                 Spinner::new("login.browser.spinner")
                     .color(muted)
@@ -1260,19 +1191,16 @@ impl LoginView {
             })
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .fill_w()
                     .truncate()
-                    .type_style(style::UI_STRONG, &theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::UI_STRONG, theme.colors.foreground, &theme)
                     .child(server_name.clone()),
             )
             .when(!failed, |row| {
                 row.child(
                     div()
                         .flex_shrink_0()
-                        .type_style(style::META, &theme)
-                        .text_color(muted)
+                        .text(style::META, muted, &theme)
                         .child(status),
                 )
             });
@@ -1306,18 +1234,12 @@ impl LoginView {
                     .text_color(theme.colors.primary_foreground),
             )
             .child(t!("login-retry"));
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        style::col(&theme, 4.)
             .children(self.scheme_notice(cx))
             .child(status_row)
             .children(self.error_line(cx))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(2.))
+                style::col(&theme, 2.)
                     .when(failed, |col| col.child(retry))
                     .child(cancel)
                     .when(self.offer_token, |col| {
@@ -1416,15 +1338,11 @@ impl LoginView {
 
     fn or_rule(theme: &UiTheme) -> impl IntoElement + use<> {
         let rule = || div().flex_1().h(style::hairline()).bg(theme.colors.border);
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
+        row(theme, 3.)
             .child(rule())
             .child(
                 div()
-                    .type_style(style::LABEL, theme)
-                    .text_color(theme.colors.muted_foreground)
+                    .text(style::LABEL, theme.colors.muted_foreground, theme)
                     .child("OR"),
             )
             .child(rule())
@@ -1473,11 +1391,8 @@ impl Render for LoginView {
             Some(brand) => (brand.image, brand.text.unwrap_or(hint)),
             None => (None, hint),
         };
-        let form = div()
+        let form = col(&theme, 5.)
             .w_full()
-            .flex()
-            .flex_col()
-            .gap(theme.space(5.))
             .when(!narrow, |card| {
                 card.p(theme.space(7.))
                     .rounded(theme.radius.xl)
@@ -1493,10 +1408,7 @@ impl Render for LoginView {
                     .object_fit(gpui_kit::ObjectFit::Contain)
             }))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(2.))
+                col(&theme, 2.)
                     .child(
                         div()
                             .text_size(theme.text(if narrow { 23. } else { 26. }))
@@ -1508,52 +1420,36 @@ impl Render for LoginView {
                     .when(!description.is_empty(), |heading| {
                         heading.child(
                             div()
-                                .type_style(style::BODY, &theme)
-                                .text_color(theme.colors.muted_foreground)
+                                .text(style::BODY, theme.colors.muted_foreground, &theme)
                                 .child(description),
                         )
                     }),
             )
             .children(self.notice())
             .child(body);
-        let card = div()
+        let card = col(&theme, 5.)
             .w_full()
             .max_w(scaled(&theme, CARD_WIDTH))
             .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap(theme.space(5.))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
-                    .child(style::mark(theme.space(7.)))
-                    .child(
-                        div()
-                            .text_size(theme.text(18.))
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(theme.colors.foreground)
-                            .child("Matty"), // i18n-ignore: product name
-                    ),
+                row(&theme, 2.).child(style::mark(theme.space(7.))).child(
+                    div()
+                        .text_size(theme.text(18.))
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(theme.colors.foreground)
+                        .child("Matty"), // i18n-ignore: product name
+                ),
             )
             .child(form)
             .when(self.model.adding, |column| {
                 column.child(
                     div().flex().justify_center().child(
-                        Button::new("login.cancel")
-                            .variant(ButtonVariant::Ghost)
-                            .label(t!("login-cancel"))
+                        ghost("login.cancel", t!("login-cancel"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(LoginEvent::Cancel))),
                     ),
                 )
             })
-            .child(
-                div()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(t!("login-footer")),
-            );
+            .child(div().muted(&theme).child(t!("login-footer")));
         // Keep the brand and footer in the same scroll area as the form.
         // Short windows can then scroll all the way to the last provider.
         div()
@@ -1808,10 +1704,7 @@ mod tests {
 
     impl Card {
         fn open(cx: &mut gpui_kit::TestAppContext, model: LoginModel) -> Self {
-            cx.update(|cx| {
-                crate::ui::theme::init(cx);
-                crate::settings::SettingsStore::init(None, cx);
-            });
+            cx.update(crate::init_for_tests);
             let window = cx.add_window(|window, cx| {
                 window.activate_window();
                 LoginView::new(model, window, cx)

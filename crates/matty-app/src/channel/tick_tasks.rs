@@ -10,10 +10,9 @@ use gpui_kit::{
 };
 
 use super::{Post, PostKind, PostStatus, editable_now};
-use crate::style::{self, TypeStyleExt as _};
+use crate::style::{self, TypeStyleExt as _, actions_row, col, outline, primary};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonVariant},
     dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
     input::{Input, InputState},
     theme::UiTheme,
@@ -249,17 +248,13 @@ pub(crate) fn dialog<H: TickHost>(
 ) -> impl IntoElement + use<H> {
     let ticks = host.ticks();
     let theme = UiTheme::read(cx).clone();
-    let mut list = div()
+    let mut list = col(&theme, 2.)
         .id("tick-tasks.list")
-        .flex()
-        .flex_col()
-        .gap(theme.space(2.))
         .max_h(gpui_kit::px(320.))
         .overflow_y_scroll();
     if let Some(ticking) = ticks.ticking.as_ref() {
         for (index, task) in ticking.tasks.iter().enumerate() {
             let checked = ticking.ticks.get(index).copied().unwrap_or(false);
-            let view = cx.entity().downgrade();
             list = list.child(
                 crate::ui::field::Field::from_control(
                     SharedString::from(format!("tick-tasks.{index}")),
@@ -267,20 +262,17 @@ pub(crate) fn dialog<H: TickHost>(
                         "tick-tasks.{index}.box"
                     )))
                     .checked(checked)
-                    .on_change(move |&next, _, cx| {
-                        view.update(cx, |this, cx| {
-                            if let Some(tick) = this
-                                .ticks()
-                                .ticking
-                                .as_mut()
-                                .and_then(|ticking| ticking.ticks.get_mut(index))
-                            {
-                                *tick = next;
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                    }),
+                    .on_change(cx.listener(move |this, &next, _, cx| {
+                        if let Some(tick) = this
+                            .ticks()
+                            .ticking
+                            .as_mut()
+                            .and_then(|ticking| ticking.ticks.get_mut(index))
+                        {
+                            *tick = next;
+                            cx.notify();
+                        }
+                    })),
                 )
                 .label(SharedString::from(task.text.clone())),
             );
@@ -304,25 +296,19 @@ pub(crate) fn dialog<H: TickHost>(
             },
         )
         .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(theme.space(2.))
-                .pt(theme.space(2.))
+            actions_row(&theme)
                 .type_style(style::UI, &theme)
                 .child(
-                    Button::new("tick-tasks.cancel")
-                        .variant(ButtonVariant::Outline)
-                        .label(t!("chan-cancel"))
-                        .on_click(cx.listener(|this, _, window, cx| {
+                    outline("tick-tasks.cancel", t!("chan-cancel")).on_click(cx.listener(
+                        |this, _, window, cx| {
                             let ticks = this.ticks();
                             ticks.ticking = None;
                             ticks.dialog.close(window, cx);
-                        })),
+                        },
+                    )),
                 )
                 .child(
-                    Button::new("tick-tasks.save")
-                        .label(t!("chan-tick-tasks-save"))
+                    primary("tick-tasks.save", t!("chan-tick-tasks-save"))
                         .on_click(cx.listener(|this, _, window, cx| save(this, window, cx))),
                 ),
         );

@@ -286,12 +286,10 @@ impl MainWindow {
         channel: &SharedString,
         cx: &mut Context<Self>,
     ) {
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::AddMembers {
-                channel_id: channel.to_string(),
-                user_ids: vec![user.user_id.to_string()],
-            });
-        }
+        self.send(matty_sync::Command::AddMembers {
+            channel_id: channel.to_string(),
+            user_ids: vec![user.user_id.to_string()],
+        });
         let name = self
             .sidebar
             .read(cx)

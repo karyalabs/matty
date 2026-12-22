@@ -8,10 +8,11 @@ use gpui_kit::{
     div, prelude::FluentBuilder as _,
 };
 
-use crate::style::{self, TypeStyleExt as _};
+use crate::style::{
+    self, TypeStyleExt as _, actions_row, col, ghost, ghost_sm, outline, outline_sm, primary, row,
+};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog_description, dialog_title},
     field::Field,
     input::{InputEvent, InputState},
@@ -288,9 +289,7 @@ impl TeamSettingsView {
         let square = div()
             .size(gpui_kit::px(48.))
             .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
+            .centered()
             .rounded(theme.radius.lg)
             .bg(theme.colors.secondary)
             .text_color(theme.colors.secondary_foreground)
@@ -305,56 +304,44 @@ impl TeamSettingsView {
             ),
             None => square.child(team.initials().to_uppercase()),
         };
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
-            .child(square)
-            .child(
-                // The hint wraps beside the icon rather than running past
-                // the dialog's edge.
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(theme.space(2.))
-                            .child(
-                                Button::new("team-settings.icon")
-                                    .variant(ButtonVariant::Outline)
-                                    .size(ButtonSize::Sm)
-                                    .label(t!("team-settings-icon-upload"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.pick_icon(window, cx)
-                                    })),
-                            )
-                            .children((version > 0).then(|| {
-                                Button::new("team-settings.icon.remove")
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::Sm)
-                                    .label(t!("team-settings-icon-remove"))
-                                    .on_click(cx.listener(|this, _, _, cx| this.remove_icon(cx)))
-                            })),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "team-settings-icon-hint".into())
-                            .type_style(style::META, theme)
-                            .text_color(match self.icon_error {
+        row(theme, 3.).child(square).child(
+            // The hint wraps beside the icon rather than running past
+            // the dialog's edge.
+            col(theme, 1.)
+                .fill_w()
+                .child(
+                    div()
+                        .flex()
+                        .gap(theme.space(2.))
+                        .child(
+                            outline_sm("team-settings.icon", t!("team-settings-icon-upload"))
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.pick_icon(window, cx)),
+                                ),
+                        )
+                        .children((version > 0).then(|| {
+                            ghost_sm("team-settings.icon.remove", t!("team-settings-icon-remove"))
+                                .on_click(cx.listener(|this, _, _, cx| this.remove_icon(cx)))
+                        })),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "team-settings-icon-hint".into())
+                        .text(
+                            style::META,
+                            match self.icon_error {
                                 Some(_) => theme.colors.destructive,
                                 None => theme.colors.muted_foreground,
-                            })
-                            .child(
-                                self.icon_error
-                                    .clone()
-                                    .unwrap_or_else(|| t!("team-settings-icon-hint")),
-                            ),
-                    ),
-            )
+                            },
+                            theme,
+                        )
+                        .child(
+                            self.icon_error
+                                .clone()
+                                .unwrap_or_else(|| t!("team-settings-icon-hint")),
+                        ),
+                ),
+        )
     }
 
     fn copy_link(&mut self, cx: &mut Context<Self>) {
@@ -409,49 +396,32 @@ impl Render for TeamSettingsView {
         let link = self.team.as_ref().and_then(|team| team.link.clone());
         let label = |text: SharedString| {
             div()
-                .type_style(style::BODY, &theme)
-                .text_color(theme.colors.foreground)
+                .text(style::BODY, theme.colors.foreground, &theme)
                 .child(text)
         };
-        let detail = |text: SharedString| {
-            div()
-                .type_style(style::META, &theme)
-                .text_color(theme.colors.muted_foreground)
-                .child(text)
-        };
-        let mut invite = div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(1.))
-            .child(label(t!("team-settings-invite")));
+        let detail = |text: SharedString| div().muted(&theme).child(text);
+        let mut invite = col(&theme, 1.).child(label(t!("team-settings-invite")));
         invite = match link {
             Some(link) => invite
-                .child(
-                    div()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .truncate()
-                        .child(link),
-                )
+                .child(div().muted(&theme).truncate().child(link))
                 .child(
                     div()
                         .flex()
                         .gap(theme.space(2.))
                         .pt(theme.space(1.))
                         .child(
-                            Button::new("team-settings.copy")
-                                .variant(ButtonVariant::Outline)
-                                .label(if self.copied {
+                            outline(
+                                "team-settings.copy",
+                                if self.copied {
                                     t!("invite-link-copied")
                                 } else {
                                     t!("invite-copy-link")
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| this.copy_link(cx))),
+                                },
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.copy_link(cx))),
                         )
                         .child(
-                            Button::new("team-settings.regenerate")
-                                .variant(ButtonVariant::Ghost)
-                                .label(t!("team-settings-regenerate"))
+                            ghost("team-settings.regenerate", t!("team-settings-regenerate"))
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     if let Some(team_id) = team_id.clone() {
                                         cx.emit(TeamSettingsEvent::RegenerateInvite { team_id });
@@ -462,15 +432,9 @@ impl Render for TeamSettingsView {
                 .child(detail(t!("team-settings-regenerate-detail"))),
             None => invite.child(detail(t!("team-settings-loading"))),
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                col(&theme, 1.)
                     .child(dialog_title("team-settings.title", cx).child(t!("team-settings-title")))
                     .child(
                         dialog_description("team-settings.description-text", cx)
@@ -481,18 +445,11 @@ impl Render for TeamSettingsView {
             .child(name)
             .child(description)
             .child(
-                div()
-                    .flex()
-                    .items_center()
+                row(&theme, 4.)
                     .justify_between()
-                    .gap(theme.space(4.))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(theme.space(0.5))
+                        col(&theme, 0.5)
+                            .fill_w()
                             .child(label(t!("team-settings-open")))
                             .child(detail(if group_synced {
                                 t!("team-settings-open-synced")
@@ -505,24 +462,17 @@ impl Render for TeamSettingsView {
             .child(domains)
             .when(!group_synced, |form| form.child(invite))
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
-                        Button::new("team-settings.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("channel-settings-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        outline("team-settings.cancel", t!("channel-settings-cancel")).on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.handle.close(window, cx);
-                            })),
+                            }),
+                        ),
                     )
                     .child(
-                        Button::new("team-settings.save")
-                            .variant(ButtonVariant::Default)
+                        primary("team-settings.save", t!("channel-settings-save"))
                             .disabled(!self.can_save(cx))
-                            .label(t!("channel-settings-save"))
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
             )
@@ -564,10 +514,7 @@ mod tests {
     /// past the dialog's edge.
     #[gpui_kit::test]
     fn the_icon_hint_stays_inside_the_dialog(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let window =
             cx.add_window(|window, cx| Dialog(cx.new(|cx| TeamSettingsView::new(window, cx))));
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);

@@ -2,37 +2,13 @@
 //! and Jump to new messages (#1554), pressed where a user has focus.
 #![allow(clippy::unwrap_used)]
 
-use gpui_kit::{AnyView, IntoElement, Render, VisualTestContext};
+mod common;
 
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
-
-fn labels(cx: &mut VisualTestContext) -> Vec<String> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .filter_map(|element| element.label().map(|label| label.to_string()))
-            .collect()
-    })
-}
+use common::labels;
+use gpui_kit::VisualTestContext;
 
 fn open(cx: &mut gpui_kit::TestAppContext) -> VisualTestContext {
-    matty_app::preview::set("activity".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let cx = VisualTestContext::from_window(window.into(), cx);
+    let cx = common::main_window(cx, "activity");
     cx.run_until_parked();
     cx
 }

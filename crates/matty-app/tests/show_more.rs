@@ -2,20 +2,10 @@
 //! channel and come back, and its Show more button takes the whole row.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use gpui_kit::test::TestQueryExt as _;
-use gpui_kit::{AnyView, IntoElement, Modifiers, MouseButton, Render, VisualTestContext};
-
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
+use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
 
 /// The bounds of the first element whose accessible label starts with
 /// `label`, as drawn.
@@ -41,10 +31,7 @@ fn click(cx: &mut VisualTestContext, label: &str) {
 
 #[gpui_kit::test]
 fn an_expanded_message_stays_expanded_across_a_channel_switch(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     cx.run_until_parked();
 
     // #gpui's last message, Lena's notes, is collapsed behind Show more.

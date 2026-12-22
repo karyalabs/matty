@@ -4,19 +4,10 @@
 //! nothing to sign in from.
 #![allow(clippy::unwrap_used)]
 
-use gpui_kit::{AnyView, IntoElement, Modifiers, Render, VisualTestContext};
+mod common;
 
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
+use common::Root;
+use gpui_kit::{AnyView, Modifiers, VisualTestContext};
 
 const EXPIRED: &str = "Your session expired. Sign in again.";
 

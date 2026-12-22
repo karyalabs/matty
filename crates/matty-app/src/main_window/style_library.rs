@@ -17,7 +17,7 @@ use gpui_kit::{
 use super::style_editor::{StyleCard, custom_or_seed, reset_accent_picker};
 use crate::settings::{Settings, SettingsStore, ThemeSource};
 use crate::style::share::{self, Fonts, ImportError};
-use crate::style::{self, Preset, StyleSpec, TypeStyleExt as _};
+use crate::style::{self, Preset, StyleSpec, TypeStyleExt as _, col};
 use crate::t;
 use crate::ui::{
     menu::{Menu, MenuItem, MenuState},
@@ -624,7 +624,7 @@ pub(super) fn gallery(
                     let on = card.choice == selected;
                     row = row.child(card_element(store, card, on, &theme));
                 }
-                None => row = row.child(div().flex_1().min_w_0()),
+                None => row = row.child(div().fill_w()),
             }
         }
         rows.push(row);
@@ -650,9 +650,7 @@ fn card_element(
             .size(px(18.))
             .rounded_full()
             .bg(theme.colors.primary)
-            .flex()
-            .items_center()
-            .justify_center()
+            .centered()
             .child(
                 lucide(LucideIcon::Check)
                     .size(px(12.))
@@ -688,11 +686,10 @@ fn card_element(
         )
     });
     div()
-        .flex_1()
-        .min_w_0()
+        .fill_w()
         .relative()
         .child(
-            div()
+            col(theme, 2.)
                 .id(gpui_kit::ElementId::Name(card.id.clone()))
                 .debug_selector({
                     let id = card.id.clone();
@@ -703,9 +700,6 @@ fn card_element(
                 .tab_stop(true)
                 .cursor_pointer()
                 .w_full()
-                .flex()
-                .flex_col()
-                .gap(theme.space(2.))
                 .p(theme.space(1.5))
                 .rounded(theme.radius.lg)
                 .border_2()
@@ -725,24 +719,16 @@ fn card_element(
                         .px(theme.space(0.5))
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
+                                .fill_w()
                                 .flex()
                                 .flex_col()
                                 .child(
                                     div()
-                                        .type_style(style::UI_STRONG, theme)
-                                        .text_color(theme.colors.foreground)
+                                        .text(style::UI_STRONG, theme.colors.foreground, theme)
                                         .truncate()
                                         .child(card.name.clone()),
                                 )
-                                .child(
-                                    div()
-                                        .type_style(style::META, theme)
-                                        .text_color(theme.colors.muted_foreground)
-                                        .truncate()
-                                        .child(card.subtitle.clone()),
-                                ),
+                                .child(div().muted(theme).truncate().child(card.subtitle.clone())),
                         ),
                 ),
         )

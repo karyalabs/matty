@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 
 use crate::menu_commands::{self, Recording};
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{self, TypeStyleExt as _, id, metrics, row, scaled};
 use crate::t;
 use crate::ui::{
     badge::Badge,
@@ -573,9 +573,7 @@ impl TeamsModel {
                 MenuItem::new("teams.team.leave", t!("teams-leave"))
                     .destructive()
                     .icon(LucideIcon::LogOut)
-                    .on_click(move |_, _, cx| {
-                        view.update(cx, |_, cx| cx.emit(event.clone())).ok();
-                    }),
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone()))),
             );
         }
         crate::pointer_menu::open_at(&self.team_menu, team.id.clone(), items, at, window, cx);
@@ -796,13 +794,10 @@ impl TeamsModel {
         {
             let id = team.id.clone();
             let view = view.clone();
-            let mut item = MenuItem::new(
-                gpui_kit::ElementId::Name(format!("teams.more.{}", team.id).into()),
-                team.name.clone(),
-            )
-            .on_click(move |_, _, cx| {
-                view.update(cx, |this, cx| this.select(id.clone(), cx)).ok();
-            });
+            let mut item = MenuItem::new(id!("teams.more.{}", team.id), team.name.clone())
+                .on_click(move |_, _, cx| {
+                    view.update(cx, |this, cx| this.select(id.clone(), cx)).ok();
+                });
             if let Some(badge) = unread_mark(team.mentions, team.unread) {
                 item = item.trailing(badge);
             }
@@ -841,11 +836,8 @@ impl TeamsModel {
                 .flex_shrink_0()
                 .children(sidebar_mark(mentions, unread, &theme))
         });
-        let trigger = div()
-            .flex()
+        let trigger = row(&theme, 2.)
             .flex_1()
-            .items_center()
-            .gap(theme.space(2.))
             .min_w_0()
             .child(server_tile(&name, TILE, true, cx))
             .child(div().min_w_0().truncate().child(name.clone()))
@@ -881,16 +873,14 @@ impl TeamsModel {
         let open = self.menu.read(cx).is_open();
         div()
             .id("sidebar.server.tip")
-            .flex_1()
-            .min_w_0()
+            .fill_w()
             .flex()
             .when(!open, |tip| {
                 tip.anchored_tooltip(move |_, cx| text_tooltip(tip_text.clone(), cx))
             })
             .child(
                 Menu::new(&self.menu, label)
-                    .flex_1()
-                    .min_w_0()
+                    .fill_w()
                     .disabled(disabled)
                     .trigger(trigger)
                     .trigger_style_with(move |button| {
@@ -907,8 +897,11 @@ impl TeamsModel {
                         .pr(style_theme.space(2.))
                         .min_w_0()
                         .justify_start()
-                        .type_style(HEADER_NAME, &style_theme)
-                        .text_color(style_theme.colors.sidebar_foreground)
+                        .text(
+                            HEADER_NAME,
+                            style_theme.colors.sidebar_foreground,
+                            &style_theme,
+                        )
                     }),
             )
             .into_any_element()
@@ -964,7 +957,7 @@ impl TeamsModel {
         }
         for team in self.teams.iter().filter(|team| shown.contains(&team.id)) {
             let mut tab = Tab::new(
-                gpui_kit::ElementId::Name(format!("sidebar.team-tab.{}", team.id).into()),
+                id!("sidebar.team-tab.{}", team.id),
                 team.id.clone(),
                 team.name.clone(),
             )
@@ -987,10 +980,7 @@ impl TeamsModel {
             if team.muted {
                 // Muted for the user (#1855), as a muted channel's bell.
                 tab = tab.trailing(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(1.))
+                    row(&theme, 1.)
                         .child(
                             lucide(LucideIcon::BellOff)
                                 .size(px(12.))
@@ -1038,10 +1028,7 @@ impl TeamsModel {
             let trigger_theme = theme.clone();
             Menu::new(&self.more, t!("teams-more-label"))
                 .trigger(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(1.))
+                    row(&theme, 1.)
                         .child(t!("teams-more-tab"))
                         .children(sidebar_mark(mentions, unread, &theme)),
                 )
@@ -1208,9 +1195,7 @@ pub(crate) fn server_tile(name: &str, side: f32, current: bool, cx: &mut App) ->
     div()
         .size(scaled(&theme, side))
         .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
+        .centered()
         .rounded(scaled(&theme, side * 0.28))
         .bg(bg)
         .text_color(fg)
@@ -1239,9 +1224,7 @@ pub(crate) fn team_icon(team: &Team, cx: &mut App) -> AnyElement {
     let square = div()
         .size(px(24.))
         .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
+        .centered()
         .rounded(theme.radius.md)
         .bg(theme.colors.secondary)
         .text_color(theme.colors.secondary_foreground)
@@ -1268,9 +1251,7 @@ pub(crate) fn server_icon(name: &str, cx: &mut App) -> AnyElement {
     div()
         .size(px(24.))
         .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
+        .centered()
         .rounded_full()
         .bg(theme.colors.secondary)
         .text_color(theme.colors.secondary_foreground)
@@ -1387,10 +1368,7 @@ mod tests {
     #[gpui_kit::test]
     fn an_admins_server_menu_gathers_the_team_pages(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::test::TestQueryExt as _;
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let teams = vec![
             Team::new("a", "Matty")
                 .manage(true)

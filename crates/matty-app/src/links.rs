@@ -8,6 +8,7 @@ use gpui_kit::{
 };
 use std::sync::Arc;
 
+use crate::style::actions_row;
 use crate::t;
 use crate::ui::{
     alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
@@ -1184,11 +1185,7 @@ pub fn join_dialog(
         .child(dialog_title("link.join.title", cx).child(title))
         .child(dialog_description("link.join.description", cx).child(what))
         .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(theme.space(2.))
-                .pt(theme.space(2.))
+            actions_row(&theme)
                 .child(
                     alert_dialog_cancel("link.join.cancel")
                         .variant(ButtonVariant::Outline)
@@ -1904,10 +1901,7 @@ mod tests {
     /// transcript. A scroll does too (`link_status`'s own test).
     #[gpui_kit::test]
     fn hovering_a_link_shows_its_address_under_the_composer(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let (_, cx) = link_pane(cx);
         let draw = |cx: &mut gpui_kit::VisualTestContext| {
             cx.run_until_parked();
@@ -1964,10 +1958,7 @@ mod tests {
     /// transcript has the line instead.
     #[gpui_kit::test]
     fn a_link_outside_a_transcript_keeps_its_tooltip(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let (_, cx) = link_pane(cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         // Hovers the link at the start of `message`: (the line, a tooltip).
@@ -2032,10 +2023,7 @@ mod tests {
     /// over its `:name:`.
     #[gpui_kit::test]
     fn hovering_an_emoji_names_it(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let window = cx.add_window(|_, _| Emoji);
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -2082,10 +2070,7 @@ mod tests {
     /// not even as the link that carries it.
     #[gpui_kit::test]
     fn the_edited_marker_is_not_copied(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let window = cx.add_window(|_, _| EditedBody);
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -2145,10 +2130,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_triple_click_selects_one_line_of_a_message(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::{MouseButton, MouseDownEvent, MouseUpEvent};
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let window = cx.add_window(|_, _| LinesBody);
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -2196,8 +2178,7 @@ mod tests {
         let fetched = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
         let log = fetched.clone();
         cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
+            crate::init_for_tests(cx);
             cx.set_global(crate::remote_images::RemoteImages::new(
                 std::rc::Rc::new(move |url: &str| log.borrow_mut().push(url.to_owned())),
                 true,

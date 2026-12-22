@@ -14,7 +14,7 @@ use gpui_kit::{
 use matty_api::models::{PostMetadata, PostPriority};
 
 use crate::menu_commands;
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{self, TypeStyleExt as _, ghost_icon, id, metrics, row, scaled};
 use crate::t;
 use crate::ui::{
     badge::{Badge, BadgeVariant},
@@ -552,42 +552,37 @@ pub fn ack_bar(
         (true, true) => t!("priority-remove-ack"),
         (true, false) => t!("priority-acknowledged"),
     };
-    let button = Button::new(gpui_kit::ElementId::Name(
-        format!("post.{post_id}.ack").into(),
-    ))
-    .variant(if acked {
-        ButtonVariant::Secondary
-    } else {
-        ButtonVariant::Outline
-    })
-    .size(ButtonSize::Sm)
-    .aria_label(if acked && undo {
-        t!("priority-remove-ack")
-    } else {
-        label.clone()
-    })
-    .child(
-        lucide(if acked {
-            LucideIcon::CircleCheck
+    let button = Button::new(id!("post.{post_id}.ack"))
+        .variant(if acked {
+            ButtonVariant::Secondary
         } else {
-            LucideIcon::Check
+            ButtonVariant::Outline
         })
-        .size(scaled(&theme, metrics::ICON_SMALL))
-        .text_color(if acked {
-            theme.colors.primary
+        .size(ButtonSize::Sm)
+        .aria_label(if acked && undo {
+            t!("priority-remove-ack")
         } else {
-            theme.colors.foreground
-        }),
-    )
-    .label(label)
-    .disabled(!sent || (acked && !undo))
-    .on_click(move |_, window, cx| on_ack(!acked, window, cx));
+            label.clone()
+        })
+        .child(
+            lucide(if acked {
+                LucideIcon::CircleCheck
+            } else {
+                LucideIcon::Check
+            })
+            .size(scaled(&theme, metrics::ICON_SMALL))
+            .text_color(if acked {
+                theme.colors.primary
+            } else {
+                theme.colors.foreground
+            }),
+        )
+        .label(label)
+        .disabled(!sent || (acked && !undo))
+        .on_click(move |_, window, cx| on_ack(!acked, window, cx));
     let count = shown.acks.len();
     let people = (count > 0).then(|| {
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.space(1.5))
+        row(&theme, 1.5)
             .child(
                 crate::avatars::group(
                     &format!("post.{post_id}.acks"),
@@ -600,32 +595,19 @@ pub fn ack_bar(
                 .max(3)
                 .aria_label(t!("priority-acked-by")),
             )
-            .child(
-                div()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(count.to_string()),
-            )
+            .child(div().muted(&theme).child(count.to_string()))
     });
     Some(
-        div()
+        row(&theme, 2.)
             .pt(theme.space(1.5))
-            .flex()
-            .items_center()
-            .gap(theme.space(2.))
-            .child(style::tipped(
-                gpui_kit::ElementId::Name(format!("post.{post_id}.ack.tip").into()),
-                tip,
-                button,
-            ))
+            .child(style::tipped(id!("post.{post_id}.ack.tip"), tip, button))
             .children(people)
             .when(!shown.waiting.is_empty(), |bar| {
                 bar.child(
                     div()
                         .min_w_0()
                         .truncate()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
+                        .muted(&theme)
                         .child(waiting_text(&shown.waiting)),
                 )
             })
@@ -729,12 +711,9 @@ pub fn composer_button(
     };
     Some(
         style::tipped(
-            gpui_kit::ElementId::Name(format!("{id}.tip").into()),
+            id!("{id}.tip"),
             t!("priority-heading"),
-            Button::new(id)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::IconSm)
-                .aria_label(t!("priority-heading"))
+            ghost_icon(id, t!("priority-heading"))
                 .child(
                     lucide(LucideIcon::CircleExclamationPoint)
                         .size(scaled(theme, metrics::ICON_SMALL))

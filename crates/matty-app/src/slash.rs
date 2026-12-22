@@ -662,16 +662,12 @@ pub fn error_line(id: &'static str, error: Option<&SharedString>, cx: &App) -> O
     let error = error?;
     let theme = UiTheme::read(cx).clone();
     Some(
-        div()
+        style::row(&theme, 1.5)
             .id(id)
             .role(gpui_kit::Role::Alert)
             .aria_label(error.clone())
-            .flex()
-            .items_center()
-            .gap(theme.space(1.5))
             .pb(theme.space(1.5))
-            .type_style(style::META, &theme)
-            .text_color(theme.colors.destructive)
+            .text(style::META, theme.colors.destructive, &theme)
             .child(
                 lucide(LucideIcon::CircleExclamationPoint)
                     .size(theme.space(3.5))

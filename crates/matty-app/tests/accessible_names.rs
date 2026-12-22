@@ -6,27 +6,12 @@
 //! cannot see in the source, such as ones whose label comes from data.
 #![allow(clippy::unwrap_used)]
 
-use gpui_kit::{AnyView, IntoElement, Render, VisualTestContext};
-
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
+mod common;
 
 #[gpui_kit::test]
 fn the_main_window_has_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) {
     // Its own test binary, so turning the fixtures on touches nothing else.
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     // The fixtures drew: the sidebar, channel and composer are all there.

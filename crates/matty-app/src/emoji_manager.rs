@@ -11,7 +11,7 @@ use gpui_kit::{
     Subscription, UniformListScrollHandle, Window, div,
 };
 
-use crate::style::{self, TypeStyleExt as _, scaled};
+use crate::style::{self, TypeStyleExt as _, col, outline, outline_sm, primary, row, scaled};
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
@@ -277,15 +277,10 @@ impl EmojiManager {
             problem.unwrap_or_else(|| t!("emoji-manager-name-hint", name = typed.as_str()));
         let size = scaled(&theme, 40.);
         let preview = match &self.chosen {
-            Some(chosen) => div()
-                .size(size)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    crate::ui::theme::primitives::image(ImageSource::Image(chosen.preview.clone()))
-                        .size(size),
-                ),
+            Some(chosen) => div().size(size).centered().child(
+                crate::ui::theme::primitives::image(ImageSource::Image(chosen.preview.clone()))
+                    .size(size),
+            ),
             None => div()
                 .size(size)
                 .rounded(theme.radius.md)
@@ -297,55 +292,43 @@ impl EmojiManager {
         } else {
             field.description(hint)
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(3.))
+        col(&theme, 3.)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(3.))
-                    .child(preview)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(theme.space(1.))
-                            .child(
-                                Button::new("emoji.manage.choose")
-                                    .variant(ButtonVariant::Outline)
-                                    .size(ButtonSize::Sm)
-                                    .label(if self.chosen.is_some() {
-                                        t!("emoji-manager-choose-another")
-                                    } else {
-                                        t!("emoji-manager-choose")
-                                    })
-                                    .on_click(
-                                        cx.listener(|this, _, window, cx| this.choose(window, cx)),
-                                    ),
+                row(&theme, 3.).child(preview).child(
+                    col(&theme, 1.)
+                        .child(
+                            outline_sm(
+                                "emoji.manage.choose",
+                                if self.chosen.is_some() {
+                                    t!("emoji-manager-choose-another")
+                                } else {
+                                    t!("emoji-manager-choose")
+                                },
                             )
-                            .child(
-                                div()
-                                    .type_style(style::META, &theme)
-                                    .text_color(match self.image_error {
+                            .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx))),
+                        )
+                        .child(
+                            div()
+                                .text(
+                                    style::META,
+                                    match self.image_error {
                                         Some(_) => theme.colors.destructive,
                                         None => theme.colors.muted_foreground,
-                                    })
-                                    .child(
-                                        self.image_error
-                                            .clone()
-                                            .unwrap_or_else(|| t!("emoji-manager-image-hint")),
-                                    ),
-                            ),
-                    ),
+                                    },
+                                    &theme,
+                                )
+                                .child(
+                                    self.image_error
+                                        .clone()
+                                        .unwrap_or_else(|| t!("emoji-manager-image-hint")),
+                                ),
+                        ),
+                ),
             )
             .child(field)
             .child(
                 div().flex().justify_end().child(
-                    Button::new("emoji.manage.add")
-                        .variant(ButtonVariant::Default)
-                        .label(t!("emoji-manager-add"))
+                    primary("emoji.manage.add", t!("emoji-manager-add"))
                         .disabled(!self.ready(cx))
                         .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
                 ),
@@ -358,8 +341,7 @@ impl EmojiManager {
         let count = listed.len();
         let icon = scaled(&theme, 20.);
         let heading = div()
-            .type_style(style::META, &theme)
-            .text_color(theme.colors.muted_foreground)
+            .muted(&theme)
             .child(t!("emoji-manager-listed", count = count));
         let row_theme = theme.clone();
         let list = gpui_kit::uniform_list(
@@ -377,11 +359,8 @@ impl EmojiManager {
                             None => div().size(icon).into_any_element(),
                         };
                         let id = emoji.id.clone();
-                        div()
+                        row(&row_theme, 2.)
                             .id(SharedString::from(format!("emoji.manage.row.{}", emoji.id)))
-                            .flex()
-                            .items_center()
-                            .gap(row_theme.space(2.))
                             .h(scaled(&row_theme, 32.))
                             .child(image)
                             .child(div().flex_1().truncate().child(format!(":{}:", emoji.name)))
@@ -416,12 +395,7 @@ impl EmojiManager {
         .track_scroll(&self.scroll)
         .with_sizing_behavior(gpui_kit::ListSizingBehavior::Infer)
         .max_h(scaled(&theme, 220.));
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(1.))
-            .child(heading)
-            .child(list)
+        col(&theme, 1.).child(heading).child(list)
     }
 }
 
@@ -436,25 +410,14 @@ impl Render for EmojiManager {
                 dialog_description("emoji.manage.description", cx)
                     .child(t!("emoji-manager-description")),
             )
-            .child(
-                div()
-                    .pt(theme.space(2.))
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(4.))
-                    .child(form)
-                    .child(list),
-            )
-            .child(
-                div().flex().justify_end().pt(theme.space(2.)).child(
-                    Button::new("emoji.manage.done")
-                        .variant(ButtonVariant::Outline)
-                        .label(t!("emoji-manager-done"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.dialog.close(window, cx);
-                        })),
-                ),
-            );
+            .child(col(&theme, 4.).pt(theme.space(2.)).child(form).child(list))
+            .child(div().flex().justify_end().pt(theme.space(2.)).child(
+                outline("emoji.manage.done", t!("emoji-manager-done")).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.dialog.close(window, cx);
+                    },
+                )),
+            ));
         let element = dialog("emoji.manage", &self.dialog, popup, window, cx);
         if self.focus_name && self.dialog.is_open() {
             self.focus_name = false;

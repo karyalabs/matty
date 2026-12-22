@@ -3,31 +3,10 @@
 //! (docs/specs/sidebar-places-and-switching.md §1, matty#878).
 #![allow(clippy::unwrap_used)]
 
-use gpui_kit::{AnyView, IntoElement, Modifiers, MouseButton, Render, VisualTestContext};
+mod common;
 
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
-
-fn labels(cx: &mut VisualTestContext) -> Vec<String> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .filter_map(|element| element.label().map(|label| label.to_string()))
-            .collect()
-    })
-}
+use common::{Root, labels};
+use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
 
 /// The rows the sidebar marks as the current destination.
 fn current(cx: &mut VisualTestContext) -> Vec<String> {
@@ -60,10 +39,7 @@ fn click(cx: &mut VisualTestContext, starts_with: &str) {
 
 #[gpui_kit::test]
 fn one_row_is_selected_and_panels_never_select_one(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     cx.run_until_parked();
 
     // The listing rows are gone; Threads stays, Drafts shows with drafts.
@@ -126,10 +102,7 @@ fn the_channel_is_not_in_view_behind_threads_or_drafts(cx: &mut gpui_kit::TestAp
 /// was.
 #[gpui_kit::test]
 fn a_middle_click_pops_a_channel_out(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     cx.run_until_parked();
     assert_eq!(current(&mut cx), vec!["general".to_owned()]);
 
@@ -163,10 +136,7 @@ fn a_middle_click_pops_a_channel_out(cx: &mut gpui_kit::TestAppContext) {
 /// them all, as Slack does with its sections.
 #[gpui_kit::test]
 fn an_alt_click_folds_every_category(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     cx.run_until_parked();
     let shown = |cx: &mut VisualTestContext, row: &str| {
         labels(cx).iter().any(|label| label.starts_with(row))
@@ -215,10 +185,7 @@ fn an_alt_click_folds_every_category(cx: &mut gpui_kit::TestAppContext) {
 /// its own; a release alone, from a press elsewhere, does nothing.
 #[gpui_kit::test]
 fn a_middle_click_pops_a_thread_out(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     cx.run_until_parked();
 
     let before = cx.update(|_, cx| cx.windows().len());
@@ -283,10 +250,7 @@ fn a_middle_click_pops_a_thread_out(cx: &mut gpui_kit::TestAppContext) {
 
 #[gpui_kit::test]
 fn close_read_conversations_keeps_the_unread_ones(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     cx.run_until_parked();
     let rows = |cx: &mut VisualTestContext| -> Vec<String> {
         labels(cx)
@@ -317,10 +281,7 @@ fn close_read_conversations_keeps_the_unread_ones(cx: &mut gpui_kit::TestAppCont
 /// line at the end of the channel names the same place.
 #[gpui_kit::test]
 fn next_unread_finishes_this_team_first(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     let cx = &mut cx;
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
     cx.update(|window, _| window.activate_window());
@@ -352,10 +313,7 @@ fn next_unread_finishes_this_team_first(cx: &mut gpui_kit::TestAppContext) {
 /// After Next unread is clicked, a space is text and not another press.
 #[gpui_kit::test]
 fn typing_after_next_unread_goes_to_the_message_box(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     let cx = &mut cx;
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
     cx.update(|window, _| window.activate_window());
@@ -371,10 +329,7 @@ fn typing_after_next_unread_goes_to_the_message_box(cx: &mut gpui_kit::TestAppCo
 /// Handled comes with the first mark and goes with the last.
 #[gpui_kit::test]
 fn recent_mentions_is_not_a_backlog(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = common::main_window(cx, "1");
     let cx = &mut cx;
     cx.run_until_parked();
     click(cx, "Recent mentions");

@@ -11,10 +11,9 @@ use gpui_kit::{
 };
 
 use super::{ChannelCommand, ChannelEvent, ChannelView};
-use crate::style::{self, TypeStyleExt as _};
+use crate::style::{self, TypeStyleExt as _, actions_row, ghost, outline};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonVariant},
     calendar::{Calendar, CalendarDate, CalendarState},
     composer::ComposerState,
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
@@ -205,39 +204,34 @@ impl Render for JumpDateDialog {
             .when_some(status, |popup, (text, nothing)| {
                 popup.child(
                     div()
-                        .type_style(style::META, &theme)
-                        .text_color(if nothing {
-                            theme.colors.destructive
-                        } else {
-                            theme.colors.muted_foreground
-                        })
+                        .text(
+                            style::META,
+                            if nothing {
+                                theme.colors.destructive
+                            } else {
+                                theme.colors.muted_foreground
+                            },
+                            &theme,
+                        )
                         .child(text),
                 )
             })
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .when(jumping, |buttons| {
                         buttons.justify_between().child(
-                            Button::new("jump-date.first")
-                                .variant(ButtonVariant::Ghost)
-                                .label(t!("chan-jump-date-first"))
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.pick(None, window, cx)),
-                                ),
+                            ghost("jump-date.first", t!("chan-jump-date-first")).on_click(
+                                cx.listener(|this, _, window, cx| this.pick(None, window, cx)),
+                            ),
                         )
                     })
                     .child(
-                        Button::new("jump-date.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("chan-jump-date-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        outline("jump-date.cancel", t!("chan-jump-date-cancel")).on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.status = Status::Picking;
                                 this.handle.close(window, cx);
-                            })),
+                            }),
+                        ),
                     ),
             );
         dialog("jump-date", &self.handle, popup, window, cx)

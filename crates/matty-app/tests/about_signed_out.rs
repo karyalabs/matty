@@ -4,19 +4,10 @@
 //! details. No preview here, so the window lists real sessions only.
 #![allow(clippy::unwrap_used)]
 
-use gpui_kit::{AnyView, IntoElement, Modifiers, Render, VisualTestContext};
+mod common;
 
-struct Root(AnyView);
-
-impl Render for Root {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        self.0.clone()
-    }
-}
+use common::Root;
+use gpui_kit::{Modifiers, VisualTestContext};
 
 #[gpui_kit::test]
 fn a_signed_out_servers_details_stay_out_of_about(cx: &mut gpui_kit::TestAppContext) {

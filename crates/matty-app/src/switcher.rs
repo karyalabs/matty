@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use crate::sidebar::{ChannelKind, Presence, SidebarModel};
-use crate::style::{self, TypeStyleExt as _};
+use crate::style::{self, TypeStyleExt as _, id, row};
 use crate::t;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
@@ -266,10 +266,7 @@ fn key_hints(theme: &UiTheme) -> impl IntoElement {
 /// web build counts every byte (#2170).
 #[inline(never)]
 fn key_hint(keys: SharedString, what: SharedString, theme: &UiTheme) -> gpui_kit::AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(theme.space(1.))
+    row(theme, 1.)
         .child(crate::ui::kbd::Kbd::new(keys))
         .child(what)
         .into_any_element()
@@ -974,12 +971,10 @@ impl Switcher {
                             .flex_shrink_0()
                             .child(style::with_presence(
                                 crate::avatars::with_picture(
-                                    Avatar::new(gpui_kit::ElementId::Name(
-                                        format!("switcher.avatar.{id}").into(),
-                                    ))
-                                    .size(AvatarSize::Sm)
-                                    .initials(initial)
-                                    .aria_label(name.clone()),
+                                    Avatar::new(id!("switcher.avatar.{id}"))
+                                        .size(AvatarSize::Sm)
+                                        .initials(initial)
+                                        .aria_label(name.clone()),
                                     person,
                                     cx,
                                 )
@@ -1015,10 +1010,7 @@ impl Switcher {
                         return None;
                     }
                     Some(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(1.5))
+                        style::row(theme, 1.5)
                             .children(color.map(|color| color.dot(theme)))
                             .children(tag.map(|tag| crate::profile::author_tag(tag, cx)))
                             .children(mentions.map(|mentions| {

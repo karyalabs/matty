@@ -14,15 +14,14 @@ use std::rc::Rc;
 use gpui_icons::LucideIcon;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Focusable as _, Global, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
+    Render, SharedString, Window, div, prelude::FluentBuilder as _,
 };
 use matty_api::models::Preference;
 
 use crate::menu_commands::act_in;
-use crate::style::{self, TypeStyleExt as _};
+use crate::style::{self, TypeStyleExt as _, actions_row, col, id, outline, primary};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonVariant},
     dialog::{DialogHandle, dialog_description, dialog_title},
     input::{Input, InputState, Textarea, TextareaState},
     menu::MenuItem,
@@ -598,14 +597,12 @@ pub fn menu_items(
     let mut items = Vec::new();
     let entry = |reply: &Reply| {
         let (insert, text, place) = (insert.clone(), reply.text.clone(), place.clone());
-        MenuItem::new(
-            gpui_kit::ElementId::Name(format!("saved-replies.{}", reply.slot).into()),
-            reply.title(),
+        MenuItem::new(id!("saved-replies.{}", reply.slot), reply.title()).on_click(
+            move |_, window, cx| {
+                let text = fill(&text, &place, &today_text(cx));
+                insert(text.into(), window, cx)
+            },
         )
-        .on_click(move |_, window, cx| {
-            let text = fill(&text, &place, &today_text(cx));
-            insert(text.into(), window, cx)
-        })
     };
     if !first.is_empty() {
         items.push(MenuItem::label(
@@ -918,10 +915,7 @@ impl Render for ReplyEditor {
         }
         let (name, text) = self.typed(cx);
         let problem = problem(self.slot, &name, &text, &replies(cx));
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
+        col(&theme, 2.)
             .child(
                 dialog_title("saved-replies.editor.title", cx)
                     .child(t!("saved-replies-edit-title")),
@@ -935,28 +929,21 @@ impl Render for ReplyEditor {
             .when_some(problem.clone(), |this, problem| {
                 this.child(
                     div()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.destructive)
+                        .text(style::META, theme.colors.destructive, &theme)
                         .child(problem),
                 )
             })
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
-                        Button::new("saved-replies.editor.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("saved-replies-edit-cancel"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
-                            ),
+                        outline(
+                            "saved-replies.editor.cancel",
+                            t!("saved-replies-edit-cancel"),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.handle.close(window, cx))),
                     )
                     .child(
-                        Button::new("saved-replies.editor.save")
-                            .label(t!("saved-replies-edit-save"))
+                        primary("saved-replies.editor.save", t!("saved-replies-edit-save"))
                             .disabled(problem.is_some())
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),

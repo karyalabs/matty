@@ -190,8 +190,7 @@ mod tests {
         Rc<RefCell<Vec<RightPaneEvent>>>,
     ) {
         cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
+            crate::init_for_tests(cx);
             cx.set_global(features);
         });
         let (view, cx) = cx.add_window_view(|window, cx| RightPaneView::new("me", window, cx));

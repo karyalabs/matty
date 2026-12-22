@@ -10,11 +10,12 @@ use gpui_kit::{
 };
 
 use crate::channel::{ChannelNotifications, NotifyLevel};
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{
+    self, TypeStyleExt as _, actions_row, col, ghost, id, metrics, outline, primary, row, scaled,
+};
 use crate::t;
 use crate::ui::{
     alert::{Alert, AlertVariant},
-    button::{Button, ButtonVariant},
     collapsible::collapsible,
     color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState, ColorSwatch, Oklch},
     dialog::{DialogHandle, dialog_description, dialog_title},
@@ -305,21 +306,14 @@ impl ChannelEditView {
             return None;
         }
         let theme = UiTheme::read(cx).clone();
-        let note = |text: SharedString| {
-            div()
-                .type_style(style::META, &theme)
-                .text_color(theme.colors.muted_foreground)
-                .child(text)
-                .into_any_element()
-        };
+        let note = |text: SharedString| div().muted(&theme).child(text).into_any_element();
         let Some(teams) = self.teams.as_ref() else {
             return Some(note(t!("channel-convert-group-finding-teams")));
         };
         match teams.as_slice() {
             [] => Some(
                 div()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.destructive)
+                    .text(style::META, theme.colors.destructive, &theme)
                     .child(t!("channel-convert-group-no-team"))
                     .into_any_element(),
             ),
@@ -334,32 +328,23 @@ impl ChannelEditView {
                     .value(self.team.clone().unwrap_or_default());
                 for (id, name) in teams {
                     group = group.item(
-                        RadioItem::new(
-                            gpui_kit::ElementId::Name(format!("channel.convert.team.{id}").into()),
-                            id.clone(),
-                        )
-                        .label(name.clone()),
+                        RadioItem::new(id!("channel.convert.team.{id}"), id.clone())
+                            .label(name.clone()),
                     );
                 }
-                let view = cx.weak_entity();
                 Some(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(theme.space(2.))
+                    col(&theme, 2.)
                         .child(
                             div()
-                                .type_style(style::UI_STRONG, &theme)
-                                .text_color(theme.colors.foreground)
+                                .text(style::UI_STRONG, theme.colors.foreground, &theme)
                                 .child(label),
                         )
-                        .child(group.on_change(move |next, _, cx| {
-                            view.update(cx, |this, cx| {
+                        .child(group.on_change(cx.listener(
+                            move |this, next: &SharedString, _, cx| {
                                 this.team = Some(next.clone());
                                 cx.notify();
-                            })
-                            .ok();
-                        }))
+                            },
+                        )))
                         .into_any_element(),
                 )
             }
@@ -378,16 +363,8 @@ impl ChannelEditView {
             return None;
         }
         Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(theme.space(1.))
-                .child(
-                    div()
-                        .type_style(style::META, theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(t!("channel-edit-preview")),
-                )
+            col(theme, 1.)
+                .child(div().muted(theme).child(t!("channel-edit-preview")))
                 .child(
                     div()
                         .max_h(theme.space(24.))
@@ -397,8 +374,7 @@ impl ChannelEditView {
                         .border_color(theme.colors.border)
                         .px(theme.space(3.))
                         .py(theme.space(2.))
-                        .type_style(style::UI, theme)
-                        .text_color(theme.colors.foreground)
+                        .text(style::UI, theme.colors.foreground, theme)
                         .child(crate::links::markdown_body(
                             "channel.edit.preview.body",
                             &value,
@@ -446,15 +422,9 @@ impl Render for ChannelEditView {
         } else {
             input = input.description(count);
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                col(&theme, 1.)
                     .child(dialog_title("channel.edit.title", cx).child(field.title()))
                     .child(
                         dialog_description("channel.edit.description", cx)
@@ -473,8 +443,7 @@ impl Render for ChannelEditView {
                     .pt(theme.space(2.))
                     .child(
                         div()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
+                            .muted(&theme)
                             .child(if field == ChannelField::ConvertGroup {
                                 t!("channel-convert-group-enter-hint")
                             } else {
@@ -486,18 +455,14 @@ impl Render for ChannelEditView {
                             .flex()
                             .gap(theme.space(2.))
                             .child(
-                                Button::new("channel.edit.cancel")
-                                    .variant(ButtonVariant::Outline)
-                                    .label(t!("channel-settings-cancel"))
+                                outline("channel.edit.cancel", t!("channel-settings-cancel"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.handle.close(window, cx);
                                     })),
                             )
                             .child(
-                                Button::new("channel.edit.save")
-                                    .variant(ButtonVariant::Default)
+                                primary("channel.edit.save", field.save_label())
                                     .disabled(!self.can_save(cx))
-                                    .label(field.save_label())
                                     .on_click(
                                         cx.listener(|this, _, window, cx| this.save(window, cx)),
                                     ),
@@ -695,14 +660,10 @@ impl BannerView {
         let (background, foreground) = crate::channel::banner_colors(&self.color)?;
         let (plain, _) = crate::main_window::announcement_text(&text);
         Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(theme.space(1.))
+            col(theme, 1.)
                 .child(
                     div()
-                        .type_style(style::UI_STRONG, theme)
-                        .text_color(theme.colors.foreground)
+                        .text(style::UI_STRONG, theme.colors.foreground, theme)
                         .child(t!("channel-edit-preview")),
                 )
                 .child(
@@ -738,7 +699,6 @@ impl Render for BannerView {
             let focus = self.text.read(cx).focus_handle(cx);
             window.on_next_frame(move |window, cx| window.focus(&focus, cx));
         }
-        let view = cx.weak_entity();
         let len = self.text.read(cx).value().trim().chars().count();
         let mut text = Field::new("channel.banner-edit.text", &self.text)
             .label(t!("channel-banner-text-label"));
@@ -753,15 +713,9 @@ impl Render for BannerView {
             ))
         });
         let switch_title = t!("channel-banner-enable");
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        col(&theme, 4.)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                col(&theme, 1.)
                     .child(
                         dialog_title("channel.banner-edit.title", cx)
                             .child(t!("channel-banner-title")),
@@ -772,37 +726,27 @@ impl Render for BannerView {
                     ),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
+                row(&theme, 4.)
                     .justify_between()
-                    .gap(theme.space(4.))
                     .child(
                         div()
-                            .type_style(style::UI, &theme)
-                            .text_color(theme.colors.foreground)
+                            .text(style::UI, theme.colors.foreground, &theme)
                             .child(switch_title.clone()),
                     )
                     .child(
                         Switch::new("channel.banner-edit.enabled")
                             .checked(self.enabled)
                             .aria_label(switch_title)
-                            .on_change(move |&next, _, cx| {
-                                view.update(cx, |this, cx| {
-                                    this.enabled = next;
-                                    this.focus_text = next;
-                                    cx.notify();
-                                })
-                                .ok();
-                            }),
+                            .on_change(cx.listener(move |this, &next, _, cx| {
+                                this.enabled = next;
+                                this.focus_text = next;
+                                cx.notify();
+                            })),
                     ),
             )
             .when(self.enabled, |body| {
                 body.child(text).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(theme.space(2.))
+                    col(&theme, 2.)
                         .child(
                             Field::new("channel.banner-edit.color", &self.hex)
                                 .label(t!("channel-banner-color-label")),
@@ -812,24 +756,16 @@ impl Render for BannerView {
             })
             .children(self.preview(&theme, cx))
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
+                actions_row(&theme)
                     .child(
-                        Button::new("channel.banner-edit.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("channel-settings-cancel"))
+                        outline("channel.banner-edit.cancel", t!("channel-settings-cancel"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.handle.close(window, cx);
                             })),
                     )
                     .child(
-                        Button::new("channel.banner-edit.save")
-                            .variant(ButtonVariant::Default)
+                        primary("channel.banner-edit.save", t!("channel-settings-save"))
                             .disabled(!self.can_save(cx))
-                            .label(t!("channel-settings-save"))
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
             )
@@ -1164,10 +1100,7 @@ impl NotificationsView {
         let theme = UiTheme::read(cx).clone();
         let (prefs, muted) = (self.prefs, self.muted);
         let (same, same_detail) = defaults.phone_words(prefs.desktop);
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(5.))
+        col(&theme, 5.)
             .pt(theme.space(3.))
             .child(self.switch_row(
                 "channel.notifications.mobile-same",
@@ -1221,20 +1154,15 @@ impl NotificationsView {
                 cx,
             ))
             .children(self.words.clone().map(|field| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                col(&theme, 1.)
                     .child(
                         div()
-                            .type_style(style::UI, &theme)
-                            .text_color(theme.colors.foreground)
+                            .text(style::UI, theme.colors.foreground, &theme)
                             .child(t!("channel-notifications-words")),
                     )
                     .child(
                         div()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
+                            .muted(&theme)
                             .child(t!("channel-notifications-words-detail")),
                     )
                     .child(
@@ -1296,45 +1224,36 @@ impl NotificationsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let view = cx.weak_entity();
         let mut group = RadioGroup::new(id)
             .aria_label(label.clone())
             .disabled(self.muted)
             .value(value.id());
         for level in NotifyLevel::ALL {
             group = group.item(
-                RadioItem::new(
-                    gpui_kit::ElementId::Name(format!("{id}.{}", level.id()).into()),
-                    level.id(),
-                )
-                // The default says what it comes to.
-                .label(if level == NotifyLevel::Default {
-                    t!(
-                        "notify-level-default-is",
-                        level = account.label().to_string()
-                    )
-                } else {
-                    level.label()
-                }),
+                RadioItem::new(id!("{id}.{}", level.id()), level.id())
+                    // The default says what it comes to.
+                    .label(if level == NotifyLevel::Default {
+                        t!(
+                            "notify-level-default-is",
+                            level = account.label().to_string()
+                        )
+                    } else {
+                        level.label()
+                    }),
             );
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(2.))
+        col(&theme, 2.)
             .child(
                 div()
-                    .type_style(style::UI_STRONG, &theme)
-                    .text_color(theme.colors.foreground)
+                    .text(style::UI_STRONG, theme.colors.foreground, &theme)
                     .child(label),
             )
-            .child(group.on_change(move |next, _, cx| {
-                view.update(cx, |this, cx| {
+            .child(
+                group.on_change(cx.listener(move |this, next: &SharedString, _, cx| {
                     write(&mut this.prefs, NotifyLevel::from_id(next));
                     cx.notify();
-                })
-                .ok();
-            }))
+                })),
+            )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1349,44 +1268,27 @@ impl NotificationsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let view = cx.weak_entity();
-        div()
-            .flex()
-            .items_center()
+        row(&theme, 4.)
             .justify_between()
-            .gap(theme.space(4.))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(0.5))
+                col(&theme, 0.5)
+                    .fill_w()
                     .child(
                         div()
-                            .type_style(style::UI, &theme)
-                            .text_color(theme.colors.foreground)
+                            .text(style::UI, theme.colors.foreground, &theme)
                             .child(title.clone()),
                     )
-                    .child(
-                        div()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
-                            .child(detail),
-                    ),
+                    .child(div().muted(&theme).child(detail)),
             )
             .child(
                 Switch::new(id)
                     .checked(checked)
                     .disabled(disabled)
                     .aria_label(title)
-                    .on_change(move |&next, _, cx| {
-                        view.update(cx, |this, cx| {
-                            write(this, next);
-                            cx.notify();
-                        })
-                        .ok();
-                    }),
+                    .on_change(cx.listener(move |this, &next, _, cx| {
+                        write(this, next);
+                        cx.notify();
+                    })),
             )
     }
 }
@@ -1441,17 +1343,10 @@ impl Render for NotificationsView {
             .child(
                 collapsible("channel.notifications.more.region", more, window, cx).children(rest),
             );
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap(theme.space(5.))
+        col(&theme, 5.)
+            .fill_h()
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                col(&theme, 1.)
                     .child(
                         dialog_title("channel.notifications.title", cx)
                             .child(t!("channel-notifications-title")),
@@ -1464,14 +1359,10 @@ impl Render for NotificationsView {
                     ),
             )
             .child(
-                div()
+                col(&theme, 5.)
                     .id("channel.notifications.body")
-                    .flex_1()
-                    .min_h_0()
+                    .fill_h()
                     .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(5.))
                     .child(self.level_group(
                         "channel.notifications.desktop",
                         t!("channel-notifications-desktop"),
@@ -1511,10 +1402,7 @@ impl Render for NotificationsView {
                         ))
                     })
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(theme.space(2.))
+                        col(&theme, 2.)
                             .child(self.switch_row(
                                 "channel.notifications.sound",
                                 t!("channel-notifications-sound"),
@@ -1547,27 +1435,25 @@ impl Render for NotificationsView {
                     .pt(theme.space(1.))
                     .when(!muted && Self::reset_prefs(saved) != saved, |row| {
                         row.child(
-                            Button::new("channel.notifications.reset")
-                                .variant(ButtonVariant::Ghost)
-                                .label(t!("channel-notifications-reset"))
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.reset(window, cx)),
-                                ),
+                            ghost(
+                                "channel.notifications.reset",
+                                t!("channel-notifications-reset"),
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| this.reset(window, cx))),
                         )
                         .child(div().flex_1())
                     })
                     .child(
-                        Button::new("channel.notifications.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("channel-settings-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.handle.close(window, cx);
-                            })),
+                        outline(
+                            "channel.notifications.cancel",
+                            t!("channel-settings-cancel"),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.handle.close(window, cx);
+                        })),
                     )
                     .child(
-                        Button::new("channel.notifications.save")
-                            .variant(ButtonVariant::Default)
-                            .label(t!("channel-settings-save"))
+                        primary("channel.notifications.save", t!("channel-settings-save"))
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
             )

@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 
 use crate::contrast::over;
-use crate::style::{self, Palette, StyleSpec};
+use crate::style::{self, Palette, StyleSpec, TypeStyleExt as _, col};
 use crate::t;
 use crate::ui::theme::{ThemeMode, UiColors, UiTheme};
 
@@ -79,8 +79,7 @@ pub(super) fn thumbnail(look: &Look, height: f32) -> Div {
             )
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .fill_w()
                     .flex()
                     .flex_col()
                     .gap(px(3.5))
@@ -158,8 +157,7 @@ pub(super) fn thumbnail(look: &Look, height: f32) -> Div {
         )
         .child(
             div()
-                .flex_1()
-                .min_w_0()
+                .fill_w()
                 .flex()
                 .flex_col()
                 .child(
@@ -175,8 +173,7 @@ pub(super) fn thumbnail(look: &Look, height: f32) -> Div {
                 )
                 .child(
                     div()
-                        .flex_1()
-                        .min_h_0()
+                        .fill_h()
                         .flex()
                         .flex_col()
                         .justify_end()
@@ -261,8 +258,7 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
             .rounded(look.corner(0.6))
             .child(
                 text(10.5, color)
-                    .flex_1()
-                    .min_w_0()
+                    .fill_w()
                     .truncate()
                     .font_weight(weight)
                     .child(label),
@@ -275,9 +271,7 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
             .h(px(13.))
             .min_w(px(13.))
             .px(px(4.))
-            .flex()
-            .items_center()
-            .justify_center()
+            .centered()
             .rounded_full()
             .bg(c.sidebar_badge())
             .child(
@@ -294,9 +288,7 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
             .size(px(22.))
             .rounded_full()
             .bg(c.secondary)
-            .flex()
-            .items_center()
-            .justify_center()
+            .centered()
             .child(
                 text(8.5, c.secondary_foreground)
                     .line_height(px(9.))
@@ -353,9 +345,7 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
                         .size(px(14.))
                         .rounded(look.corner(0.45))
                         .bg(c.sidebar_primary)
-                        .flex()
-                        .items_center()
-                        .justify_center()
+                        .centered()
                         .child(
                             text(8., c.sidebar_primary_foreground)
                                 .line_height(px(8.))
@@ -479,8 +469,7 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
                 .child(status(t!("prefs-preview-failed"), c.destructive)),
         );
     let messages = div()
-        .flex_1()
-        .min_h_0()
+        .fill_h()
         .flex()
         .flex_col()
         .justify_between()
@@ -499,8 +488,7 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
                         .child(avatar("AL", Some(p.online)))
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
+                                .fill_w()
                                 .child(author(t!("prefs-preview-ada"), "09:41"))
                                 .child(
                                     div()
@@ -528,8 +516,7 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
                         .child(avatar("SO", Some(p.away)))
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
+                                .fill_w()
                                 .child(author(t!("prefs-preview-sam"), "09:43"))
                                 .child(
                                     div()
@@ -575,9 +562,7 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
                 .size(px(20.))
                 .rounded(look.corner(0.7))
                 .bg(c.primary)
-                .flex()
-                .items_center()
-                .justify_center()
+                .centered()
                 .child(
                     lucide(LucideIcon::SendHorizontal)
                         .size(px(11.))
@@ -585,8 +570,7 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
                 ),
         );
     let main = div()
-        .flex_1()
-        .min_w_0()
+        .fill_w()
         .h_full()
         .flex()
         .flex_col()
@@ -607,20 +591,15 @@ pub(super) fn scene(look: &Look, caption: SharedString, theme: &UiTheme) -> Div 
                 )
                 .child(
                     text(9., c.muted_foreground)
-                        .flex_1()
-                        .min_w_0()
+                        .fill_w()
                         .truncate()
                         .child(t!("prefs-preview-topic")),
                 ),
         )
         .child(messages)
         .child(composer);
-    div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(theme.space(1.5))
+    col(theme, 1.5)
+        .fill_w()
         .child(
             div()
                 .text_size(theme.text(style::META.size))

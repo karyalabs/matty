@@ -3,10 +3,10 @@
 //! made the webhook, or a webhook glyph when there is no icon or it cannot
 //! load yet.
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::{App, IntoElement, ParentElement as _, SharedString, Styled as _, div};
 
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{self, TypeStyleExt as _, id, metrics, muted_icon, row, scaled};
 use crate::t;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
@@ -25,7 +25,7 @@ pub fn card(
 ) -> impl IntoElement + use<> {
     let theme = UiTheme::read(cx).clone();
     popover_popup(
-        gpui_kit::ElementId::Name(format!("webhook.{id}").into()),
+        id!("webhook.{id}"),
         t!("profile-card-label", name = name.to_string()),
         cx,
     )
@@ -33,10 +33,7 @@ pub fn card(
     .gap(theme.space(3.))
     .w(scaled(&theme, 280.))
     .child(
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
+        row(&theme, 3.)
             .child(avatar(
                 format!("webhook.{id}.avatar").into(),
                 webhook,
@@ -44,15 +41,11 @@ pub fn card(
                 cx,
             ))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(1.5))
+                row(&theme, 1.5)
                     .min_w_0()
                     .child(
                         div()
-                            .type_style(style::UI_STRONG, &theme)
-                            .text_color(theme.colors.popover_foreground)
+                            .text(style::UI_STRONG, theme.colors.popover_foreground, &theme)
                             .truncate()
                             .child(name.clone()),
                     )
@@ -64,8 +57,7 @@ pub fn card(
     )
     .child(
         div()
-            .type_style(style::META, &theme)
-            .text_color(theme.colors.muted_foreground)
+            .muted(&theme)
             .whitespace_normal()
             .line_clamp(4)
             .child(t!("webhook-made-by", username = creator.to_string())),
@@ -118,19 +110,11 @@ pub fn avatar(
         .relative()
         .flex_shrink_0()
         .child(avatar)
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    lucide(LucideIcon::Webhook)
-                        .size(scaled(theme, metrics::ICON))
-                        .text_color(theme.colors.muted_foreground),
-                ),
-        )
+        .child(div().absolute().inset_0().centered().child(muted_icon(
+            LucideIcon::Webhook,
+            metrics::ICON,
+            theme,
+        )))
         .into_any_element()
 }
 
@@ -188,10 +172,7 @@ mod tests {
     /// Without an icon to show, the glyph's avatar draws in a view.
     #[gpui_kit::test]
     fn a_webhook_avatar_draws(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+        cx.update(crate::init_for_tests);
         let (_, cx) = cx.add_window_view(|_, _| Host(Webhook::default()));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("webhook-avatar").is_some());

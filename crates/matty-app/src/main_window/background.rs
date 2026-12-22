@@ -139,9 +139,7 @@ impl MainWindow {
             for change in &replay {
                 self.apply(change, window, cx);
             }
-            if let Some(live) = &self.live {
-                live.send(Command::ShowCache);
-            }
+            self.send(Command::ShowCache);
         }
         started
     }
@@ -346,9 +344,7 @@ impl MainWindow {
     /// for its automatic Away: the shown one through the window's sync,
     /// the rest through their watches.
     pub(super) fn report_activity(&self, active: bool, cx: &Context<Self>) {
-        if let Some(live) = &self.live {
-            live.send(matty_sync::Command::Activity { active });
-        }
+        self.send(matty_sync::Command::Activity { active });
         for running in &self.watches.running {
             if !self.is_shown(running.watch.data_key(), cx) {
                 running.watch.send(matty_sync::Command::Activity { active });

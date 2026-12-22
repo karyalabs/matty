@@ -15,10 +15,9 @@ use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{self, TypeStyleExt as _, ghost_icon, id, metrics, scaled};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonSize, ButtonVariant},
     input::{Input, InputEvent, InputState},
     theme::UiTheme,
     toggle::{Toggle, ToggleSize},
@@ -326,19 +325,12 @@ pub fn bar<H: FindHost>(
         t!("chan-find-count", current = find.current + 1, count = count)
     };
     let view = cx.weak_entity();
-    let id = |name: &str| gpui_kit::ElementId::Name(format!("{prefix}.find.{name}").into());
+    let id = |name: &str| id!("{prefix}.find.{name}");
     let step_button = |name: &str, label: SharedString, glyph: LucideIcon, older: bool| {
         let view = view.clone();
-        Button::new(id(name))
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::IconSm)
-            .aria_label(label)
+        ghost_icon(id(name), label)
             .disabled(count == 0)
-            .child(
-                lucide(glyph)
-                    .size(scaled(&theme, metrics::ICON))
-                    .text_color(theme.colors.muted_foreground),
-            )
+            .child(style::muted_icon(glyph, metrics::ICON, &theme))
             .on_click(move |_, _, cx| {
                 view.update(cx, |this, cx| step(this, older, cx)).ok();
             })
@@ -439,13 +431,8 @@ pub fn bar<H: FindHost>(
                 let view = view.clone();
                 let shown = at == find.current;
                 Some(
-                    div()
-                        .id(gpui_kit::ElementId::Name(
-                            format!("{prefix}.find.row.{post_id}").into(),
-                        ))
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(2.))
+                    style::row(&theme, 2.)
+                        .id(id!("{prefix}.find.row.{post_id}"))
                         .px(theme.space(4.))
                         .py(theme.space(1.))
                         .cursor_pointer()
@@ -468,15 +455,13 @@ pub fn bar<H: FindHost>(
                                 .flex_none()
                                 .w(theme.space(44.))
                                 .truncate()
-                                .type_style(style::META, &theme)
-                                .text_color(theme.colors.muted_foreground)
+                                .muted(&theme)
                                 .child(format!("{} · {}", post.day, clock.format(post.time))),
                         )
                         .child(
                             div()
                                 .flex()
-                                .flex_1()
-                                .min_w_0()
+                                .fill_w()
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .type_style(style::META, &theme)
@@ -489,7 +474,7 @@ pub fn bar<H: FindHost>(
                                         .rounded(theme.space(0.5))
                                         .child(hit),
                                 )
-                                .child(div().flex_1().min_w_0().truncate().child(after)),
+                                .child(div().fill_w().truncate().child(after)),
                         ),
                 )
             })
@@ -506,10 +491,7 @@ pub fn bar<H: FindHost>(
             .children(rows)
     });
     let row = |bar: gpui_kit::Div| div().flex().flex_col().child(bar).children(list);
-    Some(row(div()
-        .flex()
-        .items_center()
-        .gap(theme.space(2.))
+    Some(row(style::row(&theme, 2.)
         .px(theme.space(4.))
         .py(theme.space(1.5))
         .border_b_1()
@@ -558,8 +540,7 @@ pub fn bar<H: FindHost>(
                 .aria_label(status.clone())
                 .test_support()
                 .min_w(theme.space(20.))
-                .type_style(style::META, &theme)
-                .text_color(theme.colors.muted_foreground)
+                .muted(&theme)
                 .child(status),
         )
         .child(step_button(
@@ -575,15 +556,8 @@ pub fn bar<H: FindHost>(
             false,
         ))
         .child(
-            Button::new(id("close"))
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::IconSm)
-                .aria_label(t!("chan-find-close"))
-                .child(
-                    lucide(LucideIcon::X)
-                        .size(scaled(&theme, metrics::ICON))
-                        .text_color(theme.colors.muted_foreground),
-                )
+            ghost_icon(id("close"), t!("chan-find-close"))
+                .child(style::muted_icon(LucideIcon::X, metrics::ICON, &theme))
                 .on_click(move |_, window, cx| {
                     close
                         .update(cx, |this, cx| this.close_find(window, cx))
