@@ -253,7 +253,7 @@ section { padding: 96px 0; }
 /* There is one set of blocks. A picture is whole while they are there, and a
    faint plan of itself while they are elsewhere; the stage sets --shown from the
    scroll position, so it plays the same both ways. */
-.staged [data-stage="flat"] { --shown: 1; background: none; border-color: color-mix(in srgb, currentColor calc(22% * (1 - var(--shown))), transparent); box-shadow: 0 40px 90px -30px rgb(0 0 0 / calc(.55 * var(--shown))); }
+.staged [data-stage="flat"] { --shown: 1; background: none; border-color: rgb(140 140 150 / calc(.45 * (1 - var(--shown)))); box-shadow: 0 40px 90px -30px rgb(0 0 0 / calc(.55 * var(--shown))); }
 .staged [data-stage="flat"] > * { opacity: calc(.1 + .9 * var(--shown)); }
 @media print { .stage-canvas { display: none; } .staged [data-stage] > * { opacity: 1 !important; } }
 
