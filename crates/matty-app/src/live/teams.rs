@@ -44,18 +44,6 @@ impl Live {
                     action: "browse teams",
                 },
             ) => update.joinable = Some(JoinableTeams::Unavailable),
-            ChangeSet::Failed(CommandError::Server {
-                action: action @ ("join team" | "leave team" | "create team"),
-                error,
-                ..
-            }) => {
-                let said = error.as_str();
-                update.refused = Some(match *action {
-                    "join team" => crate::t!("teams-join-failed", error = said),
-                    "create team" => crate::t!("teams-create-failed", error = said),
-                    _ => crate::t!("teams-leave-failed", error = said),
-                });
-            }
             _ => return false,
         }
         true

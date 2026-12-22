@@ -88,7 +88,8 @@ impl WindowHost for PopOutView {
     }
 
     fn mark_unread(&mut self, post_id: &str, cx: &mut Context<Self>) {
-        if self.refused_offline("mark unread", cx) {
+        let action = "mark unread"; // i18n-ignore: an action key
+        if self.refused_offline(action, cx) {
             return;
         }
         self.send(matty_sync::Command::MarkUnread {

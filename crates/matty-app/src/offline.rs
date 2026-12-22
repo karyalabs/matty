@@ -95,12 +95,30 @@ pub fn notice(action: &str) -> Option<(SharedString, SharedString)> {
 /// The toast for an action the server refused: what did not happen, then
 /// `reason`, a sentence from sync. `None` for one the user did not ask for.
 pub fn refused(action: &str, reason: &str) -> Option<SharedString> {
-    let refused = refusal(action)?;
-    Some(t!(
-        "refused-notice",
-        refused = refused.to_string(),
-        reason = reason
-    ))
+    Some(match action {
+        "create a group" => t!("group-create-failed", error = reason),
+        "change a group" => t!("group-change-failed", error = reason),
+        "join team" => t!("teams-join-failed", error = reason),
+        "create team" => t!("teams-create-failed", error = reason),
+        "leave team" => t!("teams-leave-failed", error = reason),
+        "make team admin" | "remove team admin" => t!("team-members-failed", error = reason),
+        "remove from team" => t!("team-members-failed", error = reason),
+        "change team settings" => t!("team-settings-failed", error = reason),
+        "regenerate the invite link" => t!("team-settings-regenerate-failed", error = reason),
+        "get a public link" => t!("chan-public-link-failed", error = reason),
+        "send a test notification" => t!("prefs-test-notification-failed", error = reason),
+        "change channel" => t!("chan-change-failed", error = reason),
+        "change channel privacy" => t!("chan-privacy-failed", error = reason),
+        "convert the group message" => t!("chan-convert-group-failed", error = reason),
+        "unarchive channel" => t!("chan-unarchive-failed", error = reason),
+        // Such as a wrong password for a new email (#212).
+        "save your profile" => t!("profile-save-failed", error = reason),
+        _ => t!(
+            "refused-notice",
+            refused = refusal(action)?.to_string(),
+            reason = reason
+        ),
+    })
 }
 
 /// The toast for [`refused`]. What failed and why takes longer to read than
