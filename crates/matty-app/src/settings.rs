@@ -290,15 +290,20 @@ pub fn region_first_day(locale: &str) -> u8 {
 }
 
 /// How dates read where a locale's region is: the month first in the places
-/// listed and where the locale names no region, else the day.
+/// listed, else the day. With no region, the language says: English, or none
+/// at all, puts the month first.
 pub fn region_date_style(locale: &str) -> crate::clock::DateStyle {
     const MONTH: &[&str] = &[
         "AS", "CA", "CN", "FM", "GU", "HU", "JP", "KP", "KR", "LT", "MH", "MN", "MP", "PH", "PR",
         "PW", "TW", "UM", "US", "VI",
     ];
     match region(locale).as_deref() {
-        Some(region) if !MONTH.contains(&region) => crate::clock::DateStyle::DayFirst,
-        _ => crate::clock::DateStyle::MonthFirst,
+        Some(region) if MONTH.contains(&region) => crate::clock::DateStyle::MonthFirst,
+        Some(_) => crate::clock::DateStyle::DayFirst,
+        None => match locale.split(['.', '@', '-', '_']).next().unwrap_or("") {
+            "" | "C" | "POSIX" | "en" => crate::clock::DateStyle::MonthFirst,
+            _ => crate::clock::DateStyle::DayFirst,
+        },
     }
 }
 
@@ -1697,6 +1702,13 @@ impl Settings {
         }
     }
 
+    /// Whether someone changed what `of` reads: it is neither today's
+    /// default nor the one Matty 1.0 left them with.
+    pub fn changed<T: PartialEq>(&self, of: impl Fn(&Self) -> T) -> bool {
+        let value = of(self);
+        value != of(&Self::default()) && value != of(&Self::before_1_1())
+    }
+
     /// The settings another computer can take (#1587): everything but
     /// what [`take_local`](Self::take_local) keeps to this one.
     pub fn portable(&self) -> Self {
@@ -3076,8 +3088,14 @@ mod tests {
             ("zh-Hant-TW", MonthFirst),
             ("fr-CA", MonthFirst),
             ("en", MonthFirst),
+            ("en.UTF-8", MonthFirst),
             ("C", MonthFirst),
+            ("C.UTF-8", MonthFirst),
             ("", MonthFirst),
+            ("de", DayFirst),
+            ("fr.UTF-8", DayFirst),
+            ("es", DayFirst),
+            ("sr-Latn", DayFirst),
         ] {
             assert_eq!(region_date_style(locale), style, "{locale}");
         }

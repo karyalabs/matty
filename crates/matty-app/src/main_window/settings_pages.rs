@@ -3013,7 +3013,7 @@ impl MainWindow {
                 Row::new("preferences.date-style", t!("prefs-date-style"))
                     .description(t!("prefs-date-style-detail"))
                     .control(date_style)
-                    .rare(settings.date_style != usual.date_style),
+                    .rare(settings.changed(|s| s.date_style)),
             )
             .row(
                 self.local_row(
@@ -3321,7 +3321,7 @@ impl MainWindow {
                     settings.quiet_thread_check,
                     |s, v| s.quiet_thread_check = v,
                 )
-                .rare(settings.quiet_thread_check != usual.quiet_thread_check),
+                .rare(settings.changed(|s| s.quiet_thread_check)),
             )
             .row(
                 self.local_row(
@@ -7040,12 +7040,20 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(changed(cx), Vec::<SharedString>::new());
+        // Nor on an install from before 1.1, whose defaults were others.
+        cx.update(|cx| {
+            crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(cx, |s| *s = Settings::before_1_1())
+            })
+        });
+        assert_eq!(changed(cx), Vec::<SharedString>::new());
         cx.update(|cx| {
             crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
                 store.update(cx, |s| {
                     s.tint_own = true;
                     s.week_start = WeekStart::Monday;
                     s.hover_buttons.pin = true;
+                    s.date_style = crate::clock::DateStyle::Iso;
                 })
             })
         });
@@ -7053,6 +7061,7 @@ mod tests {
             changed(cx),
             [
                 "preferences.tint-own",
+                "preferences.date-style",
                 "preferences.week-start",
                 "preferences.hover-pin"
             ]
