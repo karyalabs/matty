@@ -13,11 +13,12 @@ use std::rc::Rc;
 
 use gpui_icons::LucideIcon;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Focusable as _, Global, IntoElement, ParentElement as _,
-    Render, SharedString, Window, div, prelude::FluentBuilder as _,
+    App, AppContext as _, Context, Entity, Global, IntoElement, ParentElement as _, Render,
+    SharedString, Window, div, prelude::FluentBuilder as _,
 };
 use matty_api::models::Preference;
 
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::menu_commands::act_in;
 use crate::people_lists::Save;
 use crate::style::{self, TypeStyleExt as _, actions_row, col, id, outline, primary};
@@ -387,18 +388,12 @@ pub fn remove(slot: i64, cx: &mut App) {
     let Some(gone) = replies(cx).iter().find(|reply| reply.slot == slot).cloned() else {
         return;
     };
-    let pinned_in: Vec<String> = crate::settings::SettingsStore::try_global(cx)
-        .map(|store| {
-            store
-                .read(cx)
-                .get()
-                .reply_pins
-                .iter()
-                .filter(|(_, pins)| pins.contains(&slot))
-                .map(|(channel, _)| channel.clone())
-                .collect()
-        })
-        .unwrap_or_default();
+    let pinned_in: Vec<String> = crate::settings::get(cx)
+        .reply_pins
+        .iter()
+        .filter(|(_, pins)| pins.contains(&slot))
+        .map(|(channel, _)| channel.clone())
+        .collect();
     drop_reply(slot, cx);
     crate::main_window::offer_undo(
         "saved-replies.deleted",
@@ -439,28 +434,18 @@ fn drop_reply(slot: i64, cx: &mut App) {
         .cloned()
         .collect();
     write(&mut list, replies, preference(slot, ""), false, cx);
-    if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
-        store.update(cx, |store, cx| {
-            store.update(cx, |settings| settings.drop_reply_pins(slot))
-        });
-    }
+    crate::settings::change(cx, |settings| settings.drop_reply_pins(slot));
 }
 
 /// The slots of the replies pinned to `channel` that still exist, in the
 /// order pinned (#1681).
 fn pinned(channel: &str, replies: &[Reply], cx: &App) -> Vec<i64> {
-    crate::settings::SettingsStore::try_global(cx)
-        .map(|store| {
-            store
-                .read(cx)
-                .get()
-                .reply_pins(channel)
-                .iter()
-                .copied()
-                .filter(|slot| replies.iter().any(|reply| reply.slot == *slot))
-                .collect()
-        })
-        .unwrap_or_default()
+    crate::settings::get(cx)
+        .reply_pins(channel)
+        .iter()
+        .copied()
+        .filter(|slot| replies.iter().any(|reply| reply.slot == *slot))
+        .collect()
 }
 
 /// The replies for a channel's picker: those pinned to it first, in the
@@ -505,12 +490,8 @@ pub fn filled(text: &str, place: &Place, cx: &App) -> String {
 }
 
 fn pin(channel: &str, slot: i64, on: bool, cx: &mut App) {
-    if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
-        let channel = channel.to_owned();
-        store.update(cx, |store, cx| {
-            store.update(cx, |settings| settings.pin_reply(&channel, slot, on))
-        });
-    }
+    let channel = channel.to_owned();
+    crate::settings::change(cx, |settings| settings.pin_reply(&channel, slot, on));
 }
 
 fn write(
@@ -678,10 +659,8 @@ pub fn menu_items(
         );
     }
     // The user's own meeting room (#1739), from Settings.
-    let meeting = crate::settings::SettingsStore::try_global(cx)
-        .map(|store| store.read(cx).get().meeting_link.clone())
-        .filter(|link| crate::settings::is_web_link(link));
-    if let Some(url) = meeting {
+    let url = crate::settings::get(cx).meeting_link.clone();
+    if crate::settings::is_web_link(&url) {
         let insert = insert.clone();
         let link = crate::channel::titled_link(&t!("saved-replies-meeting-title"), &url);
         items.push(
@@ -872,8 +851,7 @@ impl ReplyEditor {
             return;
         };
         let name = reply.name.clone().unwrap_or_default();
-        self.name
-            .update(cx, |input, cx| input.set_value(name, window, cx));
+        self.name.set_text(name, window, cx);
         self.text.update(cx, |input, cx| {
             input.set_value(reply.text.clone(), window, cx)
         });
@@ -906,10 +884,8 @@ impl ReplyEditor {
 impl Render for ReplyEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_text {
-            self.focus_text = false;
-            let focus = self.text.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        if std::mem::take(&mut self.focus_text) {
+            self.text.focus_soon(window, cx);
         }
         let (name, text) = self.typed(cx);
         let problem = problem(self.slot, &name, &text, &replies(cx));
@@ -1111,23 +1087,11 @@ mod tests {
             let gone = replies(cx)[1].clone();
             drop_reply(2, cx);
             assert_eq!(replies(cx).len(), 1);
-            assert!(
-                crate::settings::SettingsStore::global(cx)
-                    .read(cx)
-                    .get()
-                    .reply_pins("town")
-                    .is_empty()
-            );
+            assert!(crate::settings::get(cx).reply_pins("town").is_empty());
             restore(gone, &["town".to_string()], cx);
             let back: Vec<i64> = replies(cx).iter().map(|reply| reply.slot).collect();
             assert_eq!(back, [1, 2]);
-            assert_eq!(
-                crate::settings::SettingsStore::global(cx)
-                    .read(cx)
-                    .get()
-                    .reply_pins("town"),
-                [2]
-            );
+            assert_eq!(crate::settings::get(cx).reply_pins("town"), [2]);
         });
     }
 }

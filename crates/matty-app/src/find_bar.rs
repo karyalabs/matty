@@ -16,6 +16,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::base::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 
+use crate::fields::TextEntity as _;
 use crate::style::{self, TypeStyleExt as _, ghost_icon, id, metrics, scaled};
 use crate::t;
 use crate::ui::{
@@ -239,7 +240,7 @@ fn refind<H: FindHost>(host: &mut H, cx: &mut Context<H>) {
     let Some(find) = host.find() else {
         return;
     };
-    let query = find.input.read(cx).value().trim().to_string();
+    let query = find.input.typed(cx);
     if query == find.query {
         return;
     }

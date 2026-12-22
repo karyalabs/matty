@@ -440,8 +440,7 @@ pub(crate) fn post_message<H: PostHost>(
         .when(
             post.mine
                 && parts.highlight == MessageHighlight::None
-                && crate::settings::SettingsStore::try_global(cx)
-                    .is_some_and(|store| store.read(cx).get().tint_own),
+                && crate::settings::get(cx).tint_own,
             |row| row.bg(theme.colors.primary.opacity(0.05)),
         )
         .avatar(parts.avatar)
@@ -929,8 +928,7 @@ fn edited_in_text(post: &Post, cx: &App) -> bool {
     post.edited
         && !post.body.trim().is_empty()
         && !matches!(post.kind, PostKind::Unsupported(_))
-        && crate::settings::SettingsStore::try_global(cx)
-            .is_none_or(|store| store.read(cx).get().formatting)
+        && crate::settings::get(cx).formatting
 }
 
 /// A post type the client can't draw yet, with a way to see it on the web.
@@ -1231,12 +1229,7 @@ pub(crate) fn link_items<H: PostHost>(
             )
             .icon(LucideIcon::EyeOff)
             .on_click(move |_, _, cx| {
-                let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
-                    return;
-                };
-                store.update(cx, |store, cx| {
-                    store.update(cx, |s| s.mute_previews(&host, true))
-                });
+                crate::settings::change(cx, |s| s.mute_previews(&host, true));
             }),
         );
     }
@@ -1248,12 +1241,7 @@ pub(crate) fn link_items<H: PostHost>(
             )
             .icon(LucideIcon::ShieldCheck)
             .on_click(move |_, _, cx| {
-                let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
-                    return;
-                };
-                store.update(cx, |store, cx| {
-                    store.update(cx, |s| s.trust_images(&host, true))
-                });
+                crate::settings::change(cx, |s| s.trust_images(&host, true));
             }),
         );
     }

@@ -7,15 +7,16 @@ use std::sync::Arc;
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::base::v_flex;
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use matty_api::models::{
     Bot, CustomCommand, IncomingWebhook, OAuthApp, OutgoingOAuthConnection, OutgoingWebhook,
 };
 use matty_sync::IntegrationChange;
 
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::priority::Features;
 use crate::style::{
     self, TypeStyleExt as _, col, ghost_sm, id, metrics, muted_icon, outline, outline_sm, primary,
@@ -519,7 +520,7 @@ impl IntegrationsView {
 
     fn set_text(&self, input: &Entity<InputState>, text: &str, window: &mut Window, cx: &mut App) {
         let text = text.to_owned();
-        input.update(cx, |input, cx| input.set_value(text, window, cx));
+        input.set_text(text, window, cx);
     }
 
     fn set_choice(select: &Entity<SelectState>, value: &str, window: &mut Window, cx: &mut App) {
@@ -1867,8 +1868,7 @@ impl Render for IntegrationsView {
                 Kind::Bots => &self.username,
                 Kind::Apps | Kind::Connections => &self.name,
             };
-            let focus = first.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+            first.focus_soon(window, cx);
         } else if self.refocus {
             self.refocus = false;
             let focus = self.focus.clone();

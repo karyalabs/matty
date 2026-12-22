@@ -6,11 +6,12 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, Image, ImageSource,
+    App, AppContext as _, Context, Entity, EventEmitter, Image, ImageSource,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Subscription, UniformListScrollHandle, Window, div,
 };
 
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{self, TypeStyleExt as _, col, outline, outline_sm, primary, row, scaled};
 use crate::t;
 use crate::ui::{
@@ -142,15 +143,14 @@ impl EmojiManager {
     }
 
     fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.name
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.name.set_text("", window, cx);
         self.chosen = None;
         self.image_error = None;
         self.confirming = None;
     }
 
     fn typed(&self, cx: &App) -> String {
-        self.name.read(cx).value().trim().to_string()
+        self.name.typed(cx)
     }
 
     fn listed(&self, cx: &App) -> Vec<Listed> {
@@ -234,8 +234,7 @@ impl EmojiManager {
                 .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_+".contains(*c))
                 .take(MAX_NAME)
                 .collect();
-            self.name
-                .update(cx, |input, cx| input.set_value(suggested, window, cx));
+            self.name.set_text(suggested, window, cx);
         }
     }
 
@@ -421,8 +420,7 @@ impl Render for EmojiManager {
         let element = dialog("emoji.manage", &self.dialog, popup, window, cx);
         if self.focus_name && self.dialog.is_open() {
             self.focus_name = false;
-            let focus = self.name.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+            self.name.focus_soon(window, cx);
         }
         div().child(element)
     }

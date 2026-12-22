@@ -465,9 +465,7 @@ pub fn restore(live: &Live, cx: &mut App) {
     if !pop_outs(cx).restored.insert(server.clone()) {
         return;
     }
-    let places: Vec<PopOutPlace> = SettingsStore::global(cx)
-        .read(cx)
-        .get()
+    let places: Vec<PopOutPlace> = crate::settings::get(cx)
         .popouts
         .iter()
         .filter(|place| place.server == server)
@@ -1079,10 +1077,7 @@ impl PopOutView {
     /// (#2166).
     fn title(&self, cx: &App) -> SharedString {
         let title = self.place_title(cx);
-        let Some(store) = SettingsStore::try_global(cx) else {
-            return title;
-        };
-        let servers = &store.read(cx).get().servers;
+        let servers = &crate::settings::get(cx).servers;
         match servers.iter().find(|saved| saved.server == self.server) {
             Some(saved) if servers.len() > 1 => t!(
                 "popout-on-server",
@@ -1188,27 +1183,23 @@ impl PopOutView {
             },
         };
         let (server, target) = (self.server.clone(), self.target.clone());
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                match settings
-                    .popouts
-                    .iter_mut()
-                    .find(|saved| target.is(&server, saved))
-                {
-                    Some(saved) => *saved = place,
-                    None => settings.popouts.push(place),
-                }
-            })
+        crate::settings::change(cx, |settings| {
+            match settings
+                .popouts
+                .iter_mut()
+                .find(|saved| target.is(&server, saved))
+            {
+                Some(saved) => *saved = place,
+                None => settings.popouts.push(place),
+            }
         });
     }
 
     /// The user closed this pop-out: it does not open again at launch.
     fn forget_place(&mut self, cx: &mut Context<Self>) {
         let (server, target) = (self.server.clone(), self.target.clone());
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                settings.popouts.retain(|saved| !target.is(&server, saved))
-            })
+        crate::settings::change(cx, |settings| {
+            settings.popouts.retain(|saved| !target.is(&server, saved))
         });
     }
 
@@ -1674,9 +1665,7 @@ impl PopOutView {
     /// The main window shows another server, so it can't do what was asked
     /// here.
     pub(crate) fn say_other_server(&self, cx: &mut Context<Self>) {
-        let server = SettingsStore::global(cx)
-            .read(cx)
-            .get()
+        let server = crate::settings::get(cx)
             .servers
             .iter()
             .find(|saved| saved.server == self.server)
@@ -1688,7 +1677,7 @@ impl PopOutView {
     /// The account signed in here, whichever server the main window shows.
     fn account(&self, cx: &App) -> Option<String> {
         let me = self.live.as_ref()?.my_id();
-        let settings = SettingsStore::global(cx).read(cx).get();
+        let settings = crate::settings::get(cx);
         let mut saved = settings.account.iter().chain(&settings.servers);
         saved
             .find(|saved| saved.server == self.server && saved.user_id == me)
@@ -1846,13 +1835,8 @@ impl PopOutView {
             tracing::warn!(%file_id, "no such file on screen");
             return;
         };
-        let folder = crate::main_window::download_folder(
-            SettingsStore::global(cx)
-                .read(cx)
-                .get()
-                .download_folder
-                .clone(),
-        );
+        let folder =
+            crate::main_window::download_folder(crate::settings::get(cx).download_folder.clone());
         crate::attachments::RecentDownloads::started(cx, file_id.clone(), name.clone().into());
         live.send(matty_sync::Command::Download {
             file_id: file_id.to_string(),
@@ -2209,9 +2193,7 @@ impl PopOutView {
             ChannelEvent::Bookmark(ask) => return live.bookmark(ask),
             ChannelEvent::App(ask) => return live.run_app(ask),
             // The user asked not to show others when they type.
-            ChannelEvent::Typing { .. }
-                if !SettingsStore::global(cx).read(cx).get().send_typing =>
-            {
+            ChannelEvent::Typing { .. } if !crate::settings::get(cx).send_typing => {
                 return;
             }
             _ => {}
@@ -2563,7 +2545,7 @@ impl PopOutView {
     }
 
     fn open_issue(&self, post: &str, text: &str, cx: &mut Context<Self>) {
-        let template = SettingsStore::global(cx).read(cx).get().issue_link.clone();
+        let template = crate::settings::get(cx).issue_link.clone();
         let link = self.permalink(post).unwrap_or_default();
         if let Some(url) = crate::issue_link::new_issue_url(&template, text, &link) {
             cx.open_url(&url);
@@ -3310,9 +3292,8 @@ mod tests {
         assert_eq!(popped_bodies, main_bodies);
 
         // The window saved its place, and closing it forgets it.
-        let saved = |cx: &mut TestAppContext| {
-            cx.update(|cx| SettingsStore::global(cx).read(cx).get().popouts.len())
-        };
+        let saved =
+            |cx: &mut TestAppContext| cx.update(|cx| crate::settings::get(cx).popouts.len());
         assert_eq!(saved(cx), 1);
         popped
             .update(cx, |view, window, cx| view.close(window, cx))

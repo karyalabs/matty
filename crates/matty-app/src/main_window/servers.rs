@@ -195,10 +195,8 @@ impl MainWindow {
         if !crate::offline() && crate::secrets::load(&account).is_none() {
             return self.add_server(Some(account.server), window, cx);
         }
-        self.settings.update(cx, |settings, cx| {
-            settings.update(cx, |s| {
-                s.select_server(index);
-            })
+        crate::settings::change(cx, |s| {
+            s.select_server(index);
         });
         self.open_server(&account, window, cx);
         window.focus(&self.focus, cx);
@@ -255,10 +253,8 @@ impl MainWindow {
         }
         crate::secrets::delete(&account);
         self.watches.stop(&account.data_key());
-        self.settings.update(cx, |settings, cx| {
-            settings.update(cx, |s| {
-                s.remove_server(&account.data_key());
-            })
+        crate::settings::change(cx, |s| {
+            s.remove_server(&account.data_key());
         });
         forget_files(
             crate::live::database_path(&account),
@@ -278,18 +274,16 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let now = jiff::Timestamp::now().as_millisecond();
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                settings.paused_servers.retain(|_, at| *at > now);
-                match until {
-                    Some(until) => {
-                        settings.paused_servers.insert(data_key.to_owned(), until);
-                    }
-                    None => {
-                        settings.paused_servers.remove(data_key);
-                    }
+        crate::settings::change(cx, |settings| {
+            settings.paused_servers.retain(|_, at| *at > now);
+            match until {
+                Some(until) => {
+                    settings.paused_servers.insert(data_key.to_owned(), until);
                 }
-            })
+                None => {
+                    settings.paused_servers.remove(data_key);
+                }
+            }
         });
         cx.notify();
     }
@@ -315,9 +309,7 @@ impl MainWindow {
             });
             return;
         }
-        self.settings.update(cx, |settings, cx| {
-            settings.update(cx, |s| s.move_server(from, to))
-        });
+        crate::settings::change(cx, |s| s.move_server(from, to));
     }
 
     /// Names the `index`th saved server on this computer; the preview
@@ -339,9 +331,7 @@ impl MainWindow {
             });
             return;
         }
-        self.settings.update(cx, |settings, cx| {
-            settings.update(cx, |s| s.rename_server(index, name))
-        });
+        crate::settings::change(cx, |s| s.rename_server(index, name));
     }
 
     /// After signing out of the shown server, opens the next saved one;

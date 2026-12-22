@@ -584,15 +584,9 @@ fn cached_source(
     let emoji = custom.map_or((0, 0), crate::emoji::CustomEmoji::identity);
     let channel_names = cx.try_global::<ChannelNames>();
     let channels = channel_names.map_or((0, 0), ChannelNames::identity);
-    let (formatting, emoticons) =
-        crate::settings::SettingsStore::try_global(cx).map_or((true, true), |store| {
-            let settings = store.read(cx).get();
-            (settings.formatting, settings.emoticons)
-        });
-    let store = crate::settings::SettingsStore::try_global(cx);
-    let rules = store
-        .as_ref()
-        .map_or(&[][..], |store| store.read(cx).get().link_rules.as_slice());
+    let settings = crate::settings::get(cx);
+    let (formatting, emoticons) = (settings.formatting, settings.emoticons);
+    let rules = settings.link_rules.as_slice();
     SOURCES.with_borrow_mut(|cache| {
         if cache.emoji != emoji
             || cache.channels != channels
@@ -746,8 +740,7 @@ pub fn markdown_body(
 ) -> MarkdownView {
     let custom = cx.try_global::<crate::emoji::CustomEmoji>();
     let is_custom = |name: &str| custom.is_some_and(|known| known.contains(name));
-    let emoticons = crate::settings::SettingsStore::try_global(cx)
-        .is_none_or(|store| store.read(cx).get().emoticons);
+    let emoticons = crate::settings::get(cx).emoticons;
     let source = body_source_with(body, emoticons, &is_custom, &link_rules(cx));
     let source = resolve_channels(
         &source,
@@ -1044,9 +1037,7 @@ fn body_source(body: &str, emoticons: bool, is_custom: &dyn Fn(&str) -> bool) ->
 
 /// The issue-key rules (#1507) set on this computer.
 fn link_rules(cx: &App) -> std::rc::Rc<[crate::settings::LinkRule]> {
-    crate::settings::SettingsStore::try_global(cx)
-        .map(|store| store.read(cx).get().link_rules.as_slice().into())
-        .unwrap_or_else(|| std::rc::Rc::from([]))
+    crate::settings::get(cx).link_rules.as_slice().into()
 }
 
 /// `body` with its entities as links, read the way Mattermost shows it:

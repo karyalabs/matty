@@ -26,7 +26,6 @@ use gpui_kit::{
 };
 
 use crate::menu_commands;
-use crate::settings::SettingsStore;
 use crate::style::{self, TypeStyleExt as _, metrics, muted_icon, scaled};
 use crate::t;
 use crate::ui::button::{ButtonSize, ButtonVariant, style_button};
@@ -204,14 +203,12 @@ const SLIDE: Duration = Duration::from_millis(180);
 
 /// Shows or hides the formatting bar of every composer, and slides them.
 pub(crate) fn toggle_format_bar(cx: &mut App) {
-    let hidden = SettingsStore::global(cx).read(cx).get().hide_formatting;
+    let hidden = crate::settings::get(cx).hide_formatting;
     cx.set_global(Toggled {
         at: cx.background_executor().now(),
         shown: hidden,
     });
-    SettingsStore::global(cx).update(cx, |store, cx| {
-        store.update(cx, |settings| settings.hide_formatting = !hidden)
-    });
+    crate::settings::change(cx, |settings| settings.hide_formatting = !hidden);
 }
 
 /// How far the slide to the current layout has come, from 0 to 1. It asks
@@ -352,7 +349,7 @@ impl RenderOnce for ComposerBox {
         // A phone never shows the bar or its toggle: the keyboard needs the
         // room.
         let mobile = gpui_kit::is_mobile();
-        let shown = !SettingsStore::global(cx).read(cx).get().hide_formatting && !mobile;
+        let shown = !crate::settings::get(cx).hide_formatting && !mobile;
         let slide = slide(shown, window, cx);
         // The ring stays while focus is anywhere in the box, as the web
         // app's :focus-within does, so a press on Bold does not flash it

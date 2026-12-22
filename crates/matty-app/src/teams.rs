@@ -121,9 +121,7 @@ pub struct Team {
 
 /// The teams the user muted for themself (#1855), by id.
 fn muted_teams(cx: &App) -> Vec<String> {
-    crate::settings::SettingsStore::try_global(cx)
-        .map(|store| store.read(cx).get().muted_teams.clone())
-        .unwrap_or_default()
+    crate::settings::get(cx).muted_teams.clone()
 }
 
 /// Whether the user may join other teams: not on a server with a primary
@@ -476,13 +474,11 @@ impl TeamsModel {
         let muted = !team.muted;
         team.set_muted(muted);
         let name = team.name.clone();
-        crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                settings.muted_teams.retain(|kept| kept != id.as_ref());
-                if muted {
-                    settings.muted_teams.push(id.to_string());
-                }
-            })
+        crate::settings::change(cx, |settings| {
+            settings.muted_teams.retain(|kept| kept != id.as_ref());
+            if muted {
+                settings.muted_teams.push(id.to_string());
+            }
         });
         cx.emit(TeamsEvent::Muted { name, muted });
         self.changed(cx);

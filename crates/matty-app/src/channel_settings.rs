@@ -5,12 +5,13 @@
 
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _,
+    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _,
 };
 
 use crate::channel::{ChannelNotifications, NotifyLevel};
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, col, ghost, id, metrics, outline, primary, row, scaled,
 };
@@ -228,20 +229,19 @@ impl ChannelEditView {
         self.url_prefix = Some(format!("{prefix}/").into());
         self.url_initial = handle.to_owned();
         self.url_locked = handle == crate::sidebar::DEFAULT_CHANNEL;
-        self.url
-            .update(cx, |url, cx| url.set_value(handle, window, cx));
+        self.url.set_text(handle, window, cx);
         cx.notify();
     }
 
     /// The new handle for the address, when the user changed it.
     fn changed_url(&self, cx: &App) -> Option<String> {
         self.url_prefix.as_ref()?;
-        let url = self.url.read(cx).value().trim().to_string();
+        let url = self.url.typed(cx);
         (url != self.url_initial).then_some(url)
     }
 
     fn value(&self, cx: &App) -> String {
-        self.input.read(cx).value().trim().to_string()
+        self.input.typed(cx)
     }
 
     /// The teams a group message may move to, `current` picked when it
@@ -408,10 +408,8 @@ impl ChannelEditView {
 impl Render for ChannelEditView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_input {
-            self.focus_input = false;
-            let focus = self.input.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        if std::mem::take(&mut self.focus_input) {
+            self.input.focus_soon(window, cx);
         }
         let field = self.field;
         let len = self.value(cx).chars().count();
@@ -571,8 +569,7 @@ impl BannerView {
                     }
                     this.color = crate::style::palette::css_hex(picked.to_rgba());
                     let color = this.color.clone();
-                    this.hex
-                        .update(cx, |hex, cx| hex.set_value(color, window, cx));
+                    this.hex.set_text(color, window, cx);
                     cx.notify();
                 },
             ),
@@ -605,11 +602,9 @@ impl BannerView {
         self.color =
             banner_hex(&banner.background_color).unwrap_or_else(|| BANNER_DEFAULT_COLOR.to_owned());
         let text = banner.text.clone();
-        self.text
-            .update(cx, |input, cx| input.set_value(text, window, cx));
+        self.text.set_text(text, window, cx);
         let color = self.color.clone();
-        self.hex
-            .update(cx, |hex, cx| hex.set_value(color.clone(), window, cx));
+        self.hex.set_text(color.clone(), window, cx);
         if let Some(picked) = oklch_of(&color) {
             self.picker
                 .update(cx, |picker, cx| picker.set_value(picked, window, cx));
@@ -652,7 +647,7 @@ impl BannerView {
     }
 
     fn preview(&self, theme: &UiTheme, cx: &App) -> Option<gpui_kit::AnyElement> {
-        let text = self.text.read(cx).value().trim().to_string();
+        let text = self.text.typed(cx);
         if !self.enabled || text.is_empty() {
             return None;
         }
@@ -693,10 +688,8 @@ fn near(a: Oklch, b: Oklch) -> bool {
 impl Render for BannerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_text {
-            self.focus_text = false;
-            let focus = self.text.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        if std::mem::take(&mut self.focus_text) {
+            self.text.focus_soon(window, cx);
         }
         let len = self.text.read(cx).value().trim().chars().count();
         let mut text = Field::new("channel.banner-edit.text", &self.text)
@@ -925,22 +918,16 @@ impl NotificationsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.keywords_ignored = crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .get()
+        self.keywords_ignored = crate::settings::get(cx)
             .keywords_ignored
             .iter()
             .any(|id| *id == *channel_id);
-        self.spaced = crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .get()
+        self.spaced = crate::settings::get(cx)
             .notify_spaced
             .iter()
             .any(|id| *id == *channel_id);
         self.through_dnd = crate::people_lists::DndAllowed::has(&channel_id, cx);
-        let words = crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .get()
+        let words = crate::settings::get(cx)
             .channel_words(&channel_id)
             .join(", ");
         let field = self
@@ -953,7 +940,7 @@ impl NotificationsView {
                 })
             })
             .clone();
-        field.update(cx, |input, cx| input.set_value(words, window, cx));
+        field.set_text(words, window, cx);
         self.channel = channel;
         self.channel_id = channel_id;
         self.muted = muted;
@@ -1070,18 +1057,14 @@ impl NotificationsView {
         let (channel_id, ignore, spaced) =
             (self.channel_id.clone(), self.keywords_ignored, self.spaced);
         if !channel_id.is_empty() {
-            crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
-                store.update(cx, |settings| {
-                    settings.ignore_keywords(&channel_id, ignore);
-                    settings.space_notifications(&channel_id, spaced);
-                })
+            crate::settings::change(cx, |settings| {
+                settings.ignore_keywords(&channel_id, ignore);
+                settings.space_notifications(&channel_id, spaced);
             });
             if let Some(field) = &self.words {
                 let typed = field.read(cx).value().to_string();
-                crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
-                    store.update(cx, |settings| {
-                        settings.set_channel_words(&channel_id, &typed)
-                    })
+                crate::settings::change(cx, |settings| {
+                    settings.set_channel_words(&channel_id, &typed)
                 });
             }
             if self.through_dnd != crate::people_lists::DndAllowed::has(&channel_id, cx) {

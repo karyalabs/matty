@@ -15,11 +15,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Focusable as _, Global, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window, div,
+    App, AppContext as _, Context, Entity, Global, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Window, div,
 };
 use matty_api::models::Preference;
 
+use crate::fields::FocusSoon as _;
 use crate::people_lists::Save;
 use crate::style::{col, outline, primary, row};
 use crate::t;
@@ -628,10 +629,8 @@ impl NoteEditor {
 impl Render for NoteEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_input {
-            self.focus_input = false;
-            let focus = self.input.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        if std::mem::take(&mut self.focus_input) {
+            self.input.focus_soon(window, cx);
         }
         let name = self
             .person

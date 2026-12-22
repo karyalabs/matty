@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 
 use crate::channel::ReplySummary;
+use crate::fields::TextEntity as _;
 use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView, ThreadModel};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
 use crate::style::{
@@ -360,12 +361,9 @@ impl ThreadsView {
         if crate::offline() || self.model.threads.is_empty() {
             return;
         }
-        let Some(store) = SettingsStore::try_global(cx) else {
-            return;
-        };
         let today = crate::clock::now().date().to_string();
         let (on, done, kept) = {
-            let settings = store.read(cx).get();
+            let settings = crate::settings::get(cx);
             (
                 settings.auto_unfollow_quiet,
                 settings.quiet_unfollowed_on == today,
@@ -375,9 +373,7 @@ impl ThreadsView {
         if !on || done {
             return;
         }
-        store.update(cx, |store, cx| {
-            store.update(cx, |settings| settings.quiet_unfollowed_on = today)
-        });
+        crate::settings::change(cx, |settings| settings.quiet_unfollowed_on = today);
         let quiet: Vec<SharedString> = self
             .quiet(cx)
             .into_iter()
@@ -719,8 +715,7 @@ impl ThreadsView {
                             .aria_label(clear)
                             .child(muted_icon(LucideIcon::X, metrics::ICON_SMALL, &theme))
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.filter
-                                    .update(cx, |filter, cx| filter.set_value("", window, cx));
+                                this.filter.set_text("", window, cx);
                                 cx.notify();
                             })),
                     ),
@@ -2183,11 +2178,9 @@ mod tests {
         assert!(roots.len() >= 2);
         let kept = roots[0].clone();
         cx.update(|cx| {
-            SettingsStore::global(cx).update(cx, |store, cx| {
-                store.update(cx, |settings| {
-                    settings.auto_unfollow_quiet = true;
-                    settings.keep_followed(std::slice::from_ref(&kept));
-                })
+            crate::settings::change(cx, |settings| {
+                settings.auto_unfollow_quiet = true;
+                settings.keep_followed(std::slice::from_ref(&kept));
             })
         });
         let window =

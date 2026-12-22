@@ -5,11 +5,11 @@
 //! again.
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, Focusable as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{TypeStyleExt as _, actions_row, col, outline, outline_sm, primary, row};
 use crate::t;
 use crate::ui::{
@@ -109,8 +109,7 @@ impl FileRename {
         cx: &mut Context<Self>,
     ) {
         self.place = place;
-        self.input
-            .update(cx, |input, cx| input.set_value(name.clone(), window, cx));
+        self.input.set_text(name.clone(), window, cx);
         self.file = Some((id, name));
         self.handle.open(window, cx);
         self.focus_input = true;
@@ -151,10 +150,8 @@ impl Render for FileRename {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let (at, count) = self.place;
-        if self.focus_input {
-            self.focus_input = false;
-            let focus = self.input.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        if std::mem::take(&mut self.focus_input) {
+            self.input.focus_soon(window, cx);
         }
         col(&theme, 2.)
             .child(dialog_title("file-rename.title", cx).child(t!("file-rename-title")))

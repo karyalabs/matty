@@ -13,7 +13,6 @@ use gpui_icons::LucideIcon;
 use gpui_kit::{App, Context, Global, Image, ImageSource, SharedString};
 
 use crate::avatars::EmojiImages;
-use crate::settings::SettingsStore;
 use crate::t;
 use crate::ui::emoji_picker::{Emoji, EmojiCategory, EmojiPickerState};
 use crate::ui::message::Reaction;
@@ -254,9 +253,7 @@ pub fn name_of(glyph: &str) -> Option<&'static str> {
 /// The emoji picked most, for the picker's first row and the top of the
 /// `:` autocomplete (#209).
 pub fn frequent(cx: &App) -> Vec<SharedString> {
-    SettingsStore::global(cx)
-        .read(cx)
-        .get()
+    crate::settings::get(cx)
         .emoji_usage
         .iter()
         .take(RECENT_LIMIT)
@@ -267,22 +264,18 @@ pub fn frequent(cx: &App) -> Vec<SharedString> {
 /// Counts a pick of `name` for [`frequent`], under its default tone.
 pub fn record_pick(name: &str, cx: &mut App) {
     let name = base_name(name);
-    SettingsStore::global(cx).update(cx, |store, cx| {
-        store.update(cx, |settings| settings.count_emoji(&name))
-    });
+    crate::settings::change(cx, |settings| settings.count_emoji(&name));
 }
 
 /// Keeps the tone the user chose in a picker, for every picker.
 pub fn save_skin_tone(tone: Option<usize>, cx: &mut App) {
-    SettingsStore::global(cx).update(cx, |store, cx| {
-        store.update(cx, |settings| settings.skin_tone = tone)
-    });
+    crate::settings::change(cx, |settings| settings.skin_tone = tone);
 }
 
 /// Brings a picker up to date as it opens: the saved skin tone, the most
 /// used emoji first and the server's custom emoji.
 pub fn prepare_picker(picker: &mut EmojiPickerState, cx: &mut Context<EmojiPickerState>) {
-    let tone = SettingsStore::global(cx).read(cx).get().skin_tone;
+    let tone = crate::settings::get(cx).skin_tone;
     picker.set_skin_tone(tone, cx);
     picker.set_recents(frequent(cx), cx);
     custom_tab(picker, cx);

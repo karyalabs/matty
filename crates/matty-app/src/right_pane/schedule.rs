@@ -6,6 +6,7 @@ use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, SharedString, 
 
 use super::{RightPaneContent, RightPaneEvent, RightPaneView};
 use crate::attachments::{PostFile, SendGate};
+use crate::fields::TextEntity as _;
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
 use crate::ui::menu::MenuItem;
 
@@ -159,8 +160,7 @@ impl RightPaneView {
         if let Some(cleared) = self.draft.sent(cx) {
             cx.emit(RightPaneEvent::SaveDraft(cleared));
         }
-        self.composer
-            .update(cx, |composer, cx| composer.set_value("", window, cx));
+        self.composer.set_text("", window, cx);
         self.draft_len = 0;
         self.link.sent(&body);
         self._link_task = None;

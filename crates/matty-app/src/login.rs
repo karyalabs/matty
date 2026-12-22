@@ -12,7 +12,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
-use crate::settings::{RecentServer, SettingsStore};
+use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::settings::RecentServer;
 use crate::style::{self, TypeStyleExt as _, col, ghost, glyph, id, muted_icon, row, scaled};
 use crate::t;
 use crate::ui::{
@@ -482,9 +483,7 @@ impl LoginView {
                 _ => {}
             },
         ));
-        let recent = SettingsStore::try_global(cx)
-            .map(|store| store.read(cx).get().recent_servers.clone())
-            .unwrap_or_default();
+        let recent = crate::settings::get(cx).recent_servers.clone();
         let view = Self {
             model,
             server,
@@ -555,7 +554,7 @@ impl LoginView {
             // Keep credentials for MFA retries, never across server changes.
             // set_value also clears each field's undo history.
             for field in [&self.login_id, &self.password, &self.token] {
-                field.update(cx, |input, cx| input.set_value("", window, cx));
+                field.set_text("", window, cx);
             }
             self.picked_ldap = false;
         }
@@ -590,8 +589,7 @@ impl LoginView {
     /// Opens the access token field on the methods step.
     pub fn show_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_token = true;
-        let token = self.token.read(cx).focus_handle(cx);
-        window.on_next_frame(move |window, cx| window.focus(&token, cx));
+        self.token.focus_soon(window, cx);
         cx.notify();
     }
 
@@ -624,7 +622,7 @@ impl LoginView {
             LoginStep::Server | LoginStep::Browser { .. } => false,
         };
         PasswordSignIn {
-            login_id: self.login_id.read(cx).value().trim().to_string(),
+            login_id: self.login_id.typed(cx),
             password: self.password.read(cx).value().to_string(),
             ldap_only,
             mfa_token,
@@ -633,13 +631,8 @@ impl LoginView {
 
     /// Puts `url` first among the recent servers, here and in settings.
     fn remember_server(&mut self, url: &str, name: &str, cx: &mut Context<Self>) {
-        let Some(store) = SettingsStore::try_global(cx) else {
-            return;
-        };
-        store.update(cx, |store, cx| {
-            store.update(cx, |settings| settings.remember_server(url, name))
-        });
-        self.recent = store.read(cx).get().recent_servers.clone();
+        crate::settings::change(cx, |settings| settings.remember_server(url, name));
+        self.recent = crate::settings::get(cx).recent_servers.clone();
     }
 
     /// The server step's address changed: a complaint about the old one
@@ -671,9 +664,7 @@ impl LoginView {
     /// saved yet (#206), for the person to check and continue.
     pub fn prefill_server(&mut self, address: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.model.step == LoginStep::Server {
-            self.server.update(cx, |field, cx| {
-                field.set_value(address.to_owned(), window, cx)
-            });
+            self.server.set_text(address.to_owned(), window, cx);
         }
     }
 
@@ -724,7 +715,7 @@ impl LoginView {
                 }
             }
             Submit::Token => {
-                let token = self.token.read(cx).value().trim().to_string();
+                let token = self.token.typed(cx);
                 if token.is_empty() {
                     self.model.error = Some(t!("login-token-missing"));
                     self.model.error_at = ErrorAt::Token;
@@ -875,8 +866,7 @@ impl LoginView {
             .disabled(self.model.busy)
             .aria_label(t!("login-connect-to", server = server.name.to_string()))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.server
-                    .update(cx, |field, cx| field.set_value(url.clone(), window, cx));
+                this.server.set_text(url.clone(), window, cx);
                 this.submit(Submit::Server, window, cx);
             }))
             .child(glyph(LucideIcon::Server, 14., muted, &theme).flex_shrink_0())
@@ -1041,8 +1031,7 @@ impl LoginView {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.show_token = !this.show_token;
                 if this.show_token {
-                    let focus = this.token.read(cx).focus_handle(cx);
-                    window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+                    this.token.focus_soon(window, cx);
                 }
                 cx.notify();
             }))
@@ -2020,13 +2009,9 @@ mod tests {
             },
             ..LoginModel::default()
         });
-        let recent = card.cx.update(|_, cx| {
-            crate::settings::SettingsStore::global(cx)
-                .read(cx)
-                .get()
-                .recent_servers
-                .clone()
-        });
+        let recent = card
+            .cx
+            .update(|_, cx| crate::settings::get(cx).recent_servers.clone());
         assert_eq!(
             recent,
             [RecentServer {

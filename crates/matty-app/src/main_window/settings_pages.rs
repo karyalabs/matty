@@ -24,6 +24,7 @@ use crate::actions::{self, Platform};
 use crate::clock::DateStyle;
 use crate::confirm::Confirm;
 use crate::dnd;
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::mattermost_theme::ServerThemes;
 use crate::settings::{
     ClockFormat, MessageDisplay, NameFormat, RemoteImages, SendKey, Settings, ThemeChoice,
@@ -988,8 +989,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let before = self.settings.read(cx).get().clone();
-        self.settings
-            .update(cx, |store, cx| store.update(cx, change));
+        crate::settings::change(cx, change);
         let after = self.settings.read(cx).get().clone();
         if after == before {
             return;
@@ -1020,16 +1020,14 @@ impl MainWindow {
             .then(|| !crate::priority::Features::read(cx).join_leave_hidden_by_default);
         let unread_section_default = (find(preferences, SIDEBAR, "show_unread_section").is_none())
             .then(|| crate::priority::Features::read(cx).unread_section_by_default);
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |s| {
-                mirror(preferences, s);
-                if let Some(default) = join_leave_default {
-                    s.join_leave = default;
-                }
-                if let Some(default) = unread_section_default {
-                    s.unread_section = default;
-                }
-            })
+        crate::settings::change(cx, |s| {
+            mirror(preferences, s);
+            if let Some(default) = join_leave_default {
+                s.join_leave = default;
+            }
+            if let Some(default) = unread_section_default {
+                s.unread_section = default;
+            }
         });
         self.account_chose_names = find(preferences, DISPLAY, "name_format").is_some();
         self.adopt_server_names(cx);
@@ -1047,8 +1045,7 @@ impl MainWindow {
             return;
         };
         if self.settings.read(cx).get().name_format != format {
-            self.settings
-                .update(cx, |store, cx| store.update(cx, |s| s.name_format = format));
+            crate::settings::change(cx, |s| s.name_format = format);
         }
     }
 
@@ -1075,9 +1072,7 @@ impl MainWindow {
         if changed || !signed_in {
             let value = ServerThemes::current_value(cx).map(str::to_owned);
             if value != self.settings.read(cx).get().mattermost_theme {
-                self.settings.update(cx, |store, cx| {
-                    store.update(cx, |s| s.mattermost_theme = value)
-                });
+                crate::settings::change(cx, |s| s.mattermost_theme = value);
             }
         }
         if changed {
@@ -1105,7 +1100,7 @@ impl MainWindow {
             return;
         };
         let next = matty_notify::mention::add_keywords(&self.username(cx), props, list, &typed);
-        input.update(cx, |input, cx| input.set_value("", window, cx));
+        input.set_text("", window, cx);
         self.write_notify_props(next, cx);
     }
 
@@ -1183,9 +1178,7 @@ impl MainWindow {
         {
             return;
         }
-        input.update(cx, |input, cx| {
-            input.set_value(message.to_owned(), window, cx)
-        });
+        input.set_text(message.to_owned(), window, cx);
     }
 
     /// Sends `next` as the user's `notify_props` when it changes them.
@@ -1226,7 +1219,6 @@ impl MainWindow {
             multiple: false,
             prompt: Some(t!("prefs-download-folder-choose")),
         });
-        let settings = self.settings.clone();
         cx.spawn(async move |_, cx| {
             let Ok(Ok(Some(paths))) = answer.await else {
                 return;
@@ -1234,9 +1226,7 @@ impl MainWindow {
             let Some(folder) = paths.into_iter().next() else {
                 return;
             };
-            settings.update(cx, |store, cx| {
-                store.update(cx, |s| s.download_folder = Some(folder))
-            });
+            cx.update(|cx| crate::settings::change(cx, |s| s.download_folder = Some(folder)));
         })
         .detach();
     }
@@ -1452,11 +1442,9 @@ impl MainWindow {
             "preferences.muted-words.for",
             &choices,
             chosen,
-            |value, this, cx| {
+            |value, _, cx| {
                 let hours = value.parse().unwrap_or(0);
-                this.settings.update(cx, |store, cx| {
-                    store.update(cx, |s| s.muted_word_hours = hours)
-                });
+                crate::settings::change(cx, |s| s.muted_word_hours = hours);
             },
             window,
             cx,
@@ -1606,11 +1594,9 @@ impl MainWindow {
             "preferences.reply-reminders.default",
             &choices,
             chosen,
-            |value, this, cx| {
+            |value, _, cx| {
                 let value = value.to_string();
-                this.settings.update(cx, |store, cx| {
-                    store.update(cx, |s| s.nudge_default = value)
-                });
+                crate::settings::change(cx, |s| s.nudge_default = value);
             },
             window,
             cx,
@@ -1634,9 +1620,7 @@ impl MainWindow {
             mention_chosen,
             |value, this, cx| {
                 let hours = value.parse().unwrap_or(0);
-                this.settings.update(cx, |store, cx| {
-                    store.update(cx, |s| s.mention_reminder_hours = hours)
-                });
+                crate::settings::change(cx, |s| s.mention_reminder_hours = hours);
                 this.time_mentions(cx);
             },
             window,
@@ -1947,16 +1931,13 @@ impl MainWindow {
             let hours = self.settings.read(cx).get().muted_word_hours;
             if hours > 0 && !added.is_empty() {
                 let end = crate::channel::now_ms() + i64::from(hours) * 3_600_000;
-                self.settings.update(cx, |store, cx| {
-                    store.update(cx, |s| {
-                        s.muted_word_ends.retain(|(word, _)| !added.contains(word));
-                        s.muted_word_ends
-                            .extend(added.iter().map(|word| (word.clone(), end)));
-                    })
+                crate::settings::change(cx, |s| {
+                    s.muted_word_ends.retain(|(word, _)| !added.contains(word));
+                    s.muted_word_ends
+                        .extend(added.iter().map(|word| (word.clone(), end)));
                 });
             }
-            self.muted_words
-                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.muted_words.set_text("", window, cx);
         } else {
             self.push_error(t!("prefs-muted-words-full").to_string(), cx);
         }
@@ -1982,10 +1963,8 @@ impl MainWindow {
         }
         words.retain(|word| !due.contains(word));
         if crate::hidden_users::set_words(words, cx) {
-            self.settings.update(cx, |store, cx| {
-                store.update(cx, |s| {
-                    s.muted_word_ends.retain(|(word, _)| !due.contains(word))
-                })
+            crate::settings::change(cx, |s| {
+                s.muted_word_ends.retain(|(word, _)| !due.contains(word))
             });
             cx.notify();
         }
@@ -2031,10 +2010,9 @@ impl MainWindow {
                 .unwrap_or("0")
         };
         let set = |write: fn(&mut Settings, u16)| {
-            move |value: &str, this: &mut Self, cx: &mut Context<Self>| {
+            move |value: &str, _: &mut Self, cx: &mut Context<Self>| {
                 let minutes = value.parse().unwrap_or_default();
-                this.settings
-                    .update(cx, |store, cx| store.update(cx, |s| write(s, minutes)));
+                crate::settings::change(cx, |s| write(s, minutes));
             }
         };
         let from = selects.get(
@@ -2315,14 +2293,12 @@ impl MainWindow {
                 UpdateChannel::Stable => "stable",
                 UpdateChannel::Beta => "beta",
             },
-            |value, this, cx| {
+            |value, _, cx| {
                 let channel = match value {
                     "beta" => UpdateChannel::Beta,
                     _ => UpdateChannel::Stable,
                 };
-                this.settings.update(cx, |store, cx| {
-                    store.update(cx, |s| s.update_channel = channel)
-                });
+                crate::settings::change(cx, |s| s.update_channel = channel);
             },
             window,
             cx,
@@ -2479,9 +2455,8 @@ impl MainWindow {
                         "iso" => DateStyle::Iso,
                         _ => DateStyle::MonthFirst,
                     };
-                    view.update(cx, |this, cx| {
-                        this.settings
-                            .update(cx, |store, cx| store.update(cx, |s| s.date_style = style));
+                    view.update(cx, |_, cx| {
+                        crate::settings::change(cx, |s| s.date_style = style);
                         cx.notify();
                     })
                     .ok();
@@ -2509,9 +2484,8 @@ impl MainWindow {
                         "sunday" => WeekStart::Sunday,
                         _ => WeekStart::System,
                     };
-                    view.update(cx, |this, cx| {
-                        this.settings
-                            .update(cx, |store, cx| store.update(cx, |s| s.week_start = start));
+                    view.update(cx, |_, cx| {
+                        crate::settings::change(cx, |s| s.week_start = start);
                         cx.notify();
                     })
                     .ok();
@@ -2893,10 +2867,9 @@ impl MainWindow {
                 6..=10 => "10",
                 _ => "20",
             },
-            |value, this, cx| {
+            |value, _, cx| {
                 let seconds = value.parse().unwrap_or(0);
-                this.settings
-                    .update(cx, |store, cx| store.update(cx, |s| s.undo_send = seconds));
+                crate::settings::change(cx, |s| s.undo_send = seconds);
             },
             window,
             cx,
@@ -2913,11 +2886,9 @@ impl MainWindow {
                 1..=5 => "5",
                 _ => "10",
             },
-            |value, this, cx| {
+            |value, _, cx| {
                 let seconds = value.parse().unwrap_or(0);
-                this.settings.update(cx, |store, cx| {
-                    store.update(cx, |s| s.undo_delete = seconds)
-                });
+                crate::settings::change(cx, |s| s.undo_delete = seconds);
             },
             window,
             cx,
@@ -3057,14 +3028,12 @@ impl MainWindow {
                 RemoteImages::Always => "always",
                 RemoteImages::Ask => "ask",
             },
-            |value, this, cx| {
+            |value, _, cx| {
                 let choice = match value {
                     "ask" => RemoteImages::Ask,
                     _ => RemoteImages::Always,
                 };
-                this.settings.update(cx, |store, cx| {
-                    store.update(cx, |s| s.load_remote_images = choice)
-                });
+                crate::settings::change(cx, |s| s.load_remote_images = choice);
             },
             window,
             cx,
@@ -3322,7 +3291,7 @@ impl MainWindow {
     /// in a message.
     fn meeting_link_row(&self, cx: &mut Context<Self>) -> Row {
         let label = t!("prefs-meeting-link");
-        let typed = self.meeting_link.read(cx).value().trim().to_string();
+        let typed = self.meeting_link.typed(cx);
         let mut row = Row::new("preferences.meeting-link", label.clone())
             .description(t!("prefs-meeting-link-detail"))
             .stacked()
@@ -3336,7 +3305,7 @@ impl MainWindow {
     /// "New issue link" (#1876): where "Open an issue" on a message goes.
     fn issue_link_row(&self, cx: &mut Context<Self>) -> Row {
         let label = t!("prefs-issue-link");
-        let typed = self.issue_link.read(cx).value().trim().to_string();
+        let typed = self.issue_link.typed(cx);
         let mut row = Row::new("preferences.issue-link", label.clone())
             .description(t!("prefs-issue-link-detail"))
             .stacked()
@@ -3350,28 +3319,24 @@ impl MainWindow {
     /// Keeps the new-issue link typed in Settings when it can make an
     /// issue, or clears it when the field is empty (#1876).
     pub(super) fn save_issue_link(&mut self, cx: &mut Context<Self>) {
-        let typed = self.issue_link.read(cx).value().trim().to_string();
+        let typed = self.issue_link.typed(cx);
         if !typed.is_empty() && !crate::issue_link::usable(&typed) {
             cx.notify();
             return;
         }
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |settings| settings.issue_link = typed)
-        });
+        crate::settings::change(cx, |settings| settings.issue_link = typed);
         cx.notify();
     }
 
     /// Keeps the meeting link typed in Settings when it is a web link, or
     /// clears it when the field is empty (#1739).
     pub(super) fn save_meeting_link(&mut self, cx: &mut Context<Self>) {
-        let typed = self.meeting_link.read(cx).value().trim().to_string();
+        let typed = self.meeting_link.typed(cx);
         if !typed.is_empty() && !crate::settings::is_web_link(&typed) {
             cx.notify();
             return;
         }
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |settings| settings.meeting_link = typed)
-        });
+        crate::settings::change(cx, |settings| settings.meeting_link = typed);
         cx.notify();
     }
 
@@ -3451,9 +3416,7 @@ impl MainWindow {
         };
         let count = added.len();
         if count > 0 {
-            self.settings.update(cx, |store, cx| {
-                store.update(cx, |s| s.mention_lists.extend(added))
-            });
+            crate::settings::change(cx, |s| s.mention_lists.extend(added));
         }
         super::style_library::say(t!("prefs-mention-lists-pasted", count = count), false, cx);
         cx.notify();
@@ -3476,14 +3439,11 @@ impl MainWindow {
             self.push_error(t!("prefs-mention-lists-full").to_string(), cx);
             return;
         }
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |s| {
-                s.mention_lists.retain(|kept| kept.name != list.name);
-                s.mention_lists.push(list);
-            })
+        crate::settings::change(cx, |s| {
+            s.mention_lists.retain(|kept| kept.name != list.name);
+            s.mention_lists.push(list);
         });
-        self.mention_lists
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.mention_lists.set_text("", window, cx);
         cx.notify();
     }
 
@@ -3649,14 +3609,11 @@ impl MainWindow {
             self.push_error(t!("prefs-category-rules-full").to_string(), cx);
             return;
         }
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |s| {
-                s.category_rules.retain(|kept| kept.prefix != rule.prefix);
-                s.category_rules.push(rule);
-            })
+        crate::settings::change(cx, |s| {
+            s.category_rules.retain(|kept| kept.prefix != rule.prefix);
+            s.category_rules.push(rule);
         });
-        self.category_rules
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.category_rules.set_text("", window, cx);
         let categories = self.sidebar.read(cx).model().categories.clone();
         self.file_by_rules(&categories, cx);
         cx.notify();
@@ -3670,8 +3627,7 @@ impl MainWindow {
             return;
         }
         if self.add_link_rules(&typed, cx) {
-            self.link_rules
-                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.link_rules.set_text("", window, cx);
         }
         cx.notify();
     }
@@ -3708,14 +3664,12 @@ impl MainWindow {
             self.push_error(t!("prefs-link-rules-full").to_string(), cx);
             return false;
         }
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |s| {
-                for rule in added {
-                    // A prefix already set takes the new address.
-                    s.link_rules.retain(|kept| kept.prefix != rule.prefix);
-                    s.link_rules.push(rule);
-                }
-            })
+        crate::settings::change(cx, |s| {
+            for rule in added {
+                // A prefix already set takes the new address.
+                s.link_rules.retain(|kept| kept.prefix != rule.prefix);
+                s.link_rules.push(rule);
+            }
         });
         true
     }
@@ -3787,11 +3741,9 @@ impl MainWindow {
                 "preferences.spelling-language",
                 &options,
                 value,
-                |value, this, cx| {
+                |value, _, cx| {
                     let chosen = (value != "automatic").then(|| value.to_owned());
-                    this.settings.update(cx, |store, cx| {
-                        store.update(cx, |s| s.spelling_language = chosen)
-                    });
+                    crate::settings::change(cx, |s| s.spelling_language = chosen);
                 },
                 window,
                 cx,
@@ -4561,12 +4513,11 @@ impl MainWindow {
                 .iter()
                 .find(|(level, _, _)| *level == settings.log_level)
                 .map_or("info", |(_, value, _)| *value),
-            |value, this, cx| {
+            |value, _, cx| {
                 if let Some((level, _, _)) = super::LOG_LEVELS.iter().find(|(_, v, _)| *v == value)
                 {
                     let level = *level;
-                    this.settings
-                        .update(cx, |store, cx| store.update(cx, |s| s.log_level = level));
+                    crate::settings::change(cx, |s| s.log_level = level);
                 }
             },
             window,
@@ -4605,10 +4556,9 @@ impl MainWindow {
             "preferences.cache-size",
             &sizes,
             cache_value(current),
-            |value, this, cx| {
+            |value, _, cx| {
                 if let Ok(mb) = value.parse::<u32>() {
-                    this.settings
-                        .update(cx, |store, cx| store.update(cx, |s| s.cache_size_mb = mb));
+                    crate::settings::change(cx, |s| s.cache_size_mb = mb);
                 }
             },
             window,
@@ -4645,20 +4595,14 @@ impl MainWindow {
                         .on_click(cx.listener(|this, _, _, cx| {
                             // At once, with Undo (#2145).
                             let before = this.settings.read(cx).get().clone();
-                            this.settings
-                                .update(cx, |store, cx| store.update(cx, reset_appearance));
-                            let settings = this.settings.downgrade();
+                            crate::settings::change(cx, reset_appearance);
                             super::style_library::say_with_undo(
                                 t!("prefs-reset-appearance-done"),
                                 move |cx| {
                                     let before = before.clone();
-                                    settings
-                                        .update(cx, |store, cx| {
-                                            store.update(cx, |settings| {
-                                                restore_appearance(settings, &before)
-                                            })
-                                        })
-                                        .ok();
+                                    crate::settings::change(cx, |settings| {
+                                        restore_appearance(settings, &before)
+                                    });
                                 },
                                 cx,
                             );
@@ -4750,9 +4694,8 @@ impl MainWindow {
             destructive: true,
             ..Default::default()
         }
-        .ask(&selects.reset_all, window, cx, move |this, _, cx| {
-            this.settings
-                .update(cx, |store, cx| store.update(cx, reset_all_local));
+        .ask(&selects.reset_all, window, cx, move |_, _, cx| {
+            crate::settings::change(cx, reset_all_local);
         });
         let server = selects
             .server_action
@@ -4899,12 +4842,9 @@ impl MainWindow {
             selects.rename_for = None;
         } else if selects.rename_for.as_deref() != Some(style_name.as_str()) {
             selects.rename_for = Some(style_name.clone());
-            input.update(cx, |input, cx| {
-                input.set_value(style_name.clone(), window, cx)
-            });
+            input.set_text(style_name.clone(), window, cx);
             // Once the dialog has drawn and taken focus for itself.
-            let focus = gpui_kit::Focusable::focus_handle(input.read(cx), cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+            input.focus_soon(window, cx);
         }
         let rename_style = alert_dialog(
             "preferences.rename-style.dialog",
@@ -5004,10 +4944,9 @@ impl MainWindow {
             selects.server_name_for = None;
         } else if selects.server_name_for != index {
             selects.server_name_for = index;
-            input.update(cx, |input, cx| input.set_value(server, window, cx));
+            input.set_text(server, window, cx);
             // Once the dialog has drawn and taken focus for itself.
-            let focus = gpui_kit::Focusable::focus_handle(input.read(cx), cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+            input.focus_soon(window, cx);
         }
         alert_dialog(
             "preferences.rename-server.dialog",
@@ -5506,9 +5445,7 @@ impl MainWindow {
         {
             // A color typed here stays as typed; one picked elsewhere shows.
             if !gpui_kit::Focusable::focus_handle(input.read(cx), cx).is_focused(window) {
-                input.update(cx, |input, cx| {
-                    input.set_value(accent_hex.clone(), window, cx)
-                });
+                input.set_text(accent_hex.clone(), window, cx);
             }
             selects.accent_hex_shown = Some(accent_hex);
         }
@@ -6140,22 +6077,16 @@ impl MainWindow {
         }
         // A look of its own (#1694), so it is clear which server is shown.
         let set_style = |preset: Option<crate::style::Preset>| {
-            let (main, key) = (cx.entity().downgrade(), key.to_string());
+            let key = key.to_string();
             move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
-                main.update(cx, |this, cx| {
-                    let key = key.clone();
-                    this.settings.update(cx, |store, cx| {
-                        store.update(cx, |s| match preset {
-                            Some(preset) => {
-                                s.server_styles.insert(key, preset.id().to_owned());
-                            }
-                            None => {
-                                s.server_styles.remove(&key);
-                            }
-                        })
-                    });
-                })
-                .ok();
+                crate::settings::change(cx, |s| match preset {
+                    Some(preset) => {
+                        s.server_styles.insert(key.clone(), preset.id().to_owned());
+                    }
+                    None => {
+                        s.server_styles.remove(&key);
+                    }
+                });
             }
         };
         let mut looks = vec![
@@ -6500,20 +6431,14 @@ mod tests {
         };
         assert_eq!(changed(cx), Vec::<SharedString>::new());
         // Nor on an install from before 1.1, whose defaults were others.
-        cx.update(|cx| {
-            crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
-                store.update(cx, |s| *s = Settings::before_1_1())
-            })
-        });
+        cx.update(|cx| crate::settings::change(cx, |s| *s = Settings::before_1_1()));
         assert_eq!(changed(cx), Vec::<SharedString>::new());
         cx.update(|cx| {
-            crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
-                store.update(cx, |s| {
-                    s.tint_own = true;
-                    s.week_start = WeekStart::Monday;
-                    s.hover_buttons.pin = true;
-                    s.date_style = crate::clock::DateStyle::Iso;
-                })
+            crate::settings::change(cx, |s| {
+                s.tint_own = true;
+                s.week_start = WeekStart::Monday;
+                s.hover_buttons.pin = true;
+                s.date_style = crate::clock::DateStyle::Iso;
             })
         });
         assert_eq!(

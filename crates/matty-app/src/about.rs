@@ -51,11 +51,7 @@ impl AppAbout {
     /// This build, on this system, following the channel in Settings.
     pub fn current(cx: &App) -> Self {
         let known = |value: &'static str| (!value.is_empty()).then(|| SharedString::from(value));
-        let channel = match crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .get()
-            .update_channel
-        {
+        let channel = match crate::settings::get(cx).update_channel {
             crate::settings::UpdateChannel::Stable => t!("prefs-update-stable"),
             crate::settings::UpdateChannel::Beta => t!("prefs-update-beta"),
         };

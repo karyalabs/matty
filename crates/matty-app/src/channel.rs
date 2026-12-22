@@ -39,6 +39,7 @@ use crate::channel_settings::{
 };
 use crate::confirm::Confirm;
 use crate::directory::{AddMembersEvent, AddMembersView};
+use crate::fields::TextEntity as _;
 use crate::menu_commands;
 use crate::post_menu::{self, Act, MenuHost, Place};
 use crate::post_row::{self, PostHost, RowParts, extra_action, post_message};
@@ -923,8 +924,7 @@ pub(crate) fn shown_time(
     clock: &SharedString,
     cx: &App,
 ) -> SharedString {
-    let relative = status == PostStatus::Sent
-        && SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().relative_times);
+    let relative = status == PostStatus::Sent && crate::settings::get(cx).relative_times;
     match relative
         .then(|| {
             minutes_ago(
@@ -1203,7 +1203,7 @@ pub(crate) fn delete_popup(
                 place,
                 replies,
                 if crate::held_deletes::waits(mine, cx) {
-                    SettingsStore::global(cx).read(cx).get().undo_delete
+                    crate::settings::get(cx).undo_delete
                 } else {
                     0
                 },
@@ -1246,7 +1246,7 @@ fn delete_many_popup(count: usize, place: &str, cx: &App) -> impl IntoElement + 
     let theme = UiTheme::read(cx).clone();
     let id = |part: &str| id!("post.delete-many.{part}");
     let undo = if crate::held_deletes::waits(true, cx) {
-        SettingsStore::global(cx).read(cx).get().undo_delete
+        crate::settings::get(cx).undo_delete
     } else {
         0
     };
@@ -2170,12 +2170,7 @@ pub(crate) fn apply_format(
     let mods = &keystroke.modifiers;
     // Only a key that makes a newline: a send held back (an @channel
     // check, an upload) would otherwise gain a marker per press.
-    let newline = mods.shift
-        || !SettingsStore::global(cx)
-            .read(cx)
-            .get()
-            .send_on
-            .submits_on_enter("");
+    let newline = mods.shift || !crate::settings::get(cx).send_on.submits_on_enter("");
     if keystroke.key == "enter" && newline && !(mods.control || mods.platform || mods.alt) {
         // The editor takes the key on: once it has made the newline, the
         // list goes on from the new line.
@@ -2370,18 +2365,17 @@ fn private_link_elsewhere(
 /// Whether the next message in `channel` will notify (#1768).
 /// Whether `channel` alone notifies right now (#1898).
 pub(crate) fn notifies_alone(channel: &str, cx: &App) -> bool {
-    SettingsStore::try_global(cx)
-        .is_some_and(|store| store.read(cx).get().notify_only_from(now_ms()) == Some(channel))
+    crate::settings::get(cx).notify_only_from(now_ms()) == Some(channel)
 }
 
 /// Whether someone joining `channel` notifies (#2036).
 pub(crate) fn watches_joins(channel: &str, cx: &App) -> bool {
-    SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().watches_joins(channel))
+    crate::settings::get(cx).watches_joins(channel)
 }
 
 /// Whether a header change in `channel` notifies (#2032).
 pub(crate) fn watches_header(channel: &str, cx: &App) -> bool {
-    SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().watches_header(channel))
+    crate::settings::get(cx).watches_header(channel)
 }
 
 pub(crate) fn watching_next(channel: &str, cx: &App) -> bool {
@@ -2894,8 +2888,9 @@ pub(crate) fn save_as(
     text: String,
     cx: &mut gpui_kit::App,
 ) -> impl std::future::Future<Output = Option<Result<String, ()>>> + 'static {
-    let folder = crate::settings::SettingsStore::try_global(cx)
-        .and_then(|store| store.read(cx).get().download_folder.clone())
+    let folder = crate::settings::get(cx)
+        .download_folder
+        .clone()
         .or_else(dirs::home_dir)
         .unwrap_or_default();
     let answer = cx.prompt_for_new_path(&folder, Some(name));
@@ -2992,10 +2987,7 @@ pub fn table_csv(body: &str) -> Option<(String, bool)> {
 /// The column width for "Centered" channel display, as the web app's
 /// `channel_display_mode`, or `None` for full width.
 fn centered_width(cx: &App) -> Option<Pixels> {
-    let store = SettingsStore::try_global(cx)?;
-    store
-        .read(cx)
-        .get()
+    crate::settings::get(cx)
         .centered
         .then(|| scaled(UiTheme::read(cx), metrics::CENTERED_WIDTH))
 }
@@ -3016,18 +3008,18 @@ fn centered_row(width: Option<Pixels>, element: gpui_kit::AnyElement) -> gpui_ki
 /// Whether a click on a message opens its thread: the web app's
 /// `click_to_reply`.
 fn click_to_reply(cx: &App) -> bool {
-    SettingsStore::try_global(cx).is_none_or(|store| store.read(cx).get().click_to_reply)
+    crate::settings::get(cx).click_to_reply
 }
 
 /// The row density from Preferences (PLAN §4.2 display).
 pub fn message_density(cx: &App) -> MessageDensity {
-    density_of(SettingsStore::global(cx).read(cx).get().display)
+    density_of(crate::settings::get(cx).display)
 }
 
 /// The row density in `channel_id`: its own choice (#1804), else
 /// Preferences'.
 pub fn density_in(channel_id: &str, cx: &App) -> MessageDensity {
-    let settings = SettingsStore::global(cx).read(cx).get();
+    let settings = crate::settings::get(cx);
     density_of(settings.display_in(channel_id).unwrap_or(settings.display))
 }
 
@@ -3602,9 +3594,7 @@ const QUICK_REACTION_COUNT: usize = 3;
 /// the user picked most, then Mattermost's defaults, as reaction values (a
 /// glyph, or `:name:` for a custom emoji).
 pub(crate) fn quick_reactions(cx: &App) -> Vec<SharedString> {
-    if crate::settings::SettingsStore::try_global(cx)
-        .is_some_and(|store| !store.read(cx).get().quick_reactions)
-    {
+    if !crate::settings::get(cx).quick_reactions {
         return Vec::new();
     }
     let mut quick: Vec<SharedString> = Vec::new();
@@ -4333,7 +4323,7 @@ impl ChannelView {
             },
         )
         .detach();
-        let send_on = SettingsStore::global(cx).read(cx).get().send_on;
+        let send_on = crate::settings::get(cx).send_on;
         let rows = model.as_ref().map(ChannelModel::rows).unwrap_or_default();
         let list = cx.new(|cx| transcript_list(rows.len(), cx));
         let view = cx.weak_entity();
@@ -4602,7 +4592,7 @@ impl ChannelView {
                 |this, composer, event: &ComposerEvent, window, cx| match event {
                     ComposerEvent::Change => {
                         crate::perf::composer_changed();
-                        let send_on = SettingsStore::global(cx).read(cx).get().send_on;
+                        let send_on = crate::settings::get(cx).send_on;
                         follow_send_key(composer, send_on, cx);
                         let text = composer.read(cx).value(cx);
                         let chrome = this.composer_chrome();
@@ -4944,14 +4934,13 @@ impl ChannelView {
         // Open at the "New messages" line when there is one, as Mattermost
         // does, so nothing unread scrolls past; the pill leads to the end.
         // A channel can open its own way (#1773).
-        let at_end = std::mem::take(&mut self.open_at_end)
-            || SettingsStore::try_global(cx).is_some_and(|store| {
-                let settings = store.read(cx).get();
-                model
-                    .as_ref()
-                    .and_then(|model| settings.opens_at_newest(&model.id))
-                    .unwrap_or(settings.open_at_newest)
-            });
+        let at_end = std::mem::take(&mut self.open_at_end) || {
+            let settings = crate::settings::get(cx);
+            model
+                .as_ref()
+                .and_then(|model| settings.opens_at_newest(&model.id))
+                .unwrap_or(settings.open_at_newest)
+        };
         let divider = self.rows.iter().position(|row| *row == Row::NewMessages);
         if switched {
             self.mention_hops.clear();
@@ -5760,8 +5749,7 @@ impl ChannelView {
         if self.history.at_end && first_load.is_none() {
             // Read to the end: the next unread channel, one click on
             // (#1857), unless the reader turned the link off.
-            let shown = SettingsStore::try_global(cx)
-                .is_none_or(|store| store.read(cx).get().next_unread_link);
+            let shown = crate::settings::get(cx).next_unread_link;
             let end = div().debug_selector(|| "channel.end".into());
             let Some(next) = self.next_unread.clone().filter(|_| shown) else {
                 return end.into_any_element();
@@ -7340,8 +7328,7 @@ impl ChannelView {
     fn send(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.remind_send = self.remind_next.take().or_else(|| {
             // A question asks for an answer (#2039).
-            let on = SettingsStore::try_global(cx)
-                .is_some_and(|store| store.read(cx).get().remind_questions);
+            let on = crate::settings::get(cx).remind_questions;
             (on && outgoing::asks_question(&text)).then(|| {
                 let now = crate::clock::now();
                 crate::nudges::default_after(&now, cx).due_ms(&now)
@@ -7364,8 +7351,7 @@ impl ChannelView {
             if let Some(cleared) = self.draft.sent(cx) {
                 cx.emit(ChannelEvent::SaveDraft(cleared));
             }
-            self.composer
-                .update(cx, |composer, cx| composer.set_value("", window, cx));
+            self.composer.set_text("", window, cx);
             self.draft_len = 0;
             self.draft_words = 0;
             self.sync_draft_counter(cx);
@@ -7404,8 +7390,7 @@ impl ChannelView {
             if let Some(cleared) = self.draft.sent(cx) {
                 cx.emit(ChannelEvent::SaveDraft(cleared));
             }
-            self.composer
-                .update(cx, |composer, cx| composer.set_value("", window, cx));
+            self.composer.set_text("", window, cx);
             self.draft_len = 0;
             self.draft_words = 0;
             self.sync_draft_counter(cx);
@@ -7423,10 +7408,7 @@ impl ChannelView {
     /// Whether the user asked to confirm each message here (#1669).
     pub(super) fn guarded(&self, cx: &App) -> bool {
         self.model.as_ref().is_some_and(|model| {
-            SettingsStore::global(cx)
-                .read(cx)
-                .get()
-                .guards_in(&model.id, model.guests > 0 || model.shared)
+            crate::settings::get(cx).guards_in(&model.id, model.guests > 0 || model.shared)
         })
     }
 
@@ -7438,7 +7420,7 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if SettingsStore::global(cx).read(cx).get().secret_check && mentions_secret(&text) {
+        if crate::settings::get(cx).secret_check && mentions_secret(&text) {
             self.held_send = Some(text);
             self.held_schedule = None;
             self.secret_check.open(window, cx);
@@ -7450,36 +7432,27 @@ impl ChannelView {
     /// Whether the user hid bot and integration posts here (#1678).
     fn integrations_hidden(&self, cx: &App) -> bool {
         self.model.as_ref().is_some_and(|model| {
-            SettingsStore::try_global(cx).is_some_and(|store| {
-                store
-                    .read(cx)
-                    .get()
-                    .integrations_hidden
-                    .iter()
-                    .any(|id| *id == *model.id)
-            })
+            crate::settings::get(cx)
+                .integrations_hidden
+                .iter()
+                .any(|id| *id == *model.id)
         })
     }
 
     /// Whether this channel's previews start collapsed (#1718).
     fn previews_collapsed_here(&self, cx: &App) -> bool {
         self.model.as_ref().is_some_and(|model| {
-            SettingsStore::try_global(cx).is_some_and(|store| {
-                store
-                    .read(cx)
-                    .get()
-                    .previews_collapsed_in
-                    .iter()
-                    .any(|id| *id == *model.id)
-            })
+            crate::settings::get(cx)
+                .previews_collapsed_in
+                .iter()
+                .any(|id| *id == *model.id)
         })
     }
 
     /// While recent times show as "5 min" (#1805), redraws every
     /// half minute so they count on.
     fn watch_relative_times(&mut self, cx: &mut Context<Self>) {
-        let on =
-            SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().relative_times);
+        let on = crate::settings::get(cx).relative_times;
         if !on {
             self.relative_tick = None;
             return;
@@ -7507,9 +7480,7 @@ impl ChannelView {
         let Some(id) = self.model.as_ref().map(|model| model.id.to_string()) else {
             return;
         };
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| settings.set_display_in(&id, display))
-        });
+        crate::settings::change(cx, |settings| settings.set_display_in(&id, display));
         self.rebuild_header_menu(cx);
         self.notify_transcript(cx);
     }
@@ -7519,9 +7490,7 @@ impl ChannelView {
         let Some(id) = self.model.as_ref().map(|model| model.id.to_string()) else {
             return;
         };
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| settings.set_opens_at(&id, newest))
-        });
+        crate::settings::change(cx, |settings| settings.set_opens_at(&id, newest));
         self.rebuild_header_menu(cx);
     }
 
@@ -7533,13 +7502,11 @@ impl ChannelView {
             return;
         };
         let collapse = !self.previews_collapsed_here(cx);
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                settings.previews_collapsed_in.retain(|other| *other != id);
-                if collapse {
-                    settings.previews_collapsed_in.push(id.clone());
-                }
-            })
+        crate::settings::change(cx, |settings| {
+            settings.previews_collapsed_in.retain(|other| *other != id);
+            if collapse {
+                settings.previews_collapsed_in.push(id.clone());
+            }
         });
         self.rebuild_header_menu(cx);
         self.notify_transcript(cx);
@@ -7608,14 +7575,10 @@ impl ChannelView {
     /// (#1758).
     fn changes_hidden(&self, cx: &App) -> bool {
         self.model.as_ref().is_some_and(|model| {
-            SettingsStore::try_global(cx).is_some_and(|store| {
-                store
-                    .read(cx)
-                    .get()
-                    .changes_hidden
-                    .iter()
-                    .any(|id| *id == *model.id)
-            })
+            crate::settings::get(cx)
+                .changes_hidden
+                .iter()
+                .any(|id| *id == *model.id)
         })
     }
 
@@ -7628,14 +7591,10 @@ impl ChannelView {
     /// Whether the user hid join and leave messages here (#1722).
     fn activity_hidden(&self, cx: &App) -> bool {
         self.model.as_ref().is_some_and(|model| {
-            SettingsStore::try_global(cx).is_some_and(|store| {
-                store
-                    .read(cx)
-                    .get()
-                    .activity_hidden
-                    .iter()
-                    .any(|id| *id == *model.id)
-            })
+            crate::settings::get(cx)
+                .activity_hidden
+                .iter()
+                .any(|id| *id == *model.id)
         })
     }
 
@@ -7661,15 +7620,13 @@ impl ChannelView {
             return;
         };
         let id = model.id.to_string();
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                let list = list(settings);
-                let hide = !list.contains(&id);
-                list.retain(|other| *other != id);
-                if hide {
-                    list.push(id.clone());
-                }
-            })
+        crate::settings::change(cx, |settings| {
+            let list = list(settings);
+            let hide = !list.contains(&id);
+            list.retain(|other| *other != id);
+            if hide {
+                list.push(id.clone());
+            }
         });
         let before = model.row_keys(&self.rows);
         self.rows = Rc::new(model.rows());
@@ -7743,9 +7700,7 @@ impl ChannelView {
             return;
         };
         let watch = !self.watches_joins(cx);
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| settings.set_join_watch(&id, watch))
-        });
+        crate::settings::change(cx, |settings| settings.set_join_watch(&id, watch));
         self.rebuild_header_menu(cx);
         cx.emit(ChannelEvent::Notice(if watch {
             t!("chan-join-watch-on")
@@ -7768,9 +7723,7 @@ impl ChannelView {
             return;
         };
         let watch = !self.watches_header(cx);
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| settings.set_header_watch(&id, watch))
-        });
+        crate::settings::change(cx, |settings| settings.set_header_watch(&id, watch));
         self.rebuild_header_menu(cx);
         cx.emit(ChannelEvent::Notice(if watch {
             t!("chan-header-watch-on")
@@ -7781,10 +7734,9 @@ impl ChannelView {
 
     /// Whether this channel stays unread when opened (#1852).
     fn keeps_unread(&self, cx: &App) -> bool {
-        self.model.as_ref().is_some_and(|model| {
-            SettingsStore::try_global(cx)
-                .is_some_and(|store| store.read(cx).get().keeps_unread(&model.id))
-        })
+        self.model
+            .as_ref()
+            .is_some_and(|model| crate::settings::get(cx).keeps_unread(&model.id))
     }
 
     /// "Keep unread until I mark it read" (#1852): opening the channel
@@ -7795,9 +7747,7 @@ impl ChannelView {
             return;
         };
         let keep = !self.keeps_unread(cx);
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| settings.set_keep_unread(&id, keep))
-        });
+        crate::settings::change(cx, |settings| settings.set_keep_unread(&id, keep));
         self.rebuild_header_menu(cx);
         cx.emit(ChannelEvent::Notice(if keep {
             t!("chan-keep-unread-on")
@@ -7813,9 +7763,7 @@ impl ChannelView {
             return;
         };
         let guard = !self.guarded(cx);
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| settings.guard_channel(&id, guard))
-        });
+        crate::settings::change(cx, |settings| settings.guard_channel(&id, guard));
         self.rebuild_header_menu(cx);
         cx.emit(ChannelEvent::Notice(if guard {
             t!("chan-guard-on")
@@ -7835,7 +7783,7 @@ impl ChannelView {
         // Too long to send: the counter and Send as a file say so.
         if self.tray.is_empty()
             && text.trim().chars().count() <= self.max_post_size()
-            && SettingsStore::global(cx).read(cx).get().attachment_check
+            && crate::settings::get(cx).attachment_check
             && outgoing::mentions_attachment(&text)
         {
             self.held_send = Some(text);
@@ -7849,7 +7797,7 @@ impl ChannelView {
     /// other questions, then the message.
     fn send_checked(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         if self.tray.is_empty()
-            && SettingsStore::global(cx).read(cx).get().duplicate_check
+            && crate::settings::get(cx).duplicate_check
             && outgoing::repeats_recent(
                 self.model.iter().flat_map(|model| model.posts.iter()),
                 &text,
@@ -7905,10 +7853,7 @@ impl ChannelView {
     /// known, so someone who simply hasn't posted isn't taken for a slip.
     fn mistyped_mention(&self, text: &str, cx: &App) -> Option<(String, String)> {
         let model = self.model.as_ref()?;
-        if !model.members_loaded
-            || !SettingsStore::global(cx).read(cx).get().mention_check
-            || !text.contains('@')
-        {
+        if !model.members_loaded || !crate::settings::get(cx).mention_check || !text.contains('@') {
             return None;
         }
         let names: Vec<&str> = model
@@ -7963,8 +7908,7 @@ impl ChannelView {
     fn browse_history(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self.composer.read(cx).value(cx);
         if let Some(text) = self.sent.step(&draft, older, cx) {
-            self.composer
-                .update(cx, |composer, cx| composer.set_value(text, window, cx));
+            self.composer.set_text(text, window, cx);
         }
     }
 
@@ -8047,8 +7991,7 @@ impl ChannelView {
         if let Some(cleared) = self.draft.sent(cx) {
             cx.emit(ChannelEvent::SaveDraft(cleared));
         }
-        self.composer
-            .update(cx, |composer, cx| composer.set_value("", window, cx));
+        self.composer.set_text("", window, cx);
         self.draft_len = 0;
         self.draft_words = 0;
         self.sync_draft_counter(cx);
@@ -8388,10 +8331,7 @@ impl ChannelView {
         with_mention_lists(
             found,
             query,
-            &crate::settings::SettingsStore::global(cx)
-                .read(cx)
-                .get()
-                .mention_lists,
+            &crate::settings::get(cx).mention_lists,
             user_groups,
         )
     }
@@ -8583,10 +8523,8 @@ impl ChannelView {
         {
             return;
         }
-        store.update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                settings.choose_previews(&id, channel.as_deref(), collapsed)
-            })
+        crate::settings::change(cx, |settings| {
+            settings.choose_previews(&id, channel.as_deref(), collapsed)
         });
         let posts = self.model.as_ref().map(|model| &model.posts);
         let row = self.rows.iter().position(|row| {
@@ -9645,10 +9583,8 @@ impl ChannelView {
         ];
         let mut shown = vec![
             {
-                let opens = model.and_then(|model| {
-                    SettingsStore::try_global(cx)
-                        .and_then(|store| store.read(cx).get().opens_at_newest(&model.id))
-                });
+                let opens =
+                    model.and_then(|model| crate::settings::get(cx).opens_at_newest(&model.id));
                 let label = t!("chan-menu-opens-at");
                 MenuItem::submenu(
                     "channel.menu.opens-at",
@@ -9675,10 +9611,8 @@ impl ChannelView {
                 .icon(LucideIcon::ArrowDownToLine)
             },
             {
-                let display = model.and_then(|model| {
-                    SettingsStore::try_global(cx)
-                        .and_then(|store| store.read(cx).get().display_in(&model.id))
-                });
+                let display =
+                    model.and_then(|model| crate::settings::get(cx).display_in(&model.id));
                 let label = t!("chan-menu-display");
                 MenuItem::submenu(
                     "channel.menu.display",
@@ -9735,7 +9669,7 @@ impl ChannelView {
             ),
         ];
         // Only while the account shows them at all (#1722).
-        if SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().join_leave) {
+        if crate::settings::get(cx).join_leave {
             shown.push(listed(
                 "channel.menu.activity",
                 if self.activity_hidden(cx) {
@@ -10965,8 +10899,7 @@ impl ChannelView {
         // The author's presence on the avatar (#135), unless the user
         // turned it off.
         let theme = UiTheme::read(cx);
-        let shows_status = crate::settings::SettingsStore::try_global(cx)
-            .is_none_or(|store| store.read(cx).get().avatar_status);
+        let shows_status = crate::settings::get(cx).avatar_status;
         let presence =
             style::transcript_presence(style::shown_presence(profile.presence, profile.tag));
         let avatar = style::with_presence(
@@ -11025,8 +10958,8 @@ impl ChannelView {
         let profile = profile.cloned()?;
         let tag = post.tag.or(profile.tag);
         let name = post.author.clone();
-        let colorize = density == MessageDensity::Compact
-            && SettingsStore::global(cx).read(cx).get().colorize_names;
+        let colorize =
+            density == MessageDensity::Compact && crate::settings::get(cx).colorize_names;
         let trigger = div()
             .when(colorize, |trigger| {
                 let dark = UiTheme::read(cx).mode == crate::ui::theme::ThemeMode::Dark;
@@ -11039,7 +10972,7 @@ impl ChannelView {
             .clone()
             .filter(|position| !position.trim().is_empty())
             .filter(|_| tag != Some(crate::profile::AuthorTag::Bot))
-            .filter(|_| SettingsStore::global(cx).read(cx).get().show_positions);
+            .filter(|_| crate::settings::get(cx).show_positions);
         let note = crate::profile::note_mark(&profile.user_id, cx);
         let popover = Self::profile_popover(id, "author", name, trigger, profile, card, cx);
         let status = post_row::author_status("post", post, cx);
@@ -11403,9 +11336,7 @@ impl ChannelView {
         cx: &mut App,
     ) -> gpui_kit::AnyElement {
         let id = post.id.clone();
-        let buttons = crate::settings::SettingsStore::try_global(cx)
-            .map(|store| store.read(cx).get().hover_buttons)
-            .unwrap_or_default();
+        let buttons = crate::settings::get(cx).hover_buttons;
         let mut extra = Vec::new();
         if buttons.reply {
             let root = post.thread_root();
@@ -11980,11 +11911,10 @@ impl ChannelView {
                                 });
                             let highlight = this.row_highlight(index, post);
                             let away = this.away;
-                            let previews_collapsed =
-                                SettingsStore::global(cx).read(cx).get().previews_collapsed(
-                                    &post.id,
-                                    this.model.as_ref().map(|model| model.id.as_ref()),
-                                );
+                            let previews_collapsed = crate::settings::get(cx).previews_collapsed(
+                                &post.id,
+                                this.model.as_ref().map(|model| model.id.as_ref()),
+                            );
                             let settling = crate::post_row::settling(
                                 post,
                                 away,
@@ -12341,7 +12271,7 @@ impl ChannelView {
 
     fn composer(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let send_on = SettingsStore::global(cx).read(cx).get().send_on;
+        let send_on = crate::settings::get(cx).send_on;
 
         let emoji = crate::channel::composer_emoji(
             &self.picker,
@@ -13719,10 +13649,9 @@ pub(crate) fn typing_line(names: &[SharedString], cx: &App) -> gpui_kit::Div {
         .h(scaled(theme, metrics::TYPING_LINE))
         .px(theme.space(4.))
         .muted(theme)
-        .when(
-            SettingsStore::global(cx).read(cx).get().show_typing,
-            |line| line.child(div().min_w_0().truncate().child(typing_text(names))),
-        )
+        .when(crate::settings::get(cx).show_typing, |line| {
+            line.child(div().min_w_0().truncate().child(typing_text(names)))
+        })
 }
 
 /// The line under a composer: who is typing, then `trailing` at the right
@@ -13995,12 +13924,11 @@ pub(crate) struct SuggestClock {
 
 impl SuggestClock {
     pub(crate) fn now(cx: &App) -> Self {
-        let mentioned = SettingsStore::try_global(cx)
-            .and_then(|store| {
-                let settings = store.read(cx).get();
-                let account = settings.account.as_ref()?.data_key();
-                Some(settings.mentioned_lately(&account))
-            })
+        let settings = crate::settings::get(cx);
+        let mentioned = settings
+            .account
+            .as_ref()
+            .map(|account| settings.mentioned_lately(&account.data_key()))
             .unwrap_or_default();
         Self {
             now: crate::clock::now(),
@@ -14675,11 +14603,7 @@ mod tests {
         });
         assert!(end(cx) > px(20.), "the link");
         let set = |on: bool, cx: &mut gpui_kit::VisualTestContext| {
-            cx.update(|_, cx| {
-                SettingsStore::global(cx).update(cx, |store, cx| {
-                    store.update(cx, |s| s.next_unread_link = on)
-                })
-            })
+            cx.update(|_, cx| crate::settings::change(cx, |s| s.next_unread_link = on))
         };
         set(false, cx);
         assert_eq!(end(cx), px(0.), "turned off, it takes no room");

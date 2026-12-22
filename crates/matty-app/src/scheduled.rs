@@ -20,6 +20,7 @@ use jiff::Zoned;
 use matty_api::models::ScheduledPost;
 
 use crate::dnd;
+use crate::fields::TextEntity as _;
 use crate::priority::{Choice, Features};
 use crate::settings::ClockFormat;
 use crate::style::{
@@ -526,7 +527,7 @@ impl ScheduleDialog {
         let message = self
             .message
             .as_ref()
-            .map(|state| SharedString::from(state.read(cx).value().trim().to_string()));
+            .map(|state| SharedString::from(state.typed(cx)));
         if message.as_ref().is_some_and(|text| text.is_empty()) {
             return;
         }

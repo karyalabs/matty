@@ -2153,6 +2153,21 @@ impl EventEmitter<SettingsChanged> for SettingsStore {}
 struct GlobalSettings(Entity<SettingsStore>);
 impl Global for GlobalSettings {}
 
+/// The settings as they are now; the defaults where no store is installed
+/// (views built in tests may have none).
+pub fn get(cx: &App) -> &Settings {
+    static DEFAULTS: std::sync::LazyLock<Settings> = std::sync::LazyLock::new(Settings::default);
+    cx.try_global::<GlobalSettings>()
+        .map_or_else(|| &*DEFAULTS, |store| store.0.read(cx).get())
+}
+
+/// Applies `change` to the settings, as [`SettingsStore::update`] does.
+pub fn change(cx: &mut App, change: impl FnOnce(&mut Settings)) {
+    if let Some(store) = SettingsStore::try_global(cx) {
+        store.update(cx, |store, cx| store.update(cx, change));
+    }
+}
+
 impl SettingsStore {
     /// Loads settings from `path` (or keeps them in memory only when `None`)
     /// and installs the store as a global.

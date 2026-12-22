@@ -27,6 +27,8 @@ use crate::channel::{
 };
 use crate::channel_settings::ChannelField;
 use crate::confirm::Confirm;
+use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::post_menu::{self, Act, At, MenuHost, Place, ThreadAct};
 use crate::post_row::{self, PostHost, RowParts, post_message};
 use crate::profile::{ProfileActions, UserProfile, profile_card, profile_pane};
@@ -536,10 +538,10 @@ impl SearchWith {
     /// A new search's filters: none, but for the ones the user keeps on
     /// (#2045). With files, links and the order belong to one search.
     fn remembered(cx: &App) -> Self {
-        let (no_bots, per_thread) = SettingsStore::try_global(cx).map_or((false, false), |store| {
-            let settings = store.read(cx).get();
+        let (no_bots, per_thread) = {
+            let settings = crate::settings::get(cx);
             (settings.search_no_bots, settings.search_per_thread)
-        });
+        };
         Self {
             no_bots,
             per_thread,
@@ -1119,23 +1121,21 @@ pub(crate) fn channels_with_own_choices(cx: &App) -> Vec<String> {
     ids.extend(crate::user_notes::aliases(cx).into_keys());
     ids.extend(crate::user_notes::tags(cx).into_keys());
     ids.extend(crate::user_notes::hidden(cx));
-    if let Some(store) = SettingsStore::try_global(cx) {
-        let settings = store.read(cx).get();
-        for list in [
-            &settings.guarded_channels,
-            &settings.keep_unread,
-            &settings.notify_spaced,
-            &settings.keywords_ignored,
-            &settings.integrations_hidden,
-            &settings.activity_hidden,
-            &settings.changes_hidden,
-            &settings.previews_collapsed_in,
-            &settings.notes_on_composer,
-        ] {
-            ids.extend(list.iter().cloned());
-        }
-        ids.extend(settings.reply_pins.keys().cloned());
+    let settings = crate::settings::get(cx);
+    for list in [
+        &settings.guarded_channels,
+        &settings.keep_unread,
+        &settings.notify_spaced,
+        &settings.keywords_ignored,
+        &settings.integrations_hidden,
+        &settings.activity_hidden,
+        &settings.changes_hidden,
+        &settings.previews_collapsed_in,
+        &settings.notes_on_composer,
+    ] {
+        ids.extend(list.iter().cloned());
     }
+    ids.extend(settings.reply_pins.keys().cloned());
     ids.sort();
     ids.dedup();
     ids.retain(|id| !own_choices(id, cx).is_empty());
@@ -1177,91 +1177,89 @@ pub(crate) fn own_choices(channel_id: &str, cx: &App) -> Vec<OwnChoice> {
             Undo::Note(crate::user_notes::hidden_key(&id)),
         ));
     }
-    if let Some(store) = SettingsStore::try_global(cx) {
-        let settings = store.read(cx).get();
-        let has = |list: &[String]| list.iter().any(|kept| kept == &id);
-        type Lists = [(
-            &'static str,
-            SharedString,
-            bool,
-            fn(&mut crate::settings::Settings, &str),
-        ); 10];
-        let lists: Lists = [
-            (
-                "guard",
-                t!("pane-mine-guard"),
-                settings.guards(&id),
-                // Back to the default, which may still ask where
-                // guests can read (#1812).
-                |s, id| {
-                    s.guarded_channels.retain(|kept| kept != id);
-                    s.unguarded_channels.retain(|kept| kept != id);
-                },
+    let settings = crate::settings::get(cx);
+    let has = |list: &[String]| list.iter().any(|kept| kept == &id);
+    type Lists = [(
+        &'static str,
+        SharedString,
+        bool,
+        fn(&mut crate::settings::Settings, &str),
+    ); 10];
+    let lists: Lists = [
+        (
+            "guard",
+            t!("pane-mine-guard"),
+            settings.guards(&id),
+            // Back to the default, which may still ask where
+            // guests can read (#1812).
+            |s, id| {
+                s.guarded_channels.retain(|kept| kept != id);
+                s.unguarded_channels.retain(|kept| kept != id);
+            },
+        ),
+        (
+            "keep-unread",
+            t!("pane-mine-keep-unread"),
+            settings.keeps_unread(&id),
+            |s, id| s.keep_unread.retain(|kept| kept != id),
+        ),
+        (
+            "spaced",
+            t!(
+                "pane-mine-spaced",
+                minutes = crate::main_window::NOTIFY_SPACING_MINUTES
             ),
-            (
-                "keep-unread",
-                t!("pane-mine-keep-unread"),
-                settings.keeps_unread(&id),
-                |s, id| s.keep_unread.retain(|kept| kept != id),
-            ),
-            (
-                "spaced",
-                t!(
-                    "pane-mine-spaced",
-                    minutes = crate::main_window::NOTIFY_SPACING_MINUTES
-                ),
-                has(&settings.notify_spaced),
-                |s, id| s.notify_spaced.retain(|kept| kept != id),
-            ),
-            (
-                "keywords",
-                t!("pane-mine-keywords"),
-                has(&settings.keywords_ignored),
-                |s, id| s.keywords_ignored.retain(|kept| kept != id),
-            ),
-            (
-                "integrations",
-                t!("pane-mine-integrations"),
-                has(&settings.integrations_hidden),
-                |s, id| s.integrations_hidden.retain(|kept| kept != id),
-            ),
-            (
-                "activity",
-                t!("pane-mine-activity"),
-                has(&settings.activity_hidden),
-                |s, id| s.activity_hidden.retain(|kept| kept != id),
-            ),
-            (
-                "changes",
-                t!("pane-mine-changes"),
-                has(&settings.changes_hidden),
-                |s, id| s.changes_hidden.retain(|kept| kept != id),
-            ),
-            (
-                "previews",
-                t!("pane-mine-previews"),
-                has(&settings.previews_collapsed_in),
-                |s, id| s.previews_collapsed_in.retain(|kept| kept != id),
-            ),
-            (
-                "note",
-                t!("pane-mine-note"),
-                has(&settings.notes_on_composer),
-                |s, id| s.notes_on_composer.retain(|kept| kept != id),
-            ),
-            (
-                "replies",
-                t!("pane-mine-replies", count = settings.reply_pins(&id).len()),
-                !settings.reply_pins(&id).is_empty(),
-                |s, id| {
-                    s.reply_pins.remove(id);
-                },
-            ),
-        ];
-        for (name, label, on, undo) in lists {
-            if on {
-                rows.push((name, label, Undo::Local(undo)));
-            }
+            has(&settings.notify_spaced),
+            |s, id| s.notify_spaced.retain(|kept| kept != id),
+        ),
+        (
+            "keywords",
+            t!("pane-mine-keywords"),
+            has(&settings.keywords_ignored),
+            |s, id| s.keywords_ignored.retain(|kept| kept != id),
+        ),
+        (
+            "integrations",
+            t!("pane-mine-integrations"),
+            has(&settings.integrations_hidden),
+            |s, id| s.integrations_hidden.retain(|kept| kept != id),
+        ),
+        (
+            "activity",
+            t!("pane-mine-activity"),
+            has(&settings.activity_hidden),
+            |s, id| s.activity_hidden.retain(|kept| kept != id),
+        ),
+        (
+            "changes",
+            t!("pane-mine-changes"),
+            has(&settings.changes_hidden),
+            |s, id| s.changes_hidden.retain(|kept| kept != id),
+        ),
+        (
+            "previews",
+            t!("pane-mine-previews"),
+            has(&settings.previews_collapsed_in),
+            |s, id| s.previews_collapsed_in.retain(|kept| kept != id),
+        ),
+        (
+            "note",
+            t!("pane-mine-note"),
+            has(&settings.notes_on_composer),
+            |s, id| s.notes_on_composer.retain(|kept| kept != id),
+        ),
+        (
+            "replies",
+            t!("pane-mine-replies", count = settings.reply_pins(&id).len()),
+            !settings.reply_pins(&id).is_empty(),
+            |s, id| {
+                s.reply_pins.remove(id);
+            },
+        ),
+    ];
+    for (name, label, on, undo) in lists {
+        if on {
+            rows.push((name, label, Undo::Local(undo)));
         }
     }
     rows.into_iter()
@@ -1279,10 +1277,8 @@ pub(crate) fn own_choices(channel_id: &str, cx: &App) -> Vec<OwnChoice> {
                     label,
                     account: false,
                     undo: Rc::new(move |cx: &mut App| {
-                        if let Some(store) = SettingsStore::try_global(cx) {
-                            let id = id.clone();
-                            store.update(cx, |store, cx| store.update(cx, |s| undo(s, &id)));
-                        }
+                        let id = id.clone();
+                        crate::settings::change(cx, |s| undo(s, &id));
                     }),
                 }
             }
@@ -1677,7 +1673,7 @@ impl RightPaneView {
         if self.popped_out || self.expanded {
             return widest;
         }
-        let pane = SettingsStore::global(cx).read(cx).get().right_pane_width;
+        let pane = crate::settings::get(cx).right_pane_width;
         (pane - 96.).clamp(160., widest)
     }
 }
@@ -1691,9 +1687,7 @@ impl RightPaneView {
         cx: &mut App,
     ) -> gpui_kit::AnyElement {
         let id = post.id.clone();
-        let buttons = SettingsStore::try_global(cx)
-            .map(|store| store.read(cx).get().hover_buttons)
-            .unwrap_or_default();
+        let buttons = crate::settings::get(cx).hover_buttons;
         let emit = |part: &str, icon: LucideIcon, label: SharedString, event: RightPaneEvent| {
             post_row::extra_action(
                 view,
@@ -2077,10 +2071,8 @@ impl PostHost for RightPaneView {
         // remeasures on the settings change.
         let store = SettingsStore::global(cx);
         if store.read(cx).get().previews_collapsed(&post, None) != collapsed {
-            store.update(cx, |store, cx| {
-                store.update(cx, |settings| {
-                    settings.choose_previews(&post, None, collapsed)
-                })
+            crate::settings::change(cx, |settings| {
+                settings.choose_previews(&post, None, collapsed)
             });
         }
     }
@@ -2445,7 +2437,7 @@ impl RightPaneView {
             },
         )
         .detach();
-        let send_on = SettingsStore::global(cx).read(cx).get().send_on;
+        let send_on = crate::settings::get(cx).send_on;
         let list = cx.new(|cx| thread_list(0, cx));
         let keys = cx.weak_entity();
         let paste = cx.weak_entity();
@@ -2723,7 +2715,7 @@ impl RightPaneView {
                 window,
                 |this, composer, event: &ComposerEvent, window, cx| match event {
                     ComposerEvent::Change => {
-                        let send_on = SettingsStore::global(cx).read(cx).get().send_on;
+                        let send_on = crate::settings::get(cx).send_on;
                         crate::channel::follow_send_key(composer, send_on, cx);
                         let text = composer.read(cx).value(cx);
                         this.draft_len = text.chars().count();
@@ -3391,9 +3383,7 @@ impl RightPaneView {
         let Some(RightPaneContent::Thread(thread)) = &self.content else {
             return None;
         };
-        SettingsStore::global(cx)
-            .read(cx)
-            .get()
+        crate::settings::get(cx)
             .guards(&thread.channel_id)
             .then(|| thread.channel_name.clone())
     }
@@ -3406,9 +3396,7 @@ impl RightPaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if SettingsStore::global(cx).read(cx).get().secret_check
-            && crate::channel::mentions_secret(&text)
-        {
+        if crate::settings::get(cx).secret_check && crate::channel::mentions_secret(&text) {
             self.held_reply = Some(text);
             self.secret_check.open(window, cx);
             return;
@@ -3424,7 +3412,7 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) {
         if self.tray.is_empty()
-            && SettingsStore::global(cx).read(cx).get().attachment_check
+            && crate::settings::get(cx).attachment_check
             && crate::channel::mentions_attachment(&text)
         {
             self.held_reply = Some(text);
@@ -3449,7 +3437,7 @@ impl RightPaneView {
             _ => None,
         };
         if let Some(days) = quiet
-            && SettingsStore::global(cx).read(cx).get().quiet_thread_check
+            && crate::settings::get(cx).quiet_thread_check
         {
             self.quiet_days = days;
             self.held_reply = Some(text);
@@ -3475,10 +3463,7 @@ impl RightPaneView {
             ),
             _ => false,
         };
-        if repeats
-            && self.tray.is_empty()
-            && SettingsStore::global(cx).read(cx).get().duplicate_check
-        {
+        if repeats && self.tray.is_empty() && crate::settings::get(cx).duplicate_check {
             self.held_reply = Some(text);
             self.duplicate.open(window, cx);
             return;
@@ -4401,14 +4386,9 @@ impl RightPaneView {
             return;
         }
         // An unfollowed thread doesn't notify anyway: its mute goes (#1720).
-        if following
-            && let Some(RightPaneContent::Thread(thread)) = self.content.as_ref()
-            && let Some(store) = SettingsStore::try_global(cx)
-        {
+        if following && let Some(RightPaneContent::Thread(thread)) = self.content.as_ref() {
             let root = thread.root.id.to_string();
-            store.update(cx, |store, cx| {
-                store.update(cx, |settings| settings.mute_thread(&root, false))
-            });
+            crate::settings::change(cx, |settings| settings.mute_thread(&root, false));
         }
         let Some(thread) = self.thread_mut() else {
             return;
@@ -4574,14 +4554,10 @@ impl RightPaneView {
     /// Keeps No bots and One per thread for the next search (#2045).
     fn remember_search_with(&self, cx: &mut Context<Self>) {
         let with = self.search_with;
-        if let Some(store) = SettingsStore::try_global(cx) {
-            store.update(cx, |store, cx| {
-                store.update(cx, |settings| {
-                    settings.search_no_bots = with.no_bots;
-                    settings.search_per_thread = with.per_thread;
-                })
-            });
-        }
+        crate::settings::change(cx, |settings| {
+            settings.search_no_bots = with.no_bots;
+            settings.search_per_thread = with.per_thread;
+        });
     }
 
     /// Cmd+F on an open search: back to its field with the query selected,
@@ -4615,8 +4591,7 @@ impl RightPaneView {
         });
         self.set_content(Some(RightPaneContent::Search(model)), cx);
         if focus {
-            let handle = self.search.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&handle, cx));
+            self.search.focus_soon(window, cx);
         }
     }
 
@@ -4625,12 +4600,11 @@ impl RightPaneView {
     pub fn type_search(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.search
             .update(cx, |input, cx| input.set_value(text, window, cx));
-        let handle = self.search.read(cx).focus_handle(cx);
-        window.on_next_frame(move |window, cx| window.focus(&handle, cx));
+        self.search.focus_soon(window, cx);
     }
 
     fn submit_search(&mut self, cx: &mut Context<Self>) {
-        let query: SharedString = self.search.read(cx).value().trim().to_string().into();
+        let query: SharedString = self.search.typed(cx).into();
         if query.is_empty() {
             return;
         }
@@ -6146,10 +6120,7 @@ impl RightPaneView {
         crate::channel::with_mention_lists(
             found,
             query,
-            &crate::settings::SettingsStore::global(cx)
-                .read(cx)
-                .get()
-                .mention_lists,
+            &crate::settings::get(cx).mention_lists,
             crate::user_groups::UserGroups::read(cx),
         )
     }
@@ -6344,10 +6315,7 @@ impl RightPaneView {
         // The thread's posts get the hover toolbar, as in the channel
         // (#620). Listings' don't: their posts are not the pane's thread.
         // Both show cards when given menus.
-        let collapsed = SettingsStore::global(cx)
-            .read(cx)
-            .get()
-            .previews_collapsed(&id, None);
+        let collapsed = crate::settings::get(cx).previews_collapsed(&id, None);
         let picking = in_thread
             && view
                 .upgrade()
@@ -6541,8 +6509,7 @@ impl RightPaneView {
                 .when(thread.following, |row| {
                     use crate::ui::tooltip::AnchoredTooltip as _;
                     let root = thread.root.id.to_string();
-                    let muted = SettingsStore::try_global(cx)
-                        .is_some_and(|store| store.read(cx).get().muted_threads.contains(&root));
+                    let muted = crate::settings::get(cx).muted_threads.contains(&root);
                     let label = if muted {
                         t!("pane-thread-unmute")
                     } else {
@@ -6568,14 +6535,10 @@ impl RightPaneView {
                                 &theme,
                             ))
                             .on_click(move |_, _, cx| {
-                                if let Some(store) = SettingsStore::try_global(cx) {
-                                    let root = root.clone();
-                                    store.update(cx, |store, cx| {
-                                        store.update(cx, |settings| {
-                                            settings.mute_thread(&root, !muted)
-                                        })
-                                    });
-                                }
+                                let root = root.clone();
+                                crate::settings::change(cx, |settings| {
+                                    settings.mute_thread(&root, !muted)
+                                });
                             })
                             .anchored_tooltip(move |_, cx| {
                                 crate::ui::tooltip::text_tooltip(tip.clone(), cx)
@@ -6918,7 +6881,7 @@ impl RightPaneView {
             })
             .clone()
             .cached(gpui_kit::StyleRefinement::default().size_full());
-        let send_on = SettingsStore::global(cx).read(cx).get().send_on;
+        let send_on = crate::settings::get(cx).send_on;
         let send = Button::new("right-pane.send")
             .variant(ButtonVariant::Default)
             .size(ButtonSize::IconSm)
@@ -7203,8 +7166,7 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let theme = UiTheme::read(cx).clone();
-        let hide_muted = SettingsStore::try_global(cx)
-            .is_some_and(|store| store.read(cx).get().search_hide_muted);
+        let hide_muted = crate::settings::get(cx).search_hide_muted;
         let (mut shown, hidden) = without_muted(&model.results, &model.muted, hide_muted);
         let mut channels = result_channels(&shown);
         for (id, name, _) in &mut channels {
@@ -7342,13 +7304,9 @@ impl RightPaneView {
                             .checked(hide_muted)
                             .aria_label(t!("pane-search-hide-muted", count = in_muted))
                             .on_change(|&next, _, cx| {
-                                if let Some(store) = SettingsStore::try_global(cx) {
-                                    store.update(cx, |store, cx| {
-                                        store.update(cx, |settings| {
-                                            settings.search_hide_muted = next
-                                        })
-                                    });
-                                }
+                                crate::settings::change(cx, |settings| {
+                                    settings.search_hide_muted = next
+                                });
                             }),
                     )
                     .child(
@@ -7466,7 +7424,7 @@ impl RightPaneView {
 
     /// Searches again with `term` added, such as `-in:random` (#1841).
     fn search_without(&mut self, term: String, window: &mut Window, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).value().trim().to_string();
+        let query = self.search.typed(cx);
         if query.split_whitespace().any(|word| word == term) {
             return;
         }
@@ -8163,11 +8121,7 @@ impl RightPaneView {
             .on_change(cx.listener(move |this, _, _, cx| {
                 this.mention_no_bots = !this.mention_no_bots;
                 let no_bots = this.mention_no_bots;
-                if let Some(store) = SettingsStore::try_global(cx) {
-                    store.update(cx, |store, cx| {
-                        store.update(cx, |settings| settings.search_no_bots = no_bots)
-                    });
-                }
+                crate::settings::change(cx, |settings| settings.search_no_bots = no_bots);
                 cx.notify();
             }))
             .child(
@@ -8518,7 +8472,7 @@ impl RightPaneView {
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
         let (recent, pinned) = {
-            let settings = SettingsStore::global(cx).read(cx).get();
+            let settings = crate::settings::get(cx);
             (
                 settings.recent_searches.clone(),
                 settings.pinned_searches.clone(),
@@ -8653,8 +8607,7 @@ impl RightPaneView {
                                 |row| {
                                     let with = self.search_with;
                                     let muted = !model.muted.is_empty()
-                                        && SettingsStore::try_global(cx)
-                                            .is_some_and(|s| s.read(cx).get().search_hide_muted);
+                                        && crate::settings::get(cx).search_hide_muted;
                                     let active = [
                                         with.files,
                                         with.links,
@@ -9304,9 +9257,7 @@ impl RightPaneView {
     /// click from running again and one more from (un)pinning (#1590).
     /// Opens a field in place of a pinned search's row to name it (#1884).
     fn start_naming(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
-        let name = SettingsStore::global(cx)
-            .read(cx)
-            .get()
+        let name = crate::settings::get(cx)
             .search_name(&query)
             .unwrap_or_default()
             .to_owned();
@@ -9320,9 +9271,7 @@ impl RightPaneView {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 let name = input.read(cx).value().to_string();
                 if let Some((query, _, _)) = this.naming.take() {
-                    SettingsStore::global(cx).update(cx, |store, cx| {
-                        store.update(cx, |settings| settings.name_search(&query, &name))
-                    });
+                    crate::settings::change(cx, |settings| settings.name_search(&query, &name));
                 }
                 cx.notify();
             }
@@ -9344,7 +9293,7 @@ impl RightPaneView {
         let heading = |label: SharedString| div().text(style::LABEL, muted, &theme).child(label);
         let full = pinned.len() >= crate::settings::PINNED_SEARCHES;
         let names: Vec<Option<String>> = {
-            let settings = SettingsStore::global(cx).read(cx).get();
+            let settings = crate::settings::get(cx);
             pinned
                 .iter()
                 .map(|query| settings.search_name(query).map(str::to_owned))
@@ -9460,9 +9409,8 @@ impl RightPaneView {
                         )
                         .on_click(cx.listener(move |_, _, _, cx| {
                             let toggle = toggle.clone();
-                            SettingsStore::global(cx).update(cx, |store, cx| {
-                                store
-                                    .update(cx, |settings| settings.pin_search(&toggle, !is_pinned))
+                            crate::settings::change(cx, |settings| {
+                                settings.pin_search(&toggle, !is_pinned)
                             });
                             cx.notify();
                         }))
@@ -9511,9 +9459,8 @@ impl RightPaneView {
                         .child(
                             link_xs("right-pane.recent-searches.clear", t!("pane-recent-clear"))
                                 .on_click(cx.listener(|_, _, _, cx| {
-                                    SettingsStore::global(cx).update(cx, |store, cx| {
-                                        store
-                                            .update(cx, |settings| settings.recent_searches.clear())
+                                    crate::settings::change(cx, |settings| {
+                                        settings.recent_searches.clear()
                                     });
                                     cx.notify();
                                 })),
@@ -9710,14 +9657,10 @@ impl RightPaneView {
     /// "Show above the message box" for the channel's note (#1732), or
     /// "Hide from the message box" once it shows there.
     fn note_on_composer_button(channel_id: &str, cx: &App) -> Button {
-        let shown = crate::settings::SettingsStore::try_global(cx).is_some_and(|store| {
-            store
-                .read(cx)
-                .get()
-                .notes_on_composer
-                .iter()
-                .any(|id| id == channel_id)
-        });
+        let shown = crate::settings::get(cx)
+            .notes_on_composer
+            .iter()
+            .any(|id| id == channel_id);
         let label = if shown {
             t!("pane-note-composer-hide")
         } else {
@@ -9732,15 +9675,13 @@ impl RightPaneView {
             .aria_label(label.clone())
             .child(label)
             .on_click(move |_, _, cx| {
-                crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
-                    store.update(cx, |settings| {
-                        let list = &mut settings.notes_on_composer;
-                        let show = !list.contains(&id);
-                        list.retain(|other| *other != id);
-                        if show {
-                            list.push(id.clone());
-                        }
-                    });
+                crate::settings::change(cx, |settings| {
+                    let list = &mut settings.notes_on_composer;
+                    let show = !list.contains(&id);
+                    list.retain(|other| *other != id);
+                    if show {
+                        list.push(id.clone());
+                    }
                 });
             })
     }
@@ -11934,30 +11875,21 @@ fn editor_on<'a>(
 /// Whether the user put away the "Waiting on" line of the thread `root`
 /// (#1619).
 fn waiting_dismissed(root: &str, cx: &App) -> bool {
-    SettingsStore::try_global(cx).is_some_and(|store| {
-        store
-            .read(cx)
-            .get()
-            .waiting_dismissed
-            .iter()
-            .any(|id| id == root)
-    })
+    crate::settings::get(cx)
+        .waiting_dismissed
+        .iter()
+        .any(|id| id == root)
 }
 
 /// Puts away the "Waiting on" line of the thread `root` (#1619), or shows
 /// it again (#1624). Open panes remeasure on the settings change.
 pub(crate) fn set_waiting_shown(root: &str, shown: bool, cx: &mut App) {
-    let Some(store) = SettingsStore::try_global(cx) else {
-        return;
-    };
-    store.update(cx, |store, cx| {
-        store.update(cx, |settings| {
-            if shown {
-                settings.show_waiting(root);
-            } else {
-                settings.dismiss_waiting(root);
-            }
-        })
+    crate::settings::change(cx, |settings| {
+        if shown {
+            settings.show_waiting(root);
+        } else {
+            settings.dismiss_waiting(root);
+        }
     });
 }
 

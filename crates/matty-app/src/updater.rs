@@ -72,10 +72,8 @@ fn whats_new(toasts: &Entity<ToastState>, cx: &mut App) {
         toasts.update(cx, |toasts, cx| toasts.push(UPDATED_TOAST, notice, cx));
     }
     if !preview && last.as_deref() != Some(crate::VERSION) {
-        store.update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                settings.last_version = Some(crate::VERSION.to_owned())
-            })
+        crate::settings::change(cx, |settings| {
+            settings.last_version = Some(crate::VERSION.to_owned())
         });
     }
 }
@@ -199,11 +197,8 @@ impl UpdatePrompt {
             prompted: false,
             snoozed: false,
             deferral: Deferral::default(),
-            channel: SettingsStore::global(cx).read(cx).get().update_channel,
-            automatic: SettingsStore::global(cx)
-                .read(cx)
-                .get()
-                .check_updates_automatically,
+            channel: crate::settings::get(cx).update_channel,
+            automatic: crate::settings::get(cx).check_updates_automatically,
             checking: false,
             report: false,
             last: None,

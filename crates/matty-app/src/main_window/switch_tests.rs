@@ -319,15 +319,13 @@ fn a_draft_set_aside_during_a_held_switch_belongs_to_the_channel_on_screen(
 ) {
     let (view, _sender, engine, cx) = launch_with_engine(cx);
     in_town(&view, cx);
-    view.update(cx, |this, cx| {
-        this.settings.update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                settings.account = Some(crate::settings::SavedAccount {
-                    server: "http://localhost".into(),
-                    user_id: "me".into(),
-                    ..Default::default()
-                });
-            })
+    view.update(cx, |_, cx| {
+        crate::settings::change(cx, |settings| {
+            settings.account = Some(crate::settings::SavedAccount {
+                server: "http://localhost".into(),
+                user_id: "me".into(),
+                ..Default::default()
+            });
         })
     });
     view.update_in(cx, |this, window, cx| {

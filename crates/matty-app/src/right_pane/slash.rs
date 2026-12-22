@@ -4,6 +4,7 @@ use gpui_kit::{Context, SharedString, Window};
 
 use super::{RightPaneContent, RightPaneEvent, RightPaneView};
 use crate::actions::{OpenSettings, ShowShortcuts};
+use crate::fields::TextEntity as _;
 use crate::slash::{Change, Line, Local, Place, Request};
 
 impl RightPaneView {
@@ -127,8 +128,7 @@ impl RightPaneView {
         if let Some(cleared) = self.draft.sent(cx) {
             cx.emit(RightPaneEvent::SaveDraft(cleared));
         }
-        self.composer
-            .update(cx, |composer, cx| composer.set_value("", window, cx));
+        self.composer.set_text("", window, cx);
         self.draft_len = 0;
         cx.notify();
     }

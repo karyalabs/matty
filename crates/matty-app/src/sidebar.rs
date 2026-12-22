@@ -1199,11 +1199,7 @@ impl SidebarView {
                     .timer(std::time::Duration::from_secs(60))
                     .await;
                 let alive = this.update(cx, |_, cx| {
-                    if crate::settings::SettingsStore::global(cx)
-                        .read(cx)
-                        .get()
-                        .sidebar_times
-                    {
+                    if crate::settings::get(cx).sidebar_times {
                         cx.notify();
                     }
                 });
@@ -1835,8 +1831,7 @@ impl SidebarView {
                     muted: false,
                 },
             );
-            let ends = crate::settings::SettingsStore::try_global(cx)
-                .and_then(|store| store.read(cx).get().category_mute_end(&id));
+            let ends = crate::settings::get(cx).category_mute_end(&id);
             items.push(
                 match ends.and_then(|until| {
                     crate::timed_mute::until_label(
@@ -3019,11 +3014,7 @@ impl SidebarView {
         palette: &Palette,
         cx: &App,
     ) -> Option<gpui_kit::AnyElement> {
-        if !crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .get()
-            .sidebar_times
-        {
+        if !crate::settings::get(cx).sidebar_times {
             return None;
         }
         let label = short_ago(row.active_at, &crate::clock::now())?;
@@ -3182,11 +3173,7 @@ impl SidebarView {
             });
         } else if row.unread && !row.muted {
             trailing.extend(self.row_time(row, &theme, &palette, cx));
-            let counted = row.unread_count > 0
-                && crate::settings::SettingsStore::global(cx)
-                    .read(cx)
-                    .get()
-                    .sidebar_unread_counts;
+            let counted = row.unread_count > 0 && crate::settings::get(cx).sidebar_unread_counts;
             trailing.push(if counted {
                 // Plain text, apart from the mention badge's pill (#1879).
                 div()
@@ -3791,8 +3778,7 @@ impl Render for SidebarView {
         let (above, below) = out_of_view(&self.painted.borrow(), &self.scroll);
         self.pills.set((above, below));
         self.painted.borrow_mut().clear();
-        self.collapse_unreads = crate::settings::SettingsStore::try_global(cx)
-            .is_some_and(|store| store.read(cx).get().collapse_unreads);
+        self.collapse_unreads = crate::settings::get(cx).collapse_unreads;
         // A peek starts below the navigation row already in the pane.
         let strip = (!self.floating && !self.navigation.sidebar_hidden).then(|| {
             crate::ui::title_bar::window_drag_area(
@@ -3951,9 +3937,7 @@ fn asks_for_user(row: &ChannelRow) -> bool {
 /// Whether screen sharing mode hides direct and group messages now
 /// (#1822).
 fn hides_direct(cx: &App) -> bool {
-    crate::user_notes::sharing(cx)
-        && crate::settings::SettingsStore::try_global(cx)
-            .is_none_or(|store| store.read(cx).get().sharing_hides_direct)
+    crate::user_notes::sharing(cx) && crate::settings::get(cx).sharing_hides_direct
 }
 
 fn shown_rows<'a>(

@@ -16,6 +16,7 @@ use crate::actions::{AddServer, OpenSettings};
 use crate::confirm::Confirm;
 use crate::custom_status::{self, Duration, StatusLine};
 use crate::dnd::{self, DURATIONS, DndDuration};
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::menu_commands::{self, Recording};
 use crate::settings::ClockFormat;
 use crate::sidebar::Presence;
@@ -421,9 +422,7 @@ impl AccountView {
         cx: &mut Context<Self>,
     ) {
         self.status_emoji = emoji;
-        self.status_input.update(cx, |input, cx| {
-            input.set_value(text, window, cx);
-        });
+        self.status_input.set_text(text, window, cx);
         self.status_duration.update(cx, |select, cx| {
             select.set_value(Some(duration.server_name().into()), window, cx)
         });
@@ -432,7 +431,7 @@ impl AccountView {
     /// Keeps the status in the dialog's fields as a preset (#1834). A picked
     /// date means nothing next time, so it keeps as Today.
     fn keep_preset(&mut self, cx: &mut Context<Self>) {
-        let text = self.status_input.read(cx).value().trim().to_string();
+        let text = self.status_input.typed(cx);
         if text.is_empty() {
             return;
         }
@@ -475,7 +474,7 @@ impl AccountView {
         if !self.status.is_open() {
             return;
         }
-        let text = self.status_input.read(cx).value().trim().to_string();
+        let text = self.status_input.typed(cx);
         let duration = self
             .status_duration
             .read(cx)
@@ -1011,7 +1010,7 @@ impl AccountView {
                 suggestions = suggestions.child(offer(index, item, cx));
             }
         }
-        let typed = self.status_input.read(cx).value().trim().to_string();
+        let typed = self.status_input.typed(cx);
         let can_keep = !typed.is_empty()
             && !presets.iter().any(|preset| preset.text == typed)
             && presets.len() < crate::settings::STATUS_PRESETS_MAX;
@@ -1068,19 +1067,17 @@ impl AccountView {
             )
             // With more than one server signed in (#1785).
             .children(
-                crate::settings::SettingsStore::try_global(cx)
-                    .filter(|store| store.read(cx).get().servers.len() > 1)
-                    .map(|store| {
-                        let everywhere = store.read(cx).get().status_everywhere;
+                Some(crate::settings::get(cx))
+                    .filter(|settings| settings.servers.len() > 1)
+                    .map(|settings| {
+                        let everywhere = settings.status_everywhere;
                         div().pt(theme.space(2.)).child(
                             crate::ui::field::Field::from_control(
                                 "account.status.everywhere",
                                 crate::ui::checkbox::Checkbox::new("account.status.everywhere.box")
                                     .checked(everywhere)
                                     .on_change(move |&next, _, cx| {
-                                        store.update(cx, |store, cx| {
-                                            store.update(cx, |s| s.status_everywhere = next)
-                                        });
+                                        crate::settings::change(cx, |s| s.status_everywhere = next);
                                     }),
                             )
                             .label(t!("status-everywhere"))
@@ -1125,8 +1122,7 @@ impl AccountView {
         let element = dialog("account.status", &self.status, popup, window, cx);
         if self.focus_status_input && self.status.is_open() {
             self.focus_status_input = false;
-            let focus = self.status_input.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+            self.status_input.focus_soon(window, cx);
         }
         element
     }
@@ -1159,8 +1155,9 @@ impl AccountView {
 /// "Sign out of chat.example.com?", naming the signed-in server, or
 /// "Sign out of Matty?" when there is none on file.
 fn sign_out_title(cx: &App) -> SharedString {
-    let server = crate::settings::SettingsStore::try_global(cx)
-        .and_then(|store| store.read(cx).get().account.clone())
+    let server = crate::settings::get(cx)
+        .account
+        .clone()
         .map(|account| crate::live::url_host(&account.server).to_owned());
     t!(
         "account-sign-out-title",
@@ -1216,20 +1213,14 @@ const PRESET_OFFSET: usize = 1000;
 
 /// The status presets kept on this computer (#1834).
 fn status_presets(cx: &App) -> Vec<crate::settings::StatusPreset> {
-    crate::settings::SettingsStore::try_global(cx)
-        .map(|store| store.read(cx).get().status_presets.clone())
-        .unwrap_or_default()
+    crate::settings::get(cx).status_presets.clone()
 }
 
 fn update_status_presets(
     cx: &mut App,
     change: impl FnOnce(&mut Vec<crate::settings::StatusPreset>) + 'static,
 ) {
-    if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
-        store.update(cx, |store, cx| {
-            store.update(cx, |settings| change(&mut settings.status_presets))
-        });
-    }
+    crate::settings::change(cx, |settings| change(&mut settings.status_presets));
 }
 
 #[cfg(test)]

@@ -26,6 +26,7 @@ use crate::channel::{ChannelEvent, ChannelView};
 use crate::confirm::Confirm;
 use crate::directory::{BrowseView, CreateChannelView, DirectoryEvent, NewMessageView};
 use crate::drafts::{DraftsEvent, DraftsModel, DraftsView};
+use crate::fields::TextEntity as _;
 use crate::live::{ChannelUpdate, Live};
 use crate::login::{LoginEvent, LoginModel, LoginStep, LoginView, SignInMethods, SsoProvider};
 use crate::palette::{Palette, PaletteEvent};
@@ -1687,10 +1688,8 @@ impl MainWindow {
         .detach();
         let meeting_link = cx.new(|cx| {
             let mut input = InputState::new(window, cx).placeholder("https://"); // i18n-ignore
-            if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
-                let link = store.read(cx).get().meeting_link.clone();
-                input.set_value(link, window, cx);
-            }
+            let link = crate::settings::get(cx).meeting_link.clone();
+            input.set_value(link, window, cx);
             input
         });
         cx.subscribe_in(
@@ -1706,10 +1705,8 @@ impl MainWindow {
         let issue_link = cx.new(|cx| {
             let mut input = InputState::new(window, cx)
                 .placeholder("https://github.com/org/repo/issues/new?title={title}&body={text}"); // i18n-ignore
-            if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
-                let link = store.read(cx).get().issue_link.clone();
-                input.set_value(link, window, cx);
-            }
+            let link = crate::settings::get(cx).issue_link.clone();
+            input.set_value(link, window, cx);
             input
         });
         cx.subscribe_in(&issue_link, window, |this, _, event: &InputEvent, _, cx| {
@@ -2752,15 +2749,13 @@ impl MainWindow {
                 category_id: category_id.to_string(),
             });
         }
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |s| {
-                s.category_ruled.extend(filed);
-                let over = s
-                    .category_ruled
-                    .len()
-                    .saturating_sub(crate::settings::CATEGORY_RULED_MAX);
-                s.category_ruled.drain(..over);
-            })
+        crate::settings::change(cx, |s| {
+            s.category_ruled.extend(filed);
+            let over = s
+                .category_ruled
+                .len()
+                .saturating_sub(crate::settings::CATEGORY_RULED_MAX);
+            s.category_ruled.drain(..over);
         });
     }
 
@@ -4275,8 +4270,7 @@ impl MainWindow {
         {
             let mut nudges = self.settings.read(cx).get().nudges.clone();
             if crate::nudges::rekey(&mut nudges, pending_post_id, post_id) {
-                self.settings
-                    .update(cx, |store, cx| store.update(cx, |s| s.nudges = nudges));
+                crate::settings::change(cx, |s| s.nudges = nudges);
             }
         }
         let Some(live) = self.live.as_mut() else {
@@ -5245,9 +5239,7 @@ impl MainWindow {
                     if let Some(token) = session.client.token_value() {
                         crate::secrets::save(&account, token);
                     }
-                    this.settings.update(cx, |settings, cx| {
-                        settings.update(cx, |s| s.sign_in_server(account.clone()))
-                    });
+                    crate::settings::change(cx, |s| s.sign_in_server(account.clone()));
                     this.start_live(&account, window, cx);
                     this.send(matty_sync::Command::Connect {
                         client: session.client,
@@ -5501,15 +5493,13 @@ impl MainWindow {
         }
         // A channel kept unread (#1852) is opened without being viewed, and
         // stays unread when left, like one marked unread.
-        let keep = crate::settings::SettingsStore::try_global(cx)
-            .is_some_and(|store| store.read(cx).get().keeps_unread(&id));
+        let keep = crate::settings::get(cx).keeps_unread(&id);
         // With "Mark read only at the newest message" (#1897) an unread
         // channel waits for the user to scroll down to its end.
         let wait = !keep
             && previous.as_ref() != Some(&id)
             && self.sidebar.read(cx).is_unread(&id)
-            && crate::settings::SettingsStore::try_global(cx)
-                .is_some_and(|store| store.read(cx).get().read_at_bottom);
+            && crate::settings::get(cx).read_at_bottom;
         if wait {
             self.reading_down = Some(id.clone());
         }
@@ -5941,15 +5931,13 @@ impl MainWindow {
         let id = id.to_string();
         let known = self.settings.read(cx).get().category_mute_end(&id);
         if known.is_some() || until.is_some() {
-            self.settings.update(cx, |store, cx| {
-                store.update(cx, |settings| {
-                    settings
-                        .category_mutes
-                        .retain(|(category, _)| *category != id);
-                    if let Some(until) = until.filter(|_| muted) {
-                        settings.category_mutes.push((id.clone(), until));
-                    }
-                })
+            crate::settings::change(cx, |settings| {
+                settings
+                    .category_mutes
+                    .retain(|(category, _)| *category != id);
+                if let Some(until) = until.filter(|_| muted) {
+                    settings.category_mutes.push((id.clone(), until));
+                }
             });
             self.time_next_unmute(cx);
         }
@@ -7953,9 +7941,7 @@ impl MainWindow {
     fn search(&mut self, query: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.prepare_channel_panel(cx);
         if !query.trim().is_empty() {
-            SettingsStore::global(cx).update(cx, |store, cx| {
-                store.update(cx, |settings| settings.remember_search(&query))
-            });
+            crate::settings::change(cx, |settings| settings.remember_search(&query));
         }
         // With the network gone, search does not run: the pane says it
         // needs the server. With no server at all (`matty --offline`, the
@@ -8398,7 +8384,6 @@ impl MainWindow {
             return self.channel_area(layout, cx);
         }
         let extent = layout.body - SPLIT_HANDLE;
-        let store = self.settings.clone();
         Resizable::new("main.right-split", "Resize right pane", px(layout.channels))
             .first(self.channel_area(layout, cx))
             .second(cached_pane(&self.right_pane))
@@ -8406,9 +8391,7 @@ impl MainWindow {
             .second_limits(PaneLimits::new(px(RIGHT_PANE_MIN), px(RIGHT_PANE_MAX)))
             .on_resize(move |width: &Pixels, _, cx| {
                 let right = (extent - f32::from(*width)).clamp(RIGHT_PANE_MIN, RIGHT_PANE_MAX);
-                store.update(cx, |store, cx| {
-                    store.update(cx, |s| s.right_pane_width = right)
-                });
+                crate::settings::change(cx, |s| s.right_pane_width = right);
             })
             .into_any_element()
     }
@@ -8645,9 +8628,7 @@ impl MainWindow {
             maximized,
             fullscreen: false,
         };
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |s| s.window = Some(geometry))
-        });
+        crate::settings::change(cx, |s| s.window = Some(geometry));
     }
 
     /// Names the window after what it shows, as the desktop app's title
@@ -8692,13 +8673,11 @@ impl MainWindow {
     }
 
     fn zoom(&mut self, step: Option<f32>, cx: &mut Context<Self>) {
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |s| {
-                s.zoom = match step {
-                    Some(step) => ((s.zoom + step) * 10.).round() / 10.,
-                    None => 1.,
-                }
-            })
+        crate::settings::change(cx, |s| {
+            s.zoom = match step {
+                Some(step) => ((s.zoom + step) * 10.).round() / 10.,
+                None => 1.,
+            }
         });
     }
 
@@ -8949,15 +8928,13 @@ impl MainWindow {
             crate::secrets::delete(account);
         }
         // Signing out forgets the server along with its cache (#206).
-        self.settings.update(cx, |settings, cx| {
-            settings.update(cx, |s| {
-                if let Some(account) = &account {
-                    s.remove_server(&account.data_key());
-                }
-                s.account = None;
-                // The account's Mattermost theme goes with it (#214).
-                s.mattermost_theme = None;
-            })
+        crate::settings::change(cx, |s| {
+            if let Some(account) = &account {
+                s.remove_server(&account.data_key());
+            }
+            s.account = None;
+            // The account's Mattermost theme goes with it (#214).
+            s.mattermost_theme = None;
         });
         // Other servers stay signed in: the next one opens.
         if self.open_next_server(window, cx) {
@@ -9010,8 +8987,7 @@ impl MainWindow {
         // Another account's messages are not this one's to wait on.
         cx.set_global(crate::nudges::Nudges::default());
         self.nudge_timer = None;
-        self.settings
-            .update(cx, |store, cx| store.update(cx, |s| s.nudges.clear()));
+        crate::settings::change(cx, |s| s.nudges.clear());
         self.terms = None;
         self.mfa_setup = false;
         self._live_task = None;
@@ -9467,8 +9443,7 @@ impl MainWindow {
         let undo = self.undo_read_point(&id, cx);
         // A channel kept unread (#1852) is read now, and what comes next
         // stays unread again.
-        let keep = crate::settings::SettingsStore::try_global(cx)
-            .is_some_and(|store| store.read(cx).get().keeps_unread(&id));
+        let keep = crate::settings::get(cx).keeps_unread(&id);
         self.kept_unread = keep.then(|| id.clone());
         if self.reading_down.take().is_some() {
             self.channel
@@ -9684,9 +9659,7 @@ impl MainWindow {
                             }
                             // Brought back by hand: never let go by
                             // itself again (#1899).
-                            this.settings.update(cx, |store, cx| {
-                                store.update(cx, |settings| settings.keep_followed(&roots))
-                            });
+                            crate::settings::change(cx, |settings| settings.keep_followed(&roots));
                             this.threads.update(cx, |threads, cx| {
                                 for root in &roots {
                                     threads.restore(root, cx);
@@ -9706,7 +9679,7 @@ impl MainWindow {
     /// Shift+Esc: asks first, as the official client does, unless the
     /// user said not to.
     fn ask_mark_all_read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !SettingsStore::global(cx).read(cx).get().ask_mark_all_read {
+        if !crate::settings::get(cx).ask_mark_all_read {
             self.mark_all_read(cx);
             return;
         }
@@ -9778,9 +9751,7 @@ impl MainWindow {
         if !crate::welcome::due(seen) || gated || self.crash_prompt.read(cx).is_pending() {
             return;
         }
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| settings.welcome_seen = true)
-        });
+        crate::settings::change(cx, |settings| settings.welcome_seen = true);
         let welcome = self.welcome.downgrade();
         window.on_next_frame(move |window, cx| {
             welcome
@@ -9815,9 +9786,7 @@ impl MainWindow {
         }
         .ask(&self.mark_all_dialog, window, cx, move |this, _, cx| {
             if this.mark_all_quiet {
-                SettingsStore::global(cx).update(cx, |store, cx| {
-                    store.update(cx, |settings| settings.ask_mark_all_read = false)
-                });
+                crate::settings::change(cx, |settings| settings.ask_mark_all_read = false);
             }
             this.mark_all_read(cx);
         })
@@ -10369,18 +10338,14 @@ impl MainWindow {
         let (since, stored) = match (endless, since) {
             (false, None) => return,
             (false, Some(_)) => {
-                self.settings.update(cx, |store, cx| {
-                    store.update(cx, |settings| settings.dnd_since = None)
-                });
+                crate::settings::change(cx, |settings| settings.dnd_since = None);
                 return;
             }
             (true, None) => (now.timestamp().as_millisecond(), false),
             (true, Some(since)) => (since, true),
         };
         if !stored {
-            self.settings.update(cx, |store, cx| {
-                store.update(cx, |settings| settings.dnd_since = Some((data_key, since)))
-            });
+            crate::settings::change(cx, |settings| settings.dnd_since = Some((data_key, since)));
             return;
         }
         let today = now.date();
@@ -10399,9 +10364,7 @@ impl MainWindow {
             return;
         }
         let days = (today - since_day).get_days().max(1);
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |settings| settings.dnd_told_on = told)
-        });
+        crate::settings::change(cx, |settings| settings.dnd_told_on = told);
         let account_view = self.account.downgrade();
         self.toasts.update(cx, |toasts, cx| {
             toasts.push(
@@ -10433,10 +10396,8 @@ impl MainWindow {
             return;
         }
         let until = crate::channel::now_ms() + NOTIFY_ONLY.as_millis() as i64;
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                settings.notify_only = Some((channel.to_string(), name.to_string(), until))
-            })
+        crate::settings::change(cx, |settings| {
+            settings.notify_only = Some((channel.to_string(), name.to_string(), until))
         });
         self._notify_only_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(NOTIFY_ONLY).await;
@@ -10475,9 +10436,7 @@ impl MainWindow {
             return;
         }
         self._notify_only_task = None;
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |settings| settings.notify_only = None)
-        });
+        crate::settings::change(cx, |settings| settings.notify_only = None);
         self.channel
             .update(cx, |channel, cx| channel.rebuild_header_menu(cx));
         self.toast("notify-only-off", crate::t!("chan-notify-only-off"), 8, cx);
@@ -10502,9 +10461,7 @@ impl MainWindow {
         if due.is_empty() {
             return;
         }
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |settings| settings.due_told_on = told)
-        });
+        crate::settings::change(cx, |settings| settings.due_told_on = told);
         let title = crate::t!("notice-saved-due", count = due.len());
         self.notifier.show(&matty_notify::Notification {
             title: title.to_string(),
@@ -10584,8 +10541,7 @@ impl MainWindow {
                     .collect::<Vec<_>>()
                     .join(" ")
             );
-            self.mention_lists
-                .update(cx, |input, cx| input.set_value(typed, window, cx));
+            self.mention_lists.set_text(typed, window, cx);
             self.open_settings_at(
                 settings_pages::Section::Messages,
                 "preferences.mention-lists",
@@ -10631,13 +10587,11 @@ impl MainWindow {
                 })
             })
             .collect();
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |s| {
-                s.memos.retain(|memo| memo.due_ms > now);
-                for memo in again {
-                    crate::memos::add(&mut s.memos, memo);
-                }
-            })
+        crate::settings::change(cx, |s| {
+            s.memos.retain(|memo| memo.due_ms > now);
+            for memo in again {
+                crate::memos::add(&mut s.memos, memo);
+            }
         });
         let show_text = self.settings.read(cx).get().notification_text;
         for (index, memo) in due.into_iter().enumerate() {
@@ -10712,9 +10666,7 @@ impl MainWindow {
             repeat: None,
             channel_id,
         };
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |s| crate::memos::add(&mut s.memos, memo))
-        });
+        crate::settings::change(cx, |s| crate::memos::add(&mut s.memos, memo));
         self.time_memos(cx);
         self.toast("memo-snoozed", crate::t!("memo-snoozed"), 4, cx);
     }
@@ -10835,9 +10787,7 @@ impl MainWindow {
             due_ms: request.due_ms,
             awaited: live.mentioned_people(&request.body),
         };
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |s| crate::nudges::add(&mut s.nudges, nudge))
-        });
+        crate::settings::change(cx, |s| crate::nudges::add(&mut s.nudges, nudge));
         self.time_nudges(cx);
         let clock = self.settings.read(cx).get().clock;
         let when = crate::scheduled::when_label(request.due_ms, &crate::clock::now(), clock);
@@ -10869,9 +10819,7 @@ impl MainWindow {
                 )
         };
         if self.settings.read(cx).get().nudges.iter().any(answers) {
-            self.settings.update(cx, |store, cx| {
-                store.update(cx, |s| s.nudges.retain(|nudge| !answers(nudge)))
-            });
+            crate::settings::change(cx, |s| s.nudges.retain(|nudge| !answers(nudge)));
             self.time_nudges(cx);
         }
     }
@@ -10908,9 +10856,7 @@ impl MainWindow {
         if due.is_empty() || self.live.is_none() || self.holding_notifications(cx) {
             return;
         }
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |s| s.nudges.retain(|nudge| !is_due(nudge)))
-        });
+        crate::settings::change(cx, |s| s.nudges.retain(|nudge| !is_due(nudge)));
         // One still on a pending id never reached the server.
         for nudge in due
             .into_iter()
@@ -10984,9 +10930,7 @@ impl MainWindow {
             &now,
             crate::settings::ClockFormat::current(cx),
         );
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |s| crate::nudges::add(&mut s.nudges, nudge))
-        });
+        crate::settings::change(cx, |s| crate::nudges::add(&mut s.nudges, nudge));
         self.time_nudges(cx);
         self.toast(
             "nudge-again",
@@ -11410,15 +11354,13 @@ impl MainWindow {
             account.username = username.clone().into();
             view.set_account(account, cx);
         });
-        self.settings.update(cx, |settings, cx| {
-            settings.update(cx, |s| {
-                if let Some(saved) = &mut s.account
-                    && (saved.display_name != display_name || saved.username != username)
-                {
-                    saved.display_name = display_name;
-                    saved.username = username;
-                }
-            })
+        crate::settings::change(cx, |s| {
+            if let Some(saved) = &mut s.account
+                && (saved.display_name != display_name || saved.username != username)
+            {
+                saved.display_name = display_name;
+                saved.username = username;
+            }
         });
     }
 
@@ -11574,7 +11516,6 @@ impl MainWindow {
             return;
         }
         let view = cx.weak_entity();
-        let never = cx.weak_entity();
         self.toasts.update(cx, |toasts, cx| {
             toasts.push(
                 "meeting-status",
@@ -11605,15 +11546,9 @@ impl MainWindow {
                         if why != crate::ui::toast::NoticeDismissal::Cancel {
                             return;
                         }
-                        never
-                            .update(cx, |this, cx| {
-                                this.settings.update(cx, |store, cx| {
-                                    store.update(cx, |settings| {
-                                        settings.meeting_status_offer = false
-                                    })
-                                })
-                            })
-                            .ok();
+                        crate::settings::change(cx, |settings| {
+                            settings.meeting_status_offer = false
+                        });
                     })
                     .timeout(std::time::Duration::from_secs(20)),
                 cx,
@@ -12256,7 +12191,6 @@ impl Render for MainWindow {
             self.refresh_drafts(cx);
         }
         let sidebar_width = px(layout.sidebar);
-        let settings = self.settings.clone();
         self.sync_drawers(layout, window, cx);
         // What the channel counts as seen while the user writes follows what
         // marks it read (#2006).
@@ -12297,9 +12231,7 @@ impl Render for MainWindow {
                 .second_limits(PaneLimits::new(px(layout.body_min), px(100_000.)))
                 .on_resize(move |width: &Pixels, _, cx| {
                     let width = f32::from(*width);
-                    settings.update(cx, |store, cx| {
-                        store.update(cx, |s| s.sidebar_width = width)
-                    });
+                    crate::settings::change(cx, |s| s.sidebar_width = width);
                 })
                 .into_any_element()
         } else {

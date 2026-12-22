@@ -251,44 +251,39 @@ impl Palette {
             state
         });
         let close = handle.clone();
-        let subscription =
-            cx.subscribe_in(
-                &command,
-                window,
-                move |this, _, event, window, cx| match event {
-                    CommandEvent::Confirm(value) => {
-                        close.close(window, cx);
-                        this.reset(window, cx);
-                        if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
-                            let value = value.to_string();
-                            store.update(cx, |store, cx| {
-                                store.update(cx, |settings| {
-                                    remember(&mut settings.recent_commands, &value)
-                                })
-                            });
-                        }
-                        let label = actions::bindings()
-                            .into_iter()
-                            .find(|binding| binding.label == value.as_ref())
-                            .map(|binding| binding.label);
-                        if let Some(label) = label {
-                            cx.emit(PaletteEvent::Run(label));
-                        } else if let Some(command) =
-                            this.channel.iter().find(|command| command.id == *value)
-                        {
-                            // After the palette has handed focus back, so a
-                            // dialog the command opens keeps it.
-                            let run = command.run.clone();
-                            window.defer(cx, move |window, cx| run(window, cx));
-                        }
+        let subscription = cx.subscribe_in(
+            &command,
+            window,
+            move |this: &mut Self, _, event, window, cx| match event {
+                CommandEvent::Confirm(value) => {
+                    close.close(window, cx);
+                    this.reset(window, cx);
+                    let value = value.to_string();
+                    crate::settings::change(cx, |settings| {
+                        remember(&mut settings.recent_commands, &value)
+                    });
+                    let label = actions::bindings()
+                        .into_iter()
+                        .find(|binding| binding.label == value)
+                        .map(|binding| binding.label);
+                    if let Some(label) = label {
+                        cx.emit(PaletteEvent::Run(label));
+                    } else if let Some(command) =
+                        this.channel.iter().find(|command| command.id == *value)
+                    {
+                        // After the palette has handed focus back, so a
+                        // dialog the command opens keeps it.
+                        let run = command.run.clone();
+                        window.defer(cx, move |window, cx| run(window, cx));
                     }
-                    CommandEvent::Cancel => {
-                        close.close(window, cx);
-                        this.reset(window, cx);
-                    }
-                    CommandEvent::Query(_) => {}
-                },
-            );
+                }
+                CommandEvent::Cancel => {
+                    close.close(window, cx);
+                    this.reset(window, cx);
+                }
+                CommandEvent::Query(_) => {}
+            },
+        );
         Self {
             handle,
             command,
@@ -334,9 +329,7 @@ impl Palette {
             .chain(groups)
             .flat_map(|(_, commands)| commands)
             .collect();
-        let recent = crate::settings::SettingsStore::try_global(cx)
-            .map(|store| store.read(cx).get().recent_commands.clone())
-            .unwrap_or_default();
+        let recent = crate::settings::get(cx).recent_commands.clone();
         lead.extend(recent_first(rows, &recent, &t!("palette-recent")));
         self.command
             .update(cx, |state, cx| state.set_items(lead, cx));

@@ -9,6 +9,7 @@ use gpui_kit::{
     Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::profile::UserProfile;
 use crate::sidebar::Presence;
 use crate::style::{
@@ -321,8 +322,7 @@ impl BrowseView {
 
     /// Opens the dialog with an empty search and the field focused.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.search
-            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.search.set_text("", window, cx);
         self.kind = BrowseKind::default();
         self.ticked.clear();
         self.confirm_leave = false;
@@ -675,10 +675,8 @@ fn directory_virtual_list(
 impl Render for BrowseView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_search {
-            self.focus_search = false;
-            let focus = self.search.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        if std::mem::take(&mut self.focus_search) {
+            self.search.focus_soon(window, cx);
         }
         let query = self.search.read(cx).value().trim().to_lowercase();
         let archived_shown = !crate::priority::Features::read(cx).no_archived_channels;
@@ -935,7 +933,7 @@ impl NewMessageView {
                     this.enter(window, cx);
                 } else {
                     if matches!(event, InputEvent::Change) {
-                        let term = this.search.read(cx).value().trim().to_string();
+                        let term = this.search.typed(cx);
                         if !term.is_empty() {
                             cx.emit(DirectoryEvent::FindPeople(term.into()));
                         }
@@ -997,8 +995,7 @@ impl NewMessageView {
     ) {
         self.selected = people;
         self.selected.truncate(GROUP_MAX_OTHERS);
-        self.search
-            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.search.set_text("", window, cx);
         self.handle.open(window, cx);
         self.focus_search = true;
         cx.notify();
@@ -1045,8 +1042,7 @@ impl NewMessageView {
             .find(|profile| !self.is_selected(&profile.user_id))
         {
             self.toggle(first, cx);
-            self.search
-                .update(cx, |search, cx| search.set_value("", window, cx));
+            self.search.set_text("", window, cx);
         }
     }
 
@@ -1226,10 +1222,8 @@ impl NewMessageView {
 impl Render for NewMessageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_search {
-            self.focus_search = false;
-            let focus = self.search.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        if std::mem::take(&mut self.focus_search) {
+            self.search.focus_soon(window, cx);
         }
         let query = self.search.read(cx).value().trim().to_lowercase();
         let compact = window.viewport_size().width < scaled(&theme, 420. * theme.text_scale);
@@ -1399,10 +1393,8 @@ impl CreateChannelView {
         self.rights = rights;
         self.like = None;
         self.editing_url = false;
-        self.name
-            .update(cx, |field, cx| field.set_value(name, window, cx));
-        self.purpose
-            .update(cx, |purpose, cx| purpose.set_value("", window, cx));
+        self.name.set_text(name, window, cx);
+        self.purpose.set_text("", window, cx);
         // Public unless only private channels are allowed.
         self.private = !rights.create_public && rights.create_private;
         self.handle.open(window, cx);
@@ -1423,8 +1415,7 @@ impl CreateChannelView {
     ) {
         self.open(prefix, rights, "", window, cx);
         if let Some(purpose) = like.purpose.clone() {
-            self.purpose
-                .update(cx, |field, cx| field.set_value(purpose, window, cx));
+            self.purpose.set_text(purpose, window, cx);
         }
         if (like.private && rights.create_private) || (!like.private && rights.create_public) {
             self.private = like.private;
@@ -1435,7 +1426,7 @@ impl CreateChannelView {
 
     fn handle_text(&self, cx: &App) -> String {
         if self.editing_url {
-            self.url.read(cx).value().trim().to_string()
+            self.url.typed(cx)
         } else {
             channel_handle(&self.name.read(cx).value())
         }
@@ -1451,9 +1442,7 @@ impl CreateChannelView {
     fn edit_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let handle = self.handle_text(cx);
         self.editing_url = true;
-        self.url.update(cx, |url, cx| {
-            url.set_value(&handle, window, cx);
-        });
+        self.url.set_text(&handle, window, cx);
         let focus = self.url.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();
@@ -1526,8 +1515,8 @@ impl CreateChannelView {
             return;
         }
         let url: SharedString = self.handle_text(cx).into();
-        let name: SharedString = self.name.read(cx).value().trim().to_string().into();
-        let purpose = self.purpose.read(cx).value().trim().to_string();
+        let name: SharedString = self.name.typed(cx).into();
+        let purpose = self.purpose.typed(cx);
         let purpose = (!purpose.is_empty()).then(|| purpose.into());
         self.handle.close(window, cx);
         cx.emit(DirectoryEvent::Create {
@@ -1543,10 +1532,8 @@ impl CreateChannelView {
 impl Render for CreateChannelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_name {
-            self.focus_name = false;
-            let focus = self.name.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        if std::mem::take(&mut self.focus_name) {
+            self.name.focus_soon(window, cx);
         }
         let address = self.address(&theme, cx);
         let can_create = self.can_create(cx);
@@ -2007,8 +1994,7 @@ impl AddMembersView {
         self.profiles = profiles.unwrap_or_default();
         self.selected.clear();
         self.group_pending = None;
-        self.search
-            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.search.set_text("", window, cx);
         self.handle.open(window, cx);
         self.focus_search = true;
         cx.notify();
@@ -2051,8 +2037,7 @@ impl AddMembersView {
                 self.selected.push(profile.user_id.clone());
             }
         }
-        self.search
-            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.search.set_text("", window, cx);
         cx.notify();
     }
 
@@ -2074,8 +2059,7 @@ impl AddMembersView {
                 self.selected.push(id);
             }
         }
-        self.search
-            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.search.set_text("", window, cx);
         self.focus_search = true;
         cx.notify();
     }
@@ -2418,10 +2402,8 @@ impl AddMembersView {
 impl Render for AddMembersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_search {
-            self.focus_search = false;
-            let focus = self.search.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        if std::mem::take(&mut self.focus_search) {
+            self.search.focus_soon(window, cx);
         }
         let query = self.search.read(cx).value().trim().to_lowercase();
         // A channel's Add members offers the user groups too (#1069).
@@ -2889,12 +2871,9 @@ impl JoinTeamView {
         self.server_url = server_url.into();
         self.teams = JoinableTeams::Loading;
         self.invite_error = None;
-        self.search
-            .update(cx, |search, cx| search.set_value("", window, cx));
-        self.invite
-            .update(cx, |invite, cx| invite.set_value("", window, cx));
-        self.create
-            .update(cx, |create, cx| create.set_value("", window, cx));
+        self.search.set_text("", window, cx);
+        self.invite.set_text("", window, cx);
+        self.create.set_text("", window, cx);
         self.handle.open(window, cx);
         self.focus_search = true;
         cx.notify();

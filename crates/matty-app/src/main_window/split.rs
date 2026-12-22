@@ -517,25 +517,23 @@ impl MainWindow {
             .pane
             .as_ref()
             .map(|pane| pane.read(cx).channel_id().to_string());
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                let at = settings
-                    .splits
-                    .iter()
-                    .position(|place| place.server == server);
-                match (channel, at) {
-                    (Some(channel_id), Some(at)) => settings.splits[at].channel_id = channel_id,
-                    (Some(channel_id), None) => settings.splits.push(SplitPlace {
-                        server,
-                        channel_id,
-                        ratio: 0.5,
-                    }),
-                    (None, Some(at)) => {
-                        settings.splits.remove(at);
-                    }
-                    (None, None) => {}
+        crate::settings::change(cx, |settings| {
+            let at = settings
+                .splits
+                .iter()
+                .position(|place| place.server == server);
+            match (channel, at) {
+                (Some(channel_id), Some(at)) => settings.splits[at].channel_id = channel_id,
+                (Some(channel_id), None) => settings.splits.push(SplitPlace {
+                    server,
+                    channel_id,
+                    ratio: 0.5,
+                }),
+                (None, Some(at)) => {
+                    settings.splits.remove(at);
                 }
-            })
+                (None, None) => {}
+            }
         });
     }
 

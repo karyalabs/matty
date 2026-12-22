@@ -471,10 +471,8 @@ impl MainWindow {
             return;
         }
         let mut taken = None;
-        crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                taken = crate::drafts::take_aside(&mut settings.drafts_aside, at)
-            })
+        crate::settings::change(cx, |settings| {
+            taken = crate::drafts::take_aside(&mut settings.drafts_aside, at)
         });
         let Some(taken) = taken else {
             self.refresh_drafts(cx);
@@ -518,10 +516,8 @@ impl MainWindow {
             return;
         };
         let mut taken = None;
-        crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                taken = crate::drafts::take_aside(&mut settings.drafts_aside, at)
-            })
+        crate::settings::change(cx, |settings| {
+            taken = crate::drafts::take_aside(&mut settings.drafts_aside, at)
         });
         if send && let Some(taken) = taken {
             self.send_text(&taken.channel_id, &taken.message);

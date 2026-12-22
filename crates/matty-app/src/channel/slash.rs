@@ -5,6 +5,7 @@ use gpui_kit::{Context, SharedString, Window};
 use super::{ChannelEvent, ChannelView};
 use crate::actions::{OpenSettings, ShowShortcuts};
 use crate::channel_settings::ChannelField;
+use crate::fields::TextEntity as _;
 use crate::slash::{Change, Line, Local, Place, Request};
 
 impl ChannelView {
@@ -93,8 +94,7 @@ impl ChannelView {
         if let Some(cleared) = self.draft.sent(cx) {
             cx.emit(ChannelEvent::SaveDraft(cleared));
         }
-        self.composer
-            .update(cx, |composer, cx| composer.set_value("", window, cx));
+        self.composer.set_text("", window, cx);
         self.draft_len = 0;
         cx.notify();
     }

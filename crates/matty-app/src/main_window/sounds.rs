@@ -42,7 +42,7 @@ pub(super) fn with_local_sounds(
     app: matty_notify::AppState,
     cx: &gpui_kit::App,
 ) -> matty_notify::AppState {
-    let settings = crate::settings::SettingsStore::global(cx).read(cx).get();
+    let settings = crate::settings::get(cx);
     let sound = |name: &Option<String>| name.as_deref().map(|name| Sound::from_prop(Some(name)));
     matty_notify::AppState {
         direct_sound: sound(&settings.direct_sound),
@@ -59,10 +59,7 @@ pub(crate) fn play(sound: Sound, cx: &gpui_kit::App) {
     if crate::preview::enabled() {
         return;
     }
-    let style = crate::settings::SettingsStore::global(cx)
-        .read(cx)
-        .get()
-        .sound_style();
+    let style = crate::settings::get(cx).sound_style();
     matty_notify::play_sound(sound, style);
 }
 
@@ -70,9 +67,7 @@ impl MainWindow {
     /// Turns the Mattermost apps' sounds on or off, and plays the chosen
     /// sound the new way, as choosing a sound does.
     pub(super) fn choose_sound_style(&mut self, mattermost: bool, cx: &mut Context<Self>) {
-        self.settings.update(cx, |store, cx| {
-            store.update(cx, |s| s.mattermost_sounds = mattermost)
-        });
+        crate::settings::change(cx, |s| s.mattermost_sounds = mattermost);
         play(
             Sound::from_prop(Some(&chosen(self.notify_props.as_ref()))),
             cx,
@@ -90,8 +85,7 @@ impl MainWindow {
         if let Some(value) = &value {
             play(Sound::from_prop(Some(value)), cx);
         }
-        self.settings
-            .update(cx, |store, cx| store.update(cx, |s| set(s, value)));
+        crate::settings::change(cx, |s| set(s, value));
     }
 
     /// Saves and plays the sound picked in Settings.

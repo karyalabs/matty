@@ -9,6 +9,7 @@ use gpui_kit::{
     SharedString, Styled as _, Window, div,
 };
 
+use crate::fields::TextEntity as _;
 use crate::style::{col, outline, primary};
 use crate::t;
 use crate::ui::{
@@ -122,8 +123,7 @@ impl FlagView {
             );
             reason.set_value(None, window, cx);
         });
-        self.comment
-            .update(cx, |comment, cx| comment.set_value("", window, cx));
+        self.comment.set_text("", window, cx);
         self.handle.open(window, cx);
         cx.notify();
     }

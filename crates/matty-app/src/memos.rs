@@ -6,13 +6,13 @@
 
 use gpui_kit::base::v_flex;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::settings::SettingsStore;
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{self, TypeStyleExt as _, col, ghost, ghost_sm, id, outline, primary};
 use crate::t;
 use crate::ui::{
@@ -183,13 +183,12 @@ impl MemoDialog {
     ) {
         self.open(window, cx);
         self.channel = Some(channel_id.to_string());
-        self.input.update(cx, |input, cx| {
-            input.set_value(t!("memo-channel-text", name = name.to_string()), window, cx)
-        });
+        self.input
+            .set_text(t!("memo-channel-text", name = name.to_string()), window, cx);
     }
 
     fn set(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value().trim().to_string();
+        let text = self.input.typed(cx);
         if text.is_empty() {
             return;
         }
@@ -206,16 +205,13 @@ impl MemoDialog {
         if replaced.is_some() {
             self.wait = WAITS[1];
         }
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                if let Some(old) = &replaced {
-                    settings.memos.retain(|kept| kept != old);
-                }
-                add(&mut settings.memos, memo)
-            })
+        crate::settings::change(cx, |settings| {
+            if let Some(old) = &replaced {
+                settings.memos.retain(|kept| kept != old);
+            }
+            add(&mut settings.memos, memo)
         });
-        self.input
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.input.set_text("", window, cx);
         self.handle.close(window, cx);
         cx.emit(MemosChanged);
     }
@@ -242,9 +238,7 @@ impl MemoDialog {
         self.wait = AT_TIME;
         self.repeat = memo.repeat;
         self.channel = memo.channel_id.clone();
-        self.input.update(cx, |input, cx| {
-            input.set_value(memo.text.clone(), window, cx)
-        });
+        self.input.set_text(memo.text.clone(), window, cx);
         self.editing = Some(memo.clone());
         self.focus_input = true;
         cx.notify();
@@ -252,8 +246,7 @@ impl MemoDialog {
 
     fn stop_changing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing = None;
-        self.input
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.input.set_text("", window, cx);
         self.wait = WAITS[1];
         self.repeat = None;
         cx.notify();
@@ -261,9 +254,7 @@ impl MemoDialog {
 
     fn remove(&mut self, memo: &Memo, cx: &mut Context<Self>) {
         let memo = memo.clone();
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| settings.memos.retain(|kept| *kept != memo))
-        });
+        crate::settings::change(cx, |settings| settings.memos.retain(|kept| *kept != memo));
         cx.emit(MemosChanged);
         cx.notify();
     }
@@ -272,13 +263,11 @@ impl MemoDialog {
 impl Render for MemoDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_input {
-            self.focus_input = false;
-            let focus = self.input.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        if std::mem::take(&mut self.focus_input) {
+            self.input.focus_soon(window, cx);
         }
         let empty = self.input.read(cx).value().trim().is_empty();
-        let settings = SettingsStore::global(cx).read(cx).get();
+        let settings = crate::settings::get(cx);
         let clock = settings.clock;
         let now = crate::clock::now();
         let waiting: Vec<Memo> = settings.memos.clone();

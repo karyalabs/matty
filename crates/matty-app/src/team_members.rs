@@ -4,11 +4,12 @@
 
 use gpui_icons::LucideIcon;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _,
+    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _,
 };
 
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::profile::UserProfile;
 use crate::style::{
     self, TypeStyleExt as _, col, ghost_icon, ghost_sm, id, metrics, muted_icon, outline, scaled,
@@ -133,8 +134,7 @@ impl TeamMembersView {
         self.group_synced = false;
         self.group = None;
         self.editable = false;
-        self.search
-            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.search.set_text("", window, cx);
         self.handle.open(window, cx);
         self.focus_search = true;
         cx.notify();
@@ -321,12 +321,10 @@ impl TeamMembersView {
 impl Render for TeamMembersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_search {
-            self.focus_search = false;
-            let focus = self.search.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        if std::mem::take(&mut self.focus_search) {
+            self.search.focus_soon(window, cx);
         }
-        let query = self.search.read(cx).value().trim().to_string();
+        let query = self.search.typed(cx);
         let matches = self.matches(cx);
         let rows: Vec<_> = matches
             .iter()

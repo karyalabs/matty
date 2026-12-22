@@ -1201,10 +1201,8 @@ mod tests {
     fn init(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| {
             crate::init_for_tests(cx);
-            crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
-                store.update(cx, |settings| {
-                    settings.issue_link = "https://example.com/new?title={title}".into();
-                })
+            crate::settings::change(cx, |settings| {
+                settings.issue_link = "https://example.com/new?title={title}".into();
             });
             let replies = crate::saved_replies::SavedReplies::new(Rc::new(|_, _, _| {}));
             cx.set_global(replies);

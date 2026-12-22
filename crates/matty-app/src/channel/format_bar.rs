@@ -17,7 +17,6 @@ use gpui_kit::{
 use super::composer_box::{Section, Tool};
 use super::{ChannelCommand, unwrap_selection};
 use crate::menu_commands;
-use crate::settings::SettingsStore;
 use crate::style::{self, ghost_icon, metrics, scaled};
 use crate::t;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant, style_button};
@@ -241,7 +240,7 @@ pub(crate) fn clean_link(pasted: &str) -> Option<String> {
 
 /// Whether pasted links lose their tracking parameters: the setting.
 pub(crate) fn cleans_links(cx: &App) -> bool {
-    SettingsStore::try_global(cx).is_none_or(|store| store.read(cx).get().clean_links)
+    crate::settings::get(cx).clean_links
 }
 
 /// Pastes a web address without its tracking parameters (see
@@ -463,7 +462,7 @@ fn code_line(line: &str) -> bool {
 
 /// Whether pasted code becomes a code block: the setting.
 fn fences_code(cx: &App) -> bool {
-    SettingsStore::try_global(cx).is_none_or(|store| store.read(cx).get().paste_code_blocks)
+    crate::settings::get(cx).paste_code_blocks
 }
 
 /// Pastes code as a fenced block on lines of its own (see

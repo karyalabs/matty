@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::channel::{Post, PostStatus};
 use crate::menu_commands;
-use crate::settings::SettingsStore;
 use crate::style::id;
 use crate::t;
 use crate::ui::menu::MenuItem;
@@ -238,10 +237,7 @@ impl Nudges {
 
 /// When the reminder waiting on this post is due, if one is.
 pub fn due(post_id: &str, cx: &App) -> Option<i64> {
-    let store = SettingsStore::try_global(cx)?;
-    store
-        .read(cx)
-        .get()
+    crate::settings::get(cx)
         .nudges
         .iter()
         .find(|nudge| nudge.post_id == post_id)
@@ -250,28 +246,19 @@ pub fn due(post_id: &str, cx: &App) -> Option<i64> {
 
 /// Whether `post_id` waits for a reply.
 pub fn armed(post_id: &str, cx: &App) -> bool {
-    SettingsStore::try_global(cx).is_some_and(|store| {
-        store
-            .read(cx)
-            .get()
-            .nudges
-            .iter()
-            .any(|nudge| nudge.post_id == post_id)
-    })
+    crate::settings::get(cx)
+        .nudges
+        .iter()
+        .any(|nudge| nudge.post_id == post_id)
 }
 
 /// Stops waiting for a reply to `post_id`.
 pub fn cancel(post_id: &str, cx: &mut App) {
-    let Some(store) = SettingsStore::try_global(cx) else {
-        return;
-    };
     if !armed(post_id, cx) {
         return;
     }
     let post_id = post_id.to_string();
-    store.update(cx, |store, cx| {
-        store.update(cx, |s| s.nudges.retain(|nudge| nudge.post_id != post_id))
-    });
+    crate::settings::change(cx, |s| s.nudges.retain(|nudge| nudge.post_id != post_id));
 }
 
 /// Whether a message from `author_id` in `channel_id`, in the thread
@@ -295,9 +282,8 @@ pub fn add(nudges: &mut Vec<Nudge>, nudge: Nudge) {
 /// The user's default reminder time (#1625), tomorrow at 9:00 unless they
 /// chose another; one not on offer `now` (Monday, on a Sunday) is tomorrow.
 pub fn default_after(now: &jiff::Zoned, cx: &App) -> After {
-    let chosen = SettingsStore::try_global(cx)
-        .and_then(|store| After::from_key(&store.read(cx).get().nudge_default))
-        .unwrap_or(After::TomorrowMorning);
+    let chosen =
+        After::from_key(&crate::settings::get(cx).nudge_default).unwrap_or(After::TomorrowMorning);
     if After::offered(now).contains(&chosen) {
         chosen
     } else {

@@ -40,6 +40,7 @@ pub mod embeds;
 pub mod emoji;
 pub mod emoji_manager;
 pub mod fd_limit;
+pub mod fields;
 pub mod file_preview;
 pub mod file_rename;
 pub mod find_bar;
@@ -926,7 +927,7 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
 pub const APP_ID: &str = "dev.arya.matty";
 
 fn window_options(cx: &App) -> WindowOptions {
-    let saved = SettingsStore::global(cx).read(cx).get().window;
+    let saved = crate::settings::get(cx).window;
     let bounds = match saved {
         Some(geometry) => {
             let bounds = Bounds::new(
@@ -973,7 +974,7 @@ fn window_options(cx: &App) -> WindowOptions {
 /// windowed size and goes full screen once drawn: X11 ignores full screen
 /// asked for at creation.
 fn reopen_full_screen(window: &mut Window, cx: &App) {
-    let saved = SettingsStore::global(cx).read(cx).get().window;
+    let saved = crate::settings::get(cx).window;
     if saved.is_some_and(|geometry| geometry.fullscreen) {
         window.on_next_frame(|window, _| {
             if !window.is_fullscreen() {
@@ -1027,7 +1028,7 @@ fn expect_opened<V: 'static>(opened: Task<gpui_kit::Result<WindowHandle<V>>>, cx
 /// as the Mattermost desktop app does.
 fn start_minimized_at_login(window: &Window, cx: &App) {
     let asked = AT_LOGIN.load(std::sync::atomic::Ordering::Relaxed)
-        && SettingsStore::global(cx).read(cx).get().launch_minimized;
+        && crate::settings::get(cx).launch_minimized;
     if !asked {
         return;
     }
@@ -1064,13 +1065,13 @@ pub(crate) fn toggle_dark_mode(cx: &mut App) {
         ThemeMode::Dark => ThemeChoice::Light,
         ThemeMode::Light => ThemeChoice::Dark,
     };
-    store.update(cx, |store, cx| store.update(cx, |s| s.theme = choice));
+    crate::settings::change(cx, |s| s.theme = choice);
 }
 
 /// Applies the theme choice from settings, following the OS when it is
 /// `System`, and the text scale and zoom.
 pub(crate) fn apply_theme(window: &Window, cx: &mut App) {
-    let settings = SettingsStore::global(cx).read(cx).get().clone();
+    let settings = crate::settings::get(cx).clone();
     let choice = settings.theme;
     let mode = match choice {
         ThemeChoice::Light => ThemeMode::Light,

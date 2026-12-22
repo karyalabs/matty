@@ -8,6 +8,7 @@ use std::time::Duration;
 use gpui_kit::{App, Entity, Global, SharedString, Window};
 
 use crate::attachments::{AttachmentStatus, Upload, UploadTray};
+use crate::fields::TextEntity as _;
 use crate::ui::composer::ComposerState;
 
 /// How long typing pauses before the draft is saved.
@@ -323,7 +324,7 @@ impl ComposerDraft {
         // The caret lands at the end of the text. Without a window the text
         // is already right (see `switches_quietly`).
         if let Some(window) = window {
-            composer.update(cx, |composer, cx| composer.set_value(kept.text, window, cx));
+            composer.set_text(kept.text, window, cx);
         }
     }
 }

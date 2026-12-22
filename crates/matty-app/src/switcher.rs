@@ -578,7 +578,7 @@ impl Switcher {
             // Channels that ask before a send stay out: the copy goes
             // without asking (#1737).
             Some(Pick::AlsoSend(from)) => {
-                let settings = crate::settings::SettingsStore::global(cx).read(cx).get();
+                let settings = crate::settings::get(cx);
                 items.retain(|item| item.value != *from && !settings.guards(&item.value))
             }
             _ => {}
@@ -594,7 +594,7 @@ impl Switcher {
         }
         // "ada: running late" sends without going there (#1702).
         if self.forwarding.is_none() {
-            let settings = crate::settings::SettingsStore::global(cx).read(cx).get();
+            let settings = crate::settings::get(cx);
             let secret = settings.secret_check;
             if let Some((row, text)) = send_target(&query, &self.model, |id| settings.guards(id))
                 && !(secret && crate::channel::mentions_secret(&text))
@@ -636,7 +636,7 @@ impl Switcher {
         // Pinned searches, one Enter from running (#1592).
         if self.forwarding.is_none() {
             let (pinned, recent) = {
-                let settings = crate::settings::SettingsStore::global(cx).read(cx).get();
+                let settings = crate::settings::get(cx);
                 (
                     settings
                         .pinned_searches
@@ -969,7 +969,7 @@ impl Switcher {
                             .child(style::with_presence(
                                 crate::avatars::small(
                                     id!("switcher.avatar.{id}"),
-                                    &name,
+                                    name,
                                     person,
                                     cx,
                                 )

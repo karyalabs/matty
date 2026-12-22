@@ -512,8 +512,7 @@ pub fn preview_muted(embed: &Embed, cx: &gpui_kit::App) -> bool {
         Embed::Image(image) => &image.url,
         Embed::Attachment(_) | Embed::Permalink(_) => return false,
     };
-    crate::settings::SettingsStore::try_global(cx)
-        .is_some_and(|store| store.read(cx).get().preview_muted(url))
+    crate::settings::get(cx).preview_muted(url)
 }
 
 /// `post`'s embeds the user still wants to see.

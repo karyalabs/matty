@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use crate::actions::shortcut_for;
 use crate::main_window::settings_pages::choices;
-use crate::settings::{Settings, SettingsStore, ThemeChoice, ThemeSource};
+use crate::settings::{Settings, ThemeChoice, ThemeSource};
 use crate::style::{self, TypeStyleExt as _, col, outline, outline_sm, primary, row};
 use crate::t;
 use crate::ui::{
@@ -113,8 +113,7 @@ fn mode_row(settings: &Settings) -> Option<Item> {
                         "dark" => ThemeChoice::Dark,
                         _ => ThemeChoice::System,
                     };
-                    SettingsStore::global(cx)
-                        .update(cx, |store, cx| store.update(cx, |s| s.theme = choice));
+                    crate::settings::change(cx, |s| s.theme = choice);
                 },
             )),
     )
@@ -145,7 +144,7 @@ impl WelcomeView {
 impl Render for WelcomeView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        let rows: Vec<Item> = mode_row(SettingsStore::global(cx).read(cx).get())
+        let rows: Vec<Item> = mode_row(crate::settings::get(cx))
             .into_iter()
             .chain(self.notifications_row(cx))
             .collect();

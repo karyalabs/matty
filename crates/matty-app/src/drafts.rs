@@ -89,9 +89,7 @@ pub(crate) fn put_aside(
         message,
         at,
     };
-    store.update(cx, |store, cx| {
-        store.update(cx, |settings| set_aside(&mut settings.drafts_aside, draft))
-    });
+    crate::settings::change(cx, |settings| set_aside(&mut settings.drafts_aside, draft));
 }
 
 /// Takes the draft set aside at `at` back out.

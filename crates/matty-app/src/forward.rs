@@ -2,10 +2,11 @@
 //! an optional comment to send above the quoted card, as the webapp asks.
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, Focusable as _, IntoElement,
-    ParentElement as _, Render, SharedString, Window,
+    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
+    SharedString, Window,
 };
 
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{actions_row, col, outline, primary};
 use crate::t;
 use crate::ui::{
@@ -98,8 +99,7 @@ impl ForwardView {
             server: None,
             more: Vec::new(),
         });
-        self.comment
-            .update(cx, |comment, cx| comment.set_value("", window, cx));
+        self.comment.set_text("", window, cx);
         self.handle.open(window, cx);
         self.focus_comment = true;
         cx.notify();
@@ -177,10 +177,8 @@ pub fn message(comment: &str, link: &str) -> String {
 impl Render for ForwardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_comment {
-            self.focus_comment = false;
-            let focus = self.comment.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        if std::mem::take(&mut self.focus_comment) {
+            self.comment.focus_soon(window, cx);
         }
         let title = self.target.as_ref().map_or_else(
             || t!("forward-title-unknown"),

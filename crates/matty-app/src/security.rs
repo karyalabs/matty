@@ -7,15 +7,16 @@ use std::sync::Arc;
 use base64::Engine as _;
 use gpui_kit::base::v_flex;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _,
+    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _,
 };
 use matty_api::{
     AccessToken, MfaSecret,
     models::{OAuthApp, Session},
 };
 
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{
     self, TypeStyleExt as _, col, ghost, ghost_sm, id, outline, outline_sm, primary, row,
 };
@@ -309,11 +310,9 @@ impl SecurityView {
         self.mfa_required = mfa.is_some_and(|(_, required)| required);
         self.mfa_error = None;
         self.mfa_busy = false;
-        self.mfa_code
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.mfa_code.set_text("", window, cx);
         self.tokens = tokens.then(Tokens::default);
-        self.token_description
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.token_description.set_text("", window, cx);
         self.deactivation = Deactivation::Idle;
         self.mfa_only = false;
         self.clear(window, cx);
@@ -449,8 +448,7 @@ impl SecurityView {
             .map(|png| Arc::new(gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png)));
         self.mfa = Some(Mfa::SettingUp { secret, qr });
         self.mfa_busy = false;
-        let focus = self.mfa_code.read(cx).focus_handle(cx);
-        window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        self.mfa_code.focus_soon(window, cx);
         cx.notify();
     }
 
@@ -470,8 +468,7 @@ impl SecurityView {
             Ok(on) => {
                 self.mfa = Some(if on { Mfa::On } else { Mfa::Off });
                 self.mfa_error = None;
-                self.mfa_code
-                    .update(cx, |input, cx| input.set_value("", window, cx));
+                self.mfa_code.set_text("", window, cx);
                 // Set up as the server required: nothing more to do here.
                 if on && self.mfa_only {
                     self.dialog.close(window, cx);
@@ -507,8 +504,7 @@ impl SecurityView {
                 if let Some(created) = answer.created {
                     tokens.created = Some(created);
                     tokens.creating = false;
-                    self.token_description
-                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.token_description.set_text("", window, cx);
                 }
             }
             Err(error) => tokens.error = Some(error),
@@ -523,13 +519,12 @@ impl SecurityView {
         tokens.creating = true;
         tokens.created = None;
         tokens.error = None;
-        let focus = self.token_description.read(cx).focus_handle(cx);
-        window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        self.token_description.focus_soon(window, cx);
         cx.notify();
     }
 
     fn create_token(&mut self, cx: &mut Context<Self>) {
-        let description = self.token_description.read(cx).value().trim().to_string();
+        let description = self.token_description.typed(cx);
         let Some(tokens) = self.tokens.as_mut() else {
             return;
         };
@@ -547,8 +542,7 @@ impl SecurityView {
             tokens.creating = false;
             tokens.error = None;
         }
-        self.token_description
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.token_description.set_text("", window, cx);
         cx.notify();
     }
 
@@ -803,7 +797,7 @@ impl SecurityView {
     }
 
     fn turn_on_mfa(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let code = self.mfa_code.read(cx).value().trim().to_string();
+        let code = self.mfa_code.typed(cx);
         if self.mfa_busy || code.is_empty() || !matches!(self.mfa, Some(Mfa::SettingUp { .. })) {
             return;
         }
@@ -832,8 +826,7 @@ impl SecurityView {
         self.mfa = Some(Mfa::Off);
         self.mfa_error = None;
         self.mfa_busy = false;
-        self.mfa_code
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.mfa_code.set_text("", window, cx);
         cx.notify();
     }
 
@@ -949,7 +942,7 @@ impl SecurityView {
 
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for input in [&self.current, &self.new, &self.confirm] {
-            input.update(cx, |input, cx| input.set_value("", window, cx));
+            input.set_text("", window, cx);
         }
     }
 
@@ -1295,8 +1288,7 @@ impl Render for SecurityView {
         let element = dialog("security", &self.dialog, popup, window, cx);
         if self.focus_first && self.dialog.is_open() {
             self.focus_first = false;
-            let focus = self.current.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+            self.current.focus_soon(window, cx);
         }
         div().child(element)
     }

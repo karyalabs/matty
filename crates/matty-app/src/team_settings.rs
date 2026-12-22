@@ -3,11 +3,12 @@
 //! its invite link.
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, StyledImage as _, Window,
-    div, prelude::FluentBuilder as _,
+    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, StyledImage as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, col, ghost, ghost_sm, outline, outline_sm, primary, row,
 };
@@ -174,11 +175,11 @@ impl TeamSettingsView {
     }
 
     fn name(&self, cx: &App) -> String {
-        self.name.read(cx).value().trim().to_string()
+        self.name.typed(cx)
     }
 
     fn description(&self, cx: &App) -> String {
-        self.description.read(cx).value().trim().to_string()
+        self.description.typed(cx)
     }
 
     /// The typed domains as the server keeps them: lowercase, without a
@@ -356,10 +357,8 @@ impl TeamSettingsView {
 impl Render for TeamSettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_name {
-            self.focus_name = false;
-            let focus = self.name.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        if std::mem::take(&mut self.focus_name) {
+            self.name.focus_soon(window, cx);
         }
         let name_len = self.name(cx).chars().count();
         let description_len = self.description(cx).chars().count();

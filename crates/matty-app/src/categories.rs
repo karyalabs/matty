@@ -2,11 +2,12 @@
 //! category, rename one, or confirm deleting one.
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, Focusable as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Window, div,
 };
 
 use crate::confirm::Confirm;
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{actions_row, outline, primary};
 use crate::t;
 use crate::ui::{
@@ -122,9 +123,7 @@ impl CategoryDialogs {
         cx: &mut Context<Self>,
     ) {
         self.naming = Some(naming);
-        self.input.update(cx, |input, cx| {
-            input.set_value(name.to_string(), window, cx)
-        });
+        self.input.set_text(name.to_string(), window, cx);
         self.name.open(window, cx);
         self.focus_input = true;
         cx.notify();
@@ -185,8 +184,7 @@ impl CategoryDialogs {
         let element = dialog("category.name", &self.name, popup, window, cx);
         if self.focus_input && self.name.is_open() {
             self.focus_input = false;
-            let focus = self.input.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+            self.input.focus_soon(window, cx);
         }
         element
     }

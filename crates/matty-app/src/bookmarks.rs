@@ -12,14 +12,15 @@
 
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use matty_api::models::{BookmarkKind, ChannelBookmark};
 
 use crate::attachments::{Upload, UploadSource};
 use crate::confirm::Confirm;
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, col, id, metrics, muted_icon, outline, primary, row,
     scaled,
@@ -320,8 +321,7 @@ impl BookmarkEditor {
     /// named after it.
     pub fn open_file(&mut self, file: Upload, window: &mut Window, cx: &mut Context<Self>) {
         self.open(None, window, cx);
-        self.name
-            .update(cx, |input, cx| input.set_value(&file.name, window, cx));
+        self.name.set_text(&file.name, window, cx);
         self.file = Some(file);
         cx.notify();
     }
@@ -345,12 +345,9 @@ impl BookmarkEditor {
             ),
             None => Default::default(),
         };
-        self.name
-            .update(cx, |input, cx| input.set_value(&name, window, cx));
-        self.link
-            .update(cx, |input, cx| input.set_value(&link, window, cx));
-        self.emoji
-            .update(cx, |input, cx| input.set_value(&emoji, window, cx));
+        self.name.set_text(&name, window, cx);
+        self.link.set_text(&link, window, cx);
+        self.emoji.set_text(&emoji, window, cx);
         self.editing = bookmark;
         self.file = None;
         self.tried = false;
@@ -425,8 +422,7 @@ impl Render for BookmarkEditor {
             } else {
                 &self.link
             };
-            let focus = first.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+            first.focus_soon(window, cx);
         }
         let (name, link, _) = self.values(cx);
         let bad_link = self.tried && link.is_none() && !self.is_file();

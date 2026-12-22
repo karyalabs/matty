@@ -3,9 +3,8 @@
 //! fields are sent, and a new email goes with the current password. The picture changes at once, apart from Save.
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, Focusable as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _,
+    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _,
 };
 use std::collections::HashMap;
 
@@ -13,6 +12,7 @@ use matty_api::ProfilePatch;
 use matty_api::models::ProfileField;
 use serde_json::Value;
 
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, col, ghost_sm, outline, outline_sm, primary, row,
 };
@@ -308,7 +308,7 @@ impl ProfileEditor {
             (&self.inputs.email, &fields.email),
             (&self.inputs.password, &String::new()),
         ] {
-            input.update(cx, |input, cx| input.set_value(value.clone(), window, cx));
+            input.set_text(value.clone(), window, cx);
         }
         self.before = fields;
         self.picture_error = None;
@@ -357,7 +357,7 @@ impl ProfileEditor {
                 "text" if !locked => {
                     let input = cx.new(|cx| InputState::new(window, cx));
                     let text = before.as_str().unwrap_or_default().to_string();
-                    input.update(cx, |input, cx| input.set_value(text, window, cx));
+                    input.set_text(text, window, cx);
                     self._attribute_subscriptions.push(cx.subscribe_in(
                         &input,
                         window,
@@ -410,9 +410,7 @@ impl ProfileEditor {
             .iter()
             .filter_map(|attribute| {
                 let now = match &attribute.control {
-                    AttributeControl::Text(input) => {
-                        Value::String(input.read(cx).value().trim().to_string())
-                    }
+                    AttributeControl::Text(input) => Value::String(input.typed(cx)),
                     AttributeControl::Choice(state) if attribute.multiple => Value::Array(
                         state
                             .read(cx)
@@ -598,9 +596,7 @@ impl ProfileEditor {
         }
         self.dialog.close(window, cx);
         // Not kept around once sent.
-        self.inputs
-            .password
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.inputs.password.set_text("", window, cx);
         if let Some(patch) = patch {
             cx.emit(ProfileSaved(patch));
         }
@@ -862,8 +858,7 @@ impl Render for ProfileEditor {
             .flatten()
             .next();
             if let Some(input) = first {
-                let focus = input.read(cx).focus_handle(cx);
-                window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+                input.focus_soon(window, cx);
             }
         }
         div().child(element)

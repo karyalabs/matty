@@ -12,11 +12,12 @@ use matty_sync::{ChangeSet, Command, CommandError};
 use super::MainWindow;
 use super::switch_tests::{launch_with_engine, posts};
 use crate::channel::{ChannelEvent, ChannelView};
+use crate::fields::TextEntity as _;
 use crate::live::Live;
 use crate::live::tests::{channel, section, team};
 use crate::popout::{Host, PopOutView, Target};
 use crate::right_pane::RightPaneEvent;
-use crate::settings::{SavedAccount, Settings, SettingsStore};
+use crate::settings::{SavedAccount, Settings};
 
 const HERE: &str = "http://localhost";
 const ELSEWHERE: &str = "http://elsewhere";
@@ -62,11 +63,9 @@ fn in_town(cx: &mut TestAppContext) -> (Entity<MainWindow>, &mut VisualTestConte
     // The queues outlive the test's window.
     std::mem::forget((_sender, _engine));
     view.update_in(cx, |this, window, cx| {
-        this.settings.update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                settings.account = Some(account(HERE));
-                settings.servers = vec![account(HERE), account(ELSEWHERE)];
-            })
+        crate::settings::change(cx, |settings| {
+            settings.account = Some(account(HERE));
+            settings.servers = vec![account(HERE), account(ELSEWHERE)];
         });
         for change in sidebar() {
             this.apply(&change, window, cx);
@@ -152,7 +151,7 @@ fn emit(view: &Entity<ChannelView>, event: ChannelEvent, cx: &mut VisualTestCont
 }
 
 fn settings(cx: &mut VisualTestContext) -> Settings {
-    cx.update(|_, cx| SettingsStore::global(cx).read(cx).get().clone())
+    cx.update(|_, cx| crate::settings::get(cx).clone())
 }
 
 fn muted(view: &Entity<ChannelView>, cx: &mut VisualTestContext) -> bool {
@@ -182,9 +181,7 @@ fn write(
 ) {
     let composer = view.read_with(cx, |view, _| view.composer_for_tests().clone());
     cx.cx
-        .update_window(window, |_, window, cx| {
-            composer.update(cx, |composer, cx| composer.set_value(text, window, cx))
-        })
+        .update_window(window, |_, window, cx| composer.set_text(text, window, cx))
         .unwrap();
 }
 

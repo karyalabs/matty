@@ -22,6 +22,7 @@ use gpui_kit::{
 use super::MainWindow;
 use super::settings_pages::{Section, section_list};
 use crate::actions::{self, CloseWindow, FocusSearch};
+use crate::fields::TextEntity as _;
 use crate::settings::{SettingsChanged, SettingsStore};
 use crate::style::{self, TypeStyleExt as _, col, metrics, muted_icon, row, scaled};
 use crate::t;
@@ -298,8 +299,7 @@ impl SettingsView {
         self.section = section;
         self.selects.goto = None;
         if !self.query(cx).is_empty() {
-            self.search
-                .update(cx, |search, cx| search.set_value("", window, cx));
+            self.search.set_text("", window, cx);
         }
         cx.notify();
     }
@@ -359,8 +359,7 @@ impl SettingsView {
         if self.sections_open {
             self.sections_open = false;
         } else if !self.query(cx).is_empty() {
-            self.search
-                .update(cx, |search, cx| search.set_value("", window, cx));
+            self.search.set_text("", window, cx);
         } else {
             return false;
         }
@@ -385,7 +384,7 @@ impl SettingsView {
     }
 
     fn footer(&self, theme: &UiTheme, cx: &App) -> impl IntoElement {
-        let settings = SettingsStore::global(cx).read(cx).get();
+        let settings = crate::settings::get(cx);
         let signed_in = settings.account.as_ref().map(|account| {
             let host = crate::live::url_host(&account.server).to_owned();
             let name = if account.display_name.is_empty() {

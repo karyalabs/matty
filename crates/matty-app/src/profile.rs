@@ -1120,11 +1120,7 @@ fn mention_lists_row(
     if username.is_empty() {
         return None;
     }
-    let lists = crate::settings::SettingsStore::try_global(cx)?
-        .read(cx)
-        .get()
-        .mention_lists
-        .clone();
+    let lists = crate::settings::get(cx).mention_lists.clone();
     if lists.is_empty() {
         return None;
     }
@@ -1160,22 +1156,17 @@ fn mention_lists_row(
 
 /// Puts `username` on the mention list called `name`, or takes them off.
 fn set_in_list(name: &str, username: &str, on: bool, cx: &mut App) {
-    let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
-        return;
-    };
-    store.update(cx, |store, cx| {
-        store.update(cx, |settings| {
-            if let Some(list) = settings
-                .mention_lists
-                .iter_mut()
-                .find(|list| list.name == name)
-            {
-                list.people.retain(|person| person != username);
-                if on && list.people.len() < crate::settings::MENTION_LIST_PEOPLE_MAX {
-                    list.people.push(username.to_string());
-                }
+    crate::settings::change(cx, |settings| {
+        if let Some(list) = settings
+            .mention_lists
+            .iter_mut()
+            .find(|list| list.name == name)
+        {
+            list.people.retain(|person| person != username);
+            if on && list.people.len() < crate::settings::MENTION_LIST_PEOPLE_MAX {
+                list.people.push(username.to_string());
             }
-        })
+        }
     });
 }
 
@@ -1193,9 +1184,7 @@ pub fn people_with_own_choices(cx: &App) -> Vec<String> {
     people.extend(crate::people_lists::OnlineWatch::people(cx));
     people.extend(crate::hidden_users::people(cx));
     people.extend(crate::user_notes::person_notes(cx).into_keys());
-    if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
-        people.extend(store.read(cx).get().quiet_people.iter().cloned());
-    }
+    people.extend(crate::settings::get(cx).quiet_people.iter().cloned());
     people.sort();
     people.dedup();
     people
@@ -1251,14 +1240,10 @@ pub fn person_choices(user_id: &str, cx: &App) -> Vec<PersonChoice> {
 /// Whether `user_id`'s channel messages don't notify on this computer
 /// (#1740).
 pub fn quiet(user_id: &str, cx: &App) -> bool {
-    crate::settings::SettingsStore::try_global(cx).is_some_and(|store| {
-        store
-            .read(cx)
-            .get()
-            .quiet_people
-            .iter()
-            .any(|id| id == user_id)
-    })
+    crate::settings::get(cx)
+        .quiet_people
+        .iter()
+        .any(|id| id == user_id)
 }
 
 /// Quiets `user_id` in channels, or not. Quieted and VIP exclude each
@@ -1267,17 +1252,12 @@ fn set_quiet(user_id: &str, on: bool, cx: &mut App) {
     if on && crate::people_lists::Vips::has(user_id, cx) {
         crate::people_lists::Vips::set(user_id, false, cx);
     }
-    let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
-        return;
-    };
     let id = user_id.to_string();
-    store.update(cx, |store, cx| {
-        store.update(cx, |settings| {
-            settings.quiet_people.retain(|other| *other != id);
-            if on {
-                settings.quiet_people.push(id);
-            }
-        })
+    crate::settings::change(cx, |settings| {
+        settings.quiet_people.retain(|other| *other != id);
+        if on {
+            settings.quiet_people.push(id);
+        }
     });
 }
 

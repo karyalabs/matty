@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use super::MainWindow;
 use crate::fonts::{self, AddError};
-use crate::settings::{Settings, SettingsStore};
+use crate::settings::Settings;
 use crate::style::{self, MONO, SANS, TypeStyleExt as _, outline_sm};
 use crate::t;
 use crate::ui::{
@@ -78,7 +78,7 @@ fn shown(role: Role, settings: &Settings, cx: &gpui_kit::App) -> SharedString {
 }
 
 fn menu(role: Role, window: &mut Window, cx: &mut Context<MainWindow>) -> Entity<SelectState> {
-    let settings = SettingsStore::global(cx).read(cx).get().clone();
+    let settings = crate::settings::get(cx).clone();
     let value = shown(role, &settings, cx);
     let options = items(role, cx);
     let state = cx.new(|cx| {
@@ -88,19 +88,17 @@ fn menu(role: Role, window: &mut Window, cx: &mut Context<MainWindow>) -> Entity
         state.set_loading(loading, cx);
         state
     });
-    cx.subscribe(&state, move |this, _, event: &SelectEvent, cx| {
+    cx.subscribe(&state, move |_, _, event: &SelectEvent, cx| {
         let SelectEvent::Change(Some(family)) = event else {
             return;
         };
         let wanted = (family.as_ref() != role.default_family()).then(|| family.to_string());
-        this.settings.update(cx, |store, cx| {
-            store.update(cx, |s| {
-                let setting = role.setting(s);
-                if *setting != wanted {
-                    *setting = wanted;
-                    super::style_library::fonts_changed(s);
-                }
-            })
+        crate::settings::change(cx, |s| {
+            let setting = role.setting(s);
+            if *setting != wanted {
+                *setting = wanted;
+                super::style_library::fonts_changed(s);
+            }
         });
     })
     .detach();
@@ -188,15 +186,13 @@ impl MainWindow {
                     Ok((family, monospace)) => {
                         this.font_error = None;
                         let family = family.to_string();
-                        this.settings.update(cx, |store, cx| {
-                            store.update(cx, |s| {
-                                if monospace {
-                                    s.code_font = Some(family);
-                                } else {
-                                    s.ui_font = Some(family);
-                                }
-                                super::style_library::fonts_changed(s);
-                            })
+                        crate::settings::change(cx, |s| {
+                            if monospace {
+                                s.code_font = Some(family);
+                            } else {
+                                s.ui_font = Some(family);
+                            }
+                            super::style_library::fonts_changed(s);
                         });
                     }
                     Err(error) => {

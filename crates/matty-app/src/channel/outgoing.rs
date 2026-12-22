@@ -12,6 +12,7 @@ use super::{
 };
 use crate::attachments::{PostFile, SendGate};
 use crate::confirm::Confirm;
+use crate::fields::TextEntity as _;
 use crate::menu_commands;
 use crate::priority::{Choice, Features};
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
@@ -929,7 +930,7 @@ impl ChannelView {
             .unwrap_or_default();
         // Asked by the rule for channels others read (#1812): say why.
         let by_rule = self.model.as_ref().and_then(|model| {
-            let settings = crate::settings::SettingsStore::global(cx).read(cx).get();
+            let settings = crate::settings::get(cx);
             (!settings.guards(&model.id)).then_some(model)
         });
         let description = match by_rule {
@@ -1466,8 +1467,7 @@ impl ChannelView {
         if let Some(cleared) = self.draft.sent(cx) {
             cx.emit(ChannelEvent::SaveDraft(cleared));
         }
-        self.composer
-            .update(cx, |composer, cx| composer.set_value("", window, cx));
+        self.composer.set_text("", window, cx);
         self.draft_len = 0;
         cx.emit(ChannelEvent::SetDraftAside(text.to_string().into()));
         cx.notify();
@@ -1502,8 +1502,7 @@ impl ChannelView {
         if let Some(cleared) = self.draft.sent(cx) {
             cx.emit(ChannelEvent::SaveDraft(cleared));
         }
-        self.composer
-            .update(cx, |composer, cx| composer.set_value("", window, cx));
+        self.composer.set_text("", window, cx);
         self.draft_len = 0;
         cx.emit(ChannelEvent::HoldForOnline(body));
         cx.notify();
@@ -1747,14 +1746,10 @@ impl ChannelView {
             StatefulInteractiveElement as _, Styled as _,
         };
         let model = self.model.as_ref()?;
-        let on = crate::settings::SettingsStore::try_global(cx).is_some_and(|store| {
-            store
-                .read(cx)
-                .get()
-                .notes_on_composer
-                .iter()
-                .any(|id| *id == *model.id)
-        });
+        let on = crate::settings::get(cx)
+            .notes_on_composer
+            .iter()
+            .any(|id| *id == *model.id);
         if !on {
             return None;
         }
@@ -1851,12 +1846,7 @@ impl ChannelView {
         cx: &mut Context<Self>,
     ) {
         let text = self.composer.read(cx).value(cx);
-        if crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .get()
-            .secret_check
-            && mentions_secret(&text)
-        {
+        if crate::settings::get(cx).secret_check && mentions_secret(&text) {
             self.held_schedule = Some(at);
             self.secret_check.open(window, cx);
             return;
@@ -1890,8 +1880,7 @@ impl ChannelView {
             if let Some(cleared) = self.draft.sent(cx) {
                 cx.emit(ChannelEvent::SaveDraft(cleared));
             }
-            self.composer
-                .update(cx, |composer, cx| composer.set_value("", window, cx));
+            self.composer.set_text("", window, cx);
             self.draft_len = 0;
             self.schedule_weeks = 1;
             cx.emit(ChannelEvent::HoldUntil { text: body, at });
@@ -1913,8 +1902,7 @@ impl ChannelView {
         if let Some(cleared) = self.draft.sent(cx) {
             cx.emit(ChannelEvent::SaveDraft(cleared));
         }
-        self.composer
-            .update(cx, |composer, cx| composer.set_value("", window, cx));
+        self.composer.set_text("", window, cx);
         self.draft_len = 0;
         let priority = self.take_priority(cx);
         cx.emit(ChannelEvent::Schedule {

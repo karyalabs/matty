@@ -8,12 +8,13 @@ use std::sync::Arc;
 use gpui_icons::LucideIcon;
 use gpui_kit::base::v_flex;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, Global,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    App, AppContext as _, Context, Entity, EventEmitter, Global, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use matty_api::models::Group;
 
+use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::profile::UserProfile;
 use crate::style::{
     self, TypeStyleExt as _, col, id, metrics, muted_icon, outline, outline_sm, primary, scaled,
@@ -189,8 +190,7 @@ impl UserGroupsView {
     }
 
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.search
-            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.search.set_text("", window, cx);
         self.handle.open(window, cx);
         self.focus_search = true;
         cx.notify();
@@ -337,12 +337,10 @@ impl UserGroupsView {
 impl Render for UserGroupsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_search {
-            self.focus_search = false;
-            let focus = self.search.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        if std::mem::take(&mut self.focus_search) {
+            self.search.focus_soon(window, cx);
         }
-        let query = self.search.read(cx).value().trim().to_string();
+        let query = self.search.typed(cx);
         let matches = self.matches(cx);
         let rows: Vec<_> = matches
             .iter()
@@ -549,8 +547,7 @@ impl GroupEditorView {
                     if !this.handle_typed {
                         let suggested = handle_for(this.name.read(cx).value().as_ref());
                         this.setting_handle = true;
-                        this.handle_input
-                            .update(cx, |input, cx| input.set_value(suggested, window, cx));
+                        this.handle_input.set_text(suggested, window, cx);
                         this.setting_handle = false;
                     }
                     cx.notify();
@@ -581,8 +578,7 @@ impl GroupEditorView {
                             .find(|person| !this.is_picked(&person.user_id))
                     {
                         this.toggle(first, cx);
-                        this.search
-                            .update(cx, |search, cx| search.set_value("", window, cx));
+                        this.search.set_text("", window, cx);
                     }
                     cx.notify();
                 },
@@ -630,13 +626,10 @@ impl GroupEditorView {
             .unwrap_or_default();
         self.handle_typed = group.is_some();
         self.setting_handle = true;
-        self.name
-            .update(cx, |input, cx| input.set_value(name, window, cx));
-        self.handle_input
-            .update(cx, |input, cx| input.set_value(handle, window, cx));
+        self.name.set_text(name, window, cx);
+        self.handle_input.set_text(handle, window, cx);
         self.setting_handle = false;
-        self.search
-            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.search.set_text("", window, cx);
         self.original = members
             .iter()
             .map(|person| person.user_id.to_string())
@@ -696,7 +689,7 @@ impl GroupEditorView {
     }
 
     fn name_problem(&self, cx: &App) -> Option<SharedString> {
-        let name = self.name.read(cx).value().trim().to_string();
+        let name = self.name.typed(cx);
         if name.is_empty() {
             Some(t!("group-editor-name-empty"))
         } else if name.chars().count() > MAX_NAME {
@@ -707,7 +700,7 @@ impl GroupEditorView {
     }
 
     fn handle_problem(&self, cx: &App) -> Option<SharedString> {
-        let handle = self.handle_input.read(cx).value().trim().to_string();
+        let handle = self.handle_input.typed(cx);
         let group_id = self.group.as_ref().map(|group| group.id.as_str());
         handle_problem(&handle, group_id, UserGroups::read(cx))
     }
@@ -719,8 +712,8 @@ impl GroupEditorView {
             cx.notify();
             return;
         }
-        let display_name = self.name.read(cx).value().trim().to_string();
-        let name = self.handle_input.read(cx).value().trim().to_string();
+        let display_name = self.name.typed(cx);
+        let name = self.handle_input.typed(cx);
         let picked: Vec<String> = self
             .picked
             .iter()
@@ -843,10 +836,8 @@ impl GroupEditorView {
 impl Render for GroupEditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if self.focus_name {
-            self.focus_name = false;
-            let focus = self.name.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        if std::mem::take(&mut self.focus_name) {
+            self.name.focus_soon(window, cx);
         }
         let editing = self.group.is_some();
         let description = if self.confirm_archive {
@@ -858,7 +849,7 @@ impl Render for GroupEditorView {
             Some(group) => t!("group-editor-edit-title", name = group.display_name.clone()),
             None => t!("group-editor-create-title"),
         };
-        let handle_now = self.handle_input.read(cx).value().trim().to_string();
+        let handle_now = self.handle_input.typed(cx);
         let name_field = Field::new("group-editor.name", &self.name).label(t!("group-editor-name"));
         let name_field = match self.name_problem(cx).filter(|_| self.tried) {
             Some(problem) => name_field.error(problem),
