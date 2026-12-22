@@ -54,6 +54,7 @@ Fixed, Removed.
 - **Reply with a saved reply** brings the reply along from split view's second pane and from a pop-out window. The thread opened empty.
 - **Channel info** follows the channel you switch to. It could stay on the one before, with that channel's Mute and Leave.
 - In split view, the command palette lists and runs the commands of the pane you're in. In the second pane it had none.
+- After **Next unread** at the end of a channel, what you type goes to the message box. A space opened the next unread channel instead.
 - **Jump to date** starts on the calendar, so the arrow keys and Enter pick a day.
 
 ## [1.0.3] - 2026-12-22

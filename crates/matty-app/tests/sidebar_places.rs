@@ -349,6 +349,24 @@ fn next_unread_finishes_this_team_first(cx: &mut gpui_kit::TestAppContext) {
     }
 }
 
+/// After Next unread is clicked, a space is text and not another press.
+#[gpui_kit::test]
+fn typing_after_next_unread_goes_to_the_message_box(cx: &mut gpui_kit::TestAppContext) {
+    matty_app::preview::set("1".into());
+    cx.update(matty_app::test_support::init);
+    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let cx = &mut cx;
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    click(cx, "Next unread: town-square");
+    assert_eq!(current(cx), ["town-square"]);
+    cx.simulate_keystrokes("h i space t");
+    cx.run_until_parked();
+    assert_eq!(current(cx), ["town-square"]);
+}
+
 /// Recent mentions opens on the recent ones, with no count of what is left;
 /// Handled comes with the first mark and goes with the last.
 #[gpui_kit::test]

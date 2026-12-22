@@ -7211,7 +7211,13 @@ impl MainWindow {
                 }
             }
             ChannelEvent::OpenNextUnread => {
-                self.step_unread(crate::sidebar::Step::Next, window, cx)
+                self.step_unread(crate::sidebar::Step::Next, window, cx);
+                // The button would keep the focus and take the next Space
+                // as another press.
+                if !self.threads_open {
+                    self.channel
+                        .update(cx, |channel, cx| channel.focus_composer(window, cx));
+                }
             }
             ChannelEvent::SuggestPeople(term) => {
                 // The mistyped mention check (#1853) needs the whole
