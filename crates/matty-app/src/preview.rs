@@ -1773,7 +1773,7 @@ pub fn search_hints() -> crate::right_pane::SearchHints {
             .categories
             .into_iter()
             .flat_map(|c| c.rows)
-            .filter(|row| matches!(row.kind, ChannelKind::Public | ChannelKind::Private))
+            .filter(|row| !row.kind.is_direct())
             .map(|row| (row.name.clone(), row.name))
             .collect(),
         // Fixture posts have no timestamps.
@@ -2239,7 +2239,7 @@ pub fn share_pictures(cx: &mut gpui_kit::App) {
             .categories
             .iter()
             .flat_map(|category| &category.rows)
-            .filter(|row| matches!(row.kind, ChannelKind::Public | ChannelKind::Private))
+            .filter(|row| !row.kind.is_direct())
             .map(|row| (row.id.to_string(), row.name.to_string()))
             .collect(),
     );
@@ -2538,10 +2538,7 @@ fn thread_posts(channel: &ChannelModel, post_id: &str) -> Option<ThreadModel> {
             ..Default::default()
         });
     }
-    let direct = matches!(
-        channel.kind,
-        ChannelKind::Direct { .. } | ChannelKind::Group { .. }
-    );
+    let direct = channel.kind.is_direct();
     let replies = match post_id {
         "p2" => vec![reply(
             "r1",

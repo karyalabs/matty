@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use url::Url;
 
-use crate::{ApiError, Client, Fetched, models::FileInfo};
+use crate::{ApiError, Client, Fetched, Result, client::decode, models::FileInfo};
 
 /// Bytes handed to the connection between progress reports.
 const CHUNK: usize = 64 * 1024;
@@ -51,18 +51,43 @@ struct PublicLink {
     link: String,
 }
 
-impl Client {
+endpoints! {
     /// `POST files`: uploads one file, streaming it and calling `progress` as
     /// it goes, with sent bytes rising to the total. Dropping the future
     /// cancels the upload and closes its connection.
-    pub async fn upload_file(
-        &self,
-        upload: Upload,
-        progress: Progress,
-    ) -> Result<Uploaded, ApiError> {
-        self.upload_to("files", upload, progress).await
-    }
+    upload_file(upload: Upload, progress: Progress) -> Uploaded
+        = upload_to("files", upload, progress);
 
+    /// `GET files/{file_id}`: the file itself.
+    file(file_id: &str, etag: Option<&str>) -> Fetched = get_bytes("files/{file_id}", etag);
+
+    /// `GET files/{file_id}/thumbnail`: a small JPEG of an image.
+    file_thumbnail(file_id: &str, etag: Option<&str>) -> Fetched
+        = get_bytes("files/{file_id}/thumbnail", etag);
+
+    /// `GET files/{file_id}/preview`: an image scaled for the timeline.
+    file_preview(file_id: &str, etag: Option<&str>) -> Fetched
+        = get_bytes("files/{file_id}/preview", etag);
+
+    /// `GET files/{file_id}/info`.
+    file_info(file_id: &str) -> FileInfo = get("files/{file_id}/info");
+
+    /// `GET emoji/{emoji_id}/image`: a custom emoji's image.
+    emoji_image(emoji_id: &str, etag: Option<&str>) -> Fetched
+        = get_bytes("emoji/{emoji_id}/image", etag);
+
+    /// `GET teams/{team_id}/image`: a team's icon.
+    team_icon(team_id: &str, etag: Option<&str>) -> Fetched
+        = get_bytes("teams/{team_id}/image", etag);
+
+    /// `GET image?url=`: an outside image through the server's proxy. When
+    /// the server's proxy is off it redirects to the image, which is
+    /// [`ApiError::Redirected`] with the image's own URL.
+    proxied_image(url: &str) -> Fetched
+        = get_bytes_query("image", &[("url", url.to_owned())], None);
+}
+
+impl Client {
     /// `POST files?bookmark=true`: uploads a file for a channel's file
     /// bookmark (#226). The server keeps it for the bookmark rather than
     /// a post; its id goes in the bookmark's `file_id`.
@@ -70,7 +95,7 @@ impl Client {
         &self,
         upload: Upload,
         progress: Progress,
-    ) -> Result<FileInfo, ApiError> {
+    ) -> Result<FileInfo> {
         let uploaded = self
             .upload_to("files?bookmark=true", upload, progress)
             .await?;
@@ -81,12 +106,7 @@ impl Client {
             .ok_or_else(|| ApiError::Decode("the server stored no file".into()))
     }
 
-    async fn upload_to(
-        &self,
-        path: &str,
-        upload: Upload,
-        progress: Progress,
-    ) -> Result<Uploaded, ApiError> {
+    async fn upload_to(&self, path: &str, upload: Upload, progress: Progress) -> Result<Uploaded> {
         let total = upload.bytes.len() as u64;
         let bytes = bytes::Bytes::from(upload.bytes);
         let mut sent = 0u64;
@@ -116,13 +136,7 @@ impl Client {
             .text("client_ids", upload.client_id)
             .part("files", file);
         let response = self.send_multipart(path, form).await?;
-        let body = response.bytes().await.map_err(ApiError::from_transport)?;
-        serde_json::from_slice(&body).map_err(|e| ApiError::Decode(e.to_string()))
-    }
-
-    /// `GET files/{file_id}`: the file itself.
-    pub async fn file(&self, file_id: &str, etag: Option<&str>) -> Result<Fetched, ApiError> {
-        self.get_bytes(&format!("files/{file_id}"), etag).await
+        decode(response).await
     }
 
     /// `GET files/{file_id}` as it arrives, for saving a file (#151): hands
@@ -136,7 +150,7 @@ impl Client {
         &self,
         file_id: &str,
         mut chunk: impl FnMut(&[u8], u64, Option<u64>) -> std::io::Result<()>,
-    ) -> Result<u64, ApiError> {
+    ) -> Result<u64> {
         let mut response = self.send_long_get(&format!("files/{file_id}")).await?;
         let total = response.content_length();
         let mut received = 0u64;
@@ -147,60 +161,11 @@ impl Client {
         Ok(received)
     }
 
-    /// `GET files/{file_id}/thumbnail`: a small JPEG of an image.
-    pub async fn file_thumbnail(
-        &self,
-        file_id: &str,
-        etag: Option<&str>,
-    ) -> Result<Fetched, ApiError> {
-        self.get_bytes(&format!("files/{file_id}/thumbnail"), etag)
-            .await
-    }
-
-    /// `GET files/{file_id}/preview`: an image scaled for the timeline.
-    pub async fn file_preview(
-        &self,
-        file_id: &str,
-        etag: Option<&str>,
-    ) -> Result<Fetched, ApiError> {
-        self.get_bytes(&format!("files/{file_id}/preview"), etag)
-            .await
-    }
-
-    /// `GET files/{file_id}/info`.
-    pub async fn file_info(&self, file_id: &str) -> Result<FileInfo, ApiError> {
-        self.get(&format!("files/{file_id}/info")).await
-    }
-
     /// `GET files/{file_id}/link`: a public link, when the server allows them.
-    pub async fn file_link(&self, file_id: &str) -> Result<String, ApiError> {
+    pub async fn file_link(&self, file_id: &str) -> Result<String> {
         self.get::<PublicLink>(&format!("files/{file_id}/link"))
             .await
             .map(|public| public.link)
-    }
-
-    /// `GET emoji/{emoji_id}/image`: a custom emoji's image.
-    pub async fn emoji_image(
-        &self,
-        emoji_id: &str,
-        etag: Option<&str>,
-    ) -> Result<Fetched, ApiError> {
-        self.get_bytes(&format!("emoji/{emoji_id}/image"), etag)
-            .await
-    }
-
-    /// `GET teams/{team_id}/image`: a team's icon.
-    pub async fn team_icon(&self, team_id: &str, etag: Option<&str>) -> Result<Fetched, ApiError> {
-        self.get_bytes(&format!("teams/{team_id}/image"), etag)
-            .await
-    }
-
-    /// `GET image?url=`: an outside image through the server's proxy. When
-    /// the server's proxy is off it redirects to the image, which is
-    /// [`ApiError::Redirected`] with the image's own URL.
-    pub async fn proxied_image(&self, url: &str) -> Result<Fetched, ApiError> {
-        self.get_bytes_query("image", &[("url", url.to_owned())], None)
-            .await
     }
 
     /// Where an image a message shows from outside the server is fetched
@@ -208,7 +173,7 @@ impl Client {
     /// server's image proxy, `api/v4/image?url=`, when `proxy` is on and
     /// the image is not on this server; the image's own URL otherwise.
     /// Only `http` and `https` images are taken.
-    pub fn remote_image_url(&self, url: &str, proxy: bool) -> Result<Url, ApiError> {
+    pub fn remote_image_url(&self, url: &str, proxy: bool) -> Result<Url> {
         let (parsed, proxied) = self.remote_image_route(url, proxy)?;
         if !proxied {
             return Ok(parsed);
@@ -221,7 +186,7 @@ impl Client {
     /// An image from outside the server, from where
     /// [`Client::remote_image_url`] says: [`Client::proxied_image`] with
     /// the session, or [`Client::outside_image`] without it.
-    pub async fn remote_image(&self, url: &str, proxy: bool) -> Result<Fetched, ApiError> {
+    pub async fn remote_image(&self, url: &str, proxy: bool) -> Result<Fetched> {
         if self.remote_image_route(url, proxy)?.1 {
             self.proxied_image(url).await
         } else {
@@ -230,7 +195,7 @@ impl Client {
     }
 
     /// `url` parsed, and whether it goes through the proxy.
-    fn remote_image_route(&self, url: &str, proxy: bool) -> Result<(Url, bool), ApiError> {
+    fn remote_image_route(&self, url: &str, proxy: bool) -> Result<(Url, bool)> {
         let parsed = Url::parse(url).map_err(|e| ApiError::InvalidUrl(e.to_string()))?;
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err(ApiError::InvalidUrl(format!("not a web link: {url}")));

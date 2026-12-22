@@ -576,7 +576,8 @@ impl MainWindow {
                 let post = post.clone();
                 let switcher = self.switcher.clone();
                 window.on_next_frame(move |window, cx| {
-                    switcher.update(cx, |switcher, cx| switcher.open_forward(post, window, cx));
+                    let pick = crate::switcher::Pick::Forward(post);
+                    switcher.update(cx, |switcher, cx| switcher.open_to(pick, window, cx));
                 });
             }
             PaneEvent::Ask(ask) => self.answer_ask(ask.clone(), window, cx),

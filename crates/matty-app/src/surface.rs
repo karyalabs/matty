@@ -3104,12 +3104,7 @@ pub(crate) trait PostHost:
         let Some(picked) = self.picking.as_mut() else {
             return;
         };
-        match picked.iter().position(|picked| picked == id) {
-            Some(index) => {
-                picked.remove(index);
-            }
-            None => picked.push(id.clone()),
-        }
+        crate::fields::toggle(picked, id.clone());
         self.remeasure(cx);
     }
 

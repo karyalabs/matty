@@ -65,27 +65,26 @@ impl AppAbout {
 
     /// Label and value pairs, in the order the dialog lists them.
     fn rows(&self) -> Vec<(SharedString, SharedString)> {
-        let mut rows = vec![(t!("about-version"), self.version.clone())];
-        for (label, value) in [
-            (t!("about-build-date"), &self.build_date),
-            (t!("about-commit"), &self.commit),
-            (t!("about-channel"), &self.channel),
-        ] {
-            if let Some(value) = value {
-                rows.push((label, value.clone()));
-            }
-        }
-        rows.push((t!("about-system"), self.system.clone()));
-        for (label, value) in [
-            ("GPUI".into(), &self.gpui),     // i18n-ignore: a name
-            ("gpuicn".into(), &self.gpuicn), // i18n-ignore: a name
-        ] {
-            if let Some(value) = value {
-                rows.push((label, value.clone()));
-            }
-        }
-        rows
+        let rows = [
+            (t!("about-version"), Some(self.version.clone())),
+            (t!("about-build-date"), self.build_date.clone()),
+            (t!("about-commit"), self.commit.clone()),
+            (t!("about-channel"), self.channel.clone()),
+            (t!("about-system"), Some(self.system.clone())),
+            ("GPUI".into(), self.gpui.clone()), // i18n-ignore: a name
+            ("gpuicn".into(), self.gpuicn.clone()), // i18n-ignore: a name
+        ];
+        known_rows(rows)
     }
+}
+
+/// The rows whose value is known.
+fn known_rows(
+    rows: impl IntoIterator<Item = (SharedString, Option<SharedString>)>,
+) -> Vec<(SharedString, SharedString)> {
+    rows.into_iter()
+        .filter_map(|(label, value)| Some((label, value?)))
+        .collect()
 }
 
 /// What the signed-in server says about its build.
@@ -131,34 +130,21 @@ impl ServerAbout {
 
     /// Label and value pairs, in the order the dialog lists them.
     fn rows(&self) -> Vec<(SharedString, SharedString)> {
-        let mut rows = vec![
-            (t!("about-server"), self.server.clone()),
-            (t!("about-server-version"), self.version.clone()),
-            (
-                t!("about-edition"),
-                if self.enterprise {
-                    t!("about-edition-enterprise")
-                } else {
-                    t!("about-edition-team")
-                },
-            ),
-        ];
-        if let Some(plan) = &self.plan {
-            rows.push((t!("about-plan"), plan_name(plan)));
-        }
-        if let Some(company) = &self.licensed_to {
-            rows.push((t!("about-licensed-to"), company.clone()));
-        }
-        for (label, value) in [
-            (t!("about-build-number"), &self.build_number),
-            (t!("about-build-date"), &self.build_date),
-            (t!("about-build-hash"), &self.build_hash),
-        ] {
-            if let Some(value) = value {
-                rows.push((label, value.clone()));
-            }
-        }
-        rows
+        let edition = if self.enterprise {
+            t!("about-edition-enterprise")
+        } else {
+            t!("about-edition-team")
+        };
+        known_rows([
+            (t!("about-server"), Some(self.server.clone())),
+            (t!("about-server-version"), Some(self.version.clone())),
+            (t!("about-edition"), Some(edition)),
+            (t!("about-plan"), self.plan.as_deref().map(plan_name)),
+            (t!("about-licensed-to"), self.licensed_to.clone()),
+            (t!("about-build-number"), self.build_number.clone()),
+            (t!("about-build-date"), self.build_date.clone()),
+            (t!("about-build-hash"), self.build_hash.clone()),
+        ])
     }
 }
 

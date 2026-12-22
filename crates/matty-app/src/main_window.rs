@@ -86,7 +86,7 @@ use crate::style::{
     self, TypeStyleExt as _, ghost_icon, glyph, metrics, muted_icon, one_line, row, scaled,
 };
 use crate::surface::PostHost as _;
-use crate::switcher::{RecentThread, Switcher, SwitcherEvent};
+use crate::switcher::{Pick, RecentThread, Switcher, SwitcherEvent};
 use crate::team_members::{TeamMembersView, TeamPerson};
 use crate::team_settings::TeamSettingsView;
 use crate::teams::TeamsModel;
@@ -1215,7 +1215,7 @@ impl MainWindow {
                         let (switcher, from) = (this.switcher.clone(), draft.channel_id.clone());
                         window.on_next_frame(move |window, cx| {
                             switcher.update(cx, |switcher, cx| {
-                                switcher.open_move_draft(from, window, cx)
+                                switcher.open_to(Pick::MoveDraft(from), window, cx)
                             });
                         });
                     }
@@ -2472,10 +2472,11 @@ impl MainWindow {
     /// The channel's real name, as others know it, for the dialogs that
     /// confirm an action they see; or "the channel".
     fn channel_name(&self, channel: &SharedString, cx: &App) -> SharedString {
-        self.sidebar.read(cx).model().row(channel).map_or_else(
-            || "the channel".into(),
-            |row| row.real_name.clone().unwrap_or_else(|| row.name.clone()),
-        )
+        self.sidebar
+            .read(cx)
+            .model()
+            .row(channel)
+            .map_or_else(|| "the channel".into(), |row| row.own_name().clone())
     }
 
     /// Runs the keymap row labelled `label` that the palette picked, where
@@ -2567,7 +2568,7 @@ impl MainWindow {
         window.on_next_frame(move |window, cx| {
             switcher.update(cx, |switcher, cx| {
                 switcher.set_elsewhere(elsewhere, cx);
-                switcher.open_forward(post, window, cx)
+                switcher.open_to(Pick::Forward(post), window, cx)
             });
         });
     }
@@ -2709,7 +2710,7 @@ impl MainWindow {
         let switcher = self.switcher.clone();
         window.on_next_frame(move |window, cx| {
             switcher.update(cx, |switcher, cx| {
-                switcher.open_move_mine(post, from, window, cx)
+                switcher.open_to(Pick::MoveMine { post, from }, window, cx)
             });
         });
     }
@@ -2827,7 +2828,7 @@ impl MainWindow {
         let switcher = self.switcher.clone();
         window.on_next_frame(move |window, cx| {
             switcher.update(cx, |switcher, cx| {
-                switcher.open_move_thread(post, from, window, cx)
+                switcher.open_to(Pick::MoveThread { post, from }, window, cx)
             });
         });
     }
@@ -5232,7 +5233,7 @@ impl MainWindow {
         // The default Channels category is where a join lands anyway.
         let category_id = (category.kind != crate::sidebar::CategoryKind::Channels)
             .then(|| category.id.to_string());
-        let name = row.real_name.clone().unwrap_or(row.name.clone());
+        let name = row.own_name().clone();
         let id = id.clone();
         self.offer(
             "left-channel",
@@ -5808,11 +5809,7 @@ impl MainWindow {
     ) {
         let handle = channel.and_then(|channel| {
             let row = self.live.as_ref()?.row(&channel)?;
-            matches!(
-                row.kind,
-                crate::sidebar::ChannelKind::Public | crate::sidebar::ChannelKind::Private
-            )
-            .then_some(row.handle?)
+            (!row.kind.is_direct()).then_some(row.handle?)
         });
         let query = profile::find_query(username, handle.as_deref());
         self.search(query.into(), window, cx);
@@ -6000,7 +5997,8 @@ impl MainWindow {
     fn pick_channel_for(&self, profile: &UserProfile, window: &mut Window) {
         let (profile, switcher) = (profile.clone(), self.switcher.clone());
         window.on_next_frame(move |window, cx| {
-            switcher.update(cx, |switcher, cx| switcher.open_add_to(profile, window, cx));
+            let pick = Pick::AddTo(Box::new(profile));
+            switcher.update(cx, |switcher, cx| switcher.open_to(pick, window, cx));
         });
     }
 
@@ -6718,16 +6716,27 @@ impl MainWindow {
         }
         // Signed out of the last server: nothing is left to set.
         self.close_settings(window, cx);
+        self.show_sign_in(LoginModel::default(), window, cx);
+    }
+
+    /// Empties the window and shows the sign-in card in its place.
+    fn show_sign_in(
+        &mut self,
+        model: LoginModel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<LoginView> {
         self.selected_channel = None;
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.set_model(SidebarModel::loading(), cx)
         });
-        let view = cx.new(|cx| LoginView::new(LoginModel::default(), window, cx));
+        let view = cx.new(|cx| LoginView::new(model, window, cx));
         cx.subscribe_in(&view, window, Self::on_login_event)
             .detach();
-        self.login = Some(view);
+        self.login = Some(view.clone());
         self.right_pane_open = false;
         cx.notify();
+        view
     }
 
     /// Deletes the signed-out account's cache. Sync may still be closing
@@ -6766,10 +6775,6 @@ impl MainWindow {
         self.terms = None;
         self.mfa_setup = false;
         self._live_task = None;
-        self.selected_channel = None;
-        self.sidebar.update(cx, |sidebar, cx| {
-            sidebar.set_model(SidebarModel::loading(), cx)
-        });
         // Out of sight, the user would miss the sign-in screen and every
         // notification after it, so the official client tells them.
         if !window.is_window_active() {
@@ -6788,18 +6793,13 @@ impl MainWindow {
                 .map(|account| t!("login-signed-out", server = account.label().to_owned())),
             ..LoginModel::default()
         };
-        let view = cx.new(|cx| LoginView::new(model, window, cx));
-        cx.subscribe_in(&view, window, Self::on_login_event)
-            .detach();
+        let view = self.show_sign_in(model, window, cx);
         // The server is known, so the card goes on to its sign-in.
         if let Some(account) = &account {
             view.update(cx, |view, cx| {
                 view.check_server(&account.server, window, cx)
             });
         }
-        self.login = Some(view);
-        self.right_pane_open = false;
-        cx.notify();
     }
 
     /// Replaces the connection state; sync calls this as it goes.
@@ -8288,13 +8288,9 @@ impl MainWindow {
             self.push_error(t!("nudge-failed").to_string(), cx);
             return;
         };
-        let direct = live.row(&channel_id).is_some_and(|row| {
-            matches!(
-                row.kind,
-                crate::sidebar::ChannelKind::Direct { .. }
-                    | crate::sidebar::ChannelKind::Group { .. }
-            )
-        });
+        let direct = live
+            .row(&channel_id)
+            .is_some_and(|row| row.kind.is_direct());
         let excerpt = excerpt(&request.body);
         let post = request.post.to_string();
         let nudge = Nudge {

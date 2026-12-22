@@ -631,7 +631,7 @@ fn add_to_channel(id: &SharedString, on_add: ProfileAction, cx: &App) -> Button 
         .on_click(move |_, window, cx| on_add(window, cx))
 }
 
-fn presence_color(profile: &UserProfile, theme: &UiTheme, palette: &Palette) -> Rgba {
+pub(crate) fn presence_color(profile: &UserProfile, theme: &UiTheme, palette: &Palette) -> Rgba {
     match profile.presence {
         Presence::Online => palette.online,
         Presence::Away => palette.away,

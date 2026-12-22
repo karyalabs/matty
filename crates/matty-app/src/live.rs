@@ -1647,13 +1647,7 @@ impl Live {
             channel_id: row.id.to_string(),
         });
         // Offline, the next opening asks; a refusal now would say so.
-        if self.dms_within_team
-            && !self.is_offline()
-            && matches!(
-                row.kind,
-                ChannelKind::Direct { .. } | ChannelKind::Group { .. }
-            )
-        {
+        if self.dms_within_team && !self.is_offline() && row.kind.is_direct() {
             self.send(Request::CommonTeams {
                 channel_id: row.id.to_string(),
             });
@@ -5464,12 +5458,8 @@ impl Live {
                 );
                 if replaced(&mut self.dms_within_team, capabilities.dms_within_team) {
                     redraw = true;
-                    if let Some(row) = self.view.open.as_ref().filter(|row| {
-                        matches!(
-                            row.kind,
-                            ChannelKind::Direct { .. } | ChannelKind::Group { .. }
-                        )
-                    }) && self.dms_within_team
+                    if let Some(row) = self.view.open.as_ref().filter(|row| row.kind.is_direct())
+                        && self.dms_within_team
                         && !self.is_offline()
                     {
                         self.send(Request::CommonTeams {
@@ -5827,7 +5817,7 @@ impl Live {
         }
         if let Some(person) = &channel.dm_user {
             row = row.handle(person.username.clone());
-        } else if matches!(row.kind, ChannelKind::Public | ChannelKind::Private) {
+        } else if !row.kind.is_direct() {
             // `~` mentions and links use the URL name.
             row = row.handle(channel.name.clone());
         }

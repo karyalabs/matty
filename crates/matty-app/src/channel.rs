@@ -3589,7 +3589,7 @@ impl PostHost for ChannelView {
     fn shared_in(&self) -> Option<SharedString> {
         self.model
             .as_ref()
-            .filter(|model| matches!(model.kind, ChannelKind::Public | ChannelKind::Private))
+            .filter(|model| !model.kind.is_direct())
             .map(|model| model.name.clone())
     }
 
@@ -6334,7 +6334,7 @@ impl ChannelView {
         let in_channel = self
             .model
             .as_ref()
-            .is_some_and(|model| matches!(model.kind, ChannelKind::Public | ChannelKind::Private));
+            .is_some_and(|model| !model.kind.is_direct());
         // Never the user themselves, from the channel's members or the
         // server's people search (#2144), as the reply box already does.
         let me = self
@@ -6567,7 +6567,7 @@ impl ChannelView {
         let channel = self
             .model
             .as_ref()
-            .is_none_or(|model| matches!(model.kind, ChannelKind::Public | ChannelKind::Private));
+            .is_none_or(|model| !model.kind.is_direct());
         let group = if channel {
             t!("palette-group-channel")
         } else {
@@ -7154,7 +7154,7 @@ impl ChannelView {
             return;
         };
         // Conversations' headers are anyone's; a channel's need the right.
-        let is_channel = matches!(model.kind, ChannelKind::Public | ChannelKind::Private);
+        let is_channel = !model.kind.is_direct();
         if is_channel && !model.rights.edit {
             return;
         }
@@ -10291,7 +10291,7 @@ pub(crate) fn composer_suggestions<'a>(
                     .any(|word| word.starts_with(&query))
             };
             let matches = |row: &&ChannelRow| {
-                matches!(row.kind, ChannelKind::Public | ChannelKind::Private)
+                !row.kind.is_direct()
                     && (starts_a_word(&row.name)
                         || row.handle.as_ref().is_some_and(|handle| {
                             handle.to_lowercase().starts_with(&query) || starts_a_word(handle)

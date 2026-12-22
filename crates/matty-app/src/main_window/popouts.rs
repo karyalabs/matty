@@ -223,7 +223,8 @@ impl MainWindow {
                 self.open_channel(channel, window, cx);
                 let switcher = self.switcher.clone();
                 window.on_next_frame(move |window, cx| {
-                    switcher.update(cx, |switcher, cx| switcher.open_forward(post, window, cx));
+                    let pick = crate::switcher::Pick::Forward(post);
+                    switcher.update(cx, |switcher, cx| switcher.open_to(pick, window, cx));
                 });
             }
             Ask::ForwardMany { channel, posts } => {

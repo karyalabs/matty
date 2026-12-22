@@ -207,11 +207,7 @@ impl MainWindow {
             .iter()
             .filter_map(|post| {
                 let row = live.row(&post.channel_id)?;
-                let direct = matches!(
-                    row.kind,
-                    crate::sidebar::ChannelKind::Direct { .. }
-                        | crate::sidebar::ChannelKind::Group { .. }
-                );
+                let direct = row.kind.is_direct();
                 Some(crate::scheduled::Row {
                     post: post.clone(),
                     place: row.name,

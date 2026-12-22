@@ -98,6 +98,18 @@ fn wait_label(minutes: i64) -> SharedString {
     }
 }
 
+/// One of a row of choices, filled when it is the one `chosen`.
+fn choice(id: impl Into<gpui_kit::ElementId>, label: SharedString, chosen: bool) -> Button {
+    Button::new(id)
+        .variant(if chosen {
+            ButtonVariant::Secondary
+        } else {
+            ButtonVariant::Ghost
+        })
+        .size(ButtonSize::Sm)
+        .label(label)
+}
+
 /// Adds `memo`, keeping the soonest [`MAX`].
 pub fn add(memos: &mut Vec<Memo>, memo: Memo) {
     memos.push(memo);
@@ -272,38 +284,27 @@ impl Render for MemoDialog {
         let now = crate::clock::now();
         let waiting: Vec<Memo> = settings.memos.clone();
         let editing = self.editing.clone();
-        let waits = div()
-            .flex()
-            .flex_wrap()
-            .gap(theme.space(1.))
-            .children(WAITS.into_iter().map(|minutes| {
-                Button::new(id!("memo.wait.{minutes}"))
-                    .variant(if minutes == self.wait {
-                        ButtonVariant::Secondary
-                    } else {
-                        ButtonVariant::Ghost
-                    })
-                    .size(ButtonSize::Sm)
-                    .label(wait_label(minutes))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+        let waits = div().flex().flex_wrap().gap(theme.space(1.)).children(
+            WAITS.into_iter().chain([AT_TIME]).map(|minutes| {
+                let (id, label) = if minutes == AT_TIME {
+                    ("memo.wait.at".into(), t!("memo-at-time"))
+                } else {
+                    (id!("memo.wait.{minutes}"), wait_label(minutes))
+                };
+                choice(id, label, minutes == self.wait).on_click(cx.listener(
+                    move |this, _, _, cx| {
                         this.wait = minutes;
                         cx.notify();
-                    }))
-            }))
-            .child(
-                Button::new("memo.wait.at")
-                    .variant(if self.wait == AT_TIME {
-                        ButtonVariant::Secondary
-                    } else {
-                        ButtonVariant::Ghost
-                    })
-                    .size(ButtonSize::Sm)
-                    .label(t!("memo-at-time"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.wait = AT_TIME;
-                        cx.notify();
-                    })),
-            );
+                    },
+                ))
+            }),
+        );
+        let small = |text: SharedString| {
+            div()
+                .text_xs()
+                .text_color(theme.colors.muted_foreground)
+                .child(text)
+        };
         let at_time = self.wait == AT_TIME;
         let past = at_time && self.due_ms(cx).is_none();
         let repeats = div().flex().flex_wrap().gap(theme.space(1.)).children(
@@ -315,69 +316,44 @@ impl Render for MemoDialog {
             .into_iter()
             .enumerate()
             .map(|(index, (repeat, label))| {
-                Button::new(id!("memo.repeat.{index}"))
-                    .variant(if repeat == self.repeat {
-                        ButtonVariant::Secondary
-                    } else {
-                        ButtonVariant::Ghost
-                    })
-                    .size(ButtonSize::Sm)
-                    .label(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                choice(id!("memo.repeat.{index}"), label, repeat == self.repeat).on_click(
+                    cx.listener(move |this, _, _, cx| {
                         this.repeat = repeat;
                         cx.notify();
-                    }))
+                    }),
+                )
             }),
         );
         let list = (!waiting.is_empty()).then(|| {
             col(&theme, 1.)
                 .pt(theme.space(2.))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.colors.muted_foreground)
-                        .child(t!("memo-waiting")),
-                )
+                .child(small(t!("memo-waiting")))
                 .children(waiting.into_iter().enumerate().map(|(index, memo)| {
-                    let mut when =
-                        crate::scheduled::when_label(memo.due_ms, &now, clock).to_string();
-                    match memo.repeat {
-                        Some(Repeat::Weekdays) => {
-                            when = format!("{when} · {}", t!("memo-repeats-weekdays"))
-                        }
-                        Some(Repeat::Weekly) => {
-                            when = format!("{when} · {}", t!("memo-repeats-weekly"))
-                        }
-                        None => {}
-                    }
+                    let when = crate::scheduled::when_label(memo.due_ms, &now, clock);
+                    let repeats = memo.repeat.map(|repeat| match repeat {
+                        Repeat::Weekdays => t!("memo-repeats-weekdays"),
+                        Repeat::Weekly => t!("memo-repeats-weekly"),
+                    });
+                    let when = repeats.map_or_else(
+                        || when.clone(),
+                        |repeats| format!("{when} · {repeats}").into(),
+                    );
+                    let changing = editing.as_ref() == Some(&memo);
+                    let changed = memo.clone();
                     style::row(&theme, 2.)
                         .id(id!("memo.row.{index}"))
                         .child(
                             v_flex()
                                 .fill_w()
                                 .child(div().truncate().child(memo.text.clone()))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.colors.muted_foreground)
-                                        .child(when),
-                                ),
+                                .child(small(when)),
                         )
-                        .child({
-                            let changing = editing.as_ref() == Some(&memo);
-                            let memo = memo.clone();
-                            Button::new(id!("memo.change.{index}"))
-                                .variant(if changing {
-                                    ButtonVariant::Secondary
-                                } else {
-                                    ButtonVariant::Ghost
-                                })
-                                .size(ButtonSize::Sm)
-                                .label(t!("memo-change"))
+                        .child(
+                            choice(id!("memo.change.{index}"), t!("memo-change"), changing)
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.change(&memo, window, cx)
-                                }))
-                        })
+                                    this.change(&changed, window, cx)
+                                })),
+                        )
                         .child(
                             ghost_sm(id!("memo.remove.{index}"), t!("memo-remove")).on_click(
                                 cx.listener(move |this, _, _, cx| this.remove(&memo, cx)),
@@ -396,16 +372,9 @@ impl Render for MemoDialog {
                         .aria_label(t!("memo-at-time")),
                 )
             })
-            .when(past, |dialog| {
-                dialog.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.colors.muted_foreground)
-                        .child(t!("memo-at-past")),
-                )
-            })
+            .when(past, |dialog| dialog.child(small(t!("memo-at-past"))))
             .child(repeats)
-            .when_some(list, |dialog, list| dialog.child(list))
+            .children(list)
             .child(
                 style::row(&theme, 2.)
                     .justify_end()

@@ -33,6 +33,6 @@ pub use endpoints::teams::{InviteError, InviteOutcome, TeamPatch};
 pub use endpoints::users::{
     AccessToken, Credentials, MFA_BAD_CODE_ID, MFA_REQUIRED_ID, MfaSecret, SignedIn,
 };
-pub use error::ApiError;
+pub use error::{ApiError, Result};
 #[cfg(not(target_family = "wasm"))]
 pub use tls::https_config;

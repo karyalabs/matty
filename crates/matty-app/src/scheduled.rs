@@ -94,6 +94,7 @@ pub struct Preset {
 pub fn presets(now: &Zoned, clock: ClockFormat) -> Vec<Preset> {
     let nine = clock.format(9 * 60);
     let today = now.date();
+    let at = |date, minutes| dnd::local_end(date, minutes, now.time_zone()).map(|at| at * 1000);
     let mut presets = Vec::new();
     let now_ms = now.timestamp().as_millisecond();
     const FIVE_MINUTES: i64 = 5 * 60 * 1000;
@@ -113,45 +114,39 @@ pub fn presets(now: &Zoned, clock: ClockFormat) -> Vec<Preset> {
         });
     }
     for (id, minutes) in [("today-13", 13 * 60), ("today-17", 17 * 60)] {
-        if let Some(at) = dnd::local_end(today, minutes, now.time_zone())
-            && at * 1000 - now_ms >= 30 * 60 * 1000
-            // An hour from now already says it.
-            && at * 1000 != hour
+        // An hour from now may already say it.
+        if let Some(at) = at(today, minutes)
+            && at - now_ms >= 30 * 60 * 1000
+            && at != hour
         {
-            presets.push(Preset {
-                id,
-                label: t!("schedule-preset-today", time = clock.format(minutes)),
-                at: at * 1000,
-            });
+            let label = t!("schedule-preset-today", time = clock.format(minutes));
+            presets.push(Preset { id, label, at });
         }
     }
     let tomorrow = today.tomorrow().ok();
-    if let Some(date) = tomorrow
-        && let Some(at) = dnd::local_end(date, 9 * 60, now.time_zone())
-    {
+    if let Some(at) = tomorrow.and_then(|date| at(date, 9 * 60)) {
         presets.push(Preset {
             id: "tomorrow",
             label: t!("schedule-preset-tomorrow", time = nine.clone()),
-            at: at * 1000,
+            at,
         });
     }
     let monday = (1..=7).find_map(|offset| {
         let date = today.checked_add(jiff::ToSpan::days(offset)).ok()?;
         (date.weekday() == Weekday::Monday).then_some(date)
     });
-    if let Some(date) = monday
-        && Some(date) != tomorrow
-        && let Some(at) = dnd::local_end(date, 9 * 60, now.time_zone())
+    if monday != tomorrow
+        && let Some(at) = monday.and_then(|date| at(date, 9 * 60))
     {
         let label = if today.weekday() == Weekday::Monday {
             t!("schedule-preset-next-monday", time = nine.clone())
         } else {
-            t!("schedule-preset-monday", time = nine.clone())
+            t!("schedule-preset-monday", time = nine)
         };
         presets.push(Preset {
             id: "monday",
             label,
-            at: at * 1000,
+            at,
         });
     }
     presets
@@ -531,22 +526,21 @@ impl Render for ScheduleDialog {
         let theme = UiTheme::read(cx).clone();
         let picked = self.picked(cx);
         let editing = self.message.is_some();
-        let title = if self.reminder {
-            t!("remind-title")
+        let (title, confirm) = if self.reminder {
+            (t!("remind-title"), t!("remind-confirm"))
         } else if editing {
-            t!("schedule-edit-title")
+            (t!("schedule-edit-title"), t!("schedule-save"))
         } else {
-            t!("schedule-message")
+            (t!("schedule-message"), t!("schedule-confirm"))
+        };
+        let (description, at) = if self.reminder {
+            (t!("remind-description"), t!("remind-at"))
+        } else {
+            (t!("schedule-description"), t!("schedule-posts-at"))
         };
         let popup = dialog_popup("schedule.popup", title.clone(), cx)
             .child(dialog_title("schedule.title", cx).child(title))
-            .child(
-                dialog_description("schedule.description", cx).child(if self.reminder {
-                    t!("remind-description")
-                } else {
-                    t!("schedule-description")
-                }),
-            )
+            .child(dialog_description("schedule.description", cx).child(description))
             .children(self.message.as_ref().map(|state| {
                 div().pt(theme.space(2.)).child(
                     Textarea::new(state).bg(theme.colors.popover.blend(theme.control().background)),
@@ -555,11 +549,7 @@ impl Render for ScheduleDialog {
             .child(
                 div().pt(theme.space(2.)).child(
                     crate::ui::date_time_picker::DateTimePicker::new("schedule.when", &self.when)
-                        .aria_label(if self.reminder {
-                            t!("remind-at")
-                        } else {
-                            t!("schedule-posts-at")
-                        }),
+                        .aria_label(at),
                 ),
             )
             .when(picked.is_none(), |popup| {
@@ -583,18 +573,9 @@ impl Render for ScheduleDialog {
                         &self.handle,
                     ))
                     .child(
-                        primary(
-                            "schedule.save",
-                            if self.reminder {
-                                t!("remind-confirm")
-                            } else if editing {
-                                t!("schedule-save")
-                            } else {
-                                t!("schedule-confirm")
-                            },
-                        )
-                        .disabled(picked.is_none())
-                        .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+                        primary("schedule.save", confirm)
+                            .disabled(picked.is_none())
+                            .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
                     ),
             );
         dialog("schedule", &self.handle, popup, window, cx)
@@ -719,17 +700,9 @@ impl ScheduledView {
     }
 
     pub(crate) fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
-        let mut idx = 0;
-        self.rows.retain(|row| {
-            let keep = row.post.id != id;
-            if !keep && idx < self.previews.len() {
-                self.previews.remove(idx);
-            } else {
-                idx += 1;
-            }
-            keep
-        });
-        cx.notify();
+        let mut rows = self.rows.clone();
+        rows.retain(|row| row.post.id != id);
+        self.set_rows(rows, cx);
     }
 
     fn ask(&mut self, row: Row, confirm: Confirm, window: &mut Window, cx: &mut Context<Self>) {
@@ -744,9 +717,7 @@ impl ScheduledView {
         };
         match confirm {
             Confirm::Delete => self.delete(&row.post.id, cx),
-            Confirm::Send => {
-                cx.emit(ScheduledEvent::SendNow(row.post.id));
-            }
+            Confirm::Send => cx.emit(ScheduledEvent::SendNow(row.post.id)),
         }
     }
 

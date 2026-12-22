@@ -3,6 +3,9 @@
 use reqwest::StatusCode;
 use serde::Deserialize;
 
+/// What a request comes back with.
+pub type Result<T, E = ApiError> = std::result::Result<T, E>;
+
 /// Everything a request can fail with.
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum ApiError {

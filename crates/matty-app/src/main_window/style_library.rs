@@ -34,44 +34,35 @@ impl Global for StyleToasts {}
 
 /// Shows `text` as a toast in Settings.
 pub(super) fn say(text: SharedString, error: bool, cx: &mut App) {
-    let Some(toasts) = cx
+    let id = if error {
+        "settings.style.error"
+    } else {
+        "settings.style"
+    };
+    replace_toast(id, Notice::new(text), cx);
+}
+
+/// Shows `notice` in Settings, in place of the last one with its `id`
+/// rather than stacked on it.
+fn replace_toast(id: &'static str, notice: Notice, cx: &mut App) {
+    if let Some(toasts) = cx
         .try_global::<StyleToasts>()
         .and_then(|toasts| toasts.0.upgrade())
-    else {
-        return;
-    };
-    toasts.update(cx, |toasts, cx| {
-        let id = if error {
-            "settings.style.error"
-        } else {
-            "settings.style"
-        };
-        // A new toast replaces the last one rather than stacking.
-        toasts.dismiss(&SharedString::from(id), cx);
-        toasts.push(id, Notice::new(text), cx);
-    });
+    {
+        toasts.update(cx, |toasts, cx| {
+            toasts.dismiss(&id.into(), cx);
+            toasts.push(id, notice, cx);
+        });
+    }
 }
 
 /// Shows `text` as a toast in Settings with an Undo button that runs
 /// `undo` (#2145).
 pub(super) fn say_with_undo(text: SharedString, undo: impl Fn(&mut App) + 'static, cx: &mut App) {
-    let Some(toasts) = cx
-        .try_global::<StyleToasts>()
-        .and_then(|toasts| toasts.0.upgrade())
-    else {
-        return;
-    };
-    toasts.update(cx, |toasts, cx| {
-        let id = SharedString::from("settings.undo");
-        toasts.dismiss(&id, cx);
-        toasts.push(
-            id,
-            Notice::new(text)
-                .action(t!("undo-delete"), move |_, cx| undo(cx))
-                .timeout(crate::main_window::UNDO_DELETE),
-            cx,
-        );
-    });
+    let notice = Notice::new(text)
+        .action(t!("undo-delete"), move |_, cx| undo(cx))
+        .timeout(crate::main_window::UNDO_DELETE);
+    replace_toast("settings.undo", notice, cx);
 }
 
 /// Which card is selected.
@@ -120,12 +111,14 @@ fn selected(settings: &Settings) -> Option<&share::SavedStyle> {
 /// shares as Mattermost's JSON rather than as a Matty style.
 fn shown_mattermost(settings: &Settings, cx: &App) -> Option<crate::mattermost_theme::Theme> {
     match settings.theme_source {
-        ThemeSource::Mattermost => Some(
-            crate::mattermost_theme::shown(settings, cx)
-                .unwrap_or_else(crate::mattermost_theme::Theme::denim),
-        ),
+        ThemeSource::Mattermost => Some(mattermost_or_denim(settings, cx)),
         _ => share::pasted_theme(settings),
     }
+}
+
+fn mattermost_or_denim(settings: &Settings, cx: &App) -> crate::mattermost_theme::Theme {
+    crate::mattermost_theme::shown(settings, cx)
+        .unwrap_or_else(crate::mattermost_theme::Theme::denim)
 }
 
 /// Whether editing the style on screen saves a copy first: anything but a
@@ -145,8 +138,7 @@ pub(super) fn shown(settings: &Settings, cx: &App) -> (StyleSpec, String) {
             (custom_or_seed(settings), name)
         }
         ThemeSource::Mattermost => {
-            let theme = crate::mattermost_theme::shown(settings, cx)
-                .unwrap_or_else(crate::mattermost_theme::Theme::denim);
+            let theme = mattermost_or_denim(settings, cx);
             (share::from_mattermost(&theme), theme.name())
         }
         source => {
@@ -304,23 +296,15 @@ fn import_text(text: Option<String>, cx: &mut App) {
         .as_deref()
         .map_or(Err(ImportError::NotAStyle), share::import);
     match result {
-        Ok(imported) => {
-            let settings = settings::get(cx).clone();
-            let fonts = imported
-                .fonts
-                .clone()
-                .unwrap_or_else(|| Fonts::of(&settings));
-            let base = imported
-                .name
-                .clone()
-                .unwrap_or_else(|| t!("prefs-styles-imported-name").to_string());
-            save_new(
-                &base,
-                imported.style,
-                fonts,
-                imported.mattermost.as_ref(),
-                cx,
-            );
+        Ok(share::Imported {
+            name,
+            style,
+            fonts,
+            mattermost,
+        }) => {
+            let fonts = fonts.unwrap_or_else(|| Fonts::of(settings::get(cx)));
+            let base = name.unwrap_or_else(|| t!("prefs-styles-imported-name").to_string());
+            save_new(&base, style, fonts, mattermost.as_ref(), cx);
         }
         Err(ImportError::NotAStyle) => say(t!("prefs-styles-not-a-style"), true, cx),
         Err(ImportError::TooNew) => say(t!("prefs-styles-too-new"), true, cx),
@@ -407,25 +391,13 @@ pub(super) fn open_settings_file(cx: &mut App) {
         };
         let previous = settings::get(cx).clone();
         settings::change(cx, |settings| *settings = settings.with_imported(imported));
-        let Some(toasts) = cx
-            .try_global::<StyleToasts>()
-            .and_then(|toasts| toasts.0.upgrade())
-        else {
-            return;
-        };
         // Every preference changed at once, so one click puts them back.
-        toasts.update(cx, |toasts, cx| {
-            toasts.dismiss(&SharedString::from("settings.style"), cx);
-            toasts.push(
-                "settings.style",
-                Notice::new(t!("prefs-transfer-done"))
-                    .action(t!("undo-read-undo"), move |_, cx| {
-                        settings::change(cx, |settings| *settings = previous.clone())
-                    })
-                    .timeout(std::time::Duration::from_secs(15)),
-                cx,
-            );
-        });
+        let notice = Notice::new(t!("prefs-transfer-done"))
+            .action(t!("undo-read-undo"), move |_, cx| {
+                settings::change(cx, |settings| *settings = previous.clone())
+            })
+            .timeout(std::time::Duration::from_secs(15));
+        replace_toast("settings.style", notice, cx);
     });
 }
 
@@ -474,57 +446,56 @@ pub(super) struct Card {
 /// then the saved styles (spec §1.3).
 pub(super) fn cards(settings: &Settings, cx: &App) -> Vec<Card> {
     let mode = UiTheme::read(cx).mode;
-    let mattermost = crate::mattermost_theme::shown(settings, cx)
-        .unwrap_or_else(crate::mattermost_theme::Theme::denim);
-    let mut cards = vec![Card {
-        id: "preferences.style.mattermost".into(),
-        choice: Choice::Mattermost,
-        name: mattermost.name().into(),
-        subtitle: t!("prefs-style-mattermost"),
-        preview: StyleCard::mattermost(&mattermost),
+    let card = |id: &str, choice, name: SharedString, subtitle, preview| Card {
+        id: format!("preferences.style.{id}").into(),
+        choice,
+        name,
+        subtitle,
+        preview,
         menu: None,
-    }];
-    cards.extend(Preset::ALL.into_iter().map(|preset| Card {
-        id: format!("preferences.style.{}", preset.id()).into(),
-        choice: Choice::Preset(preset),
-        name: preset_name(preset),
-        subtitle: crate::i18n::text(&format!("prefs-theme-about-{}", preset.id()), &[]),
-        preview: StyleCard::of(&preset.style(), mode),
-        menu: None,
+    };
+    let mattermost = mattermost_or_denim(settings, cx);
+    let mut cards = vec![card(
+        "mattermost",
+        Choice::Mattermost,
+        mattermost.name().into(),
+        t!("prefs-style-mattermost"),
+        StyleCard::mattermost(&mattermost),
+    )];
+    cards.extend(Preset::ALL.into_iter().map(|preset| {
+        card(
+            preset.id(),
+            Choice::Preset(preset),
+            preset_name(preset),
+            crate::i18n::text(&format!("prefs-theme-about-{}", preset.id()), &[]),
+            StyleCard::of(&preset.style(), mode),
+        )
     }));
     if chosen(settings) == Choice::Unsaved {
-        cards.push(Card {
-            id: "preferences.style.unsaved".into(),
-            choice: Choice::Unsaved,
-            name: t!("prefs-styles-default-name"),
-            subtitle: t!("prefs-style-unsaved"),
-            preview: StyleCard::of(&custom_or_seed(settings), mode),
-            menu: None,
-        });
+        cards.push(card(
+            "unsaved",
+            Choice::Unsaved,
+            t!("prefs-styles-default-name"),
+            t!("prefs-style-unsaved"),
+            StyleCard::of(&custom_or_seed(settings), mode),
+        ));
     }
-    cards.extend(
-        settings
-            .saved_styles
-            .iter()
-            .enumerate()
-            .map(|(index, saved)| {
-                let (subtitle, preview) = match saved.mattermost() {
-                    Some(theme) => (
-                        t!("prefs-style-saved-mattermost"),
-                        StyleCard::mattermost(&theme),
-                    ),
-                    None => (t!("prefs-style-saved"), StyleCard::of(&saved.style, mode)),
-                };
-                Card {
-                    id: format!("preferences.style.saved.{index}").into(),
-                    choice: Choice::Saved(saved.name.clone()),
-                    name: saved.name.clone().into(),
-                    subtitle,
-                    preview,
-                    menu: None,
-                }
-            }),
-    );
+    for (index, saved) in settings.saved_styles.iter().enumerate() {
+        let (subtitle, preview) = match saved.mattermost() {
+            Some(theme) => (
+                t!("prefs-style-saved-mattermost"),
+                StyleCard::mattermost(&theme),
+            ),
+            None => (t!("prefs-style-saved"), StyleCard::of(&saved.style, mode)),
+        };
+        cards.push(card(
+            &format!("saved.{index}"),
+            Choice::Saved(saved.name.clone()),
+            saved.name.clone().into(),
+            subtitle,
+            preview,
+        ));
+    }
     cards
 }
 

@@ -6753,7 +6753,7 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let is_channel = matches!(channel.kind, ChannelKind::Public | ChannelKind::Private);
+        let is_channel = !channel.kind.is_direct();
         let direct = matches!(channel.kind, ChannelKind::Direct { .. }) && channel.person.is_some();
         let manage_members = is_channel && channel.rights.members && !channel.archived;
         let add_members =

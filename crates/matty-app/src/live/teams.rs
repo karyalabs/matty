@@ -9,7 +9,7 @@ use gpui_kit::SharedString;
 use matty_sync::{ChangeSet, Command, CommandError, SidebarSection};
 
 use super::{Live, Update};
-use crate::sidebar::{ChannelKind, ChannelRow};
+use crate::sidebar::ChannelRow;
 
 /// A team's switcher rows and the sidebar sections they were built from.
 pub(super) type TeamRows = (Arc<[SidebarSection]>, Arc<[ChannelRow]>);
@@ -142,7 +142,7 @@ impl Live {
             .categories(sections)
             .into_iter()
             .flat_map(|category| category.rows)
-            .filter(|row| matches!(row.kind, ChannelKind::Public | ChannelKind::Private))
+            .filter(|row| !row.kind.is_direct())
             .collect();
         cache.insert(team_id.to_string(), (sections.clone(), rows.clone()));
         rows

@@ -392,13 +392,7 @@ impl WsEvent {
 fn field<T: DeserializeOwned + Default>(data: &Value, key: &str) -> Result<T, String> {
     match data.get(key) {
         None | Some(Value::Null) => Ok(T::default()),
-        Some(Value::String(text)) => match serde_json::from_str(text) {
-            Ok(value) => Ok(value),
-            // A plain string field, such as an id.
-            Err(_) => serde_json::from_value(Value::String(text.clone()))
-                .map_err(|e| format!("{key}: {e}")),
-        },
-        Some(value) => serde_json::from_value(value.clone()).map_err(|e| format!("{key}: {e}")),
+        Some(_) => required(data, key),
     }
 }
 
@@ -426,12 +420,7 @@ fn number(data: &Value, key: &str) -> i64 {
 
 /// `data` if present, else the broadcast's value.
 fn or_broadcast(data: &Value, key: &str, broadcast: &str) -> String {
-    let value = text(data, key);
-    if value.is_empty() {
-        broadcast.to_string()
-    } else {
-        value
-    }
+    or_text(&text(data, key), broadcast)
 }
 
 /// `own` unless it is empty, then `fallback`.

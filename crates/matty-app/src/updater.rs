@@ -164,6 +164,54 @@ pub(crate) enum UpdateStatus {
     Ready(String),
 }
 
+/// One check: asks the feed, and downloads and stages what is new unless
+/// it is the version already `staged`. `None` when Matty is closing.
+async fn check(
+    updater: &Updater,
+    channel: matty_update::Channel,
+    staged: Option<Version>,
+    dir: Option<PathBuf>,
+    this: &WeakEntity<UpdatePrompt>,
+    cx: &mut gpui_kit::AsyncWindowContext,
+) -> Result<Option<Outcome>, String> {
+    let dir = dir.ok_or("no cache folder for updates")?; // i18n-ignore: an error, as matty-update's are
+    let checker = updater.clone();
+    let found = matty_sync::io::run(async move { checker.check(channel).await });
+    let Ok(found) = found.recv().await else {
+        return Ok(None);
+    };
+    let Some(update) = found.map_err(|error| error.to_string())? else {
+        return Ok(Some(Outcome::UpToDate));
+    };
+    if staged.as_ref() == Some(&update.version) {
+        return Ok(Some(Outcome::Staged));
+    }
+    tracing::info!(version = %update.version, "downloading an update");
+    let version = update.version.clone();
+    let told = this.update(cx, |this, cx| this.downloading(&version, cx));
+    if told.is_err() {
+        return Ok(None);
+    }
+    let downloader = updater.clone();
+    let zip = matty_sync::io::run(async move { downloader.download(&update, &dir).await });
+    let Ok(zip) = zip.recv().await else {
+        return Ok(None);
+    };
+    let zip = zip.map_err(|error| error.to_string())?;
+    let app = cx
+        .background_executor()
+        .spawn(async move { matty_update::install::stage(&zip) })
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "the update could not be staged");
+            error.to_string()
+        })?;
+    Ok(Some(Outcome::New(Ready {
+        version,
+        staged: Some(app),
+    })))
+}
+
 /// Owns the checks and the prompt for one window.
 pub(crate) struct UpdatePrompt {
     toasts: Entity<ToastState>,
@@ -219,14 +267,11 @@ impl UpdatePrompt {
         cx.new(|cx| {
             let mut this = Self::new(toasts, cx);
             if std::env::var("MATTY_PREVIEW").as_deref() == Ok("update") {
-                this.set_ready(
-                    Ready {
-                        version: Version::new(0, 2, 0),
-                        staged: None,
-                    },
-                    window,
-                    cx,
-                );
+                this.set_ready(Ready {
+                    version: Version::new(0, 2, 0),
+                    staged: None,
+                });
+                this.rearm(window, cx);
                 return this;
             }
             if crate::preview::enabled() || crate::offline() {
@@ -340,57 +385,12 @@ impl UpdatePrompt {
                 }) else {
                     return;
                 };
-                let outcome = 'check: {
-                    let Some(dir) = dir.clone() else {
-                        break 'check Outcome::Failed("no cache folder for updates".into()); // i18n-ignore: an error, as matty-update's are
-                    };
-                    let checker = updater.clone();
-                    let found = matty_sync::io::run(async move { checker.check(channel).await })
-                        .recv()
-                        .await;
-                    let update = match found {
-                        Ok(Ok(Some(update))) => update,
-                        Ok(Ok(None)) => break 'check Outcome::UpToDate,
-                        Ok(Err(error)) => break 'check Outcome::Failed(error.to_string()),
-                        Err(_) => return,
-                    };
-                    if staged.as_ref() == Some(&update.version) {
-                        break 'check Outcome::Staged;
-                    }
-                    tracing::info!(version = %update.version, "downloading an update");
-                    let version = update.version.clone();
-                    if this
-                        .update(cx, |this, cx| this.downloading(&version, cx))
-                        .is_err()
-                    {
-                        return;
-                    }
-                    let downloader = updater.clone();
-                    let zip =
-                        matty_sync::io::run(
-                            async move { downloader.download(&update, &dir).await },
-                        )
-                        .recv()
-                        .await;
-                    let zip = match zip {
-                        Ok(Ok(zip)) => zip,
-                        Ok(Err(error)) => break 'check Outcome::Failed(error.to_string()),
-                        Err(_) => return,
-                    };
-                    let staged = cx
-                        .background_executor()
-                        .spawn(async move { matty_update::install::stage(&zip) })
-                        .await;
-                    match staged {
-                        Ok(app) => Outcome::New(Ready {
-                            version,
-                            staged: Some(app),
-                        }),
-                        Err(error) => {
-                            tracing::warn!(%error, "the update could not be staged");
-                            Outcome::Failed(error.to_string())
-                        }
-                    }
+                let checked = check(&updater, channel, staged, dir.clone(), &this, cx).await;
+                let outcome = match checked {
+                    Ok(Some(outcome)) => outcome,
+                    // Matty is closing.
+                    Ok(None) => return,
+                    Err(error) => Outcome::Failed(error),
                 };
                 let alive = this.update_in(cx, |this, window, cx| {
                     this.finish_check(outcome, window, cx);
@@ -442,28 +442,24 @@ impl UpdatePrompt {
                 }
             }
             Outcome::Staged if report => self.offer_now(cx),
-            Outcome::Staged => self.checked_again(window, cx),
-            Outcome::New(ready) if report => {
-                tracing::info!(version = %ready.version, "an update is ready");
-                self.ready = Some(ready);
-                self.offer_now(cx);
+            // Offer it again if the prompt was put off, and leave it be if
+            // it is still on screen.
+            Outcome::Staged if self.snoozed => self.rearm(window, cx),
+            Outcome::Staged => {}
+            Outcome::New(ready) => {
+                self.set_ready(ready);
+                if report {
+                    self.offer_now(cx);
+                } else {
+                    self.rearm(window, cx);
+                }
             }
-            Outcome::New(ready) => self.set_ready(ready, window, cx),
         }
     }
 
-    fn set_ready(&mut self, ready: Ready, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_ready(&mut self, ready: Ready) {
         tracing::info!(version = %ready.version, "an update is ready");
         self.ready = Some(ready);
-        self.rearm(window, cx);
-    }
-
-    /// A check found the update already staged: offer it again if the
-    /// prompt was put off, and leave it be if it is still on screen.
-    fn checked_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.snoozed {
-            self.rearm(window, cx);
-        }
     }
 
     /// Offers the ready update again once the composers are free.
@@ -702,7 +698,9 @@ mod tests {
         };
         let check = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|window, cx| {
-                prompt.update(cx, |prompt, cx| prompt.checked_again(window, cx))
+                prompt.update(cx, |prompt, cx| {
+                    prompt.finish_check(Outcome::Staged, window, cx)
+                })
             });
             show(cx);
         };

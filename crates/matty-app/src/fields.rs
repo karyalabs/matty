@@ -46,6 +46,16 @@ impl TextEntity for Entity<ComposerState> {
     }
 }
 
+/// Takes `item` out of what was picked, or picks it.
+pub fn toggle<T: PartialEq>(picked: &mut Vec<T>, item: T) {
+    match picked.iter().position(|other| *other == item) {
+        Some(index) => {
+            picked.remove(index);
+        }
+        None => picked.push(item),
+    }
+}
+
 pub trait FocusSoon {
     /// Takes the focus on the next frame, once the dialog or panel around
     /// it has drawn and taken focus for itself.
