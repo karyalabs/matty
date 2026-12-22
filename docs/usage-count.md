@@ -70,8 +70,8 @@ Cloudflare carries the request and handles it under
   department can set either for everyone, for example in
   `/etc/environment` on Linux, as a system environment variable on Windows,
   or with `launchctl setenv` on macOS.
-- Less than an hour has passed since the person was told: on the first page
-  of the welcome screen for a new install (shown after the first sign-in),
+- Less than an hour has passed since the person was told: on the
+  welcome screen for a new install (shown after the first sign-in),
   or, for an install that updates into counting, its first launch of the
   new version, whose release notes say so. Matty saves that time, so
   quitting and reopening doesn't shorten the hour. An install that never

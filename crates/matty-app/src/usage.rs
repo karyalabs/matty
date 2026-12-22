@@ -107,7 +107,7 @@ fn due(settings: &Settings, now: u64) -> Option<(u64, Ping)> {
 
 /// Notes that the person has been told about the count, which starts the
 /// hour before the first one may go out. New installs are told on the
-/// welcome card's first page ([`crate::welcome`]); installs that update
+/// welcome card ([`crate::welcome`]); installs that update
 /// into counting, by the release notes, from their first launch.
 pub(crate) fn told(cx: &mut App) {
     if !build_counts() {

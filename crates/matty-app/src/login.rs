@@ -839,6 +839,27 @@ impl LoginView {
             .when(!self.recent.is_empty(), |step| {
                 step.child(self.recent_servers(cx))
             })
+            // A first look without a server; whoever adds a second has one.
+            .when(!self.model.adding, |step| {
+                step.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_center()
+                        .gap_x(theme.space(1.))
+                        .type_style(style::UI, &theme)
+                        .text_color(theme.colors.muted_foreground)
+                        .child(t!("login-no-server"))
+                        .child(
+                            Button::new("login.demo")
+                                .variant(ButtonVariant::Link)
+                                .px(gpui_kit::px(0.))
+                                .label(t!("login-try-demo"))
+                                .on_click(|_, _, cx| cx.open_url(DEMO_URL)),
+                        ),
+                )
+            })
     }
 
     /// The servers checked before, after Continue in tab order: one press
@@ -1557,6 +1578,9 @@ impl Render for LoginView {
 }
 
 const CARD_WIDTH: f32 = 460.;
+
+/// Matty on the web with made-up channels: no server, no account.
+const DEMO_URL: &str = "https://demo.karyalabs.dev/matty/";
 
 #[cfg(test)]
 mod tests {
