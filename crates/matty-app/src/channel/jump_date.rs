@@ -85,9 +85,13 @@ impl JumpDateDialog {
         });
         self.status = Status::Picking;
         self.handle.open(window, cx);
-        // Once the dialog is up, which takes the focus as it opens.
+        // Once the dialog has been drawn, which takes the focus as it opens:
+        // the next frame is the one that draws it.
         let calendar = self.calendar.clone();
-        window.on_next_frame(move |window, cx| calendar.read(cx).focus.clone().focus(window, cx));
+        window.on_next_frame(move |window, _| {
+            window
+                .on_next_frame(move |window, cx| calendar.read(cx).focus.clone().focus(window, cx))
+        });
         cx.notify();
     }
 
