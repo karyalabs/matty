@@ -2490,9 +2490,11 @@ mod tests {
         use gpui_kit::test::TestQueryExt as _;
         cx.update(|window, _| {
             let elements = window.elements();
+            // The list's row, not the thread's own "Sam Okafor, online".
             assert!(!elements.iter().any(|el| {
-                el.label()
-                    .is_some_and(|label| label.starts_with("Sam Okafor,"))
+                el.label().is_some_and(|label| {
+                    label.starts_with("Sam Okafor,") && label.contains(", in ")
+                })
             }));
             assert!(elements.iter().any(|el| el.label() == Some("Reply")));
         });

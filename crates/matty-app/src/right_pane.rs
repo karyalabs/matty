@@ -104,8 +104,9 @@ pub struct ThreadModel {
     /// replied, by username; empty while older replies are unloaded,
     /// which may hold their answers.
     pub waiting_on: Vec<SharedString>,
-    /// Who wrote the loaded posts, the latest reply's author first and
-    /// the user left out, for `@` in the reply box (#1847).
+    /// Who wrote the loaded posts, the latest reply's author first: for
+    /// their presence dots and cards, and, the user left out, for `@` in
+    /// the reply box (#1847).
     pub people: Vec<UserProfile>,
 }
 
@@ -1403,8 +1404,10 @@ pub struct RightPaneView {
     /// The current user's username once the server named them, so the
     /// member list leaves their own row alone.
     me_username: SharedString,
-    /// People the thread's authors are looked up in for their presence
-    /// dots (#135); the window keeps it in step with the channel's.
+    /// The open channel's people, for the presence dots of a listing's
+    /// authors (#135) and of a thread's who are not in
+    /// [`ThreadModel::people`]; the window keeps it in step with the
+    /// channel's.
     profiles: Vec<UserProfile>,
     /// Part of every profile card's id: bumping it after a card's action
     /// closes the card, since a new id starts closed.
@@ -2444,6 +2447,10 @@ impl RightPaneView {
             let mut state = ComposerState::new(6, window, cx);
             state.set_placeholder(t!("pane-reply-placeholder"), window, cx);
             state.set_triggers(['@', '~', ':', '/'], cx);
+            // Avatars and emoji beside the suggestions, as in the channel's.
+            state.set_suggestion_leading(crate::channel::suggestion_leading(Self::suggested_id(
+                keys.clone(),
+            )));
             state.set_submit_on_enter(send_on.submits_on_enter(""));
             let input = state.input().clone();
             // Ctrl+Enter (Cmd+Enter on macOS) always sends; see ChannelView.
@@ -3950,11 +3957,13 @@ impl RightPaneView {
         cx.notify();
     }
 
-    /// A post's author among the pane's people: their presence dot and
-    /// time zone, for their clock in the time's tooltip (#1786).
+    /// A post's author among the thread's people, then the channel's:
+    /// their presence dot and time zone, for their clock in the time's
+    /// tooltip (#1786). A thread opened from the Threads view has no
+    /// channel's people behind it (#2225).
     fn author_of(&self, author: &str) -> Author {
-        self.profiles
-            .iter()
+        self.thread_people()
+            .chain(self.profiles.iter())
             .find(|profile| profile.display_name == author)
             .map(|profile| {
                 (
@@ -3976,10 +3985,26 @@ impl RightPaneView {
     /// (#1847), then the channel's.
     fn profile_of(&self, user_id: &str) -> Option<UserProfile> {
         self.thread_people()
-            .into_iter()
             .chain(self.profiles.iter())
             .find(|profile| profile.user_id.as_ref() == user_id)
             .cloned()
+    }
+
+    /// Finds the user id of someone an `@` suggestion names, for their
+    /// picture: among the thread's people, the server's matches, then the
+    /// channel's.
+    fn suggested_id(
+        view: gpui_kit::WeakEntity<Self>,
+    ) -> impl Fn(&str, &App) -> Option<SharedString> + 'static {
+        move |username, cx| {
+            let pane = view.upgrade()?;
+            let pane = pane.read(cx);
+            pane.thread_people()
+                .chain(pane.people.found())
+                .chain(pane.profiles.iter())
+                .find(|profile| profile.username.as_ref() == username)
+                .map(|profile| profile.user_id.clone())
+        }
     }
 
     /// [`Self::profile_of`] with the card count, for a row drawn outside
@@ -4162,6 +4187,12 @@ impl RightPaneView {
             window,
             cx,
         );
+        let people = cx.weak_entity();
+        composer.update(cx, |state, _| {
+            state.set_suggestion_leading(crate::channel::suggestion_leading(Self::suggested_id(
+                people,
+            )))
+        });
         let subscription = cx.subscribe_in(
             &composer,
             window,
@@ -6053,12 +6084,13 @@ impl RightPaneView {
         }
     }
 
-    /// The people who wrote in the open thread (#1847).
-    fn thread_people(&self) -> Vec<&UserProfile> {
-        match &self.content {
-            Some(RightPaneContent::Thread(thread)) => thread.people.iter().collect(),
-            _ => Vec::new(),
-        }
+    /// The people who wrote in the open thread (#1847), the user too.
+    fn thread_people(&self) -> impl Iterator<Item = &UserProfile> {
+        let people: &[UserProfile] = match &self.content {
+            Some(RightPaneContent::Thread(thread)) => &thread.people,
+            _ => &[],
+        };
+        people.iter()
     }
 
     /// Keeps the people whose presence the thread's avatars show.
@@ -6067,7 +6099,10 @@ impl RightPaneView {
     fn reply_suggestions(&self, trigger: char, query: &str, cx: &App) -> Vec<ComposerSuggestion> {
         // The thread's own people come first, under their own heading
         // (#1847): the one a reply names is nearly always among them.
-        let in_thread = self.thread_people();
+        let in_thread: Vec<&UserProfile> = self
+            .thread_people()
+            .filter(|profile| !profile.own)
+            .collect();
         let mut found = crate::channel::composer_suggestions(
             trigger,
             query,
@@ -12565,13 +12600,18 @@ mod tests {
             );
             cx.update(|window, _| window.find(id).bounds())
         };
+        let with_presence = style::presence_name(&ada.display_name, ada.presence);
         let open_cards = |cx: &mut gpui_kit::VisualTestContext| {
             use gpui_kit::test::TestQueryExt as _;
             cx.update(|window, _| {
                 window
                     .find_all_by_role(gpui_kit::Role::Dialog)
                     .into_iter()
-                    .filter(|card| card.label() == Some(ada.display_name.as_ref()))
+                    .filter(|card| {
+                        // The avatar's card says how they are too.
+                        card.label() == Some(ada.display_name.as_ref())
+                            || card.label() == Some(with_presence.as_ref())
+                    })
                     .count()
             })
         };
@@ -12608,6 +12648,65 @@ mod tests {
         assert_eq!(open_cards(&mut cx), 2, "the avatar's stays pinned");
         // Someone unknown keeps a plain avatar: no card to open.
         assert!(view.read_with(&cx, |pane, _| pane.profile_of("nobody").is_none()));
+    }
+
+    /// #2225: a thread opened from the Threads view has no open channel's
+    /// people behind it; its avatars show its own people's presence.
+    #[gpui_kit::test]
+    fn a_thread_shows_presence_without_an_open_channel(cx: &mut gpui_kit::TestAppContext) {
+        let (view, _, mut cx) = pane(cx);
+        let mut ada = crate::preview::profiles().remove(0);
+        ada.presence = Presence::Away;
+        let mut model = thread(0..1, false, false);
+        model.root.author = ada.display_name.clone();
+        model.root.author_id = ada.user_id.clone();
+        model.people = vec![ada.clone()];
+        cx.update(|_, cx| view.update(cx, |pane, cx| pane.set_thread(model, cx)));
+        draw(&mut cx);
+        view.read_with(&cx, |pane, _| {
+            assert!(pane.profiles.is_empty(), "no channel is open");
+            assert_eq!(
+                pane.author_of(&ada.display_name)
+                    .and_then(|(presence, _)| presence),
+                Some(Presence::Away)
+            );
+        });
+    }
+
+    /// #2223: the reply box's `@` suggestions show each person's picture,
+    /// as the channel's do, and never the user themselves.
+    #[gpui_kit::test]
+    fn reply_suggestions_have_pictures(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+        let (view, _, mut cx) = pane(cx);
+        let mut people = crate::preview::profiles();
+        people.truncate(2);
+        people[0].own = false;
+        people[1].own = true;
+        let mut model = thread(0..1, false, false);
+        model.people = people.clone();
+        cx.update(|window, cx| {
+            view.update(cx, |pane, cx| pane.set_thread(model, cx));
+            let input = view.read(cx).composer.read(cx).input().clone();
+            input.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        draw(&mut cx);
+        cx.simulate_input("@");
+        cx.run_until_parked();
+        draw(&mut cx);
+        let picture = |cx: &mut gpui_kit::VisualTestContext, username: &str| {
+            let id = gpui_kit::ElementId::Name(format!("suggest.{username}").into());
+            cx.update(|window, _| window.find_all(id).len())
+        };
+        assert_eq!(picture(&mut cx, &people[0].username), 1);
+        assert_eq!(picture(&mut cx, &people[1].username), 0, "not the user");
+        cx.update(|_, cx| {
+            let id = RightPaneView::suggested_id(view.downgrade());
+            assert_eq!(
+                id(&people[0].username, cx).as_ref(),
+                Some(&people[0].user_id)
+            );
+        });
     }
 
     /// #620: a reaction a reply doesn't have yet shows at once and is

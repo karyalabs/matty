@@ -9,6 +9,19 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Changed
+
+- **Unread above** and **Unread below** float over the channel list instead of cutting it short, and the list fades at the top and bottom where there is more to scroll to.
+
+### Fixed
+
+- Autocomplete in a thread's reply box shows emoji and people's avatars, as in a channel.
+- People's online status shows on their avatars in a thread opened from **Threads**, and follows changes while the thread is open.
+- The button for unread mentions sits beside **Next unread** at the end of a channel. It covered it.
+- A click on the button for unread mentions no longer also opens the picture or file under it.
+- A message no longer keeps its hover buttons and highlight after the pointer leaves the window, and a sidebar row's text no longer stays highlighted after its background has gone.
+- On Linux with Wayland, dragging text from one app to another across Matty's window no longer cancels the drag on Sway and other wlroots desktops.
+
 ## [1.1.0] - 2026-12-22
 
 Matty is simpler to use. Menus, Settings and the message box show what most people need first, and everything else is a few letters away in the command palette (Cmd/Ctrl+Shift+P).

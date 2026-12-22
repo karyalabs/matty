@@ -834,23 +834,38 @@ const PEEK_CLOSE_DELAY: std::time::Duration = std::time::Duration::from_millis(2
 
 /// The sidebar header's height (spec §2.1).
 const SIDEBAR_HEADER: f32 = 40.;
-/// Height of an unread button outside the scrollable tree.
+/// What an unread button covers at an edge of the tree: its height, and the
+/// gap to the edge.
 const PILL_ROOM: f32 = 30.;
 
+/// Whether the tree has rows scrolled away above and below.
+fn more_to_scroll(scroll: &gpui_kit::ScrollHandle) -> (bool, bool) {
+    let (offset, max) = (
+        -f32::from(scroll.offset().y),
+        f32::from(scroll.max_offset().y),
+    );
+    (offset > 1., offset < max - 1.)
+}
+
 /// The unread rows painted out of view above and below the tree's
-/// visible part, from last frame's places and this frame's offset.
+/// visible part, from last frame's places and this frame's offset. A row
+/// where the unread button floats, `room` from an edge with more past it,
+/// is out of view too.
 fn out_of_view(
     painted: &[PaintedRow],
     scroll: &gpui_kit::ScrollHandle,
+    room: f32,
 ) -> (Option<OutOfView>, Option<OutOfView>) {
     let viewport = scroll.bounds().size.height;
     let height = f32::from(viewport);
     if height <= 0. {
         return (None, None);
     }
+    let (more_above, more_below) = more_to_scroll(scroll);
     let top = -f32::from(scroll.offset().y);
-    let bottom = top + height;
-    let margin = 8.;
+    let bottom = top + height - if more_below { room } else { 0. };
+    let top = top + if more_above { room } else { 0. };
+    let margin = 8. + room;
     let mut above: Option<OutOfView> = None;
     let mut below: Option<OutOfView> = None;
     for row in painted.iter() {
@@ -1043,6 +1058,8 @@ pub struct SidebarView {
     painted: std::rc::Rc<std::cell::RefCell<Vec<PaintedRow>>>,
     /// The pills this frame drew; a paint that finds them stale redraws.
     pills: std::rc::Rc<std::cell::Cell<(Option<OutOfView>, Option<OutOfView>)>>,
+    /// Whether this frame drew the fades above and below, likewise.
+    more: std::rc::Rc<std::cell::Cell<(bool, bool)>>,
     /// The newest posts of the channel last peeked at (spec §2.5): the
     /// card shows only once they are here.
     peek: Option<Peek>,
@@ -1226,6 +1243,7 @@ impl SidebarView {
             scroll: gpui_kit::ScrollHandle::new(),
             painted: Default::default(),
             pills: Default::default(),
+            more: Default::default(),
             peek: None,
             peek_request: Default::default(),
             picked: Vec::new(),
@@ -2615,7 +2633,62 @@ impl SidebarView {
             &theme,
         ))
         .child(label);
-        div().centered().h(scaled(&theme, PILL_ROOM)).child(pill)
+        let place = div().absolute().left_0().right_0().flex().justify_center();
+        // It keeps its clicks from the row under it.
+        let pill = div()
+            .debug_selector(move || {
+                if up {
+                    "sidebar.pill-above".into()
+                } else {
+                    "sidebar.pill-below".into()
+                }
+            })
+            .occlude()
+            .child(pill);
+        if up {
+            place.top(theme.space(1.)).child(pill)
+        } else {
+            place.bottom(theme.space(1.)).child(pill)
+        }
+    }
+
+    /// Over the tree's edges: a fade where there is more to scroll to, and
+    /// the unread buttons on it.
+    fn edges(
+        &self,
+        (above, below): (Option<OutOfView>, Option<OutOfView>),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let (more_above, more_below) = self.more.get();
+        let fade = |up: bool| {
+            let color = theme.colors.sidebar;
+            let edge = div()
+                .debug_selector(move || {
+                    if up {
+                        "sidebar.fade-above".into()
+                    } else {
+                        "sidebar.fade-below".into()
+                    }
+                })
+                .absolute()
+                .left_0()
+                .right_0()
+                .h(theme.space(8.))
+                .bg(gpui_kit::linear_gradient(
+                    if up { 180. } else { 0. },
+                    gpui_kit::linear_color_stop(color, 0.),
+                    gpui_kit::linear_color_stop(color.opacity(0.), 1.),
+                ));
+            if up { edge.top_0() } else { edge.bottom_0() }
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .when(more_above, |edges| edges.child(fade(true)))
+            .when(more_below, |edges| edges.child(fade(false)))
+            .children(above.map(|at| self.unread_pill(true, at, cx)))
+            .children(below.map(|at| self.unread_pill(false, at, cx)))
     }
 
     /// Records where an unread row painted, in the tree's content space.
@@ -3763,8 +3836,10 @@ impl Render for SidebarView {
         let theme = UiTheme::read(cx).clone();
         // Last frame's unread rows give this frame's pills; this frame
         // records them again as they paint.
-        let (above, below) = out_of_view(&self.painted.borrow(), &self.scroll);
-        self.pills.set((above, below));
+        let room = f32::from(scaled(&theme, PILL_ROOM));
+        let unread = out_of_view(&self.painted.borrow(), &self.scroll, room);
+        self.pills.set(unread);
+        self.more.set(more_to_scroll(&self.scroll));
         self.painted.borrow_mut().clear();
         self.collapse_unreads = crate::settings::get(cx).collapse_unreads;
         // A peek starts below the navigation row already in the pane.
@@ -3799,12 +3874,9 @@ impl Render for SidebarView {
             .track_scroll(&self.scroll)
             .header_padding(px(0.))
             .footer_padding(px(0.))
-            .header(top.children(above.map(|at| self.unread_pill(true, at, cx))))
-            .footer(
-                div()
-                    .children(below.map(|at| self.unread_pill(false, at, cx)))
-                    .child(self.footer(cx)),
-            );
+            .header(top)
+            .overlay(self.edges(unread, cx))
+            .footer(self.footer(cx));
         if self.model.loading {
             for (label, rows) in [
                 (t!("sidebar-favorites"), 2),
@@ -3869,12 +3941,13 @@ impl Render for SidebarView {
             )));
         }
         // This sentinel paints after every row: when the rows just painted call for
-        // other pills than this frame drew (the first frame, a resize, a
-        // row turning unread), draw again.
-        let (painted, scroll, pills, view) = (
+        // other pills or fades than this frame drew (the first frame, a
+        // resize, a row turning unread), draw again.
+        let (painted, scroll, pills, more, view) = (
             self.painted.clone(),
             self.scroll.clone(),
             self.pills.clone(),
+            self.more.clone(),
             cx.weak_entity(),
         );
         sidebar = sidebar.child(
@@ -3882,9 +3955,11 @@ impl Render for SidebarView {
                 .flex_shrink_0()
                 .h(px(1.))
                 .on_prepaint(move |_, _, cx| {
-                    let now = out_of_view(&painted.borrow(), &scroll);
-                    if now != pills.get() {
+                    let now = out_of_view(&painted.borrow(), &scroll, room);
+                    let more_now = more_to_scroll(&scroll);
+                    if now != pills.get() || more_now != more.get() {
                         pills.set(now);
+                        more.set(more_now);
                         // Not during the paint itself: that frame is done.
                         let view = view.clone();
                         cx.defer(move |cx| {
@@ -4034,6 +4109,86 @@ mod tests {
         assert_eq!(unread_count_label(7), "7");
         assert_eq!(unread_count_label(99), "99");
         assert_eq!(unread_count_label(250), "99+");
+    }
+
+    /// The unread buttons float over the list without taking room from it,
+    /// a click brings the row clear of them, and the list fades only at an
+    /// edge with more past it.
+    #[gpui_kit::test]
+    fn unread_buttons_float_on_the_lists_fades(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let with_unread = |unread: &[usize]| {
+            let mut model = crate::preview::sidebar();
+            model.categories.truncate(1);
+            model.categories[0].collapsed = false;
+            model.categories[0].rows = (0..60)
+                .map(|ix| {
+                    let row =
+                        ChannelRow::new(format!("c{ix}"), format!("Row {ix}"), ChannelKind::Public);
+                    if unread.contains(&ix) {
+                        row.unread()
+                    } else {
+                        row
+                    }
+                })
+                .collect();
+            model.selected = Some("c0".into());
+            model
+        };
+        let model = with_unread(&[40]);
+        let (view, cx) = cx.add_window_view(|_, cx| SidebarView::new("Matty", model, cx));
+        cx.simulate_resize(gpui_kit::size(px(260.), px(700.)));
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+            }
+        };
+        let list = |cx: &mut gpui_kit::VisualTestContext| {
+            view.read_with(cx, |view, _| view.scroll.bounds())
+        };
+        draw(cx);
+        let floating = list(cx);
+        let pill = cx
+            .debug_bounds("sidebar.pill-below")
+            .expect("1 unread below");
+        assert!(floating.contains(&pill.center()), "over the list");
+        assert!(cx.debug_bounds("sidebar.pill-above").is_none());
+        assert!(cx.debug_bounds("sidebar.fade-below").is_some());
+        assert!(
+            cx.debug_bounds("sidebar.fade-above").is_none(),
+            "at the top"
+        );
+
+        cx.simulate_click(pill.center(), Default::default());
+        draw(cx);
+        let (row, top) = view.read_with(cx, |view, _| {
+            let painted = view.painted.borrow();
+            assert_eq!(painted.len(), 1);
+            (painted[0].clone(), -f32::from(view.scroll.offset().y))
+        });
+        assert!(
+            row.bottom <= top + f32::from(floating.size.height) - PILL_ROOM,
+            "the row is clear of where the button was"
+        );
+        assert!(cx.debug_bounds("sidebar.pill-below").is_none());
+        assert!(cx.debug_bounds("sidebar.fade-above").is_some());
+
+        view.update(cx, |view, cx| {
+            let end = view.scroll.max_offset().y;
+            view.scroll.set_offset(gpui_kit::point(px(0.), -end));
+            cx.notify();
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("sidebar.pill-above").is_some());
+        assert!(
+            cx.debug_bounds("sidebar.fade-below").is_none(),
+            "at the end"
+        );
+        assert_eq!(list(cx), floating, "the buttons take no room");
     }
 
     #[test]
