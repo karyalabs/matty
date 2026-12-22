@@ -330,8 +330,10 @@ pub fn local_times(people: &[UserProfile], at: jiff::Timestamp) -> Vec<LocalTime
     times.into_iter().map(|(_, time)| time).collect()
 }
 
-/// [`shared_work_hours`] on offsets in minutes, by quarter hours around
-/// the UTC day, so a stretch may run past midnight.
+/// The longest stretch when everyone is at work (#1803), taking work as
+/// 09:00 to 17:00 on their own clock, as start and end minutes on the
+/// viewer's. Offsets are in minutes; it counts quarter hours around the
+/// UTC day, so a stretch may run past midnight.
 fn work_overlap(offsets: &[i32], viewer: i32) -> Option<(u16, u16)> {
     const STEP: i32 = 15;
     const DAY: i32 = 24 * 60;
