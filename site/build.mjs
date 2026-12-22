@@ -115,6 +115,8 @@ const values = {
   DATE: date(release.published),
   BUILD: release.version + "-" + Date.now().toString(36),
   KARYA_LOCKUP: lockup.trim(),
+  // The way back to karyalabs.dev, first in every page's header.
+  MAKER: '<a class="maker" href="https://karyalabs.dev/" aria-label="Karya Labs home"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="currentColor" d="M8.5 41V2.66h5.72v23.81l12.91-14.2h7.24L23.13 24.37 34.8 41h-6.59l-8.91-13.07-5.08 5.4V41Z"/><rect x="37.7" y="34.54" width="6.46" height="6.46" fill="currentColor"/></svg></a>',
   STATUS: releaseStatus(release),
   CADENCE: "Choose stable or beta updates in Settings.",
   BREW: release.prerelease

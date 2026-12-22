@@ -57,6 +57,37 @@
     });
   }
 
+  // The speed race: each bar takes the time that was measured, or ten times
+  // that. The numbers are in the page, so nothing is lost without this.
+  const race = document.querySelector("[data-race]");
+  if (race) {
+    const lanes = [...race.querySelectorAll("[data-ms]")].map((bar) => ({
+      bar, ms: Number(bar.dataset.ms), label: bar.closest(".lane").querySelector("[data-ms-label]"),
+    }));
+    let frame = 0;
+    const run = (slow) => {
+      cancelAnimationFrame(frame);
+      const start = performance.now();
+      const tick = (now) => {
+        const t = Math.max(0, (now - start) / slow);
+        for (const { bar, ms, label } of lanes) {
+          bar.style.transform = `scaleX(${Math.min(1, t / ms)})`;
+          label.textContent = String(Math.round(Math.min(t, ms)));
+        }
+        if (lanes.some(({ ms }) => t < ms)) frame = requestAnimationFrame(tick);
+      };
+      frame = requestAnimationFrame(tick);
+    };
+    race.querySelector("[data-race-go]").hidden = false;
+    for (const b of race.querySelectorAll("[data-slow]")) b.addEventListener("click", () => run(Number(b.dataset.slow)));
+    const seen = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      seen.disconnect();
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) run(1);
+    }, { threshold: 0.7 });
+    seen.observe(race);
+  }
+
   if (!os) return;
   const button = document.querySelector("[data-primary]");
   const label = document.querySelector("[data-primary-label]");

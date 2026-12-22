@@ -64,6 +64,14 @@ each feature, light and dark, plus `og.png` (1200 × 630). They come from the
 preview fixtures, so every name and message in them is made up. To change
 one, push the new file to assets and move `ASSETS_REF` in `build.mjs`.
 
+## The speed numbers
+
+The speed section replays the measured times at their real length. Its numbers
+are in `public/index.html`; karyalabs.dev shows the same ones (its
+`src/components/play/Race.astro`), so change both together. The other projects'
+colours in "More from Karya Labs" are the `field` colours in that repository's
+`projects.toml`.
+
 ## Build and run locally
 
 ```sh

@@ -191,7 +191,7 @@ export function page(current, all) {
 <body>
 <a class="skip" href="#content">Skip to content</a>
 <header class="nav"><div class="wrap nav-row">
-  <a class="brand" href="/matty/"><img src="/matty/matty-icon.svg" width="28" height="28" alt=""><span>Matty</span></a>
+  <div class="brands">{{MAKER}}<a class="brand" href="/matty/"><img src="/matty/matty-icon.svg" width="28" height="28" alt=""><span>Matty</span></a></div>
   <nav aria-label="Main"><a href="/matty/guide/">Guide</a><a href="/matty/#download">Download</a><a class="gh" href="https://github.com/karyalabs/matty">GitHub</a></nav>
 </div></header>
 <div class="wrap guide">

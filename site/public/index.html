@@ -27,10 +27,13 @@
 
 <header class="nav">
   <div class="wrap nav-row">
-    <a class="brand" href="/matty/" aria-label="Matty home">
-      <img src="/matty/matty-icon.svg" width="28" height="28" alt="">
-      <span>Matty</span>
-    </a>
+    <div class="brands">
+      {{MAKER}}
+      <a class="brand" href="/matty/" aria-label="Matty home">
+        <img src="/matty/matty-icon.svg" width="28" height="28" alt="">
+        <span>Matty</span>
+      </a>
+    </div>
     <nav aria-label="Main">
       <a href="#features">Features</a>
       <a href="#speed">Speed</a>
@@ -44,9 +47,11 @@
 <main id="main">
 
 <section class="hero">
-  <div class="wrap">
-    <p class="eyebrow"><span class="dot" aria-hidden="true"></span>{{VERSION}} is out · <a href="https://github.com/karyalabs/matty/blob/master/CHANGELOG.md">What’s new</a></p>
-    <h1>Mattermost, at&nbsp;native&nbsp;speed.</h1>
+  <!-- Matty's logo, enlarged until it crops. -->
+  <svg class="arches" viewBox="0 0 100 60" preserveAspectRatio="xMaxYMax slice" aria-hidden="true"><path class="a" d="M30 60V36a24 24 0 0 1 48 0v24z"/><path class="b" d="M56 60V36a24 24 0 0 1 48 0v24z"/><path class="c" d="M56 60V36a24 24 0 0 1 11-20.18A24 24 0 0 1 78 36v24z"/></svg>
+  <div class="wrap hero-copy">
+    <p class="eyebrow">{{VERSION}} is out · <a href="https://github.com/karyalabs/matty/blob/master/CHANGELOG.md">What’s new</a></p>
+    <h1>Mattermost, at native speed.</h1>
     <p class="lede">Matty is a fast, native Mattermost client for macOS, Linux, Windows and the web. One small process, no browser inside. It opens in a fraction of a second and keeps working offline.</p>
     <div class="cta" data-cta>
       <a class="btn primary" href="#download" data-primary>
@@ -77,13 +82,33 @@
   <div class="wrap">
     <h2>Light on your machine.</h2>
     <p class="section-lede">Matty is written in Rust on GPUI, the GPU-accelerated framework behind the Zed editor. Measured against Mattermost Desktop 6.3.2 on the same server, with Matty on the slower Mac.</p>
+    <div class="race" data-race>
+      <ul>
+        <li>
+          <h3>First window</h3>
+          <span class="lane us"><span class="who">Matty</span><svg class="track" aria-hidden="true"><rect data-ms="133" width="27.5%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>133</span> ms</span></span>
+          <span class="lane"><span class="who">Desktop</span><svg class="track" aria-hidden="true"><rect data-ms="483" width="100.0%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>483</span> ms</span></span>
+        </li>
+        <li>
+          <h3>Switch channel</h3>
+          <span class="lane us"><span class="who">Matty</span><svg class="track" aria-hidden="true"><rect data-ms="75" width="15.5%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>75</span> ms</span></span>
+          <span class="lane"><span class="who">Desktop</span><svg class="track" aria-hidden="true"><rect data-ms="117" width="24.2%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>117</span> ms</span></span>
+        </li>
+        <li>
+          <h3>Open a 3,000-reply thread</h3>
+          <span class="lane us"><span class="who">Matty</span><svg class="track" aria-hidden="true"><rect data-ms="100" width="20.7%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>100</span> ms</span></span>
+          <span class="lane"><span class="who">Desktop</span><svg class="track" aria-hidden="true"><rect data-ms="300" width="62.1%" height="100%" rx="3"/></svg><span class="ms"><span data-ms-label>300</span> ms</span></span>
+        </li>
+      </ul>
+      <div class="race-go" data-race-go hidden>
+        <button type="button" class="btn primary" data-slow="1">Run it in real time</button>
+        <button type="button" class="btn" data-slow="10">10× slower</button>
+      </div>
+    </div>
     <dl class="stats">
-      <div><dt>First window</dt><dd><b>133 ms</b><span>vs 483 ms</span></dd></div>
-      <div><dt>Memory after start</dt><dd><b>181 MB</b><span>vs 832 MB</span></dd></div>
-      <div><dt>Processes</dt><dd><b>1</b><span>vs 10</span></dd></div>
-      <div><dt>CPU while idle</dt><dd><b>0.1%</b><span>vs 2.9%</span></dd></div>
-      <div><dt>Switch channel</dt><dd><b>75 ms</b><span>vs 117 ms</span></dd></div>
-      <div><dt>Open a 3,000-reply thread</dt><dd><b>100 ms</b><span>vs 300 ms</span></dd></div>
+      <div><dt>Memory after start</dt><dd><b>181 MB</b><span>Desktop uses 832 MB</span></dd></div>
+      <div><dt>Processes</dt><dd><b>1</b><span>Desktop runs 10</span></dd></div>
+      <div><dt>CPU while idle</dt><dd><b>0.1%</b><span>Desktop uses 2.9%</span></dd></div>
     </dl>
     <p class="fine">One run each, 480,000 posts: Matty 1.0.0-rc.7 on a Mac mini (M4), Mattermost Desktop on a MacBook Pro (M4 Max). The benchmark is in the repository, so you can <a href="https://github.com/karyalabs/matty/tree/master/bench">run it on yours</a>.</p>
   </div>
@@ -195,6 +220,19 @@
   </div>
 </section>
 
+<section class="faq" id="questions">
+  <div class="wrap faq-grid">
+    <h2>Before you switch</h2>
+    <div>
+      <details open><summary>Does my server need to change?</summary><p>Not for the desktop app. It works with the Mattermost server your team already uses, and your channels, messages and settings stay the same. For the web app, your admin allows its address once.</p></details>
+      <details><summary>Can I go back to the official app?</summary><p>Yes, at any time. Your messages live on your Mattermost server, so you can use both side by side.</p></details>
+      <details><summary>What does it cost?</summary><p>Nothing. Matty is free and open source under the MIT license.</p></details>
+      <details><summary>What does Matty send, and to whom?</summary><p>It talks to your Mattermost server, to GitHub to check for updates, and to GIPHY while you browse GIFs, if your server has them on. Once a day it also adds one to an anonymous count of copies in use, with no account, server address or ID. One switch turns that off, and <a href="/matty/privacy">the privacy page</a> has the details.</p></details>
+      <details><summary>Is it made by Mattermost?</summary><p>No. Matty is an unofficial client from Karya Labs, built in the open.</p></details>
+    </div>
+  </div>
+</section>
+
 <section class="oss">
   <div class="wrap oss-row">
     <div>
@@ -208,11 +246,22 @@
   </div>
 </section>
 
+<nav class="family" aria-label="More from Karya Labs">
+  <div class="wrap">
+    <h2>More from Karya Labs</h2>
+    <ul>
+      <li><a class="bonsai" href="https://karyalabs.dev/bonsai/"><b>Bonsai</b><span>A native Git client for macOS</span></a></li>
+      <li><a class="gpuicn" href="https://karyalabs.dev/gpuicn/"><b>gpuicn</b><span>The components Matty is built from</span></a></li>
+      <li><a class="icons" href="https://karyalabs.dev/gpui-icons/"><b>gpui-icons</b><span>Over 2,000 icons for GPUI apps</span></a></li>
+    </ul>
+  </div>
+</nav>
+
 </main>
 
 <footer class="foot">
   <div class="wrap foot-row">
-    <a class="karya" href="https://github.com/karyalabs" aria-label="Karya Labs">{{KARYA_LOCKUP}}</a>
+    <a class="karya" href="https://karyalabs.dev/" aria-label="Karya Labs">{{KARYA_LOCKUP}}</a>
     <nav aria-label="Footer">
       <a href="/matty/guide/">Guide</a>
       <a href="https://github.com/karyalabs/matty/blob/master/CHANGELOG.md">Changelog</a>
