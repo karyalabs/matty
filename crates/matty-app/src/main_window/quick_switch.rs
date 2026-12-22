@@ -255,7 +255,7 @@ impl MainWindow {
                 self.move_draft(from.clone(), channel.clone(), window, cx)
             }
             SwitcherEvent::AddTo { user, channel } => self.add_to_channel(user, channel, cx),
-            SwitcherEvent::OpenLink(url) => self.open_link(url, window, cx),
+            SwitcherEvent::OpenLink(url) => self.open_link(url.clone(), window, cx),
         }
     }
 

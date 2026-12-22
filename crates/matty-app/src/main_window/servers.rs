@@ -88,7 +88,6 @@ impl MainWindow {
         self.right_pane_open = false;
         self.threads_open = false;
         self.drafts_open = false;
-        self.queued = 0;
         self.notify_props = None;
         self.collapsed_threads = None;
         self.highlight_keys = false;

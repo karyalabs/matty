@@ -3,6 +3,7 @@
 //! views rendered and the rows built until the window settles.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
@@ -121,6 +122,14 @@ impl<'a> Scene<'a> {
         // As in the app.
         cx.update(|cx| cx.set_nested_view_caching(true));
         let (view, sender, cx) = launch(cx);
+        // A scrollbar that moved draws its view again to fade out, timed by
+        // the real clock: a frame at any point of the tests' own clock.
+        cx.update(|_, cx| {
+            let scrollbar = &mut gpui_kit::base::Theme::global_mut(cx).scrollbar;
+            *scrollbar = scrollbar
+                .clone()
+                .with_motion(scrollbar.motion().with_idle(Duration::ZERO));
+        });
         cx.simulate_resize(size(px(1500.), px(900.)));
         let mut channels = vec![
             channel("town", "O", 0, 0),
@@ -188,9 +197,7 @@ impl<'a> Scene<'a> {
     /// is counted.
     fn settle(&mut self) {
         self.cx.run_until_parked();
-        self.cx
-            .executor()
-            .advance_clock(std::time::Duration::from_secs(8));
+        self.cx.executor().advance_clock(Duration::from_secs(8));
         self.cx.run_until_parked();
         self.cx.update(|window, cx| window.draw(cx).clear(cx));
         self.cx.run_until_parked();

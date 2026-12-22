@@ -36,7 +36,12 @@ pub(super) struct PendingSso {
 impl MainWindow {
     /// Handles a link the OS or a second launch opened (#84); an empty one
     /// only brings the window forward.
-    pub(crate) fn open_link(&mut self, link: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_deep_link(
+        &mut self,
+        link: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // A second launch without a link only brings the window forward.
         if link.is_empty() {
             return;

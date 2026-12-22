@@ -3043,8 +3043,11 @@ impl MainWindow {
     }
 
     /// Forgets what the shown server said about itself, its session over
-    /// or another server shown, and takes it out of an open About Matty.
+    /// or another server shown, and takes it out of an open About Matty. The
+    /// messages waiting to go to it are out of the banner too.
     fn forget_server_about(&mut self, cx: &mut Context<Self>) {
+        self.queued = 0;
+        self.outbox.clear();
         about::forget_server(cx);
         self.refresh_about(cx);
     }
@@ -7029,7 +7032,7 @@ impl MainWindow {
             let Some(url) = urls.get(index).cloned() else {
                 return;
             };
-            view.update(cx, |this, cx| this.open_link(&url, window, cx))
+            view.update(cx, |this, cx| this.open_link(url, window, cx))
                 .ok();
         });
         let text = announcement.text.clone();
@@ -7088,7 +7091,8 @@ impl MainWindow {
         // The strip slides open and closed (DESIGN.md §1 motion); its row keeps
         // its full height inside and is clipped, so the text never squashes.
         let full = f32::from(theme.space(8.));
-        let shown = self.banner != ConnectionState::Online;
+        // A message the server refused keeps it open while online.
+        let shown = self.banner != ConnectionState::Online || self.failed_sends() > 0;
         let height = transition_value(
             "banner.height",
             if shown { full } else { 0. },
@@ -7104,11 +7108,14 @@ impl MainWindow {
         } else {
             &self.banner_last
         };
-        let (text, offline) = banner_text(state)?;
+        let (text, offline) = banner_text(state).unzip();
+        let offline = offline.unwrap_or(false);
         let small =
             |icon, color| glyph(icon, metrics::ICON_SMALL, color, &theme).into_any_element();
         let icon: AnyElement = if offline {
             small(LucideIcon::WifiOff, theme.colors.destructive)
+        } else if matches!(state, ConnectionState::Online) {
+            small(LucideIcon::CircleAlert, theme.colors.destructive)
         } else if matches!(state, ConnectionState::Demo) {
             small(LucideIcon::Sparkles, theme.colors.link())
         } else {
@@ -7139,7 +7146,7 @@ impl MainWindow {
             .child(div().flex_shrink_0().flex().child(icon))
             // In a narrow window the words give way, so the button after
             // them stays on screen.
-            .child(one_line(text))
+            .children(text.map(one_line))
             // What is waiting goes when the connection is back (#195); the
             // count opens the list and never gives way to the words.
             .children(self.outbox_link(cx))

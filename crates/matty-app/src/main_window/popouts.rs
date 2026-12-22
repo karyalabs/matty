@@ -205,7 +205,7 @@ impl MainWindow {
                     self.jump_in_channel(post, window, cx);
                 }
             }
-            Ask::OpenLink(url) => self.open_link(&url, window, cx),
+            Ask::OpenLink(url) => self.open_link(url, window, cx),
             Ask::OpenDirect(user_id) => self.open_direct(user_id, window, cx),
             Ask::Pinned(channel) => {
                 self.open_channel(channel, window, cx);

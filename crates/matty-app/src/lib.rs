@@ -520,7 +520,7 @@ fn follow_links(links: async_channel::Receiver<String>, cx: &mut App) {
         while let Ok(link) = links.recv().await {
             cx.update(|cx| {
                 show_main_window(cx, move |main, window, cx| {
-                    main.open_link(&link, window, cx)
+                    main.open_deep_link(&link, window, cx)
                 });
             });
         }

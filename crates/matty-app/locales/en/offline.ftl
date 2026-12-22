@@ -84,7 +84,12 @@ outbox-count = { $count ->
     [one] 1 message waiting to send
    *[other] { $count } messages waiting to send
 }
+outbox-count-failed = { $count ->
+    [one] 1 message not sent
+   *[other] { $count } messages not sent
+}
 outbox-title = Messages waiting to send
+outbox-title-failed = Messages not sent
 outbox-waiting = Waiting to send
 outbox-uploading = { $count ->
     [one] Waiting to upload 1 file

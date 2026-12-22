@@ -677,3 +677,37 @@ fn a_refusal_is_said_once_where_the_user_acted(cx: &mut TestAppContext) {
         assert!(this.toasts.read(cx).contains(&format!("error.{text}")));
     });
 }
+
+/// A link opens in the browser wherever it is clicked: split view's second
+/// pane, a pop-out, or pasted into the quick switcher.
+#[gpui_kit::test]
+fn a_link_opens_from_every_window(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let click = |url: &str| ChannelEvent::Post(PostEvent::OpenLink(url.to_owned().into()));
+
+    let second = split(&main, "general", cx);
+    emit(&second, click("https://example.com/split"), cx);
+    assert_eq!(
+        cx.cx.opened_url().as_deref(),
+        Some("https://example.com/split")
+    );
+
+    let (_window, popped) = pop_out(HERE, "general", cx);
+    emit(&popped, click("https://example.com/popped"), cx);
+    assert_eq!(
+        cx.cx.opened_url().as_deref(),
+        Some("https://example.com/popped")
+    );
+
+    let switcher = main.read_with(cx, |this, _| this.switcher.clone());
+    switcher.update(cx, |_, cx| {
+        cx.emit(crate::switcher::SwitcherEvent::OpenLink(
+            "https://example.com/pasted".into(),
+        ))
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.cx.opened_url().as_deref(),
+        Some("https://example.com/pasted")
+    );
+}
