@@ -23,6 +23,7 @@ use super::MainWindow;
 use super::settings_pages::{Section, section_list};
 use crate::actions::{self, CloseWindow, FocusSearch};
 use crate::fields::TextEntity as _;
+use crate::later::Later as _;
 use crate::settings::{SettingsChanged, SettingsStore};
 use crate::style::{self, TypeStyleExt as _, col, glyph, metrics, muted_icon, row, scaled};
 use crate::t;
@@ -110,7 +111,7 @@ pub(super) type MenuPlace = (usize, usize, bool, bool, Option<String>);
 /// What the pages keep while Settings is open: the selects drawn, by id,
 /// and the confirmations Advanced opens.
 pub(super) struct PageSelects {
-    selects: HashMap<&'static str, PageSelect>,
+    selects: HashMap<SharedString, PageSelect>,
     pub(super) folds: OpenFolds,
     /// The card or row the page goes to, by id, and what scrolls there.
     pub(super) goto: Option<SharedString>,
@@ -194,14 +195,15 @@ impl PageSelects {
     /// use in this window; later calls update its value and handler.
     pub(super) fn get(
         &mut self,
-        id: &'static str,
+        id: impl Into<SharedString>,
         options: &[(&'static str, SharedString)],
         value: &str,
         on_change: impl Fn(&str, &mut MainWindow, &mut Context<MainWindow>) + 'static,
         window: &mut Window,
         cx: &mut Context<MainWindow>,
     ) -> Entity<SelectState> {
-        super::settings_pages::note_options(id, options);
+        let id = id.into();
+        super::settings_pages::note_options(&id, options);
         let on_change: OnChange = Rc::new(on_change);
         let entry = self.selects.entry(id).or_insert_with(|| {
             let items: Vec<SelectItem> = options
@@ -326,14 +328,10 @@ impl SettingsView {
                 window.refresh();
             }
         }));
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(ARRIVE).await;
-            this.update(cx, |this, _| {
-                if this.selects.goto.as_ref() == Some(&id) {
-                    this.selects.goto = None;
-                }
-            })
-            .ok();
+        cx.after(ARRIVE, move |this, _| {
+            if this.selects.goto.as_ref() == Some(&id) {
+                this.selects.goto = None;
+            }
         })
         .detach();
         // The heading pressed is gone; keys go on in Settings.

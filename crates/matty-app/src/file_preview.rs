@@ -7,7 +7,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 
-use crate::style::{self, TypeStyleExt as _, col, outline, primary};
+use crate::style::{self, TypeStyleExt as _, closes, col, outline, primary};
 use crate::t;
 use crate::ui::{dialog::DialogHandle, markdown::markdown, theme::UiTheme};
 
@@ -529,11 +529,8 @@ impl Render for FilePreviewView {
                             .on_click(move |_, _, cx| cx.reveal_path(&path)),
                     )
                     .child(
-                        primary("file-preview.close", t!("file-preview-close")).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.handle.close(window, cx);
-                            }),
-                        ),
+                        primary("file-preview.close", t!("file-preview-close"))
+                            .on_click(closes(&self.handle)),
                     ),
             )
     }

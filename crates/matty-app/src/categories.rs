@@ -8,7 +8,7 @@ use gpui_kit::{
 
 use crate::confirm::Confirm;
 use crate::fields::{FocusSoon as _, TextEntity as _};
-use crate::style::{actions_row, outline, primary};
+use crate::style::{actions_row, closes, outline, primary};
 use crate::t;
 use crate::ui::{
     dialog::{DialogHandle, dialog, dialog_popup, dialog_title},
@@ -169,11 +169,8 @@ impl CategoryDialogs {
             .child(
                 actions_row(&theme)
                     .child(
-                        outline("category.name.cancel", t!("category-cancel")).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.name.close(window, cx);
-                            }),
-                        ),
+                        outline("category.name.cancel", t!("category-cancel"))
+                            .on_click(closes(&self.name)),
                     )
                     .child(
                         primary("category.name.save", action)

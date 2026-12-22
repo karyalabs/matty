@@ -11,7 +11,7 @@ use gpui_kit::{
 use crate::actions::shortcut_for;
 use crate::main_window::settings_pages::choices;
 use crate::settings::{Settings, ThemeChoice, ThemeSource};
-use crate::style::{self, TypeStyleExt as _, col, outline, outline_sm, primary, row};
+use crate::style::{self, TypeStyleExt as _, closes, col, outline, outline_sm, primary, row};
 use crate::t;
 use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_title},
@@ -97,24 +97,13 @@ fn mode_row(settings: &Settings) -> Option<Item> {
             .actions(choices(
                 "welcome.theme",
                 label,
-                match settings.theme {
-                    ThemeChoice::System => "system",
-                    ThemeChoice::Light => "light",
-                    ThemeChoice::Dark => "dark",
-                },
                 &[
-                    ("system", t!("prefs-theme-system")),
-                    ("light", t!("prefs-theme-light")),
-                    ("dark", t!("prefs-theme-dark")),
+                    (ThemeChoice::System, "system", t!("prefs-theme-system")),
+                    (ThemeChoice::Light, "light", t!("prefs-theme-light")),
+                    (ThemeChoice::Dark, "dark", t!("prefs-theme-dark")),
                 ],
-                |value, cx| {
-                    let choice = match value {
-                        "light" => ThemeChoice::Light,
-                        "dark" => ThemeChoice::Dark,
-                        _ => ThemeChoice::System,
-                    };
-                    crate::settings::change(cx, |s| s.theme = choice);
-                },
+                &settings.theme,
+                |choice, cx| crate::settings::change(cx, |s| s.theme = choice),
             )),
     )
 }
@@ -175,10 +164,7 @@ impl Render for WelcomeView {
                         },
                     )),
                 )
-                .child(
-                    primary("welcome.done", t!("welcome-done"))
-                        .on_click(cx.listener(|this, _, window, cx| this.handle.close(window, cx))),
-                ),
+                .child(primary("welcome.done", t!("welcome-done")).on_click(closes(&self.handle))),
         )
     }
 }

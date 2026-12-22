@@ -31,6 +31,7 @@ use crate::embeds::Embed;
 use crate::fields::TextEntity as _;
 use crate::file_rename::{FileMoved, FileRename, FileRenamed};
 use crate::gifs::{ComposerGifs, ComposerGifsEvent};
+use crate::later::Later as _;
 use crate::post_menu::{self, Act};
 use crate::post_row::{self, LightboxMenu, MenuAction};
 use crate::profile::{ProfileAction, ProfileActions, UserProfile, profile_card};
@@ -2005,11 +2006,8 @@ pub(crate) trait PostHost:
 
     /// Saves the draft after a pause in typing.
     fn schedule_draft_save(&mut self, cx: &mut Context<Self>) {
-        self._draft_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(crate::composer_draft::SAVE_PAUSE)
-                .await;
-            this.update(cx, |this, cx| this.save_draft(cx)).ok();
+        self._draft_task = Some(cx.after(crate::composer_draft::SAVE_PAUSE, |this, cx| {
+            this.save_draft(cx)
         }));
     }
 
@@ -2093,12 +2091,8 @@ pub(crate) trait PostHost:
             }
             return;
         };
-        self._link_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(crate::draft_link::PAUSE)
-                .await;
-            this.update(cx, |_, cx| cx.emit(PostEvent::PreviewLink(url).into()))
-                .ok();
+        self._link_task = Some(cx.after(crate::draft_link::PAUSE, |_, cx| {
+            cx.emit(PostEvent::PreviewLink(url).into())
         }));
     }
 
@@ -2564,15 +2558,9 @@ pub(crate) trait PostHost:
     /// Marks `post` a moment, as a permalink to it does.
     fn tint(&mut self, post: SharedString, cx: &mut Context<Self>) {
         self.permalink = Some(post);
-        self._permalink_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(4))
-                .await;
-            this.update(cx, |this, cx| {
-                this.permalink = None;
-                this.notify_posts(cx);
-            })
-            .ok();
+        self._permalink_task = Some(cx.after(std::time::Duration::from_secs(4), |this, cx| {
+            this.permalink = None;
+            this.notify_posts(cx);
         }));
         self.notify_posts(cx);
     }

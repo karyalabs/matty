@@ -22,8 +22,8 @@ use crate::attachments::{Upload, UploadSource};
 use crate::confirm::Confirm;
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{
-    self, TypeStyleExt as _, actions_row, col, id, metrics, muted_icon, outline, primary, row,
-    scaled,
+    self, TypeStyleExt as _, actions_row, closes, col, id, metrics, muted_icon, outline, primary,
+    row, scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -477,11 +477,8 @@ impl Render for BookmarkEditor {
             .child(
                 actions_row(&theme)
                     .child(
-                        outline("bookmark.edit.cancel", t!("bookmark-cancel")).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.handle.close(window, cx);
-                            }),
-                        ),
+                        outline("bookmark.edit.cancel", t!("bookmark-cancel"))
+                            .on_click(closes(&self.handle)),
                     )
                     .child(
                         div().debug_selector(|| "bookmark-edit-save".into()).child(

@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use crate::actions::{format_keys, shortcut_for};
-use crate::style::{self, TypeStyleExt as _, col, primary};
+use crate::style::{self, TypeStyleExt as _, closes, col, primary};
 use crate::t;
 use crate::ui::{
     dialog::{DialogHandle, dialog, dialog_popup},
@@ -211,11 +211,7 @@ impl Render for MessagingHelpView {
                     ),
             )
             .child(div().flex().justify_end().child(
-                primary("messaging-help.close", t!("help-close")).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        this.handle.close(window, cx);
-                    },
-                )),
+                primary("messaging-help.close", t!("help-close")).on_click(closes(&self.handle)),
             ))
     }
 }

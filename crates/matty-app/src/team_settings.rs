@@ -10,7 +10,8 @@ use gpui_kit::{
 
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{
-    self, TypeStyleExt as _, actions_row, col, ghost, ghost_sm, outline, outline_sm, primary, row,
+    self, TypeStyleExt as _, actions_row, closes, col, ghost, ghost_sm, outline, outline_sm,
+    primary, row,
 };
 use crate::t;
 use crate::ui::{
@@ -20,6 +21,7 @@ use crate::ui::{
     switch::Switch,
     theme::UiTheme,
 };
+use matty_sync::Request;
 
 /// Mattermost's limits on a team's display name and description.
 const NAME_MAX: usize = 64;
@@ -45,26 +47,6 @@ pub struct TeamSettings {
     pub group_synced: bool,
 }
 
-/// What the dialog asked for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TeamSettingsEvent {
-    Save {
-        team_id: SharedString,
-        name: Option<String>,
-        description: Option<String>,
-        open: Option<bool>,
-        domains: Option<String>,
-    },
-    RegenerateInvite {
-        team_id: SharedString,
-    },
-    /// A new icon (its bytes and file name), or `None` to remove it.
-    Icon {
-        team_id: SharedString,
-        icon: Option<(Vec<u8>, String)>,
-    },
-}
-
 pub struct TeamSettingsView {
     team: Option<TeamSettings>,
     name: Entity<InputState>,
@@ -79,7 +61,7 @@ pub struct TeamSettingsView {
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
 
-impl EventEmitter<TeamSettingsEvent> for TeamSettingsView {}
+impl EventEmitter<Request> for TeamSettingsView {}
 
 impl TeamSettingsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -213,15 +195,15 @@ impl TeamSettingsView {
         };
         let (name, description) = (self.name(cx), self.description(cx));
         let domains = self.domains(cx);
-        let event = TeamSettingsEvent::Save {
-            team_id: team.id.clone(),
-            name: (name != team.name.as_ref()).then_some(name),
+        let patch = matty_api::TeamPatch {
+            display_name: (name != team.name.as_ref()).then_some(name),
             description: (description != team.description.as_ref()).then_some(description),
-            open: (self.open != team.open).then_some(self.open),
-            domains: (domains != normalize_domains(&team.domains)).then_some(domains),
+            allow_open_invite: (self.open != team.open).then_some(self.open),
+            allowed_domains: (domains != normalize_domains(&team.domains)).then_some(domains),
         };
+        let team_id = team.id.to_string();
         self.handle.close(window, cx);
-        cx.emit(event);
+        cx.emit(Request::PatchTeam { team_id, patch });
     }
 
     /// Asks for an image and sends it as the team's icon straight away,
@@ -253,8 +235,8 @@ impl TeamSettingsView {
                 match bytes {
                     Ok(bytes) => {
                         this.icon_error = None;
-                        cx.emit(TeamSettingsEvent::Icon {
-                            team_id,
+                        cx.emit(Request::SetTeamIcon {
+                            team_id: team_id.to_string(),
                             icon: Some((bytes, name)),
                         });
                     }
@@ -272,8 +254,8 @@ impl TeamSettingsView {
             return;
         };
         self.icon_error = None;
-        cx.emit(TeamSettingsEvent::Icon {
-            team_id,
+        cx.emit(Request::SetTeamIcon {
+            team_id: team_id.to_string(),
             icon: None,
         });
         cx.notify();
@@ -422,8 +404,9 @@ impl Render for TeamSettingsView {
                         .child(
                             ghost("team-settings.regenerate", t!("team-settings-regenerate"))
                                 .on_click(cx.listener(move |_, _, _, cx| {
-                                    if let Some(team_id) = team_id.clone() {
-                                        cx.emit(TeamSettingsEvent::RegenerateInvite { team_id });
+                                    if let Some(team_id) = &team_id {
+                                        let team_id = team_id.to_string();
+                                        cx.emit(Request::RegenerateInvite { team_id });
                                     }
                                 })),
                         ),
@@ -463,11 +446,8 @@ impl Render for TeamSettingsView {
             .child(
                 actions_row(&theme)
                     .child(
-                        outline("team-settings.cancel", t!("channel-settings-cancel")).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.handle.close(window, cx);
-                            }),
-                        ),
+                        outline("team-settings.cancel", t!("channel-settings-cancel"))
+                            .on_click(closes(&self.handle)),
                     )
                     .child(
                         primary("team-settings.save", t!("channel-settings-save"))

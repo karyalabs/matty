@@ -3,6 +3,7 @@
 //! window shows one at a time, and switching shows another over its
 //! running sync.
 
+use crate::window_host::WindowHost as _;
 use gpui_kit::{AppContext as _, Context, Entity, Window};
 
 use super::{ConnectionState, MainWindow};
@@ -576,9 +577,7 @@ impl MainWindow {
                 .sidebar
                 .read(cx)
                 .model()
-                .categories
-                .iter()
-                .flat_map(|category| category.rows.iter())
+                .rows()
                 .filter_map(|row| {
                     let private = match row.kind {
                         crate::sidebar::ChannelKind::Public => false,
@@ -715,17 +714,6 @@ impl MainWindow {
         use crate::team_members::TeamMembersEvent;
         match event {
             TeamMembersEvent::Message(profile) => self.message(profile, window, cx),
-            TeamMembersEvent::SetAdmin {
-                team_id,
-                user_id,
-                admin,
-            } => {
-                self.send(matty_sync::Request::TeamAdmin {
-                    team_id: team_id.to_string(),
-                    user_id: user_id.to_string(),
-                    admin: *admin,
-                });
-            }
             TeamMembersEvent::EditGroup { group_id, people } => {
                 let group = crate::user_groups::UserGroups::read(cx)
                     .iter()
@@ -734,52 +722,6 @@ impl MainWindow {
                 if group.is_some() {
                     self.edit_group(group, people.clone(), window, cx);
                 }
-            }
-            TeamMembersEvent::Remove { team_id, user_id } => {
-                self.send(matty_sync::Request::RemoveFromTeam {
-                    team_id: team_id.to_string(),
-                    user_id: user_id.to_string(),
-                });
-            }
-        }
-    }
-
-    pub(super) fn on_team_settings_event(
-        &mut self,
-        _: &Entity<crate::team_settings::TeamSettingsView>,
-        event: &crate::team_settings::TeamSettingsEvent,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) {
-        let Some(live) = &self.live else {
-            return;
-        };
-        match event {
-            crate::team_settings::TeamSettingsEvent::Save {
-                team_id,
-                name,
-                description,
-                open,
-                domains,
-            } => live.send(matty_sync::Request::PatchTeam {
-                team_id: team_id.to_string(),
-                patch: matty_api::TeamPatch {
-                    display_name: name.clone(),
-                    description: description.clone(),
-                    allow_open_invite: *open,
-                    allowed_domains: domains.clone(),
-                },
-            }),
-            crate::team_settings::TeamSettingsEvent::Icon { team_id, icon } => {
-                live.send(matty_sync::Request::SetTeamIcon {
-                    team_id: team_id.to_string(),
-                    icon: icon.clone(),
-                })
-            }
-            crate::team_settings::TeamSettingsEvent::RegenerateInvite { team_id } => {
-                live.send(matty_sync::Request::RegenerateInvite {
-                    team_id: team_id.to_string(),
-                })
             }
         }
     }

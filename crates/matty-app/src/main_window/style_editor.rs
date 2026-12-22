@@ -8,6 +8,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
 };
 
+use super::settings_pages::choices;
 use super::style_preview::{self, Look};
 use crate::contrast::{self, Kind};
 use crate::settings::{Settings, SettingsStore};
@@ -237,6 +238,21 @@ pub(super) struct Editor {
     pub(super) readability: Readability,
 }
 
+/// Changes the style on screen with `set`, given what was picked.
+fn editing<T: 'static>(
+    store: &Entity<SettingsStore>,
+    set: fn(&mut StyleSpec, T),
+) -> impl Fn(T, &mut App) + use<T> {
+    let store = store.clone();
+    move |picked, cx| {
+        let change = |mut spec| {
+            set(&mut spec, picked);
+            spec
+        };
+        edit(&store, change, cx);
+    }
+}
+
 pub(super) fn editor(store: &Entity<SettingsStore>, cx: &mut App) -> Editor {
     let theme = UiTheme::read(cx).clone();
     let spec = super::style_library::shown(store.read(cx).get(), cx).0;
@@ -247,115 +263,54 @@ pub(super) fn editor(store: &Entity<SettingsStore>, cx: &mut App) -> Editor {
             Oklch::new(lightness, chroma, hue),
         )
     });
-    let greys_value = match spec.greys() {
-        Greys::Neutral => "neutral",
-        Greys::Cool => "cool",
-        Greys::Warm => "warm",
-        Greys::Tinted => "tinted",
-    };
-    let greys_store = store.clone();
-    let background = super::settings_pages::choices(
+    let background = choices(
         "preferences.greys",
         t!("prefs-greys"),
-        greys_value,
         &[
-            ("neutral", t!("prefs-greys-neutral")),
-            ("cool", t!("prefs-greys-cool")),
-            ("warm", t!("prefs-greys-warm")),
-            ("tinted", t!("prefs-greys-tinted")),
+            (Greys::Neutral, "neutral", t!("prefs-greys-neutral")),
+            (Greys::Cool, "cool", t!("prefs-greys-cool")),
+            (Greys::Warm, "warm", t!("prefs-greys-warm")),
+            (Greys::Tinted, "tinted", t!("prefs-greys-tinted")),
         ],
-        move |value, cx| {
-            let greys = match value {
-                "cool" => Greys::Cool,
-                "warm" => Greys::Warm,
-                "tinted" => Greys::Tinted,
-                _ => Greys::Neutral,
-            };
-            edit(&greys_store, |spec| spec.with_greys(greys), cx);
-        },
+        &spec.greys(),
+        editing(store, |spec, greys| *spec = spec.with_greys(greys)),
     );
-    let sidebar_store = store.clone();
-    let sidebar = super::settings_pages::choices(
+    let sidebar = choices(
         "preferences.sidebar-fill",
         t!("prefs-sidebar-fill"),
-        match spec.colors.sidebar {
-            Sidebar::Soft => "soft",
-            Sidebar::Tinted => "tinted",
-            Sidebar::Dark => "dark",
-            Sidebar::Accent => "accent",
-        },
         &[
-            ("soft", t!("prefs-sidebar-fill-soft")),
-            ("tinted", t!("prefs-sidebar-fill-tinted")),
-            ("dark", t!("prefs-sidebar-fill-dark")),
-            ("accent", t!("prefs-sidebar-fill-accent")),
+            (Sidebar::Soft, "soft", t!("prefs-sidebar-fill-soft")),
+            (Sidebar::Tinted, "tinted", t!("prefs-sidebar-fill-tinted")),
+            (Sidebar::Dark, "dark", t!("prefs-sidebar-fill-dark")),
+            (Sidebar::Accent, "accent", t!("prefs-sidebar-fill-accent")),
         ],
-        move |value, cx| {
-            let sidebar = match value {
-                "tinted" => Sidebar::Tinted,
-                "dark" => Sidebar::Dark,
-                "accent" => Sidebar::Accent,
-                _ => Sidebar::Soft,
-            };
-            edit(
-                &sidebar_store,
-                |mut spec| {
-                    spec.colors.sidebar = sidebar;
-                    spec
-                },
-                cx,
-            );
-        },
+        &spec.colors.sidebar,
+        editing(store, |spec, sidebar| spec.colors.sidebar = sidebar),
     );
-    let contrast_store = store.clone();
-    let contrast = super::settings_pages::choices(
+    let contrast = choices(
         "preferences.contrast",
         t!("prefs-contrast"),
-        match spec.colors.contrast {
-            Contrast::Standard => "standard",
-            Contrast::High => "high",
-        },
         &[
-            ("standard", t!("prefs-contrast-standard")),
-            ("high", t!("prefs-contrast-high")),
+            (
+                Contrast::Standard,
+                "standard",
+                t!("prefs-contrast-standard"),
+            ),
+            (Contrast::High, "high", t!("prefs-contrast-high")),
         ],
-        move |value, cx| {
-            let contrast = match value {
-                "high" => Contrast::High,
-                _ => Contrast::Standard,
-            };
-            edit(
-                &contrast_store,
-                |mut spec| {
-                    spec.colors.contrast = contrast;
-                    spec
-                },
-                cx,
-            );
-        },
+        &spec.colors.contrast,
+        editing(store, |spec, contrast| spec.colors.contrast = contrast),
     );
-    let corners_store = store.clone();
-    let corners = super::settings_pages::choices(
+    let corners = choices(
         "preferences.corners",
         t!("prefs-corners"),
-        match spec.radius {
-            Radius::Square => "square",
-            Radius::Soft => "soft",
-            Radius::Round => "round",
-        },
         &[
-            ("square", t!("prefs-corners-square")),
-            ("soft", t!("prefs-corners-soft")),
-            ("round", t!("prefs-corners-round")),
+            (Radius::Square, "square", t!("prefs-corners-square")),
+            (Radius::Soft, "soft", t!("prefs-corners-soft")),
+            (Radius::Round, "round", t!("prefs-corners-round")),
         ],
-        move |value, cx| {
-            let radius = match value {
-                "square" => Radius::Square,
-                "round" => Radius::Round,
-                _ => Radius::Soft,
-            };
-            edit(&corners_store, |spec| StyleSpec { radius, ..spec }, cx);
-        },
+        &spec.radius,
+        editing(store, |spec, radius| spec.radius = radius),
     );
     let readability = Readability::of(&spec);
     let accent = col(&theme, 2.)

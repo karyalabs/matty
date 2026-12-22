@@ -17,8 +17,8 @@ use matty_api::models::Group;
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::profile::UserProfile;
 use crate::style::{
-    self, TypeStyleExt as _, col, id, metrics, muted_icon, one_line, outline, outline_sm, primary,
-    scaled,
+    self, TypeStyleExt as _, closes, col, id, metrics, muted_icon, one_line, outline, outline_sm,
+    primary, scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -32,7 +32,7 @@ use crate::ui::{
     tag::Tag,
     theme::UiTheme,
 };
-use matty_sync::GroupChange;
+use matty_sync::{GroupChange, Request};
 
 /// The signed-in server's mentionable groups and the ids of those the user
 /// is in; absent without a license.
@@ -429,11 +429,8 @@ impl Render for UserGroupsView {
                         }),
                     )
                     .child(
-                        outline("user-groups.close", t!("team-members-close")).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.handle.close(window, cx);
-                            }),
-                        ),
+                        outline("user-groups.close", t!("team-members-close"))
+                            .on_click(closes(&self.handle)),
                     ),
             )
     }
@@ -488,12 +485,6 @@ pub fn handle_problem(
     None
 }
 
-/// What the editor asks of sync.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum GroupEditorEvent {
-    Save(Vec<GroupChange>),
-}
-
 /// Makes a custom group, or changes one: its name, `@name` and people, or
 /// archives it (#1068).
 pub struct GroupEditorView {
@@ -518,7 +509,7 @@ pub struct GroupEditorView {
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
 
-impl EventEmitter<GroupEditorEvent> for GroupEditorView {}
+impl EventEmitter<Request> for GroupEditorView {}
 
 impl GroupEditorView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -755,8 +746,8 @@ impl GroupEditorView {
             }
         };
         self.handle.close(window, cx);
-        if !changes.is_empty() {
-            cx.emit(GroupEditorEvent::Save(changes));
+        for change in changes {
+            cx.emit(Request::ChangeGroup(change));
         }
     }
 
@@ -771,9 +762,7 @@ impl GroupEditorView {
         }
         let group_id = group.id.clone();
         self.handle.close(window, cx);
-        cx.emit(GroupEditorEvent::Save(vec![GroupChange::Archive {
-            group_id,
-        }]));
+        cx.emit(Request::ChangeGroup(GroupChange::Archive { group_id }));
     }
 
     fn person_row(&self, person: &UserProfile, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -931,9 +920,8 @@ impl Render for GroupEditorView {
                     })
                     .child(div().flex_1())
                     .child(
-                        outline("group-editor.cancel", t!("group-editor-cancel")).on_click(
-                            cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
-                        ),
+                        outline("group-editor.cancel", t!("group-editor-cancel"))
+                            .on_click(closes(&self.handle)),
                     )
                     .child(
                         primary(

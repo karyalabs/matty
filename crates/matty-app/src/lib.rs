@@ -59,6 +59,7 @@ pub mod interactive_dialog;
 #[cfg(target_os = "ios")]
 mod ios_files;
 pub mod issue_link;
+mod later;
 pub mod link_check;
 mod link_status;
 pub mod links;
@@ -150,6 +151,7 @@ pub mod webhooks;
 pub mod welcome;
 mod when;
 pub mod why_notified;
+mod window_host;
 
 use gpui_icons::LucideAssetSource;
 use gpui_kit::{
@@ -708,9 +710,9 @@ pub mod test_support {
         main(view).update(cx, |main, cx| main.split_ask_for_tests(ask, cx));
     }
 
-    /// Split view's second pane asks to copy `post`'s link.
-    pub fn split_copy_link(view: &AnyView, post: &str, cx: &mut App) {
-        main(view).update(cx, |main, cx| main.split_copy_link_for_tests(post, cx));
+    /// The channel in split view's second pane asks for `event`.
+    pub fn split_event(view: &AnyView, event: crate::channel::ChannelEvent, cx: &mut App) {
+        main(view).update(cx, |main, cx| main.split_event_for_tests(event, cx));
     }
 }
 

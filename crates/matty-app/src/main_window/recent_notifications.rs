@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 
 use super::MainWindow;
+use crate::later::Later as _;
 use crate::style::{self, TypeStyleExt as _};
 use crate::t;
 use crate::ui::{
@@ -366,16 +367,13 @@ impl MainWindow {
             return;
         };
         let wait = (next - crate::channel::now_ms()).clamp(0, 20_000) as u64;
-        self.mention_timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(wait))
-                .await;
-            this.update(cx, |this, cx| {
+        self.mention_timer = Some(cx.after(
+            std::time::Duration::from_millis(wait),
+            move |this, cx| {
                 this.remind_mentions(cx);
                 this.time_mentions(cx);
-            })
-            .ok();
-        }));
+            },
+        ));
     }
 
     /// One notification for every mention still unanswered, pointing at

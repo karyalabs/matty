@@ -21,7 +21,7 @@ use matty_api::models::Preference;
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::menu_commands::act_in;
 use crate::people_lists::Save;
-use crate::style::{self, TypeStyleExt as _, actions_row, col, id, outline, primary};
+use crate::style::{self, TypeStyleExt as _, actions_row, closes, col, id, outline, primary};
 use crate::t;
 use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_title},
@@ -914,7 +914,7 @@ impl Render for ReplyEditor {
                             "saved-replies.editor.cancel",
                             t!("saved-replies-edit-cancel"),
                         )
-                        .on_click(cx.listener(|this, _, window, cx| this.handle.close(window, cx))),
+                        .on_click(closes(&self.handle)),
                     )
                     .child(
                         primary("saved-replies.editor.save", t!("saved-replies-edit-save"))

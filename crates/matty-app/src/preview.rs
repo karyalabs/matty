@@ -544,9 +544,7 @@ use gpui_kit::SharedString;
 /// The name of a fixture file, for the preview's download toast.
 pub fn file_name(file_id: &str) -> Option<String> {
     sidebar()
-        .categories
-        .iter()
-        .flat_map(|category| category.rows.iter())
+        .rows()
         .filter_map(|row| channel(&row.id))
         .flat_map(|channel| channel.posts)
         .flat_map(|post| post.files)
@@ -1881,11 +1879,7 @@ pub fn search(query: &str) -> Vec<ListedPost> {
             );
         }
     }
-    let ids: Vec<gpui_kit::SharedString> = sidebar()
-        .categories
-        .iter()
-        .flat_map(|category| category.rows.iter().map(|row| row.id.clone()))
-        .collect();
+    let ids: Vec<gpui_kit::SharedString> = sidebar().rows().map(|row| row.id.clone()).collect();
     let mut results = Vec::new();
     for id in ids {
         let Some(channel) = channel(&id) else {
@@ -2735,11 +2729,7 @@ mod tests {
     #[test]
     fn fixtures_build() {
         let sidebar = sidebar();
-        let ids: Vec<_> = sidebar
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter().map(|row| row.id.clone()))
-            .collect();
+        let ids: Vec<_> = sidebar.rows().map(|row| row.id.clone()).collect();
         assert!(!ids.is_empty());
         assert_eq!(uploads().len(), 4);
         let directory = directory();

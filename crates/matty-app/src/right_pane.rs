@@ -50,6 +50,7 @@ use crate::ui::{
     popover::popover,
     spinner::Spinner,
     theme::UiTheme,
+    toggle_group::{ToggleGroup, ToggleGroupItem},
 };
 
 /// A post's author's presence (none for a bot) and time zone, when the
@@ -1381,6 +1382,34 @@ impl Focusable for RightPaneView {
 /// above the root post. A longer one scrolls the same either way.
 fn thread_list(rows: usize, cx: &mut Context<MessageListState>) -> MessageListState {
     MessageListState::new(rows, cx).with_alignment(gpui_kit::ListAlignment::Bottom)
+}
+
+/// Tabs side by side at the top of a listing, each a name and its text.
+fn tab_strip(
+    id: &str,
+    label: SharedString,
+    tabs: &[(&'static str, SharedString)],
+    shown: &'static str,
+    on_pick: impl Fn(&mut RightPaneView, &str, &mut Context<RightPaneView>) + 'static,
+    cx: &Context<RightPaneView>,
+) -> ToggleGroup {
+    let view = cx.entity().downgrade();
+    let mut strip = ToggleGroup::new(SharedString::from(id.to_owned()))
+        .aria_label(label)
+        .segmented(true)
+        .value([SharedString::from(shown)]);
+    for (name, text) in tabs {
+        strip = strip.item(
+            ToggleGroupItem::new(id!("{id}.{name}"), *name)
+                .aria_label(text.clone())
+                .child(text.clone()),
+        );
+    }
+    strip.on_change(move |next, _, cx| {
+        if let Some(tab) = next.first() {
+            view.update(cx, |pane, cx| on_pick(pane, tab, cx)).ok();
+        }
+    })
 }
 
 impl RightPaneView {
@@ -5755,38 +5784,20 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx);
-        let view = cx.entity().downgrade();
-        let tabs = crate::ui::toggle_group::ToggleGroup::new("right-pane.saved.tabs")
-            .aria_label(t!("pane-saved"))
-            .segmented(true)
-            .value([SharedString::from(if done_tab { "done" } else { "to-do" })])
-            .item(
-                crate::ui::toggle_group::ToggleGroupItem::new(
-                    "right-pane.saved.tabs.to-do",
-                    "to-do",
-                )
-                .aria_label(t!("pane-saved-to-do", count = to_do))
-                .child(t!("pane-saved-to-do", count = to_do)),
-            )
-            .item(
-                crate::ui::toggle_group::ToggleGroupItem::new("right-pane.saved.tabs.done", "done")
-                    .aria_label(t!("pane-saved-done", count = done))
-                    .child(t!("pane-saved-done", count = done)),
-            )
-            .on_change({
-                let view = view.clone();
-                move |next, _, cx| {
-                    let Some(value) = next.first() else {
-                        return;
-                    };
-                    let done = value.as_ref() == "done";
-                    view.update(cx, |pane, cx| {
-                        pane.saved_done_tab = done;
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            });
+        let tabs = tab_strip(
+            "right-pane.saved.tabs",
+            t!("pane-saved"),
+            &[
+                ("to-do", t!("pane-saved-to-do", count = to_do)),
+                ("done", t!("pane-saved-done", count = done)),
+            ],
+            if done_tab { "done" } else { "to-do" },
+            |pane, tab, cx| {
+                pane.saved_done_tab = tab == "done";
+                cx.notify();
+            },
+            cx,
+        );
         style::row(theme, 2.)
             .px(theme.space(4.))
             .pt(theme.space(2.))
@@ -6059,58 +6070,31 @@ impl RightPaneView {
             return None;
         }
         let theme = UiTheme::read(cx);
-        let view = cx.entity().downgrade();
-        let tabs = crate::ui::toggle_group::ToggleGroup::new("right-pane.mentions.tabs")
-            .aria_label(t!("pane-mentions"))
-            .segmented(true)
-            .value([SharedString::from(if later_tab {
-                "later"
-            } else if done_tab {
-                "done"
-            } else {
-                "recent"
-            })])
-            .item(
-                crate::ui::toggle_group::ToggleGroupItem::new(
-                    "right-pane.mentions.tabs.recent",
-                    "recent",
-                )
-                .aria_label(t!("pane-mentions-recent"))
-                .child(t!("pane-mentions-recent")),
-            )
-            .when(done > 0, |tabs| {
-                tabs.item(
-                    crate::ui::toggle_group::ToggleGroupItem::new(
-                        "right-pane.mentions.tabs.done",
-                        "done",
-                    )
-                    .aria_label(t!("pane-mentions-done", count = done))
-                    .child(t!("pane-mentions-done", count = done)),
-                )
-            })
-            // Snoozed ones (#1825), while there are any.
-            .when(later > 0, |tabs| {
-                tabs.item(
-                    crate::ui::toggle_group::ToggleGroupItem::new(
-                        "right-pane.mentions.tabs.later",
-                        "later",
-                    )
-                    .aria_label(t!("pane-mentions-later-tab", count = later))
-                    .child(t!("pane-mentions-later-tab", count = later)),
-                )
-            })
-            .on_change(move |next, _, cx| {
-                let Some(value) = next.first() else {
-                    return;
-                };
-                let (done, later) = (value.as_ref() == "done", value.as_ref() == "later");
-                view.update(cx, |pane, cx| {
-                    pane.mentions_done_tab = done;
-                    pane.mentions_later_tab = later;
-                    cx.notify();
-                })
-                .ok();
-            });
+        let mut tabs = vec![("recent", t!("pane-mentions-recent"))];
+        if done > 0 {
+            tabs.push(("done", t!("pane-mentions-done", count = done)));
+        }
+        // Snoozed ones (#1825), while there are any.
+        if later > 0 {
+            tabs.push(("later", t!("pane-mentions-later-tab", count = later)));
+        }
+        let shown = match (later_tab, done_tab) {
+            (true, _) => "later",
+            (_, true) => "done",
+            _ => "recent",
+        };
+        let tabs = tab_strip(
+            "right-pane.mentions.tabs",
+            t!("pane-mentions"),
+            &tabs,
+            shown,
+            |pane, tab, cx| {
+                pane.mentions_done_tab = tab == "done";
+                pane.mentions_later_tab = tab == "later";
+                cx.notify();
+            },
+            cx,
+        );
         Some(
             div()
                 .px(theme.space(4.))
@@ -6264,35 +6248,20 @@ impl RightPaneView {
         query: SharedString,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let view = cx.entity().downgrade();
-        crate::ui::toggle_group::ToggleGroup::new("right-pane.search.scope")
-            .aria_label(t!("pane-search-scope"))
-            .segmented(true)
-            .value([SharedString::from(if all { "all" } else { "team" })])
-            .item(
-                crate::ui::toggle_group::ToggleGroupItem::new(
-                    "right-pane.search.scope.team",
-                    "team",
-                )
-                .child(t!("pane-search-this-team")),
-            )
-            .item(
-                crate::ui::toggle_group::ToggleGroupItem::new("right-pane.search.scope.all", "all")
-                    .child(t!("pane-search-all-teams")),
-            )
-            .on_change({
-                move |next, _, cx| {
-                    let Some(value) = next.first() else {
-                        return;
-                    };
-                    let all = value.as_ref() == "all";
-                    let query = query.clone();
-                    view.update(cx, |_, cx| {
-                        cx.emit(RightPaneEvent::SearchScope { all, query })
-                    })
-                    .ok();
-                }
-            })
+        tab_strip(
+            "right-pane.search.scope",
+            t!("pane-search-scope"),
+            &[
+                ("team", t!("pane-search-this-team")),
+                ("all", t!("pane-search-all-teams")),
+            ],
+            if all { "all" } else { "team" },
+            move |_, tab, cx| {
+                let (all, query) = (tab == "all", query.clone());
+                cx.emit(RightPaneEvent::SearchScope { all, query })
+            },
+            cx,
+        )
     }
 
     /// The people or channels the word being typed could name.

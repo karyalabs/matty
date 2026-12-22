@@ -4,6 +4,7 @@
 //! scheduled messages, drafts by channel and this computer's reminders.
 //! Drafts are listed by channel only, as their text is not sent yet.
 
+use crate::window_host::WindowHost as _;
 use gpui_kit::{Context, SharedString};
 
 use super::MainWindow;

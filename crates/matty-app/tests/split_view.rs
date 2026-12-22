@@ -13,7 +13,9 @@ mod common;
 
 use common::{Root, has, labels, settle};
 use gpui_kit::{AnyView, Modifiers, MouseButton, VisualTestContext};
+use matty_app::channel::ChannelEvent;
 use matty_app::settings::{SettingsStore, SplitPlace};
+use matty_app::surface::PostEvent;
 
 fn click(cx: &mut VisualTestContext, label: &str) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -258,13 +260,7 @@ fn leaving_or_archiving_the_second_channel_closes_its_pane(cx: &mut gpui_kit::Te
 
     // Leaving it closes the pane and forgets the split; the main pane
     // stays where it was.
-    cx.update(|_, cx| {
-        matty_app::test_support::split_ask(
-            &main,
-            matty_app::popout::Ask::Leave("town-square".into()),
-            cx,
-        )
-    });
+    cx.update(|_, cx| matty_app::test_support::split_event(&main, ChannelEvent::Leave, cx));
     cx.run_until_parked();
     assert_eq!(second(&mut cx, &main), None);
     assert_eq!(saved(&mut cx), 0);
@@ -285,13 +281,7 @@ fn leaving_or_archiving_the_second_channel_closes_its_pane(cx: &mut gpui_kit::Te
     cx.simulate_keystrokes(keys);
     cx.run_until_parked();
     assert_eq!(second(&mut cx, &main).as_deref(), Some("general"));
-    cx.update(|_, cx| {
-        matty_app::test_support::split_ask(
-            &main,
-            matty_app::popout::Ask::Archive("general".into()),
-            cx,
-        )
-    });
+    cx.update(|_, cx| matty_app::test_support::split_event(&main, ChannelEvent::Archive, cx));
     cx.run_until_parked();
     assert_eq!(second(&mut cx, &main), None);
     assert_eq!(saved(&mut cx), 0);
@@ -305,11 +295,17 @@ fn the_second_pane_toasts_in_the_main_window(cx: &mut gpui_kit::TestAppContext) 
         cx.update(|_, cx| matty_app::test_support::toasts_shown(&main, cx))
     };
     assert!(!shown(&mut cx));
-    // The preview has no server, so the link cannot be copied: a toast.
+    // Copying a link says so: a toast.
     let post = matty_app::preview::channel("town-square")
         .and_then(|channel| channel.posts.first().map(|post| post.id.to_string()))
         .unwrap();
-    cx.update(|_, cx| matty_app::test_support::split_copy_link(&main, &post, cx));
+    cx.update(|_, cx| {
+        matty_app::test_support::split_event(
+            &main,
+            ChannelEvent::Post(PostEvent::CopyLink(post.into())),
+            cx,
+        )
+    });
     cx.run_until_parked();
     assert!(shown(&mut cx), "one toast stack, the main window's");
 }

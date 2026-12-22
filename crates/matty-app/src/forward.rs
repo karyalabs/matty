@@ -7,7 +7,7 @@ use gpui_kit::{
 };
 
 use crate::fields::{FocusSoon as _, TextEntity as _};
-use crate::style::{actions_row, col, outline, primary};
+use crate::style::{actions_row, closes, col, outline, primary};
 use crate::t;
 use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_title},
@@ -217,9 +217,8 @@ impl Render for ForwardView {
                     .child(
                         // A plain button: `dialog_close` is the corner X,
                         // which drew nothing here, so there was no Cancel.
-                        outline("forward.cancel", t!("forward-cancel")).on_click(
-                            cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
-                        ),
+                        outline("forward.cancel", t!("forward-cancel"))
+                            .on_click(closes(&self.handle)),
                     )
                     .child(
                         primary("forward.send", t!("forward-send"))

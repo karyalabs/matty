@@ -2,6 +2,7 @@
 //! opens a list of them, each with Jump, Edit and Discard, and says which
 //! wait for the connection, which for their files and which failed.
 
+use crate::window_host::WindowHost as _;
 use gpui_icons::LucideIcon;
 use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -80,10 +81,7 @@ impl MainWindow {
         self.sidebar
             .read(cx)
             .model()
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter())
-            .find(|row| row.id.as_ref() == channel)
+            .row(channel)
             .map_or_else(|| t!("outbox-unknown-place"), |row| row.name.clone())
     }
 
@@ -163,11 +161,11 @@ impl MainWindow {
         let mut notice = crate::ui::toast::Notice::new(t!("outbox-discarded"))
             .timeout(std::time::Duration::from_secs(6));
         if editable(send) {
-            let (view, send) = (cx.weak_entity(), send.clone());
-            notice = notice.action(t!("outbox-undo"), move |window, cx| {
-                view.update(cx, |this, cx| this.put_back_unsent(&send, window, cx))
-                    .ok();
+            let send = send.clone();
+            let undo = Self::pressed(cx, move |this, window, cx| {
+                this.put_back_unsent(&send, window, cx)
             });
+            notice = notice.action(t!("outbox-undo"), undo);
         }
         self.show_notice(
             format!("outbox-discarded.{}", send.pending_post_id),

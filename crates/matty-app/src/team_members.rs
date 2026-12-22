@@ -12,8 +12,8 @@ use gpui_kit::{
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::profile::UserProfile;
 use crate::style::{
-    self, TypeStyleExt as _, col, ghost_icon, ghost_sm, id, metrics, muted_icon, one_line, outline,
-    scaled,
+    self, TypeStyleExt as _, closes, col, ghost_icon, ghost_sm, id, metrics, muted_icon, one_line,
+    outline, scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -22,6 +22,7 @@ use crate::ui::{
     input::{Input, InputEvent, InputState},
     theme::UiTheme,
 };
+use matty_sync::Request;
 
 /// One person on the team.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,15 +37,6 @@ pub struct TeamPerson {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TeamMembersEvent {
     Message(Box<UserProfile>),
-    SetAdmin {
-        team_id: SharedString,
-        user_id: SharedString,
-        admin: bool,
-    },
-    Remove {
-        team_id: SharedString,
-        user_id: SharedString,
-    },
     /// "Edit group" on a custom user group (#1068), with its people.
     EditGroup {
         group_id: SharedString,
@@ -72,6 +64,7 @@ pub struct TeamMembersView {
 }
 
 impl EventEmitter<TeamMembersEvent> for TeamMembersView {}
+impl EventEmitter<Request> for TeamMembersView {}
 
 impl TeamMembersView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -280,9 +273,9 @@ impl TeamMembersView {
                             )
                             .on_click(cx.listener(
                                 move |_, _, _, cx| {
-                                    cx.emit(TeamMembersEvent::SetAdmin {
-                                        team_id: team_id.clone(),
-                                        user_id: user_id.clone(),
+                                    cx.emit(Request::TeamAdmin {
+                                        team_id: team_id.to_string(),
+                                        user_id: user_id.to_string(),
                                         admin: !admin,
                                     });
                                 },
@@ -300,9 +293,9 @@ impl TeamMembersView {
                                 .child(muted_icon(LucideIcon::UserMinus, metrics::ICON, &theme))
                                 .on_click(cx.listener(
                                     move |_, _, _, cx| {
-                                        cx.emit(TeamMembersEvent::Remove {
-                                            team_id: remove_team.clone(),
-                                            user_id: remove_user.clone(),
+                                        cx.emit(Request::RemoveFromTeam {
+                                            team_id: remove_team.to_string(),
+                                            user_id: remove_user.to_string(),
                                         });
                                     },
                                 )),
@@ -399,11 +392,8 @@ impl Render for TeamMembersView {
                     })
                     .child(div().flex_1())
                     .child(
-                        outline("team-members.close", t!("team-members-close")).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.handle.close(window, cx);
-                            }),
-                        ),
+                        outline("team-members.close", t!("team-members-close"))
+                            .on_click(closes(&self.handle)),
                     ),
             )
     }

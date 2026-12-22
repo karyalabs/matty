@@ -3,6 +3,7 @@
 //! channels opened lately and the other saved servers' channels; picking
 //! one from elsewhere switches team or server first.
 
+use crate::window_host::WindowHost as _;
 use gpui_kit::{Context, SharedString, Window};
 
 use super::{ConnectionState, MainWindow};
@@ -98,12 +99,8 @@ impl MainWindow {
             return Vec::new();
         }
         let model = self.sidebar.read(cx).model();
-        let open: std::collections::HashSet<&SharedString> = model
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter())
-            .filter_map(|row| row.person.as_ref())
-            .collect();
+        let open: std::collections::HashSet<&SharedString> =
+            model.rows().filter_map(|row| row.person.as_ref()).collect();
         self.recently_closed
             .iter()
             .rev()
@@ -171,28 +168,14 @@ impl MainWindow {
             self.push_error(crate::t!("switcher-send-too-long").to_string(), cx);
             return;
         }
-        live.send(matty_sync::Command::SendPost {
-            pending_post_id: String::new(),
-            channel_id: channel.to_string(),
-            root_id: String::new(),
-            message: text,
-            file_ids: Vec::new(),
-            local_files: Vec::new(),
-            props: crate::embeds::send_props(true),
-            kind: String::new(),
-            priority: None,
+        live.send(crate::send_online::send_command(&channel, text));
+        let open = Self::pressed(cx, move |this, window, cx| {
+            this.open_in_focused_pane(channel.clone(), window, cx)
         });
-        let view = cx.weak_entity();
         self.show_notice(
             "switcher-sent",
             Notice::new(crate::t!("switcher-sent", name = name.to_string()))
-                .action(crate::t!("switcher-sent-open"), move |window, cx| {
-                    let channel = channel.clone();
-                    view.update(cx, |this, cx| {
-                        this.open_in_focused_pane(channel, window, cx)
-                    })
-                    .ok();
-                })
+                .action(crate::t!("switcher-sent-open"), open)
                 .timeout(std::time::Duration::from_secs(8)),
             cx,
         );
@@ -272,7 +255,7 @@ impl MainWindow {
                 self.move_draft(from.clone(), channel.clone(), window, cx)
             }
             SwitcherEvent::AddTo { user, channel } => self.add_to_channel(user, channel, cx),
-            SwitcherEvent::OpenLink(url) => self.open_message_link(url.clone(), window, cx),
+            SwitcherEvent::OpenLink(url) => self.open_link(url, window, cx),
         }
     }
 
@@ -292,9 +275,7 @@ impl MainWindow {
             .sidebar
             .read(cx)
             .model()
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter())
+            .rows()
             .find(|row| &row.id == channel)
             .map(|row| row.name.clone())
             .unwrap_or_else(|| "the channel".into());

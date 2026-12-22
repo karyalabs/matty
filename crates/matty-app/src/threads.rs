@@ -13,6 +13,7 @@ use gpui_kit::{
 
 use crate::channel::ReplySummary;
 use crate::fields::TextEntity as _;
+use crate::later::Later as _;
 use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView, ThreadModel};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
 use crate::style::{
@@ -443,10 +444,7 @@ impl ThreadsView {
         let thread = row.thread.clone();
         let waits = thread.replies.is_empty() && thread.reply_count > 0;
         if changed && waits {
-            let timeout = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(THREAD_HOLD).await;
-                this.update(cx, |this, cx| this.show_pending(cx)).ok();
-            });
+            let timeout = cx.after(THREAD_HOLD, |this, cx| this.show_pending(cx));
             self.pending = Some(PendingThread {
                 root: root.clone(),
                 _timeout: timeout,
@@ -968,14 +966,9 @@ impl ThreadsView {
             return;
         }
         let wait = std::time::Duration::from_millis((next - now_ms).max(0) as u64 + 500);
-        let timer = cx.background_executor().timer(wait);
-        let task = cx.spawn(async move |this, cx| {
-            timer.await;
-            this.update(cx, |this, cx| {
-                this.snooze_wake = None;
-                cx.notify();
-            })
-            .ok();
+        let task = cx.after(wait, |this, cx| {
+            this.snooze_wake = None;
+            cx.notify();
         });
         self.snooze_wake = Some((next, task));
     }

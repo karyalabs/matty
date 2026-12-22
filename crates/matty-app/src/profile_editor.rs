@@ -14,9 +14,10 @@ use serde_json::Value;
 
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{
-    self, TypeStyleExt as _, actions_row, col, ghost_sm, outline, outline_sm, primary, row,
+    self, TypeStyleExt as _, actions_row, closes, col, ghost_sm, outline, outline_sm, primary, row,
 };
 use crate::t;
+use matty_sync::Request;
 
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
@@ -176,10 +177,6 @@ pub fn username_problem(username: &str) -> Option<SharedString> {
     None
 }
 
-/// The user saved changes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProfileSaved(pub ProfilePatch);
-
 /// The user changed custom profile attributes: the new values by field id.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AttributesSaved(pub HashMap<String, Value>);
@@ -206,11 +203,6 @@ struct Attribute {
     multiple: bool,
     control: AttributeControl,
 }
-
-/// The user picked a new picture (its bytes and file name), or removed it
-/// with `None`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PictureChosen(pub Option<(Vec<u8>, String)>);
 
 /// The image types the server takes for a profile picture.
 const PICTURE_TYPES: [&str; 5] = ["jpg", "jpeg", "png", "gif", "bmp"];
@@ -250,9 +242,8 @@ pub struct ProfileEditor {
     _subscriptions: Vec<Subscription>,
 }
 
-impl EventEmitter<ProfileSaved> for ProfileEditor {}
+impl EventEmitter<Request> for ProfileEditor {}
 impl EventEmitter<AttributesSaved> for ProfileEditor {}
-impl EventEmitter<PictureChosen> for ProfileEditor {}
 
 impl ProfileEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -459,7 +450,9 @@ impl ProfileEditor {
                     Ok(bytes) => {
                         this.picture_error = None;
                         this.before.custom_picture = true;
-                        cx.emit(PictureChosen(Some((bytes, name))));
+                        cx.emit(Request::SetPicture {
+                            picture: Some((bytes, name)),
+                        });
                     }
                     Err(_) => this.picture_error = Some(t!("profile-picture-unreadable")),
                 }
@@ -473,7 +466,7 @@ impl ProfileEditor {
     fn remove_picture(&mut self, cx: &mut Context<Self>) {
         self.before.custom_picture = false;
         self.picture_error = None;
-        cx.emit(PictureChosen(None));
+        cx.emit(Request::SetPicture { picture: None });
         cx.notify();
     }
 
@@ -598,7 +591,7 @@ impl ProfileEditor {
         // Not kept around once sent.
         self.inputs.password.set_text("", window, cx);
         if let Some(patch) = patch {
-            cx.emit(ProfileSaved(patch));
+            cx.emit(Request::UpdateProfile { patch });
         }
         if !attributes.is_empty() {
             cx.emit(AttributesSaved(attributes));
@@ -829,11 +822,8 @@ impl Render for ProfileEditor {
             .child(
                 actions_row(&theme)
                     .child(
-                        outline("profile.edit.cancel", t!("profile-cancel")).on_click(cx.listener(
-                            |this, _, window, cx| {
-                                this.dialog.close(window, cx);
-                            },
-                        )),
+                        outline("profile.edit.cancel", t!("profile-cancel"))
+                            .on_click(closes(&self.dialog)),
                     )
                     .child(
                         primary("profile.edit.save", t!("profile-save"))

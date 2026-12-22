@@ -22,7 +22,7 @@ use matty_api::models::Preference;
 
 use crate::fields::FocusSoon as _;
 use crate::people_lists::Save;
-use crate::style::{col, outline, primary, row};
+use crate::style::{closes, col, outline, primary, row};
 use crate::t;
 use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_title},
@@ -678,11 +678,7 @@ impl Render for NoteEditor {
                             })
                             .child(format!("{length} / {max}")),
                     )
-                    .child(
-                        outline("note.cancel", t!("note-cancel")).on_click(
-                            cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
-                        ),
-                    )
+                    .child(outline("note.cancel", t!("note-cancel")).on_click(closes(&self.handle)))
                     .child(
                         primary("note.save", t!("note-save"))
                             .disabled(length > max)

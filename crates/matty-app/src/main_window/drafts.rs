@@ -3,6 +3,8 @@
 //! sync stores (this device, another one, the server's list) comes back
 //! into the book and the composer showing it.
 
+use crate::later::Later as _;
+use crate::window_host::WindowHost as _;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -36,14 +38,6 @@ fn restore_deleted_draft(key: DraftKey, kept: Kept, cx: &mut App) -> Option<Draf
 }
 
 impl MainWindow {
-    /// A composer's draft changed: sync stores it and the sidebar follows.
-    pub(super) fn save_draft(&mut self, save: &DraftSave, cx: &mut Context<Self>) {
-        if let Some(live) = &self.live {
-            live.save_draft(save);
-        }
-        self.refresh_drafts(cx);
-    }
-
     /// The app is quitting: what was typed since the last save goes now.
     /// A split pane and a pop-out save their own.
     #[cfg(not(target_family = "wasm"))]
@@ -194,19 +188,13 @@ impl MainWindow {
             },
             cx,
         );
-        self.offer_undo_drafts(key, kept, window, cx);
+        self.offer_undo_drafts(key, kept, cx);
     }
 
     /// "Draft deleted · Undo" (#1570): Mattermost's Delete is final, and
     /// Delete all (#1564) takes every draft at once. Deletes in the same
     /// few seconds share one toast, which brings them all back.
-    fn offer_undo_drafts(
-        &mut self,
-        key: DraftKey,
-        kept: Kept,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn offer_undo_drafts(&mut self, key: DraftKey, kept: Kept, cx: &mut Context<Self>) {
         if kept.text.trim().is_empty() && kept.uploads.is_empty() {
             return;
         }
@@ -214,25 +202,21 @@ impl MainWindow {
         self.deleted_drafts.push((key, kept));
         let count = self.deleted_drafts.len();
         let deleted = self.deleted_drafts.clone();
-        let view = cx.weak_entity();
+        let undo = Self::pressed(cx, move |this, window, cx| {
+            this.undo_drafts(deleted.clone(), window, cx)
+        });
         self.show_notice(
             "undo-drafts",
             Notice::new(crate::t!("drafts-deleted", count = count))
                 // Its own copy: a hovered toast outlives the batch's
                 // timer.
-                .action(crate::t!("drafts-deleted-undo"), move |window, cx| {
-                    let deleted = deleted.clone();
-                    view.update(cx, |this, cx| this.undo_drafts(deleted, window, cx))
-                        .ok();
-                })
+                .action(crate::t!("drafts-deleted-undo"), undo)
                 .timeout(UNDO_DRAFTS),
             cx,
         );
         // The list goes with the toast.
-        self._deleted_drafts_task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(UNDO_DRAFTS).await;
-            this.update(cx, |this, _| this.deleted_drafts.clear()).ok();
-        }));
+        self._deleted_drafts_task =
+            Some(cx.after(UNDO_DRAFTS, |this, _| this.deleted_drafts.clear()));
     }
 
     /// Undo on "Draft deleted" restores each draft that hasn't been replaced.
@@ -330,21 +314,16 @@ impl MainWindow {
             .sidebar
             .read(cx)
             .model()
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter())
-            .find(|row| row.id == to)
+            .row(&to)
             .map(|row| row.name.to_string())
             .unwrap_or_default();
-        let view = cx.weak_entity();
+        let open = Self::pressed(cx, move |this, window, cx| {
+            this.open_channel(to.clone(), window, cx)
+        });
         self.show_notice(
             "move-draft",
             Notice::new(crate::t!("drafts-moved", channel = name))
-                .action(crate::t!("drafts-open"), move |window, cx| {
-                    let to = to.clone();
-                    view.update(cx, |this, cx| this.open_channel(to, window, cx))
-                        .ok();
-                })
+                .action(crate::t!("drafts-open"), open)
                 .timeout(std::time::Duration::from_secs(6)),
             cx,
         );
@@ -607,7 +586,7 @@ impl MainWindow {
         let mut drafts = drafts;
         // Then the ones set aside on this computer (#1886), newest first.
         if let Some(live) = &self.live
-            && let Some(account) = self.nudge_account(cx)
+            && let Some(account) = self.account_key(cx)
         {
             let aside = crate::settings::get(cx).drafts_aside.clone();
             drafts.extend(

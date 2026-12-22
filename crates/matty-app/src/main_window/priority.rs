@@ -1,35 +1,10 @@
 //! Message priority, acknowledgements, persistent notifications and
 //! scheduled messages in the main window (#220).
 
+use crate::window_host::WindowHost as _;
 use gpui_kit::{Context, SharedString};
 
 use super::MainWindow;
-
-impl MainWindow {
-    /// The user acknowledged a post, or took it back; sync shows it.
-    pub(super) fn acknowledge(
-        &mut self,
-        post: &SharedString,
-        acknowledged: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let action = if acknowledged {
-            "acknowledge"
-        } else {
-            "remove acknowledgement"
-        };
-        if self.refused_offline(action, cx) {
-            return;
-        }
-        if acknowledged {
-            self.persistent.stop(post.as_ref());
-        }
-        self.send(matty_sync::Command::Acknowledge {
-            post_id: post.to_string(),
-            acknowledged,
-        });
-    }
-}
 
 /// How often repeating notifications are checked.
 const PERSISTENT_TICK: std::time::Duration = std::time::Duration::from_secs(20);
@@ -158,7 +133,11 @@ impl MainWindow {
         }
     }
 
-    pub(super) fn scheduling_unavailable(&mut self, action: &str, cx: &mut Context<Self>) -> bool {
+    pub(super) fn scheduling_unavailable(
+        &mut self,
+        action: &'static str,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if matches!(
             self.connection,
             super::ConnectionState::Offline | super::ConnectionState::Reconnecting { .. }
@@ -182,18 +161,7 @@ impl MainWindow {
         let Some(live) = self.live.as_mut() else {
             return;
         };
-        let (file_ids, _) = live.take_files(files);
-        live.send(matty_sync::Command::Schedule(Box::new(
-            matty_api::models::ScheduledPost {
-                channel_id,
-                root_id,
-                message: text.to_string(),
-                file_ids,
-                scheduled_at: at,
-                metadata: matty_api::models::ScheduledMetadata { priority },
-                ..Default::default()
-            },
-        )));
+        live.schedule(&channel_id, &root_id, (text, files, at), priority);
         let when = crate::scheduled::when_label(
             at,
             &crate::clock::now(),

@@ -18,6 +18,7 @@ use gpui_kit::{
 };
 use matty_api::giphy::{Gif, GifPage};
 
+use crate::later::Later as _;
 use crate::t;
 use crate::ui::{
     emoji_picker::EmojiPicker,
@@ -101,14 +102,10 @@ impl GifSearch {
             cx.emit(Ask { query, offset: 0 });
             return;
         }
-        self.settle = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SETTLE).await;
-            this.update(cx, |this, cx| {
-                if this.query.as_deref() == Some(query.as_str()) {
-                    cx.emit(Ask { query, offset: 0 });
-                }
-            })
-            .ok();
+        self.settle = Some(cx.after(SETTLE, move |this, cx| {
+            if this.query.as_deref() == Some(query.as_str()) {
+                cx.emit(Ask { query, offset: 0 });
+            }
         }));
     }
 

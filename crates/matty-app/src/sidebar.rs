@@ -12,6 +12,7 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     div, px,
 };
+use matty_sync::Command;
 
 use crate::menu_commands;
 use crate::style::{self, Palette, TypeStyleExt as _, glyph, id, metrics, outline_sm, scaled};
@@ -262,11 +263,7 @@ impl ColorTag {
 
 /// Gives each row the color tag the user picked for it, if any.
 pub(crate) fn tag_rows(model: &mut SidebarModel, tags: &std::collections::HashMap<String, String>) {
-    for row in model
-        .categories
-        .iter_mut()
-        .flat_map(|category| category.rows.iter_mut())
-    {
+    for row in model.rows_mut() {
         row.color = tags
             .get(row.id.as_ref())
             .and_then(|name| ColorTag::from_name(name));
@@ -279,11 +276,7 @@ pub(crate) fn name_rows(
     model: &mut SidebarModel,
     aliases: &std::collections::HashMap<String, SharedString>,
 ) {
-    for row in model
-        .categories
-        .iter_mut()
-        .flat_map(|category| category.rows.iter_mut())
-    {
+    for row in model.rows_mut() {
         if let Some(real) = row.real_name.take() {
             row.name = real;
         }
@@ -500,10 +493,16 @@ impl SidebarModel {
 
     /// Every row in sidebar order, collapsed categories included, as
     /// Mattermost's Alt+Up/Down does.
-    fn rows(&self) -> impl Iterator<Item = &ChannelRow> {
+    pub(crate) fn rows(&self) -> impl Iterator<Item = &ChannelRow> {
         self.categories
             .iter()
             .flat_map(|category| category.rows.iter())
+    }
+
+    fn rows_mut(&mut self) -> impl Iterator<Item = &mut ChannelRow> {
+        self.categories
+            .iter_mut()
+            .flat_map(|category| category.rows.iter_mut())
     }
 
     /// Every row, one per channel: a channel the user put in two of their
@@ -641,10 +640,7 @@ impl SidebarModel {
     }
 
     fn row_mut(&mut self, id: &str) -> Option<&mut ChannelRow> {
-        self.categories
-            .iter_mut()
-            .flat_map(|category| category.rows.iter_mut())
-            .find(|row| row.id.as_ref() == id)
+        self.rows_mut().find(|row| row.id.as_ref() == id)
     }
 
     /// The indices of the categories the sidebar draws: all but an empty
@@ -767,12 +763,7 @@ impl SidebarModel {
 
     /// Clears the unread marks of `ids`.
     pub fn mark_read(&mut self, ids: &[SharedString]) {
-        for row in self
-            .categories
-            .iter_mut()
-            .flat_map(|category| category.rows.iter_mut())
-            .filter(|row| ids.contains(&row.id))
-        {
+        for row in self.rows_mut().filter(|row| ids.contains(&row.id)) {
             row.unread = false;
             row.unread_count = 0;
         }
@@ -780,11 +771,7 @@ impl SidebarModel {
 
     /// Clears every unread mark and mention count.
     pub fn mark_all_read(&mut self) {
-        for row in self
-            .categories
-            .iter_mut()
-            .flat_map(|category| category.rows.iter_mut())
-        {
+        for row in self.rows_mut() {
             row.unread = false;
             row.unread_count = 0;
             row.mentions = 0;
@@ -913,7 +900,7 @@ pub const DIRECT_ID: &str = "direct";
 /// The `selected` id that marks the Drafts row.
 pub const DRAFTS_ID: &str = "~drafts";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub enum SidebarEvent {
     /// The model changed in nothing the sidebar draws (a row's last
     /// activity, say), so there was no redraw to tell its observers.
@@ -950,9 +937,6 @@ pub enum SidebarEvent {
     /// "Mark as unread" from a read row's menu: unread from its newest
     /// message.
     MarkUnread(SharedString),
-    /// A row's peek card opened (spec §2.5): the window answers with
-    /// [`SidebarView::set_peek`].
-    Peek(SharedString),
     /// Favorite or unfavorite a channel from its row menu; the row has
     /// already moved between Favorites and its home category.
     SetFavorite { id: SharedString, favorite: bool },
@@ -974,12 +958,6 @@ pub enum SidebarEvent {
     /// "Create new category" from the plus menu, or "New category…" in a
     /// row's Move to menu, which moves that channel into it (#208).
     NewCategory { channel_id: Option<SharedString> },
-    /// "Move to" a category from a row's menu: that row, or all the
-    /// picked ones.
-    MoveToCategory {
-        channel_ids: Vec<SharedString>,
-        category_id: SharedString,
-    },
     /// "Rename category" from a custom category's menu.
     RenameCategory {
         id: SharedString,
@@ -990,10 +968,6 @@ pub enum SidebarEvent {
         id: SharedString,
         name: SharedString,
     },
-    /// "Move category up" or "down" from a category's menu.
-    MoveCategory { id: SharedString, up: bool },
-    /// A choice in a category's Sort menu.
-    SortCategory { id: SharedString, sorting: Sorting },
     /// "Mute category" or "Unmute category" from its menu.
     MuteCategory { id: SharedString, muted: bool },
     /// A choice under a category's "Mute category" (#1763): for a while,
@@ -1001,23 +975,10 @@ pub enum SidebarEvent {
     MuteCategoryFor { id: SharedString, choice: MuteFor },
     /// "Mark category as read" from its menu; its rows are already clear.
     MarkCategoryRead(Vec<SharedString>),
-    /// "Move up" or "Move down" in a row's Move to menu: within its
-    /// category, which then sorts by hand.
-    MoveChannel {
-        category_id: SharedString,
-        channel_id: SharedString,
-        up: bool,
-    },
-    /// A category dragged, or moved with Alt+Shift+Up/Down, to `index`;
-    /// the sidebar already shows it there.
-    PlaceCategory { id: SharedString, index: usize },
-    /// A row dragged, or moved with Alt+Shift+Up/Down, to `index` among
-    /// all of `category_id`'s rows; the sidebar already shows it there.
-    PlaceChannel {
-        channel_id: SharedString,
-        category_id: SharedString,
-        index: usize,
-    },
+    /// Something for sync alone: a row or category moved or sorted, which
+    /// the sidebar already shows, or a peek card's messages, which the
+    /// window answers with [`SidebarView::set_peek`].
+    Sync(Command),
 }
 
 pub struct SidebarView {
@@ -1679,11 +1640,11 @@ impl SidebarView {
                     MenuItem::new(id, label).disabled(true)
                 } else {
                     let view = view.clone();
-                    let event = SidebarEvent::MoveChannel {
-                        category_id: category.id.clone(),
-                        channel_id: row.id.clone(),
+                    let event = SidebarEvent::Sync(Command::MoveChannel {
+                        category_id: category.id.to_string(),
+                        channel_id: row.id.to_string(),
                         up,
-                    };
+                    });
                     menu_commands::act_as(id, label, listed, move |_, _, cx| {
                         view.update(cx, |_, cx| cx.emit(event.clone())).ok();
                     })
@@ -1705,10 +1666,10 @@ impl SidebarView {
                     emit(
                         format!("sidebar.row.move.{}", category.id),
                         category.name.clone(),
-                        SidebarEvent::MoveToCategory {
-                            channel_ids: vec![row.id.clone()],
-                            category_id: category.id.clone(),
-                        },
+                        SidebarEvent::Sync(Command::MoveToCategory {
+                            channel_ids: vec![row.id.to_string()],
+                            category_id: category.id.to_string(),
+                        }),
                     )
                 }),
         );
@@ -1910,10 +1871,10 @@ impl SidebarView {
                 emit(
                     item,
                     label,
-                    SidebarEvent::SortCategory {
-                        id: id.clone(),
-                        sorting,
-                    },
+                    SidebarEvent::Sync(Command::SortCategory {
+                        category_id: id.to_string(),
+                        sorting: sorting.server_name().to_owned(),
+                    }),
                 )
                 .checked(category.sorting == sorting)
             })
@@ -1955,10 +1916,10 @@ impl SidebarView {
             emit(
                 "sidebar.category.up",
                 t!("sidebar-category-up"),
-                SidebarEvent::MoveCategory {
-                    id: id.clone(),
+                SidebarEvent::Sync(Command::MoveCategory {
+                    category_id: id.to_string(),
                     up: true,
-                },
+                }),
             )
             .disabled(index == 0),
         );
@@ -1966,10 +1927,10 @@ impl SidebarView {
             emit(
                 "sidebar.category.down",
                 t!("sidebar-category-down"),
-                SidebarEvent::MoveCategory {
-                    id: id.clone(),
+                SidebarEvent::Sync(Command::MoveCategory {
+                    category_id: id.to_string(),
                     up: false,
-                },
+                }),
             )
             .disabled(index + 1 >= categories.len()),
         );
@@ -2006,14 +1967,7 @@ impl SidebarView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(row) = self
-            .model
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter())
-            .find(|row| &row.id == id)
-            .cloned()
-        else {
+        let Some(row) = self.model.rows().find(|row| &row.id == id).cloned() else {
             return;
         };
         let items = if self.picked.len() > 1 && self.picked.contains(id) {
@@ -2134,10 +2088,10 @@ impl SidebarView {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.picked.clear();
-                    cx.emit(SidebarEvent::MoveToCategory {
-                        channel_ids: ids.clone(),
-                        category_id: category_id.clone(),
-                    });
+                    cx.emit(SidebarEvent::Sync(Command::MoveToCategory {
+                        channel_ids: ids.iter().map(ToString::to_string).collect(),
+                        category_id: category_id.to_string(),
+                    }));
                     cx.notify();
                 }))
             })
@@ -2199,9 +2153,7 @@ impl SidebarView {
                 let settings = store.read(cx).get();
                 (settings.sidebar_times, settings.sidebar_unread_counts)
             });
-        let old_rows = old.categories.iter_mut().flat_map(|c| c.rows.iter_mut());
-        let rows = self.model.categories.iter().flat_map(|c| &c.rows);
-        for (old, new) in old_rows.zip(rows) {
+        for (old, new) in old.rows_mut().zip(self.model.rows()) {
             if !times {
                 old.active_at = new.active_at;
             }
@@ -2220,13 +2172,7 @@ impl SidebarView {
     /// Selects `id` and clears its unread mark, as viewing a channel does;
     /// sync confirms the view with the server.
     pub fn select(&mut self, id: Option<SharedString>, cx: &mut Context<Self>) {
-        if let Some(row) = id.as_ref().and_then(|id| {
-            self.model
-                .categories
-                .iter_mut()
-                .flat_map(|category| category.rows.iter_mut())
-                .find(|row| &row.id == id)
-        }) {
+        if let Some(row) = id.as_ref().and_then(|id| self.model.row_mut(id)) {
             row.unread = false;
             row.unread_count = 0;
             row.mentions = 0;
@@ -2761,7 +2707,7 @@ impl SidebarView {
                     cx.stop_propagation();
                     view.update(cx, |this, cx| {
                         *this.peek_request.borrow_mut() = Some(id.clone());
-                        cx.emit(SidebarEvent::Peek(id.clone()));
+                        cx.emit(peek(&id));
                         cx.notify();
                     })
                     .ok();
@@ -2772,8 +2718,7 @@ impl SidebarView {
             let (view, id) = (view, id.clone());
             move |open: &bool, _: &mut Window, cx: &mut App| {
                 if *open {
-                    view.update(cx, |_, cx| cx.emit(SidebarEvent::Peek(id.clone())))
-                        .ok();
+                    view.update(cx, |_, cx| cx.emit(peek(&id))).ok();
                 }
             }
         };
@@ -3826,11 +3771,11 @@ impl SidebarView {
             category.rows.insert(index, row);
         }
         self.model_changed();
-        cx.emit(SidebarEvent::PlaceChannel {
-            channel_id,
-            category_id,
+        cx.emit(SidebarEvent::Sync(Command::PlaceChannel {
+            channel_id: channel_id.to_string(),
+            category_id: category_id.to_string(),
             index,
-        });
+        }));
         cx.notify();
     }
 
@@ -3851,12 +3796,19 @@ impl SidebarView {
         let id = self.model.categories[from].id.clone();
         move_group(&mut self.model.categories, from, to);
         self.model_changed();
-        cx.emit(SidebarEvent::PlaceCategory {
-            id,
+        cx.emit(SidebarEvent::Sync(Command::PlaceCategory {
+            category_id: id.to_string(),
             index: to - unreads,
-        });
+        }));
         cx.notify();
     }
+}
+
+/// Asks for the newest messages of the channel `id`, for its peek card.
+fn peek(id: &SharedString) -> SidebarEvent {
+    SidebarEvent::Sync(Command::Peek {
+        channel_id: id.to_string(),
+    })
 }
 
 /// Where a row dropped at `index` among a category's `shown` rows goes in

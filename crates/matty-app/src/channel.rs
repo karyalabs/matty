@@ -36,6 +36,7 @@ use crate::channel_settings::{
 };
 use crate::confirm::Confirm;
 use crate::directory::{AddMembersEvent, AddMembersView};
+use crate::later::Later as _;
 use crate::menu_commands;
 use crate::post_menu::{self, Act, Place};
 use crate::post_row::{self, RowParts, post_message};
@@ -6537,12 +6538,8 @@ impl ChannelView {
         crate::settings::note_mentions(&body, cx);
         if let Some(after) = crate::preview::send_confirms_after() {
             let id: SharedString = format!("pending-{}", self.pending_seq).into();
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(after).await;
-                this.update(cx, |this, cx| this.confirm_in_preview(id, cx))
-                    .ok();
-            })
-            .detach();
+            cx.after(after, |this, cx| this.confirm_in_preview(id, cx))
+                .detach();
         }
         cx.emit(ChannelEvent::Send {
             text: body.clone(),
