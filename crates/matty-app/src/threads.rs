@@ -1378,7 +1378,10 @@ impl ThreadsView {
         let replies = replies_label(&row.summary);
         let unread = row.summary.unread();
         let (replies_type, replies_color) = if unread {
-            (style::UI_STRONG, theme.colors.primary)
+            (
+                style::UI_STRONG,
+                crate::contrast::new_replies(&theme.colors),
+            )
         } else {
             (style::META, theme.colors.muted_foreground)
         };
