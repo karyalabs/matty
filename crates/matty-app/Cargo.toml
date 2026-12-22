@@ -141,3 +141,6 @@ gpui-profiler = ["gpui-kit/profiler", "dep:hdrhistogram"]
 # Benchmark builds only: the session goes in the file MATTY_BENCH_SESSION_FILE
 # names, not the credential store (secrets.rs). Never in a release.
 bench-session-file = []
+# Patches the running app as its code is edited (`scripts/dev`). GPUI leaves
+# it out of builds without debug assertions, so no release has it.
+hot-reload = ["gpui-kit/hot-reload"]

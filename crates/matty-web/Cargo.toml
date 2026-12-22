@@ -14,9 +14,16 @@ workspace = true
 [[bin]]
 name = "matty-web"
 path = "src/main.rs"
+required-features = ["app"]
+
+[features]
+# The app itself, which scripts/web turns on. Optional because dx (scripts/dev)
+# otherwise takes this for a part of the desktop app that uses matty-app, and
+# fails to patch any edit there.
+app = ["dep:matty-app"]
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-matty-app.workspace = true
+matty-app = { workspace = true, optional = true }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = ["Location", "Window", "UrlSearchParams"] }
