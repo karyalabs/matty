@@ -8,7 +8,7 @@ order: 5
 
 ## Search
 
-Press [[Ctrl+Shift+F]], or [[Ctrl+F]] when you're not typing, and type what you're looking for. Results open in the right pane with the words highlighted; click one to jump to it in its channel. Search runs on your server, so it needs a connection.
+Press [[Ctrl+Shift+F]], or [[Ctrl+F]] when you're not typing, or choose **Search or jump…** in the sidebar and then **Search messages**, and type what you're looking for. Results open in the right pane with the words highlighted; click one to jump to it in its channel. Search runs on your server, so it needs a connection.
 
 Narrow a search with:
 

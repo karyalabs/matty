@@ -269,8 +269,13 @@ machine falls back to Plex, and Settings says so.
     under "More" (with the hidden teams' count), and a + joins another team
     when nothing overflows. The current team always has a tab. Team
     shortcuts (Cmd/Ctrl+Alt+1…9) are unchanged.
-  - **Jump row**: a 30px field look-alike ("Jump to…", ⌘K) that opens the
-    quick switcher, Search and the unread filter toggle.
+  - **Jump row**: a 30px field look-alike ("Search or jump…", ⌘K) that
+    opens the quick switcher, and the unread filter toggle. There is no
+    second search button: the empty switcher has "Search messages" under
+    its list and a typed one "Search messages for …" in it. The filter
+    carries a 6px dot while it would show a mention or an unread direct
+    message; pressed, it is `sidebar-accent`, a state and not a call to
+    act.
   - **Places**: Threads always, and Drafts while there are drafts, drawn
     like channel rows. The sidebar is a list of places: exactly one row is
     selected. Recent mentions and Saved messages are panels: toggles at the
@@ -430,8 +435,8 @@ machine falls back to Plex, and Settings says so.
   `@username ` into the composer and focuses it. Nothing else lives on the
   card; everything about a person beyond this belongs in the right pane.
 - **Search** (PLAN §3 M1 "Search, saved and pinned") starts from the quick
-  switcher: any typed query adds a last row, "Search messages for …", and
-  Cmd+Shift+F opens the pane with an empty field (`design-21`). The right
+  switcher: "Search messages" under its list, or once something is typed a
+  last row, "Search messages for …". Cmd+Shift+F, there too, opens the pane with an empty field (`design-21`). The right
   pane shows the query in an `input` with a syntax hint before searching.
   Filters shows the active count. Results show "N results for …" and the same
   listing as Saved and Mentions (channel and day caption, Jump). While the

@@ -62,7 +62,8 @@ sidebar-caught-up-hint = Nothing unread. Turn the filter off to see every channe
 sidebar-channel-options = Channel options
 sidebar-categories = Categories
 # The jump row: a field look-alike that opens the quick switcher.
-sidebar-jump = Jump…
+sidebar-jump = Search or jump…
+sidebar-jump-tip = Jump to a channel or person, or search messages
 sidebar-jump-label = Jump to a channel or person, or search messages, { $keys }
 # The rows above the tree.
 sidebar-unreads = Unreads
@@ -76,6 +77,8 @@ sidebar-section-unread = · { $count } unread
 sidebar-section-options = { $name } options
 sidebar-section-add = { $action } in { $name }
 sidebar-show-unread-only = Show unread only
+# The same button while its dot shows: a mention or a direct message is unread.
+sidebar-show-unread-waiting = Show unread only. Something is waiting for you.
 # The chip that says the unreads filter is on.
 sidebar-unread-only = Unread only
 sidebar-filter-off = Unread only filter is on. Turn it off

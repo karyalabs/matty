@@ -259,3 +259,47 @@ fn alt_enter_opens_the_pick_in_split_view(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(composers(&mut cx), 2, "{:?}", labels(&mut cx));
     assert!(options(&mut cx).is_empty(), "the switcher closed");
 }
+
+/// The sidebar's one field finds messages too: a click on Search messages
+/// from there, and the search key in the switcher takes the words along.
+#[gpui_kit::test]
+fn the_sidebars_field_also_searches_messages(cx: &mut gpui_kit::TestAppContext) {
+    matty_app::preview::set("servers".into());
+    cx.update(matty_app::test_support::init);
+    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let cx = &mut cx;
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(800.)));
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let field = |cx: &mut VisualTestContext| {
+        draw(cx)
+            .into_iter()
+            .filter(|element| element.label() == Some("Search messages"))
+            .find_map(|element| element.value().map(str::to_owned))
+    };
+    let (jump, search) = if cfg!(target_os = "macos") {
+        ("⌘K", "cmd-shift-f")
+    } else {
+        ("Ctrl+K", "ctrl-shift-f")
+    };
+    click(
+        cx,
+        &format!("Jump to a channel or person, or search messages, {jump}"),
+    );
+    assert!(!options(cx).is_empty(), "the switcher opened");
+    click(cx, "Search messages");
+    assert!(options(cx).is_empty(), "the switcher closed");
+    assert_eq!(field(cx).as_deref(), Some(""), "an empty search opened");
+
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-k"
+    } else {
+        "ctrl-k"
+    });
+    cx.simulate_input("roadmap");
+    cx.simulate_keystrokes(search);
+    cx.run_until_parked();
+    assert!(options(cx).is_empty());
+    assert_eq!(field(cx).as_deref(), Some("roadmap"));
+}

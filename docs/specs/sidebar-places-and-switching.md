@@ -47,7 +47,7 @@ shortcuts still work there.
 ## 4. Unread filter button
 
 The jump row becomes: Jump to field, a 30px bordered `ListFilter` toggle "Show unread only"
-(pressed: `primary` surface), and the New button. It dispatches the existing
+(pressed: `sidebar-accent` surface; a 6px dot while something asks for the user), and the New button. It dispatches the existing
 `UnreadsFilter` action. The "Unread only" chip above the tree stays.
 
 ## 5. Footer

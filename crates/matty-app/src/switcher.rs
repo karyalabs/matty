@@ -3,7 +3,7 @@
 //! their channels (#90) and, on request, other servers' channels (#206).
 //! Typing filters by name and keyword; Enter opens the highlighted row.
 
-use gpui_icons::LucideIcon;
+use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::InteractiveElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -17,6 +17,7 @@ use crate::t;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
     badge::Badge,
+    button::{Button, ButtonSize, ButtonVariant},
     command::{CommandEvent, CommandItem, CommandState, command_dialog_popup},
     dialog::{DialogHandle, dialog},
     theme::UiTheme,
@@ -1036,6 +1037,46 @@ impl Switcher {
         });
     }
 
+    /// Leaves the switcher for a search of the messages, for what is typed
+    /// if anything is.
+    fn search_messages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.query.clone();
+        self.handle.close(window, cx);
+        cx.emit(SwitcherEvent::Search(query));
+        self.reset(window, cx);
+    }
+
+    /// "Search messages" under the empty switcher's list, always in view:
+    /// the sidebar's one field opens this for channels and messages alike.
+    fn search_row(theme: &UiTheme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let keys = crate::actions::shortcut_for("Search"); // i18n-ignore: a keymap label
+        div()
+            .p(theme.space(1.))
+            .border_t_1()
+            .border_color(theme.colors.border)
+            .child(
+                Button::new("switcher.search")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .w_full()
+                    .justify_start()
+                    .px(theme.space(2.))
+                    .gap(theme.space(2.))
+                    .font_weight(gpui_kit::FontWeight::NORMAL)
+                    .aria_label(t!("switcher-search"))
+                    .child(
+                        lucide(LucideIcon::TextSearch)
+                            .size(style::scaled(theme, style::metrics::ICON))
+                            .text_color(theme.colors.muted_foreground),
+                    )
+                    .child(div().flex_1().text_left().child(t!("switcher-search")))
+                    .when_some(keys.filter(|_| !gpui_kit::is_mobile()), |button, keys| {
+                        button.child(crate::ui::kbd::Kbd::new(keys))
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| this.search_messages(window, cx))),
+            )
+    }
+
     /// The dialog element; the window mounts it every frame so focus
     /// returns to the right place when it closes.
     pub fn element(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1054,10 +1095,19 @@ impl Switcher {
             )
             .max_w(style::scaled(&theme, style::metrics::SWITCHER_MAX_WIDTH))
             .type_style(style::UI, &theme)
-            .when(
-                self.forwarding.is_none() && !gpui_kit::is_mobile(),
-                |popup| popup.child(key_hints(&theme)),
-            );
+            .when(self.forwarding.is_none(), |popup| {
+                popup
+                    .on_action(cx.listener(|this, _: &crate::actions::Search, window, cx| {
+                        this.search_messages(window, cx)
+                    }))
+                    // Typing adds "Search messages for …" to the list instead.
+                    .when(self.query.is_empty(), |popup| {
+                        popup.child(Self::search_row(&theme, cx))
+                    })
+                    .when(!gpui_kit::is_mobile(), |popup| {
+                        popup.child(key_hints(&theme))
+                    })
+            });
         // Building the dialog moves focus onto it as it opens; the field
         // takes it from there in the same frame.
         let element = dialog("switcher", &self.handle, popup, window, cx);
