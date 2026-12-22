@@ -231,7 +231,7 @@ impl Kept {
         match self {
             Self::AsCard => None,
             Self::Here => Some(t!("prefs-kept-here")),
-            Self::Account => Some(t!("prefs-synced")),
+            Self::Account => Some(t!("prefs-kept-account")),
         }
     }
 }
@@ -250,6 +250,8 @@ fn words(id: &str) -> Option<SharedString> {
             t!("prefs-words-spelling")
         }
         "preferences.reduce-motion" => t!("prefs-words-motion"),
+        // What a channel's own notifications were called.
+        "preferences.desktop" => t!("prefs-words-notifications"),
         "preferences.launch-at-login" => t!("prefs-words-launch"),
         _ => return None,
     })
@@ -389,68 +391,27 @@ impl Row {
             }
     }
 
-    fn render(mut self, theme: &UiTheme) -> Item {
-        let kept = self.kept;
-        let mark = kept_mark(&self.id, kept, theme);
-        let (mut control, mut under) = (self.control.take(), None);
-        if let Some(mark) = mark {
-            // Beside the control, or under the copy where the control has a
-            // line of its own.
-            if self.stacked {
-                under = Some(mark);
-            } else {
-                control = Some(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(3.))
-                        .child(mark)
-                        .children(control)
-                        .into_any_element(),
-                );
-            }
-        }
+    fn render(self, theme: &UiTheme) -> Item {
+        // Where it is kept ends the description, which then wraps in full:
+        // an `Item` cuts its own after two lines.
+        let (description, kept) = match (self.description, self.kept.text()) {
+            (Some(detail), Some(kept)) => (None, Some(format!("{detail} {kept}").into())), // i18n-ignore
+            (detail, kept) => (detail, kept),
+        };
         Item::new(self.id)
             .title(self.title)
             .when_some(self.media, |item, media| item.media(media))
-            .when_some(self.description, |item, d| item.description(d))
-            .when_some(control, |item, control| item.actions(control))
+            .when_some(description, |item, d| item.description(d))
+            .when_some(self.control, |item, control| item.actions(control))
             .stacked(self.stacked)
             .when(self.small, |item| item.size(ItemSize::Sm))
-            .children(under.map(|mark| {
+            .children(kept.map(|text: SharedString| {
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(1.))
-                    .pt(theme.space(0.5))
                     .type_style(style::META, theme)
                     .text_color(theme.colors.muted_foreground)
-                    .child(mark)
-                    .children(kept.text())
+                    .child(text)
             }))
     }
-}
-
-/// The small icon that says a row is kept elsewhere than its card says:
-/// a screen for this computer, a cloud for the account.
-fn kept_mark(id: &SharedString, kept: Kept, theme: &UiTheme) -> Option<AnyElement> {
-    let tip = kept.text()?;
-    let icon = match kept {
-        Kept::Here => LucideIcon::Monitor,
-        Kept::AsCard | Kept::Account => LucideIcon::Cloud,
-    };
-    Some(
-        style::tipped(
-            SharedString::from(format!("{id}.kept")),
-            tip.clone(),
-            lucide(icon)
-                .size(scaled(theme, metrics::ICON_TINY))
-                .text_color(theme.colors.muted_foreground),
-        )
-        .role(gpui_kit::Role::Image)
-        .aria_label(tip)
-        .into_any_element(),
-    )
 }
 
 /// A labelled card of rows, with anything that goes under the card.
@@ -598,12 +559,18 @@ fn render_group(
         }
     }
     let group_id = group.id.clone();
+    // Where a row has the card's id, the row is the place to go to: two
+    // places would pull the page back and forth.
+    let row_arrives = watched
+        .as_ref()
+        .is_some_and(|(target, _)| group.rows.iter().any(|row| row.id == *target));
     let card = match group.reorder {
         Some(reorder) if group.rows.len() > 1 => Some(sortable_card(
             group.id,
             group.label.clone(),
             group.rows,
             reorder,
+            watched,
             &theme,
         )),
         _ => (!group.rows.is_empty()).then(|| {
@@ -642,6 +609,9 @@ fn render_group(
         .child(label)
         .children(card)
         .children(group.after.map(|after| div().flex().child(after)));
+    if row_arrives {
+        return whole.into_any_element();
+    }
     arriving(&group_id, watched, whole)
 }
 
@@ -684,7 +654,8 @@ fn more_options(
     }
     div().flex().flex_col().child(trigger).child(
         collapsible(SharedString::from(format!("{id}.region")), open, window, cx)
-            .child(ItemSeparator::new())
+            // Closed, it would draw a second line on the card's edge.
+            .when(open, |region| region.child(ItemSeparator::new()))
             .child(list),
     )
 }
@@ -708,6 +679,7 @@ fn sortable_card(
     label: SharedString,
     rows: Vec<Row>,
     reorder: Reorder,
+    watched: &Watched,
     theme: &UiTheme,
 ) -> AnyElement {
     let border = theme.colors.border;
@@ -718,7 +690,8 @@ fn sortable_card(
         let preview_id = SharedString::from(format!("{}.preview", row.id));
         // The row is built once per frame with its live controls; the drag
         // preview, drawn later from the same closure, gets a plain copy.
-        let item = std::cell::RefCell::new(Some(row.render(theme)));
+        let row = arriving(&row.id.clone(), watched, row.render(theme));
+        let item = std::cell::RefCell::new(Some(row));
         SortableRow::new(
             drag_id,
             title.clone(),
@@ -732,6 +705,7 @@ fn sortable_card(
                         .border_color(border)
                         .rounded(radius)
                         .shadow_md()
+                        .into_any_element()
                 });
                 div()
                     .when(index > 0, |row| row.border_t_1().border_color(border))
@@ -808,6 +782,14 @@ fn render_page(
     // Centred in a wide window (the web page, a maximised window) rather
     // than stretched across it.
     div().w_full().flex().justify_center().child(page)
+}
+
+/// Whether the user chose when their phone notifies: servers start accounts
+/// at "online" or, as Mattermost's apps read an unset one, "away".
+fn push_status_changed(props: &std::collections::HashMap<String, String>) -> bool {
+    props
+        .get("push_status")
+        .is_some_and(|status| !matches!(status.as_str(), "online" | "away" | ""))
 }
 
 /// Opens the "More options" that holds `row`, if one does.
@@ -1567,7 +1549,6 @@ impl MainWindow {
             .map(|(key, _)| *key)
             .find(|key| *key == settings.muted_word_hours.to_string())
             .unwrap_or("0");
-        let for_a_while = settings.muted_word_hours != 0;
         let ends = muted_word_ends_label(&settings.muted_word_ends, cx);
         let lasting = selects.get(
             "preferences.muted-words.for",
@@ -1589,7 +1570,6 @@ impl MainWindow {
             Row::new("preferences.muted-words", label.clone())
                 .description(t!("prefs-muted-words-detail"))
                 .stacked()
-                .rare(!kept.is_empty())
                 .control(keyword_editor(
                     "preferences.muted-words",
                     label,
@@ -1611,8 +1591,7 @@ impl MainWindow {
             Row::new("preferences.muted-words.for", for_label.clone())
                 .description(ends.unwrap_or_else(|| t!("prefs-muted-words-for-detail")))
                 .control(select(&lasting, for_label, &theme))
-                .local()
-                .rare(for_a_while),
+                .local(),
         ]
     }
 
@@ -1642,7 +1621,8 @@ impl MainWindow {
                             })),
                     )
                     .local()
-                    .rare(true),
+                    // Folded, but nothing the user set.
+                    .rare(false),
             );
         }
         rows
@@ -3023,13 +3003,16 @@ impl MainWindow {
             );
         let zone = self.zone_row(selects, window, cx);
         let dates = Group::new("preferences.dates", t!("prefs-dates"))
-            .synced()
-            .row(Row::new("preferences.clock", t!("prefs-clock")).control(clock))
+            .note(t!("prefs-this-computer"))
+            .row(
+                Row::new("preferences.clock", t!("prefs-clock"))
+                    .control(clock)
+                    .account(),
+            )
             .row(
                 Row::new("preferences.date-style", t!("prefs-date-style"))
                     .description(t!("prefs-date-style-detail"))
                     .control(date_style)
-                    .local()
                     .rare(settings.date_style != usual.date_style),
             )
             .row(
@@ -3040,17 +3023,15 @@ impl MainWindow {
                     settings.relative_times,
                     |s, v| s.relative_times = v,
                 )
-                .local()
                 .rare(settings.relative_times != usual.relative_times),
             )
             .row(
                 Row::new("preferences.week-start", t!("prefs-week-start"))
                     .description(t!("prefs-week-start-detail"))
                     .control(week_start)
-                    .local()
                     .rare(settings.week_start != usual.week_start),
             )
-            .rows(zone);
+            .rows(zone.map(Row::account));
         let mut unread = Group::new("preferences.unread", t!("prefs-unread-threads"))
             .synced()
             .row(
@@ -3124,11 +3105,12 @@ impl MainWindow {
             );
         }
         let toolbar = Group::new("preferences.hover-buttons", t!("prefs-hover-buttons"))
-            .synced()
+            .note(t!("prefs-this-computer"))
             .row(
                 Row::new("preferences.quick-reactions", t!("prefs-quick-reactions"))
                     .description(t!("prefs-quick-reactions-detail"))
-                    .control(quick_reactions),
+                    .control(quick_reactions)
+                    .account(),
             )
             .rows(self.hover_button_rows(cx));
         let mod_enter = match Platform::current() {
@@ -3206,7 +3188,7 @@ impl MainWindow {
             cx,
         );
         let mut writing = Group::new("preferences.writing", t!("prefs-writing"))
-            .synced()
+            .note(t!("prefs-this-computer"))
             .row(
                 Row::new("preferences.send", t!("prefs-send"))
                     .description(match settings.send_on {
@@ -3216,43 +3198,36 @@ impl MainWindow {
                             t!("prefs-send-code-blocks-hint", key = mod_enter.to_string())
                         }
                     })
-                    .control(select(&send, t!("prefs-send"), &theme)),
+                    .control(select(&send, t!("prefs-send"), &theme))
+                    .account(),
             )
-            .row(
-                self.local_row(
-                    "preferences.format-bar",
-                    t!("prefs-format-bar"),
-                    t!("prefs-format-bar-detail"),
-                    !settings.hide_formatting,
-                    |s, v| s.hide_formatting = !v,
-                )
-                .local(),
-            );
+            .row(self.local_row(
+                "preferences.format-bar",
+                t!("prefs-format-bar"),
+                t!("prefs-format-bar-detail"),
+                !settings.hide_formatting,
+                |s, v| s.hide_formatting = !v,
+            ));
         // The web has no dictionary to check with.
         if !cfg!(target_arch = "wasm32") {
-            writing = writing.row(
-                self.local_row(
-                    "preferences.check-spelling",
-                    t!("prefs-check-spelling"),
-                    t!("prefs-check-spelling-detail"),
-                    settings.check_spelling,
-                    |s, v| s.check_spelling = v,
-                )
-                .local(),
-            );
+            writing = writing.row(self.local_row(
+                "preferences.check-spelling",
+                t!("prefs-check-spelling"),
+                t!("prefs-check-spelling-detail"),
+                settings.check_spelling,
+                |s, v| s.check_spelling = v,
+            ));
         }
         let writing = writing
             .row(
                 Row::new("preferences.undo-send", t!("prefs-undo-send"))
                     .description(t!("prefs-undo-send-detail"))
-                    .control(select(&undo, t!("prefs-undo-send"), &theme))
-                    .local(),
+                    .control(select(&undo, t!("prefs-undo-send"), &theme)),
             )
             .row(
                 Row::new("preferences.undo-delete", t!("prefs-undo-delete"))
                     .description(t!("prefs-undo-delete-detail"))
                     .control(select(&undo_delete, t!("prefs-undo-delete"), &theme))
-                    .local()
                     .rare(settings.undo_delete != usual.undo_delete),
             )
             .row(
@@ -3274,6 +3249,7 @@ impl MainWindow {
                                 .ok();
                             })
                     })
+                    .account()
                     .rare(settings.sync_drafts != usual.sync_drafts),
             )
             .rows(self.spelling_language_row(&settings, selects, window, cx))
@@ -3286,7 +3262,6 @@ impl MainWindow {
                     settings.clean_links,
                     |s, v| s.clean_links = v,
                 )
-                .local()
                 .rare(settings.clean_links != usual.clean_links),
             )
             .row(
@@ -3297,14 +3272,12 @@ impl MainWindow {
                     settings.paste_code_blocks,
                     |s, v| s.paste_code_blocks = v,
                 )
-                .local()
                 .rare(settings.paste_code_blocks != usual.paste_code_blocks),
             )
             .row(
                 Row::new("preferences.skin-tone", t!("prefs-skin-tone"))
                     .description(t!("prefs-skin-tone-detail"))
                     .control(skin_tones(settings.skin_tone, &theme))
-                    .local()
                     .rare(settings.skin_tone != usual.skin_tone),
             );
         let checks = Group::new("preferences.checks", t!("prefs-checks"))
@@ -3487,7 +3460,8 @@ impl MainWindow {
             group = group.row(if index < OWN_CHOICES_SHOWN {
                 row
             } else {
-                row.rare(true)
+                // Folded because there are many.
+                row.rare(false)
             });
         }
         group
@@ -3886,7 +3860,6 @@ impl MainWindow {
             .map(|((row, switch, label, on, write), usual)| {
                 Row::new(row, label.clone())
                     .control(self.local_switch(switch, label, on, write))
-                    .local()
                     .rare(on != usual)
             })
             .collect()
@@ -4098,7 +4071,6 @@ impl MainWindow {
                         .gap(theme.space(1.5))
                         .children(tags),
                 )
-                .local()
                 .rare(true),
         )
     }
@@ -4156,7 +4128,6 @@ impl MainWindow {
                 )
                 .description(t!("prefs-spelling-language-detail"))
                 .control(select(&state, t!("prefs-spelling-language"), &theme))
-                .local()
                 .rare(settings.spelling_language.is_some()),
             )
         }
@@ -4634,8 +4605,7 @@ impl MainWindow {
                                 }),
                         )
                         .also(t!("prefs-auto-reply"))
-                        .account()
-                        .rare(active),
+                        .account(),
                 )
                 .row(
                     Row::new(
@@ -4647,8 +4617,7 @@ impl MainWindow {
                         Input::new(&self.auto_reply).aria_label(t!("prefs-auto-reply-message")),
                     )
                     .also(t!("prefs-auto-reply"))
-                    .account()
-                    .rare(false),
+                    .account(),
                 );
         }
         let quiet = quiet.rows(self.sharing_rows(cx));
@@ -4706,7 +4675,7 @@ impl MainWindow {
                     .description(t!("prefs-push-status-detail"))
                     .control(select(&push_status, t!("prefs-push-status"), &theme))
                     .also(t!("prefs-push"))
-                    .rare(props.get("push_status").is_some_and(|v| v != "away")),
+                    .rare(push_status_changed(&props)),
             );
         }
         if features.email {
@@ -6833,6 +6802,18 @@ mod tests {
             .iter()
             .map(|(category, name, value)| preference(category, name, value))
             .collect()
+    }
+
+    /// A server starts an account at "online"; that is not the user's choice.
+    #[test]
+    fn a_new_accounts_phone_status_is_not_a_change() {
+        let props = |status: &str| {
+            std::collections::HashMap::from([("push_status".to_string(), status.to_string())])
+        };
+        assert!(!push_status_changed(&Default::default()));
+        assert!(!push_status_changed(&props("online")));
+        assert!(!push_status_changed(&props("away")));
+        assert!(push_status_changed(&props("offline")));
     }
 
     /// A reset undoes choices. What the user wrote, and their no to the

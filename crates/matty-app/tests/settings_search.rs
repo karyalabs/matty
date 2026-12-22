@@ -37,6 +37,7 @@ fn a_search_finds_what_a_person_means(cx: &mut TestAppContext) {
         ("toolbar", "Formatting bar"),
         ("dark", "System"),
         ("language", "Check spelling"),
+        ("notification preferences", "Notify me about"),
     ] {
         let labels = search(query, cx);
         if !labels.iter().any(|label| label.starts_with(found)) {
@@ -126,6 +127,97 @@ fn a_found_setting_opens_the_fold_it_is_in(cx: &mut TestAppContext) {
         row.top() > gpui_kit::px(60.) && row.bottom() < gpui_kit::px(780.),
         "in view: {row:?}"
     );
+}
+
+/// A search result's heading goes to its row and stays there, also where the
+/// card has the row's id, and where the rows drag to reorder.
+#[gpui_kit::test]
+fn a_heading_goes_to_its_row_and_stays(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestQueryExt as _;
+    cx.update(|cx| {
+        test_support::init(cx);
+        matty_app::preview::set("servers".into());
+    });
+    let window = cx.add_window(|window, cx| Root(test_support::main_window(window, cx)));
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let cx = &mut cx;
+    // Low, so that every page scrolls.
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(330.)));
+    let draw = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    let click = |label: &str, cx: &mut VisualTestContext| {
+        let at = cx.update(|window, _| window.find_by_label(label).bounds().center());
+        cx.simulate_click(at, gpui_kit::Modifiers::none());
+        draw(cx);
+    };
+    for (query, heading, row) in [
+        (
+            "notify my phone",
+            "Show Notifications › Phone and email",
+            "Notify my phone about",
+        ),
+        ("acme", "Show Servers › Saved servers", "Acme Corp options"),
+    ] {
+        draw(cx);
+        cx.dispatch_action(actions::OpenSettings);
+        draw(cx);
+        click("Search settings", cx);
+        cx.simulate_input(query);
+        draw(cx);
+        click(heading, cx);
+        let mut tops = Vec::new();
+        for _ in 0..12 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(20));
+            draw(cx);
+            tops.push(cx.update(|window, _| window.find_all_by_label(row)[0].bounds().top()));
+        }
+        // Settings has finished opening by then.
+        let settled = &tops[7..];
+        assert!(settled.iter().all(|top| *top == settled[0]), "{tops:?}");
+        assert!(
+            settled[0] > gpui_kit::px(60.) && settled[0] < gpui_kit::px(140.),
+            "{row} is at the top: {tops:?}"
+        );
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+    }
+}
+
+/// "More options" counts what differs from its default, not the channels
+/// that are behind it because there are many.
+#[gpui_kit::test]
+fn many_channels_with_choices_are_not_changed_options(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestQueryExt as _;
+    cx.update(|cx| {
+        test_support::init(cx);
+        matty_app::preview::set("1".into());
+        matty_app::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |s| {
+                s.keywords_ignored = (0..9).map(|n| format!("channel{n}")).collect();
+            })
+        });
+    });
+    let window = cx.add_window(|window, cx| Root(test_support::main_window(window, cx)));
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let cx = &mut cx;
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(800.)));
+    cx.run_until_parked();
+    cx.dispatch_action(actions::OpenSettings);
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let at = cx.update(|window, _| window.find_by_label("Messages").bounds().center());
+    cx.simulate_click(at, gpui_kit::Modifiers::none());
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let folds: Vec<String> = labels(cx)
+        .into_iter()
+        .filter(|label| label.starts_with("More options, Channels"))
+        .collect();
+    assert_eq!(folds.len(), 1, "{:?}", labels(cx));
+    assert!(!folds[0].contains("changed"), "{folds:?}");
 }
 
 /// The labels of what Settings shows for `query`.

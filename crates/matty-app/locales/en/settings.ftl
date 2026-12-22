@@ -22,8 +22,10 @@ prefs-summary-servers = The servers you're signed in to, and your teams.
 prefs-summary-keyboard = Every shortcut.
 prefs-summary-advanced = Logs, the cache, and starting over.
 prefs-this-computer = This computer only
-# On a small icon beside a setting kept elsewhere than the rest of its card.
-prefs-kept-here = Only on this computer
+# After a setting's description, where it is kept elsewhere than the rest of
+# its card.
+prefs-kept-here = Only on this computer.
+prefs-kept-account = Synced with your account.
 # Folds a card's rarely changed settings; the count says how many of them
 # differ from their defaults.
 prefs-more-options = More options
@@ -72,6 +74,7 @@ prefs-words-usage = telemetry analytics tracking statistics privacy
 prefs-words-format-bar = toolbar markdown
 prefs-words-spelling = language spellcheck spell check dictionary
 prefs-words-motion = animation animations
+prefs-words-notifications = notification preferences
 prefs-words-launch = autostart startup boot start
 
 ## Appearance
