@@ -1,15 +1,17 @@
 //! The messages waiting to send (#2158): the connection banner's count
 //! opens a list of them, each with Jump, Edit and Discard, and says which
-//! wait for the connection, which for their files and which failed.
+//! wait for the connection, which for their files and which failed. A
+//! failed one keeps the banner open once the connection is back.
 
 use crate::window_host::WindowHost as _;
 use gpui_icons::LucideIcon;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
-use super::MainWindow;
+use super::{ConnectionState, MainWindow};
 use crate::style::{glyph, metrics, row};
 use crate::t;
 use crate::ui::menu::MenuItem;
@@ -63,17 +65,38 @@ pub(super) fn summary(send: &matty_sync::Outgoing) -> SharedString {
     }
 }
 
-/// Edit takes a message back into its composer, which holds text only:
-/// one with files, or a thread reply, is jumped to instead.
+/// Whether the server refused a reply whose thread is gone: no retry can
+/// send it and there is no thread to jump to.
+fn thread_gone(send: &matty_sync::Outgoing) -> bool {
+    send.root_gone && send.last_error.is_some()
+}
+
+/// Edit takes a message back into its channel's composer, which holds text
+/// only: one with files, or a reply to a thread still there, is jumped to
+/// instead.
 pub(super) fn editable(send: &matty_sync::Outgoing) -> bool {
-    send.root_id.is_empty() && send.file_ids.is_empty() && send.local_files.is_empty()
+    (send.root_id.is_empty() || thread_gone(send))
+        && send.file_ids.is_empty()
+        && send.local_files.is_empty()
 }
 
 impl MainWindow {
     /// The new unsent messages from sync, oldest first.
     pub(super) fn set_outbox(&mut self, outbox: Vec<matty_sync::Outgoing>, cx: &mut Context<Self>) {
+        // Without its connection's words, the banner closes without them too.
+        if self.banner == ConnectionState::Online && self.failed_sends() > 0 {
+            self.banner_last = ConnectionState::Online;
+        }
         self.outbox = outbox;
         cx.notify();
+    }
+
+    /// How many sends the server refused; they wait for the user.
+    pub(super) fn failed_sends(&self) -> usize {
+        self.outbox
+            .iter()
+            .filter(|send| send.last_error.is_some())
+            .count()
     }
 
     /// The conversation's name as the sidebar shows it, or "the channel".
@@ -97,7 +120,11 @@ impl MainWindow {
             self.open_permalink(channel, send.pending_post_id.clone().into(), window, cx);
         } else {
             let root: SharedString = send.root_id.clone().into();
-            self.open_permalink(channel, root.clone(), window, cx);
+            if thread_gone(send) {
+                self.open_channel(channel, window, cx);
+            } else {
+                self.open_permalink(channel, root.clone(), window, cx);
+            }
             self.open_thread(root, cx);
         }
     }
@@ -174,19 +201,27 @@ impl MainWindow {
         );
     }
 
-    /// "2 messages waiting to send" in the connection banner: a link that
-    /// opens the list, or plain words when there is no list to show.
+    /// "2 messages waiting to send", "1 message not sent" or both in the
+    /// connection banner: a link that opens the list, or plain words when
+    /// there is no list to show.
     pub(super) fn outbox_link(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.queued == 0 {
-            return None;
-        }
-        let label = t!("outbox-count", count = self.queued);
+        let failed = self.failed_sends();
+        // Online, a send goes at once: beside a failed one, its count would
+        // only flash by.
+        let waiting = self.queued > 0 && (failed == 0 || self.banner != ConnectionState::Online);
+        let waiting = waiting.then(|| t!("outbox-count", count = self.queued));
+        let failed = (failed > 0).then(|| t!("outbox-count-failed", count = failed));
+        let label = match (waiting, failed) {
+            (Some(waiting), Some(failed)) => format!("{waiting} · {failed}").into(), // i18n-ignore: two counts
+            (Some(label), None) | (None, Some(label)) => label,
+            (None, None) => return None,
+        };
         let theme = UiTheme::read(cx);
         if self.outbox.is_empty() {
             return Some(div().flex_shrink_0().child(label).into_any_element());
         }
         // The banner's own color: red while offline.
-        let color = if self.banner == super::ConnectionState::Offline {
+        let color = if self.banner == ConnectionState::Offline {
             theme.colors.destructive
         } else {
             theme.colors.foreground
@@ -194,6 +229,9 @@ impl MainWindow {
         Some(
             row(theme, 1.)
                 .id("banner.outbox.open")
+                .test_support()
+                .role(gpui_kit::Role::Button)
+                .aria_label(label.clone())
                 .flex_shrink_0()
                 .cursor_pointer()
                 // On the words alone: the menu inside takes the text style.
@@ -211,14 +249,23 @@ impl MainWindow {
                 )
                 .child(crate::pointer_menu::host(
                     &self.outbox_menu,
-                    t!("outbox-title"),
+                    self.outbox_title(),
                 ))
                 .into_any_element(),
         )
     }
 
+    fn outbox_title(&self) -> SharedString {
+        if self.queued == 0 {
+            t!("outbox-title-failed")
+        } else {
+            t!("outbox-title")
+        }
+    }
+
     /// The unsent messages as a menu: each opens to Jump, Take back to
-    /// edit and Discard, under where it is and what it waits for.
+    /// edit and Discard, under where it is and what it waits for. A reply
+    /// whose thread is gone has nowhere to jump to.
     fn open_outbox_menu(
         &mut self,
         at: gpui_kit::Point<gpui_kit::Pixels>,
@@ -226,7 +273,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let view = cx.weak_entity();
-        let mut items = vec![MenuItem::label("outbox.title", t!("outbox-title"))];
+        let mut items = vec![MenuItem::label("outbox.title", self.outbox_title())];
         for (index, send) in self.outbox.iter().enumerate() {
             let stage = Stage::of(send);
             let item = |name: &str, label: SharedString, icon: LucideIcon| {
@@ -245,12 +292,16 @@ impl MainWindow {
                         .ok();
                 }
             };
-            let mut actions = vec![
-                item("jump", t!("outbox-jump"), LucideIcon::CornerDownRight).on_click(on(
-                    |this, send, window, cx| this.outbox_jump(send, window, cx),
-                )),
-            ];
-            if editable(send) {
+            let editable = editable(send);
+            let mut actions = Vec::new();
+            if !(editable && thread_gone(send)) {
+                actions.push(
+                    item("jump", t!("outbox-jump"), LucideIcon::CornerDownRight).on_click(on(
+                        |this, send, window, cx| this.outbox_jump(send, window, cx),
+                    )),
+                );
+            }
+            if editable {
                 actions.push(
                     item("edit", t!("outbox-edit"), LucideIcon::Pencil).on_click(on(
                         |this, send, window, cx| this.outbox_edit(send, window, cx),
@@ -283,7 +334,14 @@ impl MainWindow {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use gpui_kit::test::TestQueryExt as _;
+    use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+    use matty_sync::{ChangeSet, Outgoing};
+
     use super::*;
+    use crate::main_window::switch_tests::{launch, posts};
 
     fn send(message: &str) -> matty_sync::Outgoing {
         matty_sync::Outgoing {
@@ -326,8 +384,164 @@ mod tests {
         let mut reply = send("hi");
         reply.root_id = "root".into();
         assert!(!editable(&reply));
+        // Refused with its thread gone, it has only the channel left.
+        reply.last_error = Some("Invalid RootId parameter.".into());
+        assert!(!editable(&reply));
+        reply.root_gone = true;
+        assert!(editable(&reply));
         let mut files = send("hi");
         files.file_ids = vec!["f1".into()];
         assert!(!editable(&files));
+    }
+
+    /// The window online with `town` open, and `sends` as its outbox.
+    struct Scene<'a> {
+        view: Entity<MainWindow>,
+        sender: async_channel::Sender<ChangeSet>,
+        cx: &'a mut VisualTestContext,
+    }
+
+    impl<'a> Scene<'a> {
+        fn new(cx: &'a mut TestAppContext, sends: Vec<Outgoing>) -> Self {
+            let (view, sender, cx) = launch(cx);
+            cx.simulate_resize(size(px(1200.), px(800.)));
+            // The banner opens at once: its slide needs the frame clock.
+            cx.update(|_, cx| crate::settings::change(cx, |s| s.reduce_motion = true));
+            let mut scene = Self { view, sender, cx };
+            scene.apply(ChangeSet::Connection(matty_sync::Connection::Loaded));
+            scene.view.update_in(scene.cx, |this, window, cx| {
+                this.show_channel("town".into(), window, cx);
+            });
+            scene.apply(posts("town"));
+            scene.outbox(sends);
+            scene
+        }
+
+        fn apply(&mut self, change: ChangeSet) {
+            self.sender.try_send(change).unwrap();
+            self.settle();
+        }
+
+        fn outbox(&mut self, sends: Vec<Outgoing>) {
+            self.apply(ChangeSet::Outbox {
+                channel_id: "town".into(),
+                sends: sends.into(),
+            });
+        }
+
+        /// Lets the banner slide and the menus open.
+        fn settle(&mut self) {
+            for _ in 0..3 {
+                self.cx.run_until_parked();
+                self.cx.update(|window, cx| window.draw(cx).clear(cx));
+                self.cx.executor().advance_clock(Duration::from_millis(400));
+            }
+            self.cx.run_until_parked();
+            self.cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+
+        fn drew(&mut self, label: &str) -> bool {
+            self.cx.update(|window, _| {
+                window
+                    .elements()
+                    .iter()
+                    .any(|element| element.label() == Some(label))
+            })
+        }
+
+        fn click(&mut self, label: &str) {
+            let at = self.cx.update(|window, _| {
+                window
+                    .elements()
+                    .into_iter()
+                    .find(|element| element.label() == Some(label))
+                    .unwrap_or_else(|| panic!("{label} did not draw"))
+                    .bounds()
+                    .center()
+            });
+            self.cx.simulate_mouse_move(at, None, Modifiers::none());
+            self.cx.simulate_click(at, Modifiers::none());
+            self.settle();
+        }
+
+        /// Opens the list from the banner, and its first message's actions.
+        fn open_first(&mut self, link: &str) {
+            self.click(link);
+            self.cx.simulate_keystrokes("down right");
+            self.settle();
+        }
+
+        fn composer(&mut self) -> String {
+            self.view.update(self.cx, |this, cx| {
+                let composer = this.channel.read(cx).composer_for_tests().clone();
+                composer.read(cx).value(cx).to_string()
+            })
+        }
+    }
+
+    /// A reply the server refused, its thread deleted or not.
+    fn refused(root_gone: bool) -> Outgoing {
+        Outgoing {
+            channel_id: "town".into(),
+            root_id: "town-1".into(),
+            last_error: Some("Invalid RootId parameter.".into()),
+            root_gone,
+            ..send("written offline")
+        }
+    }
+
+    /// The thread its reply was for is gone, so nothing else on screen
+    /// shows it: the banner does, online, and gives its text back.
+    #[gpui_kit::test]
+    fn a_reply_whose_thread_is_gone_goes_back_to_the_composer(cx: &mut TestAppContext) {
+        let mut scene = Scene::new(cx, vec![refused(true)]);
+        scene.open_first("1 message not sent");
+        assert!(scene.drew("Discard"));
+        assert!(!scene.drew("Jump to message"), "there is no thread");
+        scene.click("Take back to edit");
+        assert_eq!(scene.composer(), "written offline");
+        scene.outbox(Vec::new());
+        assert!(!scene.drew("1 message not sent"), "nothing is left to say");
+    }
+
+    #[gpui_kit::test]
+    fn a_discarded_reply_comes_back_with_undo(cx: &mut TestAppContext) {
+        let mut scene = Scene::new(cx, vec![refused(true)]);
+        scene.open_first("1 message not sent");
+        scene.click("Discard");
+        scene.outbox(Vec::new());
+        assert_eq!(scene.composer(), "");
+        scene.click("Undo");
+        assert_eq!(scene.composer(), "written offline");
+    }
+
+    #[gpui_kit::test]
+    fn a_refused_reply_to_a_live_thread_is_jumped_to(cx: &mut TestAppContext) {
+        let mut scene = Scene::new(cx, vec![refused(false)]);
+        scene.open_first("1 message not sent");
+        assert!(!scene.drew("Take back to edit"), "it belongs in its thread");
+        assert!(scene.drew("Jump to message"));
+    }
+
+    /// Online, a send goes at once and needs no banner; a failed one waits
+    /// for the user, and offline is counted beside those still to go.
+    #[gpui_kit::test]
+    fn the_banner_counts_failed_sends_apart(cx: &mut TestAppContext) {
+        let waiting = Outgoing {
+            pending_post_id: "me:2".into(),
+            channel_id: "town".into(),
+            ..send("later")
+        };
+        let mut scene = Scene::new(cx, vec![waiting.clone()]);
+        assert!(!scene.drew("1 message waiting to send"));
+        scene.outbox(vec![refused(false), waiting]);
+        assert!(scene.drew("1 message not sent"));
+        scene.view.update(scene.cx, |this, cx| {
+            this.set_connection(ConnectionState::Offline, cx)
+        });
+        for _ in 0..10 {
+            scene.settle();
+        }
+        assert!(scene.drew("1 message waiting to send · 1 message not sent"));
     }
 }
