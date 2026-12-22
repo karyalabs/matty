@@ -24,6 +24,94 @@ use crate::ui::composer::ComposerState;
 use crate::ui::menu::{Menu, MenuItem, MenuState};
 use crate::ui::theme::UiTheme;
 
+/// Puts `text` over `range` of the composer and selects `after`.
+pub(super) fn put(
+    composer: &mut ComposerState,
+    range: Range<usize>,
+    text: impl Into<SharedString>,
+    after: Range<usize>,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    let text = text.into();
+    composer.input().update(cx, |input, cx| {
+        input.set_selected_range(range, cx);
+        input.replace(text, window, cx);
+        input.set_selected_range(after, cx);
+    });
+}
+
+/// Puts `text` over the composer's selection.
+fn insert(
+    composer: &Entity<ComposerState>,
+    text: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let input = composer.read(cx).input().clone();
+    let text = text.into();
+    input.update(cx, |input, cx| input.replace(text, window, cx));
+}
+
+/// The composer's text and selection.
+fn draft(composer: &Entity<ComposerState>, cx: &App) -> (String, Range<usize>) {
+    let composer = composer.read(cx);
+    (composer.value(cx).to_string(), composer.selection(cx))
+}
+
+fn clipboard_text(cx: &App) -> Option<String> {
+    cx.read_from_clipboard()?.text()
+}
+
+/// Whether `text` is one web address.
+fn is_url(text: &str) -> bool {
+    (text.starts_with("https://") || text.starts_with("http://"))
+        && !text.contains(char::is_whitespace)
+}
+
+/// The line break needed for text put at `at` in `value` to start on a
+/// line of its own.
+fn line_break_before(value: &str, at: usize) -> &'static str {
+    match value.get(..at) {
+        Some(before) if !before.is_empty() && !before.ends_with('\n') => "\n",
+        _ => "",
+    }
+}
+
+/// The lines of `value`, each with where it starts.
+fn placed_lines(value: &str) -> Vec<(usize, &str)> {
+    let mut start = 0;
+    value
+        .split('\n')
+        .map(|line| {
+            let row = (start, line);
+            start += line.len() + 1;
+            row
+        })
+        .collect()
+}
+
+/// The run of `lines` around the one at `here` that are all `inside`.
+fn run_around(lines: &[(usize, &str)], here: usize, inside: impl Fn(&str) -> bool) -> Range<usize> {
+    let first = lines[..here]
+        .iter()
+        .rposition(|(_, line)| !inside(line))
+        .map_or(0, |index| index + 1);
+    let end = lines[here..]
+        .iter()
+        .position(|(_, line)| !inside(line))
+        .map_or(lines.len(), |index| here + index);
+    first..end
+}
+
+/// The part of the text that `lines` ([`placed_lines`]) take up.
+fn span_of(lines: &[(usize, &str)]) -> Range<usize> {
+    match (lines.first(), lines.last()) {
+        (Some((start, _)), Some((last, line))) => *start..last + line.len(),
+        _ => 0..0,
+    }
+}
+
 /// Wraps the composer's selection in `before` and `after`, or takes them
 /// off when it is already wrapped (#115). The format shortcuts and the
 /// toolbar buttons share it.
@@ -39,11 +127,7 @@ pub(crate) fn toggle_format(
         unwrap_selection(&value, composer.selection(cx), before, after)
     {
         let inside = value[wrapped.start + before.len()..wrapped.end - after.len()].to_string();
-        composer.input().update(cx, |input, cx| {
-            input.set_selected_range(wrapped, cx);
-            input.replace(inside, window, cx);
-            input.set_selected_range(selection, cx);
-        });
+        put(composer, wrapped, inside, selection, window, cx);
         return;
     }
     if before == FENCE_OPEN {
@@ -133,20 +217,13 @@ pub(crate) fn insert_table(
     let at = composer.selection(cx).end;
     if let Some((range, text, caret)) = tidy_table(&value, at) {
         if value[range.clone()] != text {
-            composer.input().update(cx, |input, cx| {
-                input.set_selected_range(range, cx);
-                input.replace(text, window, cx);
-                input.set_selected_range(caret..caret, cx);
-            });
+            put(composer, range, text, caret..caret, window, cx);
         }
         return;
     }
     let (text, cell) = table_at(&value, at, &t!("format-table-column"));
-    composer.input().update(cx, |input, cx| {
-        input.set_selected_range(at..at, cx);
-        input.replace(text, window, cx);
-        input.set_selected_range(at + cell.start..at + cell.end, cx);
-    });
+    let cell = at + cell.start..at + cell.end;
+    put(composer, at..at, text, cell, window, cx);
 }
 
 /// What pasting `pasted` over `selected` makes, as the web app does: a
@@ -154,18 +231,11 @@ pub(crate) fn insert_table(
 /// `[text](address)`. `None` pastes as usual.
 pub(crate) fn paste_link(selected: &str, pasted: &str) -> Option<String> {
     let url = pasted.trim();
-    let is_url = |text: &str| {
-        (text.starts_with("https://") || text.starts_with("http://"))
-            && !text.contains(char::is_whitespace)
-    };
-    if !is_url(url) || selected.trim().is_empty() || selected.contains('\n') {
-        return None;
-    }
-    if is_url(selected.trim()) {
-        return None;
-    }
     // Spaces at the selection's edges stay outside the link.
     let text = selected.trim();
+    if !is_url(url) || is_url(text) || text.is_empty() || selected.contains('\n') {
+        return None;
+    }
     let start = selected.len() - selected.trim_start().len();
     let end = start + text.len();
     Some(format!(
@@ -202,9 +272,7 @@ const TRACKING_KEYS: &[&str] = &[
 /// the order of what stays and the fragment, is kept as it was.
 pub(crate) fn clean_link(pasted: &str) -> Option<String> {
     let url = pasted.trim();
-    if !(url.starts_with("https://") || url.starts_with("http://"))
-        || url.contains(char::is_whitespace)
-    {
+    if !is_url(url) {
         return None;
     }
     let (rest, fragment) = match url.split_once('#') {
@@ -258,17 +326,11 @@ pub(crate) fn paste_clean_link(
     let Some(clean) = item.text().as_deref().and_then(clean_link) else {
         return false;
     };
-    let (value, at) = composer.read_with(cx, |composer, cx| {
-        (composer.value(cx).to_string(), composer.selection(cx).start)
-    });
-    if in_code(&value, at) {
+    let (value, selection) = draft(composer, cx);
+    if in_code(&value, selection.start) {
         return false;
     }
-    composer.update(cx, |composer, cx| {
-        composer
-            .input()
-            .update(cx, |input, cx| input.replace(clean, window, cx));
-    });
+    insert(composer, clean, window, cx);
     true
 }
 
@@ -288,23 +350,16 @@ pub(crate) fn paste_link_over_selection(
     {
         pasted = clean;
     }
-    composer.update(cx, |composer, cx| {
-        let selection = composer.selection(cx);
-        if selection.is_empty() {
-            return false;
-        }
-        let value = composer.value(cx);
-        let Some(link) = value
-            .get(selection)
-            .and_then(|selected| paste_link(selected, &pasted))
-        else {
-            return false;
-        };
-        composer
-            .input()
-            .update(cx, |input, cx| input.replace(link, window, cx));
-        true
-    })
+    let (value, selection) = draft(composer, cx);
+    // Nothing selected is no text to link.
+    let link = value
+        .get(selection)
+        .and_then(|selected| paste_link(selected, &pasted));
+    let Some(link) = link else {
+        return false;
+    };
+    insert(composer, link, window, cx);
+    true
 }
 
 /// Cells copied from a spreadsheet (rows of tab-separated cells, at least
@@ -350,26 +405,13 @@ pub(crate) fn paste_table(
     let Some(table) = item.text().as_deref().and_then(pasted_table) else {
         return false;
     };
-    let (value, at) = composer.read_with(cx, |composer, cx| {
-        (composer.value(cx).to_string(), composer.selection(cx).start)
-    });
-    if in_code(&value, at) {
+    let (value, selection) = draft(composer, cx);
+    if in_code(&value, selection.start) {
         return false;
     }
-    composer.update(cx, |composer, cx| {
-        let mut text = table;
-        // A table needs a line of its own above and below.
-        if value
-            .get(..at)
-            .is_some_and(|before| !before.is_empty() && !before.ends_with('\n'))
-        {
-            text.insert(0, '\n');
-        }
-        text.push('\n');
-        composer
-            .input()
-            .update(cx, |input, cx| input.replace(text, window, cx));
-    });
+    // A table needs a line of its own above and below.
+    let above = line_break_before(&value, selection.start);
+    insert(composer, format!("{above}{table}\n"), window, cx);
     true
 }
 
@@ -478,39 +520,21 @@ pub(crate) fn paste_code(
     if !fences_code(cx) {
         return false;
     }
-    let Some(pasted) = item.text() else {
-        return false;
-    };
+    let pasted = item.text().unwrap_or_default();
     let Some(block) = pasted_code(&pasted) else {
         return false;
     };
-    let (value, selection) = composer.read_with(cx, |composer, cx| {
-        (composer.value(cx).to_string(), composer.selection(cx))
-    });
+    let (value, selection) = draft(composer, cx);
     if in_code(&value, selection.start) {
         return false;
     }
-    let mut fenced = block;
     // A fence needs a line of its own above and below.
-    if value
-        .get(..selection.start)
-        .is_some_and(|before| !before.is_empty() && !before.ends_with('\n'))
-    {
-        fenced.insert(0, '\n');
-    }
-    fenced.push('\n');
-    let plain = pasted.replace("\r\n", "\n");
-    composer.update(cx, |composer, cx| {
-        composer
-            .input()
-            .update(cx, |input, cx| input.replace(plain, window, cx));
-        // Where the paste ended, as the input has it.
-        let end = composer.selection(cx).end;
-        composer.input().update(cx, |input, cx| {
-            input.set_selected_range(selection.start..end, cx);
-            input.replace(fenced, window, cx);
-        });
-    });
+    let above = line_break_before(&value, selection.start);
+    insert(composer, pasted.replace("\r\n", "\n"), window, cx);
+    // Where the paste ended, as the input has it.
+    let end = composer.read(cx).selection(cx).end;
+    let pasted = selection.start..end;
+    replace_range(composer, pasted, format!("{above}{block}\n"), window, cx);
     true
 }
 
@@ -518,15 +542,9 @@ pub(crate) fn paste_code(
 /// paste otherwise makes of it: a link over the selection, a table, a code
 /// block, a cleaned link.
 pub(crate) fn paste_plain(composer: &Entity<ComposerState>, window: &mut Window, cx: &mut App) {
-    let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-        return;
-    };
-    let text = text.replace("\r\n", "\n");
-    composer.update(cx, |composer, cx| {
-        composer
-            .input()
-            .update(cx, |input, cx| input.replace(text, window, cx));
-    });
+    if let Some(text) = clipboard_text(cx) {
+        insert(composer, text.replace("\r\n", "\n"), window, cx);
+    }
 }
 
 /// Puts `text` over `range` of the draft as one edit, so one undo takes
@@ -551,34 +569,21 @@ pub(crate) fn replace_range(
 
 /// Ctrl/Cmd+Alt+Shift+V: the clipboard as a quote, on lines of its own.
 pub(crate) fn paste_quote(composer: &Entity<ComposerState>, window: &mut Window, cx: &mut App) {
-    let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-        return;
-    };
-    composer.update(cx, |composer, cx| {
-        composer.input().update(cx, |input, cx| {
-            let value = input.value();
-            let selection = input.selected_range();
-            let quote = quoted_paste(&value, selection, &text);
-            input.replace(quote, window, cx)
-        });
-    });
+    if let Some(text) = clipboard_text(cx) {
+        let (value, selection) = draft(composer, cx);
+        insert(composer, quoted_paste(&value, selection, &text), window, cx);
+    }
 }
 
 /// The clipboard as a Markdown list (#1726), one item per line, on
 /// lines of its own; nothing inside code.
 pub(crate) fn paste_list(composer: &Entity<ComposerState>, window: &mut Window, cx: &mut App) {
-    let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-        return;
-    };
-    composer.update(cx, |composer, cx| {
-        composer.input().update(cx, |input, cx| {
-            let value = input.value();
-            let selection = input.selected_range();
-            if let Some(list) = listed_paste(&value, selection, &text) {
-                input.replace(list, window, cx)
-            }
-        })
-    });
+    if let Some(text) = clipboard_text(cx) {
+        let (value, selection) = draft(composer, cx);
+        if let Some(list) = listed_paste(&value, selection, &text) {
+            insert(composer, list, window, cx);
+        }
+    }
 }
 
 /// `text` as Markdown list items to put over `selection` in `value`:
@@ -601,26 +606,20 @@ pub(crate) fn listed_paste(value: &str, selection: Range<usize>, text: &str) -> 
     let before = value.get(..selection.start).unwrap_or_default();
     let line = before.rsplit('\n').next().unwrap_or_default();
     let numbered = numbered_mark(line.trim_start()).is_some();
-    let mark = |at: usize| {
-        if numbered {
-            format!("{}. ", at + 1)
-        } else {
-            "- ".to_string()
-        }
-    };
-    let mut out = String::new();
-    if !before.is_empty() && !before.ends_with('\n') {
-        out.push('\n');
-    }
     let list: Vec<String> = items
         .iter()
         .enumerate()
-        .map(|(at, item)| format!("{}{item}", mark(at)))
+        .map(|(at, item)| match numbered {
+            true => format!("{}. {item}", at + 1),
+            false => format!("- {item}"),
+        })
         .collect();
-    out.push_str(&list.join("\n"));
-    out.push('\n');
-    Some(out)
+    let above = line_break_before(value, selection.start);
+    Some(format!("{above}{}\n", list.join("\n")))
 }
+
+/// What a bulleted item starts with.
+const BULLETS: [&str; 3] = ["- ", "* ", "+ "];
 
 /// The length of a `12. ` or `3) ` mark at the start of `line`.
 fn numbered_mark(line: &str) -> Option<usize> {
@@ -638,47 +637,30 @@ pub(crate) fn renumber_list(value: &str, caret: usize) -> Option<(Range<usize>, 
     if in_code(value, caret) {
         return None;
     }
-    let mut start = 0;
-    let lines: Vec<(usize, &str)> = value
-        .split('\n')
-        .map(|line| {
-            let row = (start, line);
-            start += line.len() + 1;
-            row
-        })
-        .collect();
+    let lines = placed_lines(value);
     let here = lines.iter().rposition(|(start, _)| *start <= caret)?;
     numbered_mark(lines[here].1.trim_start())?;
+    let is_item = |item: &str| {
+        numbered_mark(item).is_some() || BULLETS.iter().any(|mark| item.starts_with(mark))
+    };
     // Items, nested items and indented continuation lines, up to a blank line.
     let in_list = |line: &str| {
         let item = line.trim_start();
-        !item.is_empty()
-            && (numbered_mark(item).is_some()
-                || line.starts_with([' ', '\t'])
-                || ["- ", "* ", "+ "].iter().any(|mark| item.starts_with(mark)))
+        !item.is_empty() && (is_item(item) || line.starts_with([' ', '\t']))
     };
-    let first = lines[..here]
-        .iter()
-        .rposition(|(_, line)| !in_list(line))
-        .map_or(0, |index| index + 1);
-    let last = lines[here..]
-        .iter()
-        .position(|(_, line)| !in_list(line))
-        .map_or(lines.len(), |index| here + index)
-        - 1;
-    let span = lines[first].0..lines[last].0 + lines[last].1.len();
+    let list = &lines[run_around(&lines, here, in_list)];
+    let span = span_of(list);
     // (indent, next number) for each open level, outermost first.
     let mut levels: Vec<(usize, u64)> = Vec::new();
     let mut text = String::new();
     let mut new_caret = caret;
-    for (index, (line_start, line)) in lines[first..=last].iter().enumerate() {
+    for (index, (line_start, line)) in list.iter().enumerate() {
         if index > 0 {
             text.push('\n');
         }
         let item = line.trim_start();
         let indent = line.len() - item.len();
-        let is_item = numbered_mark(item).is_some()
-            || ["- ", "* ", "+ "].iter().any(|mark| item.starts_with(mark));
+        let is_item = is_item(item);
         if is_item {
             while levels.last().is_some_and(|(open, _)| *open > indent) {
                 levels.pop();
@@ -748,20 +730,16 @@ pub(crate) fn quoted_paste(value: &str, selection: Range<usize>, text: &str) -> 
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let before = value.get(..selection.start).unwrap_or_default();
     let after = value.get(selection.end..).unwrap_or_default();
-    let mut out = String::new();
-    if !before.is_empty() && !before.ends_with('\n') {
-        out.push('\n');
-    }
-    out.push_str(&quoted);
+    let above = line_break_before(value, selection.start);
     // A quote runs on into the next line, so what follows, typed or
     // already there, starts after a blank line.
-    out.push('\n');
-    if !after.starts_with('\n') {
-        out.push('\n');
-    }
-    out
+    let below = if after.starts_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    format!("{above}{quoted}{below}")
 }
 
 /// Whether `at` in `value` is inside a fenced code block or an inline
@@ -805,10 +783,7 @@ impl LineFormat {
             Self::Bullets => {
                 (line.starts_with("- ") && Self::Tasks.existing(line).is_none()).then_some(2)
             }
-            Self::Numbers => {
-                let digits = line.chars().take_while(char::is_ascii_digit).count();
-                (digits > 0 && line[digits..].starts_with(". ")).then_some(digits + 2)
-            }
+            Self::Numbers => numbered_mark(line).filter(|end| line[..*end].ends_with(". ")),
             Self::Tasks => ["- [ ] ", "- [x] ", "- [X] "]
                 .iter()
                 .any(|task| line.starts_with(task))
@@ -822,7 +797,7 @@ impl LineFormat {
 /// a task under Bulleted list.
 fn other_list_marker(format: LineFormat, line: &str) -> Option<usize> {
     match format {
-        LineFormat::Tasks => ["- ", "* ", "+ "]
+        LineFormat::Tasks => BULLETS
             .iter()
             .find(|bullet| line.starts_with(*bullet))
             .map(|bullet| bullet.len())
@@ -933,7 +908,7 @@ enum Marker<'a> {
 
 /// The list or quote marker `line` starts with, and the text after it.
 fn list_marker(line: &str) -> Option<(Marker<'_>, &str)> {
-    for bullet in ["- ", "* ", "+ "] {
+    for bullet in BULLETS {
         if let Some(rest) = line.strip_prefix(bullet) {
             for task in ["[ ] ", "[x] ", "[X] "] {
                 if let Some(rest) = rest.strip_prefix(task) {
@@ -1197,11 +1172,8 @@ fn heading_items(composer: &Entity<ComposerState>) -> Vec<MenuItem> {
             composer.update(cx, |composer, cx| {
                 let value = composer.value(cx);
                 let (range, text, selection) = heading_lines(&value, composer.selection(cx), level);
-                composer.input().update(cx, |input, cx| {
-                    input.set_selected_range(range, cx);
-                    input.replace(text, window, cx);
-                    input.set_selected_range(selection.end..selection.end, cx);
-                });
+                let after = selection.end..selection.end;
+                put(composer, range, text, after, window, cx);
                 composer.focus(window, cx);
             })
         })
@@ -1209,46 +1181,27 @@ fn heading_items(composer: &Entity<ComposerState>) -> Vec<MenuItem> {
     let mut items: Vec<MenuItem> = items.collect();
     // Change case (#1838): the selection, kept selected.
     items.push(MenuItem::separator());
-    for (id, label, case) in [
-        (
-            "composer.format.case.lower",
-            t!("format-case-lower"),
-            Case::Lower,
-        ),
-        (
-            "composer.format.case.upper",
-            t!("format-case-upper"),
-            Case::Upper,
-        ),
-        (
-            "composer.format.case.sentence",
-            t!("format-case-sentence"),
-            Case::Sentence,
-        ),
-    ] {
+    let cases = [
+        ("lower", t!("format-case-lower"), Case::Lower),
+        ("upper", t!("format-case-upper"), Case::Upper),
+        ("sentence", t!("format-case-sentence"), Case::Sentence),
+    ];
+    for (name, label, case) in cases {
         let composer = composer.clone();
-        items.push(menu_commands::act_in(
-            &menu,
-            id,
-            label,
-            move |_, window, cx| {
-                composer.update(cx, |composer, cx| {
-                    let value = composer.value(cx);
-                    let range = composer.selection(cx);
-                    if let Some(selected) = value.get(range.clone()).filter(|text| !text.is_empty())
-                    {
-                        let text = change_case(selected, case);
-                        let end = range.start + text.len();
-                        composer.input().update(cx, |input, cx| {
-                            input.set_selected_range(range.clone(), cx);
-                            input.replace(text, window, cx);
-                            input.set_selected_range(range.start..end, cx);
-                        });
-                    }
-                    composer.focus(window, cx);
-                })
-            },
-        ));
+        let id = format!("composer.format.case.{name}");
+        let run = move |_: &_, window: &mut Window, cx: &mut App| {
+            composer.update(cx, |composer, cx| {
+                let value = composer.value(cx);
+                let range = composer.selection(cx);
+                if let Some(selected) = value.get(range.clone()).filter(|text| !text.is_empty()) {
+                    let text = change_case(selected, case);
+                    let after = range.start..range.start + text.len();
+                    put(composer, range, text, after, window, cx);
+                }
+                composer.focus(window, cx);
+            })
+        };
+        items.push(menu_commands::act_in(&menu, id, label, run));
     }
     items
 }
@@ -1263,23 +1216,18 @@ pub(crate) fn commands(composer: &Entity<ComposerState>, cx: &App) -> Vec<Channe
     let tasks = |composer: &mut ComposerState, window: &mut Window, cx: &mut Context<_>| {
         toggle_lines(composer, LineFormat::Tasks, window, cx)
     };
-    let edits: [(&str, SharedString, Edit); 2] = [
+    let extras: [(&str, SharedString, Edit); 2] = [
         ("composer.format.table", table, Rc::new(insert_table)),
         ("composer.format.tasks", t!("format-tasks"), Rc::new(tasks)),
     ];
-    let mut commands: Vec<ChannelCommand> = edits
+    let mut commands: Vec<ChannelCommand> = extras
         .into_iter()
         .map(|(id, label, edit)| {
-            let composer = composer.clone();
+            let run = edits(composer, edit);
             ChannelCommand {
                 id: id.into(),
                 label,
-                run: Rc::new(move |window, cx| {
-                    composer.update(cx, |composer, cx| {
-                        edit(composer, window, cx);
-                        composer.focus(window, cx);
-                    })
-                }),
+                run: Rc::new(move |window, cx| run(&(), window, cx)),
             }
         })
         .collect();
@@ -1344,11 +1292,8 @@ pub(crate) fn toggle_lines(
 ) {
     let value = composer.value(cx);
     let (range, text, selection) = format_lines(&value, composer.selection(cx), format);
-    composer.input().update(cx, |input, cx| {
-        input.set_selected_range(range, cx);
-        input.replace(text, window, cx);
-        input.set_selected_range(selection.end..selection.end, cx);
-    });
+    let after = selection.end..selection.end;
+    put(composer, range, text, after, window, cx);
 }
 
 /// What a typed character wraps a selection in (#1573): `*` italic,
@@ -1426,9 +1371,6 @@ pub(crate) fn wrap_typed_mark(
     true
 }
 
-/// Tab or Shift+Tab with the caret on list lines: nests or lifts them
-/// (see `indent_lines`) and reports whether it took the key. `input` is the
-/// composer's text, read here because the composer itself is mid-update.
 /// The cells of table row `line` that starts at `offset` in the text: each
 /// cell's span between its pipes, absolute. An escaped `\|` is text.
 fn table_cells(line: &str, offset: usize) -> Vec<Range<usize>> {
@@ -1460,34 +1402,40 @@ fn table_around(value: &str, caret: usize) -> Option<(Vec<(usize, &str)>, usize)
 
 /// [`table_around`], in code too.
 fn table_lines(value: &str, caret: usize) -> Option<(Vec<(usize, &str)>, usize)> {
-    let mut start = 0;
-    let rows: Vec<(usize, &str)> = value
-        .split('\n')
-        .map(|line| {
-            let row = (start, line);
-            start += line.len() + 1;
-            row
-        })
-        .collect();
+    let rows = placed_lines(value);
     let here = rows.iter().rposition(|(start, _)| *start <= caret)?;
     let is_row = |line: &str| line.trim_start().starts_with('|');
     if !is_row(rows[here].1) {
         return None;
     }
-    let first = rows[..here]
-        .iter()
-        .rposition(|(_, line)| !is_row(line))
-        .map_or(0, |index| index + 1);
-    let last = rows[here..]
-        .iter()
-        .position(|(_, line)| !is_row(line))
-        .map_or(rows.len(), |index| here + index)
-        - 1;
+    let table = run_around(&rows, here, is_row);
     // A lone line of pipes is not a table.
-    if first == last {
+    if table.len() == 1 {
         return None;
     }
-    Some((rows[first..=last].to_vec(), here - first))
+    let row = here - table.start;
+    Some((rows[table].to_vec(), row))
+}
+
+/// Which cell of the table row `(start, line)` holds `caret`; the last one
+/// when it is in none.
+fn column_at((start, line): (usize, &str), caret: usize) -> usize {
+    let cells = table_cells(line, start);
+    cells
+        .iter()
+        .position(|cell| cell.start <= caret && caret <= cell.end)
+        .unwrap_or(cells.len().saturating_sub(1))
+}
+
+/// How many cells the widest of a table's `rows` has.
+fn widest(rows: &[(usize, &str)]) -> usize {
+    let cells = rows.iter().map(|(_, line)| table_cells(line, 0).len());
+    cells.max().unwrap_or(0)
+}
+
+/// The length of `lines` with their line breaks.
+fn length_of(lines: &[String]) -> usize {
+    lines.iter().map(|line| line.len() + 1).sum()
 }
 
 /// A table grown by a row under the caret's, or a column after the
@@ -1501,17 +1449,12 @@ pub(crate) fn grow_table(
     column: bool,
 ) -> Option<(Range<usize>, String, usize)> {
     let (rows, here) = table_around(value, caret)?;
-    let span = rows[0].0..rows[rows.len() - 1].0 + rows[rows.len() - 1].1.len();
-    let has_delimiter = rows.get(1).is_some_and(|(_, line)| is_delimiter(line));
+    let span = span_of(&rows);
+    let has_delimiter = has_delimiter(&rows);
     let mut lines: Vec<String> = rows.iter().map(|(_, line)| line.to_string()).collect();
     // Where the new cell's space is in the edited table, from its start.
     let new_caret = if column {
-        let (start, line) = rows[here];
-        let cells = table_cells(line, 0);
-        let index = cells
-            .iter()
-            .position(|cell| start + cell.start <= caret && caret <= start + cell.end)
-            .unwrap_or(cells.len().saturating_sub(1));
+        let index = column_at(rows[here], caret);
         let mut caret_at = 0;
         let mut offset = 0;
         for (row, (_, line)) in rows.iter().enumerate() {
@@ -1533,26 +1476,13 @@ pub(crate) fn grow_table(
         }
         caret_at
     } else {
-        let columns = rows
-            .iter()
-            .map(|(_, line)| table_cells(line, 0).len())
-            .max()
-            .unwrap_or(1)
-            .max(1);
+        let columns = widest(&rows).max(1);
         let under = if has_delimiter && here <= 1 { 1 } else { here };
         lines.insert(under + 1, format!("|{}", "  |".repeat(columns)));
-        lines[..=under]
-            .iter()
-            .map(|line| line.len() + 1)
-            .sum::<usize>()
-            + 2
+        length_of(&lines[..=under]) + 2
     };
-    let edited = format!(
-        "{}{}{}",
-        &value[..span.start],
-        lines.join("\n"),
-        &value[span.end..]
-    );
+    let mut edited = value.to_string();
+    edited.replace_range(span.clone(), &lines.join("\n"));
     let (tidy_span, text, caret) = tidy_table(&edited, span.start + new_caret)?;
     debug_assert_eq!(tidy_span.start, span.start);
     Some((span, text, caret))
@@ -1570,21 +1500,12 @@ pub(crate) fn shrink_table(
     column: bool,
 ) -> Option<(Range<usize>, String, usize)> {
     let (rows, here) = table_around(value, caret)?;
-    let span = rows[0].0..rows[rows.len() - 1].0 + rows[rows.len() - 1].1.len();
-    let has_delimiter = rows.get(1).is_some_and(|(_, line)| is_delimiter(line));
-    let (start, line) = rows[here];
-    let cells = table_cells(line, 0);
-    let index = cells
-        .iter()
-        .position(|cell| start + cell.start <= caret && caret <= start + cell.end)
-        .unwrap_or(cells.len().saturating_sub(1));
+    let span = span_of(&rows);
+    let has_delimiter = has_delimiter(&rows);
+    let index = column_at(rows[here], caret);
     let mut lines: Vec<String> = rows.iter().map(|(_, line)| line.to_string()).collect();
     let (caret_row, caret_column) = if column {
-        let columns = rows
-            .iter()
-            .map(|(_, line)| table_cells(line, 0).len())
-            .max()
-            .unwrap_or(0);
+        let columns = widest(&rows);
         if columns <= 1 {
             return None;
         }
@@ -1609,109 +1530,32 @@ pub(crate) fn shrink_table(
         };
         (row, index)
     };
-    let offset = lines[..caret_row]
-        .iter()
-        .map(|line| line.len() + 1)
-        .sum::<usize>()
+    let offset = length_of(&lines[..caret_row])
         + table_cells(&lines[caret_row], 0)
             .get(caret_column)
             .map_or(0, |cell| cell.start);
-    let edited = format!(
-        "{}{}{}",
-        &value[..span.start],
-        lines.join("\n"),
-        &value[span.end..]
-    );
+    let mut edited = value.to_string();
+    edited.replace_range(span.clone(), &lines.join("\n"));
     let (_, text, caret) = tidy_table(&edited, span.start + offset)?;
     Some((span, text, caret))
 }
 
-/// Grows the table around the composer's caret by a row or a column
-/// (#1837); see [`grow_table`].
-fn grow_composer_table(
-    column: bool,
-    composer: &mut ComposerState,
-    window: &mut Window,
-    cx: &mut Context<ComposerState>,
-) {
-    let value = composer.value(cx);
-    let at = composer.selection(cx).end;
-    if let Some((range, text, caret)) = grow_table(&value, at, column) {
-        composer.input().update(cx, |input, cx| {
-            input.set_selected_range(range, cx);
-            input.replace(text, window, cx);
-            input.set_selected_range(caret..caret, cx);
-        });
-    }
+/// Changes the text around the composer's caret as `change` works it out:
+/// the part to replace, its new text and the caret after.
+fn change_around_caret(
+    change: impl Fn(&str, usize) -> Option<(Range<usize>, String, usize)> + 'static,
+) -> Edit {
+    Rc::new(move |composer, window, cx| {
+        let (value, at) = (composer.value(cx), composer.selection(cx).end);
+        if let Some((range, text, caret)) = change(&value, at) {
+            put(composer, range, text, caret..caret, window, cx);
+        }
+    })
 }
 
-/// Counts the numbered list around the composer's caret up again (#2024);
-/// see [`renumber_list`].
-fn renumber_composer_list(
-    composer: &mut ComposerState,
-    window: &mut Window,
-    cx: &mut Context<ComposerState>,
-) {
-    let value = composer.value(cx);
-    let at = composer.selection(cx).end;
-    if let Some((range, text, caret)) = renumber_list(&value, at) {
-        composer.input().update(cx, |input, cx| {
-            input.set_selected_range(range, cx);
-            input.replace(text, window, cx);
-            input.set_selected_range(caret..caret, cx);
-        });
-    }
-}
-
-fn add_table_row(
-    composer: &mut ComposerState,
-    window: &mut Window,
-    cx: &mut Context<ComposerState>,
-) {
-    grow_composer_table(false, composer, window, cx);
-}
-
-fn add_table_column(
-    composer: &mut ComposerState,
-    window: &mut Window,
-    cx: &mut Context<ComposerState>,
-) {
-    grow_composer_table(true, composer, window, cx);
-}
-
-/// Takes the caret's row or column out of the table around the composer's
-/// caret (#2022); see [`shrink_table`].
-fn shrink_composer_table(
-    column: bool,
-    composer: &mut ComposerState,
-    window: &mut Window,
-    cx: &mut Context<ComposerState>,
-) {
-    let value = composer.value(cx);
-    let at = composer.selection(cx).end;
-    if let Some((range, text, caret)) = shrink_table(&value, at, column) {
-        composer.input().update(cx, |input, cx| {
-            input.set_selected_range(range, cx);
-            input.replace(text, window, cx);
-            input.set_selected_range(caret..caret, cx);
-        });
-    }
-}
-
-fn remove_table_row(
-    composer: &mut ComposerState,
-    window: &mut Window,
-    cx: &mut Context<ComposerState>,
-) {
-    shrink_composer_table(false, composer, window, cx);
-}
-
-fn remove_table_column(
-    composer: &mut ComposerState,
-    window: &mut Window,
-    cx: &mut Context<ComposerState>,
-) {
-    shrink_composer_table(true, composer, window, cx);
+/// Whether the second of a table's `rows` is its delimiter row.
+fn has_delimiter(rows: &[(usize, &str)]) -> bool {
+    rows.get(1).is_some_and(|(_, line)| is_delimiter(line))
 }
 
 /// Whether table row `line` is the delimiter row (`| --- | :-: |`).
@@ -1732,7 +1576,7 @@ fn is_delimiter(line: &str) -> bool {
 /// text. `None` outside a table or inside code.
 pub(crate) fn tidy_table(value: &str, caret: usize) -> Option<(Range<usize>, String, usize)> {
     let (rows, here) = table_around(value, caret)?;
-    let span = rows[0].0..rows[rows.len() - 1].0 + rows[rows.len() - 1].1.len();
+    let span = span_of(&rows);
     // Each row's cells, trimmed, and where the caret sits: (row, cell,
     // offset into the cell's text).
     let mut at = None;
@@ -1765,7 +1609,7 @@ pub(crate) fn tidy_table(value: &str, caret: usize) -> Option<(Range<usize>, Str
         cells.push(row);
     }
     let columns = cells.iter().map(Vec::len).max()?.max(1);
-    let has_delimiter = rows.get(1).is_some_and(|(_, line)| is_delimiter(line));
+    let has_delimiter = has_delimiter(&rows);
     let alignments: Vec<(bool, bool)> = (0..columns)
         .map(|column| {
             let cell = has_delimiter
@@ -1803,28 +1647,20 @@ pub(crate) fn tidy_table(value: &str, caret: usize) -> Option<(Range<usize>, Str
         }
         (line, starts)
     };
-    let delimiter = {
-        let mut line = String::from("|");
-        for (width, (left, right)) in widths.iter().zip(&alignments) {
-            let dashes = width - usize::from(*left) - usize::from(*right);
-            line.push(' ');
-            if *left {
-                line.push(':');
-            }
-            line.push_str(&"-".repeat(dashes));
-            if *right {
-                line.push(':');
-            }
-            line.push_str(" |");
-        }
-        line
-    };
+    let colon = |on: bool| if on { ":" } else { "" };
+    let delimiter: String = widths
+        .iter()
+        .zip(&alignments)
+        .map(|(width, &(left, right))| {
+            let dashes = "-".repeat(width - usize::from(left) - usize::from(right));
+            format!(" {}{dashes}{} |", colon(left), colon(right))
+        })
+        .collect();
     let mut text = String::new();
     let mut new_caret = None;
     for (index, row) in cells.iter().enumerate() {
         if index == 1 && has_delimiter {
-            text.push('\n');
-            text.push_str(&delimiter);
+            text.push_str(&format!("\n|{delimiter}"));
             continue;
         }
         if index > 0 {
@@ -1843,8 +1679,7 @@ pub(crate) fn tidy_table(value: &str, caret: usize) -> Option<(Range<usize>, Str
         }
         text.push_str(&line);
         if index == 0 && !has_delimiter {
-            text.push('\n');
-            text.push_str(&delimiter);
+            text.push_str(&format!("\n|{delimiter}"));
         }
     }
     let caret = new_caret.unwrap_or(span.start + text.len());
@@ -1913,6 +1748,9 @@ pub(crate) fn table_tab(
     Some((Some((at, row)), caret..caret))
 }
 
+/// Tab or Shift+Tab with the caret on list lines: nests or lifts them
+/// (see `indent_lines`) and reports whether it took the key. `input` is the
+/// composer's text, read here because the composer itself is mid-update.
 pub(crate) fn indent_key(
     composer: &Entity<ComposerState>,
     input: &Entity<crate::ui::input::TextareaState>,
@@ -1935,16 +1773,14 @@ pub(crate) fn indent_key(
         table_tab(&value, &selection, mods.shift)
     };
     if let Some((insert, after)) = table {
-        let composer = composer.clone();
+        let input = input.clone();
         window.defer(cx, move |window, cx| {
-            composer.update(cx, |composer, cx| {
-                composer.input().update(cx, |input, cx| {
-                    if let Some((at, row)) = insert {
-                        input.set_selected_range(at..at, cx);
-                        input.replace(row, window, cx);
-                    }
-                    input.set_selected_range(after, cx);
-                });
+            input.update(cx, |input, cx| {
+                if let Some((at, row)) = insert {
+                    input.set_selected_range(at..at, cx);
+                    input.replace(row, window, cx);
+                }
+                input.set_selected_range(after, cx);
             });
         });
         return true;
@@ -1955,11 +1791,7 @@ pub(crate) fn indent_key(
     let composer = composer.clone();
     window.defer(cx, move |window, cx| {
         composer.update(cx, |composer, cx| {
-            composer.input().update(cx, |input, cx| {
-                input.set_selected_range(range, cx);
-                input.replace(text, window, cx);
-                input.set_selected_range(after, cx);
-            });
+            put(composer, range, text, after, window, cx)
         });
     });
     true
@@ -1978,12 +1810,7 @@ pub(crate) fn continue_list_at_cursor(
     }
     let value = composer.value(cx);
     if let Some(fence) = close_fence(&value, selection.start) {
-        let cursor = selection.start;
-        composer.input().update(cx, |input, cx| {
-            input.set_selected_range(cursor..cursor, cx);
-            input.replace(fence, window, cx);
-            input.set_selected_range(cursor..cursor, cx);
-        });
+        put(composer, selection.clone(), fence, selection, window, cx);
         return;
     }
     let Some((range, text)) = continue_list(&value, selection.start) else {
@@ -1991,11 +1818,7 @@ pub(crate) fn continue_list_at_cursor(
     };
     // Every edit ends at or before the cursor, which stays after it.
     let cursor = selection.start - range.len() + text.len();
-    composer.input().update(cx, |input, cx| {
-        input.set_selected_range(range, cx);
-        input.replace(text, window, cx);
-        input.set_selected_range(cursor..cursor, cx);
-    });
+    put(composer, range, text, cursor..cursor, window, cx);
 }
 
 /// A button of the message box.
@@ -2043,12 +1866,11 @@ pub(crate) fn format_tools(
     let lines = |format: LineFormat| -> Edit {
         Rc::new(move |composer, window, cx| toggle_lines(composer, format, window, cx))
     };
-    // A format with a keymap row: a button, then that row in the menu.
-    let button = |group: u8,
-                  rank: u8,
+    // A format with a keymap row, `binding`: a button, then that row in
+    // the menu.
+    let button = |(group, rank): (u8, u8),
                   id: &'static str,
-                  label: fn() -> SharedString,
-                  binding: &'static str,
+                  (label, binding): (fn() -> SharedString, &'static str),
                   glyph: LucideIcon,
                   run: Edit| {
         let (composer, folded, edit) = (composer.clone(), composer.clone(), run.clone());
@@ -2056,20 +1878,14 @@ pub(crate) fn format_tools(
             group,
             rank,
             move |_, cx| {
-                Some(
-                    style::tipped(
-                        SharedString::from(format!("{id}.tip")),
-                        crate::actions::tooltip_text(&label(), binding),
-                        tool(id, label(), glyph, UiTheme::read(cx))
-                            .on_click(edits(&composer, run.clone())),
-                    )
-                    .into_any_element(),
-                )
+                let button = tool(id, label(), glyph, UiTheme::read(cx));
+                let tip = crate::actions::tooltip_text(&label(), binding);
+                let button = button.on_click(edits(&composer, run.clone()));
+                Some(style::tipped(format!("{id}.tip"), tip, button).into_any_element())
             },
             move |_| {
-                Some(
-                    menu_commands::act_bound(id, binding, edits(&folded, edit.clone())).icon(glyph),
-                )
+                let row = menu_commands::act_bound(id, binding, edits(&folded, edit.clone()));
+                Some(row.icon(glyph))
             },
         )
     };
@@ -2091,39 +1907,25 @@ pub(crate) fn format_tools(
             5,
             move |_, cx| {
                 let theme = UiTheme::read(cx).clone();
-                let button_theme = theme.clone();
-                Some(
-                    style::tipped(
-                        "composer.format.style.tip",
-                        t!("format-text-style"),
-                        Menu::new(&heading, t!("format-text-style"))
-                            .trigger(style::muted_icon(
-                                LucideIcon::LetterH,
-                                metrics::ICON_SMALL,
-                                &theme,
-                            ))
-                            .trigger_style_with(move |button| {
-                                style_button(
-                                    button.aria_label(t!("format-text-style")),
-                                    false,
-                                    ButtonVariant::Ghost,
-                                    ButtonSize::IconSm,
-                                    &button_theme,
-                                )
-                            }),
-                    )
-                    .into_any_element(),
-                )
+                let letter = style::muted_icon(LucideIcon::LetterH, metrics::ICON_SMALL, &theme);
+                let menu = Menu::new(&heading, t!("format-text-style"))
+                    .trigger(letter)
+                    .trigger_style_with(move |button| {
+                        style_button(
+                            button.aria_label(t!("format-text-style")),
+                            false,
+                            ButtonVariant::Ghost,
+                            ButtonSize::IconSm,
+                            &theme,
+                        )
+                    });
+                let tip = t!("format-text-style");
+                Some(style::tipped("composer.format.style.tip", tip, menu).into_any_element())
             },
             move |_| {
-                Some(
-                    MenuItem::submenu(
-                        "composer.format.style",
-                        t!("format-text-style"),
-                        heading_items(&composer),
-                    )
-                    .icon(LucideIcon::LetterH),
-                )
+                let (id, items) = ("composer.format.style", heading_items(&composer));
+                let menu = MenuItem::submenu(id, t!("format-text-style"), items);
+                Some(menu.icon(LucideIcon::LetterH))
             },
         )
     };
@@ -2149,75 +1951,59 @@ pub(crate) fn format_tools(
     };
     vec![
         button(
-            0,
-            0,
+            (0, 0),
             "composer.bold",
-            || t!("chan-bold"),
-            "Bold", // i18n-ignore: keymap action name
+            (|| t!("chan-bold"), "Bold"), // i18n-ignore: keymap action name
             LucideIcon::LetterB,
             inline("**", "**"),
         ),
         button(
-            0,
-            1,
+            (0, 1),
             "composer.italic",
-            || t!("chan-italic"),
-            "Italic", // i18n-ignore: keymap action name
+            (|| t!("chan-italic"), "Italic"), // i18n-ignore: keymap action name
             LucideIcon::Italic,
             inline("_", "_"),
         ),
         button(
-            0,
-            4,
+            (0, 4),
             "composer.format.strike",
-            || t!("format-strikethrough"),
-            "Strikethrough", // i18n-ignore: a keymap row label
+            (|| t!("format-strikethrough"), "Strikethrough"), // i18n-ignore: a keymap row label
             LucideIcon::Strikethrough,
             inline("~~", "~~"),
         ),
         heading_tool,
         button(
-            1,
-            6,
+            (1, 6),
             "composer.format.link",
-            || t!("format-link"),
-            "Link", // i18n-ignore: a keymap row label
+            (|| t!("format-link"), "Link"), // i18n-ignore: a keymap row label
             LucideIcon::Link,
             inline("[", "](url)"),
         ),
         button(
-            1,
-            7,
+            (1, 7),
             "composer.code",
-            || t!("chan-code"),
-            "Inline code", // i18n-ignore: keymap action name
+            (|| t!("chan-code"), "Inline code"), // i18n-ignore: keymap action name
             LucideIcon::Code,
             inline("`", "`"),
         ),
         button(
-            1,
-            8,
+            (1, 8),
             "composer.format.quote",
-            || t!("format-quote"),
-            "Quote", // i18n-ignore: a keymap row label
+            (|| t!("format-quote"), "Quote"), // i18n-ignore: a keymap row label
             LucideIcon::TextQuote,
             lines(LineFormat::Quote),
         ),
         button(
-            2,
-            9,
+            (2, 9),
             "composer.format.bullets",
-            || t!("format-bullets"),
-            "Bulleted list", // i18n-ignore: a keymap row label
+            (|| t!("format-bullets"), "Bulleted list"), // i18n-ignore: a keymap row label
             LucideIcon::List,
             lines(LineFormat::Bullets),
         ),
         button(
-            2,
-            10,
+            (2, 10),
             "composer.format.numbers",
-            || t!("format-numbers"),
-            "Numbered list", // i18n-ignore: a keymap row label
+            (|| t!("format-numbers"), "Numbered list"), // i18n-ignore: a keymap row label
             LucideIcon::ListOrdered,
             lines(LineFormat::Numbers),
         ),
@@ -2236,7 +2022,7 @@ pub(crate) fn format_tools(
                     .map(|_| t!("format-renumber"))
             },
             LucideIcon::ListRestart,
-            Rc::new(renumber_composer_list),
+            change_around_caret(renumber_list),
         ),
         insert(
             "composer.format.table",
@@ -2248,25 +2034,25 @@ pub(crate) fn format_tools(
             "composer.format.table-row",
             |composer, cx| in_table(composer, cx).then(|| t!("format-table-row")),
             LucideIcon::BetweenHorizontalEnd,
-            Rc::new(add_table_row),
+            change_around_caret(|value, at| grow_table(value, at, false)),
         ),
         insert(
             "composer.format.table-column",
             |composer, cx| in_table(composer, cx).then(|| t!("format-table-column-add")),
             LucideIcon::BetweenVerticalEnd,
-            Rc::new(add_table_column),
+            change_around_caret(|value, at| grow_table(value, at, true)),
         ),
         insert(
             "composer.format.table-row-remove",
             |composer, cx| in_table(composer, cx).then(|| t!("format-table-row-remove")),
             LucideIcon::ListMinus,
-            Rc::new(remove_table_row),
+            change_around_caret(|value, at| shrink_table(value, at, false)),
         ),
         insert(
             "composer.format.table-column-remove",
             |composer, cx| in_table(composer, cx).then(|| t!("format-table-column-remove")),
             LucideIcon::SquareMinus,
-            Rc::new(remove_table_column),
+            change_around_caret(|value, at| shrink_table(value, at, true)),
         ),
         date,
     ]
@@ -2296,56 +2082,40 @@ pub(crate) fn preview_box(
     composer: &Entity<ComposerState>,
     cx: &App,
 ) -> Option<impl IntoElement + use<>> {
-    if !previewing {
-        return None;
-    }
     let text = composer.read(cx).value(cx);
-    if text.is_empty() {
+    if !previewing || text.is_empty() {
         return None;
     }
     let theme = UiTheme::read(cx).clone();
-    {
-        Some(
-            div()
-                .id(id.clone())
-                .mb(theme.space(2.))
-                .px(theme.space(3.))
-                .py(theme.space(2.))
-                .max_h(height.min(scaled(&theme, 240.)))
-                .overflow_y_scroll()
-                .rounded(theme.radius.lg)
-                .border_1()
-                .border_color(theme.colors.border)
-                .bg(theme.colors.muted)
-                .child(
-                    h_flex()
-                        .pb(theme.space(1.))
-                        .text_color(theme.colors.muted_foreground)
-                        .justify_between()
-                        .child(t!("format-preview"))
-                        .child(
-                            tool(
-                                "composer.close-preview",
-                                t!("chan-preview"),
-                                LucideIcon::X,
-                                &theme,
-                            )
-                            .size(ButtonSize::IconXs)
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(crate::actions::TogglePreview), cx)
-                            }),
-                        ),
-                )
-                .child(crate::links::markdown_body(
-                    format!("{id}.body"),
-                    &text,
-                    &[],
-                    |url, _, cx| cx.open_url(url),
-                    None,
-                    cx,
-                )),
-        )
-    }
+    let label = t!("chan-preview");
+    let close = tool("composer.close-preview", label, LucideIcon::X, &theme)
+        .size(ButtonSize::IconXs)
+        .on_click(|_, window, cx| {
+            window.dispatch_action(Box::new(crate::actions::TogglePreview), cx)
+        });
+    let header = h_flex()
+        .pb(theme.space(1.))
+        .text_color(theme.colors.muted_foreground)
+        .justify_between()
+        .child(t!("format-preview"))
+        .child(close);
+    let open = |url: &SharedString, _: &mut Window, cx: &mut App| cx.open_url(url);
+    let body = crate::links::markdown_body(format!("{id}.body"), &text, &[], open, None, cx);
+    Some(
+        div()
+            .id(id)
+            .mb(theme.space(2.))
+            .px(theme.space(3.))
+            .py(theme.space(2.))
+            .max_h(height.min(scaled(&theme, 240.)))
+            .overflow_y_scroll()
+            .rounded(theme.radius.lg)
+            .border_1()
+            .border_color(theme.colors.border)
+            .bg(theme.colors.muted)
+            .child(header)
+            .child(body),
+    )
 }
 
 #[cfg(test)]

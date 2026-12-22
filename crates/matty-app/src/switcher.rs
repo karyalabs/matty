@@ -379,60 +379,33 @@ impl Switcher {
 
     /// What picking the row `value` asks of the window.
     fn event_for(&mut self, value: &SharedString) -> Option<SwitcherEvent> {
-        match self.forwarding.take() {
-            Some(Pick::Forward(post)) => {
-                if let Some((index, channel)) = value
-                    .strip_prefix(SERVER_PREFIX)
-                    .and_then(|rest| rest.split_once(':'))
-                {
-                    let server = self.elsewhere.servers.get(index.parse::<usize>().ok()?)?;
-                    return Some(SwitcherEvent::ForwardToServer {
-                        post,
-                        server: server.key.clone(),
-                        channel: channel.into(),
-                    });
+        let channel = value.clone();
+        if let Some(pick) = self.forwarding.take() {
+            return Some(match pick {
+                Pick::Forward(post) => match value.strip_prefix(SERVER_PREFIX) {
+                    Some(rest) if rest.contains(':') => {
+                        let (server, channel) = self.on_server(rest)?;
+                        SwitcherEvent::ForwardToServer {
+                            post,
+                            server,
+                            channel,
+                        }
+                    }
+                    _ => SwitcherEvent::Forward { post, channel },
+                },
+                Pick::MoveThread { post, .. } => SwitcherEvent::MoveThread { post, channel },
+                Pick::MoveMine { post, .. } => SwitcherEvent::MoveMine { post, channel },
+                Pick::AlsoSend(from) => {
+                    let name = self.name_of(value)?;
+                    SwitcherEvent::AlsoSend {
+                        from,
+                        channel,
+                        name,
+                    }
                 }
-                return Some(SwitcherEvent::Forward {
-                    post,
-                    channel: value.clone(),
-                });
-            }
-            Some(Pick::MoveThread { post, .. }) => {
-                return Some(SwitcherEvent::MoveThread {
-                    post,
-                    channel: value.clone(),
-                });
-            }
-            Some(Pick::MoveMine { post, .. }) => {
-                return Some(SwitcherEvent::MoveMine {
-                    post,
-                    channel: value.clone(),
-                });
-            }
-            Some(Pick::AlsoSend(from)) => {
-                let name = self
-                    .model
-                    .row(value)
-                    .map(|row| row.real_name.clone().unwrap_or(row.name.clone()))?;
-                return Some(SwitcherEvent::AlsoSend {
-                    from,
-                    channel: value.clone(),
-                    name,
-                });
-            }
-            Some(Pick::MoveDraft(from)) => {
-                return Some(SwitcherEvent::MoveDraft {
-                    from,
-                    channel: value.clone(),
-                });
-            }
-            Some(Pick::AddTo(user)) => {
-                return Some(SwitcherEvent::AddTo {
-                    user,
-                    channel: value.clone(),
-                });
-            }
-            None => {}
+                Pick::MoveDraft(from) => SwitcherEvent::MoveDraft { from, channel },
+                Pick::AddTo(user) => SwitcherEvent::AddTo { user, channel },
+            });
         }
         Some(if let Some(query) = value.strip_prefix(SEARCH_PREFIX) {
             SwitcherEvent::Search(query.into())
@@ -440,10 +413,7 @@ impl Switcher {
             SwitcherEvent::CreateChannel(name.into())
         } else if let Some(rest) = value.strip_prefix(SEND_PREFIX) {
             let (channel, text) = rest.split_once(':')?;
-            let name = self
-                .model
-                .row(channel)
-                .map(|row| row.real_name.clone().unwrap_or(row.name.clone()))?;
+            let name = self.name_of(channel)?;
             SwitcherEvent::SendTo {
                 channel: channel.to_string().into(),
                 name,
@@ -462,15 +432,24 @@ impl Switcher {
         } else if let Some(team) = value.strip_prefix(TEAM_PREFIX) {
             SwitcherEvent::Team(team.into())
         } else if let Some(rest) = value.strip_prefix(SERVER_PREFIX) {
-            let (index, channel) = rest.split_once(':')?;
-            let server = self.elsewhere.servers.get(index.parse::<usize>().ok()?)?;
-            SwitcherEvent::OpenOnServer {
-                server: server.key.clone(),
-                channel: channel.into(),
-            }
+            let (server, channel) = self.on_server(rest)?;
+            SwitcherEvent::OpenOnServer { server, channel }
         } else {
             SwitcherEvent::Open(value.clone())
         })
+    }
+
+    /// The own name of the conversation `id`, whatever the user calls it.
+    fn name_of(&self, id: &str) -> Option<SharedString> {
+        let row = self.model.row(id)?;
+        Some(row.real_name.clone().unwrap_or(row.name.clone()))
+    }
+
+    /// The server and channel that "index:channel" names.
+    fn on_server(&self, value: &str) -> Option<(SharedString, SharedString)> {
+        let (index, channel) = value.split_once(':')?;
+        let server = self.elsewhere.servers.get(index.parse::<usize>().ok()?)?;
+        Some((server.key.clone(), channel.to_string().into()))
     }
 
     fn in_shown_team(&self, id: &SharedString) -> bool {
@@ -518,19 +497,11 @@ impl Switcher {
         // Picking a place looks among the shown team's conversations
         // alone, but a forward may also go to another server (#1679).
         let none = Elsewhere::default();
-        let elsewhere = if self.forwarding.is_none() {
-            &self.elsewhere
-        } else {
-            &none
-        };
-        let servers = match &self.forwarding {
-            None | Some(Pick::Forward(_)) => &self.elsewhere.servers,
-            Some(_) => &none.servers,
-        };
-        let pick = match &self.forwarding {
-            None => 0,
-            Some(Pick::Forward(_)) => 1,
-            Some(_) => 2,
+        let switching = self.forwarding.is_none();
+        let (elsewhere, servers, pick) = match &self.forwarding {
+            None => (&self.elsewhere, &self.elsewhere.servers, 0),
+            Some(Pick::Forward(_)) => (&none, &self.elsewhere.servers, 1),
+            Some(_) => (&none, &none.servers, 2),
         };
         let key = (pick, self.all_servers);
         if self.places.as_ref().is_none_or(|(built, _)| *built != key) {
@@ -564,156 +535,124 @@ impl Switcher {
             }
             _ => {}
         }
-        if self.forwarding.is_none() && crate::links::looks_like_link(&query) {
+        if switching {
+            self.add_actions(&query, &wanted, &mut items, cx);
+        }
+        self.command
+            .update(cx, |state, cx| state.set_items(items, cx));
+        Self::install_slots(&self.command, &self.model, trailing, colors, cx);
+    }
+
+    /// Adds what the switcher offers besides places when it is there to go
+    /// somewhere: a link to open, a message to send, a channel to make,
+    /// searches, and conversations and threads left lately. `wanted` is
+    /// `query` in lowercase.
+    fn add_actions(
+        &self,
+        query: &str,
+        wanted: &str,
+        items: &mut Vec<CommandItem>,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = crate::settings::get(cx);
+        let typed = SharedString::from(query.to_string());
+        if crate::links::looks_like_link(query) {
             items.insert(
                 0,
                 CommandItem::new(format!("{LINK_PREFIX}{query}"), t!("switcher-open-link"))
                     .group(t!("switcher-group-link"))
                     .icon(LucideIcon::Link)
-                    .keywords([query.clone()]),
+                    .keywords([typed.clone()]),
             );
         }
         // "ada: running late" sends without going there (#1702).
-        if self.forwarding.is_none() {
-            let settings = crate::settings::get(cx);
-            let secret = settings.secret_check;
-            if let Some((row, text)) = send_target(&query, &self.model, |id| settings.guards(id))
-                && !(secret && crate::channel::mentions_secret(&text))
-            {
-                items.insert(
-                    0,
-                    CommandItem::new(
-                        format!("{SEND_PREFIX}{}:{text}", row.id),
-                        t!(
-                            "switcher-send-to",
-                            name = row.real_name.as_ref().unwrap_or(&row.name).to_string(),
-                            text = text.clone()
-                        ),
-                    )
+        if let Some((row, text)) = send_target(query, &self.model, |id| settings.guards(id))
+            && !(settings.secret_check && crate::channel::mentions_secret(&text))
+        {
+            let id = format!("{SEND_PREFIX}{}:{text}", row.id);
+            let name = row.real_name.as_ref().unwrap_or(&row.name).to_string();
+            items.insert(
+                0,
+                CommandItem::new(id, t!("switcher-send-to", name = name, text = text))
                     .group(t!("switcher-group-send"))
                     .icon(LucideIcon::Send)
                     .description(t!("switcher-send-stay"))
-                    .keywords([query.clone()]),
-                );
-            }
-        }
-        if !query.is_empty() && self.forwarding.is_none() {
-            items.push(
-                CommandItem::new(
-                    format!("{SEARCH_PREFIX}{query}"),
-                    t!("switcher-search-messages", query = query.to_string()),
-                )
-                .group(t!("switcher-group-messages"))
-                .icon(LucideIcon::Search)
-                .keywords([query.clone()]),
+                    .keywords([typed.clone()]),
             );
         }
-        if self.forwarding.is_none()
-            && elsewhere.can_create
-            && let Some(item) = create_item(&query, &self.model)
-        {
-            items.push(item);
+        if !query.is_empty() {
+            let label = t!("switcher-search-messages", query = query.to_string());
+            items.push(
+                CommandItem::new(format!("{SEARCH_PREFIX}{query}"), label)
+                    .group(t!("switcher-group-messages"))
+                    .icon(LucideIcon::Search)
+                    .keywords([typed]),
+            );
+        }
+        if self.elsewhere.can_create {
+            items.extend(create_item(query, &self.model));
         }
         // Pinned searches, one Enter from running (#1592).
-        if self.forwarding.is_none() {
-            let (pinned, recent) = {
-                let settings = crate::settings::get(cx);
-                (
-                    settings
-                        .pinned_searches
-                        .iter()
-                        .map(|pin| (pin.clone(), settings.search_name(pin).map(str::to_owned)))
-                        .collect::<Vec<_>>(),
-                    settings.recent_searches.clone(),
-                )
-            };
-            let mut recent_items = Vec::new();
-            // And recent ones the typed words find, once something is
-            // typed: the empty switcher stays about channels.
-            if !wanted.is_empty() {
-                let recent: Vec<String> = recent
-                    .into_iter()
-                    .filter(|search| {
-                        let search = search.to_lowercase();
-                        search != wanted
-                            && search.contains(&wanted)
-                            && !pinned.iter().any(|(pin, _)| pin.to_lowercase() == search)
-                    })
-                    .take(3)
-                    .collect();
-                recent_items.extend(recent.into_iter().map(|search| {
-                    CommandItem::new(format!("{SEARCH_PREFIX}{search}"), search.clone())
-                        .group(t!("switcher-group-recent-searches"))
-                        .icon(LucideIcon::Clock)
-                        .keywords([SharedString::from(search)])
-                }));
+        for pin in &settings.pinned_searches {
+            let (name, lower) = (settings.search_name(pin), pin.to_lowercase());
+            // A named search is found by its name too (#1884).
+            let named = name.is_some_and(|name| name.to_lowercase().contains(wanted));
+            if lower == wanted || !(lower.contains(wanted) || named) {
+                continue;
             }
-            items.extend(
-                pinned
-                    .into_iter()
-                    .filter(|(pin, name)| {
-                        let pin = pin.to_lowercase();
-                        // A named search is found by its name too (#1884).
-                        let named = name
-                            .as_ref()
-                            .is_some_and(|name| name.to_lowercase().contains(&wanted));
-                        pin != wanted && (wanted.is_empty() || pin.contains(&wanted) || named)
-                    })
-                    .map(|(pin, name)| {
-                        let item = CommandItem::new(
-                            format!("{SEARCH_PREFIX}{pin}"),
-                            name.clone().unwrap_or_else(|| pin.clone()),
-                        )
-                        .group(t!("switcher-group-pinned-searches"))
-                        .icon(LucideIcon::Pin);
-                        match name {
-                            Some(name) => item
-                                .description(pin.clone())
-                                .keywords([SharedString::from(name), SharedString::from(pin)]),
-                            None => item.keywords([SharedString::from(pin)]),
-                        }
-                    }),
-            );
-            items.extend(recent_items);
+            let pin = SharedString::from(pin.clone());
+            let id = format!("{SEARCH_PREFIX}{pin}");
+            let name = name.map(|name| SharedString::from(name.to_owned()));
+            let label = name.clone().unwrap_or_else(|| pin.clone());
+            let item = CommandItem::new(id, label)
+                .group(t!("switcher-group-pinned-searches"))
+                .icon(LucideIcon::Pin);
+            items.push(match name {
+                Some(name) => item.description(pin.clone()).keywords([name, pin]),
+                None => item.keywords([pin]),
+            });
+        }
+        if wanted.is_empty() {
             // Conversations closed this session, first in the empty
             // switcher (#1736); typing finds the person anyway.
-            if wanted.is_empty() {
-                let closed = self.elsewhere.closed.iter().take(5).map(|(user, name)| {
-                    CommandItem::new(format!("{CLOSED_PREFIX}{user}"), name.clone())
-                        .group(t!("switcher-group-closed"))
-                        .icon(LucideIcon::RotateCcw)
-                        .keywords([name.clone()])
-                });
-                items.splice(0..0, closed);
-            }
-            // Threads opened lately whose first words match (#1636).
-            if !wanted.is_empty() {
-                items.extend(
-                    self.elsewhere
-                        .threads
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, thread)| {
-                            let words = thread.excerpt.to_lowercase();
-                            wanted.split_whitespace().all(|word| words.contains(word))
-                        })
-                        .take(3)
-                        .map(|(index, thread)| {
-                            CommandItem::new(
-                                format!("{THREAD_PREFIX}{index}"),
-                                thread.excerpt.clone(),
-                            )
-                            .group(t!("switcher-group-recent-threads"))
-                            .icon(LucideIcon::MessageSquareText)
-                            .description(thread.channel_name.clone())
-                            .keywords([thread.excerpt.clone()])
-                        }),
-                );
-            }
+            let closed = self.elsewhere.closed.iter().take(5).map(|(user, name)| {
+                CommandItem::new(format!("{CLOSED_PREFIX}{user}"), name.clone())
+                    .group(t!("switcher-group-closed"))
+                    .icon(LucideIcon::RotateCcw)
+                    .keywords([name.clone()])
+            });
+            items.splice(0..0, closed);
+            return;
         }
-        self.command
-            .update(cx, |state, cx| state.set_items(items, cx));
-        Self::install_slots(&self.command, &self.model, trailing, colors, cx);
+        // Recent searches the typed words find, once something is typed:
+        // the empty switcher stays about channels.
+        let pinned = |search: &str| {
+            let mut pins = settings.pinned_searches.iter();
+            pins.any(|pin| pin.to_lowercase() == search)
+        };
+        let recent = settings.recent_searches.iter().filter(|search| {
+            let search = search.to_lowercase();
+            search != wanted && search.contains(wanted) && !pinned(&search)
+        });
+        items.extend(recent.take(3).map(|search| {
+            CommandItem::new(format!("{SEARCH_PREFIX}{search}"), search.clone())
+                .group(t!("switcher-group-recent-searches"))
+                .icon(LucideIcon::Clock)
+                .keywords([SharedString::from(search.clone())])
+        }));
+        // Threads opened lately whose first words match (#1636).
+        let threads = self.elsewhere.threads.iter().enumerate();
+        let threads = threads.filter(|(_, thread)| {
+            let words = thread.excerpt.to_lowercase();
+            wanted.split_whitespace().all(|word| words.contains(word))
+        });
+        items.extend(threads.take(3).map(|(index, thread)| {
+            CommandItem::new(format!("{THREAD_PREFIX}{index}"), thread.excerpt.clone())
+                .group(t!("switcher-group-recent-threads"))
+                .icon(LucideIcon::MessageSquareText)
+                .description(thread.channel_name.clone())
+                .keywords([thread.excerpt.clone()])
+        }));
     }
 
     /// Takes a new sidebar snapshot. The rows are rebuilt now only while

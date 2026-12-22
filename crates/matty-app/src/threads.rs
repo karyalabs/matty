@@ -3,7 +3,7 @@
 //! list. It replaces the channel view when the sidebar's Threads row is
 //! chosen and never opens the right pane.
 
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::base::v_flex;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
@@ -592,6 +592,14 @@ impl ThreadsView {
             .into_any_element()
     }
 
+    /// Asks for the next page of threads.
+    fn load_more(&mut self, cx: &mut Context<Self>) {
+        self.model.failed = false;
+        self.loading_more = true;
+        cx.emit(ThreadsEvent::LoadMore);
+        cx.notify();
+    }
+
     fn more_row(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
         if !self.model.more {
             return None;
@@ -600,28 +608,21 @@ impl ThreadsView {
         let row = style::more_row(&theme)
             .px(theme.space(3.))
             .debug_selector(|| "threads.more".into());
-        Some(if self.model.failed {
-            row.child(t!("threads-more-failed"))
-                .child(div().debug_selector(|| "threads.more.retry".into()).child(
-                    ghost_sm("threads.more.retry", t!("threads-retry")).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.model.failed = false;
-                            this.loading_more = true;
-                            cx.emit(ThreadsEvent::LoadMore);
-                            cx.notify();
-                        },
-                    )),
-                ))
-                .into_any_element()
-        } else {
-            row.child(
-                Spinner::new("threads.more.spinner")
-                    .label(t!("threads-loading-more"))
-                    .size(px(14.)),
+        let row = if self.model.failed {
+            let retry = ghost_sm("threads.more.retry", t!("threads-retry"))
+                .on_click(cx.listener(|this, _, _, cx| this.load_more(cx)));
+            row.child(t!("threads-more-failed")).child(
+                div()
+                    .debug_selector(|| "threads.more.retry".into())
+                    .child(retry),
             )
-            .child(t!("threads-loading-more-text"))
-            .into_any_element()
-        })
+        } else {
+            let spinner = Spinner::new("threads.more.spinner")
+                .label(t!("threads-loading-more"))
+                .size(px(14.));
+            row.child(spinner).child(t!("threads-loading-more-text"))
+        };
+        Some(row.into_any_element())
     }
 
     /// The filter's words, lowercased (#1510).
@@ -648,27 +649,25 @@ impl ThreadsView {
     /// Whether `row` passes the Mine and Mentions switches and the channel
     /// "Threads here" chose.
     fn narrows_to(&self, row: &ThreadRow) -> bool {
+        let for_me = row.summary.unread_mentions > 0 || row.thread.root.mentions_me;
         self.channel
             .as_ref()
             .is_none_or(|(id, _)| row.thread.channel_id == *id)
             && (!self.mine || row.thread.root.author_id == self.my_id)
-            && (!self.mentions || row.summary.unread_mentions > 0 || row.thread.root.mentions_me)
-            && (!self.no_bots
-                || !crate::right_pane::by_bot(&row.thread.root)
-                || row.summary.unread_mentions > 0
-                || row.thread.root.mentions_me)
+            && (!self.mentions || for_me)
+            && (!self.no_bots || for_me || !crate::right_pane::by_bot(&row.thread.root))
     }
 
     /// One of the switches beside the filter field.
     fn narrow_toggle(
         &self,
         id: &'static str,
-        text: gpui_kit::AnyElement,
+        text: impl IntoElement,
         label: SharedString,
         on: bool,
         set: fn(&mut Self, bool),
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> gpui_kit::AnyElement {
         use crate::ui::tooltip::AnchoredTooltip as _;
         let theme = UiTheme::read(cx).clone();
         let tip = label.clone();
@@ -685,6 +684,7 @@ impl ThreadsView {
             }))
             .child(text)
             .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tip.clone(), cx))
+            .into_any_element()
     }
 
     /// The filter field under the header, with a button that clears it.
@@ -751,11 +751,12 @@ impl ThreadsView {
                 ),
             );
         let options = self.filters_open.then(|| {
+            let bots = glyph(LucideIcon::BotOff, 14., theme.colors.foreground, &theme);
             style::row(&theme, 1.)
                 .flex_wrap()
                 .child(self.narrow_toggle(
                     "threads.filter.mine",
-                    t!("threads-filter-mine").into_any_element(),
+                    t!("threads-filter-mine"),
                     t!("threads-filter-mine-label"),
                     self.mine,
                     |this, on| this.mine = on,
@@ -763,25 +764,20 @@ impl ThreadsView {
                 ))
                 .child(self.narrow_toggle(
                     "threads.filter.mentions",
-                    t!("threads-filter-mentions").into_any_element(),
+                    t!("threads-filter-mentions"),
                     t!("threads-filter-mentions-label"),
                     self.mentions,
                     |this, on| this.mentions = on,
                     cx,
                 ))
-                .child(
-                    self.narrow_toggle(
-                        "threads.filter.no-bots",
-                        lucide(LucideIcon::BotOff)
-                            .size(theme.text(14.))
-                            .text_color(theme.colors.foreground)
-                            .into_any_element(),
-                        t!("threads-filter-no-bots-label"),
-                        self.no_bots,
-                        |this, on| this.no_bots = on,
-                        cx,
-                    ),
-                )
+                .child(self.narrow_toggle(
+                    "threads.filter.no-bots",
+                    bots.size(theme.text(14.)),
+                    t!("threads-filter-no-bots-label"),
+                    self.no_bots,
+                    |this, on| this.no_bots = on,
+                    cx,
+                ))
         });
         col(&theme, 1.)
             .flex_shrink_0()
@@ -814,6 +810,42 @@ impl ThreadsView {
         }))
     }
 
+    /// The quiet note a list ends with, under `title` when it has one.
+    fn end_note(name: &'static str, title: Option<SharedString>, cx: &App) -> gpui_kit::Div {
+        let theme = UiTheme::read(cx).clone();
+        v_flex()
+            .items_center()
+            .gap(theme.space(1.))
+            .px(theme.space(3.))
+            .py(theme.space(4.))
+            .text_size(theme.text(12.))
+            .text_color(theme.colors.muted_foreground)
+            .debug_selector(move || name.into())
+            .children(title.map(|title| {
+                div()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .child(title)
+            }))
+    }
+
+    /// A quiet line atop the list, with `link` after its `text`.
+    fn top_note(
+        icon: LucideIcon,
+        text: impl IntoElement,
+        link: Button,
+        cx: &App,
+    ) -> gpui_kit::AnyElement {
+        let theme = UiTheme::read(cx);
+        style::row(theme, 1.5)
+            .px(theme.space(5.))
+            .pb(theme.space(1.))
+            .muted(theme)
+            .child(muted_icon(icon, metrics::ICON_SMALL, theme))
+            .child(text)
+            .child(link)
+            .into_any_element()
+    }
+
     /// Under a filtered list: the filter sees only the threads loaded so
     /// far, so while the server has more it offers to load them (#1510).
     fn filtered_end(
@@ -827,22 +859,8 @@ impl ThreadsView {
         if self.loading_more || self.model.failed {
             return self.more_row(cx);
         }
-        let theme = UiTheme::read(cx).clone();
-        let row = v_flex()
-            .items_center()
-            .gap(theme.space(1.))
-            .px(theme.space(3.))
-            .py(theme.space(4.))
-            .text_size(theme.text(12.))
-            .text_color(theme.colors.muted_foreground)
-            .debug_selector(|| "threads.filtered-end".into())
-            .when(no_matches, |row| {
-                row.child(
-                    div()
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(t!("threads-no-match")),
-                )
-            });
+        let title = no_matches.then(|| t!("threads-no-match"));
+        let row = Self::end_note("threads.filtered-end", title, cx);
         Some(
             row.child(t!(
                 "threads-filter-loaded",
@@ -853,11 +871,7 @@ impl ThreadsView {
                     .debug_selector(|| "threads.filter.load-more".into())
                     .child(
                         ghost_sm("threads.filter.load-more", t!("threads-filter-load-more"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.loading_more = true;
-                                cx.emit(ThreadsEvent::LoadMore);
-                                cx.notify();
-                            })),
+                            .on_click(cx.listener(|this, _, _, cx| this.load_more(cx))),
                     ),
             )
             .into_any_element(),
@@ -870,21 +884,8 @@ impl ThreadsView {
         if self.model.more || self.unread_only {
             return None;
         }
-        let theme = UiTheme::read(cx).clone();
         Some(
-            v_flex()
-                .items_center()
-                .gap(theme.space(1.))
-                .px(theme.space(3.))
-                .py(theme.space(4.))
-                .text_size(theme.text(12.))
-                .text_color(theme.colors.muted_foreground)
-                .debug_selector(|| "threads.end".into())
-                .child(
-                    div()
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(t!("threads-end")),
-                )
+            Self::end_note("threads.end", Some(t!("threads-end")), cx)
                 .child(Self::search_button(cx))
                 .into_any_element(),
         )
@@ -901,59 +902,27 @@ impl ThreadsView {
         if count == 0 {
             return None;
         }
-        let theme = UiTheme::read(cx).clone();
-        Some(
-            style::row(&theme, 1.5)
-                .px(theme.space(5.))
-                .pb(theme.space(1.))
-                .muted(&theme)
-                .child(muted_icon(
-                    LucideIcon::BellMinus,
-                    metrics::ICON_SMALL,
-                    &theme,
-                ))
-                .child(one_line(t!(
-                    "threads-quiet-count",
-                    count = count,
-                    days = QUIET_DAYS
-                )))
-                .child(
-                    link_xs("threads.unfollow-quiet", t!("threads-unfollow-quiet"))
-                        .on_click(cx.listener(|this, _, _, cx| this.unfollow_quiet(cx))),
-                )
-                .into_any_element(),
-        )
+        let text = one_line(t!("threads-quiet-count", count = count, days = QUIET_DAYS));
+        let link = link_xs("threads.unfollow-quiet", t!("threads-unfollow-quiet"))
+            .on_click(cx.listener(|this, _, _, cx| this.unfollow_quiet(cx)));
+        Some(Self::top_note(LucideIcon::BellMinus, text, link, cx))
     }
 
     /// Atop the list while threads are snoozed: how many, and a button
     /// that shows or hides them (#1640).
     fn snoozed_row(&self, count: usize, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let theme = UiTheme::read(cx).clone();
-        style::row(&theme, 1.5)
-            .px(theme.space(5.))
-            .pb(theme.space(1.))
-            .muted(&theme)
-            .child(muted_icon(
-                LucideIcon::AlarmClock,
-                metrics::ICON_SMALL,
-                &theme,
-            ))
-            .child(t!("threads-snoozed-count", count = count))
-            .child(
-                link_xs(
-                    "threads.snoozed.toggle",
-                    if self.show_snoozed {
-                        t!("threads-snoozed-hide")
-                    } else {
-                        t!("threads-snoozed-show")
-                    },
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.show_snoozed = !this.show_snoozed;
-                    cx.notify();
-                })),
-            )
-            .into_any_element()
+        let label = if self.show_snoozed {
+            t!("threads-snoozed-hide")
+        } else {
+            t!("threads-snoozed-show")
+        };
+        let link =
+            link_xs("threads.snoozed.toggle", label).on_click(cx.listener(|this, _, _, cx| {
+                this.show_snoozed = !this.show_snoozed;
+                cx.notify();
+            }));
+        let text = t!("threads-snoozed-count", count = count);
+        Self::top_note(LucideIcon::AlarmClock, text, link, cx)
     }
 
     /// Redraws the list when the next snoozed thread comes back.
@@ -997,6 +966,18 @@ impl ThreadsView {
         self.unfollow(quiet, cx);
     }
 
+    /// Takes the thread at `index` out of the list, with what was worked
+    /// out for it.
+    fn take_row(&mut self, index: usize) -> ThreadRow {
+        if index < self.haystacks.len() {
+            self.haystacks.remove(index);
+        }
+        if index < self.previews.len() {
+            self.previews.remove(index);
+        }
+        self.model.threads.remove(index)
+    }
+
     /// Unfollows `quiet`, with one Undo for them all.
     fn unfollow(&mut self, quiet: Vec<SharedString>, cx: &mut Context<Self>) {
         if quiet.is_empty() {
@@ -1006,13 +987,7 @@ impl ThreadsView {
         let mut index = 0;
         while index < self.model.threads.len() {
             if quiet.contains(self.model.threads[index].id()) {
-                let row = self.model.threads.remove(index);
-                if index < self.haystacks.len() {
-                    self.haystacks.remove(index);
-                }
-                if index < self.previews.len() {
-                    self.previews.remove(index);
-                }
+                let row = self.take_row(index);
                 // Where it sat in the full list, so Undo, restoring in
                 // this order, puts each back in place.
                 unfollowed.push((index + unfollowed.len(), row));
@@ -1140,18 +1115,11 @@ impl ThreadsView {
                                     t!("threads-filter-unread"),
                                 )
                             })
-                            .on_change({
-                                let view = cx.entity().downgrade();
-                                move |values: &[SharedString], _, cx| {
-                                    let unread_only =
-                                        values.first().is_some_and(|value| value == "unread");
-                                    view.update(cx, |this, cx| {
-                                        this.unread_only = unread_only;
-                                        cx.notify();
-                                    })
-                                    .ok();
-                                }
-                            }),
+                            .on_change(cx.listener(|this, values: &[SharedString], _, cx| {
+                                this.unread_only =
+                                    values.first().is_some_and(|value| value == "unread");
+                                cx.notify();
+                            })),
                     ),
             )
             .when(unread > 0, |this| {
@@ -1273,126 +1241,90 @@ impl ThreadsView {
             .is_saved
             .as_ref()
             .is_some_and(|is_saved| is_saved(row.id(), cx));
-        let emit = |id: &'static str, label: SharedString, event: ThreadsEvent| {
-            let item = MenuItem::new(id, label)
-                .on_click(cx.listener(move |this, _, _, cx| this.on_row_menu(event.clone(), cx)));
-            match id {
-                "threads.row.open-in-channel" => item.icon(LucideIcon::MessageSquareShare),
-                "threads.row.open-in-window" => item.icon(LucideIcon::AppWindow),
-                "threads.row.copy-link" => item.icon(LucideIcon::Link),
-                "threads.row.read" => item.icon(LucideIcon::CheckCheck),
-                "threads.row.unread" => item.icon(LucideIcon::MailOpen),
-                "threads.row.save" => item.icon(crate::channel::save_icon(saved)),
-                "threads.row.unfollow" => item.icon(crate::channel::follow_icon(true)),
-                _ => item,
-            }
+        let emit = |name: &str, label: SharedString, icon: LucideIcon, event: ThreadsEvent| {
+            MenuItem::new(id!("threads.row.{name}"), label)
+                .icon(icon)
+                .on_click(cx.listener(move |this, _, _, cx| this.on_row_menu(event.clone(), cx)))
         };
         let (channel, root) = (row.channel_id.clone(), row.id().clone());
-        let mut items = vec![
-            emit(
-                "threads.row.open-in-channel",
-                t!("threads-open-in-channel"),
-                ThreadsEvent::OpenInChannel {
-                    channel: channel.clone(),
-                    root: root.clone(),
-                },
-            ),
-            emit(
-                "threads.row.copy-link",
-                t!("threads-copy-link"),
-                ThreadsEvent::CopyLink {
-                    channel: channel.clone(),
-                    root: root.clone(),
-                },
-            ),
-        ];
+        let place = || (channel.clone(), root.clone());
+        let mut items = Vec::new();
+        let (label, (channel, root)) = (t!("threads-open-in-channel"), place());
+        let open = ThreadsEvent::OpenInChannel { channel, root };
+        let icon = LucideIcon::MessageSquareShare;
+        items.push(emit("open-in-channel", label, icon, open));
         // A phone has one window.
         if !gpui_kit::is_mobile() {
-            items.insert(
-                1,
-                emit(
-                    "threads.row.open-in-window",
-                    t!("threads-open-in-window"),
-                    ThreadsEvent::OpenInWindow {
-                        channel: channel.clone(),
-                        root: root.clone(),
-                    },
-                ),
-            );
+            let (label, (channel, root)) = (t!("threads-open-in-window"), place());
+            let open = ThreadsEvent::OpenInWindow { channel, root };
+            items.push(emit("open-in-window", label, LucideIcon::AppWindow, open));
         }
+        let (label, (channel, root)) = (t!("threads-copy-link"), place());
+        let copy = ThreadsEvent::CopyLink { channel, root };
+        items.push(emit("copy-link", label, LucideIcon::Link, copy));
+        let (_, root) = place();
         items.push(if row.summary.unread() {
-            emit(
-                "threads.row.read",
-                t!("threads-mark-read"),
-                ThreadsEvent::Read(root.clone()),
-            )
+            let (label, read) = (t!("threads-mark-read"), ThreadsEvent::Read(root.clone()));
+            emit("read", label, LucideIcon::CheckCheck, read)
         } else {
-            emit(
-                "threads.row.unread",
+            let (label, unread) = (
                 t!("threads-mark-unread"),
                 ThreadsEvent::Unread(root.clone()),
-            )
-        });
-        items.push(emit(
-            "threads.row.save",
-            if saved {
-                t!("threads-unsave")
-            } else {
-                t!("threads-save")
-            },
-            ThreadsEvent::Save {
-                root: root.clone(),
-                saved: !saved,
-            },
-        ));
-        if crate::thread_snooze::editable(cx) {
-            let pin_root = root.to_string();
-            items.push(if crate::thread_snooze::pinned_at(&root, cx).is_some() {
-                MenuItem::new("threads.row.unpin", t!("threads-unpin"))
-                    .icon(crate::channel::pin_icon(true))
-                    .on_click(move |_, _, cx| crate::thread_snooze::set_pin(&pin_root, None, cx))
-            } else {
-                MenuItem::new("threads.row.pin", t!("threads-pin"))
-                    .icon(crate::channel::pin_icon(false))
-                    .on_click(move |_, _, cx| {
-                        let now = jiff::Timestamp::now().as_millisecond();
-                        crate::thread_snooze::set_pin(&pin_root, Some(now), cx)
-                    })
-            });
-            let now = crate::clock::now();
-            items.push(
-                if crate::thread_snooze::until(&root, now.timestamp().as_millisecond(), cx)
-                    .is_some()
-                {
-                    let root = root.to_string();
-                    MenuItem::new("threads.row.unsnooze", t!("threads-unsnooze"))
-                        .icon(LucideIcon::AlarmClockOff)
-                        .on_click(move |_, _, cx| crate::thread_snooze::set(&root, None, cx))
-                } else {
-                    let choices = crate::nudges::After::offered(&now)
-                        .into_iter()
-                        .map(|after| {
-                            let (root, until) = (root.to_string(), after.due_ms(&now));
-                            MenuItem::new(
-                                id!("threads.row.snooze.{}", after.key()),
-                                after.label(&now),
-                            )
-                            .on_click(move |_, _, cx| {
-                                crate::thread_snooze::set(&root, Some(until), cx)
-                            })
-                        })
-                        .collect::<Vec<_>>();
-                    MenuItem::submenu("threads.row.snooze", t!("threads-snooze"), choices)
-                        .icon(LucideIcon::AlarmClock)
-                },
             );
+            emit("unread", label, LucideIcon::MailOpen, unread)
+        });
+        let label = if saved {
+            t!("threads-unsave")
+        } else {
+            t!("threads-save")
+        };
+        let save = ThreadsEvent::Save {
+            root: root.clone(),
+            saved: !saved,
+        };
+        items.push(emit("save", label, crate::channel::save_icon(saved), save));
+        if crate::thread_snooze::editable(cx) {
+            let now = crate::clock::now();
+            let id = root.to_string();
+            let pinned = crate::thread_snooze::pinned_at(&root, cx).is_some();
+            let (name, label) = if pinned {
+                ("threads.row.unpin", t!("threads-unpin"))
+            } else {
+                ("threads.row.pin", t!("threads-pin"))
+            };
+            items.push(
+                MenuItem::new(name, label)
+                    .icon(crate::channel::pin_icon(pinned))
+                    .on_click(move |_, _, cx| {
+                        let at = (!pinned).then(|| jiff::Timestamp::now().as_millisecond());
+                        crate::thread_snooze::set_pin(&id, at, cx)
+                    }),
+            );
+            let id = root.to_string();
+            let until = crate::thread_snooze::until(&root, now.timestamp().as_millisecond(), cx);
+            items.push(if until.is_some() {
+                MenuItem::new("threads.row.unsnooze", t!("threads-unsnooze"))
+                    .icon(LucideIcon::AlarmClockOff)
+                    .on_click(move |_, _, cx| crate::thread_snooze::set(&id, None, cx))
+            } else {
+                let choices = crate::nudges::After::offered(&now)
+                    .into_iter()
+                    .map(|after| {
+                        let (id, until) = (id.clone(), after.due_ms(&now));
+                        MenuItem::new(id!("threads.row.snooze.{}", after.key()), after.label(&now))
+                            .on_click(move |_, _, cx| {
+                                crate::thread_snooze::set(&id, Some(until), cx)
+                            })
+                    });
+                let choices: Vec<MenuItem> = choices.collect();
+                MenuItem::submenu("threads.row.snooze", t!("threads-snooze"), choices)
+                    .icon(LucideIcon::AlarmClock)
+            });
         }
         items.push(MenuItem::separator());
-        items.push(emit(
-            "threads.row.unfollow",
-            t!("threads-unfollow"),
-            ThreadsEvent::Unfollow(root.clone()),
-        ));
+        let unfollow = ThreadsEvent::Unfollow(root.clone());
+        let icon = crate::channel::follow_icon(true);
+        items.push(emit("unfollow", t!("threads-unfollow"), icon, unfollow));
         crate::pointer_menu::open_at(&self.row_menu, root, items, at, window, cx);
     }
 
@@ -1400,8 +1332,7 @@ impl ThreadsView {
         match &event {
             ThreadsEvent::Read(root) => {
                 if let Some(row) = self.model.threads.iter_mut().find(|row| row.id() == root) {
-                    row.summary.unread_replies = 0;
-                    row.summary.unread_mentions = 0;
+                    row.summary.mark_read();
                 }
             }
             ThreadsEvent::Unread(root) => {
@@ -1411,13 +1342,7 @@ impl ThreadsView {
             }
             ThreadsEvent::Unfollow(root) => {
                 if let Some(index) = self.model.threads.iter().position(|row| row.id() == root) {
-                    let row = self.model.threads.remove(index);
-                    if index < self.haystacks.len() {
-                        self.haystacks.remove(index);
-                    }
-                    if index < self.previews.len() {
-                        self.previews.remove(index);
-                    }
+                    let row = self.take_row(index);
                     // Only the latest has an Undo.
                     self.unfollowed = vec![(index, row)];
                 }
@@ -1454,6 +1379,11 @@ impl ThreadsView {
         let tag_dot = crate::user_notes::tag_dot(&row.channel_id, cx);
         let replies = replies_label(&row.summary);
         let unread = row.summary.unread();
+        let (replies_type, replies_color) = if unread {
+            (style::UI_STRONG, theme.colors.primary)
+        } else {
+            (style::META, theme.colors.muted_foreground)
+        };
         let mentions = row.summary.unread_mentions;
         let pinned = crate::thread_snooze::pinned_at(id.as_ref(), cx).is_some();
         let now = crate::clock::now();
@@ -1657,19 +1587,7 @@ impl ThreadsView {
                             )
                             .child(
                                 div()
-                                    .text(
-                                        if unread {
-                                            style::UI_STRONG
-                                        } else {
-                                            style::META
-                                        },
-                                        if unread {
-                                            theme.colors.primary
-                                        } else {
-                                            theme.colors.muted_foreground
-                                        },
-                                        &theme,
-                                    )
+                                    .text(replies_type, replies_color, &theme)
                                     .child(replies),
                             )
                             // A reply reminder on the root (#1746), as its
@@ -2171,15 +2089,11 @@ mod tests {
         let window =
             cx.add_window(|window, cx| ThreadsView::new(ThreadsModel::default(), "me", window, cx));
         let view = window.root(cx).unwrap();
-        let unfollowed = Rc::new(RefCell::new(Vec::new()));
-        cx.update(|cx| {
-            let unfollowed = unfollowed.clone();
-            cx.subscribe(&view, move |_, event: &ThreadsEvent, _| {
-                if let ThreadsEvent::UnfollowMany(roots) = event {
-                    unfollowed.borrow_mut().push(roots.clone());
-                }
+        let unfollowed = cx.update(|cx| {
+            crate::surface::heard(&view, cx, |event: &ThreadsEvent| match event {
+                ThreadsEvent::UnfollowMany(roots) => Some(roots.clone()),
+                _ => None,
             })
-            .detach();
         });
         cx.update(|cx| view.update(cx, |view, cx| view.set_model(model.clone(), cx)));
         cx.run_until_parked();

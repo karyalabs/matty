@@ -228,6 +228,11 @@ fn with<H: PostHost>(view: &WeakEntity<H>, cx: &mut App, f: impl FnOnce(&mut H, 
     view.update(cx, f).ok();
 }
 
+/// Sends `event` from the host behind `view`.
+fn send<H: PostHost>(view: &WeakEntity<H>, cx: &mut App, event: PostEvent) {
+    with(view, cx, |_, cx| cx.emit(event.into()))
+}
+
 /// The row for `post`: header, text or editor, cards, files, reactions and
 /// the controls every pane shares. The caller adds its own padding, toolbar
 /// and click handlers.
@@ -372,15 +377,14 @@ pub(crate) fn post_message<H: PostHost>(
             burn,
             crate::channel::now_ms(),
             move |_, cx| {
-                with(&burn_view, cx, |_, cx| {
-                    cx.emit(
-                        PostEvent::Burn(BurnRequest::Now {
-                            post: burn_id.clone(),
-                            mine,
-                        })
-                        .into(),
-                    )
-                })
+                send(
+                    &burn_view,
+                    cx,
+                    PostEvent::Burn(BurnRequest::Now {
+                        post: burn_id.clone(),
+                        mine,
+                    }),
+                )
             },
             cx,
         ) {
@@ -391,9 +395,7 @@ pub(crate) fn post_message<H: PostHost>(
         let (history, history_id) = (view.clone(), id.clone());
         let open_history = post.mine.then(|| {
             Rc::new(move |_: &mut Window, cx: &mut App| {
-                with(&history, cx, |_, cx| {
-                    cx.emit(PostEvent::OpenEditHistory(history_id.clone()).into())
-                })
+                send(&history, cx, PostEvent::OpenEditHistory(history_id.clone()))
             }) as crate::channel::OpenEditHistory
         });
         row = row.header_child(crate::channel::edited_hint(
@@ -411,15 +413,14 @@ pub(crate) fn post_message<H: PostHost>(
         post.priority.as_ref(),
         post.status == PostStatus::Sent,
         Rc::new(move |acknowledged, _, cx| {
-            with(&ack_view, cx, |_, cx| {
-                cx.emit(
-                    PostEvent::Acknowledge {
-                        post: ack_post.clone(),
-                        acknowledged,
-                    }
-                    .into(),
-                )
-            })
+            send(
+                &ack_view,
+                cx,
+                PostEvent::Acknowledge {
+                    post: ack_post.clone(),
+                    acknowledged,
+                },
+            )
         }),
         cx,
     ));
@@ -710,9 +711,11 @@ fn body<H: PostHost>(
             &post.author,
             crate::priority::Features::read(cx).burn_on_read,
             move |_, cx| {
-                with(&view, cx, |_, cx| {
-                    cx.emit(PostEvent::Burn(BurnRequest::Reveal(reveal.clone())).into())
-                })
+                send(
+                    &view,
+                    cx,
+                    PostEvent::Burn(BurnRequest::Reveal(reveal.clone())),
+                )
             },
             cx,
         );
@@ -750,9 +753,7 @@ fn body<H: PostHost>(
             let history_id = id.clone();
             crate::links::EditedMark::new(post.mine.then(|| {
                 let open: crate::links::OpenHistory = std::sync::Arc::new(move |_, cx| {
-                    with(&history, cx, |_, cx| {
-                        cx.emit(PostEvent::OpenEditHistory(history_id.clone()).into())
-                    })
+                    send(&history, cx, PostEvent::OpenEditHistory(history_id.clone()))
                 });
                 open
             }))
@@ -836,9 +837,7 @@ fn unsupported_card<H: PostHost>(
                         t!("chan-open-in-browser"),
                     )
                     .on_click(move |_, _, cx| {
-                        with(&view, cx, |_, cx| {
-                            cx.emit(PostEvent::OpenInBrowser(open.clone()).into())
-                        })
+                        send(&view, cx, PostEvent::OpenInBrowser(open.clone()))
                     }),
                 ),
         )

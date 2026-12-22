@@ -49,6 +49,23 @@ pub struct Viewer<'a> {
     pub guest_tags: bool,
 }
 
+impl Viewer<'_> {
+    fn today(&self) -> jiff::civil::Date {
+        self.now.to_zoned(self.zone.clone()).date()
+    }
+
+    fn name(&self, user: &User) -> String {
+        display_name_as(user, self.names)
+    }
+
+    /// The name of the person with `id`, or "Someone" while not loaded.
+    fn name_of(&self, id: &str, users: &HashMap<String, User>) -> String {
+        users
+            .get(id)
+            .map_or_else(|| "Someone".into(), |user| self.name(user))
+    }
+}
+
 /// The name Matty shows when the user has not chosen a format: nickname,
 /// then full name, then username.
 pub fn display_name(user: &User) -> String {
@@ -85,12 +102,11 @@ pub fn channel_model(
     max_post_size: Option<usize>,
     roots: &[ApiPost],
 ) -> ChannelModel {
-    let today = viewer.now.to_zoned(viewer.zone.clone()).date();
+    let today = viewer.today();
     let mut rows: Vec<Post> = Vec::new();
     let mut run = MessageRun::default();
     // Joins and leaves since the last other row, combined into one row.
     let mut activity: Vec<Activity> = Vec::new();
-    let mention = viewer.keys;
     let known: HashMap<&str, &ApiPost> = posts
         .unwrap_or_default()
         .iter()
@@ -166,15 +182,12 @@ pub fn channel_model(
         } else {
             post.id.as_str()
         };
-        let reply_to = (post.is_reply() && thread != Some(root_id))
-            .then(|| {
-                known
-                    .get(root_id)
-                    .map(|root| reply_context(root, users, viewer))
-            })
-            .flatten();
+        let reply_to = known
+            .get(root_id)
+            .filter(|_| post.is_reply() && thread != Some(root_id))
+            .map(|root| reply_context(root, users, viewer));
         thread = Some(root_id);
-        let mut shown = display_post(post, users, viewer, mention, stamp);
+        let mut shown = display_post(post, users, viewer, stamp);
         run.push(post, &mut shown);
         // A visible reply context always introduces its own author.
         shown.continues &= reply_to.is_none();
@@ -186,40 +199,20 @@ pub fn channel_model(
         rows.push(shown);
     }
     ChannelModel {
-        members_loaded: false,
-        link: None,
-        offline: false,
-        archived: false,
-        deactivated: false,
-        banner: None,
         shared: row.shared,
         id: row.id.clone(),
         name: row.name.clone(),
         kind: row.kind.clone(),
-        header: None,
-        members: 0,
         pinned: rows.iter().filter(|post| post.pinned).count(),
-        files: 0,
-        guests: 0,
-        timezones: 0,
-        favorite: false,
         muted: row.muted,
-        purpose: None,
-        created: None,
-        person: None,
         loading: posts.is_none(),
         posts: rows,
-        first_unread: None,
         max_post_size: max_post_size.unwrap_or(DEFAULT_MAX_POST_SIZE),
         rights: crate::channel::ChannelRights {
             roles: false,
             ..Default::default()
         },
-        delete_others: false,
-        admins: Vec::new(),
-        profiles: Vec::new(),
-        notifications: Default::default(),
-        typing: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -229,14 +222,10 @@ fn reply_context(
     users: &HashMap<String, User>,
     viewer: &Viewer<'_>,
 ) -> crate::channel::ReplyContext {
-    let author = users
-        .get(&root.user_id)
-        .map(|user| display_name_as(user, viewer.names))
-        .unwrap_or_else(|| "Someone".into());
     let words = crate::channel::plain_text(&root.message);
     let excerpt = words.split_whitespace().collect::<Vec<_>>().join(" ");
     crate::channel::ReplyContext {
-        author: author.into(),
+        author: viewer.name_of(&root.user_id, users).into(),
         excerpt: excerpt.into(),
     }
 }
@@ -263,10 +252,7 @@ fn reply_summary(
         last_time,
         last_day,
         last_at: root.last_reply_at.max(root.create_at),
-        participants: people
-            .iter()
-            .map(|user| display_name_as(user, viewer.names).into())
-            .collect(),
+        participants: people.iter().map(|user| viewer.name(user).into()).collect(),
         participant_ids: people.iter().map(|user| user.id.clone().into()).collect(),
         following: root.is_following.unwrap_or(false),
         unread_replies: 0,
@@ -348,7 +334,6 @@ fn ai_generated(post: &ApiPost) -> Option<SharedString> {
     })
 }
 
-/// One post as the views draw it.
 /// The offer under the server's "did not get notified by this mention"
 /// message, as the official client adds it (#1018): a link that adds the
 /// people to the channel.
@@ -373,13 +358,14 @@ fn add_to_channel_offer(post: &ApiPost) -> Option<String> {
     Some(crate::t!("chan-add-mentioned", link = link).to_string())
 }
 
+/// One post as the views draw it.
 fn display_post(
     post: &ApiPost,
     users: &HashMap<String, User>,
     viewer: &Viewer<'_>,
-    mention: &MentionKeys,
     (time, day, date): (u16, SharedString, SharedString),
 ) -> Post {
+    let mention = viewer.keys;
     let ephemeral = crate::interactive::is_ephemeral(post);
     let known = users.get(&post.user_id);
     // The server's own ephemeral replies, such as a slash command's error,
@@ -389,8 +375,7 @@ fn display_post(
     let author = match (known, webhook_name(post)) {
         _ if from_system => "System".into(),
         (_, Some(name)) => name.to_owned(),
-        (Some(user), None) => display_name_as(user, viewer.names),
-        (None, None) => "Someone".into(),
+        (_, None) => viewer.name_of(&post.user_id, users),
     };
     let burn = (post.kind == BURN_ON_READ).then(|| {
         if post.user_id == viewer.user_id {
@@ -463,8 +448,6 @@ fn display_post(
         channel_mentions: crate::links::ChannelMentions::of(post),
         own_mentions: crate::links::OwnMentions::of(mention),
         edited: post.edit_at != 0,
-        edited_since_read: false,
-        continues: false,
         mine: post.user_id == viewer.user_id && !ephemeral,
         saved: viewer.saved.contains(&post.id),
         pinned: post.is_pinned,
@@ -477,11 +460,7 @@ fn display_post(
         } else {
             PostStatus::Sent
         },
-        not_sent: None,
-        replies: None,
-        follow_message: None,
         root_id: post.root_id.clone().into(),
-        reply_to: None,
         files: post
             .metadata
             .files
@@ -496,19 +475,16 @@ fn display_post(
             .map(|mut embed| {
                 if let crate::embeds::Embed::Permalink(quoted) = &mut embed {
                     if let Some(user) = users.get(&quoted.author_id) {
-                        quoted.author = display_name_as(user, viewer.names).into();
+                        quoted.author = viewer.name(user).into();
                     }
-                    let today = viewer.now.to_zoned(viewer.zone.clone()).date();
+                    let today = viewer.today();
                     (quoted.time, quoted.day, _) = when(quoted.create_at, viewer.zone, today);
                 }
                 embed
             })
             .collect(),
         priority: crate::priority::Shown::of(&post.metadata, viewer.user_id, |id| {
-            users.get(id).map_or_else(
-                || "Someone".into(),
-                |user| display_name_as(user, viewer.names),
-            )
+            viewer.name_of(id, users)
         })
         .map(|mut shown| {
             if shown.requested_ack && post.user_id == viewer.user_id {
@@ -516,6 +492,7 @@ fn display_post(
             }
             shown
         }),
+        ..Default::default()
     }
 }
 
@@ -544,7 +521,7 @@ fn not_acknowledged(
             let at = names
                 .iter()
                 .position(|name| *name == user.username.to_lowercase())?;
-            Some((at, display_name_as(user, viewer.names).into()))
+            Some((at, viewer.name(user).into()))
         })
         .collect();
     waiting.sort_by_key(|(at, _)| *at);
@@ -581,41 +558,13 @@ fn system_post(
     (time, day, date): (u16, SharedString, SharedString),
 ) -> Post {
     Post {
-        ai_generated: None,
-        burn: None,
-        remote: false,
-        webhook: None,
-        tag: None,
-        author_status: None,
-        created_ms: 0,
         id: post.id.clone().into(),
-        author: SharedString::default(),
-        author_id: SharedString::default(),
         kind: PostKind::System { activity, change },
         time,
         day,
         date,
         body: text.into(),
-        reactions: Vec::new(),
-        mentions_me: false,
-        channel_mentions: Default::default(),
-        own_mentions: Default::default(),
-        edited: false,
-        edited_since_read: false,
-        continues: false,
-        mine: false,
-        saved: false,
-        pinned: false,
-        status: PostStatus::Sent,
-        not_sent: None,
-        replies: None,
-        follow_message: None,
-        root_id: "".into(),
-        reply_to: None,
-        files: Vec::new(),
-        embeds: Vec::new(),
-        image_sizes: Vec::new(),
-        priority: None,
+        ..Default::default()
     }
 }
 
@@ -642,10 +591,10 @@ fn person(id: &str, username: &str, users: &HashMap<String, User>, viewer: &View
     if !id.is_empty() && id == viewer.user_id {
         return "You".into();
     }
-    match users.get(id) {
-        Some(user) => display_name_as(user, viewer.names),
-        None if !username.is_empty() => format!("@{username}"),
-        None => "Someone".into(),
+    if username.is_empty() || users.contains_key(id) {
+        viewer.name_of(id, users)
+    } else {
+        format!("@{username}")
     }
 }
 
@@ -833,15 +782,9 @@ fn system_text(
 
 /// A post shown on its own, as in search results: never a continuation.
 pub fn listed_post(post: &ApiPost, users: &HashMap<String, User>, viewer: &Viewer<'_>) -> Post {
-    let today = viewer.now.to_zoned(viewer.zone.clone()).date();
-    let mention = viewer.keys;
-    display_post(
-        post,
-        users,
-        viewer,
-        mention,
-        when(post.create_at, viewer.zone, today),
-    )
+    let today = viewer.today();
+    let stamp = when(post.create_at, viewer.zone, today);
+    display_post(post, users, viewer, stamp)
 }
 
 /// [`listed_post`] for Saved, mentions and search, with a root's reply
@@ -854,7 +797,7 @@ pub fn listed_with_replies(
 ) -> Post {
     let mut listed = listed_post(post, users, viewer);
     if viewer.collapsed_threads && post.root_id.is_empty() && post.reply_count > 0 {
-        let today = viewer.now.to_zoned(viewer.zone.clone()).date();
+        let today = viewer.today();
         listed.replies = Some(reply_summary(post, users, viewer, today));
     }
     listed.follow_message = follow_message(post, viewer, false);
@@ -883,7 +826,7 @@ pub fn thread_row(
     users: &HashMap<String, User>,
     viewer: &Viewer<'_>,
 ) -> crate::threads::ThreadRow {
-    let today = viewer.now.to_zoned(viewer.zone.clone()).date();
+    let today = viewer.today();
     let (last_time, last_day, _) = when(thread.last_reply_at, viewer.zone, today);
     // Mattermost's Threads list leads with the root's author, who need not
     // have replied, then whoever replied last.
@@ -898,29 +841,17 @@ pub fn thread_row(
         .filter_map(|id| users.get(id))
         .take(3)
         .collect();
-    let participants = people
-        .iter()
-        .map(|user| display_name_as(user, viewer.names).into())
-        .collect();
+    let participants = people.iter().map(|user| viewer.name(user).into()).collect();
     let participant_ids = people.iter().map(|user| user.id.clone().into()).collect();
     crate::threads::ThreadRow {
         channel_id: root.channel_id.clone().into(),
         thread: crate::right_pane::ThreadModel {
             channel_id: root.channel_id.clone().into(),
             channel_name,
-            direct: false,
-            closed: None,
             root: listed_post(root, users, viewer),
-            replies: Vec::new(),
             following: true,
-            new_from: None,
             reply_count: usize::try_from(thread.reply_count).unwrap_or(0),
-            older: false,
-            failed_older: false,
-            no_reactions: false,
-            rights: Default::default(),
-            waiting_on: Vec::new(),
-            people: Vec::new(),
+            ..Default::default()
         },
         summary: crate::channel::ReplySummary {
             count: usize::try_from(thread.reply_count).unwrap_or(0),
@@ -974,13 +905,11 @@ fn reactions(
     for reaction in &post.metadata.reactions {
         // Others by name for the tooltip; people not loaded yet are left
         // out, as the field allows.
-        let name = (reaction.user_id != me)
-            .then(|| users.get(&reaction.user_id))
-            .flatten()
-            .map(|user| SharedString::from(display_name_as(user, names)));
-        let username = (reaction.user_id != me)
-            .then(|| users.get(&reaction.user_id))
-            .flatten()
+        let other = users
+            .get(&reaction.user_id)
+            .filter(|_| reaction.user_id != me);
+        let name = other.map(|user| SharedString::from(display_name_as(user, names)));
+        let username = other
             .filter(|user| !user.is_bot && user.delete_at == 0)
             .map(|user| SharedString::from(user.username.clone()));
         match chips
@@ -1107,6 +1036,12 @@ mod tests {
         }
     }
 
+    /// `posts` in the public channel "town", as [`viewer`] sees it in UTC.
+    fn town(posts: &[ApiPost], users: &HashMap<String, User>) -> ChannelModel {
+        let row = ChannelRow::new("c1", "town", ChannelKind::Public);
+        channel_model(&row, Some(posts), users, &viewer(&TimeZone::UTC), None, &[])
+    }
+
     const NOON: i64 = 1_793_793_600_000;
 
     #[test]
@@ -1203,28 +1138,18 @@ mod tests {
 
     #[test]
     fn an_unsent_post_is_pending() {
-        let zone = TimeZone::UTC;
         let mut sending = post("me:1", "me", NOON, "on its way");
         sending.pending_post_id = "me:1".into();
         let mut sent = post("p9", "me", NOON, "arrived");
         sent.pending_post_id = "me:0".into();
-        let row = ChannelRow::new("c1", "town", ChannelKind::Public);
         let posts = [sent, sending];
-        let model = channel_model(
-            &row,
-            Some(&posts),
-            &HashMap::new(),
-            &viewer(&zone),
-            None,
-            &[],
-        );
+        let model = town(&posts, &HashMap::new());
         assert_eq!(model.posts[0].status, PostStatus::Sent);
         assert_eq!(model.posts[1].status, PostStatus::Pending);
     }
 
     #[test]
     fn a_post_lists_its_files() {
-        let zone = TimeZone::UTC;
         let mut p = post("p1", "ada", NOON, "the notes");
         for (id, deleted) in [("f1", 0), ("f2", 5)] {
             p.metadata.files.push(matty_api::models::FileInfo {
@@ -1237,8 +1162,7 @@ mod tests {
                 ..Default::default()
             });
         }
-        let row = ChannelRow::new("c1", "town", ChannelKind::Public);
-        let model = channel_model(&row, Some(&[p]), &HashMap::new(), &viewer(&zone), None, &[]);
+        let model = town(&[p], &HashMap::new());
         assert_eq!(
             model.posts[0].files,
             vec![PostFile {
@@ -1271,14 +1195,7 @@ mod tests {
                 ..Reaction::default()
             });
         }
-        let users = HashMap::from([(
-            "ada".to_string(),
-            User {
-                id: "ada".into(),
-                username: "ada".into(),
-                ..User::default()
-            },
-        )]);
+        let users = HashMap::from([person("ada", "")]);
         let chips = reactions(&p, "me", &users, NameFormat::default());
         assert_eq!(chips.len(), 2);
         assert_eq!(
@@ -1336,11 +1253,9 @@ mod tests {
 
     #[test]
     fn a_channel_of_only_system_posts_is_not_empty() {
-        let zone = TimeZone::UTC;
         let users = HashMap::from([person("ada", "Ada")]);
         let posts = [system("s1", "system_join_channel", "ada", NOON, &[])];
-        let row = ChannelRow::new("c1", "town", ChannelKind::Public);
-        let model = channel_model(&row, Some(&posts), &users, &viewer(&zone), None, &[]);
+        let model = town(&posts, &users);
         assert_eq!(
             shown(&model),
             [(ACTIVITY, "Ada joined the channel.", false)]
@@ -1378,7 +1293,6 @@ mod tests {
 
     #[test]
     fn joins_and_leaves_in_a_row_combine() {
-        let zone = TimeZone::UTC;
         let users = HashMap::from([
             person("ada", "Ada"),
             person("sam", "Sam"),
@@ -1417,8 +1331,7 @@ mod tests {
             NOON + 600_000,
             &[],
         ));
-        let row = ChannelRow::new("c1", "town", ChannelKind::Public);
-        let model = channel_model(&row, Some(&posts), &users, &viewer(&zone), None, &[]);
+        let model = town(&posts, &users);
         assert_eq!(
             shown(&model),
             [(
@@ -1449,7 +1362,6 @@ mod tests {
 
     #[test]
     fn removals_agree_with_their_count() {
-        let zone = TimeZone::UTC;
         let users = HashMap::from([person("ada", "Ada"), person("sam", "Sam")]);
         let remove = |id: &str, who: &str, at: i64| {
             system(
@@ -1460,12 +1372,11 @@ mod tests {
                 &[("removedUserId", who)],
             )
         };
-        let row = ChannelRow::new("c1", "town", ChannelKind::Public);
         let one = [remove("r1", "ada", NOON)];
-        let model = channel_model(&row, Some(&one), &users, &viewer(&zone), None, &[]);
+        let model = town(&one, &users);
         assert_eq!(model.posts[0].body, "Ada was removed from the channel.");
         let two = [remove("r1", "ada", NOON), remove("r2", "sam", NOON + 1)];
-        let model = channel_model(&row, Some(&two), &users, &viewer(&zone), None, &[]);
+        let model = town(&two, &users);
         assert_eq!(
             model.posts[0].body,
             "Ada and Sam were removed from the channel."
@@ -1474,7 +1385,6 @@ mod tests {
 
     #[test]
     fn other_system_posts_are_worded_and_break_runs() {
-        let zone = TimeZone::UTC;
         let users = HashMap::from([person("ada", "Ada"), person("sam", "Sam")]);
         let posts = [
             post("p1", "ada", NOON, "one"),
@@ -1507,8 +1417,7 @@ mod tests {
             post("p4", "ada", NOON + 8_000, "four"),
             post("p5", "ada", NOON + 9_000, "five"),
         ];
-        let row = ChannelRow::new("c1", "town", ChannelKind::Public);
-        let model = channel_model(&row, Some(&posts), &users, &viewer(&zone), None, &[]);
+        let model = town(&posts, &users);
         assert_eq!(
             shown(&model),
             [
@@ -1540,34 +1449,23 @@ mod tests {
 
     #[test]
     fn a_day_change_splits_combined_activity() {
-        let zone = TimeZone::UTC;
         let users = HashMap::from([person("ada", "Ada"), person("sam", "Sam")]);
         let posts = [
             system("s1", "system_join_channel", "ada", NOON - 86_400_000, &[]),
             system("s2", "system_join_channel", "sam", NOON, &[]),
         ];
-        let row = ChannelRow::new("c1", "town", ChannelKind::Public);
-        let model = channel_model(&row, Some(&posts), &users, &viewer(&zone), None, &[]);
+        let model = town(&posts, &users);
         let days: Vec<_> = model.posts.iter().map(|p| p.day.as_ref()).collect();
         assert_eq!(days, ["Yesterday", "Today"]);
     }
 
     #[test]
     fn unknown_system_types_use_the_servers_text() {
-        let zone = TimeZone::UTC;
         let mut known = system("s1", "system_change_chan_privacy", "ada", NOON, &[]);
         known.message = "This channel has been converted to a Private Channel.".into();
         let silent = system("s2", "system_ephemeral", "ada", NOON + 1, &[]);
-        let row = ChannelRow::new("c1", "town", ChannelKind::Public);
         let posts = [known, silent];
-        let model = channel_model(
-            &row,
-            Some(&posts),
-            &HashMap::new(),
-            &viewer(&zone),
-            None,
-            &[],
-        );
+        let model = town(&posts, &HashMap::new());
         assert_eq!(
             shown(&model),
             [(
@@ -1580,7 +1478,6 @@ mod tests {
 
     #[test]
     fn plugin_posts_with_text_read_as_messages() {
-        let zone = TimeZone::UTC;
         let mut empty = post("p0", "ada", NOON - 1, "");
         empty.kind = "custom_calls".into();
         let mut poll = post("p1", "ada", NOON, "Poll: lunch?");
@@ -1589,16 +1486,8 @@ mod tests {
         hook.kind = "slack_attachment".into();
         let mut me = post("p3", "ada", NOON + 2, "waves");
         me.kind = "me".into();
-        let row = ChannelRow::new("c1", "town", ChannelKind::Public);
         let posts = [empty, poll, hook, me];
-        let model = channel_model(
-            &row,
-            Some(&posts),
-            &HashMap::new(),
-            &viewer(&zone),
-            None,
-            &[],
-        );
+        let model = town(&posts, &HashMap::new());
         let kinds: Vec<_> = model.posts.iter().map(|p| p.kind.clone()).collect();
         assert_eq!(
             kinds,
@@ -1621,15 +1510,7 @@ mod tests {
             .map(|id| {
                 let mut name = id.to_string();
                 name[..1].make_ascii_uppercase();
-                (
-                    id.to_string(),
-                    User {
-                        id: id.into(),
-                        username: id.into(),
-                        first_name: name,
-                        ..User::default()
-                    },
-                )
+                person(id, &name)
             })
             .collect()
     }
@@ -1791,10 +1672,8 @@ mod tests {
         );
         assert_eq!(ai_generated(&post("plain", "ada", NOON, "Hi")), None);
         // Each starts a run of its own, so its mark shows.
-        let zone = TimeZone::UTC;
-        let row = ChannelRow::new("c1", "town", ChannelKind::Public);
         let posts = [post("first", "ada", NOON - 1, "Hi"), relayed];
-        let model = channel_model(&row, Some(&posts), &people(), &viewer(&zone), None, &[]);
+        let model = town(&posts, &people());
         assert!(!model.posts[1].continues);
     }
 
@@ -1802,8 +1681,6 @@ mod tests {
     /// not run on from its creator's own posts.
     #[test]
     fn webhook_posts_show_the_name_the_integration_chose() {
-        let zone = TimeZone::UTC;
-        let row = ChannelRow::new("c1", "town", ChannelKind::Public);
         let hooked = |id: &str, at: i64, name: &str| {
             let mut post = post(id, "ada", at, "Deploy finished");
             post.props.insert("from_webhook".into(), "true".into());
@@ -1827,7 +1704,7 @@ mod tests {
             },
             forged,
         ];
-        let model = channel_model(&row, Some(&posts), &people(), &viewer(&zone), None, &[]);
+        let model = town(&posts, &people());
         let shown: Vec<_> = model
             .posts
             .iter()

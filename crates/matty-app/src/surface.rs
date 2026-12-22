@@ -21,7 +21,7 @@ use gpui_kit::{
 use crate::actions;
 use crate::attachments::{AttachmentStatus, PostFile, SendGate, Upload, UploadSource, UploadTray};
 use crate::channel::{
-    self, Post, PostKind, PostReaction, PostStatus, QuoteCopy, RemindAt, Remote, composer_box,
+    self, Post, PostKind, PostReaction, PostStatus, QuoteCopy, RemindAt, composer_box,
     edit_composer, format_bar, jump_date::JumpDateDialog, links_dialog, tick_tasks,
     waiting_to_send,
 };
@@ -55,6 +55,69 @@ use crate::ui::{
     spinner::Spinner,
     theme::UiTheme,
 };
+
+/// A fixed set of choices, each with the `id` a menu or setting keeps it
+/// by and the `label` people read: the enum, and `ALL` of it in order.
+macro_rules! choices {
+    ($(#[$meta:meta])* $vis:vis enum $name:ident {
+        $($(#[$doc:meta])* $choice:ident = $id:literal, $label:expr;)+
+    }) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        $vis enum $name {
+            $($(#[$doc])* $choice,)+
+        }
+
+        impl $name {
+            $vis const ALL: [Self; [$($id),+].len()] = [$(Self::$choice),+];
+
+            $vis fn id(self) -> &'static str {
+                match self {
+                    $(Self::$choice => $id,)+
+                }
+            }
+
+            // Not every set is looked up by id.
+            #[allow(dead_code)]
+            $vis fn of_id(id: &str) -> Option<Self> {
+                Self::ALL.into_iter().find(|choice| choice.id() == id)
+            }
+
+            $vis fn label(self) -> SharedString {
+                match self {
+                    $(Self::$choice => $label,)+
+                }
+            }
+        }
+    };
+}
+pub(crate) use choices;
+
+/// What a click that sends `event` to the window does.
+pub(crate) fn sends<V, E>(
+    event: E,
+    cx: &Context<V>,
+) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static + use<V, E>
+where
+    V: EventEmitter<E>,
+    E: Clone + 'static,
+{
+    let view = cx.weak_entity();
+    move |_, _, cx| {
+        view.update(cx, |_, cx| cx.emit(event.clone())).ok();
+    }
+}
+
+/// The smallest text button without a frame.
+pub(crate) fn ghost_xs(
+    id: impl Into<gpui_kit::ElementId>,
+    label: impl Into<SharedString>,
+) -> Button {
+    Button::new(id)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Xs)
+        .label(label)
+}
 
 /// What the channel view and the thread pane both ask the window to do;
 /// each sends it inside its own event.
@@ -393,6 +456,23 @@ pub struct Surface {
 }
 
 impl Surface {
+    /// What the editor of `post` draws, while it is being edited.
+    pub(crate) fn edit_box(
+        &self,
+        post: &str,
+        date: &Entity<JumpDateDialog>,
+    ) -> Option<crate::post_row::EditBox> {
+        let editing = self.editing.as_ref().filter(|edit| edit.post == post)?;
+        Some(crate::post_row::EditBox {
+            composer: editing.composer.clone(),
+            heading: editing.heading.clone(),
+            date: date.clone(),
+            cap: self.composer_cap,
+            removed: editing.removed.clone(),
+            added: editing.added.uploads().to_vec(),
+        })
+    }
+
     /// The state for a view that shows `list`, with a composer up to
     /// `rows` tall, wired to that view.
     pub(crate) fn new<H: PostHost>(
@@ -475,11 +555,10 @@ impl Surface {
                     ComposerGifsEvent::Cancel => this.close_picker(window, cx),
                 },
             ),
-            cx.subscribe(
-                &file_rename,
-                |this: &mut H, _, renamed: &FileRenamed, cx| this.rename_upload(renamed, cx),
-            ),
-            cx.subscribe(&file_rename, |this: &mut H, _, moved: &FileMoved, cx| {
+            cx.subscribe(&file_rename, |this: &mut H, _, renamed, cx| {
+                this.rename_upload(renamed, cx)
+            }),
+            cx.subscribe(&file_rename, |this: &mut H, _, moved, cx| {
                 this.move_upload(moved, cx)
             }),
             cx.subscribe_in(
@@ -1038,10 +1117,11 @@ pub(crate) trait PostHost:
         // With Undo delete on, the user's own message without replies goes
         // straight into the hold, whose Undo takes it back: asking first as
         // well is two steps for one choice (#2145).
-        let held =
-            sent && self.shown_post(&id).is_some_and(|post| {
-                post.mine && Remote::of(post).is_none() && !self.has_replies(post)
-            }) && crate::held_deletes::waits(true, cx);
+        let held = sent
+            && self
+                .shown_post(&id)
+                .is_some_and(|post| post.mine && !post.remote && !self.has_replies(post))
+            && crate::held_deletes::waits(true, cx);
         if held {
             self.discard_post(id, window, cx);
             return;
@@ -1410,6 +1490,54 @@ pub(crate) trait PostHost:
         cx.notify();
     }
 
+    /// Asks for the rest of `profile` when its card opens without it.
+    fn ask_profile(view: &WeakEntity<Self>, profile: &UserProfile, cx: &mut App) {
+        if profile.attributes.is_none() {
+            let (view, user_id) = (view.clone(), profile.user_id.clone());
+            cx.defer(move |cx| {
+                view.update(cx, |_, cx| cx.emit(PostEvent::ProfileShown(user_id).into()))
+                    .ok();
+            });
+        }
+    }
+
+    /// What the profile card of `profile` does. `closing` makes the action
+    /// that closes the card and then runs what it is given.
+    fn card_actions(
+        view: &WeakEntity<Self>,
+        profile: &UserProfile,
+        closing: impl Fn(CardAction<Self>) -> ProfileAction,
+    ) -> ProfileActions {
+        let sends =
+            |event: PostEvent| closing(Box::new(move |_, _, cx| cx.emit(event.clone().into())));
+        let own = profile.own;
+        let username = profile.username.clone();
+        let view = view.clone();
+        ProfileActions {
+            on_message: sends(PostEvent::OpenDirect {
+                user_id: profile.user_id.clone(),
+                username: username.clone(),
+                display_name: profile.display_name.clone(),
+            }),
+            on_mention: closing(Box::new(move |this, window, cx| {
+                if own {
+                    window.dispatch_action(Box::new(crate::profile::EditProfile), cx);
+                } else {
+                    this.mention(&username, window, cx);
+                }
+            })),
+            on_view: Some(sends(PostEvent::ViewProfile(profile.clone()))),
+            on_add_to_channel: (!own).then(|| sends(PostEvent::AddToChannel(profile.clone()))),
+            on_set_status: own.then(|| {
+                closing(Box::new(|_, window, cx| {
+                    window.dispatch_action(Box::new(crate::profile::SetStatus), cx)
+                }))
+            }),
+            on_close: closing(Box::new(|_, _, _| {})),
+            channel: Some(Box::new(move |cx| view.upgrade()?.read(cx).card_channel())),
+        }
+    }
+
     /// `trigger` with the profile card of `profile`, on `slot` of post
     /// `id`; a hover opens it, a click pins it.
     fn profile_popover(
@@ -1426,72 +1554,20 @@ pub(crate) trait PostHost:
         let popover = hover_popover(id!("{}.{id}.{slot}.{card}", Self::PREFIX), label)
             .trigger(trigger)
             .content(move |_, cx| {
-                if profile.attributes.is_none() {
-                    let (view, user_id) = (view.clone(), profile.user_id.clone());
-                    cx.defer(move |cx| {
-                        view.update(cx, |_, cx| cx.emit(PostEvent::ProfileShown(user_id).into()))
-                            .ok();
-                    });
-                }
+                Self::ask_profile(&view, &profile, cx);
                 // Each action closes the card by giving it a fresh id.
-                let closing = |run: CardAction<Self>| {
+                let actions = Self::card_actions(&view, &profile, |run| {
                     let view = view.clone();
-                    Box::new(move |window: &mut Window, cx: &mut App| {
+                    Box::new(move |window, cx| {
                         view.update(cx, |this, cx| {
                             this.profile_cards += 1;
                             this.notify_posts(cx);
                             run(this, window, cx);
                         })
                         .ok();
-                    }) as ProfileAction
-                };
-                let own = profile.own;
-                let (message, mentioned, shown, added) = (
-                    profile.clone(),
-                    profile.username.clone(),
-                    profile.clone(),
-                    profile.clone(),
-                );
-                profile_card(
-                    &card_id,
-                    &profile,
-                    ProfileActions {
-                        on_message: closing(Box::new(move |_, _, cx| {
-                            let event = PostEvent::OpenDirect {
-                                user_id: message.user_id.clone(),
-                                username: message.username.clone(),
-                                display_name: message.display_name.clone(),
-                            };
-                            cx.emit(event.into());
-                        })),
-                        on_mention: closing(Box::new(move |this, window, cx| {
-                            if own {
-                                window.dispatch_action(Box::new(crate::profile::EditProfile), cx);
-                            } else {
-                                this.mention(&mentioned, window, cx);
-                            }
-                        })),
-                        on_view: Some(closing(Box::new(move |_, _, cx| {
-                            cx.emit(PostEvent::ViewProfile(shown.clone()).into())
-                        }))),
-                        on_add_to_channel: (!own).then(|| {
-                            closing(Box::new(move |_, _, cx| {
-                                cx.emit(PostEvent::AddToChannel(added.clone()).into())
-                            }))
-                        }),
-                        on_set_status: own.then(|| {
-                            closing(Box::new(|_, window, cx| {
-                                window.dispatch_action(Box::new(crate::profile::SetStatus), cx)
-                            }))
-                        }),
-                        on_close: closing(Box::new(|_, _, _| {})),
-                        channel: Some(Box::new({
-                            let view = view.clone();
-                            move |cx| view.upgrade()?.read(cx).card_channel()
-                        })),
-                    },
-                    cx,
-                )
+                    })
+                });
+                profile_card(&card_id, &profile, actions, cx)
             });
         // A click pins the card; it must not also reach the row, which
         // opens the thread (#680).
@@ -2892,6 +2968,20 @@ pub(crate) trait PostHost:
             }
         };
         let (name, detail) = self.guard_question(cx).unwrap_or_default();
+        let file_rename = self.file_rename.read(cx).handle().clone();
+        let rename_popup = dialog_popup(
+            id!("{}.popup", Self::FILE_RENAME),
+            t!("file-rename-title"),
+            cx,
+        )
+        .child(self.file_rename.clone());
+        let reply_editor = self.reply_editor.read(cx).handle().clone();
+        let reply_popup = dialog_popup(
+            "saved-replies.editor.popup",
+            t!("saved-replies-edit-title"),
+            cx,
+        )
+        .child(self.reply_editor.clone());
         let asks = |ask: &str| SharedString::from(format!("{}.{ask}", Self::NAME));
         [
             self.link_check
@@ -2970,26 +3060,15 @@ pub(crate) trait PostHost:
             }
             .ask(&self.duplicate, window, cx, held(Self::send_past_duplicate))
             .into_any_element(),
-            {
-                let handle = self.file_rename.read(cx).handle().clone();
-                let popup = dialog_popup(
-                    id!("{}.popup", Self::FILE_RENAME),
-                    t!("file-rename-title"),
-                    cx,
-                )
-                .child(self.file_rename.clone());
-                dialog(Self::FILE_RENAME, &handle, popup, window, cx).into_any_element()
-            },
-            {
-                let handle = self.reply_editor.read(cx).handle().clone();
-                let popup = dialog_popup(
-                    "saved-replies.editor.popup",
-                    t!("saved-replies-edit-title"),
-                    cx,
-                )
-                .child(self.reply_editor.clone());
-                dialog("saved-replies.editor", &handle, popup, window, cx).into_any_element()
-            },
+            dialog(Self::FILE_RENAME, &file_rename, rename_popup, window, cx).into_any_element(),
+            dialog(
+                "saved-replies.editor",
+                &reply_editor,
+                reply_popup,
+                window,
+                cx,
+            )
+            .into_any_element(),
             tick_tasks::dialog(self, window, cx).into_any_element(),
         ]
     }
@@ -3494,6 +3573,22 @@ pub(crate) fn file_images(
             )
         })
         .collect()
+}
+
+/// What `keep` takes from each event `view` sends from now on.
+#[cfg(test)]
+pub(crate) fn heard<V: gpui_kit::EventEmitter<E>, E: 'static, T: 'static>(
+    view: &Entity<V>,
+    cx: &mut App,
+    keep: impl Fn(&E) -> Option<T> + 'static,
+) -> Rc<std::cell::RefCell<Vec<T>>> {
+    let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let kept = events.clone();
+    cx.subscribe(view, move |_, event: &E, _| {
+        kept.borrow_mut().extend(keep(event))
+    })
+    .detach();
+    events
 }
 
 #[cfg(test)]

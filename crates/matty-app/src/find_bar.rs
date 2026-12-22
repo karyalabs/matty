@@ -18,7 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 
 use crate::channel::{Burn, PostKind};
 use crate::fields::TextEntity as _;
-use crate::style::{self, TypeStyleExt as _, ghost_icon, glyph, id, metrics, scaled};
+use crate::style::{self, TypeStyleExt as _, ghost_icon, id, metrics, scaled};
 use crate::surface::PostHost;
 use crate::t;
 use crate::ui::{
@@ -334,13 +334,18 @@ pub(crate) fn bar<H: PostHost>(host: &H, cx: &mut Context<H>) -> Option<impl Int
     };
     let options = find.options;
     let field = find.input.read(cx).focus_handle(cx);
-    let option_toggle = |name: &str,
-                         label: SharedString,
-                         glyph: LucideIcon,
-                         on: bool,
-                         set: fn(FindOptions) -> FindOptions| {
+    let toggle = |name: &str,
+                  label: SharedString,
+                  glyph: LucideIcon,
+                  on: bool,
+                  change: Box<dyn Fn(&mut H, &mut Context<H>)>| {
         use crate::ui::tooltip::AnchoredTooltip as _;
         let tip = label.clone();
+        let color = if on {
+            theme.colors.accent_foreground
+        } else {
+            theme.colors.muted_foreground
+        };
         let toggle = Toggle::new(id(name))
             .size(ToggleSize::Sm)
             .w(scaled(&theme, 28.))
@@ -349,17 +354,8 @@ pub(crate) fn bar<H: PostHost>(host: &H, cx: &mut Context<H>) -> Option<impl Int
             .aria_label(label)
             .pressed(on)
             .when(on, |toggle| toggle.bg(theme.colors.accent))
-            .on_change(cx.listener(move |this, _, _, cx| set_options(this, set(options), cx)))
-            .child(crate::style::glyph(
-                glyph,
-                metrics::ICON,
-                if on {
-                    theme.colors.accent_foreground
-                } else {
-                    theme.colors.muted_foreground
-                },
-                &theme,
-            ))
+            .on_change(cx.listener(move |this, _, _, cx| change(this, cx)))
+            .child(style::glyph(glyph, metrics::ICON, color, &theme))
             .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tip.clone(), cx));
         // A click hands typing back to the field, as an editor's find
         // does; from the keyboard the toggle keeps focus.
@@ -371,42 +367,14 @@ pub(crate) fn bar<H: PostHost>(host: &H, cx: &mut Context<H>) -> Option<impl Int
                 window.on_next_frame(move |window, cx| window.focus(&field, cx));
             })
     };
-    let listing = find.listing;
-    let list_toggle = {
-        use crate::ui::tooltip::AnchoredTooltip as _;
-        let label = t!("chan-find-list");
-        let tip = label.clone();
-        let field = field.clone();
-        div()
-            .child(
-                Toggle::new(id("list"))
-                    .size(ToggleSize::Sm)
-                    .w(scaled(&theme, 28.))
-                    .h(scaled(&theme, 28.))
-                    .px_0()
-                    .aria_label(label)
-                    .pressed(listing)
-                    .when(listing, |toggle| toggle.bg(theme.colors.accent))
-                    .on_change(cx.listener(move |this, _, _, cx| toggle_listing(this, cx)))
-                    .child(glyph(
-                        LucideIcon::List,
-                        metrics::ICON,
-                        if listing {
-                            theme.colors.accent_foreground
-                        } else {
-                            theme.colors.muted_foreground
-                        },
-                        &theme,
-                    ))
-                    .anchored_tooltip(move |_, cx| {
-                        crate::ui::tooltip::text_tooltip(tip.clone(), cx)
-                    }),
-            )
-            .on_mouse_up(gpui_kit::MouseButton::Left, move |_, window, _| {
-                let field = field.clone();
-                window.on_next_frame(move |window, cx| window.focus(&field, cx));
-            })
+    let option = |set: fn(&mut FindOptions)| -> Box<dyn Fn(&mut H, &mut Context<H>)> {
+        Box::new(move |this, cx| {
+            let mut next = options;
+            set(&mut next);
+            set_options(this, next, cx)
+        })
     };
+    let listing = find.listing;
     let list = (listing && count > 0).then(|| {
         let clock = crate::settings::ClockFormat::current(cx);
         let query = query.trim().to_string();
@@ -490,37 +458,34 @@ pub(crate) fn bar<H: PostHost>(host: &H, cx: &mut Context<H>) -> Option<impl Int
                 .max_w(theme.space(80.))
                 .child(Input::new(&find.input).aria_label(t!("chan-find-label"))),
         )
-        .child(option_toggle(
+        .child(toggle(
             "case",
             t!("chan-find-match-case"),
             LucideIcon::CaseSensitive,
             options.match_case,
-            |options| FindOptions {
-                match_case: !options.match_case,
-                ..options
-            },
+            option(|options| options.match_case ^= true),
         ))
-        .child(option_toggle(
+        .child(toggle(
             "word",
             t!("chan-find-whole-word"),
             LucideIcon::WholeWord,
             options.whole_word,
-            |options| FindOptions {
-                whole_word: !options.whole_word,
-                ..options
-            },
+            option(|options| options.whole_word ^= true),
         ))
-        .child(option_toggle(
+        .child(toggle(
             "regex",
             t!("chan-find-regex"),
             LucideIcon::Regex,
             options.regex,
-            |options| FindOptions {
-                regex: !options.regex,
-                ..options
-            },
+            option(|options| options.regex ^= true),
         ))
-        .child(list_toggle)
+        .child(toggle(
+            "list",
+            t!("chan-find-list"),
+            LucideIcon::List,
+            listing,
+            Box::new(toggle_listing),
+        ))
         .child(
             div()
                 .id(id("status"))

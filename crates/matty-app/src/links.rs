@@ -1447,68 +1447,53 @@ mod tests {
     }
 
     #[test]
-    fn entities() {
-        assert_eq!(
-            go("matty://channel/town-square"),
-            LinkTarget::Channel {
-                team: None,
-                name: "town-square".into()
-            }
-        );
-        assert_eq!(go("matty://user/ana"), LinkTarget::User("ana".into()));
-        assert_eq!(
-            go("matty://hashtag/release"),
-            LinkTarget::Hashtag("release".into())
-        );
-        assert_eq!(go("matty://special/here"), LinkTarget::Nothing);
-        assert_eq!(go("matty://emoji/tada"), LinkTarget::Nothing);
-        assert_eq!(go("matty://user/"), LinkTarget::Nothing);
-        assert_eq!(
-            go("matty://add-to-channel/c1/u1,u2"),
-            LinkTarget::AddToChannel {
-                channel_id: "c1".into(),
-                user_ids: vec!["u1".into(), "u2".into()],
-            }
-        );
-        assert_eq!(go("matty://add-to-channel/c1/"), LinkTarget::Nothing);
-    }
-
-    #[test]
-    fn permalinks_on_this_server() {
+    fn entities_and_this_servers_links_open_inside() {
         let post = "8xk4f1qjtbyzjm7ffwz3ipk3ya";
-        assert_eq!(
-            go(&format!("{SERVER}/matty/pl/{post}")),
-            LinkTarget::Permalink {
-                team: "matty".into(),
-                post_id: post.into()
-            }
-        );
-        // Any team: the post id alone finds the post.
-        assert_eq!(
-            go(&format!("{SERVER}/elsewhere/pl/{post}?x=1#y")),
-            LinkTarget::Permalink {
-                team: "elsewhere".into(),
-                post_id: post.into()
-            }
-        );
-    }
-
-    #[test]
-    fn channel_and_message_urls() {
-        assert_eq!(
-            go(&format!("{SERVER}/design-guild/channels/reviews")),
-            LinkTarget::Channel {
-                team: Some("design-guild".into()),
-                name: "reviews".into()
-            }
-        );
-        assert_eq!(
-            go(&format!("{SERVER}/matty/messages/@ana")),
-            LinkTarget::User("ana".into())
-        );
+        let permalink = |team: &str| LinkTarget::Permalink {
+            team: team.into(),
+            post_id: post.into(),
+        };
+        let channel = |team: Option<&str>, name: &str| LinkTarget::Channel {
+            team: team.map(Into::into),
+            name: name.into(),
+        };
+        let add = LinkTarget::AddToChannel {
+            channel_id: "c1".into(),
+            user_ids: vec!["u1".into(), "u2".into()],
+        };
+        let ana = || LinkTarget::User("ana".into());
         // A team the user is not in: the browser shows it.
         let other = format!("{SERVER}/other/channels/reviews");
-        assert_eq!(go(&other), LinkTarget::External(other.clone()));
+        for (url, target) in [
+            ("matty://channel/town-square", channel(None, "town-square")),
+            ("matty://user/ana", ana()),
+            (
+                "matty://hashtag/release",
+                LinkTarget::Hashtag("release".into()),
+            ),
+            ("matty://special/here", LinkTarget::Nothing),
+            ("matty://emoji/tada", LinkTarget::Nothing),
+            ("matty://user/", LinkTarget::Nothing),
+            ("matty://add-to-channel/c1/u1,u2", add),
+            ("matty://add-to-channel/c1/", LinkTarget::Nothing),
+            (
+                format!("{SERVER}/matty/pl/{post}").as_str(),
+                permalink("matty"),
+            ),
+            // Any team: the post id alone finds the post.
+            (
+                format!("{SERVER}/elsewhere/pl/{post}?x=1#y").as_str(),
+                permalink("elsewhere"),
+            ),
+            (
+                format!("{SERVER}/design-guild/channels/reviews").as_str(),
+                channel(Some("design-guild"), "reviews"),
+            ),
+            (format!("{SERVER}/matty/messages/@ana").as_str(), ana()),
+            (other.as_str(), LinkTarget::External(other.clone())),
+        ] {
+            assert_eq!(go(url), target, "{url}");
+        }
     }
 
     #[test]
@@ -1558,25 +1543,20 @@ mod tests {
             delete_at,
             ..Default::default()
         };
-        let shown = true;
-        assert_eq!(opening(&channel("O", "t1", 0), true, shown), Opening::Open);
-        assert_eq!(opening(&channel("O", "t1", 0), false, shown), Opening::Join);
-        // Another of the user's teams: open or join there.
-        assert_eq!(opening(&channel("O", "t2", 0), true, shown), Opening::Open);
-        assert_eq!(opening(&channel("O", "t2", 0), false, shown), Opening::Join);
-        assert_eq!(
-            opening(&channel("O", "t3", 0), false, false),
-            Opening::OtherTeam
-        );
-        assert_eq!(
-            opening(&channel("P", "t1", 0), false, shown),
-            Opening::Closed
-        );
-        assert_eq!(
-            opening(&channel("O", "t1", 5), false, shown),
-            Opening::Closed
-        );
-        assert_eq!(opening(&channel("D", "", 0), false, shown), Opening::Closed);
+        for (kind, team, delete_at, member, shown, expected) in [
+            ("O", "t1", 0, true, true, Opening::Open),
+            ("O", "t1", 0, false, true, Opening::Join),
+            // Another of the user's teams: open or join there.
+            ("O", "t2", 0, true, true, Opening::Open),
+            ("O", "t2", 0, false, true, Opening::Join),
+            ("O", "t3", 0, false, false, Opening::OtherTeam),
+            ("P", "t1", 0, false, true, Opening::Closed),
+            ("O", "t1", 5, false, true, Opening::Closed),
+            ("D", "", 0, false, true, Opening::Closed),
+        ] {
+            let channel = channel(kind, team, delete_at);
+            assert_eq!(opening(&channel, member, shown), expected, "{channel:?}");
+        }
     }
 
     #[test]
@@ -1765,8 +1745,32 @@ mod tests {
         );
     }
 
-    /// A message body drawing one Markdown image, for the tests below.
-    struct Body;
+    /// `body` as a message draws it.
+    fn drawn(
+        id: &'static str,
+        body: &str,
+        edited: Option<EditedMark>,
+        cx: &mut gpui_kit::App,
+    ) -> gpui_kit::Div {
+        gpui_kit::div().w(gpui_kit::px(800.)).child(message_body(
+            id,
+            &body.to_string().into(),
+            &[("https://cdn.example.com/chart.png".into(), 1200, 600)],
+            |_, _, _| {},
+            None,
+            &OwnMentions::default(),
+            edited,
+            &ChannelMentions::default(),
+            INLINE_IMAGE_MAX_WIDTH,
+            cx,
+        ))
+    }
+
+    /// One message body in a window of its own, for the tests below.
+    struct Body {
+        text: &'static str,
+        edited: bool,
+    }
 
     impl gpui_kit::Render for Body {
         fn render(
@@ -1774,19 +1778,8 @@ mod tests {
             _: &mut gpui_kit::Window,
             cx: &mut gpui_kit::Context<Self>,
         ) -> impl gpui_kit::IntoElement {
-            use gpui_kit::{ParentElement as _, Styled as _};
-            gpui_kit::div().w(gpui_kit::px(800.)).child(message_body(
-                "body",
-                &"![chart](https://cdn.example.com/chart.png)".into(),
-                &[("https://cdn.example.com/chart.png".into(), 1200, 600)],
-                |_, _, _| {},
-                None,
-                &OwnMentions::default(),
-                None,
-                &ChannelMentions::default(),
-                INLINE_IMAGE_MAX_WIDTH,
-                cx,
-            ))
+            let mark = self.edited.then(|| EditedMark::new(None));
+            crate::ui::markdown::selection_root("root").child(drawn("body", self.text, mark, cx))
         }
     }
 
@@ -1807,21 +1800,7 @@ mod tests {
             use gpui_kit::prelude::FluentBuilder as _;
             use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
             let message = |id: &'static str, body: &str, cx: &mut gpui_kit::Context<Self>| {
-                gpui_kit::div()
-                    .w(gpui_kit::px(800.))
-                    .debug_selector(move || id.into())
-                    .child(message_body(
-                        id,
-                        &body.to_string().into(),
-                        &[],
-                        |_, _, _| {},
-                        None,
-                        &OwnMentions::default(),
-                        None,
-                        &ChannelMentions::default(),
-                        INLINE_IMAGE_MAX_WIDTH,
-                        cx,
-                    ))
+                drawn(id, body, None, cx).debug_selector(move || id.into())
             };
             v_flex()
                 .size_full()
@@ -1979,37 +1958,15 @@ mod tests {
         assert_eq!(hover("preview-message", cx), (false, true), "in a preview");
     }
 
-    /// A message with an emoji, for the test below.
-    struct Emoji;
-
-    impl gpui_kit::Render for Emoji {
-        fn render(
-            &mut self,
-            _: &mut gpui_kit::Window,
-            cx: &mut gpui_kit::Context<Self>,
-        ) -> impl gpui_kit::IntoElement {
-            use gpui_kit::{ParentElement as _, Styled as _};
-            gpui_kit::div().w(gpui_kit::px(800.)).child(message_body(
-                "body",
-                &"Shipping it :tada: today".into(),
-                &[],
-                |_, _, _| {},
-                None,
-                &OwnMentions::default(),
-                None,
-                &ChannelMentions::default(),
-                INLINE_IMAGE_MAX_WIDTH,
-                cx,
-            ))
-        }
-    }
-
     /// As in Mattermost, hovering an emoji in a message shows it large
     /// over its `:name:`.
     #[gpui_kit::test]
     fn hovering_an_emoji_names_it(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
-        let window = cx.add_window(|_, _| Emoji);
+        let window = cx.add_window(|_, _| Body {
+            text: "Shipping it :tada: today",
+            edited: false,
+        });
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let emoji = cx
@@ -2024,39 +1981,15 @@ mod tests {
         assert!(cx.debug_bounds("anchored-tooltip").is_some());
     }
 
-    /// An edited message's body, for the test below.
-    struct EditedBody;
-
-    impl gpui_kit::Render for EditedBody {
-        fn render(
-            &mut self,
-            _: &mut gpui_kit::Window,
-            cx: &mut gpui_kit::Context<Self>,
-        ) -> impl gpui_kit::IntoElement {
-            use gpui_kit::{ParentElement as _, Styled as _};
-            crate::ui::markdown::selection_root("root").child(
-                gpui_kit::div().w(gpui_kit::px(800.)).child(message_body(
-                    "body",
-                    &"Ship it after the **review**".into(),
-                    &[],
-                    |_, _, _| {},
-                    None,
-                    &OwnMentions::default(),
-                    Some(EditedMark::new(None)),
-                    &ChannelMentions::default(),
-                    INLINE_IMAGE_MAX_WIDTH,
-                    cx,
-                )),
-            )
-        }
-    }
-
     /// The "Edited" marker after an edited message's words is never copied,
     /// not even as the link that carries it.
     #[gpui_kit::test]
     fn the_edited_marker_is_not_copied(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
-        let window = cx.add_window(|_, _| EditedBody);
+        let window = cx.add_window(|_, _| Body {
+            text: "Ship it after the **review**",
+            edited: true,
+        });
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         // Across the whole line and past its end, over the marker.
@@ -2169,7 +2102,10 @@ mod tests {
                 true,
             ));
         });
-        let window = cx.add_window(|_, _| Body);
+        let window = cx.add_window(|_, _| Body {
+            text: "![chart](https://cdn.example.com/chart.png)",
+            edited: false,
+        });
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let placeholder = cx

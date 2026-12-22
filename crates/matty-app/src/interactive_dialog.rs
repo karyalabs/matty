@@ -715,44 +715,35 @@ impl InteractiveDialogView {
         let theme = UiTheme::read(cx).clone();
         let element = &field.element;
         let id = |part: &str| id!("interactive-dialog.field.{index}.{part}");
-        let label: SharedString = if element.display_name.is_empty() {
-            element.name.clone().into()
-        } else {
-            element.display_name.clone().into()
+        let or = |text: &str, other: SharedString| -> SharedString {
+            if text.is_empty() {
+                other
+            } else {
+                text.to_string().into()
+            }
         };
-        let help: Option<SharedString> =
-            (!element.help_text.is_empty()).then(|| element.help_text.clone().into());
+        let label = or(&element.display_name, element.name.clone().into());
         let required = !element.optional;
         let selector = format!("interactive-dialog-field-{}", element.name);
         let frame = Frame {
             error,
-            help,
+            help: (!element.help_text.is_empty()).then(|| element.help_text.clone().into()),
             disabled,
         };
+        let placeholder = |other| or(&element.placeholder, other);
         let field_element = match &field.control {
             Control::Text(state) => frame.around(Field::new(id("input"), state), label, required),
             Control::Textarea(state) => {
-                frame.around(
-                    Field::from_control(
-                        id("input"),
-                        // gpuicn's focus ring shows through a textarea's
-                        // see-through fill; the same colour, made opaque, keeps
-                        // it to the edge as on a single-line field.
-                        Textarea::new(state)
-                            .bg(theme.colors.popover.blend(theme.control().background)),
-                    ),
-                    label,
-                    required,
-                )
+                // gpuicn's focus ring shows through a textarea's
+                // see-through fill; the same colour, made opaque, keeps it
+                // to the edge as on a single-line field.
+                let fill = theme.colors.popover.blend(theme.control().background);
+                let input = Field::from_control(id("input"), Textarea::new(state).bg(fill));
+                frame.around(input, label, required)
             }
             Control::Lookup(lookup) => {
-                let placeholder: SharedString = if element.placeholder.is_empty() {
-                    "Type to search".into()
-                } else {
-                    element.placeholder.clone().into()
-                };
-                let combobox =
-                    crate::ui::combobox::combobox(&lookup.state).placeholder(placeholder);
+                let combobox = crate::ui::combobox::combobox(&lookup.state)
+                    .placeholder(placeholder("Type to search".into()));
                 frame.around(Field::from_control(id("select"), combobox), label, required)
             }
             Control::Select(state, searchable) => {
@@ -761,49 +752,27 @@ impl InteractiveDialogView {
                 } else {
                     Select::new(state)
                 };
-                let placeholder: SharedString = if element.placeholder.is_empty() {
-                    if element.multiselect {
-                        crate::t!("dialog-multiselect-placeholder")
-                    } else {
-                        "Choose an option".into()
-                    }
+                let select = select.placeholder(placeholder(if element.multiselect {
+                    crate::t!("dialog-multiselect-placeholder")
                 } else {
-                    element.placeholder.clone().into()
-                };
-                frame.around(
-                    Field::from_control(id("select"), select.placeholder(placeholder)),
-                    label,
-                    required,
-                )
+                    "Choose an option".into()
+                }));
+                frame.around(Field::from_control(id("select"), select), label, required)
             }
             Control::Date(state) => {
                 let picker = crate::ui::date_picker::DatePicker::new(id("date"), state)
-                    .placeholder(if element.placeholder.is_empty() {
-                        crate::t!("dialog-date-placeholder")
-                    } else {
-                        element.placeholder.clone().into()
-                    })
+                    .placeholder(placeholder(crate::t!("dialog-date-placeholder")))
                     .aria_label(label.clone());
-                frame.around(
-                    Field::from_control(id("date-field"), picker),
-                    label,
-                    required,
-                )
+                let field = Field::from_control(id("date-field"), picker);
+                frame.around(field, label, required)
             }
             Control::DateTime(state) => {
                 let picker =
                     crate::ui::date_time_picker::DateTimePicker::new(id("datetime"), state)
-                        .placeholder(if element.placeholder.is_empty() {
-                            crate::t!("dialog-datetime-placeholder")
-                        } else {
-                            element.placeholder.clone().into()
-                        })
+                        .placeholder(placeholder(crate::t!("dialog-datetime-placeholder")))
                         .aria_label(label.clone());
-                frame.around(
-                    Field::from_control(id("datetime-field"), picker),
-                    label,
-                    required,
-                )
+                let field = Field::from_control(id("datetime-field"), picker);
+                frame.around(field, label, required)
             }
             Control::Bool(checked) => {
                 let name = element.name.clone();

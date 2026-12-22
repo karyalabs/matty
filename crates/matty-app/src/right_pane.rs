@@ -21,23 +21,22 @@ use gpui_kit::{
 use crate::actions::{self, CloseRightPane};
 use crate::attachments::{SendGate, UploadSource};
 use crate::channel::{
-    ChannelModel, Post, PostKind, PostStatus, delete_popup, plain_text, waiting_to_send,
+    ChannelModel, Post, PostKind, PostStatus, delete_confirm, plain_text, waiting_to_send,
 };
 use crate::channel_settings::ChannelField;
 use crate::confirm::Confirm;
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::post_menu::{self, Act, At, Place, ThreadAct};
 use crate::post_row::{self, RowParts, post_message};
-use crate::profile::{ProfileActions, UserProfile, profile_card, profile_pane};
+use crate::profile::{UserProfile, profile_card, profile_pane};
 use crate::sidebar::{ChannelKind, Presence};
 use crate::style::{
     self, TypeStyleExt as _, col, ghost_icon, ghost_sm, glyph, id, link_sm, link_xs, metrics,
     muted_icon, one_line, outline_sm, row, scaled,
 };
-use crate::surface::{PostEvent, PostHost, Surface, file_images};
+use crate::surface::{PostEvent, PostHost, Surface, choices, file_images, ghost_xs, sends};
 use crate::t;
 use crate::ui::{
-    alert_dialog::alert_dialog,
     avatar::{Avatar, AvatarSize},
     badge::{Badge, BadgeVariant},
     button::{Button, ButtonSize, ButtonVariant},
@@ -51,6 +50,7 @@ use crate::ui::{
     spinner::Spinner,
     theme::UiTheme,
     toggle_group::{ToggleGroup, ToggleGroupItem},
+    tooltip::{AnchoredTooltip as _, text_tooltip},
 };
 
 /// A post's author's presence (none for a bot) and time zone, when the
@@ -184,6 +184,44 @@ impl ListedPost {
     }
 }
 
+/// A filter over a list that is on or off: its icon and words.
+fn filter_toggle(
+    id: &'static str,
+    label: SharedString,
+    icon: LucideIcon,
+    on: bool,
+    theme: &UiTheme,
+) -> crate::ui::toggle::Toggle {
+    crate::ui::toggle::Toggle::new(id)
+        .variant(crate::ui::toggle::ToggleVariant::Outline)
+        .pressed(on)
+        .aria_label(label.clone())
+        .child(
+            row(theme, 1.5)
+                .child(
+                    lucide(icon)
+                        .size(px(14.))
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .child(label),
+        )
+}
+
+/// "Loading…" in place of a list.
+fn loading_note(theme: &UiTheme) -> gpui_kit::AnyElement {
+    waiting_note(t!("pane-loading"), theme)
+}
+
+fn waiting_note(words: SharedString, theme: &UiTheme) -> gpui_kit::AnyElement {
+    div()
+        .flex_1()
+        .px(theme.space(4.))
+        .py(theme.space(3.))
+        .muted(theme)
+        .child(words)
+        .into_any_element()
+}
+
 /// The tick on the search date chip in use (#2169).
 fn date_tick(theme: &UiTheme) -> impl IntoElement {
     lucide(LucideIcon::Check)
@@ -191,61 +229,21 @@ fn date_tick(theme: &UiTheme) -> impl IntoElement {
         .flex_shrink_0()
 }
 
-/// The kinds of file the Files lists filter by, as in Mattermost.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FileKind {
-    All,
-    Documents,
-    Spreadsheets,
-    Presentations,
-    Code,
-    Images,
-    Audio,
-    Video,
+choices! {
+    /// The kinds of file the Files lists filter by, as in Mattermost.
+    enum FileKind {
+        All = "all", t!("pane-file-kind-all");
+        Documents = "documents", t!("pane-file-kind-documents");
+        Spreadsheets = "spreadsheets", t!("pane-file-kind-spreadsheets");
+        Presentations = "presentations", t!("pane-file-kind-presentations");
+        Code = "code", t!("pane-file-kind-code");
+        Images = "images", t!("pane-file-kind-images");
+        Audio = "audio", t!("pane-file-kind-audio");
+        Video = "video", t!("pane-file-kind-video");
+    }
 }
 
 impl FileKind {
-    const ALL: [Self; 8] = [
-        Self::All,
-        Self::Documents,
-        Self::Spreadsheets,
-        Self::Presentations,
-        Self::Code,
-        Self::Images,
-        Self::Audio,
-        Self::Video,
-    ];
-
-    fn id(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::Documents => "documents",
-            Self::Spreadsheets => "spreadsheets",
-            Self::Presentations => "presentations",
-            Self::Code => "code",
-            Self::Images => "images",
-            Self::Audio => "audio",
-            Self::Video => "video",
-        }
-    }
-
-    fn of_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.id() == id)
-    }
-
-    fn label(self) -> SharedString {
-        match self {
-            Self::All => t!("pane-file-kind-all"),
-            Self::Documents => t!("pane-file-kind-documents"),
-            Self::Spreadsheets => t!("pane-file-kind-spreadsheets"),
-            Self::Presentations => t!("pane-file-kind-presentations"),
-            Self::Code => t!("pane-file-kind-code"),
-            Self::Images => t!("pane-file-kind-images"),
-            Self::Audio => t!("pane-file-kind-audio"),
-            Self::Video => t!("pane-file-kind-video"),
-        }
-    }
-
     /// Whether a file named `name` is of this kind, by its extension, with
     /// Mattermost's lists of extensions per kind.
     fn matches(self, name: &str) -> bool {
@@ -273,34 +271,17 @@ impl FileKind {
     }
 }
 
-/// When the mentions Recent mentions shows were posted, as the official
-/// client's mention filters offer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MentionDate {
-    Any,
-    Today,
-    LastWeek,
+choices! {
+    /// When the mentions Recent mentions shows were posted, as the official
+    /// client's mention filters offer.
+    enum MentionDate {
+        Any = "any", t!("pane-mentions-date-any");
+        Today = "today", t!("pane-mentions-date-today");
+        LastWeek = "week", t!("pane-mentions-date-week");
+    }
 }
 
 impl MentionDate {
-    const ALL: [Self; 3] = [Self::Any, Self::Today, Self::LastWeek];
-
-    fn id(self) -> &'static str {
-        match self {
-            Self::Any => "any",
-            Self::Today => "today",
-            Self::LastWeek => "week",
-        }
-    }
-
-    fn label(self) -> SharedString {
-        match self {
-            Self::Any => t!("pane-mentions-date-any"),
-            Self::Today => t!("pane-mentions-date-today"),
-            Self::LastWeek => t!("pane-mentions-date-week"),
-        }
-    }
-
     /// The earliest post time shown, in milliseconds, given `now` on the
     /// user's clock: today starts at local midnight, the week six days
     /// before it.
@@ -316,37 +297,18 @@ impl MentionDate {
     }
 }
 
-/// Why a post mentions the user, as the official client's mention filters
-/// split them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MentionType {
-    All,
-    Direct,
-    Group,
-    Keyword,
+choices! {
+    /// Why a post mentions the user, as the official client's mention filters
+    /// split them.
+    enum MentionType {
+        All = "all", t!("pane-mentions-type-all");
+        Direct = "direct", t!("pane-mentions-type-direct");
+        Group = "group", t!("pane-mentions-type-group");
+        Keyword = "keyword", t!("pane-mentions-type-keyword");
+    }
 }
 
 impl MentionType {
-    const ALL: [Self; 4] = [Self::All, Self::Direct, Self::Group, Self::Keyword];
-
-    fn id(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::Direct => "direct",
-            Self::Group => "group",
-            Self::Keyword => "keyword",
-        }
-    }
-
-    fn label(self) -> SharedString {
-        match self {
-            Self::All => t!("pane-mentions-type-all"),
-            Self::Direct => t!("pane-mentions-type-direct"),
-            Self::Group => t!("pane-mentions-type-group"),
-            Self::Keyword => t!("pane-mentions-type-keyword"),
-        }
-    }
-
     /// Why `post` mentions the user: their `@username` first, then
     /// `@channel`, `@all`, `@here` or one of their groups, else a keyword
     /// or their first name, which is all the server matches besides.
@@ -742,6 +704,18 @@ pub enum RightPaneContent {
 }
 
 impl RightPaneContent {
+    /// The posts of Pinned, Saved and the other plain lists, to change.
+    fn listed_mut(&mut self) -> Option<&mut Vec<ListedPost>> {
+        match self {
+            Self::Pinned { posts, .. }
+            | Self::Saved(posts)
+            | Self::Mentions(posts)
+            | Self::Unreads(posts)
+            | Self::EditHistory(posts) => Some(posts),
+            _ => None,
+        }
+    }
+
     /// The listing this is, when it can move to a window of its own.
     pub fn popped_listing(&self) -> Option<PoppedListing> {
         match self {
@@ -1037,19 +1011,29 @@ pub(crate) fn own_choices(channel_id: &str, cx: &App) -> Vec<OwnChoice> {
     }
     let settings = crate::settings::get(cx);
     let has = |list: &[String]| list.iter().any(|kept| kept == &id);
-    type Lists = [(
+    type Local = (
         &'static str,
         SharedString,
         bool,
         fn(&mut crate::settings::Settings, &str),
-    ); 10];
-    let lists: Lists = [
+    );
+    // A setting that lists the channels it is on for.
+    macro_rules! listed {
+        ($name:literal, $list:ident, $label:expr) => {
+            ($name, $label, has(&settings.$list), |s, id| {
+                s.$list.retain(|kept| kept != id)
+            })
+        };
+    }
+    let minutes = crate::main_window::NOTIFY_SPACING_MINUTES;
+    let replies = settings.reply_pins(&id).len();
+    let locals: [Local; 10] = [
+        // Back to the default, which may still ask where guests can read
+        // (#1812).
         (
             "guard",
             t!("pane-mine-guard"),
             settings.guards(&id),
-            // Back to the default, which may still ask where
-            // guests can read (#1812).
             |s, id| {
                 s.guarded_channels.retain(|kept| kept != id);
                 s.unguarded_channels.retain(|kept| kept != id);
@@ -1061,61 +1045,31 @@ pub(crate) fn own_choices(channel_id: &str, cx: &App) -> Vec<OwnChoice> {
             settings.keeps_unread(&id),
             |s, id| s.keep_unread.retain(|kept| kept != id),
         ),
-        (
+        listed!(
             "spaced",
-            t!(
-                "pane-mine-spaced",
-                minutes = crate::main_window::NOTIFY_SPACING_MINUTES
-            ),
-            has(&settings.notify_spaced),
-            |s, id| s.notify_spaced.retain(|kept| kept != id),
+            notify_spaced,
+            t!("pane-mine-spaced", minutes = minutes)
         ),
-        (
-            "keywords",
-            t!("pane-mine-keywords"),
-            has(&settings.keywords_ignored),
-            |s, id| s.keywords_ignored.retain(|kept| kept != id),
-        ),
-        (
+        listed!("keywords", keywords_ignored, t!("pane-mine-keywords")),
+        listed!(
             "integrations",
-            t!("pane-mine-integrations"),
-            has(&settings.integrations_hidden),
-            |s, id| s.integrations_hidden.retain(|kept| kept != id),
+            integrations_hidden,
+            t!("pane-mine-integrations")
         ),
-        (
-            "activity",
-            t!("pane-mine-activity"),
-            has(&settings.activity_hidden),
-            |s, id| s.activity_hidden.retain(|kept| kept != id),
-        ),
-        (
-            "changes",
-            t!("pane-mine-changes"),
-            has(&settings.changes_hidden),
-            |s, id| s.changes_hidden.retain(|kept| kept != id),
-        ),
-        (
-            "previews",
-            t!("pane-mine-previews"),
-            has(&settings.previews_collapsed_in),
-            |s, id| s.previews_collapsed_in.retain(|kept| kept != id),
-        ),
-        (
-            "note",
-            t!("pane-mine-note"),
-            has(&settings.notes_on_composer),
-            |s, id| s.notes_on_composer.retain(|kept| kept != id),
-        ),
+        listed!("activity", activity_hidden, t!("pane-mine-activity")),
+        listed!("changes", changes_hidden, t!("pane-mine-changes")),
+        listed!("previews", previews_collapsed_in, t!("pane-mine-previews")),
+        listed!("note", notes_on_composer, t!("pane-mine-note")),
         (
             "replies",
-            t!("pane-mine-replies", count = settings.reply_pins(&id).len()),
-            !settings.reply_pins(&id).is_empty(),
+            t!("pane-mine-replies", count = replies),
+            replies > 0,
             |s, id| {
                 s.reply_pins.remove(id);
             },
         ),
     ];
-    for (name, label, on, undo) in lists {
+    for (name, label, on, undo) in locals {
         if on {
             rows.push((name, label, Undo::Local(undo)));
         }
@@ -1161,6 +1115,23 @@ enum InfoEntry {
         removable: bool,
     },
     LoadAllMembers,
+}
+
+/// The kept list for `count` rows of what `key` names: from its top for
+/// another key, else where it was scrolled to.
+fn list_for<K: PartialEq>(
+    kept: &std::cell::RefCell<(K, gpui_kit::ListState)>,
+    key: K,
+    count: usize,
+) -> gpui_kit::ListState {
+    let mut kept = kept.borrow_mut();
+    if kept.0 != key {
+        kept.0 = key;
+        kept.1.reset(count);
+    } else {
+        fit_list(&kept.1, count);
+    }
+    kept.1.clone()
 }
 
 /// Keeps a list's scroll place when only its length changed, such as a
@@ -1967,36 +1938,28 @@ impl RightPaneView {
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("pane-search-members")));
         let list_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("pane-filter-placeholder")));
-        let file_kind = cx.new(|cx| {
-            let mut state = crate::ui::select::SelectState::new(
-                FileKind::ALL
-                    .map(|kind| crate::ui::select::SelectItem::new(kind.id(), kind.label())),
-                window,
-                cx,
-            );
-            state.set_value(Some(FileKind::All.id().into()), window, cx);
-            state
-        });
-        let mention_date = cx.new(|cx| {
-            let mut state = crate::ui::select::SelectState::new(
-                MentionDate::ALL
-                    .map(|date| crate::ui::select::SelectItem::new(date.id(), date.label())),
-                window,
-                cx,
-            );
-            state.set_value(Some(MentionDate::Any.id().into()), window, cx);
-            state
-        });
-        let mention_type = cx.new(|cx| {
-            let mut state = crate::ui::select::SelectState::new(
-                MentionType::ALL
-                    .map(|kind| crate::ui::select::SelectItem::new(kind.id(), kind.label())),
-                window,
-                cx,
-            );
-            state.set_value(Some(MentionType::All.id().into()), window, cx);
-            state
-        });
+        let file_kind = picker(
+            FileKind::ALL.map(|pick| (pick.id(), pick.label())),
+            window,
+            cx,
+        );
+        let mention_date = picker(
+            MentionDate::ALL.map(|pick| (pick.id(), pick.label())),
+            window,
+            cx,
+        );
+        let mention_type = picker(
+            MentionType::ALL.map(|pick| (pick.id(), pick.label())),
+            window,
+            cx,
+        );
+        for picker in [&file_kind, &mention_date, &mention_type] {
+            let redraw = |_: &mut Self,
+                          _,
+                          _: &crate::ui::select::SelectEvent,
+                          cx: &mut Context<Self>| { cx.notify() };
+            surface._subscriptions.push(cx.subscribe(picker, redraw));
+        }
         surface._subscriptions.extend([
             cx.subscribe(&list_filter, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -2011,18 +1974,6 @@ impl RightPaneView {
                     cx.notify();
                 }
             }),
-            cx.subscribe(
-                &file_kind,
-                |_, _, _: &crate::ui::select::SelectEvent, cx| cx.notify(),
-            ),
-            cx.subscribe(
-                &mention_date,
-                |_, _, _: &crate::ui::select::SelectEvent, cx| cx.notify(),
-            ),
-            cx.subscribe(
-                &mention_type,
-                |_, _, _: &crate::ui::select::SelectEvent, cx| cx.notify(),
-            ),
             cx.subscribe_in(
                 &search,
                 window,
@@ -2405,37 +2356,25 @@ impl RightPaneView {
             Some(RightPaneContent::Thread(thread)) => Some(thread),
             _ => None,
         };
-        let unsent = self.deleting.as_ref().is_none_or(|id| {
-            self.shown_post(id)
-                .is_none_or(|post| post.status != PostStatus::Sent)
-        });
-        let place: SharedString = thread
+        let post = self.deleting.as_ref().and_then(|id| self.shown_post(id));
+        let place = thread
             .map(|thread| thread.place())
             .unwrap_or_else(|| t!("pane-discard-place"));
-        let remote = self
-            .deleting
-            .as_ref()
-            .and_then(|id| crate::channel::Remote::of(self.shown_post(id)?));
-        let mine = self
-            .deleting
-            .as_ref()
-            .and_then(|id| self.shown_post(id))
-            .is_some_and(|post| post.mine);
         // The thread goes with its root.
         let replies = thread
             .filter(|thread| self.deleting.as_ref() == Some(&thread.root.id))
             .map_or(0, |thread| thread.reply_count.max(thread.replies.len()));
-        let popup = delete_popup("thread.discard", unsent, &place, replies, remote, mine, cx);
-        let view = cx.entity().downgrade();
-        alert_dialog("thread.discard", &self.delete, popup, window, cx).on_ok(move |_, _, cx| {
-            view.update(cx, |this, cx| {
+        let unsent = post.is_none_or(|post| post.status != PostStatus::Sent);
+        delete_confirm("thread.discard", post, unsent, &place, replies, cx).ask(
+            &self.delete,
+            window,
+            cx,
+            |this, _, cx| {
                 if let Some(id) = this.deleting.take() {
                     this.discard(id, cx);
                 }
-            })
-            .ok();
-            true
-        })
+            },
+        )
     }
 
     fn toggle_follow(&mut self, cx: &mut Context<Self>) {
@@ -2679,13 +2618,23 @@ impl RightPaneView {
         crate::link_status::clear(&self.link_status, cx);
         // Back stays while the thread opened from a listing loads and
         // shows, and goes with anything else.
-        let keep_back = match &content {
-            None => true,
-            Some(RightPaneContent::Thread(thread)) => self
+        let thread = match &content {
+            Some(RightPaneContent::Thread(thread)) => Some(thread.clone()),
+            _ => None,
+        };
+        // Whether something kept for the thread under `root` waits for
+        // another one than comes now.
+        let for_another = |root: Option<&SharedString>| {
+            let come = thread.as_ref().map(|thread| &thread.root.id);
+            come.is_some() && root.is_some() && come != root
+        };
+        let keep_back = match (&content, &thread) {
+            (None, _) => true,
+            (_, Some(thread)) => self
                 .back
                 .as_ref()
                 .is_some_and(|(root, _)| *root == thread.root.id),
-            Some(_) => false,
+            _ => false,
         };
         if !keep_back {
             self.back = None;
@@ -2695,7 +2644,7 @@ impl RightPaneView {
         }
         // A thread opened from a listing, and Back to it, keep the
         // listing's tab (#2169).
-        let to_thread = keep_back && matches!(content, Some(RightPaneContent::Thread(_)));
+        let to_thread = keep_back && thread.is_some();
         if !to_thread && !matches!(content, Some(RightPaneContent::Saved(_))) {
             self.saved_done_tab = false;
         }
@@ -2721,15 +2670,12 @@ impl RightPaneView {
         } else {
             self.info_clock = None;
         }
-        let rows = match &content {
-            Some(RightPaneContent::Thread(thread)) => thread.replies.len() + THREAD_HEAD,
-            _ => 0,
-        };
+        let rows = thread
+            .as_ref()
+            .map_or(0, |thread| thread.replies.len() + THREAD_HEAD);
         self.list = cx.new(|cx| thread_list(rows, cx));
-        let same_thread = match (&self.content, &content) {
-            (Some(RightPaneContent::Thread(a)), Some(RightPaneContent::Thread(b))) => {
-                a.root.id == b.root.id
-            }
+        let same_thread = match (&self.content, &thread) {
+            (Some(RightPaneContent::Thread(shown)), Some(next)) => shown.root.id == next.root.id,
             _ => false,
         };
         if !same_thread {
@@ -2742,29 +2688,23 @@ impl RightPaneView {
             self._permalink_task = None;
         }
         // A saved reply waits for its thread, not past another one.
-        if let (Some(RightPaneContent::Thread(thread)), Some((root, _))) =
-            (&content, &self.reply_with)
-            && thread.root.id != *root
-        {
+        if for_another(self.reply_with.as_ref().map(|(root, _)| root)) {
             self.reply_with = None;
         }
         // A jump waits through an empty pane, not past another thread.
-        if let (Some(RightPaneContent::Thread(thread)), Some((root, _))) =
-            (&content, &self.pending_jump)
-            && thread.root.id != *root
-        {
+        if for_another(self.pending_jump.as_ref().map(|(root, _)| root)) {
             self.pending_jump = None;
         }
         // A listing took the pane before the thread came.
-        if !matches!(content, None | Some(RightPaneContent::Thread(_))) {
+        if content.is_some() && thread.is_none() {
             self.focus_reply = false;
         }
         // The filter belongs to one listing: a thread opened from it and
         // Back keep it, another listing empties it.
-        let listing_key = match &content {
-            Some(RightPaneContent::Saved(_)) => Some(SharedString::from("saved")),
-            Some(RightPaneContent::Mentions(_)) => Some(SharedString::from("mentions")),
-            Some(RightPaneContent::Unreads(_)) => Some(SharedString::from("unreads")),
+        let listing_key: Option<SharedString> = match &content {
+            Some(RightPaneContent::Saved(_)) => Some("saved".into()),
+            Some(RightPaneContent::Mentions(_)) => Some("mentions".into()),
+            Some(RightPaneContent::Unreads(_)) => Some("unreads".into()),
             Some(RightPaneContent::ChannelFiles { channel_name, .. }) => {
                 Some(format!("files:{channel_name}").into())
             }
@@ -2873,11 +2813,11 @@ impl RightPaneView {
     /// reader sees (#122).
     pub fn set_thread(&mut self, thread: ThreadModel, cx: &mut Context<Self>) {
         let Some(RightPaneContent::Thread(shown)) = &self.content else {
-            self.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx);
+            self.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
             return;
         };
         if shown.root.id != thread.root.id {
-            self.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx);
+            self.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
             return;
         }
         // Unless a page came back empty, there is nothing to draw again.
@@ -2891,7 +2831,7 @@ impl RightPaneView {
         };
         let Some(older) = older.filter(|older| shown.replies.len() + older <= thread.replies.len())
         else {
-            self.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx);
+            self.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
             return;
         };
         let newer = thread.replies.len() - shown.replies.len() - older;
@@ -2913,7 +2853,7 @@ impl RightPaneView {
                     .map(|(index, _)| THREAD_HEAD + older + index)
                     .collect()
             });
-        self.content = Some(RightPaneContent::Thread(std::rc::Rc::new(thread)));
+        self.content = Some(RightPaneContent::Thread(Rc::new(thread)));
         if paged {
             self.loading_older = false;
         }
@@ -3298,23 +3238,32 @@ impl RightPaneView {
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
-        // A thread can move to its own window, unless it is in one (#222).
-        let thread_root = match &self.content {
-            _ if gpui_kit::is_mobile() => None,
-            Some(RightPaneContent::Thread(thread)) if !self.popped_out => {
-                Some(thread.root.id.clone())
-            }
-            _ => None,
-        };
         let place_jump = match &self.content {
             Some(RightPaneContent::Thread(thread)) if !self.popped_out => {
-                Some((thread.channel_id.clone(), thread.root.id.clone()))
+                Some(RightPaneEvent::Jump {
+                    channel: thread.channel_id.clone(),
+                    post: thread.root.id.clone(),
+                })
             }
             _ => None,
         };
-        let listing = match &self.content {
+        // A thread or a listing can move to its own window, unless it is
+        // in one (#222).
+        let pop_out = match &self.content {
             _ if self.popped_out || gpui_kit::is_mobile() => None,
-            Some(content) => content.popped_listing(),
+            Some(RightPaneContent::Thread(thread)) => Some((
+                "right-pane.pop-out",
+                actions::tooltip_text(&t!("pane-open-in-window"), "Open in new window"),
+                RightPaneEvent::PopOut(thread.root.id.clone()),
+            )),
+            Some(content) => content.popped_listing().map(|listing| {
+                let open = RightPaneEvent::PopOutListing(listing);
+                (
+                    "right-pane.pop-out-listing",
+                    t!("pane-open-in-window"),
+                    open,
+                )
+            }),
             None => None,
         };
         let has_back = self.back.is_some()
@@ -3366,19 +3315,14 @@ impl RightPaneView {
                             .child(text)
                             // A thread's channel goes to the thread in it,
                             // as Mattermost's thread header does.
-                            .when_some(place_jump, |place, (channel, post)| {
+                            .when_some(place_jump, |place, jump| {
                                 // A link in the header: a press that wobbles
                                 // stays its click, not the start of a window
                                 // drag.
                                 crate::ui::theme::primitives::press::claim(place)
                                     .cursor_pointer()
                                     .hover(|style| style.underline())
-                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                        cx.emit(RightPaneEvent::Jump {
-                                            channel: channel.clone(),
-                                            post: post.clone(),
-                                        })
-                                    }))
+                                    .on_click(sends(jump, cx))
                             })
                     })),
             )
@@ -3388,32 +3332,15 @@ impl RightPaneView {
                     .items_center()
                     .flex_shrink_0()
                     .gap(theme.space(0.5))
-                    .when_some(thread_root, |row, root| {
-                        row.child(style::tipped(
-                            "right-pane.pop-out.tip",
-                            actions::tooltip_text(&t!("pane-open-in-window"), "Open in new window"),
-                            action(
-                                "right-pane.pop-out",
-                                t!("pane-open-in-window"),
-                                LucideIcon::SquareArrowUpRightExit,
-                            )
-                            .on_click(cx.listener(
-                                move |_, _, _, cx| cx.emit(RightPaneEvent::PopOut(root.clone())),
-                            )),
-                        ))
-                    })
-                    .when_some(listing, |row, listing| {
-                        row.child(style::tipped(
-                            "right-pane.pop-out-listing.tip",
+                    .when_some(pop_out, |row, (id, tip, open)| {
+                        let (label, icon) = (
                             t!("pane-open-in-window"),
-                            action(
-                                "right-pane.pop-out-listing",
-                                t!("pane-open-in-window"),
-                                LucideIcon::SquareArrowUpRightExit,
-                            )
-                            .on_click(cx.listener(
-                                move |_, _, _, cx| cx.emit(RightPaneEvent::PopOutListing(listing)),
-                            )),
+                            LucideIcon::SquareArrowUpRightExit,
+                        );
+                        row.child(style::tipped(
+                            id!("{id}.tip"),
+                            tip,
+                            action(id, label, icon).on_click(sends(open, cx)),
                         ))
                     })
                     // A compact thread already fills the pane. Only
@@ -3434,11 +3361,8 @@ impl RightPaneView {
                                     &label,
                                     "Expand right pane", // i18n-ignore: a keymap row
                                 ),
-                                action("right-pane.expand", label, glyph).on_click(
-                                    cx.listener(|_, _, _, cx| {
-                                        cx.emit(RightPaneEvent::ToggleExpand)
-                                    }),
-                                ),
+                                action("right-pane.expand", label, glyph)
+                                    .on_click(sends(RightPaneEvent::ToggleExpand, cx)),
                             ))
                         },
                     )
@@ -3446,7 +3370,7 @@ impl RightPaneView {
                         "right-pane.close.tip",
                         actions::tooltip_text(&t!("pane-close"), "Close right pane"),
                         action("right-pane.close", t!("pane-close"), LucideIcon::X)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(RightPaneEvent::Close))),
+                            .on_click(sends(RightPaneEvent::Close, cx)),
                     )),
             )
     }
@@ -3812,7 +3736,6 @@ impl RightPaneView {
                 .child(div().muted(&theme).child(label))
                 .child(div().flex_1().h(style::hairline()).bg(theme.colors.border))
                 .when(files > 0, |row| {
-                    use crate::ui::tooltip::AnchoredTooltip as _;
                     let (view, root) = (view.clone(), thread.root.id.clone());
                     let tip = t!("pane-thread-files-count", count = files);
                     row.child(
@@ -3831,13 +3754,10 @@ impl RightPaneView {
                                 view.update(cx, |this, cx| this.show_thread_files(Some(root), cx))
                                     .ok();
                             })
-                            .anchored_tooltip(move |_, cx| {
-                                crate::ui::tooltip::text_tooltip(tip.clone(), cx)
-                            }),
+                            .anchored_tooltip(move |_, cx| text_tooltip(tip.clone(), cx)),
                     )
                 })
                 .when(thread.following, |row| {
-                    use crate::ui::tooltip::AnchoredTooltip as _;
                     let root = thread.root.id.to_string();
                     let muted = crate::settings::get(cx).muted_threads.contains(&root);
                     let label = if muted {
@@ -3848,11 +3768,7 @@ impl RightPaneView {
                     let tip = label.clone();
                     row.child(
                         Button::new("right-pane.thread-mute")
-                            .variant(if muted {
-                                ButtonVariant::Secondary
-                            } else {
-                                ButtonVariant::Ghost
-                            })
+                            .variant(lit(muted, ButtonVariant::Ghost))
                             .size(ButtonSize::IconSm)
                             .aria_label(label)
                             .child(muted_icon(
@@ -3870,18 +3786,12 @@ impl RightPaneView {
                                     settings.mute_thread(&root, !muted)
                                 });
                             })
-                            .anchored_tooltip(move |_, cx| {
-                                crate::ui::tooltip::text_tooltip(tip.clone(), cx)
-                            }),
+                            .anchored_tooltip(move |_, cx| text_tooltip(tip.clone(), cx)),
                     )
                 })
                 .child(
                     Button::new("right-pane.follow")
-                        .variant(if thread.following {
-                            ButtonVariant::Secondary
-                        } else {
-                            ButtonVariant::Outline
-                        })
+                        .variant(lit(thread.following, ButtonVariant::Outline))
                         .size(ButtonSize::Xs)
                         .label(if thread.following {
                             t!("pane-following")
@@ -4057,64 +3967,51 @@ impl RightPaneView {
         let selection = self.selection;
         let permalink = self.permalink.clone();
         let picking = self.picking.clone();
-        let highlight = move |index: usize, post: &Post| {
-            if let Some(picked) = &picking {
-                if picked.contains(&post.id) {
-                    MessageHighlight::Selected
-                } else {
-                    MessageHighlight::None
-                }
-            } else if selection == Some(index) {
-                MessageHighlight::Selected
-            } else if permalink.as_ref() == Some(&post.id) {
-                MessageHighlight::Permalink
-            } else {
-                MessageHighlight::None
-            }
+        let highlight = move |index: usize, post: &Post| match &picking {
+            Some(picked) if picked.contains(&post.id) => MessageHighlight::Selected,
+            Some(_) => MessageHighlight::None,
+            None if selection == Some(index) => MessageHighlight::Selected,
+            None if permalink.as_ref() == Some(&post.id) => MessageHighlight::Permalink,
+            None => MessageHighlight::None,
         };
         let away = self.away;
         let slow_through = self.send_grace.slow_through();
-        let editing = self.editing.as_ref().map(|editing| {
-            (
-                editing.post.clone(),
-                crate::post_row::EditBox {
-                    composer: editing.composer.clone(),
-                    heading: editing.heading.clone(),
-                    date: self.date_dialog.clone(),
-                    cap: self.composer_cap,
-                    removed: editing.removed.clone(),
-                    added: editing.added.uploads().to_vec(),
-                },
-            )
+        let editing = self.editing.as_ref().and_then(|editing| {
+            let edit_box = self.edit_box(&editing.post, &self.date_dialog)?;
+            Some((editing.post.clone(), edit_box))
         });
         let menus = self.action_menus.clone();
         let image_width = self.inline_image_width(cx);
+        // Shown alone when the thread is narrowed to one person.
         let only = self.thread_person().map(|(id, _)| id.clone());
-        let only_rows = only.clone();
-        let selectable_model = std::rc::Rc::clone(&model);
+        let shows = move |reply: &Post| only.as_ref().is_none_or(|id| *id == reply.author_id);
+        let (selectable, selectable_model) = (shows.clone(), model.clone());
+        let post_row = move |index: usize, post: &Post, settling: bool, cx: &mut App| {
+            Self::post_row(
+                &view,
+                post,
+                index == 0,
+                highlight(index, post),
+                (
+                    (away, settling),
+                    editor_on(editing.as_ref(), post),
+                    Some(&menus.borrow()),
+                    true,
+                    image_width,
+                ),
+                (
+                    Self::author_in(&view, &post.author, cx),
+                    Self::author_profile(&view, post, cx),
+                ),
+                cx,
+            )
+        };
+        let view = cx.entity().downgrade();
         MessageList::new(
             "right-pane.thread",
             &self.list,
             move |index, _, cx| match index {
-                0 => Self::post_row(
-                    &view,
-                    &model.root,
-                    true,
-                    highlight(0, &model.root),
-                    (
-                        (away, false),
-                        editor_on(editing.as_ref(), &model.root),
-                        Some(&menus.borrow()),
-                        true,
-                        image_width,
-                    ),
-                    (
-                        Self::author_in(&view, &model.root.author, cx),
-                        Self::author_profile(&view, &model.root, cx),
-                    ),
-                    cx,
-                )
-                .into_any_element(),
+                0 => post_row(0, &model.root, false, cx).into_any_element(),
                 // A closed thread with nothing in it, as after its root
                 // was deleted, has no count or Follow to offer.
                 1 if model.closed.is_some()
@@ -4131,55 +4028,30 @@ impl RightPaneView {
                     })
                     .unwrap_or_else(|_| div().into_any_element()),
                 index => match model.replies.get(index - THREAD_HEAD) {
-                    Some(reply) if only_rows.as_ref().is_some_and(|id| *id != reply.author_id) => {
-                        div().into_any_element()
-                    }
-                    Some(reply) => {
+                    Some(reply) if shows(reply) => {
                         crate::perf::drew(crate::perf::Drawn::Reply);
-                        let row = Self::post_row(
-                            &view,
-                            reply,
-                            false,
-                            highlight(index, reply),
-                            (
-                                (away, crate::post_row::settling(reply, away, slow_through)),
-                                editor_on(editing.as_ref(), reply),
-                                Some(&menus.borrow()),
-                                true,
-                                image_width,
-                            ),
-                            (
-                                Self::author_in(&view, &reply.author, cx),
-                                Self::author_profile(&view, reply, cx),
-                            ),
-                            cx,
-                        );
-                        if model.new_from.as_ref() == Some(&reply.id) {
-                            div()
-                                .child(new_messages_divider(
-                                    "thread-new-messages",
-                                    crate::t!("chan-new-messages"),
-                                    cx,
-                                ))
-                                .child(row)
-                                .into_any_element()
-                        } else {
-                            row.into_any_element()
+                        let settling = crate::post_row::settling(reply, away, slow_through);
+                        let row = post_row(index, reply, settling, cx);
+                        if model.new_from.as_ref() != Some(&reply.id) {
+                            return row.into_any_element();
                         }
+                        let label = t!("chan-new-messages");
+                        div()
+                            .child(new_messages_divider("thread-new-messages", label, cx))
+                            .child(row)
+                            .into_any_element()
                     }
-                    None => div().into_any_element(),
+                    _ => div().into_any_element(),
                 },
             },
         )
         .size_full()
         .pt(theme.space(2.))
         .selectable(move |index, _| {
-            index == 0
-                || (index >= THREAD_HEAD
-                    && selectable_model
-                        .replies
-                        .get(index - THREAD_HEAD)
-                        .is_some_and(|reply| only.as_ref().is_none_or(|id| *id == reply.author_id)))
+            let reply = index
+                .checked_sub(THREAD_HEAD)
+                .and_then(|at| selectable_model.replies.get(at));
+            index == 0 || reply.is_some_and(&selectable)
         })
         .map(|list| self.selecting(list, cx))
         .into_any_element()
@@ -4224,66 +4096,54 @@ impl RightPaneView {
                     .child(transcript),
                 self.picker_open && self.picker_at.is_none(),
             ))
-            .map(|pane| match (self.picking_bar(cx), &thread.closed) {
-                (Some(bar), _) => pane
-                    .child(
-                        div()
-                            .px(theme.space(4.))
-                            .pt(theme.space(1.))
-                            .child(bar.flex_wrap()),
-                    )
-                    .child(
-                        crate::channel::typing_line(&self.typing, cx)
-                            .relative()
-                            .child(crate::link_status::over_line(
-                                &self.link_status,
-                                theme.space(4.),
-                                cx,
-                            )),
-                    ),
-                // An archived channel, or a deactivated person's direct
-                // message, takes no replies: a note stands in for the
-                // composer, as in the channel.
-                (None, Some(note)) => pane.child(closed_note(note.clone(), &theme)).child(
+            .map(|pane| {
+                let link_status = self.link_status.clone();
+                let status = |inset, cx: &mut App| {
+                    crate::link_status::over_line(&link_status, inset, cx).into_any_element()
+                };
+                let below = match (self.picking_bar(cx), &thread.closed) {
+                    (Some(bar), _) => div()
+                        .px(theme.space(4.))
+                        .pt(theme.space(1.))
+                        .child(bar.flex_wrap())
+                        .into_any_element(),
+                    // An archived channel, or a deactivated person's direct
+                    // message, takes no replies: a note stands in for the
+                    // composer, as in the channel.
+                    (None, Some(note)) => closed_note(note.clone(), &theme).into_any_element(),
+                    (None, None) => {
+                        let undo = crate::edit_undo::offered_post(cx)
+                            .filter(|post| self.shown_post(post).is_some())
+                            .map(|_| crate::edit_undo::status("right-pane.edit-undo"));
+                        let ready = self.tray.gate(self.draft_len > 0) == SendGate::Now;
+                        let label = t!("pane-reply");
+                        return pane.child(
+                            self.compose_area(window, cx)
+                                .px(theme.space(4.))
+                                .children(self.scheduled_hint(cx))
+                                .children(self.over_composer(cx).into_iter().flatten())
+                                .children(undo)
+                                .child(self.composer_box(
+                                    &self.date_dialog,
+                                    vec![],
+                                    label,
+                                    ready,
+                                    cx,
+                                ))
+                                .child(
+                                    crate::channel::composer_footer(&self.typing, Vec::new(), cx)
+                                        .px_0()
+                                        .relative()
+                                        .child(status(gpui_kit::px(0.), cx)),
+                                ),
+                        );
+                    }
+                };
+                pane.child(below).child(
                     crate::channel::typing_line(&self.typing, cx)
                         .relative()
-                        .child(crate::link_status::over_line(
-                            &self.link_status,
-                            theme.space(4.),
-                            cx,
-                        )),
-                ),
-                (None, None) => pane.child(
-                    self.compose_area(window, cx)
-                        .px(theme.space(4.))
-                        .children(self.scheduled_hint(cx))
-                        .children(self.over_composer(cx).into_iter().flatten())
-                        .children(
-                            crate::edit_undo::offered_post(cx)
-                                .filter(|post| self.shown_post(post).is_some())
-                                .map(|_| crate::edit_undo::status("right-pane.edit-undo")),
-                        )
-                        .child({
-                            let ready = self.tray.gate(self.draft_len > 0) == SendGate::Now;
-                            self.composer_box(
-                                &self.date_dialog,
-                                vec![],
-                                t!("pane-reply"),
-                                ready,
-                                cx,
-                            )
-                        })
-                        .child(
-                            crate::channel::composer_footer(&self.typing, Vec::new(), cx)
-                                .px_0()
-                                .relative()
-                                .child(crate::link_status::over_line(
-                                    &self.link_status,
-                                    gpui_kit::px(0.),
-                                    cx,
-                                )),
-                        ),
-                ),
+                        .child(status(theme.space(4.), cx)),
+                )
             })
             .children(overlay)
     }
@@ -4347,97 +4207,20 @@ impl RightPaneView {
         body.when(
             !model.results.is_empty() && model.files.is_empty(),
             |body| {
-                // Both exports use the visible results in the same order.
-                // Parse and format the link titles only when Copy is chosen.
-                let saved = Rc::new(SavedResults {
-                    query: model.query.clone(),
-                    found: model.results.len(),
-                    results: shown
-                        .iter()
-                        .map(|item| SavedResult {
-                            post_id: item.post.id.clone(),
-                            author: item.post.author.clone(),
-                            channel: model
-                                .channel_names
-                                .get(&item.channel_id)
-                                .unwrap_or(&item.channel_name)
-                                .clone(),
-                            created_ms: item.post.created_ms,
-                            body: item.post.body.clone(),
-                        })
-                        .collect(),
-                });
-                let copy = saved.clone();
+                let count = one_line(t!(
+                    "pane-search-count",
+                    count = shown.len(),
+                    query = model.query.to_string(),
+                ));
                 body.child(
                     style::row(&theme, 2.)
                         .px(theme.space(4.))
                         .pt(theme.space(2.))
                         .flex_wrap()
                         .justify_between()
-                        .child(
-                            one_line(t!(
-                                "pane-search-count",
-                                count = shown.len(),
-                                query = model.query.to_string(),
-                            ))
-                            .muted(&theme),
-                        )
+                        .child(count.muted(&theme))
                         .when(!shown.is_empty(), |row| {
-                            row.child(
-                                h_flex()
-                                    .flex_shrink_0()
-                                    .when(cfg!(not(target_family = "wasm")), |buttons| {
-                                        buttons.child(
-                                            Button::new("right-pane.search.save")
-                                                .variant(ButtonVariant::Ghost)
-                                                .size(ButtonSize::Xs)
-                                                .label(t!("pane-search-save"))
-                                                .aria_label(t!(
-                                                    "pane-search-save-detail",
-                                                    count = saved.results.len()
-                                                ))
-                                                .on_click(cx.listener(move |_, _, _, cx| {
-                                                    cx.emit(RightPaneEvent::SaveResults(
-                                                        (*saved).clone(),
-                                                    ))
-                                                })),
-                                        )
-                                    })
-                                    .child(
-                                        Button::new("right-pane.search.copy")
-                                            .variant(ButtonVariant::Ghost)
-                                            .size(ButtonSize::Xs)
-                                            .flex_shrink_0()
-                                            .label(t!("pane-search-copy"))
-                                            .aria_label(t!(
-                                                "pane-search-copy-detail",
-                                                count = copy.results.len()
-                                            ))
-                                            .on_click(cx.listener(move |_, _, _, cx| {
-                                                let links = copy
-                                                    .results
-                                                    .iter()
-                                                    .map(|item| {
-                                                        let text = plain_text(&item.body)
-                                                            .split_whitespace()
-                                                            .collect::<Vec<_>>()
-                                                            .join(" ");
-                                                        (
-                                                            item.post_id.clone(),
-                                                            t!(
-                                                                "pane-search-copy-line",
-                                                                author = item.author.to_string(),
-                                                                channel = item.channel.to_string(),
-                                                                text = text
-                                                            )
-                                                            .to_string(),
-                                                        )
-                                                    })
-                                                    .collect();
-                                                cx.emit(PostEvent::CopyTitledLinks(links).into())
-                                            })),
-                                    ),
-                            )
+                            row.child(Self::export_buttons(model, &shown, cx))
                         }),
                 )
             },
@@ -4499,6 +4282,64 @@ impl RightPaneView {
         ))
     }
 
+    /// Save and Copy for the visible results, in the order they show.
+    fn export_buttons(
+        model: &SearchModel,
+        shown: &[ListedPost],
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        let results = shown.iter().map(|item| SavedResult {
+            post_id: item.post.id.clone(),
+            author: item.post.author.clone(),
+            channel: model
+                .channel_names
+                .get(&item.channel_id)
+                .unwrap_or(&item.channel_name)
+                .clone(),
+            created_ms: item.post.created_ms,
+            body: item.post.body.clone(),
+        });
+        let saved = Rc::new(SavedResults {
+            query: model.query.clone(),
+            found: model.results.len(),
+            results: results.collect(),
+        });
+        let copy = saved.clone();
+        // The link titles are parsed and formatted only when Copy is chosen.
+        let title = |item: &SavedResult| {
+            let text = plain_text(&item.body);
+            t!(
+                "pane-search-copy-line",
+                author = item.author.to_string(),
+                channel = item.channel.to_string(),
+                text = text.split_whitespace().collect::<Vec<_>>().join(" ")
+            )
+            .to_string()
+        };
+        h_flex()
+            .flex_shrink_0()
+            .when(cfg!(not(target_family = "wasm")), |buttons| {
+                buttons.child(
+                    ghost_xs("right-pane.search.save", t!("pane-search-save"))
+                        .aria_label(t!("pane-search-save-detail", count = saved.results.len()))
+                        .on_click(sends(RightPaneEvent::SaveResults((*saved).clone()), cx)),
+                )
+            })
+            .child(
+                ghost_xs("right-pane.search.copy", t!("pane-search-copy"))
+                    .flex_shrink_0()
+                    .aria_label(t!("pane-search-copy-detail", count = copy.results.len()))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        let links = copy
+                            .results
+                            .iter()
+                            .map(|item| (item.post_id.clone(), title(item)))
+                            .collect();
+                        cx.emit(PostEvent::CopyTitledLinks(links).into())
+                    })),
+            )
+    }
+
     /// One button per channel the loaded results are in, with its count,
     /// to narrow them to that channel; All widens them again (#1665).
     fn channel_chips(
@@ -4516,11 +4357,7 @@ impl RightPaneView {
                     channel: Option<SharedString>,
                     cx: &mut Context<Self>| {
             Button::new(gpui_kit::ElementId::Name(id))
-                .variant(if picked {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Ghost
-                })
+                .variant(lit(picked, ButtonVariant::Ghost))
                 .size(ButtonSize::Sm)
                 .label(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -4595,29 +4432,19 @@ impl RightPaneView {
         let with = self.search_with;
         let chip = |id: &'static str,
                     label: SharedString,
-                    glyph: LucideIcon,
-                    on: bool,
-                    flip: fn(&mut SearchWith)| {
-            crate::ui::toggle::Toggle::new(id)
-                .variant(crate::ui::toggle::ToggleVariant::Outline)
+                    icon: LucideIcon,
+                    flag: fn(&mut SearchWith) -> &mut bool| {
+            let on = *flag(&mut with.clone());
+            filter_toggle(id, label, icon, on, &theme)
                 .size(crate::ui::toggle::ToggleSize::Sm)
-                .pressed(on)
-                .aria_label(label.clone())
                 .on_change(cx.listener(move |this, _, _, cx| {
-                    flip(&mut this.search_with);
+                    let flag = flag(&mut this.search_with);
+                    *flag = !*flag;
                     this.remember_search_with(cx);
                     cx.notify();
                 }))
-                .child(
-                    style::row(&theme, 1.5)
-                        .child(
-                            lucide(glyph)
-                                .size(px(14.))
-                                .text_color(theme.colors.muted_foreground),
-                        )
-                        .child(label),
-                )
         };
+        let note = |words: SharedString| div().pl(theme.space(1.)).muted(&theme).child(words);
         style::row(&theme, 1.)
             .px(theme.space(4.))
             .pt(theme.space(1.))
@@ -4626,54 +4453,35 @@ impl RightPaneView {
                 "right-pane.search.with-files",
                 t!("pane-search-with-files"),
                 LucideIcon::Paperclip,
-                with.files,
-                |with| with.files = !with.files,
+                |with| &mut with.files,
             ))
             .child(chip(
                 "right-pane.search.with-links",
                 t!("pane-search-with-links"),
                 LucideIcon::Link,
-                with.links,
-                |with| with.links = !with.links,
+                |with| &mut with.links,
             ))
             .child(chip(
                 "right-pane.search.oldest",
                 t!("pane-search-oldest"),
                 LucideIcon::ArrowUpNarrowWide,
-                with.oldest,
-                |with| with.oldest = !with.oldest,
+                |with| &mut with.oldest,
             ))
             .child(chip(
                 "right-pane.search.no-bots",
                 t!("pane-search-no-bots"),
                 LucideIcon::BotOff,
-                with.no_bots,
-                |with| with.no_bots = !with.no_bots,
+                |with| &mut with.no_bots,
             ))
             .child(chip(
                 "right-pane.search.per-thread",
                 t!("pane-search-per-thread"),
                 LucideIcon::ListCollapse,
-                with.per_thread,
-                |with| with.per_thread = !with.per_thread,
+                |with| &mut with.per_thread,
             ))
-            .when(hidden > 0, |row| {
-                row.child(
-                    div()
-                        .pl(theme.space(1.))
-                        .muted(&theme)
-                        .child(t!("pane-search-with-hidden", count = hidden)),
-                )
-            })
+            .children((hidden > 0).then(|| note(t!("pane-search-with-hidden", count = hidden))))
             // Only loaded results turn around: older ones may wait below.
-            .when(with.oldest && more, |row| {
-                row.child(
-                    div()
-                        .pl(theme.space(1.))
-                        .muted(&theme)
-                        .child(t!("pane-search-oldest-loaded")),
-                )
-            })
+            .children((with.oldest && more).then(|| note(t!("pane-search-oldest-loaded"))))
     }
 
     /// Messages and Files, with their counts, once a search found files
@@ -4717,19 +4525,12 @@ impl RightPaneView {
         files: Option<&[FoundFile]>,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let theme = UiTheme::read(cx).clone();
         match files {
             None if self.offline => {
                 let (title, text) = crate::offline::pane_empty("files");
                 style::centered_empty(LucideIcon::WifiOff, title, text, cx).into_any_element()
             }
-            None => div()
-                .flex_1()
-                .px(theme.space(4.))
-                .py(theme.space(3.))
-                .muted(&theme)
-                .child(t!("pane-loading"))
-                .into_any_element(),
+            None => loading_note(UiTheme::read(cx)),
             Some([]) => style::centered_empty(
                 LucideIcon::Paperclip,
                 t!("pane-files-empty"),
@@ -4756,7 +4557,6 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let theme = UiTheme::read(cx).clone();
-        let view = cx.entity().downgrade();
         let kind = self
             .file_kind
             .read(cx)
@@ -4769,15 +4569,17 @@ impl RightPaneView {
         let typed = (!with_channel)
             .then(|| self.list_filter.read(cx).value().trim().to_lowercase())
             .filter(|typed| !typed.is_empty());
-        let shown: Vec<&FoundFile> = files
+        let shown: Vec<FoundFile> = files
             .iter()
-            .filter(|found| kind.matches(&found.file.name))
             .filter(|found| {
-                typed
-                    .as_ref()
-                    .is_none_or(|typed| listed_matches(&found.file.name.to_lowercase(), typed))
+                let name = &found.file.name;
+                kind.matches(name)
+                    && typed
+                        .as_ref()
+                        .is_none_or(|typed| listed_matches(&name.to_lowercase(), typed))
+                    && author.as_ref().is_none_or(|author| found.author == *author)
             })
-            .filter(|found| author.as_ref().is_none_or(|author| found.author == *author))
+            .cloned()
             .collect();
         let filter = row(&theme, 2.)
             .px(theme.space(4.))
@@ -4801,154 +4603,109 @@ impl RightPaneView {
             .child(div().w(theme.space(44.)).child(
                 crate::ui::select::Select::new(&self.file_kind).aria_label(t!("pane-file-kind")),
             ));
-        let empty = shown.is_empty().then(|| {
-            div()
-                .py(theme.space(6.))
-                .text_center()
-                .text(style::UI, theme.colors.muted_foreground, &theme)
-                .child(t!("pane-file-kind-none"))
-        });
         let files_key: FilesKey = (
             with_channel,
             self.file_author.clone(),
             typed.as_deref().map(|s| SharedString::from(s.to_owned())),
         );
-        let shown_files: std::rc::Rc<Vec<FoundFile>> =
-            std::rc::Rc::new(shown.into_iter().cloned().collect());
-        if shown_files.is_empty() {
-            return v_flex()
-                .id("right-pane.search.files")
-                .fill_h()
-                .py(theme.space(2.))
-                .child(filter.flex_shrink_0())
-                .children(empty)
-                .into_any_element();
-        }
-        let files_list = {
-            let mut slot = self.files_state.borrow_mut();
-            if slot.0 != files_key {
-                slot.0 = files_key;
-                slot.1.reset(shown_files.len());
-            } else {
-                fit_list(&slot.1, shown_files.len());
-            }
-            slot.1.clone()
-        };
-        let total_files = shown_files.len();
-        let bottom_pad = theme.space(2.);
-        v_flex()
+        let pane = v_flex()
             .id("right-pane.search.files")
             .fill_h()
             .pt(theme.space(2.))
-            .child(filter.flex_shrink_0())
-            .child(
-                gpui_kit::list(files_list, move |index, _, cx| {
-                    let Some(found) = shown_files.get(index) else {
-                        return div().into_any_element();
-                    };
-                    let view = view.clone();
-                    let theme = theme.clone();
-                    let channel = place_label(&found.channel_name, found.direct).to_string();
-                    let (jump_channel, jump_post) =
-                        (found.channel_id.clone(), found.post_id.clone());
-                    let (jump_view, image_view, file_view) =
-                        (view.clone(), view.clone(), view.clone());
-                    let image_files = vec![found.file.clone()];
-                    let caption: SharedString = format!("{} · {}", found.author, found.day).into();
-                    let (author_view, author) = (view.clone(), found.author.clone());
+            .child(filter.flex_shrink_0());
+        if shown.is_empty() {
+            return pane
+                .pb(theme.space(2.))
+                .child(
                     div()
-                        .pb(theme.space(2.))
-                        .mb(theme.space(2.))
-                        .border_b(style::hairline())
-                        .border_color(theme.colors.border)
-                        .child(
-                            row(&theme, 2.)
-                                .px(theme.space(4.))
-                                .pb(theme.space(1.))
-                                .justify_between()
-                                .child(
-                                    row(&theme, 1.)
-                                        .min_w_0()
-                                        .muted(&theme)
-                                        .when(with_channel, |line| {
-                                            line.child(
-                                                div().flex_shrink_0().child(format!("{channel} ·")),
-                                            )
-                                        })
-                                        // Their name narrows the list to their
-                                        // files (#1790).
-                                        .child(
-                                            link_xs(
-                                                id!(
-                                                    "right-pane.search.files.{}.author",
-                                                    found.file.id
-                                                ),
-                                                found.author.clone(),
-                                            )
-                                            .aria_label(t!(
-                                                "pane-files-only-from",
-                                                name = found.author.to_string()
-                                            ))
-                                            .on_click(
-                                                move |_, _, cx| {
-                                                    let author = author.clone();
-                                                    author_view
-                                                        .update(cx, |this, cx| {
-                                                            this.file_author = Some(author);
-                                                            cx.notify();
-                                                        })
-                                                        .ok();
-                                                },
-                                            ),
-                                        )
-                                        .child(one_line(format!("· {}", found.day))),
-                                )
-                                .child(
-                                    link_xs(
-                                        id!("right-pane.search.files.{}.jump", found.file.id),
-                                        t!("pane-jump"),
-                                    )
-                                    .on_click(
-                                        move |_, _, cx| {
-                                            let event = RightPaneEvent::Jump {
-                                                channel: jump_channel.clone(),
-                                                post: jump_post.clone(),
-                                            };
-                                            jump_view.update(cx, |_, cx| cx.emit(event)).ok();
-                                        },
-                                    ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .px(theme.space(4.))
-                                .child(crate::attachments::listed_file(
-                                    id!("right-pane.search.files.{}", found.file.id),
-                                    &found.file,
-                                    move |window, cx| {
-                                        let (files, caption) =
-                                            (image_files.clone(), caption.clone());
-                                        image_view
-                                            .update(cx, |this, cx| {
-                                                this.open_images(&files, caption, 0, window, cx)
-                                            })
-                                            .ok();
-                                    },
-                                    move |file, _, cx| {
-                                        file_view
-                                            .update(cx, |_, cx| {
-                                                cx.emit(PostEvent::OpenFile(file).into())
-                                            })
-                                            .ok();
-                                    },
-                                    cx,
-                                )),
-                        )
-                        .when(index + 1 == total_files, |item| item.pb(bottom_pad))
-                        .into_any_element()
-                })
-                .fill_h(),
+                        .py(theme.space(6.))
+                        .text_center()
+                        .text(style::UI, theme.colors.muted_foreground, &theme)
+                        .child(t!("pane-file-kind-none")),
+                )
+                .into_any_element();
+        }
+        let total = shown.len();
+        let files_list = list_for(&self.files_state, files_key, total);
+        let bottom_pad = theme.space(2.);
+        let rows = cx.processor(move |_, index: usize, _, cx| {
+            let Some(found) = shown.get(index) else {
+                return div().into_any_element();
+            };
+            let file = &found.file;
+            let author = found.author.clone();
+            // Their name narrows the list to their files (#1790).
+            let only_from = link_xs(
+                id!("right-pane.search.files.{}.author", file.id),
+                author.clone(),
             )
+            .aria_label(t!("pane-files-only-from", name = author.to_string()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.file_author = Some(author.clone());
+                cx.notify();
+            }));
+            let jump = link_xs(
+                id!("right-pane.search.files.{}.jump", file.id),
+                t!("pane-jump"),
+            )
+            .on_click(sends(
+                RightPaneEvent::Jump {
+                    channel: found.channel_id.clone(),
+                    post: found.post_id.clone(),
+                },
+                cx,
+            ));
+            let place = place_label(&found.channel_name, found.direct);
+            let place = with_channel.then(|| div().flex_shrink_0().child(format!("{place} ·")));
+            let caption: SharedString = format!("{} · {}", found.author, found.day).into();
+            let image_files = vec![file.clone()];
+            let (image_view, file_view) = (cx.weak_entity(), cx.weak_entity());
+            div()
+                .pb(theme.space(2.))
+                .mb(theme.space(2.))
+                .border_b(style::hairline())
+                .border_color(theme.colors.border)
+                .child(
+                    row(&theme, 2.)
+                        .px(theme.space(4.))
+                        .pb(theme.space(1.))
+                        .justify_between()
+                        .child(
+                            row(&theme, 1.)
+                                .min_w_0()
+                                .muted(&theme)
+                                .children(place)
+                                .child(only_from)
+                                .child(one_line(format!("· {}", found.day))),
+                        )
+                        .child(jump),
+                )
+                .child(
+                    div()
+                        .px(theme.space(4.))
+                        .child(crate::attachments::listed_file(
+                            id!("right-pane.search.files.{}", file.id),
+                            file,
+                            move |window, cx| {
+                                image_view
+                                    .update(cx, |this, cx| {
+                                        let caption = caption.clone();
+                                        this.open_images(&image_files, caption, 0, window, cx)
+                                    })
+                                    .ok();
+                            },
+                            move |file, _, cx| {
+                                file_view
+                                    .update(cx, |_, cx| cx.emit(PostEvent::OpenFile(file).into()))
+                                    .ok();
+                            },
+                            cx,
+                        )),
+                )
+                .when(index + 1 == total, |item| item.pb(bottom_pad))
+                .into_any_element()
+        });
+        pane.child(gpui_kit::list(files_list, rows).fill_h())
             .into_any_element()
     }
 
@@ -4960,21 +4717,10 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let theme = UiTheme::read(cx).clone();
-        if versions.is_empty() {
-            return div()
-                .flex_1()
-                .px(theme.space(4.))
-                .py(theme.space(3.))
-                .muted(&theme)
-                .child(t!("pane-loading"))
-                .into_any_element();
-        }
+        let Some(current) = versions.first().map(|item| &item.post) else {
+            return loading_note(&theme);
+        };
         let view = cx.entity().downgrade();
-        let current = versions.first().map(|item| item.post.id.clone());
-        let current_body = versions
-            .first()
-            .map(|item| item.post.body.clone())
-            .unwrap_or_default();
         div()
             .id("right-pane.edit-history")
             .fill_h()
@@ -4987,24 +4733,16 @@ impl RightPaneView {
                     t!("pane-earlier-version")
                 };
                 let restore = (index > 0).then(|| {
-                    let (view, post, text, current) = (
-                        view.clone(),
-                        current.clone().unwrap_or_default(),
-                        item.post.body.clone(),
-                        current_body.clone(),
-                    );
+                    let event = RightPaneEvent::RestoreVersion {
+                        post: current.id.clone(),
+                        text: item.post.body.clone(),
+                        current: current.body.clone(),
+                    };
                     link_xs(
                         id!("right-pane.edit-history.{index}.restore"),
                         t!("pane-restore"),
                     )
-                    .on_click(move |_, _, cx| {
-                        let event = RightPaneEvent::RestoreVersion {
-                            post: post.clone(),
-                            text: text.clone(),
-                            current: current.clone(),
-                        };
-                        view.update(cx, |_, cx| cx.emit(event)).ok();
-                    })
+                    .on_click(sends(event.clone(), cx))
                 });
                 // An earlier version against the one that replaced it.
                 let newer = index
@@ -5127,8 +4865,6 @@ impl RightPaneView {
             .into_any_element()
     }
 
-    /// Saved, pinned and mention listings: each post under a caption with
-    /// its channel and a Jump link, separated by hairlines.
     /// Under a listed root with replies: how many, opening its thread
     /// with a way back, and Follow, as Mattermost's lists show them.
     fn listed_replies(
@@ -5184,21 +4920,15 @@ impl RightPaneView {
     /// Shows a listed root as followed or not at once; the server has the
     /// last word the next time the listing loads.
     fn set_listed_following(&mut self, root: &str, following: bool, cx: &mut Context<Self>) {
-        let posts: &mut [ListedPost] = match self.content.as_mut() {
+        let posts = match self.content.as_mut() {
             Some(RightPaneContent::Search(model)) => &mut model.results,
-            Some(
-                RightPaneContent::Pinned { posts, .. }
-                | RightPaneContent::Saved(posts)
-                | RightPaneContent::Mentions(posts)
-                | RightPaneContent::Unreads(posts)
-                | RightPaneContent::EditHistory(posts),
-            ) => posts,
-            _ => return,
+            Some(content) => match content.listed_mut() {
+                Some(posts) => posts,
+                None => return,
+            },
+            None => return,
         };
-        for listed in posts
-            .iter_mut()
-            .filter(|listed| listed.post.id.as_ref() == root)
-        {
+        for listed in posts.iter_mut().filter(|listed| listed.post.id == root) {
             if let Some(summary) = listed.post.replies.as_mut() {
                 summary.following = following;
             }
@@ -5208,25 +4938,13 @@ impl RightPaneView {
 
     /// The mentions the filters let through, and whether any filter is set.
     fn filtered_mentions(&self, posts: &[ListedPost], cx: &App) -> (Vec<ListedPost>, bool) {
-        let date = self
-            .mention_date
-            .read(cx)
-            .value()
-            .and_then(|id| {
-                MentionDate::ALL
-                    .into_iter()
-                    .find(|date| date.id() == id.as_ref())
-            })
+        let date = self.mention_date.read(cx).value();
+        let date = date
+            .and_then(|id| MentionDate::of_id(id))
             .unwrap_or(MentionDate::Any);
-        let kind = self
-            .mention_type
-            .read(cx)
-            .value()
-            .and_then(|id| {
-                MentionType::ALL
-                    .into_iter()
-                    .find(|kind| kind.id() == id.as_ref())
-            })
+        let kind = self.mention_type.read(cx).value();
+        let kind = kind
+            .and_then(|id| MentionType::of_id(id))
             .unwrap_or(MentionType::All);
         let since = date.since(&crate::clock::now());
         let shown = posts
@@ -5248,26 +4966,19 @@ impl RightPaneView {
     /// header when they come `first`, with no tabs above them.
     fn mention_filters(&self, first: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let label = t!("pane-search-no-bots");
-        let no_bots = crate::ui::toggle::Toggle::new("right-pane.mentions.no-bots")
-            .variant(crate::ui::toggle::ToggleVariant::Outline)
-            .pressed(self.mention_no_bots)
-            .aria_label(label.clone())
-            .on_change(cx.listener(move |this, _, _, cx| {
-                this.mention_no_bots = !this.mention_no_bots;
-                let no_bots = this.mention_no_bots;
-                crate::settings::change(cx, |settings| settings.search_no_bots = no_bots);
-                cx.notify();
-            }))
-            .child(
-                row(&theme, 1.5)
-                    .child(
-                        lucide(LucideIcon::BotOff)
-                            .size(px(14.))
-                            .text_color(theme.colors.muted_foreground),
-                    )
-                    .child(label),
-            );
+        let no_bots = filter_toggle(
+            "right-pane.mentions.no-bots",
+            t!("pane-search-no-bots"),
+            LucideIcon::BotOff,
+            self.mention_no_bots,
+            &theme,
+        )
+        .on_change(cx.listener(move |this, _, _, cx| {
+            this.mention_no_bots = !this.mention_no_bots;
+            let no_bots = this.mention_no_bots;
+            crate::settings::change(cx, |settings| settings.search_no_bots = no_bots);
+            cx.notify();
+        }));
         div()
             .px(theme.space(4.))
             .pt(theme.space(if first { 3. } else { 1. }))
@@ -5292,24 +5003,17 @@ impl RightPaneView {
     /// The Unreads list's filter field and its Mentions toggle (#1859).
     fn unreads_filters(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let label = t!("pane-unreads-mentions");
-        let mentions = crate::ui::toggle::Toggle::new("right-pane.unreads.mentions")
-            .variant(crate::ui::toggle::ToggleVariant::Outline)
-            .pressed(self.unreads_mentions)
-            .aria_label(label.clone())
-            .on_change(cx.listener(move |this, _, _, cx| {
-                this.unreads_mentions = !this.unreads_mentions;
-                cx.notify();
-            }))
-            .child(
-                row(&theme, 1.5)
-                    .child(
-                        lucide(LucideIcon::AtSign)
-                            .size(px(14.))
-                            .text_color(theme.colors.muted_foreground),
-                    )
-                    .child(label),
-            );
+        let mentions = filter_toggle(
+            "right-pane.unreads.mentions",
+            t!("pane-unreads-mentions"),
+            LucideIcon::AtSign,
+            self.unreads_mentions,
+            &theme,
+        )
+        .on_change(cx.listener(move |this, _, _, cx| {
+            this.unreads_mentions = !this.unreads_mentions;
+            cx.notify();
+        }));
         row(&theme, 2.)
             .px(theme.space(4.))
             .py(theme.space(1.))
@@ -5384,6 +5088,8 @@ impl RightPaneView {
         (shown, true)
     }
 
+    /// Saved, pinned and mention listings: each post under a caption with
+    /// its channel and a Jump link, separated by hairlines.
     fn listing(
         &self,
         id: &'static str,
@@ -5396,13 +5102,7 @@ impl RightPaneView {
         // A filter that matches nothing says so, loading or offline.
         let filtered = empty.0 == LucideIcon::Funnel;
         if items.is_empty() && self.loading && !filtered {
-            return div()
-                .flex_1()
-                .px(theme.space(4.))
-                .py(theme.space(3.))
-                .muted(&theme)
-                .child(t!("pane-loading"))
-                .into_any_element();
+            return loading_note(&theme);
         }
         if items.is_empty() && self.offline && !filtered {
             let (title, text) = crate::offline::pane_empty(id.rsplit('.').next().unwrap_or(id));
@@ -5413,188 +5113,164 @@ impl RightPaneView {
         }
         let total = items.len() + usize::from(more.is_some());
         let listing_key: ListingKey = (id, items.first().map(|item| item.post.id.clone()));
-        let list = {
-            let mut slot = self.listing_state.borrow_mut();
-            if slot.0 != listing_key {
-                slot.0 = listing_key;
-                slot.1.reset(total);
-            } else {
-                fit_list(&slot.1, total);
-            }
-            slot.1.clone()
-        };
-        let items_rc: std::rc::Rc<Vec<ListedPost>> = std::rc::Rc::new(items.to_vec());
-        let view = cx.entity().downgrade();
+        let list = list_for(&self.listing_state, listing_key, total);
+        let items = items.to_vec();
         let pad_y = theme.space(2.);
-        let image_width = self.inline_image_width(cx);
+        let rows = cx.processor(move |this, index, _, cx| {
+            let row = match items.get(index) {
+                Some(item) => this.listed_row(id, item, cx),
+                None => {
+                    let loading = more.unwrap_or(false);
+                    let label = if loading {
+                        t!("pane-search-loading-more")
+                    } else {
+                        t!("pane-search-more")
+                    };
+                    div().px(theme.space(4.)).pb(pad_y).child(
+                        outline_sm(id!("{id}.more"), label)
+                            .w_full()
+                            .disabled(loading)
+                            .on_click(sends(RightPaneEvent::SearchMore, cx)),
+                    )
+                }
+            };
+            row.when(index == 0, |row| row.pt(pad_y))
+                .when(index + 1 == total, |row| row.pb(pad_y))
+                .into_any_element()
+        });
         div()
             .id(id)
             .fill_h()
-            .child(
-                gpui_kit::list(
-                    list,
-                    cx.processor(move |this, index, _, cx| {
-                        if let Some(loading) = more.filter(|_| index == items_rc.len()) {
-                            return div()
-                                .px(theme.space(4.))
-                                .pb(pad_y)
-                                .when(index == 0, |item| item.pt(pad_y))
-                                .child(
-                                    outline_sm(
-                                        id!("{id}.more"),
-                                        if loading {
-                                            t!("pane-search-loading-more")
-                                        } else {
-                                            t!("pane-search-more")
-                                        },
-                                    )
-                                    .w_full()
-                                    .disabled(loading)
-                                    .on_click(cx.listener(
-                                        |_, _, _, cx| cx.emit(RightPaneEvent::SearchMore),
-                                    )),
-                                )
-                                .into_any_element();
-                        }
-                        let Some(item) = items_rc.get(index) else {
-                            return div().into_any_element();
-                        };
-                        let view = view.clone();
-                        let theme = theme.clone();
-                        let listing_menus = crate::interactive::Menus::default();
-                        let channel = own_place(item, cx);
-                        let tag_dot = crate::user_notes::tag_dot(&item.channel_id, cx);
-                        let (jump_channel, jump_post) =
-                            (item.channel_id.clone(), item.post.id.clone());
-                        let jump_view = view.clone();
-                        let saved = id == "right-pane.saved";
-                        let later = (id == "right-pane.mentions"
-                            && crate::thread_snooze::editable(cx)
-                            && !crate::saved_done::mention_done(&item.post.id, cx))
-                        .then(|| Self::mention_later(id, &item.post, cx));
-                        let mark = if id == "right-pane.mentions" {
-                            crate::saved_done::editable(cx)
-                                .then(|| Self::mention_mark(id, &item.post, cx).into_any_element())
-                        } else {
-                            (saved && crate::saved_done::editable(cx))
-                                .then(|| Self::saved_mark(id, &item.post.id, cx).into_any_element())
-                        };
-                        // A do-by date on a saved message still to do (#1742).
-                        let due_button = (saved
-                            && crate::user_notes::editable(cx)
-                            && !crate::saved_done::done(&item.post.id, cx))
-                        .then(|| Self::due_button(id, &item.post.id, cx));
-                        let note_key = crate::user_notes::saved_key(&item.post.id);
-                        let note = saved
-                            .then(|| crate::user_notes::note(&note_key, cx))
-                            .flatten();
-                        let note_button = (saved && crate::user_notes::editable(cx)).then(|| {
-                            let (key, author) = (note_key.clone(), item.post.author.clone());
-                            link_xs(
-                                id!("{id}.{}.note", item.post.id),
-                                if note.is_some() {
-                                    t!("pane-saved-note-edit")
-                                } else {
-                                    t!("pane-saved-note-add")
-                                },
-                            )
-                            .on_click(move |_, window, cx| {
-                                crate::user_notes::edit(
-                                    key.clone().into(),
-                                    author.clone(),
-                                    window,
-                                    cx,
-                                )
-                            })
-                        });
-                        div()
-                            .pb(theme.space(2.))
-                            .mb(theme.space(2.))
-                            .border_b(style::hairline())
-                            .border_color(theme.colors.border)
-                            .child(
-                                style::row(&theme, 2.)
-                                    .px(theme.space(4.))
-                                    .pb(theme.space(1.))
-                                    .justify_between()
-                                    .children(tag_dot)
-                                    .child(div().fill_w().truncate().muted(&theme).child(
-                                        if channel.is_empty() {
-                                            item.post.day.to_string()
-                                        } else {
-                                            format!("{channel} · {}", item.post.day)
-                                        },
-                                    ))
-                                    .child(
-                                        style::row(&theme, 3.)
-                                            .flex_shrink_0()
-                                            .children(due_button)
-                                            .children(note_button)
-                                            .children(later)
-                                            .children(mark)
-                                            .child(
-                                                link_xs(
-                                                    id!("{id}.{}.jump", item.post.id),
-                                                    t!("pane-jump"),
-                                                )
-                                                .on_click(move |_, _, cx| {
-                                                    let event = RightPaneEvent::Jump {
-                                                        channel: jump_channel.clone(),
-                                                        post: jump_post.clone(),
-                                                    };
-                                                    jump_view
-                                                        .update(cx, |_, cx| cx.emit(event))
-                                                        .ok();
-                                                }),
-                                            ),
-                                    ),
-                            )
-                            .children(note.map(|note| {
-                                style::row(&theme, 1.5)
-                                    .mx(theme.space(4.))
-                                    .mb(theme.space(1.))
-                                    .muted(&theme)
-                                    .child(muted_icon(
-                                        LucideIcon::StickyNote,
-                                        metrics::ICON_TINY,
-                                        &theme,
-                                    ))
-                                    .child(div().min_w_0().child(note))
-                            }))
-                            .child(Self::post_row(
-                                &view,
-                                &Post {
-                                    continues: false,
-                                    ..item.post.clone()
-                                },
-                                true,
-                                MessageHighlight::None,
-                                // Cards show as in Mattermost's lists: a permalink's
-                                // preview, attachments, link previews. Their menus
-                                // keep no state here.
-                                (
-                                    (false, false),
-                                    None,
-                                    Some(&listing_menus),
-                                    false,
-                                    image_width,
-                                ),
-                                (this.author_of(&item.post.author), None),
-                                cx,
-                            ))
-                            .children(
-                                item.post.replies.as_ref().map(|summary| {
-                                    Self::listed_replies(&item.post.id, summary, cx)
-                                }),
-                            )
-                            .when(index == 0, |row| row.pt(pad_y))
-                            .when(index + 1 == total, |row| row.pb(pad_y))
-                            .into_any_element()
-                    }),
-                )
-                .size_full(),
-            )
+            .child(gpui_kit::list(list, rows).size_full())
             .into_any_element()
+    }
+
+    /// One post of the listing `id`: its channel and day with what can be
+    /// done about it, the post, and its replies.
+    fn listed_row(
+        &self,
+        id: &'static str,
+        item: &ListedPost,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        let theme = UiTheme::read(cx).clone();
+        let channel = own_place(item, cx);
+        let place = if channel.is_empty() {
+            item.post.day.to_string()
+        } else {
+            format!("{channel} · {}", item.post.day)
+        };
+        let note = (id == "right-pane.saved")
+            .then(|| crate::user_notes::note(&crate::user_notes::saved_key(&item.post.id), cx))
+            .flatten();
+        let jump = RightPaneEvent::Jump {
+            channel: item.channel_id.clone(),
+            post: item.post.id.clone(),
+        };
+        let jump = link_xs(id!("{id}.{}.jump", item.post.id), t!("pane-jump"))
+            .on_click(sends(jump.clone(), cx));
+        let actions = Self::listed_actions(id, &item.post, note.is_some(), cx);
+        div()
+            .pb(theme.space(2.))
+            .mb(theme.space(2.))
+            .border_b(style::hairline())
+            .border_color(theme.colors.border)
+            .child(
+                style::row(&theme, 2.)
+                    .px(theme.space(4.))
+                    .pb(theme.space(1.))
+                    .justify_between()
+                    .children(crate::user_notes::tag_dot(&item.channel_id, cx))
+                    .child(div().fill_w().truncate().muted(&theme).child(place))
+                    .child(
+                        style::row(&theme, 3.)
+                            .flex_shrink_0()
+                            .children(actions)
+                            .child(jump),
+                    ),
+            )
+            .children(note.map(|note| {
+                let icon = muted_icon(LucideIcon::StickyNote, metrics::ICON_TINY, &theme);
+                style::row(&theme, 1.5)
+                    .mx(theme.space(4.))
+                    .mb(theme.space(1.))
+                    .muted(&theme)
+                    .child(icon)
+                    .child(div().min_w_0().child(note))
+            }))
+            .child(Self::post_row(
+                &cx.entity().downgrade(),
+                &Post {
+                    continues: false,
+                    ..item.post.clone()
+                },
+                true,
+                MessageHighlight::None,
+                // Cards show as in Mattermost's lists: a permalink's
+                // preview, attachments, link previews. Their menus
+                // keep no state here.
+                (
+                    (false, false),
+                    None,
+                    Some(&crate::interactive::Menus::default()),
+                    false,
+                    self.inline_image_width(cx),
+                ),
+                (self.author_of(&item.post.author), None),
+                cx,
+            ))
+            .children(
+                item.post
+                    .replies
+                    .as_ref()
+                    .map(|summary| Self::listed_replies(&item.post.id, summary, cx)),
+            )
+    }
+
+    /// What a saved message or a mention offers before Jump: a do-by date
+    /// while it is still to do (#1742) and a note, or Later; then Done.
+    fn listed_actions(
+        id: &str,
+        post: &Post,
+        noted: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui_kit::AnyElement> {
+        use crate::{saved_done, user_notes};
+        let mut actions = Vec::new();
+        match id {
+            "right-pane.saved" => {
+                if user_notes::editable(cx) {
+                    if !saved_done::done(&post.id, cx) {
+                        actions.push(Self::due_button(id, &post.id, cx).into_any_element());
+                    }
+                    let (key, author) = (user_notes::saved_key(&post.id), post.author.clone());
+                    let label = if noted {
+                        t!("pane-saved-note-edit")
+                    } else {
+                        t!("pane-saved-note-add")
+                    };
+                    let edit = link_xs(id!("{id}.{}.note", post.id), label).on_click(
+                        move |_, window, cx| {
+                            user_notes::edit(key.clone().into(), author.clone(), window, cx)
+                        },
+                    );
+                    actions.push(edit.into_any_element());
+                }
+                if saved_done::editable(cx) {
+                    actions.push(Self::saved_mark(id, &post.id, cx).into_any_element());
+                }
+            }
+            "right-pane.mentions" => {
+                if crate::thread_snooze::editable(cx) && !saved_done::mention_done(&post.id, cx) {
+                    actions.push(Self::mention_later(id, post, cx).into_any_element());
+                }
+                if saved_done::editable(cx) {
+                    actions.push(Self::mention_mark(id, post, cx).into_any_element());
+                }
+            }
+            _ => {}
+        }
+        actions
     }
 
     /// The Search listing: the field, a hint about modifiers, then the
@@ -5602,13 +5278,12 @@ impl RightPaneView {
     fn search(&self, model: &SearchModel, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
-        let (recent, pinned) = {
-            let settings = crate::settings::get(cx);
-            (
-                settings.recent_searches.clone(),
-                settings.pinned_searches.clone(),
-            )
-        };
+        let settings = crate::settings::get(cx);
+        let recent = settings.recent_searches.clone();
+        let pinned = settings.pinned_searches.clone();
+        let hide_muted = settings.search_hide_muted;
+        // The Messages tab is open, or no files were found.
+        let messages = !self.search_files_tab || model.files.is_empty();
         let scope = model
             .all_teams
             .map(|all| self.search_scope(all, model.query.clone(), cx));
@@ -5618,10 +5293,7 @@ impl RightPaneView {
             .filter(|_| !model.query.trim().is_empty())
             .map(|today| self.date_presets(&model.query, today, cx));
         let shortcuts = (model.query.is_empty() && self.suggestions.is_empty()).then(|| {
-            let filter = |id: &'static str,
-                          label: SharedString,
-                          prefix: &'static str,
-                          cx: &mut Context<Self>| {
+            let filter = |id: &'static str, label: SharedString, prefix: &'static str| {
                 outline_sm(id, label).on_click(cx.listener(move |this, _, window, cx| {
                     let current = this.search.read(cx).value().trim_end().to_string();
                     let text = if current.is_empty() {
@@ -5645,17 +5317,11 @@ impl RightPaneView {
                     "right-pane.search-from",
                     t!("pane-search-from"),
                     "from:",
-                    cx,
                 ))
-                .child(filter(
-                    "right-pane.search-in",
-                    t!("pane-search-in"),
-                    "in:",
-                    cx,
-                ))
+                .child(filter("right-pane.search-in", t!("pane-search-in"), "in:"))
                 .child(
                     outline_sm("right-pane.search-mine", t!("pane-search-mine"))
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(RightPaneEvent::SearchMine))),
+                        .on_click(sends(RightPaneEvent::SearchMine, cx)),
                 )
         });
         let body = if model.query.is_empty() && !(recent.is_empty() && pinned.is_empty()) {
@@ -5670,27 +5336,38 @@ impl RightPaneView {
             )
             .into_any_element()
         } else if model.searching {
-            div()
-                .flex_1()
-                .px(theme.space(4.))
-                .py(theme.space(3.))
-                .text(style::META, muted, &theme)
-                .child(t!("pane-searching", query = model.query.to_string()))
-                .into_any_element()
+            waiting_note(
+                t!("pane-searching", query = model.query.to_string()),
+                &theme,
+            )
         } else {
             v_flex()
                 .fill_h()
                 .when(!model.files.is_empty(), |body| {
                     body.child(self.search_tabs(model, cx))
                 })
-                .when(self.search_files_tab && !model.files.is_empty(), |body| {
-                    body.child(self.found_files(&model.files, true, cx))
-                })
-                .when(!self.search_files_tab || model.files.is_empty(), |body| {
-                    self.search_messages(body, model, cx)
+                .map(|body| match messages {
+                    true => self.search_messages(body, model, cx),
+                    false => body.child(self.found_files(&model.files, true, cx)),
                 })
                 .into_any_element()
         };
+        let with = self.search_with;
+        let active = [
+            with.files,
+            with.links,
+            with.oldest,
+            with.no_bots,
+            with.per_thread,
+            self.search_channel.is_some(),
+            !model.muted.is_empty() && hide_muted,
+        ];
+        let active = active.into_iter().filter(|on| *on).count();
+        let filters = style::filters("search.filters", self.filters_open, active, &theme)
+            .on_change(cx.listener(|this, &open, _, cx| {
+                this.filters_open = open;
+                cx.notify();
+            }));
         v_flex()
             .fill_h()
             .child(
@@ -5718,51 +5395,17 @@ impl RightPaneView {
                                     ghost_icon("right-pane.search-reset", t!("pane-search-reset"))
                                         .child(glyph(LucideIcon::X, 16., muted, &theme))
                                         .on_click(cx.listener(|this, _, window, cx| {
-                                            this.search
-                                                .update(cx, |input, cx| input.focus(window, cx));
+                                            let search = this.search.clone();
+                                            search.update(cx, |input, cx| input.focus(window, cx));
                                             this.suggestions.clear();
                                             this.suggestion_at = None;
-                                            cx.emit(
-                                                RightPaneEvent::Search(SharedString::default()),
-                                            );
+                                            cx.emit(RightPaneEvent::Search("".into()));
                                         })),
                                 )
                             })
-                            .when(
-                                !model.results.is_empty()
-                                    && (!self.search_files_tab || model.files.is_empty()),
-                                |row| {
-                                    let with = self.search_with;
-                                    let muted = !model.muted.is_empty()
-                                        && crate::settings::get(cx).search_hide_muted;
-                                    let active = [
-                                        with.files,
-                                        with.links,
-                                        with.oldest,
-                                        with.no_bots,
-                                        with.per_thread,
-                                        self.search_channel.is_some(),
-                                        muted,
-                                    ]
-                                    .into_iter()
-                                    .filter(|on| *on)
-                                    .count();
-                                    row.child(
-                                        style::filters(
-                                            "search.filters",
-                                            self.filters_open,
-                                            active,
-                                            &theme,
-                                        )
-                                        .on_change(
-                                            cx.listener(|this, &open, _, cx| {
-                                                this.filters_open = open;
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    )
-                                },
-                            ),
+                            .when(!model.results.is_empty() && messages, |row| {
+                                row.child(filters)
+                            }),
                     )
                     .when(!self.suggestions.is_empty(), |field| {
                         field.child(self.suggestion_list(cx))
@@ -5814,7 +5457,6 @@ impl RightPaneView {
                         )
                     })
                     .child({
-                        use crate::ui::tooltip::AnchoredTooltip as _;
                         ghost_icon(
                             "right-pane.saved.copy-checklist",
                             t!("pane-saved-copy-checklist"),
@@ -5822,9 +5464,7 @@ impl RightPaneView {
                         .disabled(!can_copy)
                         .child(muted_icon(LucideIcon::ListChecks, metrics::ICON, theme))
                         .on_click(cx.listener(move |pane, _, _, cx| pane.copy_checklist(cx)))
-                        .anchored_tooltip(|_, cx| {
-                            crate::ui::tooltip::text_tooltip(t!("pane-saved-copy-checklist"), cx)
-                        })
+                        .anchored_tooltip(|_, cx| text_tooltip(t!("pane-saved-copy-checklist"), cx))
                     }),
             )
     }
@@ -5873,7 +5513,6 @@ impl RightPaneView {
         }
     }
 
-    /// Done, or Undo on the Done tab, beside a saved message's Jump.
     /// "Do by" on a saved message (#1742): its date once set, in the
     /// warning tone when it has passed, and a menu of dates.
     fn due_button(
@@ -5892,7 +5531,6 @@ impl RightPaneView {
             None => t!("pane-saved-due"),
         };
         let late = due.is_some_and(|date| date < today);
-        let view = cx.entity().downgrade();
         let post = post_id.to_string();
         Button::new(id!("{id}.{post_id}.due"))
             .variant(ButtonVariant::Link)
@@ -5900,16 +5538,15 @@ impl RightPaneView {
             .when(late, |button| button.text_color(theme.colors.warning))
             .label(label)
             .opens_menu()
-            .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
-                let at = event.position();
-                let items = due_menu(&post, due, today);
-                view.update(cx, |this, cx| {
-                    this.open_menu(format!("due.{post}"), items, at, window, cx)
-                })
-                .ok();
-            })
+            .on_click(
+                cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
+                    let items = due_menu(&post, due, today);
+                    this.open_menu(format!("due.{post}"), items, event.position(), window, cx)
+                }),
+            )
     }
 
+    /// Done, or Undo on the Done tab, beside a saved message's Jump.
     fn saved_mark(id: &str, post_id: &SharedString, cx: &App) -> Button {
         let done = crate::saved_done::done(post_id, cx);
         let post = post_id.to_string();
@@ -6022,37 +5659,26 @@ impl RightPaneView {
     fn mention_mark(id: &str, post: &crate::channel::Post, cx: &App) -> impl IntoElement + use<> {
         let done = crate::saved_done::mention_done(&post.id, cx);
         let post_id = post.id.to_string();
-        let button = link_xs(
-            id!("{id}.{}.done", post.id),
-            if done {
-                t!("pane-saved-undo-done")
-            } else {
-                t!("pane-mentions-mark-done")
-            },
-        )
-        .aria_label(if done {
-            t!(
-                "pane-mentions-undo-done-label",
-                author = post.author.to_string()
+        let author = post.author.to_string();
+        let (label, spoken, tip) = if done {
+            (
+                t!("pane-saved-undo-done"),
+                t!("pane-mentions-undo-done-label", author = author),
+                t!("pane-mentions-undo-done-tip"),
             )
         } else {
-            t!(
-                "pane-mentions-mark-done-label",
-                author = post.author.to_string()
+            (
+                t!("pane-mentions-mark-done"),
+                t!("pane-mentions-mark-done-label", author = author),
+                t!("pane-mentions-mark-done-tip"),
             )
-        })
-        .on_click(move |_, _, cx| {
-            crate::saved_done::set_mentions(std::slice::from_ref(&post_id), !done, cx)
-        });
-        style::tipped(
-            id!("{id}.{}.done.tip", post.id),
-            if done {
-                t!("pane-mentions-undo-done-tip")
-            } else {
-                t!("pane-mentions-mark-done-tip")
-            },
-            button,
-        )
+        };
+        let button = link_xs(id!("{id}.{}.done", post.id), label)
+            .aria_label(spoken)
+            .on_click(move |_, _, cx| {
+                crate::saved_done::set_mentions(std::slice::from_ref(&post_id), !done, cx)
+            });
+        style::tipped(id!("{id}.{}.done.tip", post.id), tip, button)
     }
 
     /// Recent, Handled and Later in Recent mentions (#1638), once something
@@ -6202,19 +5828,13 @@ impl RightPaneView {
                 let run = with_date(query, &term);
                 Some(
                     Button::new(id!("right-pane.search.date.{preset:?}"))
-                        .variant(if on {
-                            ButtonVariant::Secondary
-                        } else {
-                            ButtonVariant::Outline
-                        })
+                        .variant(lit(on, ButtonVariant::Outline))
                         .size(ButtonSize::Sm)
                         // The date in use shows a tick as well as its fill (#2169).
                         .when(on, |chip| chip.child(date_tick(&theme)))
                         .label(preset.label())
                         .aria_label(t!("pane-search-date", date = preset.label().to_string()))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(RightPaneEvent::Search(run.clone().into()))
-                        })),
+                        .on_click(sends(RightPaneEvent::Search(run.clone().into()), cx)),
                 )
             }))
             .child({
@@ -6223,11 +5843,7 @@ impl RightPaneView {
                     && words.iter().any(|word| word.starts_with("before:"));
                 let query = query.clone();
                 Button::new("right-pane.search.date.between")
-                    .variant(if on {
-                        ButtonVariant::Secondary
-                    } else {
-                        ButtonVariant::Outline
-                    })
+                    .variant(lit(on, ButtonVariant::Outline))
                     .size(ButtonSize::Sm)
                     .when(on, |chip| chip.child(date_tick(&theme)))
                     .label(t!("search-between"))
@@ -6275,11 +5891,7 @@ impl RightPaneView {
                 .map(|(index, suggestion)| {
                     let insert = suggestion.insert.clone();
                     Button::new(id!("right-pane.search.suggestion.{index}"))
-                        .variant(if self.suggestion_at == Some(index) {
-                            ButtonVariant::Secondary
-                        } else {
-                            ButtonVariant::Ghost
-                        })
+                        .variant(lit(self.suggestion_at == Some(index), ButtonVariant::Ghost))
                         .w_full()
                         .justify_start()
                         .aria_label(t!(
@@ -6311,8 +5923,6 @@ impl RightPaneView {
         )
     }
 
-    /// The pinned searches, then the last ones, newest first, each one
-    /// click from running again and one more from (un)pinning (#1590).
     /// Opens a field in place of a pinned search's row to name it (#1884).
     fn start_naming(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
         let name = crate::settings::get(cx)
@@ -6339,147 +5949,53 @@ impl RightPaneView {
         cx.notify();
     }
 
+    /// The pinned searches, then the last ones, newest first, each one
+    /// click from running again and one more from (un)pinning (#1590).
     fn recent_searches(
         &self,
         recent: &[String],
         pinned: &[String],
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        use crate::ui::tooltip::AnchoredTooltip as _;
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
         let heading = |label: SharedString| div().text(style::LABEL, muted, &theme).child(label);
+        // A full pinned list takes no more (#1590).
         let full = pinned.len() >= crate::settings::PINNED_SEARCHES;
-        let names: Vec<Option<String>> = {
-            let settings = crate::settings::get(cx);
-            pinned
-                .iter()
-                .map(|query| settings.search_name(query).map(str::to_owned))
-                .collect()
-        };
-        let naming = self
-            .naming
-            .as_ref()
-            .map(|(query, input, _)| (query.clone(), input.clone()));
-        let row = |list: &str,
-                   index: usize,
-                   query: &String,
-                   is_pinned: bool,
-                   name: Option<String>,
-                   cx: &mut Context<Self>| {
-            let run: SharedString = query.clone().into();
-            let toggle = query.clone();
-            let rename = query.clone();
-            let editing = naming
-                .as_ref()
-                .filter(|(named, _)| is_pinned && named == query)
-                .map(|(_, input)| input.clone());
-            style::row(&theme, 1.)
-                .w_full()
-                .when_some(editing.clone(), |this, input| {
-                    this.child(
-                        div()
-                            .fill_w()
-                            .child(Input::new(&input).aria_label(t!("pane-search-name-label"))),
-                    )
-                })
-                .when(editing.is_none(), |this| {
-                    this.child(
-                        Button::new(id!("right-pane.{list}.{index}"))
-                            .variant(ButtonVariant::Ghost)
-                            .fill_w()
-                            .justify_start()
-                            .aria_label(t!("pane-recent-again", query = query.clone()))
-                            .child(
-                                style::row(&theme, 2.)
-                                    .min_w_0()
-                                    .child(glyph(
-                                        if is_pinned {
-                                            LucideIcon::Pin
-                                        } else {
-                                            LucideIcon::Clock
-                                        },
-                                        16.,
-                                        muted,
-                                        &theme,
-                                    ))
-                                    .map(|label| match &name {
-                                        // The name, then the query it runs (#1884).
-                                        Some(name) => label
-                                            .child(div().flex_shrink_0().child(name.clone()))
-                                            .child(one_line(query.clone()).text_color(muted)),
-                                        None => label.child(div().truncate().child(query.clone())),
-                                    }),
-                            )
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(RightPaneEvent::Search(run.clone()))
-                            })),
-                    )
-                })
-                .when(is_pinned && editing.is_none(), |this| {
-                    this.child(
-                        ghost_icon(
-                            id!("right-pane.{list}.{index}.name"),
-                            t!("pane-search-name"),
-                        )
-                        .child(glyph(LucideIcon::Pencil, 14., muted, &theme))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.start_naming(rename.clone(), window, cx)
-                        }))
-                        .anchored_tooltip(|_, cx| {
-                            crate::ui::tooltip::text_tooltip(t!("pane-search-name"), cx)
-                        }),
-                    )
-                })
-                // A full pinned list takes no more (#1590).
-                .when(is_pinned || !full, |this| {
-                    this.child({
-                        let tip = if is_pinned {
-                            t!("pane-search-unpin")
-                        } else {
-                            t!("pane-search-pin")
-                        };
-                        ghost_icon(
-                            id!("right-pane.{list}.{index}.pin"),
-                            if is_pinned {
-                                t!("pane-search-unpin")
-                            } else {
-                                t!("pane-search-pin")
-                            },
-                        )
-                        .child(glyph(
-                            if is_pinned {
-                                LucideIcon::PinOff
-                            } else {
-                                LucideIcon::Pin
-                            },
-                            14.,
-                            muted,
-                            &theme,
-                        ))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            let toggle = toggle.clone();
-                            crate::settings::change(cx, |settings| {
-                                settings.pin_search(&toggle, !is_pinned)
-                            });
-                            cx.notify();
-                        }))
-                        .anchored_tooltip(move |_, cx| {
-                            crate::ui::tooltip::text_tooltip(tip.clone(), cx)
-                        })
-                    })
-                })
-        };
         let pinned_rows: Vec<_> = pinned
             .iter()
-            .zip(names)
             .enumerate()
-            .map(|(index, (query, name))| row("pinned-searches", index, query, true, name, cx))
+            .map(|(index, query)| {
+                let naming = self.naming.as_ref().filter(|(named, ..)| named == query);
+                if let Some((_, input, _)) = naming {
+                    let input = Input::new(input).aria_label(t!("pane-search-name-label"));
+                    row(&theme, 1.).w_full().child(div().fill_w().child(input))
+                } else {
+                    let name = crate::settings::get(cx)
+                        .search_name(query)
+                        .map(str::to_owned);
+                    let id = format!("right-pane.pinned-searches.{index}");
+                    let rename = query.clone();
+                    Self::search_again(&id, LucideIcon::Pin, query, name, cx).child(
+                        ghost_icon(id!("{id}.name"), t!("pane-search-name"))
+                            .child(muted_icon(LucideIcon::Pencil, 14., &theme))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.start_naming(rename.clone(), window, cx)
+                            }))
+                            .anchored_tooltip(|_, cx| text_tooltip(t!("pane-search-name"), cx)),
+                    )
+                }
+                .child(Self::pin_search(index, query, true, cx))
+            })
             .collect();
         let recent_rows: Vec<_> = recent
             .iter()
             .enumerate()
-            .map(|(index, query)| row("recent-searches", index, query, false, None, cx))
+            .map(|(index, query)| {
+                let id = format!("right-pane.recent-searches.{index}");
+                Self::search_again(&id, LucideIcon::Clock, query, None, cx)
+                    .children((!full).then(|| Self::pin_search(index, query, false, cx)))
+            })
             .collect();
         v_flex()
             .id("right-pane.recent-searches")
@@ -6500,24 +6016,69 @@ impl RightPaneView {
                 })
             })
             .when(!recent.is_empty(), |list| {
+                let clear = link_xs("right-pane.recent-searches.clear", t!("pane-recent-clear"))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        crate::settings::change(cx, |settings| settings.recent_searches.clear());
+                        cx.notify();
+                    }));
                 list.child(
                     h_flex()
                         .px(theme.space(2.))
                         .pb(theme.space(1.))
                         .justify_between()
                         .child(heading(t!("pane-recent-searches")))
-                        .child(
-                            link_xs("right-pane.recent-searches.clear", t!("pane-recent-clear"))
-                                .on_click(cx.listener(|_, _, _, cx| {
-                                    crate::settings::change(cx, |settings| {
-                                        settings.recent_searches.clear()
-                                    });
-                                    cx.notify();
-                                })),
-                        ),
+                        .child(clear),
                 )
                 .children(recent_rows)
             })
+    }
+
+    /// The row that runs `query` again, by its `name` when it has one.
+    fn search_again(
+        id: &str,
+        icon: LucideIcon,
+        query: &str,
+        name: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        let theme = UiTheme::read(cx).clone();
+        let label = row(&theme, 2.)
+            .min_w_0()
+            .child(muted_icon(icon, 16., &theme));
+        let label = match name {
+            // The name, then the query it runs (#1884).
+            Some(name) => label
+                .child(div().flex_shrink_0().child(name))
+                .child(one_line(query.to_string()).text_color(theme.colors.muted_foreground)),
+            None => label.child(div().truncate().child(query.to_string())),
+        };
+        row(&theme, 1.).w_full().child(
+            Button::new(id!("{id}"))
+                .variant(ButtonVariant::Ghost)
+                .fill_w()
+                .justify_start()
+                .aria_label(t!("pane-recent-again", query = query.to_string()))
+                .child(label)
+                .on_click(sends(RightPaneEvent::Search(query.to_string().into()), cx)),
+        )
+    }
+
+    /// Pins the recent search `query`, or unpins it (#1590).
+    fn pin_search(index: usize, query: &str, pinned: bool, cx: &mut Context<Self>) -> Button {
+        let theme = UiTheme::read(cx).clone();
+        let (list, icon, tip) = if pinned {
+            ("pinned", LucideIcon::PinOff, t!("pane-search-unpin"))
+        } else {
+            ("recent", LucideIcon::Pin, t!("pane-search-pin"))
+        };
+        let query = query.to_string();
+        ghost_icon(id!("right-pane.{list}-searches.{index}.pin"), tip.clone())
+            .child(muted_icon(icon, 14., &theme))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                crate::settings::change(cx, |settings| settings.pin_search(&query, !pinned));
+                cx.notify();
+            }))
+            .anchored_tooltip(move |_, cx| text_tooltip(tip.clone(), cx))
     }
 
     /// "Only for me" (#1753): every personal choice in force for this
@@ -6581,11 +6142,7 @@ impl RightPaneView {
         let title = h_flex()
             .w_full()
             .justify_between()
-            .child(
-                div()
-                    .text(style::LABEL, theme.colors.muted_foreground, theme)
-                    .child(t!("pane-mine-title").to_uppercase()),
-            )
+            .child(label_caps(t!("pane-mine-title"), theme))
             .when(count >= 2, |title| {
                 title.child(ghost_sm("info.mine.reset", t!("pane-mine-reset")).on_click(
                     cx.listener(move |this, _, window, cx| {
@@ -6739,112 +6296,74 @@ impl RightPaneView {
     fn channel_info_about(&self, channel: &ChannelModel, cx: &mut Context<Self>) -> gpui_kit::Div {
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
-        let kind_icon = match channel.kind {
-            ChannelKind::Public => Some(LucideIcon::Hash),
-            ChannelKind::Private => Some(LucideIcon::Lock),
-            ChannelKind::Direct { .. } | ChannelKind::Group { .. } => None,
-        };
+        let icon = kind_icon(channel);
         let may_edit = !channel.archived
             && match channel.kind {
                 ChannelKind::Public | ChannelKind::Private => channel.rights.edit,
                 ChannelKind::Group { .. } => true,
                 ChannelKind::Direct { .. } => false,
             };
+        // A direct or group message has no name or purpose to edit.
+        let may_name = may_edit && icon.is_some();
         // Every action here names this channel: a click can come after the
         // pane moved on to another.
-        let info_id = channel.id.clone();
-        let add_text = |id: &'static str, field: ChannelField, cx: &mut Context<Self>| {
-            let edited = info_id.clone();
-            link_sm(
-                id,
-                match field {
-                    ChannelField::Purpose => t!("pane-add-purpose"),
-                    _ => t!("pane-add-header"),
-                },
-            )
-            .px_0()
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(RightPaneEvent::EditChannel(edited.clone(), field))
-            }))
+        let edit = |field, cx: &Context<Self>| {
+            sends(RightPaneEvent::EditChannel(channel.id.clone(), field), cx)
         };
-        let pencil = |group: &'static str, field: ChannelField, cx: &mut Context<Self>| {
-            let edited = info_id.clone();
-            let label = match field {
-                ChannelField::Name => t!("pane-rename-channel"),
-                ChannelField::Purpose => t!("pane-edit-purpose"),
-                _ => t!("pane-edit-header"),
-            };
-            // Always in view: this is where a channel is renamed and its
-            // header and purpose are edited.
-            div().flex_none().child(
-                ghost_icon(id!("{group}.edit"), label)
-                    .child(glyph(
-                        LucideIcon::Pencil,
-                        metrics::ICON_SMALL,
-                        muted,
-                        &theme,
-                    ))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(RightPaneEvent::EditChannel(edited.clone(), field))
-                    })),
-            )
+        let add_text = |id: &'static str, label: SharedString, field, cx: &Context<Self>| {
+            let link = link_sm(id, label).px_0().on_click(edit(field, cx));
+            div().flex().child(link)
         };
+        // Always in view: this is where a channel is renamed and its
+        // header and purpose are edited.
+        let pencil = |id: &'static str, label: SharedString, field, cx: &Context<Self>| {
+            let icon = muted_icon(LucideIcon::Pencil, metrics::ICON_SMALL, &theme);
+            div()
+                .flex_none()
+                .child(ghost_icon(id, label).child(icon).on_click(edit(field, cx)))
+        };
+        let line = |text: SharedString| div().text(style::META, muted, &theme).child(text);
         let person = match channel.kind {
-            ChannelKind::Direct { .. } => channel.person.as_deref().cloned(),
+            ChannelKind::Direct { .. } => channel.person.as_deref(),
             _ => None,
         };
-        let direct = person.is_some();
-        col(&theme, 2.)
-            .children(person.map(|person| {
-                let initial = person.display_name.to_string();
-                style::row(&theme, 3.)
-                    .child(style::with_presence(
-                        crate::avatars::with_picture(
-                            Avatar::new("info.person.avatar")
-                                .size(AvatarSize::Lg)
-                                .initials(initial)
-                                .aria_label(person.display_name.clone()),
-                            &person.user_id,
-                            cx,
-                        ),
-                        40.,
-                        style::shown_presence(person.presence, person.tag),
-                        theme.colors.background,
-                        cx,
-                    ))
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text(style::TITLE, theme.colors.foreground, &theme)
-                                    .child(person.display_name.clone()),
-                            )
-                            .children(person.position.clone().map(|position| {
-                                div()
-                                    .truncate()
-                                    .text(style::UI, muted, &theme)
-                                    .child(position)
-                            })),
-                    )
-            }))
-            .when(!direct, |about| {
-                about.child(
-                    style::row(&theme, 1.5)
-                        .group("info-name")
-                        .text(style::TITLE, theme.colors.foreground, &theme)
-                        .children(
-                            kind_icon
-                                .map(|glyph| style::glyph(glyph, metrics::ICON, muted, &theme)),
-                        )
-                        .child(div().min_w_0().child(channel.name.clone()))
-                        .when(may_edit && kind_icon.is_some(), |row| {
-                            row.child(pencil("info-name", ChannelField::Name, cx))
-                        }),
-                )
-            })
-            .children(channel.purpose.clone().map(|text| {
+        let title = if let Some(person) = person {
+            let avatar = Avatar::new("info.person.avatar")
+                .size(AvatarSize::Lg)
+                .initials(person.display_name.to_string())
+                .aria_label(person.display_name.clone());
+            let name = div()
+                .truncate()
+                .text(style::TITLE, theme.colors.foreground, &theme)
+                .child(person.display_name.clone());
+            let position = person.position.clone().map(|position| {
+                div()
+                    .truncate()
+                    .text(style::UI, muted, &theme)
+                    .child(position)
+            });
+            row(&theme, 3.)
+                .child(style::with_presence(
+                    crate::avatars::with_picture(avatar, &person.user_id, cx),
+                    40.,
+                    style::shown_presence(person.presence, person.tag),
+                    theme.colors.background,
+                    cx,
+                ))
+                .child(v_flex().min_w_0().child(name).children(position))
+        } else {
+            row(&theme, 1.5)
+                .group("info-name")
+                .text(style::TITLE, theme.colors.foreground, &theme)
+                .children(icon.map(|icon| muted_icon(icon, metrics::ICON, &theme)))
+                .child(div().min_w_0().child(channel.name.clone()))
+                .when(may_name, |row| {
+                    let label = t!("pane-rename-channel");
+                    row.child(pencil("info-name.edit", label, ChannelField::Name, cx))
+                })
+        };
+        let purpose = match &channel.purpose {
+            Some(text) => Some(
                 div()
                     .group("info-purpose")
                     .flex()
@@ -6854,86 +6373,73 @@ impl RightPaneView {
                         div()
                             .fill_w()
                             .text(style::BODY, theme.colors.foreground, &theme)
-                            .child(text),
+                            .child(text.clone()),
                     )
-                    .when(may_edit && kind_icon.is_some(), |row| {
-                        row.child(pencil("info-purpose", ChannelField::Purpose, cx))
-                    })
-            }))
-            .when(
-                may_edit && kind_icon.is_some() && channel.purpose.is_none(),
-                |about| {
-                    about.child(div().flex().child(add_text(
-                        "info.add-purpose",
-                        ChannelField::Purpose,
-                        cx,
-                    )))
-                },
-            )
-            .children(channel.header.clone().map(|text| {
-                // Rendered, as Mattermost shows it, not its Markdown source.
-                let link_view = cx.weak_entity();
-                div()
-                    .group("info-header")
-                    .flex()
-                    .items_start()
-                    .gap(theme.space(1.5))
-                    .child(div().fill_w().text(style::UI, muted, &theme).child(
-                        crate::links::markdown_body(
-                            "info.header.body",
-                            &text,
-                            &[],
-                            move |url, _, cx| {
-                                let url = url.clone();
-                                link_view
-                                    .update(cx, |this, cx| this.open_post_link(url, cx))
-                                    .ok();
-                            },
-                            None,
+                    .when(may_name, |row| {
+                        let label = t!("pane-edit-purpose");
+                        row.child(pencil(
+                            "info-purpose.edit",
+                            label,
+                            ChannelField::Purpose,
                             cx,
-                        ),
-                    ))
-                    .when(may_edit, |row| {
-                        row.child(pencil("info-header", ChannelField::Header, cx))
-                    })
-            }))
-            .when(may_edit && channel.header.is_none(), |about| {
-                about.child(div().flex().child(add_text(
-                    "info.add-header",
-                    ChannelField::Header,
-                    cx,
-                )))
-            })
-            // The end of its address, which Rename channel edits, as the
-            // official About area shows it.
-            .children(
-                channel
-                    .link
-                    .as_ref()
-                    .filter(|_| kind_icon.is_some())
-                    .and_then(|link| link.rsplit('/').next())
-                    .filter(|handle| !handle.is_empty())
-                    .map(|handle| {
-                        div()
-                            .text(style::META, muted, &theme)
-                            .child(t!("pane-channel-handle", handle = handle.to_string()))
+                        ))
                     }),
+            ),
+            None => may_name.then(|| {
+                let label = t!("pane-add-purpose");
+                add_text("info.add-purpose", label, ChannelField::Purpose, cx)
+            }),
+        };
+        let header = match &channel.header {
+            Some(text) => {
+                let view = cx.weak_entity();
+                let open = move |url: &_, _: &mut Window, cx: &mut App| {
+                    let url = Clone::clone(url);
+                    view.update(cx, |this, cx| this.open_post_link(url, cx))
+                        .ok();
+                };
+                // Rendered, as Mattermost shows it, not its Markdown source.
+                let body =
+                    crate::links::markdown_body("info.header.body", text, &[], open, None, cx);
+                Some(
+                    div()
+                        .group("info-header")
+                        .flex()
+                        .items_start()
+                        .gap(theme.space(1.5))
+                        .child(div().fill_w().text(style::UI, muted, &theme).child(body))
+                        .when(may_edit, |row| {
+                            let label = t!("pane-edit-header");
+                            row.child(pencil("info-header.edit", label, ChannelField::Header, cx))
+                        }),
+                )
+            }
+            None => may_edit.then(|| {
+                let label = t!("pane-add-header");
+                add_text("info.add-header", label, ChannelField::Header, cx)
+            }),
+        };
+        // The end of its address, which Rename channel edits, as the
+        // official About area shows it.
+        let handle = channel
+            .link
+            .as_ref()
+            .filter(|_| icon.is_some())
+            .and_then(|link| link.rsplit('/').next())
+            .filter(|handle| !handle.is_empty());
+        col(&theme, 2.)
+            .child(title)
+            .children(purpose)
+            .children(header)
+            .children(
+                handle.map(|handle| line(t!("pane-channel-handle", handle = handle.to_string()))),
             )
             // Who made it and when (#1567), which Mattermost shows only at
             // the very top of the channel's history.
-            .children(
-                channel
-                    .created
-                    .clone()
-                    .map(|line| div().text(style::META, muted, &theme).child(line)),
-            )
+            .children(channel.created.clone().map(line))
             // As in Mattermost, for people who script against the API or
             // report a problem.
-            .child(
-                div()
-                    .text(style::META, muted, &theme)
-                    .child(t!("pane-channel-id", id = channel.id.to_string())),
-            )
+            .child(line(t!("pane-channel-id", id = channel.id.to_string())))
     }
 
     fn channel_info_actions(
@@ -6943,113 +6449,72 @@ impl RightPaneView {
     ) -> gpui_kit::Div {
         // Every action here names this channel: a click can come after the
         // pane moved on to another.
-        let info_id = channel.id.clone();
+        let id = channel.id.clone();
         let theme = UiTheme::read(cx).clone();
-        let muted = theme.colors.muted_foreground;
-        let kind_icon = match channel.kind {
-            ChannelKind::Public => Some(LucideIcon::Hash),
-            ChannelKind::Private => Some(LucideIcon::Lock),
-            ChannelKind::Direct { .. } | ChannelKind::Group { .. } => None,
-        };
-        let chip = |id: &'static str, text: SharedString, glyph: LucideIcon, on: bool| {
+        let chip = |id: &'static str, text: SharedString, icon: LucideIcon, on: bool| {
+            let (variant, color) = if on {
+                (ButtonVariant::Secondary, theme.colors.foreground)
+            } else {
+                (ButtonVariant::Outline, theme.colors.muted_foreground)
+            };
             Button::new(id)
-                .variant(if on {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Outline
-                })
+                .variant(variant)
                 .size(ButtonSize::Sm)
                 .aria_label(text.clone())
                 .child(
                     row(&theme, 1.5)
-                        .child(crate::style::glyph(
-                            glyph,
-                            metrics::ICON_SMALL,
-                            if on { theme.colors.foreground } else { muted },
-                            &theme,
-                        ))
+                        .child(glyph(icon, metrics::ICON_SMALL, color, &theme))
                         .child(text),
                 )
         };
-        let channel_id = channel.id.clone();
-        let (favorite_id, mute_id) = (channel_id.clone(), channel_id.clone());
-        let (favorite, is_muted) = (channel.favorite, channel.muted);
-        let leave = self.leave.clone();
+        let (favorite, muted) = (channel.favorite, channel.muted);
+        let favorite_label = if favorite {
+            t!("pane-favorited")
+        } else {
+            t!("pane-favorite")
+        };
+        let (mute_label, bell) = if muted {
+            (t!("pane-muted"), LucideIcon::BellOff)
+        } else {
+            (t!("pane-mute"), LucideIcon::Bell)
+        };
+        let files_label = if channel.files > 0 {
+            t!("pane-files-count", count = channel.files)
+        } else {
+            t!("pane-files")
+        };
+        let pinned_label = t!("pane-pinned-count", count = channel.pinned);
+        let (favorite_id, mute_id) = (id.clone(), id.clone());
+        let toggle_favorite = cx.listener(move |this, _, _, cx| {
+            this.mutate_info(|channel| channel.favorite = !favorite, cx);
+            cx.emit(RightPaneEvent::ToggleFavorite {
+                channel: favorite_id.clone(),
+                favorite: !favorite,
+            });
+        });
+        let toggle_mute = cx.listener(move |this, _, _, cx| {
+            this.mutate_info(|channel| channel.muted = !muted, cx);
+            cx.emit(RightPaneEvent::ToggleMute {
+                channel: mute_id.clone(),
+                muted: !muted,
+            });
+        });
         let actions = div()
             .flex()
             .flex_wrap()
             .gap(theme.space(2.))
             .child(
-                chip(
-                    "info.favorite",
-                    if favorite {
-                        t!("pane-favorited")
-                    } else {
-                        t!("pane-favorite")
-                    },
-                    LucideIcon::Star,
-                    favorite,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let favorite = !favorite;
-                    this.mutate_info(|channel| channel.favorite = favorite, cx);
-                    cx.emit(RightPaneEvent::ToggleFavorite {
-                        channel: favorite_id.clone(),
-                        favorite,
-                    });
-                })),
+                chip("info.favorite", favorite_label, LucideIcon::Star, favorite)
+                    .on_click(toggle_favorite),
+            )
+            .child(chip("info.mute", mute_label, bell, muted).on_click(toggle_mute))
+            .child(
+                chip("info.pinned", pinned_label, LucideIcon::Pin, false)
+                    .on_click(sends(RightPaneEvent::OpenPinned(id.clone()), cx)),
             )
             .child(
-                chip(
-                    "info.mute",
-                    if is_muted {
-                        t!("pane-muted")
-                    } else {
-                        t!("pane-mute")
-                    },
-                    if is_muted {
-                        LucideIcon::BellOff
-                    } else {
-                        LucideIcon::Bell
-                    },
-                    is_muted,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let muted = !is_muted;
-                    this.mutate_info(|channel| channel.muted = muted, cx);
-                    cx.emit(RightPaneEvent::ToggleMute {
-                        channel: mute_id.clone(),
-                        muted,
-                    });
-                })),
-            )
-            .child(
-                chip(
-                    "info.pinned",
-                    t!("pane-pinned-count", count = channel.pinned),
-                    LucideIcon::Pin,
-                    false,
-                )
-                .on_click(cx.listener({
-                    let id = info_id.clone();
-                    move |_, _, _, cx| cx.emit(RightPaneEvent::OpenPinned(id.clone()))
-                })),
-            )
-            .child(
-                chip(
-                    "info.files",
-                    if channel.files > 0 {
-                        t!("pane-files-count", count = channel.files)
-                    } else {
-                        t!("pane-files")
-                    },
-                    LucideIcon::Paperclip,
-                    false,
-                )
-                .on_click(cx.listener({
-                    let id = info_id.clone();
-                    move |_, _, _, cx| cx.emit(RightPaneEvent::OpenChannelFiles(id.clone()))
-                })),
+                chip("info.files", files_label, LucideIcon::Paperclip, false)
+                    .on_click(sends(RightPaneEvent::OpenChannelFiles(id.clone()), cx)),
             )
             // As in Mattermost's channel info: its notification preferences
             // and its link.
@@ -7060,26 +6525,38 @@ impl RightPaneView {
                     LucideIcon::BellRing,
                     false,
                 )
-                .on_click(cx.listener({
-                    let id = info_id.clone();
-                    move |_, _, _, cx| cx.emit(RightPaneEvent::OpenChannelNotifications(id.clone()))
-                })),
+                .on_click(sends(
+                    RightPaneEvent::OpenChannelNotifications(id.clone()),
+                    cx,
+                )),
             )
-            .child({
-                let channel_id = channel_id.clone();
+            .child(
                 chip(
                     "info.copy-link",
                     t!("pane-copy-link"),
                     LucideIcon::Link,
                     false,
                 )
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(RightPaneEvent::CopyChannelLink(channel_id.clone()))
-                }))
-            });
+                .on_click(sends(RightPaneEvent::CopyChannelLink(id), cx)),
+            );
         let note = crate::user_notes::editable(cx).then(|| Self::channel_note(channel, &theme, cx));
         let only_for_me = Self::only_for_me(channel, &theme, cx);
         let tasks = Self::channel_tasks(channel, &theme, cx);
+        let leave = (kind_icon(channel).is_some() && channel.rights.leave).then(|| {
+            let (icon, color) = (LucideIcon::LogOut, theme.colors.destructive);
+            let leave = self.leave.clone();
+            Button::new("info.leave")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .aria_label(t!("pane-leave-channel"))
+                .child(
+                    row(&theme, 1.5)
+                        .text_color(color)
+                        .child(glyph(icon, metrics::ICON_SMALL, color, &theme))
+                        .child(t!("pane-leave")),
+                )
+                .on_click(move |_, window, cx| leave.open(window, cx))
+        });
         // Leaving sits on its own line, away from the toggles.
         col(&theme, 2.)
             .items_start()
@@ -7087,26 +6564,7 @@ impl RightPaneView {
             .children(note)
             .children(only_for_me)
             .children(tasks)
-            .when(kind_icon.is_some() && channel.rights.leave, |actions| {
-                actions.child(
-                    Button::new("info.leave")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Sm)
-                        .aria_label(t!("pane-leave-channel"))
-                        .child(
-                            row(&theme, 1.5)
-                                .text_color(theme.colors.destructive)
-                                .child(glyph(
-                                    LucideIcon::LogOut,
-                                    metrics::ICON_SMALL,
-                                    theme.colors.destructive,
-                                    &theme,
-                                ))
-                                .child(t!("pane-leave")),
-                        )
-                        .on_click(move |_, window, cx| leave.open(window, cx)),
-                )
-            })
+            .children(leave)
     }
 
     /// What changes the channel as a whole, one to a line, as Mattermost's
@@ -7138,11 +6596,42 @@ impl RightPaneView {
                             }))
                             .child(label),
                     )
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(RightPaneEvent::ChannelTask(id.clone(), task))
-                    }))
+                    .on_click(sends(RightPaneEvent::ChannelTask(id.clone(), task), cx))
             })
             .collect()
+    }
+
+    /// Copies `text` from the channel info and says so on the button of
+    /// `key` for some `seconds`.
+    fn copy_members(
+        &mut self,
+        key: SharedString,
+        text: String,
+        seconds: u64,
+        cx: &mut Context<Self>,
+    ) {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+        self.members_copied = Some(key);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(seconds))
+                .await;
+            this.update(cx, |this, cx| {
+                this.members_copied = None;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The members of the channel whose info shows.
+    fn info_profiles(&self) -> Option<&[UserProfile]> {
+        match &self.content {
+            Some(RightPaneContent::ChannelInfo(channel)) => Some(&channel.profiles),
+            _ => None,
+        }
     }
 
     fn channel_info_members_header(
@@ -7154,190 +6643,107 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let theme = UiTheme::read(cx).clone();
-        let muted = theme.colors.muted_foreground;
-        let label = |text: String| {
-            div()
-                .text(style::LABEL, muted, &theme)
-                .child(text.to_uppercase())
-        };
-        let manage_channel = channel.id.clone();
+        let mut buttons: Vec<Button> = Vec::new();
+        // Only a whole list is copied: with some still to load, "all
+        // members" below comes first. Each is made on the click, not on
+        // every draw.
+        if channel.members_loaded {
+            let key = channel.id.clone();
+            let label = if self.members_copied.as_ref() == Some(&key) {
+                t!("pane-copied")
+            } else {
+                t!("pane-copy-list")
+            };
+            buttons.push(
+                ghost_xs("info.members.copy", label)
+                    .aria_label(t!("pane-copy-members"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(text) = this.info_profiles().map(member_list) {
+                            this.copy_members(key.clone(), text, 2, cx);
+                        }
+                    })),
+            );
+            if channel.profiles.len() > 1 {
+                let name = list_name(&channel.name);
+                let label = t!("pane-save-mention-list-short");
+                buttons.push(
+                    ghost_xs("info.members.mention-list", label)
+                        .aria_label(t!("pane-save-mention-list"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let Some(profiles) = this.info_profiles() else {
+                                return;
+                            };
+                            let ids = profiles.iter().map(|person| person.user_id.clone());
+                            cx.emit(RightPaneEvent::SaveMentionList {
+                                name: name.clone(),
+                                ids: ids.collect(),
+                                partial: false,
+                            });
+                        })),
+                );
+            }
+            let (addresses, missing) = email_list(&channel.profiles);
+            if !addresses.is_empty() {
+                let key: SharedString = format!("emails:{}", channel.id).into();
+                let label = if self.members_copied.as_ref() != Some(&key) {
+                    t!("pane-copy-emails")
+                } else if missing > 0 {
+                    t!("pane-emails-copied-some", missing = missing)
+                } else {
+                    t!("pane-copied")
+                };
+                buttons.push(
+                    ghost_xs("info.members.copy-emails", label)
+                        .aria_label(t!("pane-copy-emails-detail"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some((addresses, _)) = this.info_profiles().map(email_list) {
+                                this.copy_members(key.clone(), addresses.join(", "), 3, cx);
+                            }
+                        })),
+                );
+            }
+        }
+        if manageable {
+            let (variant, label) = if managing {
+                (ButtonVariant::Secondary, t!("pane-manage-done"))
+            } else {
+                (ButtonVariant::Ghost, t!("pane-manage"))
+            };
+            let next = (!managing).then(|| channel.id.clone());
+            buttons.push(
+                ghost_xs("info.members.manage", label)
+                    .variant(variant)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.managing_members = next.clone();
+                        cx.notify();
+                    })),
+            );
+        }
+        if add_members {
+            let color = theme.colors.foreground;
+            let plus = glyph(LucideIcon::UserPlus, metrics::ICON_SMALL, color, &theme);
+            buttons.push(
+                Button::new("info.members.add")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .aria_label(t!("pane-add-members"))
+                    .child(row(&theme, 1.).child(plus).child(t!("pane-add")))
+                    .on_click(sends(RightPaneEvent::AddMembers(channel.id.clone()), cx)),
+            );
+        }
         h_flex()
             .justify_between()
             .pb(theme.space(1.))
-            .child(label(
-                t!("pane-members", count = channel.members).to_string(),
+            .child(label_caps(
+                t!("pane-members", count = channel.members),
+                &theme,
             ))
             .child(
-                style::row(&theme, 1.)
+                row(&theme, 1.)
                     .flex_wrap()
                     .justify_end()
                     .min_w_0()
-                    // Only a whole list is copied: with some still
-                    // to load, "all members" below comes first.
-                    .when(channel.members_loaded, |row| {
-                        let copied = self.members_copied.as_ref() == Some(&channel.id);
-                        let copied_channel = channel.id.clone();
-                        row.child(
-                            Button::new("info.members.copy")
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::Xs)
-                                .aria_label(t!("pane-copy-members"))
-                                .label(if copied {
-                                    t!("pane-copied")
-                                } else {
-                                    t!("pane-copy-list")
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    // Made on the click, not on every draw.
-                                    let Some(RightPaneContent::ChannelInfo(channel)) =
-                                        &this.content
-                                    else {
-                                        return;
-                                    };
-                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                        member_list(&channel.profiles),
-                                    ));
-                                    this.members_copied = Some(copied_channel.clone());
-                                    cx.notify();
-                                    cx.spawn(async move |this, cx| {
-                                        cx.background_executor()
-                                            .timer(std::time::Duration::from_secs(2))
-                                            .await;
-                                        this.update(cx, |this, cx| {
-                                            this.members_copied = None;
-                                            cx.notify();
-                                        })
-                                        .ok();
-                                    })
-                                    .detach();
-                                })),
-                        )
-                    })
-                    .when(
-                        channel.members_loaded && channel.profiles.len() > 1,
-                        |row| {
-                            let name = list_name(&channel.name);
-                            row.child(
-                                Button::new("info.members.mention-list")
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::Xs)
-                                    .label(t!("pane-save-mention-list-short"))
-                                    .aria_label(t!("pane-save-mention-list"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let Some(RightPaneContent::ChannelInfo(channel)) =
-                                            &this.content
-                                        else {
-                                            return;
-                                        };
-                                        let ids = channel
-                                            .profiles
-                                            .iter()
-                                            .map(|profile| profile.user_id.clone())
-                                            .collect();
-                                        cx.emit(RightPaneEvent::SaveMentionList {
-                                            name: name.clone(),
-                                            ids,
-                                            partial: false,
-                                        });
-                                    })),
-                            )
-                        },
-                    )
-                    .when_some(
-                        channel
-                            .members_loaded
-                            .then(|| email_list(&channel.profiles))
-                            .filter(|(addresses, _)| !addresses.is_empty()),
-                        |row, (_, missing)| {
-                            let key: SharedString = format!("emails:{}", channel.id).into();
-                            let copied = self.members_copied.as_ref() == Some(&key);
-                            row.child(
-                                Button::new("info.members.copy-emails")
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::Xs)
-                                    .aria_label(t!("pane-copy-emails-detail"))
-                                    .label(if !copied {
-                                        t!("pane-copy-emails")
-                                    } else if missing > 0 {
-                                        t!("pane-emails-copied-some", missing = missing)
-                                    } else {
-                                        t!("pane-copied")
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let Some(RightPaneContent::ChannelInfo(channel)) =
-                                            &this.content
-                                        else {
-                                            return;
-                                        };
-                                        let (addresses, _) = email_list(&channel.profiles);
-                                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                            addresses.join(", "),
-                                        ));
-                                        this.members_copied = Some(key.clone());
-                                        cx.notify();
-                                        cx.spawn(async move |this, cx| {
-                                            cx.background_executor()
-                                                .timer(std::time::Duration::from_secs(3))
-                                                .await;
-                                            this.update(cx, |this, cx| {
-                                                this.members_copied = None;
-                                                cx.notify();
-                                            })
-                                            .ok();
-                                        })
-                                        .detach();
-                                    })),
-                            )
-                        },
-                    )
-                    .when(manageable, |row| {
-                        row.child(
-                            Button::new("info.members.manage")
-                                .variant(if managing {
-                                    ButtonVariant::Secondary
-                                } else {
-                                    ButtonVariant::Ghost
-                                })
-                                .size(ButtonSize::Xs)
-                                .label(if managing {
-                                    t!("pane-manage-done")
-                                } else {
-                                    t!("pane-manage")
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.managing_members = if managing {
-                                        None
-                                    } else {
-                                        Some(manage_channel.clone())
-                                    };
-                                    cx.notify();
-                                })),
-                        )
-                    })
-                    .when(add_members, |row| {
-                        row.child(
-                            Button::new("info.members.add")
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::Xs)
-                                .aria_label(t!("pane-add-members"))
-                                .child(
-                                    style::row(&theme, 1.)
-                                        .child(glyph(
-                                            LucideIcon::UserPlus,
-                                            metrics::ICON_SMALL,
-                                            theme.colors.foreground,
-                                            &theme,
-                                        ))
-                                        .child(t!("pane-add")),
-                                )
-                                .on_click(cx.listener({
-                                    let add_to = channel.id.clone();
-                                    move |_, _, _, cx| {
-                                        cx.emit(RightPaneEvent::AddMembers(add_to.clone()))
-                                    }
-                                })),
-                        )
-                    }),
+                    .children(buttons),
             )
     }
 
@@ -7347,7 +6753,6 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let muted = theme.colors.muted_foreground;
         let is_channel = matches!(channel.kind, ChannelKind::Public | ChannelKind::Private);
         let direct = matches!(channel.kind, ChannelKind::Direct { .. }) && channel.person.is_some();
         let manage_members = is_channel && channel.rights.members && !channel.archived;
@@ -7441,16 +6846,7 @@ impl RightPaneView {
         }
         let total = entries.len();
         let info_key: InfoKey = (channel.id.clone(), query, managing);
-        let info_list = {
-            let mut slot = self.info_state.borrow_mut();
-            if slot.0 != info_key {
-                slot.0 = info_key;
-                slot.1.reset(total);
-            } else {
-                fit_list(&slot.1, total);
-            }
-            slot.1.clone()
-        };
+        let info_list = list_for(&self.info_state, info_key, total);
         let entries_rc = std::rc::Rc::new(entries);
         let channel_rc = std::rc::Rc::new(channel.clone());
         let view = cx.entity().downgrade();
@@ -7466,62 +6862,50 @@ impl RightPaneView {
                     };
                     let top = if index == 0 { pad_edge } else { px(0.) };
                     let bottom = if index + 1 == total { pad_edge } else { px(0.) };
-                    let body: gpui_kit::AnyElement = match entry {
-                        InfoEntry::ArchivedNote => div()
-                            .pb(gap_section)
-                            .child(archived_note(
-                                channel_rc.id.clone(),
-                                channel_rc.rights.unarchive,
+                    let body = match entry {
+                        InfoEntry::ArchivedNote => {
+                            let may_unarchive = channel_rc.rights.unarchive;
+                            let id = channel_rc.id.clone();
+                            div().pb(gap_section).child(archived_note(
+                                id,
+                                may_unarchive,
                                 &theme,
                                 cx,
                             ))
-                            .into_any_element(),
+                        }
                         InfoEntry::About => div()
                             .pb(gap_section)
-                            .child(this.channel_info_about(&channel_rc, cx))
-                            .into_any_element(),
+                            .child(this.channel_info_about(&channel_rc, cx)),
                         InfoEntry::Actions => div()
                             .when(!direct, |el| el.pb(gap_section))
-                            .child(this.channel_info_actions(&channel_rc, cx))
-                            .into_any_element(),
-                        InfoEntry::LocalTimes => div()
-                            .when_some(this.local_times(&channel_rc, cx), |el, times| {
-                                el.pb(gap_section).child(times)
-                            })
-                            .into_any_element(),
-                        InfoEntry::MembersHeader => div()
-                            .pb(gap_row)
-                            .child(this.channel_info_members_header(
+                            .child(this.channel_info_actions(&channel_rc, cx)),
+                        InfoEntry::LocalTimes => {
+                            let times = this.local_times(&channel_rc, cx);
+                            div().when_some(times, |el, times| el.pb(gap_section).child(times))
+                        }
+                        InfoEntry::MembersHeader => {
+                            div().pb(gap_row).child(this.channel_info_members_header(
                                 &channel_rc,
                                 managing,
                                 manageable,
                                 add_members,
                                 cx,
                             ))
-                            .into_any_element(),
-                        InfoEntry::MembersFilter => div()
-                            .pb(gap_row)
-                            .child(
-                                Input::new(&this.member_filter)
-                                    .aria_label(t!("pane-search-members"))
-                                    .mb(theme.space(1.)),
-                            )
-                            .into_any_element(),
+                        }
+                        InfoEntry::MembersFilter => div().pb(gap_row).child(
+                            Input::new(&this.member_filter)
+                                .aria_label(t!("pane-search-members"))
+                                .mb(theme.space(1.)),
+                        ),
                         InfoEntry::MembersGuestHint => div()
                             .pb(gap_row)
                             .mb(theme.space(1.))
                             .muted(&theme)
-                            .child(t!("pane-guests-only-removable"))
-                            .into_any_element(),
+                            .child(t!("pane-guests-only-removable")),
                         InfoEntry::SectionHeading(title) => div()
                             .pt(theme.space(2.))
                             .pb(gap_row)
-                            .child(
-                                div()
-                                    .text(style::LABEL, muted, &theme)
-                                    .child(title.to_uppercase()),
-                            )
-                            .into_any_element(),
+                            .child(label_caps(title.clone(), &theme)),
                         InfoEntry::Member {
                             profile_ix,
                             admin,
@@ -7531,35 +6915,22 @@ impl RightPaneView {
                             let Some(profile) = channel_rc.profiles.get(*profile_ix) else {
                                 return div().into_any_element();
                             };
-                            div()
-                                .pb(gap_row)
-                                .child(Self::member_row(
-                                    profile,
-                                    &channel_rc.id,
-                                    *admin,
-                                    (*roles, *removable),
-                                    managing,
-                                    &view,
-                                    cx,
-                                ))
-                                .into_any_element()
+                            div().pb(gap_row).child(Self::member_row(
+                                profile,
+                                &channel_rc.id,
+                                *admin,
+                                (*roles, *removable),
+                                managing,
+                                &view,
+                                cx,
+                            ))
                         }
                         InfoEntry::LoadAllMembers => {
-                            let cid = channel_rc.id.clone();
-                            div()
-                                .pt(gap_row)
-                                .child(
-                                    ghost_sm(
-                                        "info.members.all",
-                                        t!("pane-all-members", count = channel_rc.members),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |_, _, _, cx| {
-                                            cx.emit(RightPaneEvent::LoadMembers(cid.clone()))
-                                        },
-                                    )),
-                                )
-                                .into_any_element()
+                            let label = t!("pane-all-members", count = channel_rc.members);
+                            let load = RightPaneEvent::LoadMembers(channel_rc.id.clone());
+                            div().pt(gap_row).child(
+                                ghost_sm("info.members.all", label).on_click(sends(load, cx)),
+                            )
                         }
                     };
                     div()
@@ -7616,11 +6987,7 @@ impl RightPaneView {
         let partial = known < channel.members;
         Some(
             col(theme, 1.5)
-                .child(
-                    div()
-                        .text(style::LABEL, muted, theme)
-                        .child(t!("pane-local-times").to_uppercase()),
-                )
+                .child(label_caps(t!("pane-local-times"), theme))
                 .child(div().flex().flex_wrap().gap(theme.space(1.5)).children(
                     times.into_iter().map(|time| {
                         let color = if time.late {
@@ -7683,8 +7050,6 @@ impl RightPaneView {
         )
     }
 
-    /// One member: avatar with presence, name and handle, opening the
-    /// profile card.
     /// The right-click menu of a member the user manages: their admin role
     /// and removing them (#208).
     fn member_items(
@@ -7694,9 +7059,12 @@ impl RightPaneView {
         admin: bool,
         (roles, removable): (bool, bool),
     ) -> Vec<MenuItem> {
-        let (role_view, role_user) = (view.clone(), profile.user_id.clone());
-        let (view, user_id) = (view.clone(), profile.user_id.clone());
-        let (role_channel, channel_id) = (channel_id.clone(), channel_id.clone());
+        let send = |event: RightPaneEvent| {
+            let view = view.clone();
+            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+                view.update(cx, |_, cx| cx.emit(event.clone())).ok();
+            }
+        };
         let role = if admin {
             t!("pane-remove-admin")
         } else {
@@ -7704,34 +7072,29 @@ impl RightPaneView {
         };
         let mut items = Vec::new();
         if roles {
-            items.push(
-                MenuItem::new("info.member.admin", role).on_click(move |_, _, cx| {
-                    let event = RightPaneEvent::SetChannelAdmin {
-                        channel_id: role_channel.clone(),
-                        user_id: role_user.clone(),
-                        admin: !admin,
-                    };
-                    role_view.update(cx, |_, cx| cx.emit(event)).ok();
-                }),
-            );
+            let click = send(RightPaneEvent::SetChannelAdmin {
+                channel_id: channel_id.clone(),
+                user_id: profile.user_id.clone(),
+                admin: !admin,
+            });
+            items.push(MenuItem::new("info.member.admin", role).on_click(click));
         }
         if removable {
+            let click = send(RightPaneEvent::RemoveMember {
+                channel_id: channel_id.clone(),
+                user_id: profile.user_id.clone(),
+            });
             items.push(
                 MenuItem::new("info.member.remove", t!("pane-remove-member"))
                     .destructive()
-                    .on_click(move |_, _, cx| {
-                        let event = RightPaneEvent::RemoveMember {
-                            channel_id: channel_id.clone(),
-                            user_id: user_id.clone(),
-                        };
-                        view.update(cx, |_, cx| cx.emit(event)).ok();
-                    }),
+                    .on_click(click),
             );
         }
         items
     }
 
-    /// One member, with an Admin badge for a channel admin. `roles` (a
+    /// One member: avatar with presence, name and handle, opening the
+    /// profile card, with an Admin badge for a channel admin. `roles` (a
     /// channel admin's) and `removable` (managing members) fill its
     /// right-click menu, [`Self::member_items`].
     #[allow(clippy::too_many_arguments)]
@@ -7744,45 +7107,48 @@ impl RightPaneView {
         view: &gpui_kit::WeakEntity<Self>,
         cx: &App,
     ) -> impl IntoElement + use<> {
-        let menu_view = view.clone();
-        let menu_profile = profile.clone();
-        let menu_channel = channel_id.clone();
         let theme = UiTheme::read(cx).clone();
-        let initial = profile.display_name.to_string();
         let username = profile.username.clone();
-        let (row_profile, card_profile) = (profile.clone(), profile.clone());
-        let (message_view, mention_view) = (view.clone(), view.clone());
+        let (person, card_profile) = (profile.clone(), profile.clone());
+        let card_view = view.clone();
+        let open_menu = {
+            let (view, channel, person) = (view.clone(), channel_id.clone(), profile.clone());
+            move |at: gpui_kit::Point<gpui_kit::Pixels>, window: &mut Window, cx: &mut App| {
+                let may = (roles, removable);
+                let items = Self::member_items(&view, &channel, &person, admin, may);
+                let id = format!("member.{}", person.user_id);
+                view.update(cx, |this, cx| this.open_menu(id, items, at, window, cx))
+                    .ok();
+            }
+        };
         popover(id!("info.member.{username}.popover"))
             .offset(px(4.))
             .trigger_with(move |_, _, cx| {
-                let (role_view, role_profile) = (menu_view.clone(), menu_profile.clone());
-                let (menu_view, menu_profile) = (menu_view.clone(), menu_profile.clone());
-                let (role_channel, menu_channel) = (menu_channel.clone(), menu_channel.clone());
+                let (from_row, from_button) = (open_menu.clone(), open_menu.clone());
+                let has_menu = roles || removable;
+                let avatar = Avatar::new(id!("info.member.{}.avatar", person.username))
+                    .size(AvatarSize::Sm)
+                    .initials(person.display_name.to_string())
+                    .aria_label(person.display_name.clone());
+                let name = one_line(person.display_name.clone());
+                // Their clock, where it differs from the user's, so whom to
+                // ask is clear without opening each card (#1713).
+                let bot = person.tag == Some(crate::profile::AuthorTag::Bot);
+                let clock = person
+                    .time_zone
+                    .as_ref()
+                    .filter(|_| !managing && !bot)
+                    .and_then(|zone| {
+                        let now = jiff::Timestamp::now();
+                        crate::profile::clock_elsewhere(zone, &crate::clock::zone(), now)
+                    });
                 div()
-                    .id(id!("info.member.{}", row_profile.username))
-                    .when(roles || removable, |row| {
+                    .id(id!("info.member.{}", person.username))
+                    .when(has_menu, |row| {
                         row.on_mouse_down(
                             gpui_kit::MouseButton::Right,
                             move |event: &gpui_kit::MouseDownEvent, window, cx| {
-                                let items = Self::member_items(
-                                    &menu_view,
-                                    &menu_channel,
-                                    &menu_profile,
-                                    admin,
-                                    (roles, removable),
-                                );
-                                let at = event.position;
-                                menu_view
-                                    .update(cx, |this, cx| {
-                                        this.open_menu(
-                                            format!("member.{}", menu_profile.user_id),
-                                            items,
-                                            at,
-                                            window,
-                                            cx,
-                                        )
-                                    })
-                                    .ok();
+                                from_row(event.position, window, cx)
                             },
                         )
                     })
@@ -7795,29 +7161,33 @@ impl RightPaneView {
                     .cursor_pointer()
                     .hover(|style| style.bg(theme.colors.accent))
                     .child(style::with_presence(
-                        crate::avatars::with_picture(
-                            Avatar::new(id!("info.member.{}.avatar", row_profile.username))
-                                .size(AvatarSize::Sm)
-                                .initials(initial.clone())
-                                .aria_label(row_profile.display_name.clone()),
-                            &row_profile.user_id,
-                            cx,
-                        ),
+                        crate::avatars::with_picture(avatar, &person.user_id, cx),
                         24.,
-                        style::shown_presence(row_profile.presence, row_profile.tag),
+                        style::shown_presence(person.presence, person.tag),
                         theme.colors.background,
                         cx,
                     ))
-                    .child(one_line(row_profile.display_name.clone()).text(
-                        style::UI,
-                        theme.colors.foreground,
-                        &theme,
-                    ))
-                    .children(crate::profile::note_mark(&row_profile.user_id, cx))
-                    .child(one_line(format!("@{}", row_profile.username)).muted(&theme))
-                    .when(managing && (roles || removable), |row| {
-                        let (menu_view, menu_profile) = (role_view, role_profile);
-                        let menu_channel = role_channel;
+                    .child(name.text(style::UI, theme.colors.foreground, &theme))
+                    .children(crate::profile::note_mark(&person.user_id, cx))
+                    .child(one_line(format!("@{}", person.username)).muted(&theme))
+                    .when(managing && has_menu, |row| {
+                        let role = if admin {
+                            t!("pane-admin")
+                        } else {
+                            t!("pane-member")
+                        };
+                        let chevron =
+                            muted_icon(LucideIcon::ChevronDown, metrics::ICON_SMALL, &theme);
+                        let button = Button::new(id!("info.member.{}.role", person.username))
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .flex_shrink_0()
+                            .child(style::row(&theme, 1.).child(role).child(chevron))
+                            .opens_menu()
+                            .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                from_button(event.position(), window, cx);
+                            });
                         // The row's own press opens the profile card; the role
                         // button keeps its press to itself.
                         row.child(div().flex_1()).child(
@@ -7826,56 +7196,10 @@ impl RightPaneView {
                                 .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                                     cx.stop_propagation()
                                 })
-                                .child(
-                                    Button::new(id!("info.member.{}.role", row_profile.username))
-                                        .variant(ButtonVariant::Ghost)
-                                        .size(ButtonSize::Xs)
-                                        .flex_shrink_0()
-                                        .child(
-                                            style::row(&theme, 1.)
-                                                .child(if admin {
-                                                    t!("pane-admin")
-                                                } else {
-                                                    t!("pane-member")
-                                                })
-                                                .child(muted_icon(
-                                                    LucideIcon::ChevronDown,
-                                                    metrics::ICON_SMALL,
-                                                    &theme,
-                                                )),
-                                        )
-                                        .opens_menu()
-                                        .on_click(
-                                            move |event: &gpui_kit::ClickEvent, window, cx| {
-                                                cx.stop_propagation();
-                                                let items = Self::member_items(
-                                                    &menu_view,
-                                                    &menu_channel,
-                                                    &menu_profile,
-                                                    admin,
-                                                    (roles, removable),
-                                                );
-                                                let at = event.position();
-                                                menu_view
-                                                    .update(cx, |this, cx| {
-                                                        this.open_menu(
-                                                            format!(
-                                                                "member.{}",
-                                                                menu_profile.user_id
-                                                            ),
-                                                            items,
-                                                            at,
-                                                            window,
-                                                            cx,
-                                                        )
-                                                    })
-                                                    .ok();
-                                            },
-                                        ),
-                                ),
+                                .child(button),
                         )
                     })
-                    .when(admin && !(managing && (roles || removable)), |row| {
+                    .when(admin && !(managing && has_menu), |row| {
                         row.child(
                             Badge::new(t!("pane-admin"))
                                 .variant(BadgeVariant::Secondary)
@@ -7885,118 +7209,32 @@ impl RightPaneView {
                                 .text_size(theme.text(10.)),
                         )
                     })
-                    // Their clock, where it differs from the user's, so whom to
-                    // ask is clear without opening each card (#1713).
-                    .when_some(
-                        (!managing)
-                            .then(|| row_profile.time_zone.clone())
-                            .flatten()
-                            .filter(|_| row_profile.tag != Some(crate::profile::AuthorTag::Bot))
-                            .and_then(|zone| {
-                                crate::profile::clock_elsewhere(
-                                    &zone,
-                                    &crate::clock::zone(),
-                                    jiff::Timestamp::now(),
-                                )
-                            }),
-                        |row, (minutes, late)| {
-                            let time = crate::settings::ClockFormat::current(cx).format(minutes);
-                            row.child(div().flex_1()).child(
-                                style::row(&theme, 1.)
-                                    .flex_shrink_0()
-                                    .muted(&theme)
-                                    .when(late, |time| {
-                                        time.child(
-                                            lucide(LucideIcon::Moon)
-                                                .size(scaled(&theme, metrics::ICON_SMALL)),
-                                        )
-                                    })
-                                    .child(t!("pane-member-local-time", time = time)),
-                            )
-                        },
-                    )
+                    .when_some(clock, |row, (minutes, late)| {
+                        let time = crate::settings::ClockFormat::current(cx).format(minutes);
+                        let moon =
+                            lucide(LucideIcon::Moon).size(scaled(&theme, metrics::ICON_SMALL));
+                        row.child(div().flex_1()).child(
+                            style::row(&theme, 1.)
+                                .flex_shrink_0()
+                                .muted(&theme)
+                                .when(late, |time| time.child(moon))
+                                .child(t!("pane-member-local-time", time = time)),
+                        )
+                    })
                     .into_any_element()
             })
             .content(move |_, _, cx| {
-                let (message_profile, mention_profile) =
-                    (card_profile.clone(), card_profile.clone());
-                let (message_view, mention_view) = (message_view.clone(), mention_view.clone());
-                let channel_view = mention_view.clone();
-                if card_profile.attributes.is_none() {
-                    let (view, user_id) = (message_view.clone(), card_profile.user_id.clone());
-                    cx.defer(move |cx| {
-                        view.update(cx, |_, cx| cx.emit(PostEvent::ProfileShown(user_id).into()))
-                            .ok();
-                    });
-                }
-                let (close_message, close_mention, close_view) =
-                    (cx.entity(), cx.entity(), cx.entity());
-                let (view_view, view_profile) = (mention_view.clone(), card_profile.clone());
-                let (add_view, add_profile, close_add) =
-                    (mention_view.clone(), card_profile.clone(), cx.entity());
-                let own = card_profile.own;
-                let (close_status, close_card) = (cx.entity(), cx.entity());
-                profile_card(
-                    &username,
-                    &card_profile,
-                    ProfileActions {
-                        on_message: Box::new(move |window, cx| {
-                            close_message.update(cx, |state, cx| state.dismiss(window, cx));
-                            let event = RightPaneEvent::Post(PostEvent::OpenDirect {
-                                user_id: message_profile.user_id.clone(),
-                                username: message_profile.username.clone(),
-                                display_name: message_profile.display_name.clone(),
-                            });
-                            message_view.update(cx, |_, cx| cx.emit(event)).ok();
-                        }),
-                        on_mention: Box::new(move |window, cx| {
-                            close_mention.update(cx, |state, cx| state.dismiss(window, cx));
-                            if own {
-                                window.dispatch_action(Box::new(crate::profile::EditProfile), cx);
-                                return;
-                            }
-                            let event = RightPaneEvent::Mention(mention_profile.username.clone());
-                            mention_view.update(cx, |_, cx| cx.emit(event)).ok();
-                        }),
-                        on_view: Some(Box::new(move |window, cx| {
-                            close_view.update(cx, |state, cx| state.dismiss(window, cx));
-                            let event =
-                                RightPaneEvent::Post(PostEvent::ViewProfile(view_profile.clone()));
-                            view_view.update(cx, |_, cx| cx.emit(event)).ok();
-                        })),
-                        on_add_to_channel: (!own).then(|| -> crate::profile::ProfileAction {
-                            Box::new(move |window, cx| {
-                                close_add.update(cx, |state, cx| state.dismiss(window, cx));
-                                let event = RightPaneEvent::Post(PostEvent::AddToChannel(
-                                    add_profile.clone(),
-                                ));
-                                add_view.update(cx, |_, cx| cx.emit(event)).ok();
-                            })
-                        }),
-                        on_set_status: own.then(|| -> crate::profile::ProfileAction {
-                            Box::new(move |window, cx| {
-                                close_status.update(cx, |state, cx| state.dismiss(window, cx));
-                                window.dispatch_action(Box::new(crate::profile::SetStatus), cx);
-                            })
-                        }),
-                        on_close: Box::new(move |window, cx| {
-                            close_card.update(cx, |state, cx| state.dismiss(window, cx));
-                        }),
-                        channel: Some(Box::new({
-                            let view = channel_view;
-                            move |cx| match &view.upgrade()?.read(cx).content {
-                                Some(RightPaneContent::ChannelInfo(channel)) => {
-                                    Some(channel.id.clone())
-                                }
-                                Some(RightPaneContent::Thread(thread)) => {
-                                    Some(thread.channel_id.clone())
-                                }
-                                _ => None,
-                            }
-                        })),
-                    },
-                    cx,
-                )
+                Self::ask_profile(&card_view, &card_profile, cx);
+                let popover = cx.entity();
+                // Each action closes the card first.
+                let actions = Self::card_actions(&card_view, &card_profile, |run| {
+                    let (popover, view) = (popover.clone(), card_view.clone());
+                    Box::new(move |window, cx| {
+                        popover.update(cx, |state, cx| state.dismiss(window, cx));
+                        view.update(cx, |this, cx| run(this, window, cx)).ok();
+                    })
+                });
+                profile_card(&username, &card_profile, actions, cx)
             })
     }
 
@@ -8174,13 +7412,12 @@ impl Render for RightPaneView {
             self.list_filter
                 .update(cx, |filter, cx| filter.set_value("", window, cx));
         }
-        let ready = match (&self.content, &self.reply_with) {
-            (Some(RightPaneContent::Thread(thread)), Some((root, _))) => {
-                thread.root.id == *root && self.draft.key() == self.draft_key().as_ref()
-            }
-            _ => false,
-        };
-        if ready && let Some((_, text)) = self.reply_with.take() {
+        if let Some(RightPaneContent::Thread(thread)) = &self.content
+            && let Some((root, _)) = &self.reply_with
+            && thread.root.id == *root
+            && self.draft.key() == self.draft_key().as_ref()
+            && let Some((_, text)) = self.reply_with.take()
+        {
             self.append_to_reply(&text, window, cx);
         }
         if self.focus_reply && matches!(self.content, Some(RightPaneContent::Thread(_))) {
@@ -8248,35 +7485,18 @@ impl Render for RightPaneView {
             && self.menus_gen != self.thread_gen
         {
             self.menus_gen = self.thread_gen;
-            let has_embeds = std::iter::once(&thread.root)
+            let posts: Vec<Post> = std::iter::once(&thread.root)
                 .chain(&thread.replies)
-                .any(|post| !post.embeds.is_empty());
-            if has_embeds {
-                let posts: Vec<Post> = std::iter::once(&thread.root)
-                    .chain(&thread.replies)
-                    .filter(|post| !post.embeds.is_empty())
-                    .cloned()
-                    .collect();
-                self.action_menus
-                    .borrow_mut()
-                    .sync(&posts, window, cx, |this, choice, cx| {
-                        this.run_post_action(choice, cx)
-                    });
-            } else {
-                self.action_menus
-                    .borrow_mut()
-                    .sync(&[], window, cx, |this, choice, cx| {
-                        this.run_post_action(choice, cx)
-                    });
-            }
+                .filter(|post| !post.embeds.is_empty())
+                .cloned()
+                .collect();
+            self.action_menus
+                .borrow_mut()
+                .sync(&posts, window, cx, |this, choice, cx| {
+                    this.run_post_action(choice, cx)
+                });
         }
-        let cloned_content = match &self.content {
-            Some(RightPaneContent::Thread(thread)) => {
-                Some(RightPaneContent::Thread(std::rc::Rc::clone(thread)))
-            }
-            other => other.clone(),
-        };
-        match cloned_content {
+        match self.content.clone() {
             Some(RightPaneContent::Thread(thread))
                 if self.thread_files.as_ref() == Some(&thread.root.id) =>
             {
@@ -8348,14 +7568,13 @@ impl Render for RightPaneView {
                 let can_copy = matches
                     .iter()
                     .any(|item| item.post.status == PostStatus::Sent);
-                let (done, to_do): (Vec<ListedPost>, Vec<ListedPost>) = matches
+                let (done, mut to_do): (Vec<_>, Vec<_>) = matches
                     .into_iter()
                     .partition(|item| crate::saved_done::done(&item.post.id, cx));
                 let done_tab = self.saved_done_tab;
                 let counts = (to_do.len(), done.len());
                 // Dated ones first, soonest first (#1742); the rest keep
                 // their order. Only what is loaded can be ordered.
-                let mut to_do = to_do;
                 to_do.sort_by_key(|item| {
                     crate::user_notes::due(&item.post.id, cx)
                         .map_or((1, None), |date| (0, Some(date)))
@@ -8367,46 +7586,43 @@ impl Render for RightPaneView {
                         root.child(self.saved_tabs(done_tab, counts, can_copy, cx))
                             .child(self.list_filter_row(cx))
                     })
-                    .child({
-                        self.listing(
-                            "right-pane.saved",
-                            &shown,
-                            if filtered {
-                                filter_empty()
-                            } else if posts.is_empty() {
-                                (
-                                    LucideIcon::Bookmark,
-                                    t!("pane-saved-empty"),
-                                    t!("pane-saved-empty-detail"),
-                                )
-                            } else if done_tab {
-                                (
-                                    LucideIcon::CircleCheck,
-                                    t!("pane-saved-done-empty"),
-                                    t!("pane-saved-done-empty-detail"),
-                                )
-                            } else {
-                                (
-                                    LucideIcon::CircleCheck,
-                                    t!("pane-saved-to-do-empty"),
-                                    t!("pane-saved-to-do-empty-detail"),
-                                )
-                            },
-                            None,
-                            cx,
-                        )
-                    })
+                    .child(self.listing(
+                        "right-pane.saved",
+                        &shown,
+                        if filtered {
+                            filter_empty()
+                        } else if posts.is_empty() {
+                            (
+                                LucideIcon::Bookmark,
+                                t!("pane-saved-empty"),
+                                t!("pane-saved-empty-detail"),
+                            )
+                        } else if done_tab {
+                            (
+                                LucideIcon::CircleCheck,
+                                t!("pane-saved-done-empty"),
+                                t!("pane-saved-done-empty-detail"),
+                            )
+                        } else {
+                            (
+                                LucideIcon::CircleCheck,
+                                t!("pane-saved-to-do-empty"),
+                                t!("pane-saved-to-do-empty-detail"),
+                            )
+                        },
+                        None,
+                        cx,
+                    ))
             }
             Some(RightPaneContent::Mentions(posts)) => {
-                let (done, to_do): (Vec<ListedPost>, Vec<ListedPost>) = posts
+                let (done, to_do): (Vec<_>, Vec<_>) = posts
                     .iter()
                     .cloned()
                     .partition(|item| crate::saved_done::mention_done(&item.post.id, cx));
                 let now = crate::channel::now_ms();
-                let (later, to_do): (Vec<ListedPost>, Vec<ListedPost>) =
-                    to_do.into_iter().partition(|item| {
-                        crate::thread_snooze::mention_until(&item.post.id, now, cx).is_some()
-                    });
+                let (later, to_do): (Vec<_>, Vec<_>) = to_do.into_iter().partition(|item| {
+                    crate::thread_snooze::mention_until(&item.post.id, now, cx).is_some()
+                });
                 self.time_mention_wake(now, cx);
                 let later_tab = self.mentions_later_tab && !later.is_empty();
                 let done_tab = self.mentions_done_tab && !later_tab && !done.is_empty();
@@ -8431,20 +7647,17 @@ impl Render for RightPaneView {
                         t!("pane-mentions-filtered-empty"),
                         t!("pane-mentions-filtered-empty-detail"),
                     )
+                } else if !posts.is_empty() {
+                    (
+                        LucideIcon::CircleCheck,
+                        t!("pane-mentions-recent-empty"),
+                        t!("pane-mentions-recent-empty-detail"),
+                    )
                 } else {
                     (
                         LucideIcon::AtSign,
                         t!("pane-mentions-empty"),
                         t!("pane-mentions-empty-detail"),
-                    )
-                };
-                let empty = if posts.is_empty() || filtered {
-                    empty
-                } else {
-                    (
-                        LucideIcon::CircleCheck,
-                        t!("pane-mentions-recent-empty"),
-                        t!("pane-mentions-recent-empty-detail"),
                     )
                 };
                 let marking = crate::saved_done::editable(cx);
@@ -8493,39 +7706,19 @@ impl Render for RightPaneView {
                 .child(self.chromed_header(window, t!("pane-search"), None, cx))
                 .child(self.search(&model, cx)),
             Some(RightPaneContent::Profile(profile)) => {
-                let (message_view, mention_view) =
-                    (cx.entity().downgrade(), cx.entity().downgrade());
-                let (message_profile, username) = (profile.clone(), profile.username.clone());
-                let own = profile.own;
+                let view = cx.entity().downgrade();
+                let actions = Self::card_actions(&view, &profile, |run| {
+                    let view = view.clone();
+                    Box::new(move |window, cx| {
+                        view.update(cx, |this, cx| run(this, window, cx)).ok();
+                    })
+                });
                 root.child(self.chromed_header(window, t!("pane-profile"), None, cx))
                     .child(div().fill_h().child(profile_pane(
                         &profile,
-                        Box::new(move |_, cx| {
-                            let event = RightPaneEvent::Post(PostEvent::OpenDirect {
-                                user_id: message_profile.user_id.clone(),
-                                username: message_profile.username.clone(),
-                                display_name: message_profile.display_name.clone(),
-                            });
-                            message_view.update(cx, |_, cx| cx.emit(event)).ok();
-                        }),
-                        Box::new(move |window, cx| {
-                            if own {
-                                window.dispatch_action(Box::new(crate::profile::EditProfile), cx);
-                                return;
-                            }
-                            let event = RightPaneEvent::Mention(username.clone());
-                            mention_view.update(cx, |_, cx| cx.emit(event)).ok();
-                        }),
-                        (!own).then(|| -> crate::profile::ProfileAction {
-                            let (add_view, add_profile) =
-                                (cx.entity().downgrade(), profile.clone());
-                            Box::new(move |_, cx| {
-                                let event = RightPaneEvent::Post(PostEvent::AddToChannel(
-                                    add_profile.clone(),
-                                ));
-                                add_view.update(cx, |_, cx| cx.emit(event)).ok();
-                            })
-                        }),
+                        actions.on_message,
+                        actions.on_mention,
+                        actions.on_add_to_channel,
                         cx,
                     )))
             }
@@ -8559,6 +7752,43 @@ fn closed_note(note: SharedString, theme: &UiTheme) -> impl IntoElement + use<> 
         .child(note)
 }
 
+/// The sign of a public or private channel; None for a direct or group
+/// message.
+pub(crate) fn kind_icon(channel: &ChannelModel) -> Option<LucideIcon> {
+    match channel.kind {
+        ChannelKind::Public => Some(LucideIcon::Hash),
+        ChannelKind::Private => Some(LucideIcon::Lock),
+        ChannelKind::Direct { .. } | ChannelKind::Group { .. } => None,
+    }
+}
+
+/// How a button looks that is filled while `on`, and `off` otherwise.
+fn lit(on: bool, off: ButtonVariant) -> ButtonVariant {
+    if on { ButtonVariant::Secondary } else { off }
+}
+
+/// A select over `choices`, on the first of them.
+fn picker<const N: usize>(
+    choices: [(&'static str, SharedString); N],
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui_kit::Entity<crate::ui::select::SelectState> {
+    cx.new(|cx| {
+        let first = choices.first().map(|(id, _)| (*id).into());
+        let items = choices.map(|(id, label)| crate::ui::select::SelectItem::new(id, label));
+        let mut state = crate::ui::select::SelectState::new(items, window, cx);
+        state.set_value(first, window, cx);
+        state
+    })
+}
+
+/// The small capitals over a part of the pane.
+fn label_caps(text: SharedString, theme: &UiTheme) -> gpui_kit::Div {
+    div()
+        .text(style::LABEL, theme.colors.muted_foreground, theme)
+        .child(text.to_uppercase())
+}
+
 /// The official Channel info's note on an archived channel, with
 /// Unarchive for those who may.
 fn archived_note(
@@ -8583,9 +7813,8 @@ fn archived_note(
         )
         .when(may_unarchive, |note| {
             note.child(
-                outline_sm("info.unarchive", t!("chan-unarchive")).on_click(cx.listener(
-                    move |_, _, _, cx| cx.emit(RightPaneEvent::Unarchive(channel_id.clone())),
-                )),
+                outline_sm("info.unarchive", t!("chan-unarchive"))
+                    .on_click(sends(RightPaneEvent::Unarchive(channel_id.clone()), cx)),
             )
         })
 }
@@ -9200,10 +8429,21 @@ mod tests {
     }
 
     /// The thread with replies `r{from}` to `r{to - 1}` of 500 loaded.
-    fn thread(replies: std::ops::Range<usize>, older: bool, failed: bool) -> ThreadModel {
+    /// A followed thread with every reply loaded.
+    fn following(replies: Vec<Post>) -> ThreadModel {
         ThreadModel {
             channel_id: "c-town".into(),
             channel_name: "town".into(),
+            root: post("root"),
+            following: true,
+            reply_count: replies.len(),
+            replies,
+            ..Default::default()
+        }
+    }
+
+    fn thread(replies: std::ops::Range<usize>, older: bool, failed: bool) -> ThreadModel {
+        ThreadModel {
             root: Post {
                 root_id: SharedString::default(),
                 ..post("root")
@@ -9287,13 +8527,8 @@ mod tests {
         cx.update(crate::init_for_tests);
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
-        let events = Rc::new(RefCell::new(Vec::new()));
-        cx.update(|cx| {
-            let events = events.clone();
-            cx.subscribe(&view, move |_, event: &RightPaneEvent, _| {
-                events.borrow_mut().push(event.clone());
-            })
-            .detach();
+        let events = cx.update(|cx| {
+            crate::surface::heard(&view, cx, |event: &RightPaneEvent| Some(event.clone()))
         });
         let cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         (view, events, cx)
@@ -9813,26 +9048,19 @@ mod tests {
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
-        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        cx.update(|cx| {
-            let events = events.clone();
-            cx.subscribe(&view, move |_, event: &RightPaneEvent, _| {
-                if matches!(
-                    event,
-                    RightPaneEvent::SetPinned { .. }
-                        | RightPaneEvent::SetSaved { .. }
-                        | RightPaneEvent::Post(PostEvent::MarkUnread(_))
-                ) {
-                    events.borrow_mut().push(event.clone());
-                }
+        let events = cx.update(|cx| {
+            crate::surface::heard(&view, cx, |event: &RightPaneEvent| match event {
+                RightPaneEvent::SetPinned { .. }
+                | RightPaneEvent::SetSaved { .. }
+                | RightPaneEvent::Post(PostEvent::MarkUnread(_)) => Some(event.clone()),
+                _ => None,
             })
-            .detach();
         });
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let key = |k: &'static str| gpui_kit::Keystroke::parse(k).unwrap();
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx);
+                view.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
                 let reply = Some(THREAD_HEAD);
                 assert!(view.selection_key(&key("p"), reply, window, cx));
                 assert!(view.selection_key(&key("s"), reply, window, cx));
@@ -9870,7 +9098,7 @@ mod tests {
             view.update(cx, |view, cx| {
                 let mut model = thread(0..3, false, false);
                 model.root.mine = true;
-                view.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(model))), cx);
+                view.set_content(Some(RightPaneContent::Thread(Rc::new(model))), cx);
                 assert!(view.selection_key(&key("shift-u"), Some(THREAD_HEAD), window, cx));
                 assert!(view.selection_key(&key("e"), Some(0), window, cx));
                 assert!(view.editing.is_some());
@@ -9915,32 +9143,22 @@ mod tests {
                 mine: true,
                 ..post("root")
             },
-            replies: vec![mine],
-            following: true,
-            reply_count: 1,
-            ..Default::default()
+            ..following(vec![mine])
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
-        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        cx.update(|cx| {
-            let events = events.clone();
-            cx.subscribe(&view, move |_, event: &RightPaneEvent, _| {
-                if matches!(
-                    event,
-                    RightPaneEvent::Post(PostEvent::SaveEdit { .. })
-                        | RightPaneEvent::Post(PostEvent::Delete(_))
-                        | RightPaneEvent::Post(PostEvent::Discard(_))
-                ) {
-                    events.borrow_mut().push(event.clone());
-                }
+        let events = cx.update(|cx| {
+            crate::surface::heard(&view, cx, |event: &RightPaneEvent| match event {
+                RightPaneEvent::Post(PostEvent::SaveEdit { .. })
+                | RightPaneEvent::Post(PostEvent::Delete(_))
+                | RightPaneEvent::Post(PostEvent::Discard(_)) => Some(event.clone()),
+                _ => None,
             })
-            .detach();
         });
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx);
+                view.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
                 // Their own root is theirs to edit here too.
                 view.start_edit("root".into(), window, cx);
                 assert!(view.editing.is_some());
@@ -9988,31 +9206,19 @@ mod tests {
             }],
             ..post("r1")
         };
-        let thread = ThreadModel {
-            channel_id: "c-town".into(),
-            channel_name: "town".into(),
-            root: post("root"),
-            replies: vec![mine],
-            following: true,
-            reply_count: 1,
-            ..Default::default()
-        };
+        let thread = following(vec![mine]);
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
-        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        cx.update(|cx| {
-            let events = events.clone();
-            cx.subscribe(&view, move |_, event: &RightPaneEvent, _| {
-                if let RightPaneEvent::Post(PostEvent::SaveEdit { .. }) = event {
-                    events.borrow_mut().push(event.clone());
-                }
+        let events = cx.update(|cx| {
+            crate::surface::heard(&view, cx, |event: &RightPaneEvent| match event {
+                RightPaneEvent::Post(PostEvent::SaveEdit { .. }) => Some(event.clone()),
+                _ => None,
             })
-            .detach();
         });
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx);
+                view.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
                 view.start_edit("r1".into(), window, cx);
                 view.add_edit_sources(
                     vec![UploadSource::Path(std::path::PathBuf::from(
@@ -10052,36 +9258,21 @@ mod tests {
             continues: true,
             ..post(id)
         };
-        let thread = ThreadModel {
-            channel_id: "c-town".into(),
-            channel_name: "town".into(),
-            root: post("root"),
-            replies: vec![
-                Post {
-                    continues: false,
-                    ..waiting("me:1", "First.")
-                },
-                waiting("me:2", "Pushing the fix now."),
-            ],
-            following: true,
-            reply_count: 2,
-            ..Default::default()
-        };
+        let thread = following(vec![
+            Post {
+                continues: false,
+                ..waiting("me:1", "First.")
+            },
+            waiting("me:2", "Pushing the fix now."),
+        ]);
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
-        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        cx.update(|cx| {
-            let events = events.clone();
-            cx.subscribe(&view, move |_, event: &RightPaneEvent, _| {
-                if matches!(
-                    event,
-                    RightPaneEvent::Post(PostEvent::SaveEdit { .. })
-                        | RightPaneEvent::Post(PostEvent::Discard(_))
-                ) {
-                    events.borrow_mut().push(event.clone());
-                }
+        let events = cx.update(|cx| {
+            crate::surface::heard(&view, cx, |event: &RightPaneEvent| match event {
+                RightPaneEvent::Post(PostEvent::SaveEdit { .. })
+                | RightPaneEvent::Post(PostEvent::Discard(_)) => Some(event.clone()),
+                _ => None,
             })
-            .detach();
         });
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let body = |view: &RightPaneView, id: &str| {
@@ -10098,7 +9289,7 @@ mod tests {
         };
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx);
+                view.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
                 // Online, it is on its way: no menu items, no editor.
                 view.set_away(false, cx);
                 let reply = view.shown_post("me:2").unwrap().clone();
@@ -10157,23 +9348,19 @@ mod tests {
         cx.update(crate::init_for_tests);
         let posts = crate::preview::channel("general").unwrap().posts;
         let thread = |index: usize| {
-            RightPaneContent::Thread(std::rc::Rc::new(
+            RightPaneContent::Thread(Rc::new(
                 crate::preview::thread("general", &posts[index].id).unwrap(),
             ))
         };
         let (first, second) = (thread(0), thread(1));
         let (pane, cx) = cx.add_window_view(|window, cx| RightPaneView::new("me", window, cx));
-        let saves = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        cx.update(|_, cx| {
-            let saves = saves.clone();
-            cx.subscribe(&pane, move |_, event: &RightPaneEvent, _| {
-                if let RightPaneEvent::Post(PostEvent::SaveDraft(save)) = event {
-                    saves
-                        .borrow_mut()
-                        .push((save.key.root_id.to_string(), save.text.to_string()));
+        let saves = cx.update(|_, cx| {
+            crate::surface::heard(&pane, cx, |event: &RightPaneEvent| match event {
+                RightPaneEvent::Post(PostEvent::SaveDraft(save)) => {
+                    Some((save.key.root_id.to_string(), save.text.to_string()))
                 }
+                _ => None,
             })
-            .detach();
         });
         let show = |content: &RightPaneContent, cx: &mut gpui_kit::VisualTestContext| {
             let content = content.clone();
@@ -10231,20 +9418,19 @@ mod tests {
         use crate::draft_link::PAUSE;
         cx.update(crate::init_for_tests);
         let posts = crate::preview::channel("general").unwrap().posts;
-        let thread = RightPaneContent::Thread(std::rc::Rc::new(
+        let thread = RightPaneContent::Thread(Rc::new(
             crate::preview::thread("general", &posts[0].id).unwrap(),
         ));
         let (pane, cx) = cx.add_window_view(|window, cx| RightPaneView::new("me", window, cx));
-        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        cx.update(|window, cx| {
-            let events = events.clone();
-            cx.subscribe(&pane, move |_, event: &RightPaneEvent, _| match event {
+        let events = cx.update(|_, cx| {
+            crate::surface::heard(&pane, cx, |event: &RightPaneEvent| match event {
                 RightPaneEvent::Post(PostEvent::PreviewLink(_)) | RightPaneEvent::Reply { .. } => {
-                    events.borrow_mut().push(event.clone());
+                    Some(event.clone())
                 }
-                _ => {}
+                _ => None,
             })
-            .detach();
+        });
+        cx.update(|window, cx| {
             pane.update(cx, |pane, cx| pane.set_content(Some(thread), cx));
             let composer = pane.read(cx).composer.clone();
             composer.update(cx, |composer, cx| composer.focus(window, cx));
@@ -10306,17 +9492,15 @@ mod tests {
         let posts = crate::preview::channel("general").unwrap().posts;
         let model = crate::preview::thread("general", &posts[0].id).unwrap();
         let name = model.channel_name.clone();
-        let thread = RightPaneContent::Thread(std::rc::Rc::new(model));
+        let thread = RightPaneContent::Thread(Rc::new(model));
         let (pane, cx) = cx.add_window_view(|window, cx| RightPaneView::new("me", window, cx));
-        let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        cx.update(|window, cx| {
-            let sent = sent.clone();
-            cx.subscribe(&pane, move |_, event: &RightPaneEvent, _| {
-                if let RightPaneEvent::Reply { to_channel, .. } = event {
-                    sent.borrow_mut().push(to_channel.clone());
-                }
+        let sent = cx.update(|_, cx| {
+            crate::surface::heard(&pane, cx, |event: &RightPaneEvent| match event {
+                RightPaneEvent::Reply { to_channel, .. } => Some(to_channel.clone()),
+                _ => None,
             })
-            .detach();
+        });
+        cx.update(|window, cx| {
             pane.update(cx, |pane, cx| pane.set_content(Some(thread), cx));
             let composer = pane.read(cx).composer.clone();
             composer.update(cx, |composer, cx| composer.focus(window, cx));
