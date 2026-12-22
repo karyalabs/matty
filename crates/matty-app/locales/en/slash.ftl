@@ -23,6 +23,6 @@ slash-purpose = Edit the channel purpose
 slash-remove = Remove a member from the channel
 slash-rename = Rename the channel
 slash-search = Search messages
-slash-settings = Open preferences
+slash-settings = Open Settings
 slash-shortcuts = Show keyboard shortcuts
 slash-shrug = Add ¯\_(ツ)_/¯ to your message

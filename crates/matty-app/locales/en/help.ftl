@@ -114,7 +114,7 @@ help-matty =
     - **Undo**: just after you send, Undo in the notice takes the message back to the box.
     - **Remind me if no reply**: in a message's menu. Matty tells you if nobody has answered by the time you pick.
     - **Remind me in a while…**: in the command palette, for a reminder that isn't about a message.
-    - **Insert a date**: the calendar at the end of the formatting row writes a day with its weekday.
+    - **Insert a date**: in the **…** menu of the formatting bar. It writes a day with its weekday.
     - **Mention lists**: Settings › Messages. Your own lists, such as on-call, that @mention everyone on them. Paste one in Add members to add everyone on it.
     - **Did you mean @…?**: Settings › Messages. Matty asks before you send a mention with a typo in it.
     - **Schedule for their morning**: when it's late where the person you're messaging is, the line above the box offers to send at 09:00 their time.
@@ -135,7 +135,7 @@ help-matty =
     - **Keep unread until I mark it read**: in the channel name menu, for a channel you want to come back to.
     - **My links**, **Threads here** and **My messages here**: in the channel name menu.
     - **Ask before I send here** and **Hide bot and integration posts**: in the channel name menu.
-    - **New channel like this…**: in the channel name menu, with its header, purpose and category.
+    - **New channel like this…**: in Channel info, with its header, purpose and category.
     - **Mute for me**: in a team's menu. Only mentions from that team notify, and it shows no unread mark.
     - **When each channel was last active**: Settings › Appearance › Sidebar.
 

@@ -66,7 +66,7 @@ Where your server allows it, the priority button in the formatting bar marks a m
 
 ## Burn-on-read messages
 
-Where your server has it on, the flame button in the box sends a message that each person sees only after clicking it, and that is deleted for them a set time after they open it. As the sender you can delete it for everyone at once.
+Where your server has it on, **Burn-on-read** in the formatting bar's **…** menu sends a message that each person sees only after clicking it, and that is deleted for them a set time after they open it. As the sender you can delete it for everyone at once.
 
 ## Slash commands
 

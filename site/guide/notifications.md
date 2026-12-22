@@ -17,7 +17,7 @@ Matty shows your system's notifications for direct messages, mentions and, if yo
 - **Mobile push** and **email** notifications for Mattermost's other apps, with how often emails arrive.
 - **Send a test notification** checks that notifications reach you.
 
-These settings are your Mattermost account's, so they apply in Mattermost's other apps too. Each channel's own notification preferences, in its menu, override them for that channel: mute it, change desktop and mobile notifications, or ignore `@channel` there.
+These settings are your Mattermost account's, so they apply in Mattermost's other apps too. Each channel's own **Notifications**, in its menu, override them for that channel: mute it, change desktop and mobile notifications, or ignore `@channel` there.
 
 On the web, allow notifications when your browser asks, or from **Settings › Notifications**.
 

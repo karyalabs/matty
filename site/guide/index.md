@@ -29,7 +29,7 @@ You can sign in to more than one server: see [Teams and servers](/matty/guide/te
 
 ## A first look
 
-- **The sidebar** on the left lists your channels and direct messages, grouped into categories. Above them are **Jump to…**, Threads and, while you have unsent messages, Drafts. At the top are your team tabs and, with more than one server, the server switcher.
+- **The sidebar** on the left lists your channels and direct messages, grouped into categories. Above them are **Search or jump…**, Threads and, while you have unsent messages, Drafts. At the top are your team tabs and, with more than one server, the server switcher.
 - **The channel** in the middle shows the conversation. Write at the bottom and press Enter to send.
 - **The right pane** opens beside the channel for threads, search, mentions, saved and pinned messages, files and channel info. [[Ctrl+.]] opens and closes it.
 - **Your account** is at the bottom of the sidebar: set your status, a custom status, do not disturb, edit your profile, open Settings, and find Help.
