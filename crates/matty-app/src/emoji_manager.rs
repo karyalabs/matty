@@ -12,7 +12,9 @@ use gpui_kit::{
 };
 
 use crate::fields::{FocusSoon as _, TextEntity as _};
-use crate::style::{self, TypeStyleExt as _, col, outline, outline_sm, primary, row, scaled};
+use crate::style::{
+    self, TypeStyleExt as _, closes, col, outline, outline_sm, primary, row, scaled,
+};
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
@@ -399,13 +401,12 @@ impl Render for EmojiManager {
                     .child(t!("emoji-manager-description")),
             )
             .child(col(&theme, 4.).pt(theme.space(2.)).child(form).child(list))
-            .child(div().flex().justify_end().pt(theme.space(2.)).child(
-                outline("emoji.manage.done", t!("emoji-manager-done")).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        this.dialog.close(window, cx);
-                    },
-                )),
-            ));
+            .child(
+                div().flex().justify_end().pt(theme.space(2.)).child(
+                    outline("emoji.manage.done", t!("emoji-manager-done"))
+                        .on_click(closes(&self.dialog)),
+                ),
+            );
         let element = dialog("emoji.manage", &self.dialog, popup, window, cx);
         if self.focus_name && self.dialog.is_open() {
             self.focus_name = false;

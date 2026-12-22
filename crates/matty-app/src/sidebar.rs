@@ -263,11 +263,7 @@ impl ColorTag {
 
 /// Gives each row the color tag the user picked for it, if any.
 pub(crate) fn tag_rows(model: &mut SidebarModel, tags: &std::collections::HashMap<String, String>) {
-    for row in model
-        .categories
-        .iter_mut()
-        .flat_map(|category| category.rows.iter_mut())
-    {
+    for row in model.rows_mut() {
         row.color = tags
             .get(row.id.as_ref())
             .and_then(|name| ColorTag::from_name(name));
@@ -280,11 +276,7 @@ pub(crate) fn name_rows(
     model: &mut SidebarModel,
     aliases: &std::collections::HashMap<String, SharedString>,
 ) {
-    for row in model
-        .categories
-        .iter_mut()
-        .flat_map(|category| category.rows.iter_mut())
-    {
+    for row in model.rows_mut() {
         if let Some(real) = row.real_name.take() {
             row.name = real;
         }
@@ -501,10 +493,16 @@ impl SidebarModel {
 
     /// Every row in sidebar order, collapsed categories included, as
     /// Mattermost's Alt+Up/Down does.
-    fn rows(&self) -> impl Iterator<Item = &ChannelRow> {
+    pub(crate) fn rows(&self) -> impl Iterator<Item = &ChannelRow> {
         self.categories
             .iter()
             .flat_map(|category| category.rows.iter())
+    }
+
+    fn rows_mut(&mut self) -> impl Iterator<Item = &mut ChannelRow> {
+        self.categories
+            .iter_mut()
+            .flat_map(|category| category.rows.iter_mut())
     }
 
     /// Every row, one per channel: a channel the user put in two of their
@@ -642,10 +640,7 @@ impl SidebarModel {
     }
 
     fn row_mut(&mut self, id: &str) -> Option<&mut ChannelRow> {
-        self.categories
-            .iter_mut()
-            .flat_map(|category| category.rows.iter_mut())
-            .find(|row| row.id.as_ref() == id)
+        self.rows_mut().find(|row| row.id.as_ref() == id)
     }
 
     /// The indices of the categories the sidebar draws: all but an empty
@@ -768,12 +763,7 @@ impl SidebarModel {
 
     /// Clears the unread marks of `ids`.
     pub fn mark_read(&mut self, ids: &[SharedString]) {
-        for row in self
-            .categories
-            .iter_mut()
-            .flat_map(|category| category.rows.iter_mut())
-            .filter(|row| ids.contains(&row.id))
-        {
+        for row in self.rows_mut().filter(|row| ids.contains(&row.id)) {
             row.unread = false;
             row.unread_count = 0;
         }
@@ -781,11 +771,7 @@ impl SidebarModel {
 
     /// Clears every unread mark and mention count.
     pub fn mark_all_read(&mut self) {
-        for row in self
-            .categories
-            .iter_mut()
-            .flat_map(|category| category.rows.iter_mut())
-        {
+        for row in self.rows_mut() {
             row.unread = false;
             row.unread_count = 0;
             row.mentions = 0;
@@ -1981,14 +1967,7 @@ impl SidebarView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(row) = self
-            .model
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter())
-            .find(|row| &row.id == id)
-            .cloned()
-        else {
+        let Some(row) = self.model.rows().find(|row| &row.id == id).cloned() else {
             return;
         };
         let items = if self.picked.len() > 1 && self.picked.contains(id) {
@@ -2174,9 +2153,7 @@ impl SidebarView {
                 let settings = store.read(cx).get();
                 (settings.sidebar_times, settings.sidebar_unread_counts)
             });
-        let old_rows = old.categories.iter_mut().flat_map(|c| c.rows.iter_mut());
-        let rows = self.model.categories.iter().flat_map(|c| &c.rows);
-        for (old, new) in old_rows.zip(rows) {
+        for (old, new) in old.rows_mut().zip(self.model.rows()) {
             if !times {
                 old.active_at = new.active_at;
             }
@@ -2195,13 +2172,7 @@ impl SidebarView {
     /// Selects `id` and clears its unread mark, as viewing a channel does;
     /// sync confirms the view with the server.
     pub fn select(&mut self, id: Option<SharedString>, cx: &mut Context<Self>) {
-        if let Some(row) = id.as_ref().and_then(|id| {
-            self.model
-                .categories
-                .iter_mut()
-                .flat_map(|category| category.rows.iter_mut())
-                .find(|row| &row.id == id)
-        }) {
+        if let Some(row) = id.as_ref().and_then(|id| self.model.row_mut(id)) {
             row.unread = false;
             row.unread_count = 0;
             row.mentions = 0;

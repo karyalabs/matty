@@ -18,7 +18,7 @@ use matty_api::{
 
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{
-    self, TypeStyleExt as _, col, ghost, ghost_sm, id, outline, outline_sm, primary, row,
+    self, TypeStyleExt as _, closes, col, ghost, ghost_sm, id, outline, outline_sm, primary, row,
 };
 use crate::t;
 use crate::ui::{
@@ -1231,27 +1231,22 @@ impl Render for SecurityView {
         } else {
             (t!("mfa-setup-title"), t!("mfa-setup-hint"))
         };
-        let popup =
-            dialog_popup("security.popup", title.clone(), cx)
-                .child(dialog_title("security.title", cx).child(title))
-                .child(dialog_description("security.description", cx).child(hint))
-                .child(
-                    col(&theme, 5.)
-                        .pt(theme.space(2.))
-                        .children(password)
-                        .children(mfa)
-                        .children(tokens)
-                        .children(apps)
-                        .children(sessions)
-                        .children(deactivate),
-                )
-                .child(
-                    div().flex().justify_end().pt(theme.space(2.)).child(
-                        outline("security.done", t!("security-done")).on_click(
-                            cx.listener(|this, _, window, cx| this.dialog.close(window, cx)),
-                        ),
-                    ),
-                );
+        let popup = dialog_popup("security.popup", title.clone(), cx)
+            .child(dialog_title("security.title", cx).child(title))
+            .child(dialog_description("security.description", cx).child(hint))
+            .child(
+                col(&theme, 5.)
+                    .pt(theme.space(2.))
+                    .children(password)
+                    .children(mfa)
+                    .children(tokens)
+                    .children(apps)
+                    .children(sessions)
+                    .children(deactivate),
+            )
+            .child(div().flex().justify_end().pt(theme.space(2.)).child(
+                outline("security.done", t!("security-done")).on_click(closes(&self.dialog)),
+            ));
         let element = dialog("security", &self.dialog, popup, window, cx);
         if self.focus_first && self.dialog.is_open() {
             self.focus_first = false;

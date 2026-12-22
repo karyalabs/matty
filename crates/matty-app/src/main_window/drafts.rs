@@ -201,17 +201,15 @@ impl MainWindow {
         self.deleted_drafts.push((key, kept));
         let count = self.deleted_drafts.len();
         let deleted = self.deleted_drafts.clone();
-        let view = cx.weak_entity();
+        let undo = Self::pressed(cx, move |this, window, cx| {
+            this.undo_drafts(deleted.clone(), window, cx)
+        });
         self.show_notice(
             "undo-drafts",
             Notice::new(crate::t!("drafts-deleted", count = count))
                 // Its own copy: a hovered toast outlives the batch's
                 // timer.
-                .action(crate::t!("drafts-deleted-undo"), move |window, cx| {
-                    let deleted = deleted.clone();
-                    view.update(cx, |this, cx| this.undo_drafts(deleted, window, cx))
-                        .ok();
-                })
+                .action(crate::t!("drafts-deleted-undo"), undo)
                 .timeout(UNDO_DRAFTS),
             cx,
         );
@@ -315,21 +313,16 @@ impl MainWindow {
             .sidebar
             .read(cx)
             .model()
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter())
-            .find(|row| row.id == to)
+            .row(&to)
             .map(|row| row.name.to_string())
             .unwrap_or_default();
-        let view = cx.weak_entity();
+        let open = Self::pressed(cx, move |this, window, cx| {
+            this.open_channel(to.clone(), window, cx)
+        });
         self.show_notice(
             "move-draft",
             Notice::new(crate::t!("drafts-moved", channel = name))
-                .action(crate::t!("drafts-open"), move |window, cx| {
-                    let to = to.clone();
-                    view.update(cx, |this, cx| this.open_channel(to, window, cx))
-                        .ok();
-                })
+                .action(crate::t!("drafts-open"), open)
                 .timeout(std::time::Duration::from_secs(6)),
             cx,
         );

@@ -37,7 +37,7 @@ use gpui_kit::{
 
 use crate::actions::{self, CloseWindow};
 use crate::channel::{ChannelEvent, ChannelView};
-use crate::live::{ChannelUpdate, Live};
+use crate::live::Live;
 use crate::right_pane::{PoppedListing, RightPaneContent, RightPaneEvent, RightPaneView};
 use crate::settings::{PopOutPlace, SettingsChanged, SettingsStore, WindowGeometry};
 use crate::sidebar::ChannelKind;
@@ -1364,35 +1364,8 @@ impl PopOutView {
         cx: &mut Context<Self>,
     ) {
         view.update(cx, |view, cx| {
-            match update.channel.take() {
-                Some(ChannelUpdate::Replace(model)) => view.set_model(Some(*model), window, cx),
-                Some(ChannelUpdate::Patch {
-                    removed,
-                    deleted,
-                    prepended,
-                    updated,
-                    appended,
-                }) => {
-                    // The composer's own "Sending…" rows give way to sync's
-                    // copy of the same send, which this patch carries.
-                    let local: Vec<SharedString> = view
-                        .model()
-                        .into_iter()
-                        .flat_map(|model| &model.posts)
-                        .filter(|post| post.id.starts_with("pending-"))
-                        .map(|post| post.id.clone())
-                        .collect();
-                    view.mark_deleted(&deleted, cx);
-                    view.remove_posts(&[local, removed].concat(), cx);
-                    for post in updated {
-                        view.update_post(post, cx);
-                    }
-                    if !prepended.is_empty() {
-                        view.prepend_posts(prepended, cx);
-                    }
-                    view.append_posts(appended, cx);
-                }
-                None => {}
+            if let Some(channel) = update.channel.take() {
+                crate::window_host::update_posts(view, channel, window, cx);
             }
             if let Some((at_start, at_end, failed)) = update.history {
                 view.set_history(at_start, at_end, failed, cx);
@@ -1644,6 +1617,7 @@ pub(crate) fn reminder_notice(at: crate::channel::RemindAt, cx: &App) -> SharedS
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::live::ChannelUpdate;
     use gpui_kit::TestAppContext;
 
     #[test]

@@ -12,9 +12,9 @@ pub mod palette;
 pub mod share;
 
 use gpui_kit::{
-    App, Div, ElementId, FontWeight, Global, Hsla, InteractiveElement, IntoElement,
-    ParentElement as _, Pixels, Rgba, SharedString, Styled, Svg, div, prelude::FluentBuilder as _,
-    px,
+    App, ClickEvent, Div, ElementId, FontWeight, Global, Hsla, InteractiveElement, IntoElement,
+    ParentElement as _, Pixels, Rgba, SharedString, Styled, Svg, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use gpui_icons::{LucideIcon, lucide};
@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ui::avatar::Avatar;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
-use crate::ui::dialog::{dialog_description, dialog_title};
+use crate::ui::dialog::{DialogHandle, dialog_description, dialog_title};
 use crate::ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
@@ -537,6 +537,14 @@ pub fn actions_row(theme: &UiTheme) -> Div {
         .justify_end()
         .gap(theme.space(2.))
         .pt(theme.space(2.))
+}
+
+/// What a dialog's Cancel or Close does when clicked.
+pub(crate) fn closes(
+    dialog: &DialogHandle,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static + use<> {
+    let dialog = dialog.clone();
+    move |_, window, cx| dialog.close(window, cx)
 }
 
 /// Text on one line that ends in an ellipsis where it doesn't fit.

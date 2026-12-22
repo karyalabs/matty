@@ -184,14 +184,8 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut rows: Vec<crate::sidebar::ChannelRow> = self
-            .sidebar
-            .read(cx)
-            .model()
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter().cloned())
-            .collect();
+        let mut rows: Vec<crate::sidebar::ChannelRow> =
+            self.sidebar.read(cx).model().rows().cloned().collect();
         // A direct message past the sidebar's limit is still a place to
         // come back to.
         if let Some(place) = &place

@@ -19,8 +19,8 @@ use matty_sync::{IntegrationChange, Request};
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::priority::Features;
 use crate::style::{
-    self, TypeStyleExt as _, col, ghost_sm, glyph, id, metrics, muted_icon, outline, outline_sm,
-    primary, scaled,
+    self, TypeStyleExt as _, closes, col, ghost_sm, glyph, id, metrics, muted_icon, outline,
+    outline_sm, primary, scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -1917,7 +1917,7 @@ impl Render for IntegrationsView {
                 .child(div().flex_1())
                 .child(
                     outline("integrations.close", t!("team-members-close"))
-                        .on_click(cx.listener(|this, _, window, cx| this.handle.close(window, cx))),
+                        .on_click(closes(&self.handle)),
                 ),
             Mode::Form | Mode::Saving => footer
                 .child(div().flex_1())

@@ -10,7 +10,8 @@ use gpui_kit::{
 
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{
-    self, TypeStyleExt as _, actions_row, col, ghost, ghost_sm, outline, outline_sm, primary, row,
+    self, TypeStyleExt as _, actions_row, closes, col, ghost, ghost_sm, outline, outline_sm,
+    primary, row,
 };
 use crate::t;
 use crate::ui::{
@@ -445,11 +446,8 @@ impl Render for TeamSettingsView {
             .child(
                 actions_row(&theme)
                     .child(
-                        outline("team-settings.cancel", t!("channel-settings-cancel")).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.handle.close(window, cx);
-                            }),
-                        ),
+                        outline("team-settings.cancel", t!("channel-settings-cancel"))
+                            .on_click(closes(&self.handle)),
                     )
                     .child(
                         primary("team-settings.save", t!("channel-settings-save"))

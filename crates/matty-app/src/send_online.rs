@@ -135,12 +135,12 @@ pub(crate) fn drop_newest(channel_id: &str, cx: &mut App) {
 }
 
 /// Sends plain `text` to `channel_id`, as the composer would.
-pub(crate) fn send_command(channel_id: &str, text: &str) -> matty_sync::Command {
+pub(crate) fn send_command(channel_id: &str, text: impl Into<String>) -> matty_sync::Command {
     matty_sync::Command::SendPost {
         pending_post_id: String::new(),
         channel_id: channel_id.to_string(),
         root_id: String::new(),
-        message: text.to_string(),
+        message: text.into(),
         file_ids: Vec::new(),
         local_files: Vec::new(),
         props: crate::embeds::send_props(true),

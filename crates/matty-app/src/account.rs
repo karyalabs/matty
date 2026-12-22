@@ -21,7 +21,7 @@ use crate::menu_commands::{self, Recording};
 use crate::settings::ClockFormat;
 use crate::sidebar::Presence;
 use crate::style::{
-    self, Palette, TypeStyleExt as _, actions_row, ghost, ghost_icon, metrics, muted_icon,
+    self, Palette, TypeStyleExt as _, actions_row, closes, ghost, ghost_icon, metrics, muted_icon,
     one_line, outline, primary, row, scaled,
 };
 use crate::t;
@@ -734,11 +734,8 @@ impl AccountView {
             .child(
                 actions_row(&theme)
                     .child(
-                        outline("account.dnd.custom.cancel", t!("account-cancel")).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.custom.close(window, cx);
-                            }),
-                        ),
+                        outline("account.dnd.custom.cancel", t!("account-cancel"))
+                            .on_click(closes(&self.custom)),
                     )
                     .child(
                         primary("account.dnd.custom.save", t!("account-done"))
@@ -1108,11 +1105,8 @@ impl AccountView {
                         )
                     })
                     .child(
-                        outline("account.status.cancel", t!("account-cancel")).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.status.close(window, cx);
-                            }),
-                        ),
+                        outline("account.status.cancel", t!("account-cancel"))
+                            .on_click(closes(&self.status)),
                     )
                     .child(
                         primary("account.status.save", t!("account-done"))

@@ -17,8 +17,8 @@ use matty_api::models::Group;
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::profile::UserProfile;
 use crate::style::{
-    self, TypeStyleExt as _, col, id, metrics, muted_icon, one_line, outline, outline_sm, primary,
-    scaled,
+    self, TypeStyleExt as _, closes, col, id, metrics, muted_icon, one_line, outline, outline_sm,
+    primary, scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -429,11 +429,8 @@ impl Render for UserGroupsView {
                         }),
                     )
                     .child(
-                        outline("user-groups.close", t!("team-members-close")).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.handle.close(window, cx);
-                            }),
-                        ),
+                        outline("user-groups.close", t!("team-members-close"))
+                            .on_click(closes(&self.handle)),
                     ),
             )
     }
@@ -923,9 +920,8 @@ impl Render for GroupEditorView {
                     })
                     .child(div().flex_1())
                     .child(
-                        outline("group-editor.cancel", t!("group-editor-cancel")).on_click(
-                            cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
-                        ),
+                        outline("group-editor.cancel", t!("group-editor-cancel"))
+                            .on_click(closes(&self.handle)),
                     )
                     .child(
                         primary(

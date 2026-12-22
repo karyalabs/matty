@@ -13,8 +13,8 @@ use gpui_kit::{
 use crate::channel::{ChannelNotifications, NotifyLevel};
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{
-    self, TypeStyleExt as _, actions_row, col, ghost, id, metrics, one_line, outline, primary, row,
-    scaled,
+    self, TypeStyleExt as _, actions_row, closes, col, ghost, id, metrics, one_line, outline,
+    primary, row, scaled,
 };
 use crate::t;
 use crate::ui::{
@@ -453,9 +453,7 @@ impl Render for ChannelEditView {
                             .gap(theme.space(2.))
                             .child(
                                 outline("channel.edit.cancel", t!("channel-settings-cancel"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.handle.close(window, cx);
-                                    })),
+                                    .on_click(closes(&self.handle)),
                             )
                             .child(
                                 primary("channel.edit.save", field.save_label())
@@ -747,9 +745,7 @@ impl Render for BannerView {
                 actions_row(&theme)
                     .child(
                         outline("channel.banner-edit.cancel", t!("channel-settings-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.handle.close(window, cx);
-                            })),
+                            .on_click(closes(&self.handle)),
                     )
                     .child(
                         primary("channel.banner-edit.save", t!("channel-settings-save"))
@@ -1421,9 +1417,7 @@ impl Render for NotificationsView {
                             "channel.notifications.cancel",
                             t!("channel-settings-cancel"),
                         )
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.handle.close(window, cx);
-                        })),
+                        .on_click(closes(&self.handle)),
                     )
                     .child(
                         primary("channel.notifications.save", t!("channel-settings-save"))

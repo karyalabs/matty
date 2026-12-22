@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::style::{
-    self, TypeStyleExt as _, actions_row, col, ghost_sm, outline, outline_sm, primary, row,
+    self, TypeStyleExt as _, actions_row, closes, col, ghost_sm, outline, outline_sm, primary, row,
 };
 use crate::t;
 use matty_sync::Request;
@@ -822,11 +822,8 @@ impl Render for ProfileEditor {
             .child(
                 actions_row(&theme)
                     .child(
-                        outline("profile.edit.cancel", t!("profile-cancel")).on_click(cx.listener(
-                            |this, _, window, cx| {
-                                this.dialog.close(window, cx);
-                            },
-                        )),
+                        outline("profile.edit.cancel", t!("profile-cancel"))
+                            .on_click(closes(&self.dialog)),
                     )
                     .child(
                         primary("profile.edit.save", t!("profile-save"))

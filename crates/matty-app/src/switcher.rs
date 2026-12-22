@@ -145,12 +145,7 @@ fn send_target<'a>(
         return None;
     }
     let mut seen = std::collections::HashSet::new();
-    let rows: Vec<_> = model
-        .categories
-        .iter()
-        .flat_map(|category| category.rows.iter())
-        .filter(|row| seen.insert(&row.id))
-        .collect();
+    let rows: Vec<_> = model.rows().filter(|row| seen.insert(&row.id)).collect();
     let names = |row: &crate::sidebar::ChannelRow| -> Vec<String> {
         [Some(&row.name), row.real_name.as_ref(), row.handle.as_ref()]
             .into_iter()
@@ -195,9 +190,7 @@ fn create_item(query: &str, model: &SidebarModel) -> Option<CommandItem> {
     }
     let wanted = name.to_lowercase();
     let taken = model
-        .categories
-        .iter()
-        .flat_map(|category| category.rows.iter())
+        .rows()
         .filter(|row| matches!(row.kind, ChannelKind::Public | ChannelKind::Private))
         .any(|row| {
             row.name.to_lowercase() == wanted
@@ -221,9 +214,7 @@ fn create_item(query: &str, model: &SidebarModel) -> Option<CommandItem> {
 /// not conversations (#212).
 fn only_channels(model: &SidebarModel, items: &mut Vec<CommandItem>) {
     let channels: std::collections::HashSet<&SharedString> = model
-        .categories
-        .iter()
-        .flat_map(|category| category.rows.iter())
+        .rows()
         .filter(|row| matches!(row.kind, ChannelKind::Public | ChannelKind::Private))
         .map(|row| &row.id)
         .collect();
@@ -421,10 +412,7 @@ impl Switcher {
             Some(Pick::AlsoSend(from)) => {
                 let name = self
                     .model
-                    .categories
-                    .iter()
-                    .flat_map(|category| category.rows.iter())
-                    .find(|row| row.id == *value)
+                    .row(value)
                     .map(|row| row.real_name.clone().unwrap_or(row.name.clone()))?;
                 return Some(SwitcherEvent::AlsoSend {
                     from,
@@ -454,10 +442,7 @@ impl Switcher {
             let (channel, text) = rest.split_once(':')?;
             let name = self
                 .model
-                .categories
-                .iter()
-                .flat_map(|category| category.rows.iter())
-                .find(|row| row.id.as_ref() == channel)
+                .row(channel)
                 .map(|row| row.real_name.clone().unwrap_or(row.name.clone()))?;
             SwitcherEvent::SendTo {
                 channel: channel.to_string().into(),
@@ -489,11 +474,7 @@ impl Switcher {
     }
 
     fn in_shown_team(&self, id: &SharedString) -> bool {
-        self.model
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter())
-            .any(|row| row.id == *id)
+        self.model.rows().any(|row| row.id == *id)
     }
 
     /// Ctrl/Cmd+Enter (#1559) and Alt+Enter (#1561): the highlighted
@@ -930,9 +911,7 @@ impl Switcher {
         // Direct messages lead with the person's avatar and presence (#135),
         // unless a draft's pencil stands in for it.
         let people: Vec<(SharedString, SharedString, Option<Presence>, SharedString)> = model
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter())
+            .rows()
             .filter(|row| {
                 !model.drafted.contains(&row.id) || model.selected.as_ref() == Some(&row.id)
             })
@@ -949,9 +928,7 @@ impl Switcher {
         // A bot or guest's direct message is tagged, as the official
         // switcher does.
         let tags: Vec<(SharedString, crate::profile::AuthorTag)> = model
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter())
+            .rows()
             .filter_map(|row| Some((row.id.clone(), row.tag?)))
             .collect();
         command.update(cx, |state, cx| {

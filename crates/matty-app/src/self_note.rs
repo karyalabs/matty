@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 
 use crate::fields::{FocusSoon as _, TextEntity as _};
-use crate::style::{col, outline, primary, row};
+use crate::style::{closes, col, outline, primary, row};
 use crate::t;
 use crate::ui::{
     UiTheme,
@@ -150,9 +150,8 @@ impl Render for SelfNote {
                     .justify_end()
                     .pt(theme.space(2.))
                     .child(
-                        outline("self-note.cancel", t!("self-note-cancel")).on_click(
-                            cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
-                        ),
+                        outline("self-note.cancel", t!("self-note-cancel"))
+                            .on_click(closes(&self.handle)),
                     )
                     .child(
                         primary(

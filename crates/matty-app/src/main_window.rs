@@ -56,7 +56,7 @@ use crate::ui::{
     title_bar::{TitleBar, traffic_light_inset},
     toast::{Notice, ToastPlacement, ToastState},
 };
-use crate::window_host::{WindowHost as _, show_files, show_search};
+use crate::window_host::{WindowHost as _, show_files, show_search, update_posts};
 use layout::Layout;
 
 /// Channel info loads the member list as it opens up to this many members.
@@ -905,11 +905,7 @@ impl MainWindow {
             },
         )
         .detach();
-        let directory: std::sync::Arc<[_]> = model
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter().cloned())
-            .collect();
+        let directory: std::sync::Arc<[_]> = model.rows().cloned().collect();
         let sidebar = cx.new(|cx| {
             let mut sidebar = SidebarView::new("Matty", model, cx);
             if crate::preview::enabled() {
@@ -2253,6 +2249,17 @@ impl MainWindow {
         }
     }
 
+    /// A notice's button that runs `act` on this window.
+    fn pressed<F>(cx: &Context<Self>, act: F) -> impl Fn(&mut Window, &mut gpui_kit::App) + use<F>
+    where
+        F: Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    {
+        let view = cx.weak_entity();
+        move |window, cx| {
+            view.update(cx, |this, cx| act(this, window, cx)).ok();
+        }
+    }
+
     /// Says `text` for `secs` seconds. A toast already up under `id` is
     /// replaced.
     pub(crate) fn toast(
@@ -2309,17 +2316,7 @@ impl MainWindow {
             );
             return;
         };
-        live.send(matty_sync::Command::SendPost {
-            pending_post_id: String::new(),
-            channel_id: to.to_string(),
-            root_id: String::new(),
-            message: link,
-            file_ids: Vec::new(),
-            local_files: Vec::new(),
-            props: crate::embeds::send_props(true),
-            kind: String::new(),
-            priority: None,
-        });
+        live.send(crate::send_online::send_command(to, link));
         let name = self.channel_name(to, cx);
         self.toast("forward", format!("Forwarded to {name}"), 4, cx);
     }
@@ -2405,17 +2402,7 @@ impl MainWindow {
         } else {
             format!("{comment}\n\n{quote}")
         };
-        watch.send(matty_sync::Command::SendPost {
-            pending_post_id: String::new(),
-            channel_id: to.to_string(),
-            root_id: String::new(),
-            message,
-            file_ids: Vec::new(),
-            local_files: Vec::new(),
-            props: crate::embeds::send_props(true),
-            kind: String::new(),
-            priority: None,
-        });
+        watch.send(crate::send_online::send_command(to, message));
         let name = self
             .other_server_channels(cx)
             .into_iter()
@@ -2431,17 +2418,10 @@ impl MainWindow {
     /// The channel's real name, as others know it, for the dialogs that
     /// confirm an action they see; or "the channel".
     fn channel_name(&self, channel: &SharedString, cx: &gpui_kit::App) -> SharedString {
-        self.sidebar
-            .read(cx)
-            .model()
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter())
-            .find(|row| row.id == *channel)
-            .map_or_else(
-                || "the channel".into(),
-                |row| row.real_name.clone().unwrap_or_else(|| row.name.clone()),
-            )
+        self.sidebar.read(cx).model().row(channel).map_or_else(
+            || "the channel".into(),
+            |row| row.real_name.clone().unwrap_or_else(|| row.name.clone()),
+        )
     }
 
     /// Runs the keymap row labelled `label` that the palette picked, where
@@ -2505,16 +2485,10 @@ impl MainWindow {
             .as_ref()
             .and_then(|live| live.post_channel(&post))
             .map(SharedString::from);
-        let row = channel.as_ref().and_then(|channel| {
-            self.sidebar
-                .read(cx)
-                .model()
-                .categories
-                .iter()
-                .flat_map(|category| category.rows.iter())
-                .find(|row| row.id == *channel)
-                .cloned()
-        });
+        let sidebar = self.sidebar.read(cx).model();
+        let row = channel
+            .as_ref()
+            .and_then(|channel| sidebar.row(channel).cloned());
         if let (Some(channel), Some(row)) = (channel, row) {
             let note = match row.kind {
                 crate::sidebar::ChannelKind::Public => None,
@@ -2602,20 +2576,6 @@ impl MainWindow {
         .detach();
     }
 
-    fn note_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let handle = self.note_editor.read(cx).handle().clone();
-        let popup =
-            dialog_popup("note.popup", crate::t!("note-label"), cx).child(self.note_editor.clone());
-        dialog("note", &handle, popup, window, cx)
-    }
-
-    fn self_note_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let handle = self.self_note.read(cx).handle().clone();
-        let popup = dialog_popup("self-note.popup", crate::t!("self-note-title"), cx)
-            .child(self.self_note.clone());
-        dialog("self-note", &handle, popup, window, cx)
-    }
-
     /// Posts a note to the user's own direct message and stays put
     /// (#1534). Offline it stays in the dialog; with no such message in
     /// the sidebar yet, that message opens with the note in its composer,
@@ -2637,39 +2597,18 @@ impl MainWindow {
             self.open_direct(me, window, cx);
             return;
         };
-        live.send(matty_sync::Command::SendPost {
-            pending_post_id: String::new(),
-            channel_id: channel.to_string(),
-            root_id: String::new(),
-            message: text,
-            file_ids: Vec::new(),
-            local_files: Vec::new(),
-            props: crate::embeds::send_props(true),
-            kind: String::new(),
-            priority: None,
-        });
+        live.send(crate::send_online::send_command(&channel, text));
         self.self_note.update(cx, |note, cx| note.sent(window, cx));
-        let view = cx.weak_entity();
+        let open = Self::pressed(cx, move |this, window, cx| {
+            this.open_in_focused_pane(channel.clone(), window, cx)
+        });
         self.show_notice(
             "self-note",
             Notice::new(crate::t!("self-note-saved"))
-                .action(crate::t!("self-note-open"), move |window, cx| {
-                    let channel = channel.clone();
-                    view.update(cx, |this, cx| {
-                        this.open_in_focused_pane(channel, window, cx)
-                    })
-                    .ok();
-                })
+                .action(crate::t!("self-note-open"), open)
                 .timeout(std::time::Duration::from_secs(8)),
             cx,
         );
-    }
-
-    fn forward_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let handle = self.forward.read(cx).handle().clone();
-        let popup =
-            dialog_popup("forward.popup", "Forward message", cx).child(self.forward.clone());
-        dialog("forward", &handle, popup, window, cx)
     }
 
     /// Asks for a reason and a comment before reporting `target`.
@@ -2703,13 +2642,6 @@ impl MainWindow {
         self.toast("flag", crate::t!("flag-sent"), 4, cx);
     }
 
-    fn flag_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let handle = self.flag.read(cx).handle().clone();
-        let popup =
-            dialog_popup("flag.popup", crate::t!("flag-title"), cx).child(self.flag.clone());
-        dialog("flag", &handle, popup, window, cx)
-    }
-
     /// Moves `post`'s thread: the switcher picks where, among the shown
     /// team's channels and conversations other than its own.
     /// Opens the switcher to pick where the user's own message goes
@@ -2720,12 +2652,7 @@ impl MainWindow {
         window: &mut Window,
         _cx: &mut Context<Self>,
     ) {
-        let Some(from) = self
-            .live
-            .as_ref()
-            .and_then(|live| live.post_channel(&post))
-            .map(SharedString::from)
-        else {
+        let Some(from) = self.channel_of_post(&post) else {
             return;
         };
         let switcher = self.switcher.clone();
@@ -2734,6 +2661,11 @@ impl MainWindow {
                 switcher.open_move_mine(post, from, window, cx)
             });
         });
+    }
+
+    /// The channel `post` is in, if sync has it.
+    fn channel_of_post(&self, post: &str) -> Option<SharedString> {
+        Some(self.live.as_ref()?.post_channel(post)?.into())
     }
 
     /// Posts the user's message `post` in `channel`; the original goes
@@ -2751,12 +2683,7 @@ impl MainWindow {
     /// Reposts the user's message `post` as a reply in the thread `root`
     /// of its own channel, then deletes the original (#1895).
     fn move_into_thread(&mut self, post: SharedString, root: SharedString, cx: &mut Context<Self>) {
-        let Some(channel) = self
-            .live
-            .as_ref()
-            .and_then(|live| live.post_channel(&post))
-            .map(SharedString::from)
-        else {
+        let Some(channel) = self.channel_of_post(&post) else {
             return;
         };
         self.repost_mine(post, channel, Some(root), cx);
@@ -2818,22 +2745,19 @@ impl MainWindow {
         self.send(matty_sync::Command::DeletePost {
             post_id: original.to_string(),
         });
-        let view = cx.weak_entity();
+        let moved = match root {
+            Some(_) => crate::t!("chan-moved-into-thread"),
+            None => crate::t!("chan-moved-mine"),
+        };
+        let open = Self::pressed(cx, move |this, window, cx| match root.clone() {
+            Some(root) => this.open_recent_thread(channel.clone(), root, window, cx),
+            None => this.open_in_focused_pane(channel.clone(), window, cx),
+        });
         self.show_notice(
             "moved-mine",
-            Notice::new(match root {
-                Some(_) => crate::t!("chan-moved-into-thread"),
-                None => crate::t!("chan-moved-mine"),
-            })
-            .action(crate::t!("switcher-sent-open"), move |window, cx| {
-                let (channel, root) = (channel.clone(), root.clone());
-                view.update(cx, |this, cx| match root {
-                    Some(root) => this.open_recent_thread(channel, root, window, cx),
-                    None => this.open_in_focused_pane(channel, window, cx),
-                })
-                .ok();
-            })
-            .timeout(std::time::Duration::from_secs(8)),
+            Notice::new(moved)
+                .action(crate::t!("switcher-sent-open"), open)
+                .timeout(std::time::Duration::from_secs(8)),
             cx,
         );
     }
@@ -2844,12 +2768,7 @@ impl MainWindow {
         window: &mut Window,
         _cx: &mut Context<Self>,
     ) {
-        let Some(from) = self
-            .live
-            .as_ref()
-            .and_then(|live| live.post_channel(&post))
-            .map(SharedString::from)
-        else {
+        let Some(from) = self.channel_of_post(&post) else {
             return;
         };
         // After the menu has closed and handed focus back, so the
@@ -2874,10 +2793,7 @@ impl MainWindow {
             self.sidebar
                 .read(cx)
                 .model()
-                .categories
-                .iter()
-                .flat_map(|category| category.rows.iter())
-                .find(|row| row.id.as_ref() == id)
+                .row(id)
                 .map(|row| row.kind.clone())
         };
         let from = self.live.as_ref().and_then(|live| live.post_channel(&post));
@@ -3507,20 +3423,16 @@ impl MainWindow {
             file_ids: None,
         });
         live.show_edit_history(&post);
-        let this = cx.weak_entity();
-        let undo = move |_: &mut Window, cx: &mut gpui_kit::App| {
-            this.update(cx, |this, _| {
-                if let Some(live) = this.live.as_mut() {
-                    live.send(matty_sync::Command::EditPost {
-                        post_id: post.to_string(),
-                        message: current.to_string(),
-                        file_ids: None,
-                    });
-                    live.show_edit_history(&post);
-                }
-            })
-            .ok();
-        };
+        let undo = Self::pressed(cx, move |this, _, _| {
+            if let Some(live) = this.live.as_mut() {
+                live.send(matty_sync::Command::EditPost {
+                    post_id: post.to_string(),
+                    message: current.to_string(),
+                    file_ids: None,
+                });
+                live.show_edit_history(&post);
+            }
+        });
         self.show_notice(
             "edit-history.restored",
             Notice::new(crate::t!("notice-version-restored"))
@@ -3606,9 +3518,7 @@ impl MainWindow {
             .sidebar
             .read(cx)
             .model()
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter())
+            .rows()
             .filter_map(|row| {
                 let person = row.person.clone()?;
                 (matches!(row.kind, crate::sidebar::ChannelKind::Direct { .. })
@@ -3928,11 +3838,7 @@ impl MainWindow {
                 // only the team's.
                 self.refresh_drafts(cx);
                 // `~` completes from the sidebar's channels in both composers.
-                let directory: std::sync::Arc<[_]> = model
-                    .categories
-                    .iter()
-                    .flat_map(|category| category.rows.iter().cloned())
-                    .collect();
+                let directory: std::sync::Arc<[_]> = model.rows().cloned().collect();
                 self.right_pane
                     .update(cx, |pane, _| pane.set_directory(directory.clone()));
                 let detail = self.threads.read(cx).detail().clone();
@@ -3979,32 +3885,9 @@ impl MainWindow {
                     self.refresh_channel_info(cx);
                 }
             }
-            Some(ChannelUpdate::Patch {
-                removed,
-                deleted,
-                prepended,
-                updated,
-                appended,
-            }) => self.channel.update(cx, |view, cx| {
-                // The composer's own "Sending…" rows give way to sync's copy
-                // of the same send, which this patch carries.
-                let local: Vec<SharedString> = view
-                    .model()
-                    .into_iter()
-                    .flat_map(|model| &model.posts)
-                    .filter(|post| post.id.starts_with("pending-"))
-                    .map(|post| post.id.clone())
-                    .collect();
-                view.mark_deleted(&deleted, cx);
-                view.remove_posts(&[local, removed].concat(), cx);
-                for post in updated {
-                    view.update_post(post, cx);
-                }
-                if !prepended.is_empty() {
-                    view.prepend_posts(prepended, cx);
-                }
-                view.append_posts(appended, cx);
-            }),
+            Some(patch) => self
+                .channel
+                .update(cx, |view, cx| update_posts(view, patch, window, cx)),
             None => {}
         }
         // While a switch waits for the new channel's posts, the previous
@@ -5341,33 +5224,27 @@ impl MainWindow {
         });
         let mut model = self.sidebar.read(cx).model().clone();
         let closed: Vec<crate::sidebar::ChannelRow> = model
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter())
+            .rows()
             .filter(|row| row.id == id)
             .take(1)
             .cloned()
             .collect();
         self.remember_closed(&closed);
         if let Some(user) = closed.first().and_then(|row| row.person.clone()) {
-            let view = cx.weak_entity();
+            let undo = Self::pressed(cx, move |this, window, cx| {
+                this.open_direct(user.clone(), window, cx)
+            });
             self.show_notice(
                 "close-direct",
                 Notice::new(crate::t!("notice-conversation-closed"))
-                    .action(crate::t!("notice-undo"), move |window, cx| {
-                        let user = user.clone();
-                        view.update(cx, |this, cx| this.open_direct(user, window, cx))
-                            .ok();
-                    })
+                    .action(crate::t!("notice-undo"), undo)
                     .timeout(std::time::Duration::from_secs(6)),
                 cx,
             );
         }
         model.remove(&id);
         let next = model
-            .categories
-            .iter()
-            .flat_map(|c| c.rows.iter())
+            .rows()
             .find(|row| matches!(row.kind, crate::sidebar::ChannelKind::Public))
             .map(|row| row.id.clone());
         self.sidebar
@@ -5414,26 +5291,23 @@ impl MainWindow {
         let category_id = (category.kind != crate::sidebar::CategoryKind::Channels)
             .then(|| category.id.to_string());
         let name = row.real_name.clone().unwrap_or(row.name.clone());
-        let (id, view) = (id.clone(), cx.weak_entity());
+        let id = id.clone();
+        let undo = Self::pressed(cx, move |this, window, cx| {
+            if let Some(note) = &note {
+                crate::user_notes::set(&crate::user_notes::channel_key(&id), note, cx);
+            }
+            this.join_channel(id.clone(), window, cx);
+            if let Some(category_id) = category_id.clone() {
+                this.send(matty_sync::Command::MoveToCategory {
+                    channel_ids: vec![id.to_string()],
+                    category_id,
+                });
+            }
+        });
         self.show_notice(
             "left-channel",
             Notice::new(crate::t!("notice-channel-left", name = name.to_string()))
-                .action(crate::t!("notice-undo"), move |window, cx| {
-                    let (id, category_id, note) = (id.clone(), category_id.clone(), note.clone());
-                    view.update(cx, |this, cx| {
-                        if let Some(note) = &note {
-                            crate::user_notes::set(&crate::user_notes::channel_key(&id), note, cx);
-                        }
-                        this.join_channel(id.clone(), window, cx);
-                        if let (Some(live), Some(category_id)) = (&this.live, category_id) {
-                            live.send(matty_sync::Command::MoveToCategory {
-                                channel_ids: vec![id.to_string()],
-                                category_id,
-                            });
-                        }
-                    })
-                    .ok();
-                })
+                .action(crate::t!("notice-undo"), undo)
                 .timeout(std::time::Duration::from_secs(8)),
             cx,
         );
@@ -5458,9 +5332,7 @@ impl MainWindow {
             category.rows.retain(|row| row.id != id);
         }
         let next = model
-            .categories
-            .iter()
-            .flat_map(|c| c.rows.iter())
+            .rows()
             .find(|row| matches!(row.kind, crate::sidebar::ChannelKind::Public))
             .map(|row| row.id.clone());
         self.sidebar
@@ -5918,9 +5790,7 @@ impl MainWindow {
         self.sidebar
             .read(cx)
             .model()
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter())
+            .rows()
             .find(|row| {
                 matches!(row.kind, crate::sidebar::ChannelKind::Direct { .. })
                     && row.person.as_deref() == Some(user_id)
@@ -6836,14 +6706,10 @@ impl MainWindow {
     #[cfg(target_family = "wasm")]
     fn set_page_title(&mut self, cx: &mut Context<Self>) {
         let sidebar = self.sidebar.read(cx).model();
-        let channel = sidebar.selected.as_ref().and_then(|selected| {
-            sidebar
-                .categories
-                .iter()
-                .flat_map(|category| category.rows.iter())
-                .find(|row| row.id == *selected)
-                .map(|row| row.name.clone())
-        });
+        let channel = sidebar
+            .selected
+            .as_ref()
+            .and_then(|selected| sidebar.row(selected).map(|row| row.name.clone()));
         let rail = self.teams_model.read(cx);
         let team = rail.current().and_then(|current| {
             rail.teams()
@@ -7523,18 +7389,11 @@ impl MainWindow {
             return;
         }
         let name = self.channel_name(&id, cx);
-        let view = cx.weak_entity();
+        let undo = Self::pressed(cx, move |this, _, cx| this.undo_read(id.clone(), since, cx));
         self.show_notice(
             "undo-read",
             Notice::new(crate::t!("undo-read-done", name = name.to_string()))
-                .action(crate::t!("undo-read-undo"), {
-                    let id = id.clone();
-                    move |_, cx| {
-                        let id = id.clone();
-                        view.update(cx, |this, cx| this.undo_read(id, since, cx))
-                            .ok();
-                    }
-                })
+                .action(crate::t!("undo-read-undo"), undo)
                 .timeout(std::time::Duration::from_secs(6)),
             cx,
         );
@@ -7550,44 +7409,36 @@ impl MainWindow {
                 crate::saved_done::done(&post, cx),
             )
         });
-        let view = cx.weak_entity();
+        let removed = match listing {
+            Listing::Saved => crate::t!("pane-unsaved"),
+            Listing::Pinned => crate::t!("pane-unpinned"),
+        };
+        let undo = Self::pressed(cx, move |this, _, cx| {
+            let Some(live) = this.live.as_mut() else {
+                return;
+            };
+            match listing {
+                Listing::Saved => {
+                    live.set_saved(&post, true);
+                    if let Some((note, done)) = kept.clone() {
+                        this.resaving = Some((post.to_string(), note, done));
+                        // A save the server refused leaves nothing to
+                        // wait for.
+                        let post = post.clone();
+                        cx.after(std::time::Duration::from_secs(30), move |this, _| {
+                            this.resaving.take_if(|(id, ..)| *id == *post);
+                        })
+                        .detach();
+                    }
+                }
+                Listing::Pinned => live.set_pinned(&post, true),
+            }
+        });
         self.show_notice(
             "undo-listing",
-            Notice::new(match listing {
-                Listing::Saved => crate::t!("pane-unsaved"),
-                Listing::Pinned => crate::t!("pane-unpinned"),
-            })
-            .action(crate::t!("pane-undo"), move |_, cx| {
-                let (post, kept) = (post.clone(), kept.clone());
-                view.update(cx, |this, cx| {
-                    let Some(live) = this.live.as_mut() else {
-                        return;
-                    };
-                    match listing {
-                        Listing::Saved => {
-                            live.set_saved(&post, true);
-                            if let Some((note, done)) = kept {
-                                this.resaving = Some((post.to_string(), note, done));
-                                // A save the server refused leaves
-                                // nothing to wait for.
-                                cx.after(std::time::Duration::from_secs(30), move |this, _| {
-                                    if this
-                                        .resaving
-                                        .as_ref()
-                                        .is_some_and(|(id, _, _)| *id == *post)
-                                    {
-                                        this.resaving = None;
-                                    }
-                                })
-                                .detach();
-                            }
-                        }
-                        Listing::Pinned => live.set_pinned(&post, true),
-                    }
-                })
-                .ok();
-            })
-            .timeout(std::time::Duration::from_secs(6)),
+            Notice::new(removed)
+                .action(crate::t!("pane-undo"), undo)
+                .timeout(std::time::Duration::from_secs(6)),
             cx,
         );
     }
@@ -7595,30 +7446,25 @@ impl MainWindow {
     /// "Unfollowed thread · Undo" (#1571): the row leaves the Threads view,
     /// the only place that listed it, so Undo follows it again.
     fn offer_undo_unfollow(&mut self, roots: Vec<SharedString>, cx: &mut Context<Self>) {
-        let view = cx.weak_entity();
         let count = roots.len();
+        let undo = Self::pressed(cx, move |this, _, cx| {
+            if let Some(live) = &this.live {
+                for root in &roots {
+                    live.follow_thread(root, true);
+                }
+            }
+            // Brought back by hand: never let go by itself again (#1899).
+            crate::settings::change(cx, |settings| settings.keep_followed(&roots));
+            this.threads.update(cx, |threads, cx| {
+                for root in &roots {
+                    threads.restore(root, cx);
+                }
+            });
+        });
         self.show_notice(
             "undo-unfollow",
             Notice::new(crate::t!("threads-unfollowed", count = count))
-                .action(crate::t!("threads-unfollowed-undo"), move |_, cx| {
-                    let roots = roots.clone();
-                    view.update(cx, |this, cx| {
-                        if let Some(live) = &this.live {
-                            for root in &roots {
-                                live.follow_thread(root, true);
-                            }
-                        }
-                        // Brought back by hand: never let go by
-                        // itself again (#1899).
-                        crate::settings::change(cx, |settings| settings.keep_followed(&roots));
-                        this.threads.update(cx, |threads, cx| {
-                            for root in &roots {
-                                threads.restore(root, cx);
-                            }
-                        });
-                    })
-                    .ok();
-                })
+                .action(crate::t!("threads-unfollowed-undo"), undo)
                 .timeout(std::time::Duration::from_secs(6)),
             cx,
         );
@@ -7656,22 +7502,16 @@ impl MainWindow {
         self.view_channels(&ids);
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.mark_many_read(&ids, cx));
-        let view = cx.weak_entity();
-        let points = std::cell::RefCell::new(Some(points));
+        let points = std::cell::RefCell::new(points);
+        let undo = Self::pressed(cx, move |this, _, cx| {
+            for (id, since) in points.take() {
+                this.undo_read(id, since, cx);
+            }
+        });
         self.show_notice(
             "undo-read-except",
             Notice::new(crate::t!("read-except-done", count = ids.len()))
-                .action(crate::t!("undo-read-undo"), move |_, cx| {
-                    let Some(points) = points.borrow_mut().take() else {
-                        return;
-                    };
-                    view.update(cx, |this, cx| {
-                        for (id, since) in points {
-                            this.undo_read(id, since, cx);
-                        }
-                    })
-                    .ok();
-                })
+                .action(crate::t!("undo-read-undo"), undo)
                 .timeout(std::time::Duration::from_secs(10)),
             cx,
         );
@@ -7770,10 +7610,7 @@ impl MainWindow {
             let model = self.sidebar.read(cx).model();
             ids.retain(|id| {
                 let quiet = model
-                    .categories
-                    .iter()
-                    .flat_map(|category| category.rows.iter())
-                    .find(|row| row.id == *id)
+                    .row(id)
                     .is_some_and(|row| !row.unread && row.mentions == 0);
                 quiet
                     && !model.drafted.contains(id)
@@ -7793,9 +7630,7 @@ impl MainWindow {
         }
         let mut model = self.sidebar.read(cx).model().clone();
         let closed: Vec<crate::sidebar::ChannelRow> = model
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter())
+            .rows()
             .filter(|row| ids.contains(&row.id))
             .cloned()
             .collect();
@@ -8328,7 +8163,7 @@ impl MainWindow {
         )
         .unwrap_or_default()
         .to_string();
-        let view = cx.weak_entity();
+        let stop = Self::pressed(cx, |this, _, cx| this.end_notify_only(cx));
         self.show_notice(
             "notify-only",
             Notice::new(crate::t!(
@@ -8336,9 +8171,7 @@ impl MainWindow {
                 channel = name.to_string(),
                 until = until_label
             ))
-            .action(crate::t!("chan-notify-only-stop"), move |_, cx| {
-                view.update(cx, |this, cx| this.end_notify_only(cx)).ok();
-            })
+            .action(crate::t!("chan-notify-only-stop"), stop)
             .timeout(std::time::Duration::from_secs(10)),
             cx,
         );
@@ -8387,13 +8220,11 @@ impl MainWindow {
             mention: false,
             sound: None,
         });
-        let view = cx.weak_entity();
+        let show = Self::pressed(cx, |this, _, cx| this.show_saved(cx));
         self.show_notice(
             "saved-due",
             Notice::new(title)
-                .action(crate::t!("notice-saved-due-show"), move |_, cx| {
-                    view.update(cx, |this, cx| this.show_saved(cx)).ok();
-                })
+                .action(crate::t!("notice-saved-due-show"), show)
                 .timeout(std::time::Duration::from_secs(30)),
             cx,
         );
@@ -8515,21 +8346,19 @@ impl MainWindow {
                 sound: None,
             };
             self.notifier.show(&notification);
-            let view = cx.weak_entity();
             let text = memo.text.clone();
             let channel = memo.channel_id.clone();
             // One about a channel opens it from here too (#1835).
             let open = channel.clone();
+            let snooze = Self::pressed(cx, move |this, _, cx| {
+                this.snooze_memo(text.clone(), channel.clone(), cx)
+            });
             let opener = cx.weak_entity();
             self.show_notice(
                 format!("memo-due.{now}.{index}"),
                 Notice::new(title)
                     .description(memo.text)
-                    .action(crate::t!("memo-snooze"), move |_, cx| {
-                        let (text, channel) = (text.clone(), channel.clone());
-                        view.update(cx, |this, cx| this.snooze_memo(text, channel, cx))
-                            .ok();
-                    })
+                    .action(crate::t!("memo-snooze"), snooze)
                     .cancel(if open.is_some() {
                         crate::t!("memo-open-channel")
                     } else {
@@ -8575,13 +8404,6 @@ impl MainWindow {
     /// Opens "Remind me in a while" (#1700).
     fn open_memo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.memo.update(cx, |memo, cx| memo.open(window, cx));
-    }
-
-    fn memo_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let handle = self.memo.read(cx).handle().clone();
-        let popup =
-            dialog_popup("memo.popup", crate::t!("memo-title"), cx).child(self.memo.clone());
-        dialog("memo", &handle, popup, window, cx)
     }
 
     /// Looks for due nudges while any wait for this account, and stops
@@ -8780,16 +8602,13 @@ impl MainWindow {
             self.notifier.show(&notification);
             self.remember_notification(&notification);
             // In the window too, with a way to keep waiting (#1604).
-            let view = cx.weak_entity();
             let id = format!("nudge-due.{}", nudge.post_id);
+            let again = Self::pressed(cx, move |this, _, cx| this.wait_again(nudge.clone(), cx));
             self.show_notice(
                 id,
                 Notice::new(title)
                     .description(body)
-                    .action(crate::t!("nudge-again"), move |_, cx| {
-                        let nudge = nudge.clone();
-                        view.update(cx, |this, cx| this.wait_again(nudge, cx)).ok();
-                    })
+                    .action(crate::t!("nudge-again"), again)
                     .timeout(std::time::Duration::from_secs(30)),
                 cx,
             );
@@ -8843,7 +8662,6 @@ impl MainWindow {
             pending_post_id: pending.clone(),
             seconds: u64::from(seconds),
         });
-        let view = cx.weak_entity();
         let (held, text) = (pending.clone(), text.clone());
         // The toast can outlast the hold (its timer pauses while hovered),
         // so Undo checks the hold's own end, a little early to allow for
@@ -8851,19 +8669,17 @@ impl MainWindow {
         let deadline = web_time::Instant::now()
             + std::time::Duration::from_secs(u64::from(seconds))
             - std::time::Duration::from_millis(300);
+        let undo = Self::pressed(cx, move |this, window, cx| {
+            if web_time::Instant::now() < deadline {
+                this.undo_send(&held, &channel, &root, &text, window, cx);
+            } else {
+                this.toast("undo-send-late", crate::t!("undo-send-late"), 4, cx);
+            }
+        });
         self.show_notice(
             format!("undo-send.{pending}"),
             Notice::new(crate::t!("undo-send-sending"))
-                .action(crate::t!("undo-send-undo"), move |window, cx| {
-                    view.update(cx, |this, cx| {
-                        if web_time::Instant::now() < deadline {
-                            this.undo_send(&held, &channel, &root, &text, window, cx);
-                        } else {
-                            this.toast("undo-send-late", crate::t!("undo-send-late"), 4, cx);
-                        }
-                    })
-                    .ok();
-                })
+                .action(crate::t!("undo-send-undo"), undo)
                 .timeout(std::time::Duration::from_secs(u64::from(seconds))),
             cx,
         );
@@ -9181,15 +8997,6 @@ impl MainWindow {
         self.account.read(cx).account().username.to_string()
     }
 
-    fn browse(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let handle = self.browse.read(cx).handle().clone();
-        // Wide enough for the type filter and "Hide joined" on one line.
-        let popup = dialog_popup("browse.popup", "Browse channels", cx)
-            .max_w(UiTheme::read(cx).space(140.))
-            .child(self.browse.clone());
-        dialog("browse", &handle, popup, window, cx)
-    }
-
     /// The user confirmed a category dialog: sync saves it, and the
     /// sidebar follows the server's answer.
     /// The account menu and the saved account follow the user's name.
@@ -9351,30 +9158,21 @@ impl MainWindow {
         if has_status {
             return;
         }
-        let view = cx.weak_entity();
+        let set = Self::pressed(cx, |this, _, cx| {
+            let (emoji, text, duration) = crate::custom_status::suggestions()[0].clone();
+            let now = crate::clock::now();
+            let status = crate::custom_status::to_server(emoji, &text, duration, None, &now);
+            this.change_status(
+                || matty_sync::Request::SetCustomStatus {
+                    status: Some(status.clone()),
+                },
+                cx,
+            );
+        });
         self.show_notice(
             "meeting-status",
             Notice::new(crate::t!("meeting-status-offer"))
-                .action(crate::t!("meeting-status-set"), move |_, cx| {
-                    view.update(cx, |this, cx| {
-                        let (emoji, text, duration) =
-                            crate::custom_status::suggestions()[0].clone();
-                        let status = crate::custom_status::to_server(
-                            emoji,
-                            &text,
-                            duration,
-                            None,
-                            &crate::clock::now(),
-                        );
-                        this.change_status(
-                            || matty_sync::Request::SetCustomStatus {
-                                status: Some(status.clone()),
-                            },
-                            cx,
-                        );
-                    })
-                    .ok();
-                })
+                .action(crate::t!("meeting-status-set"), set)
                 .cancel(crate::t!("meeting-status-never"))
                 .on_dismiss(move |why, cx| {
                     if why != crate::ui::toast::NoticeDismissal::Cancel {
@@ -9564,14 +9362,8 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let rows: Vec<crate::sidebar::ChannelRow> = self
-            .sidebar
-            .read(cx)
-            .model()
-            .categories
-            .iter()
-            .flat_map(|category| category.rows.iter().cloned())
-            .collect();
+        let rows: Vec<crate::sidebar::ChannelRow> =
+            self.sidebar.read(cx).model().rows().cloned().collect();
         let found = match &query {
             matty_sync::LinkQuery::Post { post_id } => rows
                 .iter()
@@ -9740,9 +9532,8 @@ impl MainWindow {
         )
     }
 
-    /// Join a team, and "Leave {team}?" from a team tab's menu (#745).
-    fn team_dialogs(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let join = self.join_team_view.read(cx).handle().clone();
+    /// "Leave {team}?" from a team tab's menu (#745).
+    fn leave_team_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let name = self
             .leaving
             .borrow()
@@ -9750,7 +9541,7 @@ impl MainWindow {
             .map(|(_, name)| name.to_string())
             .unwrap_or_default();
         let leaving = self.leaving.clone();
-        let leave = Confirm {
+        Confirm {
             id: "leave-team".into(),
             host: Some("leave-team.dialog".into()),
             title: crate::t!("teams-leave-title", team = name),
@@ -9769,129 +9560,195 @@ impl MainWindow {
                     this.leave_team(team, window, cx);
                 }
             },
-        );
-        div()
-            .child(dialog(
-                "join-team",
-                &join,
-                dialog_popup("join-team.popup", crate::t!("teams-join-title"), cx)
-                    .child(self.join_team_view.clone()),
-                window,
-                cx,
-            ))
-            .child(dialog(
-                "user-groups",
-                &self.user_groups.read(cx).handle().clone(),
-                dialog_popup("user-groups.popup", crate::t!("user-groups-title"), cx)
-                    .child(self.user_groups.clone()),
-                window,
-                cx,
-            ))
-            .child(dialog(
-                "group-editor",
-                &self.group_editor.read(cx).handle().clone(),
-                dialog_popup(
-                    "group-editor.popup",
-                    crate::t!("group-editor-create-title"),
-                    cx,
-                )
-                .child(self.group_editor.clone()),
-                window,
-                cx,
-            ))
-            .child(dialog(
-                "integrations",
-                &self.integrations.read(cx).handle().clone(),
-                dialog_popup("integrations.popup", crate::t!("integrations-title"), cx)
-                    .max_w(UiTheme::read(cx).space(200.))
-                    .child(self.integrations.clone()),
-                window,
-                cx,
-            ))
-            .child(dialog(
-                "team-members",
-                &self.team_members.read(cx).handle().clone(),
-                dialog_popup("team-members.popup", crate::t!("teams-view-members"), cx)
-                    .child(self.team_members.clone()),
-                window,
-                cx,
-            ))
-            .child(dialog(
-                "about",
-                &self.about.read(cx).handle().clone(),
-                dialog_popup("about.popup", crate::t!("about-label"), cx).child(self.about.clone()),
-                window,
-                cx,
-            ))
-            .child(dialog(
-                "welcome",
-                &self.welcome.read(cx).handle().clone(),
-                dialog_popup("welcome.popup", crate::t!("welcome-label"), cx)
-                    .max_w(UiTheme::read(cx).space(130.))
-                    .child(self.welcome.clone()),
-                window,
-                cx,
-            ))
-            .child(crate::messaging_help::help_dialog(
-                &self.messaging_help,
-                window,
-                cx,
-            ))
-            .child(dialog(
-                "file-preview",
-                &self.file_preview.read(cx).handle().clone(),
-                dialog_popup("file-preview.popup", crate::t!("file-preview-label"), cx)
-                    .max_w(UiTheme::read(cx).space(200.))
-                    .child(self.file_preview.clone()),
-                window,
-                cx,
-            ))
-            .child(dialog(
-                "team-settings",
-                &self.team_settings.read(cx).handle().clone(),
-                dialog_popup("team-settings.popup", crate::t!("team-settings-title"), cx)
-                    .max_w(UiTheme::read(cx).space(120.))
-                    .child(self.team_settings.clone()),
-                window,
-                cx,
-            ))
-            .child(dialog(
-                "team-invite",
-                &self.team_invite_view.read(cx).handle().clone(),
-                dialog_popup("team-invite.popup", crate::t!("teams-invite"), cx)
-                    .child(self.team_invite_view.clone()),
-                window,
-                cx,
-            ))
-            .child(leave)
+        )
     }
 
-    fn directory_dialogs(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let message = self.new_message.read(cx).handle().clone();
-        let create = self.create_channel.read(cx).handle().clone();
-        div()
-            .child(self.categories.clone())
-            .child(self.profile_editor.clone())
-            .child(self.security.clone())
-            .child(self.emoji_manager.clone())
-            .child(dialog(
+    /// The dialogs whose whole body is a view that holds their handle.
+    fn view_dialogs(&self, cx: &gpui_kit::App) -> [ViewDialog; 18] {
+        use crate::t;
+        [
+            // Wide enough for the type filter and "Hide joined" on one line.
+            ViewDialog::new(
+                "browse",
+                "Browse channels",
+                &self.browse,
+                |view| view.handle(),
+                cx,
+            )
+            .width(140.),
+            ViewDialog::new(
+                "join-team",
+                t!("teams-join-title"),
+                &self.join_team_view,
+                |view| view.handle(),
+                cx,
+            ),
+            ViewDialog::new(
+                "user-groups",
+                t!("user-groups-title"),
+                &self.user_groups,
+                |view| view.handle(),
+                cx,
+            ),
+            ViewDialog::new(
+                "group-editor",
+                t!("group-editor-create-title"),
+                &self.group_editor,
+                |view| view.handle(),
+                cx,
+            ),
+            ViewDialog::new(
+                "integrations",
+                t!("integrations-title"),
+                &self.integrations,
+                |view| view.handle(),
+                cx,
+            )
+            .width(200.),
+            ViewDialog::new(
+                "team-members",
+                t!("teams-view-members"),
+                &self.team_members,
+                |view| view.handle(),
+                cx,
+            ),
+            ViewDialog::new(
+                "about",
+                t!("about-label"),
+                &self.about,
+                |view| view.handle(),
+                cx,
+            ),
+            ViewDialog::new(
+                "welcome",
+                t!("welcome-label"),
+                &self.welcome,
+                |view| view.handle(),
+                cx,
+            )
+            .width(130.),
+            ViewDialog::new(
+                "file-preview",
+                t!("file-preview-label"),
+                &self.file_preview,
+                |view| view.handle(),
+                cx,
+            )
+            .width(200.),
+            ViewDialog::new(
+                "team-settings",
+                t!("team-settings-title"),
+                &self.team_settings,
+                |view| view.handle(),
+                cx,
+            )
+            .width(120.),
+            ViewDialog::new(
+                "team-invite",
+                t!("teams-invite"),
+                &self.team_invite_view,
+                |view| view.handle(),
+                cx,
+            ),
+            ViewDialog::new(
                 "new-message",
-                &message,
-                dialog_popup("new-message.popup", "New message", cx)
-                    .max_w(UiTheme::read(cx).space(120.))
-                    .child(self.new_message.clone()),
-                window,
+                "New message",
+                &self.new_message,
+                |view| view.handle(),
                 cx,
-            ))
-            .child(dialog(
+            )
+            .width(120.),
+            ViewDialog::new(
                 "create-channel",
-                &create,
-                dialog_popup("create-channel.popup", "Create channel", cx)
-                    .max_w(UiTheme::read(cx).space(120.))
-                    .child(self.create_channel.clone()),
-                window,
+                "Create channel",
+                &self.create_channel,
+                |view| view.handle(),
                 cx,
-            ))
+            )
+            .width(120.),
+            ViewDialog::new(
+                "forward",
+                "Forward message",
+                &self.forward,
+                |view| view.handle(),
+                cx,
+            ),
+            ViewDialog::new(
+                "note",
+                t!("note-label"),
+                &self.note_editor,
+                |view| view.handle(),
+                cx,
+            ),
+            ViewDialog::new(
+                "self-note",
+                t!("self-note-title"),
+                &self.self_note,
+                |view| view.handle(),
+                cx,
+            ),
+            ViewDialog::new(
+                "memo",
+                t!("memo-title"),
+                &self.memo,
+                |view| view.handle(),
+                cx,
+            ),
+            ViewDialog::new(
+                "flag",
+                t!("flag-title"),
+                &self.flag,
+                |view| view.handle(),
+                cx,
+            ),
+        ]
+    }
+}
+
+/// A dialog that shows `view`, which holds `handle`.
+struct ViewDialog {
+    id: &'static str,
+    label: SharedString,
+    handle: DialogHandle,
+    view: gpui_kit::AnyView,
+    /// Its widest, in spacing units, when not a dialog's usual 96.
+    width: Option<f32>,
+}
+
+impl ViewDialog {
+    fn new<V: Render>(
+        id: &'static str,
+        label: impl Into<SharedString>,
+        view: &Entity<V>,
+        handle: fn(&V) -> &DialogHandle,
+        cx: &gpui_kit::App,
+    ) -> Self {
+        Self {
+            id,
+            label: label.into(),
+            handle: handle(view.read(cx)).clone(),
+            view: view.clone().into(),
+            width: None,
+        }
+    }
+
+    fn width(self, units: f32) -> Self {
+        Self {
+            width: Some(units),
+            ..self
+        }
+    }
+
+    fn render(self, window: &mut Window, cx: &mut gpui_kit::App) -> impl IntoElement + use<> {
+        let mut popup = dialog_popup(
+            SharedString::from(format!("{}.popup", self.id)),
+            self.label,
+            cx,
+        );
+        if let Some(units) = self.width {
+            popup = popup.max_w(UiTheme::read(cx).space(units));
+        }
+        dialog(self.id, &self.handle, popup.child(self.view), window, cx)
     }
 }
 
@@ -9955,16 +9812,20 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
+        let views = self.view_dialogs(cx);
         div()
-            .child(self.browse(window, cx))
-            .child(self.team_dialogs(window, cx))
-            .child(self.directory_dialogs(window, cx))
+            .children(views.map(|dialog| dialog.render(window, cx)))
+            .child(crate::messaging_help::help_dialog(
+                &self.messaging_help,
+                window,
+                cx,
+            ))
+            .child(self.leave_team_dialog(window, cx))
+            .child(self.categories.clone())
+            .child(self.profile_editor.clone())
+            .child(self.security.clone())
+            .child(self.emoji_manager.clone())
             .child(self.link_join_dialog(window, cx))
-            .child(self.forward_dialog(window, cx))
-            .child(self.note_dialog(window, cx))
-            .child(self.self_note_dialog(window, cx))
-            .child(self.memo_dialog(window, cx))
-            .child(self.flag_dialog(window, cx))
             .child(self.burn_dialog(window, cx))
             .child(self.mark_all_dialog(window, cx))
             .child(self.close_read_dialog(window, cx))

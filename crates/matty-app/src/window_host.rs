@@ -16,7 +16,7 @@ use matty_sync::{Command, Request};
 use crate::attachments::{AttachmentStatus, Downloads, FileDownload};
 use crate::channel::{ChannelEvent, ChannelView, RemindAt};
 use crate::embeds::send_props;
-use crate::live::{Live, TYPING_FOR, TypingLeft, UploadJob};
+use crate::live::{ChannelUpdate, Live, TYPING_FOR, TypingLeft, UploadJob};
 use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView};
 use crate::send_online::Keep;
 use crate::t;
@@ -39,6 +39,44 @@ pub(crate) struct Outgoing<'a> {
 /// as the window's own, so this is a mistake there.
 pub(crate) fn unanswered() {
     tracing::error!("a view asked for something its window doesn't answer");
+}
+
+/// Shows sync's change to the open channel's posts.
+pub(crate) fn update_posts(
+    view: &mut ChannelView,
+    update: ChannelUpdate,
+    window: &mut Window,
+    cx: &mut Context<ChannelView>,
+) {
+    match update {
+        ChannelUpdate::Replace(model) => view.set_model(Some(*model), window, cx),
+        ChannelUpdate::Patch {
+            removed,
+            deleted,
+            prepended,
+            updated,
+            appended,
+        } => {
+            // The composer's own "Sending…" rows give way to sync's copy
+            // of the same send, which this patch carries.
+            let local: Vec<SharedString> = view
+                .model()
+                .into_iter()
+                .flat_map(|model| &model.posts)
+                .filter(|post| post.id.starts_with("pending-"))
+                .map(|post| post.id.clone())
+                .collect();
+            view.mark_deleted(&deleted, cx);
+            view.remove_posts(&[local, removed].concat(), cx);
+            for post in updated {
+                view.update_post(post, cx);
+            }
+            if !prepended.is_empty() {
+                view.prepend_posts(prepended, cx);
+            }
+            view.append_posts(appended, cx);
+        }
+    }
 }
 
 /// Fills the channel's files `pane` lists, while it still lists them.

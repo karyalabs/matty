@@ -13,7 +13,7 @@ use gpui_kit::{
 use serde::{Deserialize, Serialize};
 
 use crate::fields::{FocusSoon as _, TextEntity as _};
-use crate::style::{self, TypeStyleExt as _, col, ghost, ghost_sm, id, outline, primary};
+use crate::style::{self, TypeStyleExt as _, closes, col, ghost, ghost_sm, id, outline, primary};
 use crate::t;
 use crate::ui::{
     UiTheme,
@@ -410,11 +410,7 @@ impl Render for MemoDialog {
                 style::row(&theme, 2.)
                     .justify_end()
                     .pt(theme.space(2.))
-                    .child(
-                        outline("memo.cancel", t!("memo-close")).on_click(
-                            cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
-                        ),
-                    )
+                    .child(outline("memo.cancel", t!("memo-close")).on_click(closes(&self.handle)))
                     .when(editing.is_some(), |row| {
                         row.child(
                             ghost("memo.stop-changing", t!("memo-change-cancel")).on_click(

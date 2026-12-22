@@ -577,9 +577,7 @@ impl MainWindow {
                 .sidebar
                 .read(cx)
                 .model()
-                .categories
-                .iter()
-                .flat_map(|category| category.rows.iter())
+                .rows()
                 .filter_map(|row| {
                     let private = match row.kind {
                         crate::sidebar::ChannelKind::Public => false,

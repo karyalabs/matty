@@ -9,7 +9,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
-use crate::style::{self, TypeStyleExt as _, col, outline, primary};
+use crate::style::{self, TypeStyleExt as _, closes, col, outline, primary};
 use crate::t;
 use crate::ui::{dialog::DialogHandle, theme::UiTheme};
 
@@ -361,11 +361,7 @@ impl Render for AboutView {
                         })),
                     )
                     .child(
-                        primary("about.close", t!("about-close")).on_click(cx.listener(
-                            |this, _, window, cx| {
-                                this.handle.close(window, cx);
-                            },
-                        )),
+                        primary("about.close", t!("about-close")).on_click(closes(&self.handle)),
                     ),
             )
     }

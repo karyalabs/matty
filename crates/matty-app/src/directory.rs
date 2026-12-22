@@ -13,7 +13,7 @@ use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::profile::UserProfile;
 use crate::sidebar::Presence;
 use crate::style::{
-    self, Palette, TypeStyleExt as _, actions_row, col, ghost, glyph, id, link_sm, metrics,
+    self, Palette, TypeStyleExt as _, actions_row, closes, col, ghost, glyph, id, link_sm, metrics,
     muted_icon, one_line, outline, outline_sm, primary, scaled,
 };
 use crate::t;
@@ -1270,11 +1270,8 @@ impl Render for NewMessageView {
                     .flex_wrap()
                     .justify_end()
                     .child(
-                        outline("new-message.cancel", t!("directory-cancel")).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.handle.close(window, cx);
-                            }),
-                        ),
+                        outline("new-message.cancel", t!("directory-cancel"))
+                            .on_click(closes(&self.handle)),
                     )
                     .when(count > 0, |row| {
                         row.child(
@@ -1593,11 +1590,8 @@ impl Render for CreateChannelView {
             .child(
                 actions_row(&theme)
                     .child(
-                        outline("create-channel.cancel", t!("directory-cancel")).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.handle.close(window, cx);
-                            }),
-                        ),
+                        outline("create-channel.cancel", t!("directory-cancel"))
+                            .on_click(closes(&self.handle)),
                     )
                     .child(
                         primary("create-channel.create", t!("create-channel-create"))
@@ -2622,11 +2616,8 @@ impl Render for AddMembersView {
                         },
                     )
                     .child(
-                        outline("add-members.cancel", t!("directory-cancel")).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.handle.close(window, cx);
-                            }),
-                        ),
+                        outline("add-members.cancel", t!("directory-cancel"))
+                            .on_click(closes(&self.handle)),
                     )
                     .child(
                         primary("add-members.add", add_label)
