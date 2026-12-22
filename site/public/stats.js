@@ -8,6 +8,13 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const $ = (sel) => document.querySelector(sel);
 const sum = (rows, key) => rows.reduce((s, r) => s + r[key], 0);
 const byNewest = (a, b) => b.localeCompare(a, "en", { numeric: true });
+// The site's Content-Security-Policy blocks style attributes in markup, so a
+// bar carries its length as data-size and gets it as --size from here.
+const draw = (sel, html) => {
+  const el = $(sel);
+  el.innerHTML = html;
+  for (const bar of el.querySelectorAll("[data-size]")) bar.style.setProperty("--size", `${bar.dataset.size}%`);
+};
 const DAY = 864e5;
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 const short = (day) => new Date(day + "T00:00:00Z").toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" });
@@ -31,7 +38,7 @@ const dayChart = (counts, noun) => {
   const bars = days.map((d) => {
     const n = counts.get(d) || 0;
     const tip = `${short(d)}: ${fmt(n)} ${noun}`;
-    return `<li style="--h:${(n / max) * 100}%" data-tip="${tip}" title="${tip}"${n ? "" : ' class="zero"'}><span></span></li>`;
+    return `<li data-size="${(n / max) * 100}" data-tip="${tip}" title="${tip}"${n ? "" : ' class="zero"'}><span></span></li>`;
   }).join("");
   return `<div class="day-chart" role="img" aria-label="${noun} each day for the last 30 days, up to ${fmt(max)} a day">` +
     `<span class="y">${fmt(max)}</span><ol>${bars}</ol>` +
@@ -44,7 +51,7 @@ const barList = (rows, keepOrder) => {
   if (!list.length) return `<p class="empty">Nothing yet.</p>`;
   const max = Math.max(1, ...list.map((r) => r[1]));
   return `<ul class="bar-list">${list.map(([label, n]) =>
-    `<li><span class="label">${label}</span><span class="track"><span style="width:${(n / max) * 100}%"></span></span><span class="n">${fmt(n)}</span></li>`).join("")}</ul>`;
+    `<li><span class="label">${label}</span><span class="track"><span data-size="${(n / max) * 100}"></span></span><span class="n">${fmt(n)}</span></li>`).join("")}</ul>`;
 };
 
 const show = (name, error) => {
@@ -84,17 +91,17 @@ const show = (name, error) => {
 
     const daily = new Map();
     for (const r of rows) daily.set(r.day, (daily.get(r.day) || 0) + r.daily);
-    $("[data-usage-chart]").innerHTML = dayChart(daily, "installs used");
+    draw("[data-usage-chart]", dayChart(daily, "installs used"));
 
     const platforms = [...new Set(rows.map(os))].sort();
-    $("[data-usage-platforms]").innerHTML = barList(platforms.map((p) => [p, sum(month.filter((r) => os(r) === p), "monthly")]));
+    draw("[data-usage-platforms]", barList(platforms.map((p) => [p, sum(month.filter((r) => os(r) === p), "monthly")])));
 
     const days = [...daily.keys()].sort().reverse();
     const latest = days.find((d) => d !== today) || today;
     $("[data-usage-version-day]").textContent = latest === today ? "today so far" : latest === yesterday ? "yesterday" : short(latest);
     const byVersion = new Map();
     for (const r of on(latest)) byVersion.set(r.version, (byVersion.get(r.version) || 0) + r.daily);
-    $("[data-usage-versions]").innerHTML = barList([...byVersion.keys()].sort(byNewest).map((v) => [esc(v), byVersion.get(v)]), true);
+    draw("[data-usage-versions]", barList([...byVersion.keys()].sort(byNewest).map((v) => [esc(v), byVersion.get(v)]), true));
 
     const months = [...new Set(rows.map((r) => r.day.slice(0, 7)))].sort().reverse();
     $("[data-usage-tables]").innerHTML =
@@ -150,9 +157,9 @@ const show = (name, error) => {
       ["Last 30 days", sum(people.filter((r) => r.day >= cutoff), "count")],
       ["Automated", automated, "not counted above"],
     ]);
-    $("[data-site-chart]").innerHTML = dayChart(byDay, "downloads");
-    $("[data-site-platforms]").innerHTML = barList(platforms.map((p) => [p, platformTotal(p)]));
-    $("[data-site-versions]").innerHTML = barList(versions.slice(0, 5).map((v) => [esc(v), versionTotal(v)]), true);
+    draw("[data-site-chart]", dayChart(byDay, "downloads"));
+    draw("[data-site-platforms]", barList(platforms.map((p) => [p, platformTotal(p)])));
+    draw("[data-site-versions]", barList(versions.slice(0, 5).map((v) => [esc(v), versionTotal(v)]), true));
     $("[data-site-tables]").innerHTML =
       `<h3>Each version</h3>` + table(
         ["Version", ...platforms, "All"],
@@ -198,8 +205,8 @@ const show = (name, error) => {
       ["Latest release", installers(rows[0].counts), rows[0].tag],
       ["Mac updates", sums[3], "fetched by the updater"],
     ]);
-    $("[data-github-platforms]").innerHTML = barList(kinds.slice(0, 3).map(([k], i) => [k, sums[i]]));
-    $("[data-github-releases]").innerHTML = barList(rows.slice(0, 5).map((r) => [r.tag, installers(r.counts)]), true);
+    draw("[data-github-platforms]", barList(kinds.slice(0, 3).map(([k], i) => [k, sums[i]])));
+    draw("[data-github-releases]", barList(rows.slice(0, 5).map((r) => [r.tag, installers(r.counts)]), true));
     $("[data-github-table]").innerHTML = table(
       ["Release", ...kinds.map(([k]) => k)],
       rows.map((r) => [`<a href="${r.url}">${r.tag}</a> <span class="fine">${r.date}</span>`, ...r.counts.map(fmt)]),
