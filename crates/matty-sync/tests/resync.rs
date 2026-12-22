@@ -93,7 +93,7 @@ fn cache(dir: &Path) -> PathBuf {
 /// once the load ends: posts deleted or edited while Matty was closed
 /// reach no event and no latest page.
 async fn resync(server: &MockServer, path: &Path) -> Store {
-    let (sync, changes) = spawned_over(Store::open(path).unwrap(), &server);
+    let (sync, changes) = spawned_over(Store::open(path).unwrap(), server);
     let wait = |target: Connection| {
         let changes = changes.clone();
         async move {
