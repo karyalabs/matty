@@ -113,6 +113,7 @@ h1 { font-size: clamp(40px, 7.4vw, 76px); letter-spacing: -0.035em; line-height:
 .cta .btn { min-height: 50px; padding: 12px 22px; font-size: 17px; }
 .fine { font-size: 14px; color: var(--faint); margin-top: 16px; }
 .fine a { color: var(--muted); }
+.ph { display: inline-block; margin-top: 28px; border-radius: 10px; font-size: 14px; }
 .center { text-align: center; }
 .shot-wrap { margin-top: 56px; position: relative; }
 .shot-wrap::before { content: ""; position: absolute; inset: 8% 6% -4%; background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 22%, transparent), transparent), radial-gradient(closest-side at 80% 40%, color-mix(in srgb, var(--pink) 16%, transparent), transparent); filter: blur(40px); z-index: -1; }

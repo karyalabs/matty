@@ -12,7 +12,7 @@ old address, `matty.karyalabs.dev`, redirects every path to the same one under
 | `public/` | The pages, styles, script and fonts. `{{NAME}}` placeholders are filled by the build. |
 | `build.mjs` | Writes `dist/`: copies `public/` into `dist/matty/`, renders the guide, fills in the newest release, and fetches the screenshots. |
 | `guide/` | The user guide, one Markdown page per area, served at `/matty/guide/<page>/`. `guide.mjs` renders it; its Markdown subset is in that file's header, and the build fails on anything outside it or a link to a guide page that doesn't exist. Update the guide in the same pull request as a change people would look up. The live site shows the latest release's guide, so the update goes out with the release that has the change. |
-| `worker.js` | Answers what no file matches: `/matty/download/<kind>`, `/matty/api/downloads`, the 404 page and the old host's redirect, plus the download counter. |
+| `worker.js` | Answers what no file matches: `/matty/download/<kind>`, `/matty/api/downloads`, the Product Hunt badge, the 404 page and the old host's redirect, plus the download counter. |
 | `wrangler.jsonc` | The Worker and its routes. |
 
 Each guide needs a short navigation `title`, a standalone `pageTitle`, a
@@ -48,6 +48,10 @@ one row per day, platform, version and signed-in in the `UsageCounter`
 Durable Object and reads nothing else about the request; a query the app
 wouldn't send gets 400. `/matty/api/usage` returns the rows, and
 `/matty/stats#usage` shows them.
+
+`/matty/badge/product-hunt-light.svg` and `-dark.svg` are Product Hunt's own
+badge for the launch, fetched by the Worker and kept for five minutes, so the
+vote count stays current and browsers never contact Product Hunt.
 
 The site has no cookies, no analytics and no third-party requests (`/matty/stats`
 also reads the public GitHub releases API from the browser).

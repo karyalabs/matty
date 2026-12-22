@@ -94,6 +94,39 @@ export function parsePing(params) {
 // and none may read anything back.
 const OPEN = { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" };
 
+// The "Featured on Product Hunt" badge, fetched from here so a visitor's
+// browser never contacts Product Hunt; nothing about the visit is passed on.
+// Its vote count is live, so it is kept for five minutes. When Product Hunt
+// doesn't answer, the last good badge stands in.
+const BADGE = "https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1375017&theme=";
+const BADGE_HEADERS = {
+  "Content-Type": "image/svg+xml",
+  "Cache-Control": "public, max-age=300",
+  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  "X-Content-Type-Options": "nosniff",
+};
+
+async function productHuntBadge(theme, ctx) {
+  const lastGood = new Request(`${HOME}/badge/last-good/${theme}`);
+  try {
+    const response = await fetch(BADGE + theme, {
+      cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": 300, "300-599": 0 } },
+      signal: AbortSignal.timeout(4000),
+    });
+    const svg = await response.text();
+    if (response.ok && svg.includes("<svg")) {
+      const kept = new Response(svg, { headers: { ...BADGE_HEADERS, "Cache-Control": "public, max-age=2592000" } });
+      ctx.waitUntil(caches.default.put(lastGood, kept));
+      return new Response(svg, { headers: BADGE_HEADERS });
+    }
+  } catch {
+    // Fall through to the last good one.
+  }
+  const kept = await caches.default.match(lastGood);
+  if (kept) return new Response(kept.body, { headers: BADGE_HEADERS });
+  return new Response(null, { status: 502, headers: { "Cache-Control": "no-store" } });
+}
+
 const OLD_HOST = "matty.karyalabs.dev";
 const HOME = "https://karyalabs.dev/matty";
 
@@ -123,6 +156,8 @@ export default {
     if (url.pathname === "/matty/download" || url.pathname === "/matty/download/") {
       return Response.redirect(new URL("/matty/#download", url), 301);
     }
+    const badge = url.pathname.match(/^\/matty\/badge\/product-hunt-(light|dark)\.svg$/);
+    if (badge) return productHuntBadge(badge[1], ctx);
     if (url.pathname === "/matty/api/ping") {
       if (request.method === "OPTIONS") {
         return new Response(null, { status: 204, headers: { ...OPEN, "Access-Control-Allow-Methods": "POST" } });
