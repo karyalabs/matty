@@ -512,3 +512,64 @@ fn a_key_opens_the_focused_rows_menu(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds("menu-popup-0").is_none());
     }
 }
+
+/// The selected message's commands as the palette names them, by id: an
+/// item's name tells whether its message is pinned, saved and so on.
+fn named(view: &AnyView, cx: &mut VisualTestContext) -> BTreeMap<String, String> {
+    cx.dispatch_action(actions::CommandPalette);
+    draw(cx);
+    let commands = cx.update(|_, cx| test_support::palette_commands(view, cx));
+    press("escape", cx);
+    commands
+        .into_iter()
+        .filter(|(id, _, _)| id.starts_with("post."))
+        .map(|(id, name, _)| (id, name.to_string()))
+        .collect()
+}
+
+/// The letter beside an item runs it while the menu is open, also when the
+/// item is in the closed More submenu, as **Pin to channel** (P) is. The
+/// menu, the selected message under it and type-ahead all hear letters:
+/// one press runs one command, and the rest of a typed word runs none.
+#[gpui_kit::test]
+fn a_letter_in_the_open_menu_runs_one_command(cx: &mut TestAppContext) {
+    let (view, mut cx) = open(cx);
+    let cx = &mut cx;
+    cx.dispatch_action(actions::FocusComposer);
+    draw(cx);
+    press("shift-tab", cx);
+    for (keys, item, name) in [
+        ("p", "post.menu.pin", "Unpin from channel"),
+        ("p", "post.menu.pin", "Pin to channel"),
+        ("p i n", "post.menu.pin", "Unpin from channel"),
+        ("s", "post.menu.save", "Unsave"),
+        // No item has it, and no label starts with it.
+        ("x", "", ""),
+    ] {
+        let before = named(&view, cx);
+        press("shift-f10", cx);
+        assert!(
+            !top_level(cx).contains(&"pin".to_owned()),
+            "Pin is in the closed More"
+        );
+        press(keys, cx);
+        assert_eq!(cx.debug_bounds("menu-popup-0").is_some(), item.is_empty());
+        if item.is_empty() {
+            press("escape", cx);
+        }
+        assert!(dialogs(cx).is_empty(), "{keys:?} opens nothing");
+        assert_eq!(value("Message", cx), "", "{keys:?} types nothing");
+        let after = named(&view, cx);
+        assert!(before.keys().eq(after.keys()), "{keys:?}");
+        let changed: Vec<_> = after
+            .iter()
+            .filter(|(id, name)| before.get(*id) != Some(name))
+            .map(|(id, name)| (id.as_str(), name.as_str()))
+            .collect();
+        let expected: Vec<_> = (!item.is_empty())
+            .then_some((item, name))
+            .into_iter()
+            .collect();
+        assert_eq!(changed, expected, "{keys:?}");
+    }
+}
