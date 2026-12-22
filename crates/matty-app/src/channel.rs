@@ -574,12 +574,17 @@ impl ChannelTask {
     /// The ones this user may do in `channel`, in order.
     pub fn of(channel: &ChannelModel) -> Vec<Self> {
         let rights = &channel.rights;
+        // An archived channel stays as it is until it is unarchived.
+        let open = !channel.archived;
         match channel.kind {
             ChannelKind::Public | ChannelKind::Private => [
-                (Self::Banner, rights.banner && channel.banner.is_some()),
+                (
+                    Self::Banner,
+                    open && rights.banner && channel.banner.is_some(),
+                ),
                 (Self::CreateLike, true),
-                (Self::Convert, rights.convert),
-                (Self::Archive, rights.archive),
+                (Self::Convert, open && rights.convert),
+                (Self::Archive, open && rights.archive),
             ]
             .into_iter()
             .filter_map(|(task, may)| may.then_some(task))
@@ -5784,7 +5789,7 @@ impl ChannelView {
                     // i18n-ignore: keymap action name
                     actions::tooltip_text(&t!("chan-next-unread-tip"), "Next unread channel"),
                     Button::new("channel.next-unread")
-                        .variant(ButtonVariant::Ghost)
+                        .variant(ButtonVariant::Secondary)
                         .size(ButtonSize::Sm)
                         .aria_label(label.clone())
                         .child(
@@ -17591,6 +17596,9 @@ mod tests {
                 ChannelTask::Archive
             ]
         );
+        channel.archived = true;
+        assert_eq!(ChannelTask::of(&channel), [ChannelTask::CreateLike]);
+        channel.archived = false;
         channel.banner = None;
         assert!(!ChannelTask::of(&channel).contains(&ChannelTask::Banner));
     }

@@ -2414,7 +2414,7 @@ impl SidebarView {
         // The filter, the magnifier, gaps and insets leave the rest for the
         // words and the shortcut; the tooltip has it where they don't fit.
         let show_shortcut =
-            f32::from(self.navigation.navigation_width) >= 100. + 165. * theme.text_scale;
+            f32::from(self.navigation.navigation_width) >= 64. + 176. * theme.text_scale;
         let jump = Button::new("sidebar.jump")
             .variant(ButtonVariant::Sidebar)
             .border_color(theme.colors.sidebar_border)
@@ -2426,9 +2426,9 @@ impl SidebarView {
             .flex_1()
             .min_w_0()
             .h(height)
-            .pl(theme.space(2.5))
-            .pr(theme.space(1.5))
-            .gap(theme.space(2.))
+            .pl(theme.space(2.))
+            .pr(theme.space(1.))
+            .gap(theme.space(1.5))
             .rounded(scaled(&theme, 7.))
             .justify_start()
             .bg(palette.sidebar_field)

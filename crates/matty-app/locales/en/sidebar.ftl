@@ -78,7 +78,7 @@ sidebar-section-options = { $name } options
 sidebar-section-add = { $action } in { $name }
 sidebar-show-unread-only = Show unread only
 # The same button while its dot shows: a mention or a direct message is unread.
-sidebar-show-unread-waiting = Show unread only. Something is waiting for you.
+sidebar-show-unread-waiting = Show unread only. A mention or direct message is waiting.
 # The chip that says the unreads filter is on.
 sidebar-unread-only = Unread only
 sidebar-filter-off = Unread only filter is on. Turn it off
