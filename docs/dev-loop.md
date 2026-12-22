@@ -42,6 +42,25 @@ all of GPUI (or of SQLite and TLS) again. Add a file there and name it in
 the value belongs to the test's thread, so tests with different previews run
 side by side.
 
+## New worktrees and clean builds
+
+[kache](https://github.com/kunobi-ninja/kache), a compiler cache, builds
+Matty in a second worktree in 14 seconds instead of 6 minutes, since it
+shares what the first one compiled. It is a choice for your own machine, not
+something the repository needs:
+
+```sh
+cargo install kache --locked
+export RUSTC_WRAPPER=kache    # in your shell's profile
+```
+
+Edits build as fast as without it once the first build after turning it on is
+done. sccache cached only half as well here (3 minutes), because it skips
+proc macros and programs.
+
+No linker to set up either: Rust's own lld, the default on x86-64 Linux,
+links the largest test program in 1.9 seconds, against 1.4 with mold.
+
 ## Profile
 
 `[profile.dev]` in `Cargo.toml` keeps line numbers for Matty's crates only
