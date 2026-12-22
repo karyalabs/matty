@@ -22,7 +22,7 @@ From the quick switcher ([[Ctrl+K]]), "Search all servers" looks on every server
 
 ## Recent mentions
 
-[[Ctrl+Shift+M]], or the **@** button at the top of the window, lists messages that mention you or one of your keywords. Filter them by date or mention type. Your keywords are in **Settings › Notifications › Keywords**.
+[[Ctrl+Shift+M]], or the **@** button at the top of the window, lists messages that mention you or one of your keywords. Mark one **Handled** or **Later** to put it aside. Filter them by date or mention type. Your keywords are in **Settings › Notifications › Keywords**.
 
 ## Saved and pinned messages
 

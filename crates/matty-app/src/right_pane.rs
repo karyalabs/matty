@@ -9279,15 +9279,25 @@ impl RightPaneView {
         })
     }
 
-    /// To answer and Handled in Recent mentions (#1638).
+    /// Recent, Handled and Later in Recent mentions (#1638), once something
+    /// is handled or put off; until then all of it is recent. Recent carries no count: mentions answered from
+    /// the phone or in the channel look unanswered here, so a number would
+    /// be a backlog that isn't one.
     fn mention_tabs(
         &self,
         done_tab: bool,
         later_tab: bool,
-        (to_do, done, later): (usize, usize, usize),
+        (done, later): (usize, usize),
         handle: Option<(usize, bool)>,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> Option<gpui_kit::Div> {
+        // Counted and done on the same mentions, those the filters show
+        // (#2169).
+        let handle = handle.filter(|(shown, filtered)| *shown > usize::from(!filtered));
+        let split = done + later > 0;
+        if !split && handle.is_none() {
+            return None;
+        }
         let theme = UiTheme::read(cx);
         let view = cx.entity().downgrade();
         let tabs = crate::ui::toggle_group::ToggleGroup::new("right-pane.mentions.tabs")
@@ -9298,24 +9308,26 @@ impl RightPaneView {
             } else if done_tab {
                 "done"
             } else {
-                "to-do"
+                "recent"
             })])
             .item(
                 crate::ui::toggle_group::ToggleGroupItem::new(
-                    "right-pane.mentions.tabs.to-do",
-                    "to-do",
+                    "right-pane.mentions.tabs.recent",
+                    "recent",
                 )
-                .aria_label(t!("pane-mentions-to-do", count = to_do))
-                .child(t!("pane-mentions-to-do", count = to_do)),
+                .aria_label(t!("pane-mentions-recent"))
+                .child(t!("pane-mentions-recent")),
             )
-            .item(
-                crate::ui::toggle_group::ToggleGroupItem::new(
-                    "right-pane.mentions.tabs.done",
-                    "done",
+            .when(done > 0, |tabs| {
+                tabs.item(
+                    crate::ui::toggle_group::ToggleGroupItem::new(
+                        "right-pane.mentions.tabs.done",
+                        "done",
+                    )
+                    .aria_label(t!("pane-mentions-done", count = done))
+                    .child(t!("pane-mentions-done", count = done)),
                 )
-                .aria_label(t!("pane-mentions-done", count = done))
-                .child(t!("pane-mentions-done", count = done)),
-            )
+            })
             // Snoozed ones (#1825), while there are any.
             .when(later > 0, |tabs| {
                 tabs.item(
@@ -9339,21 +9351,17 @@ impl RightPaneView {
                 })
                 .ok();
             });
-        div()
-            .px(theme.space(4.))
-            .pt(theme.space(2.))
-            .pb(theme.space(1.))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(theme.space(2.))
-            .child(tabs)
-            // Counted and done on the same mentions, those the filters
-            // show (#2169).
-            .when_some(
-                handle.filter(|(shown, filtered)| *shown > usize::from(!filtered)),
-                |row, (shown, filtered)| {
+        Some(
+            div()
+                .px(theme.space(4.))
+                .pt(theme.space(2.))
+                .pb(theme.space(1.))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(theme.space(2.))
+                .children(split.then_some(tabs))
+                .when_some(handle, |row, (shown, filtered)| {
                     let view = cx.entity().downgrade();
                     let label = if filtered {
                         t!("pane-mentions-handle-shown", count = shown)
@@ -9364,17 +9372,18 @@ impl RightPaneView {
                         Button::new("right-pane.mentions.handle-all")
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Sm)
+                            .ml_auto()
                             .label(label)
                             .on_click(move |_, _, cx| {
                                 view.update(cx, |pane, cx| pane.handle_all_mentions(cx))
                                     .ok();
                             }),
                     )
-                },
-            )
+                }),
+        )
     }
 
-    /// Marks every mention on To answer handled, those the filters show
+    /// Marks every mention on Recent handled, those the filters show
     /// and that are loaded, and asks the window to offer Undo (#1715).
     fn handle_all_mentions(&mut self, cx: &mut Context<Self>) {
         let Some(RightPaneContent::Mentions(posts)) = &self.content else {
@@ -12004,8 +12013,8 @@ impl Render for RightPaneView {
                     });
                 self.time_mention_wake(now, cx);
                 let later_tab = self.mentions_later_tab && !later.is_empty();
-                let done_tab = self.mentions_done_tab && !later_tab;
-                let counts = (to_do.len(), done.len(), later.len());
+                let done_tab = self.mentions_done_tab && !later_tab && !done.is_empty();
+                let counts = (done.len(), later.len());
                 let tab = if later_tab {
                     later
                 } else if done_tab {
@@ -12029,24 +12038,18 @@ impl Render for RightPaneView {
                 };
                 let empty = if posts.is_empty() || filtered {
                     empty
-                } else if done_tab {
-                    (
-                        LucideIcon::CircleCheck,
-                        t!("pane-mentions-done-empty"),
-                        t!("pane-mentions-done-empty-detail"),
-                    )
                 } else {
                     (
                         LucideIcon::CircleCheck,
-                        t!("pane-mentions-to-do-empty"),
-                        t!("pane-mentions-to-do-empty-detail"),
+                        t!("pane-mentions-recent-empty"),
+                        t!("pane-mentions-recent-empty-detail"),
                     )
                 };
                 let marking = crate::saved_done::editable(cx);
                 root.child(self.chromed_header(window, t!("pane-mentions"), None, cx))
                     .when(!posts.is_empty() && marking, |root| {
                         let handle = (!done_tab && !later_tab).then_some((shown.len(), filtered));
-                        root.child(self.mention_tabs(done_tab, later_tab, counts, handle, cx))
+                        root.children(self.mention_tabs(done_tab, later_tab, counts, handle, cx))
                     })
                     .when(!posts.is_empty(), |root| {
                         root.child(self.mention_filters(cx))

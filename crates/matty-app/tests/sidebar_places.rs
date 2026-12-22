@@ -348,3 +348,40 @@ fn next_unread_finishes_this_team_first(cx: &mut gpui_kit::TestAppContext) {
         }
     }
 }
+
+/// Recent mentions opens on the recent ones, with no count of what is left;
+/// Handled comes with the first mark and goes with the last.
+#[gpui_kit::test]
+fn recent_mentions_is_not_a_backlog(cx: &mut gpui_kit::TestAppContext) {
+    matty_app::preview::set("1".into());
+    cx.update(matty_app::test_support::init);
+    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let cx = &mut cx;
+    cx.run_until_parked();
+    click(cx, "Recent mentions");
+    let tabs = |cx: &mut VisualTestContext| {
+        labels(cx)
+            .into_iter()
+            .filter(|label| {
+                ["Recent", "Handled", "Later", "To answer"]
+                    .iter()
+                    .any(|tab| label == tab || label.starts_with(&format!("{tab} (")))
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(tabs(cx).is_empty(), "all of it is recent");
+    let mark = labels(cx)
+        .into_iter()
+        .find(|label| label.ends_with("mention as handled"))
+        .expect("a mention to mark");
+    click(cx, &mark);
+    assert_eq!(tabs(cx), ["Recent", "Handled (1)"]);
+    click(cx, "Handled (1)");
+    let back = labels(cx)
+        .into_iter()
+        .find(|label| label.ends_with("mention back to Recent"))
+        .expect("the marked one, on Handled");
+    click(cx, &back);
+    assert!(tabs(cx).is_empty(), "nothing handled, no tab for it");
+}

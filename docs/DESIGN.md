@@ -418,6 +418,9 @@ machine falls back to Plex, and Settings says so.
   caption "#channel · Today" with a Jump link on the right, drawn as an
   ordinary message (author, time, body, reactions, no hover toolbar), and
   a hairline separates entries. Empty listings say how a post gets there.
+  Recent mentions opens on all of them, without a count: it can't know what
+  was answered elsewhere. Tabs, Recent, Handled (N) and Later (N), appear
+  once something is handled or put off.
 - **Drafts view** replaces the channel when the sidebar's Drafts row is
   chosen: a header with the unsent count, then one `card` per draft at
   most 760px wide: where it goes ("#design" or "Reply in #general" with

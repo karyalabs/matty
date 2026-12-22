@@ -300,7 +300,7 @@ impl MainWindow {
 
     /// Keeps a mention notification for the reminder about unanswered
     /// mentions (#1691): only mentions in a channel, since a direct
-    /// message has no To answer list to leave.
+    /// message has no Recent mentions list to leave.
     pub(super) fn track_mention(
         &mut self,
         notification: &matty_notify::Notification,

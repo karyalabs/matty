@@ -863,6 +863,10 @@ impl MainWindow {
                 |_, _, _: &mut gpui_kit::App| {},
             )));
             crate::saved_replies::load(&crate::preview::saved_replies(), cx);
+            // Marks last as long as the window does.
+            cx.set_global(crate::saved_done::SavedDone::new(std::rc::Rc::new(
+                |_, _, _: &mut gpui_kit::App| {},
+            )));
         }
         let model = if crate::preview::enabled() {
             crate::preview::sidebar()
