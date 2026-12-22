@@ -1,6 +1,5 @@
 //! Saved, pinned and recent-mention listings, and saving and pinning a post
 //! (#130–#132).
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{ME, connected, next, ok, on, serve, server};
 use matty_sync::{ChangeSet, Command, Listing, Request};

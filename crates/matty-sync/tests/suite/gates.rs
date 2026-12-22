@@ -1,6 +1,5 @@
 //! Features a server can lack or turn off are skipped, not called and
 //! failed (#199): one test per gate in `ServerCapabilities`.
-#![allow(clippy::unwrap_used)]
 
 use std::time::Duration;
 

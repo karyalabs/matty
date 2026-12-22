@@ -1,6 +1,5 @@
 //! Links in messages find their channel or person from the cache, else the
 //! server (#85, #103).
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{connected, get, next, ok, on, server};
 use matty_sync::{ChangeSet, Command, LinkAnswer, LinkQuery};

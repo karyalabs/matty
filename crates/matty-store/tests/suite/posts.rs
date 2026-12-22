@@ -1,5 +1,4 @@
 //! Post, thread, reaction, file, draft and cursor queries (#29).
-#![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
 use matty_api::models::{Draft, FileInfo, Post, PostMetadata, Reaction, User, UserThread};
 use matty_store::Store;

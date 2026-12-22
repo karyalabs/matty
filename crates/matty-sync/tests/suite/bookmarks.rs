@@ -1,6 +1,5 @@
 //! Channel bookmarks (#226) and Apps calls reach the server, the store and
 //! the app.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{
     self, connected, next, ok, on, opened, requested, serve, server, server_licensed,

@@ -1,5 +1,4 @@
 //! Sending through the outbox (#38), against a mock server.
-#![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
 use std::time::Duration;
 

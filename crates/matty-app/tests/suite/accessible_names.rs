@@ -4,7 +4,6 @@
 //! and gpuicn's audit lists the interactive elements of the drawn frame
 //! that have no name. This covers controls `scripts/check-accessible-names.py`
 //! cannot see in the source, such as ones whose label comes from data.
-#![allow(clippy::unwrap_used)]
 
 use crate::common;
 #[gpui_kit::test]

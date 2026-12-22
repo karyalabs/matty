@@ -1,7 +1,6 @@
 //! An unread sidebar row's peek card (spec sidebar-and-full-height-window
 //! §2.5) opens from the keyboard too: Space on the focused row opens it with
 //! focus inside, and Escape closes it and gives focus back to the row.
-#![allow(clippy::unwrap_used)]
 
 use crate::common;
 use gpui_kit::VisualTestContext;

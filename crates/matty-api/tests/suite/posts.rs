@@ -2,8 +2,6 @@
 //! seeded Mattermost 10.5 dev server (`scripts/record-fixtures.py`), and the
 //! endpoints send the queries and bodies the server expects.
 
-#![allow(clippy::unwrap_used)]
-
 use crate::common::{fixture, ok, on};
 use matty_api::{
     Client, Direction, NewPost, PostPatch, PostsQuery, ThreadQuery, ThreadsQuery,

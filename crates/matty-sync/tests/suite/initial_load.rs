@@ -1,5 +1,4 @@
 //! Initial load into the store (#35), against a mock server.
-#![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
 use crate::common::{connect, fixture, ok, on, spawned, spawned_over};
 use std::path::Path;

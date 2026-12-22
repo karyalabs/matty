@@ -1,7 +1,6 @@
 //! Team switching (#89): sync keeps every team's sidebar and the rail's
 //! badges, so the app can show any team at once, and the Threads list
 //! follows the team on screen.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, ME, connected, next, ok, on, server, spawned};
 use matty_sync::{ChangeSet, Command, Request};

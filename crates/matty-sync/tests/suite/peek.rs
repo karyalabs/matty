@@ -1,6 +1,5 @@
 //! A sidebar peek answers with a channel's newest posts without opening it:
 //! fetched once when nothing is cached, from the cache after that.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{ME, next, ok, on, server, spawned};
 use matty_sync::{ChangeSet, Command};

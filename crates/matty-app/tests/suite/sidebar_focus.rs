@@ -1,7 +1,6 @@
 //! Clicking a sidebar channel puts focus in the composer, so Alt+Shift+Up
 //! and Down keep walking unread channels after a click, and only move a row
 //! when the list was reached from the keyboard (#505).
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, labels};
 use gpui_kit::{Modifiers, MouseButton, VisualTestContext};

@@ -9,7 +9,6 @@
 //! draws, and gpuicn's audit lists the interactive elements of every open
 //! window that have no name. What a screen reader then says on each
 //! platform still takes a manual pass: `docs/journeys/m2-screen-readers.md`.
-#![allow(clippy::unwrap_used)]
 
 use crate::common;
 use gpui_kit::{Action, AppContext as _, VisualTestContext};

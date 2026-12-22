@@ -1,6 +1,5 @@
 //! Starting from a database file, showing the cache offline, signing out,
 //! and the I/O thread the app uses before a session exists.
-#![allow(clippy::unwrap_used)]
 
 use crate::common;
 use std::time::Duration;

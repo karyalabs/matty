@@ -1,5 +1,4 @@
 //! The web demo's snapshot: opened from bytes, with its times moved to now.
-#![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
 use matty_store::Store;
 use matty_store::demo;

@@ -3,7 +3,6 @@
 //! action. Each of these was broken while every test that dispatched its
 //! action passed. `docs/journeys/first-minutes.md` lists the same walk for a
 //! person.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, Root, click_at, find, in_text_field, message, primary, settle};
 use std::time::Duration;

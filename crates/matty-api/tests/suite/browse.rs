@@ -2,8 +2,6 @@
 //! joining channels, direct and group messages, reactions and autocomplete.
 //! Responses were recorded from the seeded Mattermost 10.5 dev server.
 
-#![allow(clippy::unwrap_used)]
-
 use crate::common::{fixture, ok, on};
 use matty_api::{
     Client, SearchQuery,

@@ -1,5 +1,4 @@
 //! Commands the views send (#39), against a mock server.
-#![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
 use crate::common::{ME, connected, get, next, ok, on, server};
 use matty_sync::{ChangeSet, Command, CommandError, Connection};

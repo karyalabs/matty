@@ -1,6 +1,5 @@
 //! A long message the reader expanded stays expanded when they leave its
 //! channel and come back, and its Show more button takes the whole row.
-#![allow(clippy::unwrap_used)]
 
 use crate::common;
 use gpui_kit::test::TestQueryExt as _;

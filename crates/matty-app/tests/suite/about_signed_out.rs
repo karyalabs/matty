@@ -2,7 +2,6 @@
 //! session's server said about itself can outlive the session until
 //! another server answers, and must not reach the dialog or its Copy
 //! details. No preview here, so the window lists real sessions only.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::Root;
 use gpui_kit::{Modifiers, VisualTestContext};

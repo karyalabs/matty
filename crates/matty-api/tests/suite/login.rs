@@ -1,7 +1,5 @@
 //! Sign-in endpoints against a mock server.
 
-#![allow(clippy::unwrap_used)]
-
 use crate::common::{ok, on};
 use matty_api::{ApiError, Client, Credentials};
 use serde_json::{Value, json};

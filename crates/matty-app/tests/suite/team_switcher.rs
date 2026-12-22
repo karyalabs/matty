@@ -1,7 +1,6 @@
 //! The server switcher in the sidebar header (matty#879) lists the saved
 //! servers with every control named, over the `MATTY_PREVIEW=servers`
 //! fixtures, and the header says what waits on other servers.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, placed};
 

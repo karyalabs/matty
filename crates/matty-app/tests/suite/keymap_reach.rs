@@ -8,7 +8,6 @@
 //! Tests that dispatch the action, or replay the row's keys from the
 //! window's root, pass through all three. This one presses the keys with
 //! focus where a user has it and asks GPUI which action ran.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{Root, draw};
 use std::cell::RefCell;

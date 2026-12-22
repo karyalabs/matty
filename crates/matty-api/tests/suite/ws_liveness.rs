@@ -1,8 +1,6 @@
 //! Pings and the liveness timeout, on tokio's paused clock over an
 //! in-memory pipe, so minutes pass instantly and deterministically.
 
-#![allow(clippy::unwrap_used)]
-
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};

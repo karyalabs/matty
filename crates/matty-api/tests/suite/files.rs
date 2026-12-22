@@ -1,8 +1,6 @@
 //! Uploads with progress and cancellation, downloads, and the redirect rule
 //! (#18), against mock servers.
 
-#![allow(clippy::unwrap_used)]
-
 use crate::common::{ok, on};
 use std::{
     sync::{Arc, Mutex},

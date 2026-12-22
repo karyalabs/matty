@@ -15,8 +15,6 @@
 //! Every fixture is also checked for secrets: no session tokens, and no email
 //! addresses outside `example.com`.
 
-#![allow(clippy::unwrap_used)]
-
 use std::{collections::BTreeMap, fs, path::Path};
 
 use matty_api::{

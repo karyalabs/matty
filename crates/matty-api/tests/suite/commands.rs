@@ -2,8 +2,6 @@
 //! the server expects and read its answers, from fixtures written in
 //! Mattermost's shapes (see `tests/fixtures/README.md`).
 
-#![allow(clippy::unwrap_used)]
-
 use crate::common::{ok, on};
 use matty_api::{
     ApiError, Client,

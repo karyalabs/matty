@@ -2,7 +2,6 @@
 //! again, and so does cancelling Add server when the session expired
 //! behind its card, instead of leaving the expired server on screen with
 //! nothing to sign in from.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::Root;
 use gpui_kit::{AnyView, Modifiers, VisualTestContext};

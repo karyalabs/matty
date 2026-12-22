@@ -1,7 +1,6 @@
 //! Applying WebSocket events to the store (#36). Each test starts from the
 //! same small cache, sends events through the engine, and checks the store
 //! and the change sets.
-#![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
 use crate::common::{ok, on, spawned_over};
 use std::collections::HashMap;

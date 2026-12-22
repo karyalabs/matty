@@ -2,8 +2,6 @@
 //! follow Mattermost's `ChannelBookmarkWithFileInfo` and the Apps plugin's
 //! `CallResponse`.
 
-#![allow(clippy::unwrap_used)]
-
 use crate::common::{ok, on, serve};
 use matty_api::{
     ApiError, Client,

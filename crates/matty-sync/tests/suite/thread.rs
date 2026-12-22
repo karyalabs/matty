@@ -1,6 +1,5 @@
 //! Opening a thread reads it from the server, so a thread whose replies
 //! the cache never saw still shows them.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, connected, next, ok, on, server};
 use matty_sync::{ChangeSet, Command};

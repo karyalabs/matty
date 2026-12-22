@@ -1,5 +1,4 @@
 //! A mock server with one team and one channel, and a connected engine.
-#![allow(dead_code, unused_imports)] // Each test file uses some of these.
 
 #[path = "../../../../matty-api/tests/common/mod.rs"]
 mod api;

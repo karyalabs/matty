@@ -1,5 +1,4 @@
 //! Sign out deletes the account's cache (#160).
-#![allow(clippy::unwrap_used)]
 
 use matty_store::{Store, database_file_name, forget};
 

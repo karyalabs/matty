@@ -7,7 +7,6 @@
 //!
 //! Items the palette lists under another row's name instead are in
 //! `menu_commands::SAME_AS`, beside that row.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{Root, draw};
 use std::collections::{BTreeMap, BTreeSet};

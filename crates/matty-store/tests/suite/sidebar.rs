@@ -1,5 +1,4 @@
 //! Sidebar upserts and snapshots (#28).
-#![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
 use std::collections::HashMap;
 

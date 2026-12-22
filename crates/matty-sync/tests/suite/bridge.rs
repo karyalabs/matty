@@ -1,5 +1,4 @@
 //! The runtime bridge and change-set bus (#34).
-#![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
 use std::time::{Duration, Instant};
 

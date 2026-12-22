@@ -1,5 +1,4 @@
 //! An open channel's header and counts reach the app.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{next, ok, on, opened, server, spawned};
 use matty_sync::{ChangeSet, Command, Request};

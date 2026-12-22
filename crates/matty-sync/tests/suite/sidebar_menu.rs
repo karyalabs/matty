@@ -1,6 +1,5 @@
 //! The sidebar's row menu: favorites and closing a conversation reach the
 //! server as preferences (PLAN §4.1).
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, ME, connected, next, ok, on, serve, server};
 use matty_sync::{ChangeSet, Command, Request};

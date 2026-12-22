@@ -1,7 +1,6 @@
 //! A window that starts showing a server whose engine is already connected
 //! (#206) subscribes late and asks for the cache: the sidebars and unreads
 //! come at once, without a new connection.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::*;
 use matty_sync::{ChangeSet, Command};

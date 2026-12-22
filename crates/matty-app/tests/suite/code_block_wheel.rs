@@ -1,6 +1,5 @@
 //! A mouse wheel over a code block scrolls the transcript, and the block
 //! never moves sideways unless its code is wider than it is.
-#![allow(clippy::unwrap_used)]
 
 use crate::common;
 use gpui_kit::{Bounds, Pixels, VisualTestContext};

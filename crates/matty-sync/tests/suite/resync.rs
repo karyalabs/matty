@@ -1,5 +1,4 @@
 //! Resync and backfill after missed events (#37), against a mock server.
-#![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
 use crate::common::{fixture, get, ok, on, spawned_over};
 use std::path::{Path, PathBuf};

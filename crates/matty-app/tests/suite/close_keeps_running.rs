@@ -3,7 +3,6 @@
 //! (#929). Closing it outright dropped every server's connection until a
 //! dock click opened a new window, so no new message and no notification
 //! arrived while it was closed.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::Root;
 use gpui_kit::{TestAppContext, VisualTestContext};

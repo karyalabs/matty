@@ -1,5 +1,4 @@
 //! The on-disk media cache (#30).
-#![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
 use std::fs;
 

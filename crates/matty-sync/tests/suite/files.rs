@@ -1,5 +1,4 @@
 //! Files: uploads ahead of the post that carries them, and thumbnails.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, connect, connected, next, ok, on, server, server_slow_account, spawned};
 use matty_sync::{ChangeSet, Command, ImageSize, Picture, UploadState};

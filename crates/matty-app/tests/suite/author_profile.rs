@@ -1,6 +1,5 @@
 //! A post's author name opens the same profile card as its avatar (#212):
 //! a click pins it open, and a click elsewhere closes it.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, labels};
 use gpui_kit::{Modifiers, VisualTestContext};

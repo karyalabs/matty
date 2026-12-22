@@ -1,6 +1,5 @@
 //! The channel the app will open is fetched with the account, not after
 //! the sidebar: what the web's first screen waits on with nothing cached.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{ME, next, ok, on, server, spawned};
 use matty_sync::{ChangeSet, Command};

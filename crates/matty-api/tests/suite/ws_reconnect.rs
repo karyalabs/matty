@@ -1,7 +1,6 @@
 //! Reconnect, resume and resync, against scripted in-memory servers on
 //! tokio's paused clock.
 
-#![allow(clippy::unwrap_used)]
 // The handshake callback's signature is tungstenite's, with its large error type.
 #![allow(clippy::result_large_err)]
 

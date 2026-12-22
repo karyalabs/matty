@@ -3,7 +3,6 @@
 //! live state to the notification decision, with the user's and the
 //! channel's `notify_props` in the cache as the server stores them. The
 //! rules are the official web app's (`shouldSkipNotification`).
-#![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
 use std::collections::HashMap;
 use std::sync::Arc;

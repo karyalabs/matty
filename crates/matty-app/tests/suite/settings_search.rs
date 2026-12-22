@@ -1,7 +1,6 @@
 //! Settings search finds what people call things: a font, a theme, the
 //! 24-hour clock, telemetry, the toolbar, dark mode, a language or a key,
 //! each under the page and card that keeps it.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::Root;
 use gpui_kit::{TestAppContext, VisualTestContext};

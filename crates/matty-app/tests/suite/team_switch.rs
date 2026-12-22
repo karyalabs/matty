@@ -3,7 +3,6 @@
 //! Cmd/Ctrl+Alt+1…9 and Up/Down show the picked team's sidebar, open its
 //! town square the first time and where the user last was after that, and
 //! Back returns to the other team's channel.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, has, open_row};
 use gpui_kit::{Modifiers, MouseButton, VisualTestContext};

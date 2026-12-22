@@ -3,7 +3,6 @@
 //! two other saved servers. Cmd/Ctrl+K lists other teams' channels, named
 //! by team, and the teams; picking one switches team first. "Search all
 //! servers" lists the other servers' channels; picking one switches server.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, has, open_row};
 use gpui_kit::{Modifiers, MouseButton, VisualTestContext};

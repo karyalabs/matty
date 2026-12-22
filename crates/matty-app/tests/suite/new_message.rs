@@ -2,7 +2,6 @@
 //! fixtures: clicking a person, or Enter on a search, closes the dialog and
 //! opens the conversation (matty#955); ticking several people and Go opens
 //! their group message.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, drew, middle, placed};
 use gpui_kit::{Modifiers, VisualTestContext};

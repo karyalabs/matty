@@ -1,7 +1,6 @@
 //! Preferences mirrors the user's display and advanced settings from the
 //! server and writes them back (#156, #157), and follows the user's
 //! Mattermost themes (#214).
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{ME, connected, next, ok, on, serve, server, spawned};
 use matty_api::models::Preference;

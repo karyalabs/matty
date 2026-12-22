@@ -8,7 +8,6 @@
 //!
 //! GPUI's test window panics on `start_window_move` and `zoom`, so a press
 //! that would drag or zoom the window by mistake fails these tests.
-#![allow(clippy::unwrap_used)]
 
 use crate::common;
 use gpui_kit::{

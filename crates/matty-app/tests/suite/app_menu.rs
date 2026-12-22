@@ -4,7 +4,6 @@
 //! details (the command palette opens it too), and Quit Matty quits, from
 //! the server menu, from Ctrl+Q and from the command palette, also while "Keep running
 //! when closed" keeps Matty running after its window closes.
-#![allow(clippy::unwrap_used)]
 #![cfg(not(target_os = "macos"))]
 
 use crate::common::{Root, placed};

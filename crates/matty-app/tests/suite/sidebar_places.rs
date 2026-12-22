@@ -1,7 +1,6 @@
 //! The sidebar is a list of places with exactly one selected row; Mentions
 //! and Saved are panels that never select a row
 //! (docs/specs/sidebar-places-and-switching.md §1, matty#878).
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, Root, labels};
 use gpui_kit::{Modifiers, MouseButton, VisualTestContext};

@@ -1,6 +1,5 @@
 //! What works from the cache with no server, and how commands that need
 //! one are refused (#163).
-#![allow(clippy::unwrap_used)]
 
 use std::time::Duration;
 

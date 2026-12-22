@@ -1,7 +1,6 @@
 //! The WebSocket client against a scripted mock server: authentication,
 //! `hello`, events, request replies by `seq`, pings and closes.
 
-#![allow(clippy::unwrap_used)]
 // The handshake callback's signature is tungstenite's, with its large error type.
 #![allow(clippy::result_large_err)]
 

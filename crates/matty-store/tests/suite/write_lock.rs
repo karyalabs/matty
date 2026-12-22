@@ -6,7 +6,6 @@
 //! first and asked for the write lock later; SQLite answers that with
 //! "database is locked" at once once the other has written, and every
 //! server event in the batch was dropped.
-#![allow(clippy::unwrap_used)]
 
 use std::sync::{Arc, Barrier};
 use std::time::Duration;

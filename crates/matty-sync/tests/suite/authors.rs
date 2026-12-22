@@ -1,5 +1,4 @@
 //! The people behind the posts on screen reach the app (#98).
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{ME, next, ok, on, opened, server};
 use matty_sync::{ChangeSet, Command};

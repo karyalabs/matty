@@ -8,7 +8,6 @@
 //!
 //! Text color can't be read back in a test, so the rows here widen on hover
 //! instead: width is laid out the same way.
-#![allow(clippy::unwrap_used)]
 
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, Modifiers, ParentElement as _, Pixels, Render,

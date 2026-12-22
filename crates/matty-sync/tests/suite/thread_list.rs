@@ -1,7 +1,6 @@
 //! The Threads view (#124): opening it reads the followed threads from the
 //! server, and reading or unfollowing one shows at once and reaches the
 //! server.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, ME, connected, next, ok, on, server};
 use matty_sync::{ChangeSet, Command};

@@ -1,5 +1,4 @@
 //! The link preview while composing asks the server once per link (#188).
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, connected, next, ok, on, server, spawned};
 use matty_sync::{ChangeSet, Command};

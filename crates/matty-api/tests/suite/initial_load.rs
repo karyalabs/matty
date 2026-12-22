@@ -1,8 +1,6 @@
 //! Initial-load models decode the responses recorded from Mattermost 10.5
 //! (`scripts/record-fixtures.py` against the seeded dev server), and the paged and conditional helpers work.
 
-#![allow(clippy::unwrap_used)]
-
 use crate::common::{fixture, ok, on};
 use matty_api::{
     Client, Fetched, ServerCapabilities, Version,

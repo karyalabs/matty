@@ -4,7 +4,6 @@
 //! version N by `scripts/make-db-fixture.sh`. Each one is copied, opened
 //! (which migrates it) and checked. A schema change adds a migration and its
 //! fixture; shipped fixtures never change.
-#![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
 use std::path::PathBuf;
 

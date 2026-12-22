@@ -1,5 +1,4 @@
 //! Older posts load page by page, until the channel's first post.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, ME, next, ok, on, opened, opened_over, server};
 use matty_store::Store;

@@ -1,6 +1,5 @@
 //! What the window tests share: the main window over the preview fixtures,
 //! and what it draws.
-#![allow(dead_code, clippy::unwrap_used)]
 
 use std::time::Duration;
 

@@ -1,6 +1,5 @@
 //! Keys that move through the transcript: Go to my last message (#1553)
 //! and Jump to new messages (#1554), pressed where a user has focus.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, labels};
 use gpui_kit::VisualTestContext;

@@ -1,7 +1,5 @@
 //! The HTTP core against a mock server and a self-signed TLS listener.
 
-#![allow(clippy::unwrap_used)]
-
 use crate::common::{ok, on, serve};
 use std::{
     sync::{Arc, Mutex},

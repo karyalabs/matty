@@ -7,7 +7,6 @@
 //! about its channel focuses it, a direct message it opens opens there,
 //! leaving or archiving its channel closes it, and its toasts join the
 //! main window's.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{Root, has, labels, settle};
 use gpui_kit::{AnyView, Modifiers, MouseButton, VisualTestContext};

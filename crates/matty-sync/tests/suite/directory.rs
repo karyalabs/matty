@@ -1,5 +1,4 @@
 //! Browse channels, find people and create a channel (PLAN §3 M1).
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{ME, next, ok, on, server, spawned};
 use matty_sync::{ChangeSet, Command, Request};

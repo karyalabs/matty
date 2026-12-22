@@ -2,7 +2,6 @@
 //! it: the formatting bar under the text, Aa and its keys to hide it, the
 //! bar folding what does not fit into "More formatting options" in the
 //! frame the box narrows, the reply box alike, and Help under both.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{Root, click_at, find, in_text_field, message, primary, settle};
 use std::time::Duration;

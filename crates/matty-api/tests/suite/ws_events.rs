@@ -1,7 +1,5 @@
 //! Every fixture in `tests/fixtures/ws/` decodes to its typed variant.
 
-#![allow(clippy::unwrap_used)]
-
 use matty_api::ws::{Event, RawEvent, WsEvent};
 use serde_json::json;
 

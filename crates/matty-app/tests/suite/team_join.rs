@@ -2,7 +2,6 @@
 //! team tabs' More menu opens Join a team with the server's open teams, joining
 //! one adds its tab and shows it, and a tab's right-click menu leaves it
 //! after asking.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{self, Root, drew, middle};
 use gpui_kit::{Modifiers, MouseButton, VisualTestContext};

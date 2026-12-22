@@ -1,6 +1,5 @@
 //! Slash commands (#210): suggestions while typing one, and running one
 //! with the server's answer or refusal.
-#![allow(clippy::unwrap_used)]
 
 use crate::common::{connected, next, ok, on, server};
 use matty_sync::{ChangeSet, Request};

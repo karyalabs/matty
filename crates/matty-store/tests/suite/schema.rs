@@ -1,5 +1,4 @@
 //! Schema, migrations and connection settings (#27).
-#![allow(clippy::unwrap_used)] // Test helpers unwrap like the tests do.
 
 use std::sync::{Arc, Barrier};
 use std::thread;
