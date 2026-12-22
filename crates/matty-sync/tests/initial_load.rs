@@ -12,7 +12,6 @@ use matty_store::sidebar::{self, UnreadMode};
 use matty_store::{Store, posts};
 use matty_sync::{ChangeSet, Command, Connection};
 use serde_json::{Value, json};
-use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const ME: &str = "rm9qb436airnmmjzxy7soiff9c";
@@ -65,11 +64,21 @@ async fn server_with(delay: Duration, first: Option<Mock>) -> MockServer {
     get(
         &server,
         "users/me",
-        ok(fixture("users_me")).set_delay(delay),
+        ok(fixture::<Value>("users_me")).set_delay(delay),
     )
     .await;
-    get(&server, "config/client", ok(fixture("config_client"))).await;
-    get(&server, "license/client", ok(fixture("license_client"))).await;
+    get(
+        &server,
+        "config/client",
+        ok(fixture::<Value>("config_client")),
+    )
+    .await;
+    get(
+        &server,
+        "license/client",
+        ok(fixture::<Value>("license_client")),
+    )
+    .await;
     get(
         &server,
         "users/me/preferences",
@@ -287,7 +296,7 @@ async fn one_team_failing_does_not_stop_the_others() {
     );
     let server = server_with(Duration::ZERO, Some(broken)).await;
     let dir = tempfile::tempdir().unwrap();
-    let (sync, changes) = spawned_over(open(dir.path()), &server);
+    let (_sync, changes) = spawned_over(open(dir.path()), &server);
     let seen = until(&changes, loaded).await;
 
     let failed = seen.iter().any(|c| {
@@ -333,7 +342,7 @@ async fn an_open_channel_gets_its_posts_after_the_account_loads() {
 // #1551: deleting a draft locally with sync off leaves its old copy on the server.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deleted_draft_stays_deleted_after_restart_with_sync_off() {
-    let mut config = fixture("config_client");
+    let mut config: Value = fixture("config_client");
     config["AllowSyncedDrafts"] = json!("true");
     let server = server_with(
         Duration::ZERO,
@@ -350,7 +359,7 @@ async fn a_deleted_draft_stays_deleted_after_restart_with_sync_off() {
     .await;
     let dir = tempfile::tempdir().unwrap();
     let start = || async {
-        let (sync, changes) = spawned_over(open(dir.path()), &server);
+        let (_sync, changes) = spawned_over(open(dir.path()), &server);
         until(&changes, loaded).await;
     };
 
@@ -411,7 +420,7 @@ async fn wait_for(
 #[tokio::test(flavor = "multi_thread")]
 async fn an_account_that_did_not_load_loads_without_a_restart() {
     let server = server_with(Duration::ZERO, Some(down("users/me/preferences", 2))).await;
-    let (sync, changes) = spawned(&server);
+    let (_sync, changes) = spawned(&server);
     for _ in 0..2 {
         wait_for(&changes, |c| {
             matches!(c, ChangeSet::Connection(Connection::Failed { .. }))
@@ -434,7 +443,7 @@ async fn an_account_that_did_not_load_loads_without_a_restart() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_team_that_did_not_load_is_asked_for_again() {
     let server = server_with(Duration::ZERO, Some(down("users/me/teams/t1/channels", 1))).await;
-    let (sync, changes) = spawned(&server);
+    let (_sync, changes) = spawned(&server);
     wait_for(&changes, |c| {
         matches!(c, ChangeSet::Connection(Connection::TeamFailed { team_id, .. }) if team_id == "t1")
     })

@@ -1,5 +1,5 @@
 //! A mock server with one team and one channel, and a connected engine.
-#![allow(dead_code)] // Each test file uses some of these.
+#![allow(dead_code, unused_imports)] // Each test file uses some of these.
 
 #[path = "../../../matty-api/tests/common/mod.rs"]
 mod api;
@@ -12,7 +12,6 @@ use matty_api::Client;
 use matty_store::Store;
 use matty_sync::{ChangeSet, Command, Connection, SyncHandle};
 use serde_json::{Value, json};
-use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 pub const ME: &str = "me";

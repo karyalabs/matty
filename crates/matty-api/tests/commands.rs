@@ -12,10 +12,8 @@ use matty_api::{
     models::{CommandResponse, CommandSuggestion, ExecuteCommand, SlashCommand},
 };
 use serde_json::{Value, json};
-use wiremock::{
-    Mock, MockServer, ResponseTemplate,
-    matchers::{body_json, method, path, query_param, query_param_is_missing},
-};
+use wiremock::matchers::{body_json, query_param, query_param_is_missing};
+use wiremock::{MockServer, ResponseTemplate};
 
 fn fixture(name: &str) -> Value {
     let path = format!("{}/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));

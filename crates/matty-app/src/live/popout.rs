@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use matty_sync::{ChangeSet, Command};
+use matty_sync::{ChangeSet, Command, Request};
 
 use super::Live;
 
@@ -64,8 +64,9 @@ impl OpenViews {
             } => Some((post_id, Some(message.clone()))),
             Command::DeletePost { post_id }
             | Command::HoldDelete { post_id, .. }
-            | Command::SetPinned { post_id, .. }
-            | Command::RemoveLinkPreview { post_id } => Some((post_id, None)),
+            | Command::Request(
+                Request::SetPinned { post_id, .. } | Request::RemoveLinkPreview { post_id },
+            ) => Some((post_id, None)),
             _ => None,
         };
         if let Some((post_id, text)) = changed {
@@ -90,25 +91,27 @@ impl OpenViews {
                 | Command::Peek { .. }
                 | Command::Prefetch { .. }
                 | Command::KeepPost { .. }
-                | Command::CheckTerms { .. }
-                | Command::ChannelMembers { .. }
-                | Command::SuggestPeople { .. }
                 | Command::ReadThread { .. }
                 | Command::Typing { .. }
                 | Command::Activity { .. }
                 | Command::SaveDraft { .. }
-                | Command::ForgetPost { .. }
                 | Command::LoadImage { .. }
                 | Command::LoadPicture { .. }
                 | Command::LoadRemoteImage { .. }
                 | Command::LoadLinkPreview { .. }
                 | Command::LoadListing { .. }
-                | Command::Roles { .. }
-                | Command::TeamRoles
-                | Command::TeamAdmins { .. }
-                | Command::ProfileAttributes { .. }
-                | Command::ContentFlagging { .. }
                 | Command::App(_)
+                | Command::Request(
+                    Request::CheckTerms { .. }
+                        | Request::ChannelMembers { .. }
+                        | Request::SuggestPeople { .. }
+                        | Request::ForgetPost { .. }
+                        | Request::Roles { .. }
+                        | Request::TeamRoles
+                        | Request::TeamAdmins { .. }
+                        | Request::ProfileAttributes { .. }
+                        | Request::ContentFlagging { .. }
+                )
         ) {
             self.claim();
         }

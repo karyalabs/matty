@@ -7,7 +7,7 @@ mod common;
 use std::time::Duration;
 
 use common::{ME, connect, get, next, opened, server_unpooled};
-use matty_sync::{ChangeSet, Command, CommandError, Listing};
+use matty_sync::{ChangeSet, Command, CommandError, Listing, Request};
 use serde_json::json;
 use wiremock::MockServer;
 
@@ -127,10 +127,11 @@ async fn offline_the_cache_answers_and_server_commands_are_refused() {
             "save message",
         ),
         (
-            Command::SetPinned {
+            Request::SetPinned {
                 post_id: "p2".into(),
                 pinned: true,
-            },
+            }
+            .into(),
             "pin message",
         ),
         (

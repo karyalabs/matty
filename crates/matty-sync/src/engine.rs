@@ -26,6 +26,7 @@ use crate::load::{self, Loaded};
 use crate::muted;
 use crate::outbox;
 use crate::presence::StatusBatcher;
+use crate::request::Request;
 use crate::typing::TypingThrottle;
 use matty_store::outbox::{self as queue, Outgoing};
 
@@ -42,237 +43,7 @@ const ME_KEY: &str = "me";
 /// Whether Collapsed Reply Threads was on at the last load.
 const CRT_KEY: &str = "collapsed_threads";
 
-/// A change to a custom user group (#1068).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum GroupChange {
-    /// A new group `@name` mentions, with its first people.
-    Create {
-        /// The `@name`.
-        name: String,
-        /// What it is called.
-        display_name: String,
-        /// Its people.
-        user_ids: Vec<String>,
-    },
-    /// A new name or `@name`.
-    Rename {
-        /// The group.
-        group_id: String,
-        /// The `@name`.
-        name: String,
-        /// What it is called.
-        display_name: String,
-    },
-    /// People join the group.
-    AddMembers {
-        /// The group.
-        group_id: String,
-        /// Who joins.
-        user_ids: Vec<String>,
-    },
-    /// People leave the group.
-    RemoveMembers {
-        /// The group.
-        group_id: String,
-        /// Who leaves.
-        user_ids: Vec<String>,
-    },
-    /// The group is archived: `@name` no longer mentions it.
-    Archive {
-        /// The group.
-        group_id: String,
-    },
-    /// An archived group comes back (#1279).
-    Restore {
-        /// The group.
-        group_id: String,
-    },
-}
-
-/// A change to a team's integrations (#1071).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum IntegrationChange {
-    /// A new incoming webhook that posts to a channel.
-    CreateWebhook {
-        /// The team.
-        team_id: String,
-        /// The channel its posts land in.
-        channel_id: String,
-        /// What it is called.
-        display_name: String,
-        /// What it is for.
-        description: String,
-    },
-    /// An incoming webhook goes away; its URL stops working.
-    DeleteWebhook {
-        /// The team.
-        team_id: String,
-        /// The webhook.
-        hook_id: String,
-    },
-    /// An incoming webhook's new name, description or channel (#1073).
-    UpdateWebhook(Box<matty_api::models::IncomingWebhook>),
-    /// A new custom slash command; its `team_id` says where.
-    CreateCommand(Box<matty_api::models::CustomCommand>),
-    /// A custom slash command as changed (#1073).
-    UpdateCommand(Box<matty_api::models::CustomCommand>),
-    /// A new outgoing webhook (#1073).
-    CreateOutgoing(Box<matty_api::models::OutgoingWebhook>),
-    /// An outgoing webhook as changed (#1073).
-    UpdateOutgoing(Box<matty_api::models::OutgoingWebhook>),
-    /// A new bot account (#1075).
-    CreateBot {
-        /// The team whose lists come back.
-        team_id: String,
-        /// Its `@name`.
-        username: String,
-        /// What it is called.
-        display_name: String,
-        /// What it is for.
-        description: String,
-    },
-    /// A bot's new `@name`, name or description (#1075).
-    UpdateBot {
-        /// The team whose lists come back.
-        team_id: String,
-        /// The bot as changed.
-        bot: Box<matty_api::models::Bot>,
-    },
-    /// Turns a bot on or off (#1075).
-    SetBotActive {
-        /// The team whose lists come back.
-        team_id: String,
-        /// The bot's user id.
-        user_id: String,
-        /// On or off.
-        active: bool,
-    },
-    /// A new access token for a bot, shown once (#1075).
-    BotToken {
-        /// The team whose lists come back.
-        team_id: String,
-        /// The bot's user id.
-        user_id: String,
-        /// What the token is for.
-        description: String,
-    },
-    /// An outgoing webhook goes away (#1073).
-    DeleteOutgoing {
-        /// The team.
-        team_id: String,
-        /// The webhook.
-        hook_id: String,
-    },
-    /// A custom slash command goes away.
-    DeleteCommand {
-        /// The team.
-        team_id: String,
-        /// The command.
-        command_id: String,
-    },
-    /// A new OAuth 2.0 application; its secret shows once.
-    CreateApp {
-        /// The team whose lists come back.
-        team_id: String,
-        /// The app as typed.
-        app: Box<matty_api::models::OAuthApp>,
-    },
-    /// An OAuth 2.0 application as changed.
-    UpdateApp {
-        /// The team whose lists come back.
-        team_id: String,
-        /// The app as changed.
-        app: Box<matty_api::models::OAuthApp>,
-    },
-    /// An OAuth 2.0 application goes away; apps signed in with it stop
-    /// working.
-    DeleteApp {
-        /// The team whose lists come back.
-        team_id: String,
-        /// The app.
-        app_id: String,
-    },
-    /// A new secret for an OAuth 2.0 application, shown once.
-    RegenerateAppSecret {
-        /// The team whose lists come back.
-        team_id: String,
-        /// The app.
-        app_id: String,
-    },
-    /// A new outgoing OAuth connection.
-    CreateConnection {
-        /// The team it belongs to.
-        team_id: String,
-        /// The connection as typed.
-        connection: Box<matty_api::models::OutgoingOAuthConnection>,
-    },
-    /// An outgoing OAuth connection as changed.
-    UpdateConnection {
-        /// The team it belongs to.
-        team_id: String,
-        /// The connection as changed.
-        connection: Box<matty_api::models::OutgoingOAuthConnection>,
-    },
-    /// Asks the token service for a token with these credentials, to
-    /// check them; nothing is saved.
-    ValidateConnection {
-        /// The team it belongs to.
-        team_id: String,
-        /// The connection as typed.
-        connection: Box<matty_api::models::OutgoingOAuthConnection>,
-    },
-    /// An outgoing OAuth connection goes away; webhooks and commands
-    /// calling its audiences go without a token.
-    DeleteConnection {
-        /// The team whose lists come back.
-        team_id: String,
-        /// The connection.
-        connection_id: String,
-    },
-}
-
-impl IntegrationChange {
-    /// The team whose integrations it changes.
-    pub fn team_id(&self) -> &str {
-        match self {
-            Self::CreateWebhook { team_id, .. }
-            | Self::DeleteWebhook { team_id, .. }
-            | Self::DeleteCommand { team_id, .. }
-            | Self::DeleteOutgoing { team_id, .. }
-            | Self::CreateBot { team_id, .. }
-            | Self::UpdateBot { team_id, .. }
-            | Self::SetBotActive { team_id, .. }
-            | Self::BotToken { team_id, .. }
-            | Self::CreateApp { team_id, .. }
-            | Self::UpdateApp { team_id, .. }
-            | Self::DeleteApp { team_id, .. }
-            | Self::RegenerateAppSecret { team_id, .. }
-            | Self::CreateConnection { team_id, .. }
-            | Self::UpdateConnection { team_id, .. }
-            | Self::ValidateConnection { team_id, .. }
-            | Self::DeleteConnection { team_id, .. } => team_id,
-            Self::UpdateWebhook(hook) => &hook.team_id,
-            Self::CreateCommand(command) | Self::UpdateCommand(command) => &command.team_id,
-            Self::CreateOutgoing(hook) | Self::UpdateOutgoing(hook) => &hook.team_id,
-        }
-    }
-}
-
-impl GroupChange {
-    /// The existing group it changes; `None` for a new one.
-    pub fn group_id(&self) -> Option<&str> {
-        match self {
-            Self::Create { .. } => None,
-            Self::Rename { group_id, .. }
-            | Self::AddMembers { group_id, .. }
-            | Self::RemoveMembers { group_id, .. }
-            | Self::Archive { group_id }
-            | Self::Restore { group_id } => Some(group_id),
-        }
-    }
-}
-
-/// What the app asks of the engine.
+/// What the app asks of the engine. [`Request`]s turn into one.
 #[derive(Clone)]
 #[non_exhaustive]
 pub enum Command {
@@ -494,12 +265,6 @@ pub enum Command {
         /// them alone. Ignored for a post still in the outbox.
         file_ids: Option<Vec<String>>,
     },
-    /// Takes the link preview off the user's own sent post, as the
-    /// webapp's Remove link preview: the post's `remove_link_preview` prop.
-    RemoveLinkPreview {
-        /// The post.
-        post_id: String,
-    },
     /// Deletes a sent post. A post waiting in the outbox is discarded, and
     /// one on its way is refused like [`Command::EditPost`].
     DeletePost {
@@ -582,26 +347,6 @@ pub enum Command {
         /// False once the computer has been idle a while.
         active: bool,
     },
-    /// Sets the user's status: `online`, `away`, `dnd` or `offline`.
-    SetStatus {
-        /// The status.
-        status: String,
-        /// For `dnd` with a duration: when it ends, in seconds since the epoch.
-        dnd_end_time: Option<i64>,
-    },
-    /// Sets the user's custom status, or with `None` clears it;
-    /// [`ChangeSet::Users`](crate::ChangeSet::Users) follows.
-    SetCustomStatus {
-        /// The emoji, text and expiry.
-        status: Option<matty_api::models::CustomStatus>,
-    },
-    /// Replaces the user's notification preferences, such as
-    /// `mention_keys`, with this whole map;
-    /// [`ChangeSet::Users`](crate::ChangeSet::Users) follows.
-    SetNotifyProps {
-        /// Every key, changed or not: the server replaces the map.
-        notify_props: std::collections::HashMap<String, String>,
-    },
     /// Moves a category one place up or down in its team's sidebar;
     /// [`ChangeSet::Sidebar`](crate::ChangeSet::Sidebar) follows.
     MoveCategory {
@@ -659,147 +404,16 @@ pub enum Command {
         /// Its place there once moved, counted from the top.
         index: usize,
     },
-    /// Changes the user's own names, nickname, position or username;
-    /// [`ChangeSet::Users`](crate::ChangeSet::Users) follows.
-    UpdateProfile {
-        /// The fields to change.
-        patch: matty_api::ProfilePatch,
-    },
-    /// Sets one of the user's own `props`, such as `show_last_active`,
-    /// keeping the others as the server has them;
-    /// [`ChangeSet::Users`](crate::ChangeSet::Users) follows.
-    SetUserProp {
-        /// The prop.
-        key: String,
-        /// Its new value.
-        value: String,
-    },
-    /// Sets the user's profile picture from an image file's bytes and
-    /// name, or with `None` goes back to the generated one.
-    SetPicture {
-        /// The image's bytes and file name, or `None` to remove it.
-        picture: Option<(Vec<u8>, String)>,
-    },
-    /// Adds a custom emoji called `name` from an image file's bytes and
-    /// name (#209). [`ChangeSet::CustomEmoji`](crate::ChangeSet::CustomEmoji)
-    /// follows.
-    AddEmoji {
-        /// The shortcode, without colons.
-        name: String,
-        /// The image's bytes and file name.
-        image: (Vec<u8>, String),
-    },
-    /// Removes a custom emoji. [`ChangeSet::CustomEmoji`](crate::ChangeSet::CustomEmoji)
-    /// follows.
-    DeleteEmoji {
-        /// The emoji's id.
-        emoji_id: String,
-    },
-    /// Opens the direct message with one user, or the group message with
-    /// several (3 to 8 people counting the user), creating it if needed.
-    /// [`ChangeSet::ChannelReady`](crate::ChangeSet::ChannelReady) follows.
-    OpenDirect {
-        /// The other people.
-        user_ids: Vec<String>,
-    },
-    /// Joins a public channel;
-    /// [`ChangeSet::ChannelReady`](crate::ChangeSet::ChannelReady) follows.
-    JoinChannel {
-        /// The channel.
-        channel_id: String,
-    },
     /// Finds what a link names, from the cache or else the server;
     /// [`ChangeSet::LinkResolved`](crate::ChangeSet::LinkResolved) answers.
     ResolveLink {
         /// What the link names.
         query: crate::LinkQuery,
     },
-    /// Asks the server who matches a typed `@name`, channel members first;
-    /// [`ChangeSet::Suggested`](crate::ChangeSet::Suggested) answers.
-    SuggestPeople {
-        /// What follows the `@`.
-        term: String,
-        /// The team to look in.
-        team_id: Option<String>,
-        /// The channel whose members come first.
-        channel_id: Option<String>,
-    },
-    /// Leaves a channel; it drops out of the sidebar once the server agrees.
-    LeaveChannel {
-        /// The channel.
-        channel_id: String,
-    },
-    /// Archives a channel (#208); it leaves the sidebar as a left channel
-    /// does.
-    ArchiveChannel {
-        /// The channel.
-        channel_id: String,
-    },
-    /// Unarchives a channel (#965); it comes back as the server's
-    /// `channel_restored` event says.
-    UnarchiveChannel {
-        /// The channel.
-        channel_id: String,
-    },
-    /// Makes a public channel private (#208); the channel comes back in
-    /// [`ChangeSet::Channel`](crate::ChangeSet::Channel).
-    ConvertToPrivate {
-        /// The channel.
-        channel_id: String,
-    },
-    /// Makes a private channel public; the channel comes back in
-    /// [`ChangeSet::Channel`](crate::ChangeSet::Channel).
-    ConvertToPublic {
-        /// The channel.
-        channel_id: String,
-    },
-    /// Turns a group message into a private channel in `team_id`; the
-    /// channel comes back in [`ChangeSet::Channel`](crate::ChangeSet::Channel)
-    /// and the server moves it to the team's sidebar.
-    ConvertGroup {
-        /// The group message.
-        channel_id: String,
-        /// The team it joins.
-        team_id: String,
-        /// The URL handle.
-        name: String,
-        /// The name people see.
-        display_name: String,
-    },
     /// Lists the team's public channels with their member counts, for
     /// Browse channels; [`ChangeSet::Directory`](crate::ChangeSet::Directory)
     /// answers.
     Browse {
-        /// The team.
-        team_id: String,
-    },
-    /// Lists the server's teams open to join that the user is not in
-    /// (#745); [`ChangeSet::JoinableTeams`](crate::ChangeSet::JoinableTeams)
-    /// answers.
-    BrowseTeams,
-    /// Joins an open team; once its channels are in,
-    /// [`ChangeSet::TeamJoined`](crate::ChangeSet::TeamJoined) follows.
-    JoinTeam {
-        /// The team.
-        team_id: String,
-    },
-    /// Joins the team an invite link names (its `?id=`), open or not;
-    /// [`ChangeSet::TeamJoined`](crate::ChangeSet::TeamJoined) follows.
-    JoinTeamByInvite {
-        /// The link's invite id.
-        invite_id: String,
-    },
-    /// Creates an open team and joins it (#971);
-    /// [`ChangeSet::TeamJoined`](crate::ChangeSet::TeamJoined) follows.
-    CreateTeam {
-        /// The name people see.
-        display_name: String,
-        /// The URL name.
-        name: String,
-    },
-    /// Leaves a team; it drops out of the team list once the server
-    /// agrees.
-    LeaveTeam {
         /// The team.
         team_id: String,
     },
@@ -972,365 +586,6 @@ pub enum Command {
         /// Where it goes.
         category_id: String,
     },
-    /// Renames a channel or changes its header, purpose or banner; a
-    /// `None` in `patch` leaves that field alone. The channel comes back
-    /// in [`ChangeSet::Channel`](crate::ChangeSet::Channel).
-    PatchChannel {
-        /// The channel.
-        channel_id: String,
-        /// What changes.
-        patch: matty_api::ChannelPatch,
-    },
-    /// Changes these of the user's notification properties for a channel
-    /// (`desktop`, `push`, `mark_unread`, `ignore_channel_mentions`).
-    SetChannelNotifications {
-        /// The channel.
-        channel_id: String,
-        /// The properties to change.
-        props: std::collections::HashMap<String, String>,
-    },
-    /// Finds the server's people who are not on a team, for Invite people
-    /// (#962); [`ChangeSet::TeamNonMembers`](crate::ChangeSet::TeamNonMembers)
-    /// answers.
-    TeamNonMembers {
-        /// The team.
-        team_id: String,
-        /// Its membership follows linked groups: only their people.
-        group_constrained: bool,
-    },
-    /// A team's settings, for a team admin (#987);
-    /// [`ChangeSet::TeamSettings`](crate::ChangeSet::TeamSettings) answers.
-    TeamSettings {
-        /// The team.
-        team_id: String,
-    },
-    /// The ids of a team's admins, for the Team Admin tag on profile
-    /// cards; [`ChangeSet::TeamAdmins`](crate::ChangeSet::TeamAdmins)
-    /// answers.
-    TeamAdmins {
-        /// The team.
-        team_id: String,
-    },
-    /// A team's people and admins (#988);
-    /// [`ChangeSet::TeamPeople`](crate::ChangeSet::TeamPeople) answers.
-    TeamPeople {
-        /// The team.
-        team_id: String,
-    },
-    /// Makes someone a team admin or takes it away (#988); the people come
-    /// back in [`ChangeSet::TeamPeople`](crate::ChangeSet::TeamPeople).
-    TeamAdmin {
-        /// The team.
-        team_id: String,
-        /// The person.
-        user_id: String,
-        /// Admin or not.
-        admin: bool,
-    },
-    /// Removes someone from a team (#988); the people come back in
-    /// [`ChangeSet::TeamPeople`](crate::ChangeSet::TeamPeople).
-    RemoveFromTeam {
-        /// The team.
-        team_id: String,
-        /// The person.
-        user_id: String,
-    },
-    /// Changes a team's name, description or openness (#987); the team
-    /// comes back in [`ChangeSet::TeamSettings`](crate::ChangeSet::TeamSettings).
-    PatchTeam {
-        /// The team.
-        team_id: String,
-        /// What to change.
-        patch: matty_api::TeamPatch,
-    },
-    /// Moves `post_id`'s thread to `channel_id`; the server's post
-    /// events move it here.
-    MoveThread {
-        /// The thread's root, or one of its replies.
-        post_id: String,
-        /// Where it goes.
-        channel_id: String,
-    },
-    /// Replaces a team's invite link (#987); the team comes back in
-    /// [`ChangeSet::TeamSettings`](crate::ChangeSet::TeamSettings).
-    RegenerateInvite {
-        /// The team.
-        team_id: String,
-    },
-    /// Sets a team's icon from an image file's bytes and name, or with
-    /// `None` removes it; the team comes back in
-    /// [`ChangeSet::TeamSettings`](crate::ChangeSet::TeamSettings).
-    SetTeamIcon {
-        /// The team.
-        team_id: String,
-        /// The image's bytes and file name, or `None` to remove it.
-        icon: Option<(Vec<u8>, String)>,
-    },
-    /// The user's signed-in sessions (#964);
-    /// [`ChangeSet::Sessions`](crate::ChangeSet::Sessions) answers.
-    Sessions,
-    /// Whether the user still has to accept the server's custom terms of
-    /// service, which an acceptance older than `re_acceptance_days` (0:
-    /// never too old) needs again; [`ChangeSet::Terms`](crate::ChangeSet::Terms)
-    /// answers.
-    CheckTerms {
-        /// Days an acceptance lasts, from the server's config.
-        re_acceptance_days: u64,
-    },
-    /// Accepts or declines the terms `terms_id`;
-    /// [`ChangeSet::Terms`](crate::ChangeSet::Terms) answers `None`.
-    AnswerTerms {
-        /// The terms shown.
-        terms_id: String,
-        /// I Agree, or I Disagree.
-        accepted: bool,
-    },
-    /// Signs one of the user's sessions out (#964); the sessions come back
-    /// in [`ChangeSet::Sessions`](crate::ChangeSet::Sessions).
-    RevokeSession {
-        /// The session.
-        session_id: String,
-    },
-    /// The OAuth 2.0 apps the user let act for them (#958);
-    /// [`ChangeSet::AuthorizedApps`](crate::ChangeSet::AuthorizedApps)
-    /// answers.
-    AuthorizedApps,
-    /// Takes back the user's permission for an OAuth 2.0 app; the apps
-    /// come back in [`ChangeSet::AuthorizedApps`](crate::ChangeSet::AuthorizedApps).
-    DeauthorizeApp {
-        /// The app's client ID.
-        client_id: String,
-    },
-    /// Changes the user's password (#964);
-    /// [`ChangeSet::PasswordChanged`](crate::ChangeSet::PasswordChanged)
-    /// answers, or a failure.
-    ChangePassword {
-        /// The password now.
-        current: String,
-        /// The password to use from now on.
-        new: String,
-    },
-    /// Deactivates the user's own account, where the server allows it
-    /// (`EnableUserDeactivation`);
-    /// [`ChangeSet::Deactivated`](crate::ChangeSet::Deactivated) answers,
-    /// or a failure.
-    DeactivateAccount,
-    /// A new multi-factor secret to set up an authenticator app with
-    /// (#1049); [`ChangeSet::MfaSecret`](crate::ChangeSet::MfaSecret)
-    /// answers.
-    MfaSecret,
-    /// Turns multi-factor authentication on with a `code` from the app, or
-    /// off (#1049); [`ChangeSet::Mfa`](crate::ChangeSet::Mfa) answers, or
-    /// a failure.
-    SetMfa {
-        /// On or off.
-        activate: bool,
-        /// A code from the app; empty to turn it off.
-        code: String,
-    },
-    /// A user group's people (#1057);
-    /// [`ChangeSet::GroupMembers`](crate::ChangeSet::GroupMembers) answers.
-    GroupMembers {
-        /// The group.
-        group_id: String,
-    },
-    /// Makes, renames, archives or changes the people of a custom user
-    /// group (#1068). [`ChangeSet::Groups`](crate::ChangeSet::Groups) and,
-    /// for an existing group,
-    /// [`ChangeSet::GroupMembers`](crate::ChangeSet::GroupMembers) answer.
-    ChangeGroup(GroupChange),
-    /// A team's incoming webhooks and custom slash commands (#1071);
-    /// [`ChangeSet::Integrations`](crate::ChangeSet::Integrations) answers.
-    Integrations {
-        /// The team.
-        team_id: String,
-    },
-    /// A public link to a file, when the server allows them;
-    /// [`ChangeSet::FileLink`](crate::ChangeSet::FileLink) answers.
-    FileLink {
-        /// The file.
-        file_id: String,
-    },
-    /// Makes or deletes an incoming webhook or a custom slash command
-    /// (#1071); the team's lists come back in
-    /// [`ChangeSet::Integrations`](crate::ChangeSet::Integrations).
-    ChangeIntegration(IntegrationChange),
-    /// The user's personal access tokens;
-    /// [`ChangeSet::AccessTokens`](crate::ChangeSet::AccessTokens) answers.
-    AccessTokens,
-    /// Makes a personal access token; its secret comes back once in
-    /// [`ChangeSet::AccessTokens`](crate::ChangeSet::AccessTokens).
-    CreateAccessToken {
-        /// What it is for.
-        description: String,
-    },
-    /// Turns a personal access token on or off.
-    SetAccessTokenActive {
-        /// The token's id, not its secret.
-        token_id: String,
-        /// On or off.
-        active: bool,
-    },
-    /// Deletes a personal access token.
-    RevokeAccessToken {
-        /// The token's id, not its secret.
-        token_id: String,
-    },
-    /// Adds people already on the server to a team (#962).
-    AddTeamMembers {
-        /// The team.
-        team_id: String,
-        /// The people.
-        user_ids: Vec<String>,
-    },
-    /// Emails invites to a team (#962).
-    InviteByEmail {
-        /// The team.
-        team_id: String,
-        /// The addresses.
-        emails: Vec<String>,
-        /// Invite them as guests of these channels (#1275); empty invites
-        /// them as members.
-        guest_channels: Vec<String>,
-        /// A guest invite's own words, sent in its email; may be empty.
-        message: String,
-    },
-    /// Adds people to a channel; the counts come back in
-    /// [`ChangeSet::Stats`](crate::ChangeSet::Stats).
-    AddMembers {
-        /// The channel.
-        channel_id: String,
-        /// The people.
-        user_ids: Vec<String>,
-    },
-    /// Removes someone from a channel (#208); the new counts come back in
-    /// [`ChangeSet::Stats`](crate::ChangeSet::Stats).
-    RemoveMember {
-        /// The channel.
-        channel_id: String,
-        /// The person.
-        user_id: String,
-    },
-    /// Loads the named roles' permissions (#208);
-    /// [`ChangeSet::Roles`](crate::ChangeSet::Roles) answers.
-    Roles {
-        /// Role names, such as `channel_user`.
-        names: Vec<String>,
-    },
-    /// Loads the user's team memberships for their team roles (#208);
-    /// [`ChangeSet::TeamMembers`](crate::ChangeSet::TeamMembers) answers.
-    TeamRoles,
-    /// Finds the team's people who are not in a channel, for Add members
-    /// (#208); [`ChangeSet::NonMembers`](crate::ChangeSet::NonMembers)
-    /// answers.
-    NonMembers {
-        /// The channel's team.
-        team_id: String,
-        /// The channel.
-        channel_id: String,
-        /// Its membership follows linked groups: only their members count.
-        group_constrained: bool,
-    },
-    /// Loads a person's custom profile attributes (Enterprise) for their
-    /// profile; [`ChangeSet::ProfileAttributes`](crate::ChangeSet::ProfileAttributes)
-    /// answers, with none when the server has none or refuses.
-    ProfileAttributes {
-        /// The person.
-        user_id: String,
-    },
-    /// Loads the user's own custom profile attributes for editing, after
-    /// setting `values` (by field id) when given;
-    /// [`ChangeSet::OwnProfileAttributes`](crate::ChangeSet::OwnProfileAttributes)
-    /// answers, and [`ChangeSet::ProfileAttributes`](crate::ChangeSet::ProfileAttributes)
-    /// for their profile.
-    OwnProfileAttributes {
-        /// The values to set first.
-        values: Option<std::collections::HashMap<String, serde_json::Value>>,
-    },
-    /// Asks whether people may report messages in `team_id`'s channels;
-    /// [`ChangeSet::ContentFlagging`](crate::ChangeSet::ContentFlagging)
-    /// answers.
-    ContentFlagging {
-        /// The team.
-        team_id: String,
-    },
-    /// Reveals a burn-on-read post for the reader, which starts its
-    /// countdown; the post comes back with its words.
-    RevealPost {
-        /// The post.
-        post_id: String,
-    },
-    /// Burns a burn-on-read post now: for the reader, or for everyone
-    /// when the author asks.
-    BurnPost {
-        /// The post.
-        post_id: String,
-    },
-    /// Drops a burn-on-read post whose time ran out from the local copy;
-    /// the server already leaves it out.
-    ForgetPost {
-        /// The post.
-        post_id: String,
-    },
-    /// Reports `post_id` to the team's content reviewers.
-    FlagPost {
-        /// The message.
-        post_id: String,
-        /// One of the admin's reasons.
-        reason: String,
-        /// Why, in the reporter's words; may be empty.
-        comment: String,
-    },
-    /// Finds the teams everyone in a group message is in, where it may
-    /// become a private channel;
-    /// [`ChangeSet::CommonTeams`](crate::ChangeSet::CommonTeams) answers.
-    CommonTeams {
-        /// The group message.
-        channel_id: String,
-    },
-    /// Finds a channel's first post on the first of `dates` (`YYYY-MM-DD`,
-    /// in order) that has any, for Jump to date;
-    /// [`ChangeSet::DateJump`](crate::ChangeSet::DateJump) answers.
-    JumpToDate {
-        /// The channel's team, whose search finds the posts.
-        team_id: String,
-        /// The channel to search.
-        channel_id: String,
-        /// The day picked, then the days after it to try: each as
-        /// `YYYY-MM-DD` and its start in ms where the user is; none asks
-        /// for the channel's first message ever (#1842).
-        days: Vec<(String, i64)>,
-        /// The user's offset from UTC in seconds, for the days' bounds.
-        time_zone_offset: i32,
-        /// Whether the channel shows only thread roots.
-        collapsed_threads: bool,
-    },
-    /// Loads a channel's files for Channel files (#208);
-    /// [`ChangeSet::ChannelFiles`](crate::ChangeSet::ChannelFiles) answers.
-    ChannelFiles {
-        /// The channel's team, whose file search finds them.
-        team_id: String,
-        /// The channel.
-        channel_id: String,
-    },
-    /// Loads a channel's people and its admins (#208);
-    /// [`ChangeSet::ChannelMembers`](crate::ChangeSet::ChannelMembers)
-    /// answers.
-    ChannelMembers {
-        /// The channel.
-        channel_id: String,
-    },
-    /// Makes a member a channel admin, or a plain member again (#208); the
-    /// channel's people come back in
-    /// [`ChangeSet::ChannelMembers`](crate::ChangeSet::ChannelMembers).
-    SetChannelAdmin {
-        /// The channel.
-        channel_id: String,
-        /// The member.
-        user_id: String,
-        /// Whether they become an admin.
-        admin: bool,
-    },
     /// Searches the team's messages;
     /// [`ChangeSet::Search`](crate::ChangeSet::Search) answers.
     Search {
@@ -1345,81 +600,6 @@ pub enum Command {
         /// Every team the user is on, not just `team_id`.
         all_teams: bool,
     },
-    /// Presses an interactive message's button, or picks `selected_option`
-    /// from its menu (#211);
-    /// [`ChangeSet::PostActionDone`](crate::ChangeSet::PostActionDone) or a
-    /// failure answers.
-    RunPostAction {
-        /// The post.
-        post_id: String,
-        /// The button or menu.
-        action_id: String,
-        /// The menu option picked; `None` for a button.
-        selected_option: Option<String>,
-        /// The action's cookie, which an ephemeral post needs.
-        cookie: String,
-    },
-    /// Sends an interactive dialog's values to its integration, or with
-    /// `cancelled` set and no values, that the user closed it (#211);
-    /// [`ChangeSet::DialogSubmitted`](crate::ChangeSet::DialogSubmitted) or
-    /// a failure answers.
-    SubmitDialog {
-        /// The dialog's integration URL.
-        url: String,
-        /// The dialog's callback id.
-        callback_id: String,
-        /// The dialog's state, sent back unchanged.
-        state: String,
-        /// The channel the user was in.
-        channel_id: String,
-        /// That channel's team.
-        team_id: String,
-        /// The values by field name.
-        submission: std::collections::HashMap<String, serde_json::Value>,
-        /// The user closed it instead.
-        cancelled: bool,
-        /// (Mattermost 11) A field marked `refresh` changed: this asks
-        /// the integration for the form again rather than submitting it.
-        refresh: bool,
-    },
-    /// Asks the server what may come next in a slash command the user is
-    /// typing (#210): command names, subcommands or a plugin's argument
-    /// values; [`ChangeSet::CommandSuggestions`](crate::ChangeSet::CommandSuggestions)
-    /// answers, empty when the server has none or could not be asked.
-    SuggestCommands {
-        /// The channel's team.
-        team_id: String,
-        /// The channel the user is typing in.
-        channel_id: String,
-        /// The thread when typing a reply; empty in the channel.
-        root_id: String,
-        /// The line so far, from its `/`.
-        user_input: String,
-    },
-    /// Runs a slash command on the server (#210);
-    /// [`ChangeSet::CommandRan`](crate::ChangeSet::CommandRan) answers, or
-    /// offline a failure with the action `run command`.
-    ExecuteCommand {
-        /// The channel's team; empty for a direct or group message.
-        team_id: String,
-        /// The channel the user typed it in.
-        channel_id: String,
-        /// The thread when typed in a reply; empty in the channel.
-        root_id: String,
-        /// The whole line, from its `/`.
-        command: String,
-    },
-    /// Asks the server to remind the user of a post at `target_time`
-    /// (Unix seconds); only a failure answers.
-    SetReminder {
-        /// The post.
-        post_id: String,
-        /// When, in Unix seconds.
-        target_time: i64,
-    },
-    /// Has the server send the user a test notification, as a direct
-    /// message from its system bot; only a failure answers.
-    SendTestNotification,
     /// Loads a listing; [`ChangeSet::Listing`](crate::ChangeSet::Listing)
     /// answers.
     LoadListing(crate::Listing),
@@ -1430,14 +610,6 @@ pub enum Command {
         post_id: String,
         /// Save it, or unsave it.
         saved: bool,
-    },
-    /// Pins or unpins a post in its channel; the post comes back edited
-    /// over the WebSocket.
-    SetPinned {
-        /// The post.
-        post_id: String,
-        /// Pin it, or unpin it.
-        pinned: bool,
     },
     /// Acknowledges a post that asked for it, or takes the
     /// acknowledgement back (#220). Shown at once; undone if the server
@@ -1463,708 +635,8 @@ pub enum Command {
         /// The scheduled message.
         id: String,
     },
-    /// Creates a channel the user is then in;
-    /// [`ChangeSet::ChannelReady`](crate::ChangeSet::ChannelReady) follows.
-    CreateChannel {
-        /// The team.
-        team_id: String,
-        /// The URL handle.
-        name: String,
-        /// The name people see.
-        display_name: String,
-        /// What it is for; may be empty.
-        purpose: String,
-        /// Private instead of public.
-        private: bool,
-    },
-}
-
-impl std::fmt::Debug for Command {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Connect { .. } => f.write_str("Connect"),
-            Self::ShowCache => f.write_str("ShowCache"),
-            Self::Prefetch { channel_id } => f
-                .debug_struct("Prefetch")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::HoldPost {
-                pending_post_id,
-                seconds,
-            } => f
-                .debug_struct("HoldPost")
-                .field("pending_post_id", pending_post_id)
-                .field("seconds", seconds)
-                .finish(),
-            Self::WatchUsers { ids } => f.debug_struct("WatchUsers").field("ids", ids).finish(),
-            Self::Peek { channel_id } => f
-                .debug_struct("Peek")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::Bookmark(command) => f.debug_tuple("Bookmark").field(command).finish(),
-            Self::App(command) => f.debug_tuple("App").field(command).finish(),
-            Self::SignOut => f.write_str("SignOut"),
-            Self::Event(event) => f.debug_tuple("Event").field(event).finish(),
-            Self::SetCacheLimit { bytes } => f
-                .debug_struct("SetCacheLimit")
-                .field("bytes", bytes)
-                .finish(),
-            Self::ClearMedia => f.write_str("ClearMedia"),
-            Self::SetCollapsedThreads { on } => f
-                .debug_struct("SetCollapsedThreads")
-                .field("on", on)
-                .finish(),
-            Self::SetPreferences { preferences } => f
-                .debug_struct("SetPreferences")
-                .field("preferences", preferences)
-                .finish(),
-            Self::DeletePreferences { preferences } => f
-                .debug_struct("DeletePreferences")
-                .field("preferences", preferences)
-                .finish(),
-            Self::SetFavorite {
-                channel_id,
-                favorite,
-            } => f
-                .debug_struct("SetFavorite")
-                .field("channel_id", channel_id)
-                .field("favorite", favorite)
-                .finish(),
-            Self::CloseDirect { channel_id } => f
-                .debug_struct("CloseDirect")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::OpenChannel { channel_id } => f
-                .debug_struct("OpenChannel")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::LoadOlder { channel_id } => f
-                .debug_struct("LoadOlder")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::LoadNewer { channel_id } => f
-                .debug_struct("LoadNewer")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::LoadAround {
-                channel_id,
-                post_id,
-            } => f
-                .debug_struct("LoadAround")
-                .field("channel_id", channel_id)
-                .field("post_id", post_id)
-                .finish(),
-            Self::LoadLatest { channel_id } => f
-                .debug_struct("LoadLatest")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::CloseChannel { channel_id } => f
-                .debug_struct("CloseChannel")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::OpenThread { root_id } => f
-                .debug_struct("OpenThread")
-                .field("root_id", root_id)
-                .finish(),
-            Self::CloseThread { root_id } => f
-                .debug_struct("CloseThread")
-                .field("root_id", root_id)
-                .finish(),
-            Self::LoadOlderReplies { root_id } => f
-                .debug_struct("LoadOlderReplies")
-                .field("root_id", root_id)
-                .finish(),
-            Self::LoadMoreThreads { team_id } => f
-                .debug_struct("LoadMoreThreads")
-                .field("team_id", team_id)
-                .finish(),
-            Self::OpenThreadList { team_id } => f
-                .debug_struct("OpenThreadList")
-                .field("team_id", team_id)
-                .finish(),
-            Self::CloseThreadList { team_id } => f
-                .debug_struct("CloseThreadList")
-                .field("team_id", team_id)
-                .finish(),
-            Self::ReadThread { team_id, root_id } => f
-                .debug_struct("ReadThread")
-                .field("team_id", team_id)
-                .field("root_id", root_id)
-                .finish(),
-            Self::UnreadThread { team_id, root_id } => f
-                .debug_struct("UnreadThread")
-                .field("team_id", team_id)
-                .field("root_id", root_id)
-                .finish(),
-            Self::ReadAllThreads { team_id } => f
-                .debug_struct("ReadAllThreads")
-                .field("team_id", team_id)
-                .finish(),
-            Self::FollowThread {
-                team_id,
-                root_id,
-                follow,
-            } => f
-                .debug_struct("FollowThread")
-                .field("team_id", team_id)
-                .field("root_id", root_id)
-                .field("follow", follow)
-                .finish(),
-            Self::Resync => f.write_str("Resync"),
-            Self::Reconnect => f.write_str("Reconnect"),
-            Self::SendPost {
-                pending_post_id,
-                channel_id,
-                root_id,
-                ..
-            } => f
-                .debug_struct("SendPost")
-                .field("pending_post_id", pending_post_id)
-                .field("channel_id", channel_id)
-                .field("root_id", root_id)
-                .finish_non_exhaustive(),
-            Self::Retry { pending_post_id } => f
-                .debug_struct("Retry")
-                .field("pending_post_id", pending_post_id)
-                .finish(),
-            Self::Discard { pending_post_id } => f
-                .debug_struct("Discard")
-                .field("pending_post_id", pending_post_id)
-                .finish(),
-            Self::EditPost { post_id, .. } => f
-                .debug_struct("EditPost")
-                .field("post_id", post_id)
-                .finish_non_exhaustive(),
-            Self::RemoveLinkPreview { post_id } => f
-                .debug_struct("RemoveLinkPreview")
-                .field("post_id", post_id)
-                .finish(),
-            Self::DeletePost { post_id } => f
-                .debug_struct("DeletePost")
-                .field("post_id", post_id)
-                .finish(),
-            Self::HoldDelete { post_id, seconds } => f
-                .debug_struct("HoldDelete")
-                .field("post_id", post_id)
-                .field("seconds", seconds)
-                .finish(),
-            Self::KeepPost { post_id } => f
-                .debug_struct("KeepPost")
-                .field("post_id", post_id)
-                .finish(),
-            Self::ViewChannel {
-                channel_id,
-                prev_channel_id,
-            } => f
-                .debug_struct("ViewChannel")
-                .field("channel_id", channel_id)
-                .field("prev_channel_id", prev_channel_id)
-                .finish(),
-            Self::MarkUnread { post_id } => f
-                .debug_struct("MarkUnread")
-                .field("post_id", post_id)
-                .finish(),
-            Self::MarkChannelUnread {
-                channel_id,
-                after_ms,
-            } => f
-                .debug_struct("MarkChannelUnread")
-                .field("channel_id", channel_id)
-                .field("after_ms", after_ms)
-                .finish(),
-            Self::ToggleReaction {
-                post_id,
-                emoji_name,
-            } => f
-                .debug_struct("ToggleReaction")
-                .field("post_id", post_id)
-                .field("emoji_name", emoji_name)
-                .finish(),
-            Self::SaveDraft {
-                channel_id,
-                root_id,
-                ..
-            } => f
-                .debug_struct("SaveDraft")
-                .field("channel_id", channel_id)
-                .field("root_id", root_id)
-                .finish_non_exhaustive(),
-            Self::Typing {
-                channel_id,
-                parent_id,
-            } => f
-                .debug_struct("Typing")
-                .field("channel_id", channel_id)
-                .field("parent_id", parent_id)
-                .finish(),
-            Self::Activity { active } => write!(f, "Activity({active})"),
-            Self::SetStatus { status, .. } => f
-                .debug_struct("SetStatus")
-                .field("status", status)
-                .finish_non_exhaustive(),
-            // Keywords are the user's own words: keep them out of logs.
-            Self::SetNotifyProps { .. } => f.write_str("SetNotifyProps"),
-            Self::SetCustomStatus { .. } => f.write_str("SetCustomStatus"),
-            Self::UpdateProfile { .. } => f.write_str("UpdateProfile"),
-            Self::SetUserProp { key, .. } => write!(f, "SetUserProp({key})"),
-            Self::SetPicture { picture } => f
-                .debug_struct("SetPicture")
-                .field("bytes", &picture.as_ref().map(|(bytes, _)| bytes.len()))
-                .finish(),
-            Self::AddEmoji { name, image } => f
-                .debug_struct("AddEmoji")
-                .field("name", name)
-                .field("bytes", &image.0.len())
-                .finish(),
-            Self::DeleteEmoji { emoji_id } => f
-                .debug_struct("DeleteEmoji")
-                .field("emoji_id", emoji_id)
-                .finish(),
-            Self::MoveCategory { .. } => f.write_str("MoveCategory"),
-            Self::MoveChannel { .. } => f.write_str("MoveChannel"),
-            Self::SortCategory { .. } => f.write_str("SortCategory"),
-            Self::MuteCategory { .. } => f.write_str("MuteCategory"),
-            Self::PlaceCategory { .. } => f.write_str("PlaceCategory"),
-            Self::PlaceChannel { .. } => f.write_str("PlaceChannel"),
-            Self::OpenDirect { user_ids } => f
-                .debug_struct("OpenDirect")
-                .field("user_ids", user_ids)
-                .finish(),
-            Self::JoinChannel { channel_id } => f
-                .debug_struct("JoinChannel")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::ResolveLink { query } => {
-                f.debug_struct("ResolveLink").field("query", query).finish()
-            }
-            // A half-typed name is the user's own words: keep it out of logs.
-            Self::SuggestPeople { .. } => f.write_str("SuggestPeople"),
-            Self::LeaveChannel { channel_id } => f
-                .debug_struct("LeaveChannel")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::ArchiveChannel { channel_id } => f
-                .debug_struct("ArchiveChannel")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::UnarchiveChannel { channel_id } => f
-                .debug_struct("UnarchiveChannel")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::ConvertGroup {
-                channel_id,
-                team_id,
-                ..
-            } => f
-                .debug_struct("ConvertGroup")
-                .field("channel_id", channel_id)
-                .field("team_id", team_id)
-                .finish(),
-            Self::ConvertToPublic { channel_id } => f
-                .debug_struct("ConvertToPublic")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::ConvertToPrivate { channel_id } => f
-                .debug_struct("ConvertToPrivate")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::Browse { team_id } => f.debug_struct("Browse").field("team_id", team_id).finish(),
-            Self::BrowseTeams => f.write_str("BrowseTeams"),
-            Self::JoinTeam { team_id } => f
-                .debug_struct("JoinTeam")
-                .field("team_id", team_id)
-                .finish(),
-            // The invite id lets anyone join, so it stays out of logs.
-            Self::CreateTeam { display_name, name } => f
-                .debug_struct("CreateTeam")
-                .field("display_name", display_name)
-                .field("name", name)
-                .finish(),
-            Self::JoinTeamByInvite { .. } => {
-                f.debug_struct("JoinTeamByInvite").finish_non_exhaustive()
-            }
-            Self::LeaveTeam { team_id } => f
-                .debug_struct("LeaveTeam")
-                .field("team_id", team_id)
-                .finish(),
-            Self::Upload {
-                upload_id,
-                channel_id,
-                file_name,
-                bytes,
-            } => f
-                .debug_struct("Upload")
-                .field("upload_id", upload_id)
-                .field("channel_id", channel_id)
-                .field("file_name", file_name)
-                .field("bytes", &bytes.len())
-                .finish(),
-            Self::LoadImage { file_id, size } => f
-                .debug_struct("LoadImage")
-                .field("file_id", file_id)
-                .field("size", size)
-                .finish(),
-            Self::LoadLinkPreview { .. } => {
-                f.debug_struct("LoadLinkPreview").finish_non_exhaustive()
-            }
-            Self::LoadRemoteImage { .. } => {
-                f.debug_struct("LoadRemoteImage").finish_non_exhaustive()
-            }
-            Self::SearchGifs { offset, .. } => f
-                .debug_struct("SearchGifs")
-                .field("offset", offset)
-                .finish_non_exhaustive(),
-            Self::LoadPicture {
-                picture,
-                id,
-                version,
-            } => f
-                .debug_struct("LoadPicture")
-                .field("picture", picture)
-                .field("id", id)
-                .field("version", version)
-                .finish(),
-            Self::Download { file_id, .. } => f
-                .debug_struct("Download")
-                .field("file_id", file_id)
-                .finish_non_exhaustive(),
-            Self::CancelUpload { upload_id } => f
-                .debug_struct("CancelUpload")
-                .field("upload_id", upload_id)
-                .finish(),
-            Self::CreateCategory {
-                team_id,
-                channel_id,
-                ..
-            } => f
-                .debug_struct("CreateCategory")
-                .field("team_id", team_id)
-                .field("channel_id", channel_id)
-                .finish_non_exhaustive(),
-            Self::RenameCategory { category_id, .. } => f
-                .debug_struct("RenameCategory")
-                .field("category_id", category_id)
-                .finish_non_exhaustive(),
-            Self::DeleteCategory { category_id } => f
-                .debug_struct("DeleteCategory")
-                .field("category_id", category_id)
-                .finish(),
-            Self::MoveToCategory {
-                channel_ids,
-                category_id,
-            } => f
-                .debug_struct("MoveToCategory")
-                .field("channel_ids", channel_ids)
-                .field("category_id", category_id)
-                .finish(),
-            Self::PatchChannel { channel_id, .. } => f
-                .debug_struct("PatchChannel")
-                .field("channel_id", channel_id)
-                .finish_non_exhaustive(),
-            Self::SetChannelNotifications { channel_id, props } => f
-                .debug_struct("SetChannelNotifications")
-                .field("channel_id", channel_id)
-                .field("props", props)
-                .finish(),
-            Self::ProfileAttributes { user_id } => f
-                .debug_struct("ProfileAttributes")
-                .field("user_id", user_id)
-                .finish(),
-            // The values are the user's own details.
-            Self::OwnProfileAttributes { values } => f
-                .debug_struct("OwnProfileAttributes")
-                .field("values", &values.as_ref().map(|values| values.len()))
-                .finish(),
-            Self::RevealPost { post_id } => f
-                .debug_struct("RevealPost")
-                .field("post_id", post_id)
-                .finish(),
-            Self::BurnPost { post_id } => f
-                .debug_struct("BurnPost")
-                .field("post_id", post_id)
-                .finish(),
-            Self::ForgetPost { post_id } => f
-                .debug_struct("ForgetPost")
-                .field("post_id", post_id)
-                .finish(),
-            Self::ContentFlagging { team_id } => f
-                .debug_struct("ContentFlagging")
-                .field("team_id", team_id)
-                .finish(),
-            Self::FlagPost {
-                post_id, reason, ..
-            } => f
-                .debug_struct("FlagPost")
-                .field("post_id", post_id)
-                .field("reason", reason)
-                .finish_non_exhaustive(),
-            Self::CommonTeams { channel_id } => f
-                .debug_struct("CommonTeams")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::JumpToDate {
-                channel_id, days, ..
-            } => f
-                .debug_struct("JumpToDate")
-                .field("channel_id", channel_id)
-                .field("days", days)
-                .finish_non_exhaustive(),
-            Self::TeamNonMembers {
-                team_id,
-                group_constrained,
-            } => f
-                .debug_struct("TeamNonMembers")
-                .field("team_id", team_id)
-                .field("group_constrained", group_constrained)
-                .finish(),
-            Self::TeamSettings { team_id } => f
-                .debug_struct("TeamSettings")
-                .field("team_id", team_id)
-                .finish(),
-            Self::TeamAdmins { team_id } => f
-                .debug_struct("TeamAdmins")
-                .field("team_id", team_id)
-                .finish(),
-            Self::TeamPeople { team_id } => f
-                .debug_struct("TeamPeople")
-                .field("team_id", team_id)
-                .finish(),
-            Self::TeamAdmin {
-                team_id,
-                user_id,
-                admin,
-            } => f
-                .debug_struct("TeamAdmin")
-                .field("team_id", team_id)
-                .field("user_id", user_id)
-                .field("admin", admin)
-                .finish(),
-            Self::RemoveFromTeam { team_id, user_id } => f
-                .debug_struct("RemoveFromTeam")
-                .field("team_id", team_id)
-                .field("user_id", user_id)
-                .finish(),
-            Self::PatchTeam { team_id, patch } => f
-                .debug_struct("PatchTeam")
-                .field("team_id", team_id)
-                .field("patch", patch)
-                .finish(),
-            Self::MoveThread {
-                post_id,
-                channel_id,
-            } => f
-                .debug_struct("MoveThread")
-                .field("post_id", post_id)
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::RegenerateInvite { team_id } => f
-                .debug_struct("RegenerateInvite")
-                .field("team_id", team_id)
-                .finish(),
-            Self::SetTeamIcon { team_id, icon } => f
-                .debug_struct("SetTeamIcon")
-                .field("team_id", team_id)
-                .field("icon", &icon.as_ref().map(|(_, name)| name))
-                .finish(),
-            Self::Sessions => f.write_str("Sessions"),
-            Self::CheckTerms { re_acceptance_days } => f
-                .debug_struct("CheckTerms")
-                .field("re_acceptance_days", re_acceptance_days)
-                .finish(),
-            Self::AnswerTerms { terms_id, accepted } => f
-                .debug_struct("AnswerTerms")
-                .field("terms_id", terms_id)
-                .field("accepted", accepted)
-                .finish(),
-            Self::RevokeSession { session_id } => f
-                .debug_struct("RevokeSession")
-                .field("session_id", session_id)
-                .finish(),
-            Self::AuthorizedApps => f.write_str("AuthorizedApps"),
-            Self::DeauthorizeApp { client_id } => f
-                .debug_struct("DeauthorizeApp")
-                .field("client_id", client_id)
-                .finish(),
-            Self::ChangePassword { .. } => f.write_str("ChangePassword"),
-            Self::DeactivateAccount => f.write_str("DeactivateAccount"),
-            Self::MfaSecret => f.write_str("MfaSecret"),
-            Self::SetMfa { activate, .. } => write!(f, "SetMfa({activate})"),
-            Self::GroupMembers { group_id } => f
-                .debug_struct("GroupMembers")
-                .field("group_id", group_id)
-                .finish(),
-            Self::ChangeGroup(change) => f.debug_tuple("ChangeGroup").field(change).finish(),
-            Self::Integrations { team_id } => f
-                .debug_struct("Integrations")
-                .field("team_id", team_id)
-                .finish(),
-            Self::FileLink { file_id } => f
-                .debug_struct("FileLink")
-                .field("file_id", file_id)
-                .finish(),
-            // A command carries its token, which stays out of logs.
-            Self::ChangeIntegration(change) => f
-                .debug_struct("ChangeIntegration")
-                .field("team_id", &change.team_id())
-                .finish_non_exhaustive(),
-            Self::AccessTokens => f.write_str("AccessTokens"),
-            Self::CreateAccessToken { .. } => f.write_str("CreateAccessToken"),
-            Self::SetAccessTokenActive { token_id, active } => f
-                .debug_struct("SetAccessTokenActive")
-                .field("token_id", token_id)
-                .field("active", active)
-                .finish(),
-            Self::RevokeAccessToken { token_id } => f
-                .debug_struct("RevokeAccessToken")
-                .field("token_id", token_id)
-                .finish(),
-            Self::AddTeamMembers { team_id, user_ids } => f
-                .debug_struct("AddTeamMembers")
-                .field("team_id", team_id)
-                .field("user_ids", user_ids)
-                .finish(),
-            Self::InviteByEmail {
-                team_id,
-                emails,
-                guest_channels,
-                ..
-            } => f
-                .debug_struct("InviteByEmail")
-                .field("team_id", team_id)
-                .field("emails", &emails.len())
-                .field("guest_channels", guest_channels)
-                .finish(),
-            Self::AddMembers {
-                channel_id,
-                user_ids,
-            } => f
-                .debug_struct("AddMembers")
-                .field("channel_id", channel_id)
-                .field("user_ids", user_ids)
-                .finish(),
-            Self::RemoveMember {
-                channel_id,
-                user_id,
-            } => f
-                .debug_struct("RemoveMember")
-                .field("channel_id", channel_id)
-                .field("user_id", user_id)
-                .finish(),
-            Self::Roles { names } => f.debug_struct("Roles").field("names", names).finish(),
-            Self::TeamRoles => f.write_str("TeamRoles"),
-            Self::NonMembers {
-                team_id,
-                channel_id,
-                group_constrained,
-            } => f
-                .debug_struct("NonMembers")
-                .field("team_id", team_id)
-                .field("channel_id", channel_id)
-                .field("group_constrained", group_constrained)
-                .finish(),
-            Self::ChannelFiles {
-                team_id,
-                channel_id,
-            } => f
-                .debug_struct("ChannelFiles")
-                .field("team_id", team_id)
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::ChannelMembers { channel_id } => f
-                .debug_struct("ChannelMembers")
-                .field("channel_id", channel_id)
-                .finish(),
-            Self::SetChannelAdmin {
-                channel_id,
-                user_id,
-                admin,
-            } => f
-                .debug_struct("SetChannelAdmin")
-                .field("channel_id", channel_id)
-                .field("user_id", user_id)
-                .field("admin", admin)
-                .finish(),
-            Self::Search { team_id, .. } => f
-                .debug_struct("Search")
-                .field("team_id", team_id)
-                .finish_non_exhaustive(),
-            Self::RunPostAction {
-                post_id, action_id, ..
-            } => f
-                .debug_struct("RunPostAction")
-                .field("post_id", post_id)
-                .field("action_id", action_id)
-                .finish_non_exhaustive(),
-            // The values may hold a password: only the dialog is named.
-            Self::SuggestCommands { user_input, .. } => f
-                .debug_struct("SuggestCommands")
-                .field("user_input", user_input)
-                .finish_non_exhaustive(),
-            // The line may hold anything the user typed.
-            Self::ExecuteCommand { channel_id, .. } => f
-                .debug_struct("ExecuteCommand")
-                .field("channel_id", channel_id)
-                .finish_non_exhaustive(),
-            Self::SubmitDialog {
-                callback_id,
-                cancelled,
-                ..
-            } => f
-                .debug_struct("SubmitDialog")
-                .field("callback_id", callback_id)
-                .field("cancelled", cancelled)
-                .finish_non_exhaustive(),
-            Self::SetReminder {
-                post_id,
-                target_time,
-            } => f
-                .debug_struct("SetReminder")
-                .field("post_id", post_id)
-                .field("target_time", target_time)
-                .finish(),
-            Self::SendTestNotification => f.write_str("SendTestNotification"),
-            Self::LoadListing(listing) => f.debug_tuple("LoadListing").field(listing).finish(),
-            Self::SetSaved { post_id, saved } => f
-                .debug_struct("SetSaved")
-                .field("post_id", post_id)
-                .field("saved", saved)
-                .finish(),
-            Self::SetPinned { post_id, pinned } => f
-                .debug_struct("SetPinned")
-                .field("post_id", post_id)
-                .field("pinned", pinned)
-                .finish(),
-            Self::FindPeople { team_id } => f
-                .debug_struct("FindPeople")
-                .field("team_id", team_id)
-                .finish(),
-            Self::Acknowledge {
-                post_id,
-                acknowledged,
-            } => f
-                .debug_struct("Acknowledge")
-                .field("post_id", post_id)
-                .field("acknowledged", acknowledged)
-                .finish(),
-            // The message is the user's own words.
-            Self::Schedule(post) => f
-                .debug_struct("Schedule")
-                .field("id", &post.id)
-                .field("channel_id", &post.channel_id)
-                .finish_non_exhaustive(),
-            Self::SendScheduledNow { id } => {
-                f.debug_struct("SendScheduledNow").field("id", id).finish()
-            }
-            Self::DeleteScheduled { id } => {
-                f.debug_struct("DeleteScheduled").field("id", id).finish()
-            }
-            Self::CreateChannel { team_id, name, .. } => f
-                .debug_struct("CreateChannel")
-                .field("team_id", team_id)
-                .field("name", name)
-                .finish_non_exhaustive(),
-        }
-    }
+    /// Something to ask of the server, which needs nothing from the cache.
+    Request(Request),
 }
 
 // Messages go through the channel one at a time; boxing every command to
@@ -2677,7 +1149,9 @@ impl Engine {
                                 if let Err(error) = client.logout().await {
                                     tracing::warn!(%error, "the server did not end the session");
                                 }
-                                let _ = loaded.send(Loaded::SignedOut);
+                                let _ = loaded.send(Loaded::change(ChangeSet::Connection(
+                                    Connection::SignedOut,
+                                )));
                             });
                         }
                         None => dirty
@@ -2943,9 +1417,6 @@ impl Engine {
                         }),
                     }
                 }
-                Message::Command(Command::RemoveLinkPreview { post_id }) => {
-                    writes.push(Write::RemoveLinkPreview { post_id });
-                }
                 Message::Command(Command::HoldDelete { post_id, seconds }) => {
                     match queue::get(&tx, &post_id)? {
                         // Never sent, or on its way: as a plain delete.
@@ -3165,34 +1636,6 @@ impl Engine {
                         });
                     }
                 }
-                Message::Command(Command::SetStatus {
-                    status,
-                    dnd_end_time,
-                }) => writes.push(Write::Status {
-                    status,
-                    dnd_end_time,
-                }),
-                Message::Command(Command::SetCustomStatus { status }) => {
-                    writes.push(Write::CustomStatus(status))
-                }
-                Message::Command(Command::SetNotifyProps { notify_props }) => {
-                    writes.push(Write::NotifyProps(notify_props))
-                }
-                Message::Command(Command::SetUserProp { key, value }) => {
-                    writes.push(Write::UserProp { key, value });
-                }
-                Message::Command(Command::UpdateProfile { patch }) => {
-                    writes.push(Write::Profile(patch))
-                }
-                Message::Command(Command::SetPicture { picture }) => {
-                    writes.push(Write::Picture(picture))
-                }
-                Message::Command(Command::AddEmoji { name, image }) => {
-                    writes.push(Write::AddEmoji { name, image })
-                }
-                Message::Command(Command::DeleteEmoji { emoji_id }) => {
-                    writes.push(Write::DeleteEmoji { emoji_id })
-                }
                 Message::Command(Command::SetCacheLimit { bytes }) => {
                     self.cache_cap = Some(bytes);
                     evict_now = true;
@@ -3271,46 +1714,6 @@ impl Engine {
                         writes.push(Write::Preferences(vec![preference]));
                     }
                 }
-                Message::Command(Command::OpenDirect { user_ids }) => {
-                    writes.push(Write::OpenDirect { user_ids });
-                }
-                Message::Command(Command::JoinChannel { channel_id }) => {
-                    writes.push(Write::Join { channel_id });
-                }
-                Message::Command(Command::LeaveChannel { channel_id }) => {
-                    writes.push(Write::Leave { channel_id });
-                }
-                Message::Command(Command::ArchiveChannel { channel_id }) => {
-                    writes.push(Write::Archive { channel_id });
-                }
-                Message::Command(Command::UnarchiveChannel { channel_id }) => {
-                    writes.push(Write::Unarchive { channel_id });
-                }
-                Message::Command(Command::ConvertGroup {
-                    channel_id,
-                    team_id,
-                    name,
-                    display_name,
-                }) => {
-                    writes.push(Write::ConvertGroup {
-                        channel_id,
-                        team_id,
-                        name,
-                        display_name,
-                    });
-                }
-                Message::Command(Command::ConvertToPublic { channel_id }) => {
-                    writes.push(Write::Privacy {
-                        channel_id,
-                        private: false,
-                    });
-                }
-                Message::Command(Command::ConvertToPrivate { channel_id }) => {
-                    writes.push(Write::Privacy {
-                        channel_id,
-                        private: true,
-                    });
-                }
                 Message::Command(Command::ResolveLink { query }) => {
                     match cached_link(&tx, &query)? {
                         Some(answer) => dirty.direct.push(ChangeSet::LinkResolved {
@@ -3319,17 +1722,6 @@ impl Engine {
                         }),
                         None => writes.push(Write::Resolve(query)),
                     }
-                }
-                Message::Command(Command::SuggestPeople {
-                    term,
-                    team_id,
-                    channel_id,
-                }) => {
-                    writes.push(Write::Suggest {
-                        term,
-                        team_id,
-                        channel_id,
-                    });
                 }
                 Message::Command(Command::Browse { team_id }) => {
                     if connected(self.session.as_ref()) {
@@ -3344,19 +1736,6 @@ impl Engine {
                             members: Arc::default(),
                         });
                     }
-                }
-                Message::Command(Command::BrowseTeams) => writes.push(Write::BrowseTeams),
-                Message::Command(Command::JoinTeam { team_id }) => {
-                    writes.push(Write::JoinTeam { team_id });
-                }
-                Message::Command(Command::CreateTeam { display_name, name }) => {
-                    writes.push(Write::CreateTeam { display_name, name });
-                }
-                Message::Command(Command::JoinTeamByInvite { invite_id }) => {
-                    writes.push(Write::JoinTeamByInvite { invite_id });
-                }
-                Message::Command(Command::LeaveTeam { team_id }) => {
-                    writes.push(Write::LeaveTeam { team_id });
                 }
                 Message::Command(Command::Upload {
                     upload_id,
@@ -3527,212 +1906,6 @@ impl Engine {
                         });
                     }
                 }
-                Message::Command(Command::PatchChannel { channel_id, patch }) => {
-                    writes.push(Write::Patch { channel_id, patch });
-                }
-                Message::Command(Command::SetChannelNotifications { channel_id, props }) => {
-                    writes.push(Write::Notify { channel_id, props });
-                }
-                Message::Command(Command::JumpToDate {
-                    team_id,
-                    channel_id,
-                    days,
-                    time_zone_offset,
-                    collapsed_threads,
-                }) => {
-                    writes.push(Write::JumpToDate {
-                        team_id,
-                        channel_id,
-                        days,
-                        time_zone_offset,
-                        collapsed_threads,
-                    });
-                }
-                Message::Command(Command::CommonTeams { channel_id }) => {
-                    writes.push(Write::CommonTeams { channel_id });
-                }
-                Message::Command(Command::RevealPost { post_id }) => {
-                    writes.push(Write::RevealPost { post_id });
-                }
-                Message::Command(Command::BurnPost { post_id }) => {
-                    writes.push(Write::BurnPost { post_id });
-                }
-                Message::Command(Command::ForgetPost { post_id }) => {
-                    writes.push(Write::ForgetPost { post_id });
-                }
-                Message::Command(Command::ContentFlagging { team_id }) => {
-                    writes.push(Write::ContentFlagging { team_id });
-                }
-                Message::Command(Command::FlagPost {
-                    post_id,
-                    reason,
-                    comment,
-                }) => writes.push(Write::FlagPost {
-                    post_id,
-                    reason,
-                    comment,
-                }),
-                Message::Command(Command::ProfileAttributes { user_id }) => {
-                    writes.push(Write::ProfileAttributes { user_id });
-                }
-                Message::Command(Command::OwnProfileAttributes { values }) => {
-                    writes.push(Write::OwnProfileAttributes { values });
-                }
-                Message::Command(Command::TeamNonMembers {
-                    team_id,
-                    group_constrained,
-                }) => {
-                    writes.push(Write::TeamNonMembers {
-                        team_id,
-                        group_constrained,
-                    });
-                }
-                Message::Command(Command::TeamSettings { team_id }) => {
-                    writes.push(Write::TeamSettings { team_id });
-                }
-                Message::Command(Command::TeamAdmins { team_id }) => {
-                    writes.push(Write::TeamAdmins { team_id });
-                }
-                Message::Command(Command::TeamPeople { team_id }) => {
-                    writes.push(Write::TeamPeople { team_id });
-                }
-                Message::Command(Command::TeamAdmin {
-                    team_id,
-                    user_id,
-                    admin,
-                }) => writes.push(Write::TeamAdmin {
-                    team_id,
-                    user_id,
-                    admin,
-                }),
-                Message::Command(Command::RemoveFromTeam { team_id, user_id }) => {
-                    writes.push(Write::RemoveFromTeam { team_id, user_id });
-                }
-                Message::Command(Command::PatchTeam { team_id, patch }) => {
-                    writes.push(Write::PatchTeam { team_id, patch });
-                }
-                Message::Command(Command::MoveThread {
-                    post_id,
-                    channel_id,
-                }) => writes.push(Write::MoveThread {
-                    post_id,
-                    channel_id,
-                }),
-                Message::Command(Command::RegenerateInvite { team_id }) => {
-                    writes.push(Write::RegenerateInvite { team_id });
-                }
-                Message::Command(Command::SetTeamIcon { team_id, icon }) => {
-                    writes.push(Write::TeamIcon { team_id, icon });
-                }
-                Message::Command(Command::Sessions) => writes.push(Write::Sessions),
-                Message::Command(Command::CheckTerms { re_acceptance_days }) => {
-                    writes.push(Write::CheckTerms { re_acceptance_days });
-                }
-                Message::Command(Command::AnswerTerms { terms_id, accepted }) => {
-                    writes.push(Write::AnswerTerms { terms_id, accepted });
-                }
-                Message::Command(Command::RevokeSession { session_id }) => {
-                    writes.push(Write::RevokeSession { session_id });
-                }
-                Message::Command(Command::AuthorizedApps) => writes.push(Write::AuthorizedApps),
-                Message::Command(Command::DeauthorizeApp { client_id }) => {
-                    writes.push(Write::DeauthorizeApp { client_id });
-                }
-                Message::Command(Command::ChangePassword { current, new }) => {
-                    writes.push(Write::Password(commands::PasswordChange { current, new }));
-                }
-                Message::Command(Command::DeactivateAccount) => writes.push(Write::Deactivate),
-                Message::Command(Command::MfaSecret) => writes.push(Write::MfaSecret),
-                Message::Command(Command::SetMfa { activate, code }) => {
-                    writes.push(Write::Mfa { activate, code });
-                }
-                Message::Command(Command::AccessTokens) => writes.push(Write::AccessTokens),
-                Message::Command(Command::ChangeGroup(change)) => {
-                    writes.push(Write::ChangeGroup(change));
-                }
-                Message::Command(Command::Integrations { team_id }) => {
-                    writes.push(Write::Integrations { team_id });
-                }
-                Message::Command(Command::FileLink { file_id }) => {
-                    writes.push(Write::FileLink { file_id });
-                }
-                Message::Command(Command::ChangeIntegration(change)) => {
-                    writes.push(Write::ChangeIntegration(change));
-                }
-                Message::Command(Command::GroupMembers { group_id }) => {
-                    writes.push(Write::GroupMembers { group_id });
-                }
-                Message::Command(Command::CreateAccessToken { description }) => {
-                    writes.push(Write::CreateAccessToken { description });
-                }
-                Message::Command(Command::SetAccessTokenActive { token_id, active }) => {
-                    writes.push(Write::SetAccessTokenActive { token_id, active });
-                }
-                Message::Command(Command::RevokeAccessToken { token_id }) => {
-                    writes.push(Write::RevokeAccessToken { token_id });
-                }
-                Message::Command(Command::AddTeamMembers { team_id, user_ids }) => {
-                    writes.push(Write::AddTeamMembers { team_id, user_ids });
-                }
-                Message::Command(Command::InviteByEmail {
-                    team_id,
-                    emails,
-                    guest_channels,
-                    message,
-                }) => {
-                    writes.push(Write::InviteByEmail {
-                        team_id,
-                        emails,
-                        guest_channels,
-                        message,
-                    });
-                }
-                Message::Command(Command::AddMembers {
-                    channel_id,
-                    user_ids,
-                }) => writes.push(Write::AddMembers {
-                    channel_id,
-                    user_ids,
-                }),
-                Message::Command(Command::RemoveMember {
-                    channel_id,
-                    user_id,
-                }) => writes.push(Write::RemoveMember {
-                    channel_id,
-                    user_id,
-                }),
-                Message::Command(Command::Roles { names }) => {
-                    writes.push(Write::Roles { names });
-                }
-                Message::Command(Command::TeamRoles) => writes.push(Write::TeamRoles),
-                Message::Command(Command::NonMembers {
-                    team_id,
-                    channel_id,
-                    group_constrained,
-                }) => writes.push(Write::NonMembers {
-                    team_id,
-                    channel_id,
-                    group_constrained,
-                }),
-                Message::Command(Command::ChannelFiles {
-                    team_id,
-                    channel_id,
-                }) => writes.push(Write::ChannelFiles {
-                    team_id,
-                    channel_id,
-                }),
-                Message::Command(Command::ChannelMembers { channel_id }) => {
-                    writes.push(Write::ChannelMembers { channel_id });
-                }
-                Message::Command(Command::SetChannelAdmin {
-                    channel_id,
-                    user_id,
-                    admin,
-                }) => writes.push(Write::ChannelAdmin {
-                    channel_id,
-                    user_id,
-                    admin,
-                }),
                 Message::Command(Command::Search {
                     team_id,
                     terms,
@@ -3791,76 +1964,6 @@ impl Engine {
                         });
                     }
                 }
-                Message::Command(Command::RunPostAction {
-                    post_id,
-                    action_id,
-                    selected_option,
-                    cookie,
-                }) => writes.push(Write::PostAction {
-                    post_id,
-                    action_id,
-                    selected_option,
-                    cookie,
-                }),
-                Message::Command(Command::SuggestCommands {
-                    team_id,
-                    channel_id,
-                    root_id,
-                    user_input,
-                }) => writes.push(Write::SuggestCommands {
-                    team_id,
-                    channel_id,
-                    root_id,
-                    user_input,
-                }),
-                Message::Command(Command::ExecuteCommand {
-                    team_id,
-                    channel_id,
-                    root_id,
-                    command,
-                }) => writes.push(Write::ExecuteCommand(matty_api::models::ExecuteCommand {
-                    command,
-                    channel_id,
-                    team_id,
-                    root_id,
-                })),
-                Message::Command(Command::SubmitDialog {
-                    url,
-                    callback_id,
-                    state,
-                    channel_id,
-                    team_id,
-                    submission,
-                    cancelled,
-                    refresh,
-                }) => writes.push(Write::SubmitDialog(Box::new(
-                    matty_api::models::SubmitDialogRequest {
-                        kind: if refresh {
-                            "refresh"
-                        } else {
-                            "dialog_submission"
-                        }
-                        .into(),
-                        url,
-                        callback_id,
-                        state,
-                        user_id: String::new(),
-                        channel_id,
-                        team_id,
-                        submission,
-                        cancelled,
-                    },
-                ))),
-                Message::Command(Command::SetReminder {
-                    post_id,
-                    target_time,
-                }) => writes.push(Write::Reminder {
-                    post_id,
-                    target_time,
-                }),
-                Message::Command(Command::SendTestNotification) => {
-                    writes.push(Write::TestNotification);
-                }
                 Message::Command(Command::LoadListing(listing)) => {
                     if connected(self.session.as_ref()) {
                         writes.push(Write::Listing(listing));
@@ -3899,9 +2002,6 @@ impl Engine {
                         }
                         dirty.saved = true;
                     }
-                }
-                Message::Command(Command::SetPinned { post_id, pinned }) => {
-                    writes.push(Write::Pin { post_id, pinned });
                 }
                 Message::Command(Command::Acknowledge {
                     post_id,
@@ -3982,21 +2082,7 @@ impl Engine {
                         .push(crate::priority::ScheduledChange::Remove(id.clone()));
                     writes.push(Write::DeleteScheduled { id });
                 }
-                Message::Command(Command::CreateChannel {
-                    team_id,
-                    name,
-                    display_name,
-                    purpose,
-                    private,
-                }) => {
-                    writes.push(Write::Create(Box::new(matty_api::NewChannel {
-                        team_id,
-                        name,
-                        display_name,
-                        purpose,
-                        kind: if private { "P" } else { "O" }.into(),
-                    })));
-                }
+                Message::Command(Command::Request(request)) => writes.push(Write::Asked(request)),
             }
         }
         if held_deletes_changed {
@@ -4478,11 +2564,11 @@ impl Engine {
                     None
                 }
             };
-            let _ = results.send(Loaded::Gifs {
+            let _ = results.send(Loaded::change(ChangeSet::Gifs {
                 query,
                 offset,
-                page,
-            });
+                page: page.map(Arc::new),
+            }));
         });
     }
 
@@ -5327,56 +3413,6 @@ impl Engine {
                 }
                 dirty.emoji = true;
             }
-            Loaded::Groups { groups, mine } => {
-                dirty.direct.push(ChangeSet::Groups {
-                    groups: Arc::from(groups),
-                    mine: Arc::from(mine),
-                });
-            }
-            Loaded::FileLink { file_id, link } => {
-                dirty.direct.push(ChangeSet::FileLink { file_id, link });
-            }
-            Loaded::Integrations {
-                team_id,
-                hooks,
-                commands,
-                outgoing,
-                bots,
-                apps,
-                connections,
-                created,
-                secret,
-                validated,
-            } => {
-                dirty.direct.push(ChangeSet::Integrations {
-                    team_id,
-                    hooks: Arc::from(hooks),
-                    commands: Arc::from(commands),
-                    outgoing: Arc::from(outgoing),
-                    bots: Arc::from(bots),
-                    apps: Arc::from(apps),
-                    connections: Arc::from(connections),
-                    created,
-                    secret,
-                    validated,
-                });
-            }
-            Loaded::GroupMembers {
-                group_id,
-                members,
-                total,
-            } => {
-                if !members.is_empty() {
-                    let tx = self.store.write()?;
-                    sidebar::upsert_users(&tx, &members)?;
-                    tx.commit()?;
-                }
-                dirty.direct.push(ChangeSet::GroupMembers {
-                    group_id,
-                    members: Arc::from(members),
-                    total,
-                });
-            }
             Loaded::Users(users) => {
                 if !users.is_empty() {
                     let tx = self.store.write()?;
@@ -5385,9 +3421,6 @@ impl Engine {
                     self.sent_users.extend(users.iter().map(|u| u.id.clone()));
                     dirty.direct.push(ChangeSet::Users(Arc::from(users)));
                 }
-            }
-            Loaded::Statuses(statuses) => {
-                dirty.direct.push(ChangeSet::Presence(Arc::from(statuses)));
             }
             Loaded::Drafts(drafts) => {
                 // The newer copy wins, so a draft typed here while the load
@@ -5431,9 +3464,6 @@ impl Engine {
                     self.resync_channels();
                 }
             }
-            Loaded::SignedOut => dirty
-                .direct
-                .push(ChangeSet::Connection(Connection::SignedOut)),
             Loaded::Older { channel_id, posts } => {
                 self.write_page(channel_id, posts, Page::Older, dirty)?;
             }
@@ -5567,23 +3597,11 @@ impl Engine {
                 }
                 dirty.channels.insert(channel_id);
             }
-            Loaded::Directory {
-                team_id,
-                channels,
-                members,
-            } => dirty.direct.push(ChangeSet::Directory {
-                team_id,
-                channels: Arc::from(channels),
-                members: Arc::new(members),
-            }),
             Loaded::Upload { upload_id, state } => {
                 if !matches!(state, UploadState::Sending(_)) {
                     self.uploads.remove(&upload_id);
                 }
                 dirty.direct.push(ChangeSet::Upload { upload_id, state });
-            }
-            Loaded::Download { file_id, state } => {
-                dirty.direct.push(ChangeSet::Download { file_id, state });
             }
             Loaded::Image {
                 file_id,
@@ -5615,15 +3633,6 @@ impl Engine {
                 self.link_previews.insert(url.clone(), graph.clone());
                 dirty.direct.push(ChangeSet::LinkPreview { url, graph });
             }
-            Loaded::Gifs {
-                query,
-                offset,
-                page,
-            } => dirty.direct.push(ChangeSet::Gifs {
-                query,
-                offset,
-                page: page.map(Arc::new),
-            }),
             Loaded::RemoteImage { url, image } => {
                 let key = matty_store::media::remote_key(&url);
                 self.fetching.remove(&key);
@@ -5675,44 +3684,12 @@ impl Engine {
                 }
                 dirty.direct.push(ChangeSet::Suggested { term, users });
             }
-            Loaded::Resolved { query, answer } => {
-                dirty.direct.push(ChangeSet::LinkResolved { query, answer })
-            }
             Loaded::Bookmarks(loaded) => {
                 let tx = self.store.write()?;
                 crate::bookmarks::write(&tx, loaded, dirty)?;
                 tx.commit()?;
             }
             Loaded::Changes(changes) => dirty.direct.extend(changes),
-            Loaded::CommandSuggestions {
-                channel_id,
-                root_id,
-                user_input,
-                suggestions,
-            } => dirty.direct.push(ChangeSet::CommandSuggestions {
-                channel_id,
-                root_id,
-                user_input,
-                suggestions: Arc::from(suggestions),
-            }),
-            Loaded::CommandRan { command, outcome } => dirty.direct.push(ChangeSet::CommandRan {
-                channel_id: command.channel_id,
-                root_id: command.root_id,
-                command: command.command,
-                outcome,
-            }),
-            Loaded::PostActionDone { post_id, action_id } => dirty
-                .direct
-                .push(ChangeSet::PostActionDone { post_id, action_id }),
-            Loaded::DialogSubmitted {
-                callback_id,
-                cancelled,
-                answer,
-            } => dirty.direct.push(ChangeSet::DialogSubmitted {
-                callback_id,
-                cancelled,
-                answer,
-            }),
             Loaded::Search {
                 terms,
                 page,
@@ -5756,78 +3733,11 @@ impl Engine {
                     posts: Arc::from(posts),
                 })
             }
-            Loaded::People { team_id, users } => {
-                if !users.is_empty() {
-                    let tx = self.store.write()?;
-                    sidebar::upsert_users(&tx, &users)?;
-                    tx.commit()?;
-                }
-                dirty.direct.push(ChangeSet::People {
-                    team_id,
-                    users: Arc::from(users),
-                });
-            }
-            Loaded::Roles(roles) => dirty.direct.push(ChangeSet::Roles(Arc::from(roles))),
-            Loaded::TeamMembers(members) => {
-                dirty
-                    .direct
-                    .push(ChangeSet::TeamMembers(Arc::from(members)));
-            }
-            Loaded::TeamNonMembers {
-                team_id,
-                invite_id,
-                users,
-            } => {
-                if !users.is_empty() {
-                    let tx = self.store.write()?;
-                    sidebar::upsert_users(&tx, &users)?;
-                    tx.commit()?;
-                }
-                dirty.direct.push(ChangeSet::TeamNonMembers {
-                    team_id,
-                    invite_id,
-                    users: Arc::from(users),
-                });
-            }
-            Loaded::TeamAdmins { team_id, admins } => {
-                dirty.direct.push(ChangeSet::TeamAdmins {
-                    team_id,
-                    admins: Arc::from(admins),
-                });
-            }
-            Loaded::TeamPeople {
-                team_id,
-                users,
-                admins,
-            } => {
-                if !users.is_empty() {
-                    let tx = self.store.write()?;
-                    sidebar::upsert_users(&tx, &users)?;
-                    tx.commit()?;
-                }
-                dirty.direct.push(ChangeSet::TeamPeople {
-                    team_id,
-                    users: Arc::from(users),
-                    admins: Arc::from(admins),
-                });
-            }
             Loaded::TeamSettings(team) => {
                 sidebar::upsert_teams(self.store.conn(), std::slice::from_ref(&*team))?;
                 dirty.unreads = true;
                 dirty.direct.push(ChangeSet::TeamSettings(Arc::from(team)));
             }
-            Loaded::Sessions(sessions) => {
-                dirty.direct.push(ChangeSet::Sessions(Arc::from(sessions)));
-            }
-            Loaded::AuthorizedApps(apps) => {
-                dirty
-                    .direct
-                    .push(ChangeSet::AuthorizedApps(Arc::from(apps)));
-            }
-            Loaded::Terms(terms) => dirty.direct.push(ChangeSet::Terms(terms.map(Arc::new))),
-            Loaded::PasswordChanged => dirty.direct.push(ChangeSet::PasswordChanged),
-            Loaded::Deactivated => dirty.direct.push(ChangeSet::Deactivated),
-            Loaded::MfaSecret(secret) => dirty.direct.push(ChangeSet::MfaSecret(Arc::new(secret))),
             Loaded::Mfa(me) => {
                 let active = me.mfa_active;
                 sidebar::upsert_users(self.store.conn(), std::slice::from_ref(&me))?;
@@ -5861,71 +3771,6 @@ impl Engine {
                 dirty
                     .direct
                     .push(ChangeSet::Connection(Connection::MfaRequired));
-            }
-            Loaded::Invites { team_id, outcomes } => {
-                dirty.direct.push(ChangeSet::Invites {
-                    team_id,
-                    outcomes: Arc::from(outcomes),
-                });
-            }
-            Loaded::AccessTokens { created, tokens } => {
-                dirty.direct.push(ChangeSet::AccessTokens {
-                    created: created.map(Arc::new),
-                    tokens: Arc::from(tokens),
-                });
-            }
-            Loaded::DateJump {
-                channel_id,
-                date,
-                post_id,
-            } => {
-                dirty.direct.push(ChangeSet::DateJump {
-                    channel_id,
-                    date,
-                    post_id,
-                });
-            }
-            Loaded::CommonTeams {
-                channel_id,
-                team_ids,
-            } => {
-                dirty.direct.push(ChangeSet::CommonTeams {
-                    channel_id,
-                    team_ids: Arc::from(team_ids),
-                });
-            }
-            Loaded::NonMembers { channel_id, users } => {
-                if !users.is_empty() {
-                    let tx = self.store.write()?;
-                    sidebar::upsert_users(&tx, &users)?;
-                    tx.commit()?;
-                }
-                dirty.direct.push(ChangeSet::NonMembers {
-                    channel_id,
-                    users: Arc::from(users),
-                });
-            }
-            Loaded::ChannelFiles { channel_id, files } => {
-                dirty.direct.push(ChangeSet::ChannelFiles {
-                    channel_id,
-                    files: Arc::from(files),
-                });
-            }
-            Loaded::ChannelMembers {
-                channel_id,
-                users,
-                admins,
-            } => {
-                if !users.is_empty() {
-                    let tx = self.store.write()?;
-                    sidebar::upsert_users(&tx, &users)?;
-                    tx.commit()?;
-                }
-                dirty.direct.push(ChangeSet::ChannelMembers {
-                    channel_id,
-                    users: Arc::from(users),
-                    admins: Arc::from(admins),
-                });
             }
             Loaded::Ready { channel, member } => {
                 let channel_id = channel.id.clone();
@@ -5996,9 +3841,6 @@ impl Engine {
                 dirty
                     .direct
                     .push(ChangeSet::JoinableTeams(Arc::from(teams)));
-            }
-            Loaded::JoinedTeam { team_id } => {
-                dirty.direct.push(ChangeSet::TeamJoined { team_id });
             }
             Loaded::LeftTeam { team_id } => {
                 sidebar::delete_team(self.store.conn(), &team_id)?;
@@ -6428,6 +4270,14 @@ impl Engine {
                         error,
                     }));
             }
+            Loaded::People { users, change } => {
+                if !users.is_empty() {
+                    let tx = self.store.write()?;
+                    sidebar::upsert_users(&tx, &users)?;
+                    tx.commit()?;
+                }
+                dirty.direct.push(change);
+            }
         }
         Ok(())
     }
@@ -6820,7 +4670,7 @@ impl Engine {
         matty_api::rt::spawn(async move {
             match client.statuses(&ids).await {
                 Ok(statuses) => {
-                    let _ = loaded.send(Loaded::Statuses(statuses));
+                    let _ = loaded.send(Loaded::statuses(statuses));
                 }
                 Err(error) => tracing::warn!(%error, "could not fetch statuses"),
             }
@@ -6866,7 +4716,7 @@ impl Engine {
                 Ok(reply) if reply.is_ok() => {
                     let statuses = crate::presence::statuses_reply(reply.data);
                     if !statuses.is_empty() {
-                        let _ = loaded.send(Loaded::Statuses(statuses));
+                        let _ = loaded.send(Loaded::statuses(statuses));
                     }
                 }
                 Ok(reply) => tracing::debug!(?reply.error, "statuses were refused"),

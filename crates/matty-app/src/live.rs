@@ -13,7 +13,7 @@ use gpui_kit::SharedString;
 use matty_api::models::{Channel, ChannelMember, ChannelStats, User};
 use matty_api::{ApiError, Client, ProbeError, ServerCapabilities};
 use matty_sync::{
-    ChangeSet, Command, Connection, ImageSize, SidebarChannel, SidebarSection, SyncHandle,
+    ChangeSet, Command, Connection, ImageSize, Request, SidebarChannel, SidebarSection, SyncHandle,
     TeamWithUnreads, UploadState,
 };
 
@@ -1367,7 +1367,8 @@ impl Live {
         )
     }
 
-    pub fn send(&self, command: Command) {
+    pub fn send(&self, command: impl Into<Command>) {
+        let command = command.into();
         #[cfg(test)]
         self.sent.borrow_mut().push(command.clone());
         self.views.acted(&command);
@@ -1607,7 +1608,7 @@ impl Live {
                 ChannelKind::Direct { .. } | ChannelKind::Group { .. }
             )
         {
-            self.send(Command::CommonTeams {
+            self.send(Request::CommonTeams {
                 channel_id: row.id.to_string(),
             });
         }
@@ -2299,7 +2300,7 @@ impl Live {
     fn ask_roles(&mut self) {
         if !self.asked_team_roles {
             self.asked_team_roles = true;
-            self.send(Command::TeamRoles);
+            self.send(Request::TeamRoles);
         }
         let mut names = self.role_names();
         // Every team's, for whether Team settings shows (#987).
@@ -2315,7 +2316,7 @@ impl Live {
             .filter(|name| !self.roles.contains_key(name) && self.asked_roles.insert(name.clone()))
             .collect();
         if !names.is_empty() {
-            self.send(Command::Roles { names });
+            self.send(Request::Roles { names });
         }
     }
 
@@ -2455,7 +2456,7 @@ impl Live {
             Some(config) => config.clone(),
             None => {
                 if self.asked_flagging.borrow_mut().insert(team.to_owned()) {
-                    self.send(Command::ContentFlagging {
+                    self.send(Request::ContentFlagging {
                         team_id: team.to_owned(),
                     });
                 }
@@ -2720,7 +2721,7 @@ impl Live {
                 .borrow_mut()
                 .insert(user_id.to_owned())
         {
-            self.send(Command::ProfileAttributes {
+            self.send(Request::ProfileAttributes {
                 user_id: user_id.to_owned(),
             });
         }
@@ -2731,7 +2732,7 @@ impl Live {
     /// has them; they come as [`Update::own_profile_attributes`].
     pub fn own_profile_attributes(&self, values: Option<HashMap<String, serde_json::Value>>) {
         if self.profile_attributes {
-            self.send(Command::OwnProfileAttributes { values });
+            self.send(Request::OwnProfileAttributes { values });
         }
     }
 
@@ -2748,7 +2749,7 @@ impl Live {
     /// pane still showing the channel left asks nothing.
     pub fn load_members(&self, channel_id: &str) {
         if self.is_open(channel_id) {
-            self.send(Command::ChannelMembers {
+            self.send(Request::ChannelMembers {
                 channel_id: channel_id.to_owned(),
             });
         }
@@ -2757,7 +2758,7 @@ impl Live {
     /// Makes a member of `channel_id` its admin, or a plain member again;
     /// the server's list follows.
     pub fn set_channel_admin(&self, channel_id: &str, user_id: &str, admin: bool) {
-        self.send(Command::SetChannelAdmin {
+        self.send(Request::SetChannelAdmin {
             channel_id: channel_id.to_owned(),
             user_id: user_id.to_owned(),
             admin,
@@ -2772,7 +2773,7 @@ impl Live {
         channel_id: &str,
         user_id: &str,
     ) -> Option<(Vec<UserProfile>, Vec<SharedString>)> {
-        self.send(Command::RemoveMember {
+        self.send(Request::RemoveMember {
             channel_id: channel_id.to_owned(),
             user_id: user_id.to_owned(),
         });
@@ -2984,7 +2985,7 @@ impl Live {
     /// Asks the server to remind the user of a post; the system bot posts
     /// the reminder in a DM when it is due.
     pub fn remind(&self, post_id: &str, at: crate::channel::RemindAt) {
-        self.send(Command::SetReminder {
+        self.send(Request::SetReminder {
             post_id: post_id.to_owned(),
             target_time: at.target(jiff::Timestamp::now(), &self.zone),
         });
@@ -3004,7 +3005,7 @@ impl Live {
     /// (#211): the control waits until the server answers.
     pub fn run_post_action(&mut self, choice: &crate::interactive::ActionChoice) -> Update {
         self.interactive.sent(choice);
-        self.send(Command::RunPostAction {
+        self.send(Request::RunPostAction {
             post_id: choice.post_id.to_string(),
             action_id: choice.action_id.to_string(),
             selected_option: choice.selected.as_ref().map(ToString::to_string),
@@ -3033,7 +3034,7 @@ impl Live {
 
     /// Pins or unpins a post; the edited post comes back over the socket.
     pub fn set_pinned(&mut self, post_id: &str, pinned: bool) {
-        self.send(Command::SetPinned {
+        self.send(Request::SetPinned {
             post_id: post_id.to_owned(),
             pinned,
         });
@@ -3804,7 +3805,7 @@ impl Live {
             return;
         };
         let channel_id = channel_id.to_owned();
-        self.send(Command::ChannelFiles {
+        self.send(Request::ChannelFiles {
             team_id,
             channel_id: channel_id.clone(),
         });
@@ -3815,7 +3816,7 @@ impl Live {
     /// members; they come as [`Update::addable`].
     pub fn find_non_members(&self, channel_id: &str) {
         if let Some(team_id) = self.team.clone() {
-            self.send(Command::NonMembers {
+            self.send(Request::NonMembers {
                 team_id,
                 channel_id: channel_id.to_owned(),
                 group_constrained: self.group_synced(channel_id),
@@ -4306,7 +4307,7 @@ impl Live {
         if let Some(user) = self.users.get_mut(&self.me.0) {
             user.props.insert(key.to_owned(), value.to_owned());
         }
-        self.send(Command::SetUserProp {
+        self.send(Request::SetUserProp {
             key: key.to_owned(),
             value: value.to_owned(),
         });
@@ -5469,7 +5470,7 @@ impl Live {
                 if !channel.team_id.is_empty() && !self.team_admins.contains_key(&channel.team_id) {
                     self.team_admins
                         .insert(channel.team_id.clone(), Default::default());
-                    self.send(Command::TeamAdmins {
+                    self.send(Request::TeamAdmins {
                         team_id: channel.team_id.clone(),
                     });
                 }
@@ -5990,7 +5991,7 @@ impl Live {
                     }) && self.dms_within_team
                         && !self.is_offline()
                     {
-                        self.send(Command::CommonTeams {
+                        self.send(Request::CommonTeams {
                             channel_id: row.id.to_string(),
                         });
                     }
@@ -6026,7 +6027,7 @@ impl Live {
                 // The official client checks on every start; so does this,
                 // and again whenever the config comes back.
                 if let Some(re_acceptance_days) = capabilities.custom_terms {
-                    self.send(Command::CheckTerms { re_acceptance_days });
+                    self.send(Request::CheckTerms { re_acceptance_days });
                 }
                 if self.move_threads != capabilities.move_threads {
                     self.move_threads = capabilities.move_threads.clone();
@@ -8483,10 +8484,11 @@ pub(crate) mod tests {
             message: "as I wrote it".into(),
             file_ids: None,
         };
-        let pin = Command::SetPinned {
+        let pin = Request::SetPinned {
             post_id: "p1".into(),
             pinned: true,
-        };
+        }
+        .into();
         let delete = Command::DeletePost {
             post_id: "p1".into(),
         };
@@ -9295,9 +9297,15 @@ pub(crate) mod tests {
             .borrow()
             .iter()
             .map(|command| match command {
-                Command::RemoveMember { channel_id, .. } => format!("remove {channel_id}"),
-                Command::SetChannelAdmin { channel_id, .. } => format!("admin {channel_id}"),
-                Command::ChannelMembers { channel_id } => format!("members {channel_id}"),
+                matty_sync::Command::Request(Request::RemoveMember { channel_id, .. }) => {
+                    format!("remove {channel_id}")
+                }
+                matty_sync::Command::Request(Request::SetChannelAdmin { channel_id, .. }) => {
+                    format!("admin {channel_id}")
+                }
+                matty_sync::Command::Request(Request::ChannelMembers { channel_id }) => {
+                    format!("members {channel_id}")
+                }
                 _ => "other".into(),
             })
             .collect();

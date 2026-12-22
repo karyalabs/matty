@@ -9,8 +9,8 @@ use std::time::Duration;
 use common::{connect, next, ok, on, server};
 use matty_api::Client;
 use matty_sync::{ChangeSet, Command, Connection};
-use wiremock::matchers::path;
-use wiremock::{Mock, ResponseTemplate};
+
+use wiremock::ResponseTemplate;
 
 fn sidebar_shows_c1(change: &ChangeSet) -> bool {
     matches!(change, ChangeSet::Sidebar { team_id, sections }

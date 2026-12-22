@@ -11,12 +11,9 @@ use matty_api::{
     Client, SearchQuery,
     models::{Channel, ChannelMember, PostList, Reaction, SearchResults, UserAutocomplete},
 };
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use wiremock::{
-    Mock, MockServer, ResponseTemplate,
-    matchers::{body_json, method, path, query_param, query_param_is_missing},
-};
+use wiremock::matchers::{body_json, query_param, query_param_is_missing};
+use wiremock::{MockServer, ResponseTemplate};
 
 #[test]
 fn post_lists_decode() {
@@ -132,15 +129,15 @@ async fn search_sends_every_field() {
 #[tokio::test]
 async fn requests_use_the_expected_paths_and_bodies() {
     let server = MockServer::start().await;
-    let ok = || ok(json!({ "status": "OK" }));
+    let done = || ok(json!({ "status": "OK" }));
     let mocks = [
         on("GET", "/api/v4/users/me1/posts/flagged")
             .and(query_param("page", "1"))
             .and(query_param("per_page", "30"))
             .respond_with(ok(fixture::<Value>("saved_posts"))),
         on("GET", "/api/v4/channels/c1/pinned").respond_with(ok(fixture::<Value>("pinned_posts"))),
-        on("POST", "/api/v4/posts/p1/pin").respond_with(ok()),
-        on("POST", "/api/v4/posts/p1/unpin").respond_with(ok()),
+        on("POST", "/api/v4/posts/p1/pin").respond_with(done()),
+        on("POST", "/api/v4/posts/p1/unpin").respond_with(done()),
         on("GET", "/api/v4/posts/p1/reactions").respond_with(ok(Value::Null)),
         on("GET", "/api/v4/teams/t1/channels")
             .and(query_param("page", "0"))
@@ -157,7 +154,7 @@ async fn requests_use_the_expected_paths_and_bodies() {
             .respond_with(
                 ResponseTemplate::new(201).set_body_json(fixture::<Value>("channel_member_added")),
             ),
-        on("DELETE", "/api/v4/channels/c1/members/me1").respond_with(ok()),
+        on("DELETE", "/api/v4/channels/c1/members/me1").respond_with(done()),
         on("POST", "/api/v4/channels/direct")
             .and(body_json(json!(["me1", "u2"])))
             .respond_with(

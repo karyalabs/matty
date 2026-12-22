@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{next, ok, on, server, spawned};
+use common::{ME, next, ok, on, server, spawned};
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
 

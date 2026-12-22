@@ -5,10 +5,10 @@
 mod common;
 
 use common::{ME, connected, next, ok, on, serve, server};
-use matty_sync::{ChangeSet, Command, Listing};
+use matty_sync::{ChangeSet, Command, Listing, Request};
 use serde_json::json;
 use wiremock::ResponseTemplate;
-use wiremock::matchers::{body_partial_json, path};
+use wiremock::matchers::body_partial_json;
 
 fn post_list(ids: &[(&str, i64)]) -> serde_json::Value {
     let posts: serde_json::Map<String, serde_json::Value> = ids
@@ -117,7 +117,7 @@ async fn saving_shows_at_once_and_tells_the_server() {
         |c| matches!(c, ChangeSet::Saved(ids) if ids.is_empty()),
     )
     .await;
-    sync.send(Command::SetPinned {
+    sync.send(Request::SetPinned {
         post_id: "p1".into(),
         pinned: true,
     });
@@ -147,7 +147,7 @@ async fn a_reminder_reaches_the_server() {
         .mount(&server)
         .await;
     let (sync, _changes) = connected(&server).await;
-    sync.send(Command::SetReminder {
+    sync.send(Request::SetReminder {
         post_id: "p1".into(),
         target_time: 1_800_000_000,
     });
@@ -183,7 +183,7 @@ async fn a_post_action_reaches_the_server_and_answers() {
         .mount(&server)
         .await;
     let (sync, changes) = connected(&server).await;
-    sync.send(Command::RunPostAction {
+    sync.send(Request::RunPostAction {
         post_id: "p1".into(),
         action_id: "approve".into(),
         selected_option: None,
@@ -194,7 +194,7 @@ async fn a_post_action_reaches_the_server_and_answers() {
             if post_id == "p1" && action_id == "approve")
     })
     .await;
-    sync.send(Command::RunPostAction {
+    sync.send(Request::RunPostAction {
         post_id: "p1".into(),
         action_id: "region".into(),
         selected_option: Some("eu".into()),
@@ -235,7 +235,7 @@ async fn a_dialog_submission_reaches_the_server_and_answers() {
         .mount(&server)
         .await;
     let (sync, changes) = connected(&server).await;
-    let submit = |cancelled: bool| Command::SubmitDialog {
+    let submit = |cancelled: bool| Request::SubmitDialog {
         url: "https://hook.example.com".into(),
         callback_id: "deploy".into(),
         state: String::new(),

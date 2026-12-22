@@ -4,7 +4,7 @@
 mod common;
 
 use common::{ME, next, ok, on, server, spawned};
-use matty_sync::{ChangeSet, Command};
+use matty_sync::{ChangeSet, Command, Request};
 use serde_json::json;
 use wiremock::ResponseTemplate;
 use wiremock::matchers::{body_json, query_param};
@@ -73,7 +73,7 @@ async fn browse_people_and_create_answer_with_their_change_sets() {
     };
     assert_eq!(users[0].first_name, "Ada");
 
-    sync.send(Command::CreateChannel {
+    sync.send(Request::CreateChannel {
         team_id: "t1".into(),
         name: "ship-it".into(),
         display_name: "Ship it".into(),
@@ -195,7 +195,7 @@ async fn a_channel_lists_its_members_and_admins_and_changes_an_admin() {
     let (sync, changes) = spawned(&server);
     next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
 
-    sync.send(Command::ChannelMembers {
+    sync.send(Request::ChannelMembers {
         channel_id: "c1".into(),
     });
     let ChangeSet::ChannelMembers { users, admins, .. } =
@@ -206,7 +206,7 @@ async fn a_channel_lists_its_members_and_admins_and_changes_an_admin() {
     assert_eq!(users.len(), 2);
     assert_eq!(&*admins, ["ada".to_owned(), "cy".to_owned()]);
 
-    sync.send(Command::SetChannelAdmin {
+    sync.send(Request::SetChannelAdmin {
         channel_id: "c1".into(),
         user_id: "bob".into(),
         admin: true,
@@ -229,7 +229,7 @@ async fn channel_files_search_the_channel_newest_first() {
     let (sync, changes) = spawned(&server);
     next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
 
-    sync.send(Command::ChannelFiles {
+    sync.send(Request::ChannelFiles {
         team_id: "t1".into(),
         channel_id: "c1".into(),
     });
@@ -259,7 +259,7 @@ async fn add_members_offers_the_team_people_not_in_the_channel() {
     let (sync, changes) = spawned(&server);
     next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
 
-    sync.send(Command::NonMembers {
+    sync.send(Request::NonMembers {
         team_id: "t1".into(),
         channel_id: "c1".into(),
         group_constrained: false,

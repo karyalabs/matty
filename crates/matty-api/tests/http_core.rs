@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{fixture, ok, on, serve};
+use common::{ok, on, serve};
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -12,10 +12,8 @@ use std::{
 
 use matty_api::{ApiError, Client, Sleeper};
 use serde_json::{Value, json};
-use wiremock::{
-    Mock, MockServer, ResponseTemplate,
-    matchers::{header, method, path},
-};
+use wiremock::matchers::{header, method};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 /// Records requested waits and returns at once.
 #[derive(Clone, Default)]
@@ -285,8 +283,8 @@ async fn probed(ping: ResponseTemplate) -> MockServer {
 #[tokio::test]
 async fn a_probe_pings_then_reads_the_config() {
     use matty_api::ProbeError;
-    let ok = ok(json!({"status": "OK"}));
-    let server = probed(ok).await;
+    let healthy = ok(json!({"status": "OK"}));
+    let server = probed(healthy).await;
     let caps = Client::new(server.uri()).unwrap().probe().await.unwrap();
     assert_eq!(caps.version, matty_api::Version::new(10, 5, 0));
 

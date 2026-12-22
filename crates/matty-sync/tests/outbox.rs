@@ -7,7 +7,6 @@ use matty_store::Store;
 use matty_sync::{ChangeSet, Command, CommandError, Connection};
 use serde_json::json;
 use wiremock::ResponseTemplate;
-use wiremock::matchers::path;
 
 mod common;
 

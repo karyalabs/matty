@@ -973,23 +973,11 @@ async fn an_open_dialog_reaches_the_view() {
 
 mod fetches {
     use super::*;
-    use matty_api::Client;
+    use common::{fixture, get};
     use matty_sync::Connection;
-    use serde_json::{Value, json};
-    use wiremock::matchers::{method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
+    use serde_json::json;
 
-    fn fixture(name: &str) -> Value {
-        let path = format!(
-            "{}/../matty-api/tests/fixtures/v10.5/{name}.json",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
-    }
-
-    fn get(route: &str, body: Value) -> Mock {
-        on("GET", format!("/api/v4/{route}")).respond_with(ok(body))
-    }
+    use wiremock::MockServer;
 
     /// A server whose account has no teams yet, and channel `new` in t9.
     async fn server() -> MockServer {

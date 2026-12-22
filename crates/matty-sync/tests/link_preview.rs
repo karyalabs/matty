@@ -45,7 +45,7 @@ async fn a_link_is_asked_about_once() {
 async fn previews_follow_the_servers_setting() {
     for (setting, shown) in [("true", true), ("false", false)] {
         let server = common::server_with_config(json!({"EnableLinkPreviews": setting})).await;
-        let (sync, changes) = spawned(&server);
+        let (_sync, changes) = spawned(&server);
         next(
             &changes,
             |c| matches!(c, ChangeSet::LinkPreviews(on) if *on == shown),

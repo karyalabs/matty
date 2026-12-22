@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{next, ok, on, opened, server};
+use common::{ME, next, ok, on, opened, server};
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
 use wiremock::matchers::body_json;
@@ -69,7 +69,7 @@ async fn everyone_who_reacted_is_fetched_for_the_tooltip() {
         .mount(&server)
         .await;
 
-    let (sync, changes) = opened(&server);
+    let (_sync, changes) = opened(&server);
     let ChangeSet::Users(users) = next(&changes, |c| matches!(c, ChangeSet::Users(_))).await else {
         unreachable!()
     };

@@ -14,14 +14,11 @@ use matty_api::{
         UserThreads,
     },
 };
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use wiremock::{
-    Mock, MockServer, ResponseTemplate,
-    matchers::{
-        body_json, body_partial_json, header, method, path, query_param, query_param_is_missing,
-    },
+use wiremock::matchers::{
+    body_json, body_partial_json, header, query_param, query_param_is_missing,
 };
+use wiremock::{MockServer, ResponseTemplate};
 
 #[test]
 fn post_lists_decode_order_posts_and_paging() {

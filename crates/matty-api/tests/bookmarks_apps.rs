@@ -15,10 +15,8 @@ use matty_api::{
     },
 };
 use serde_json::json;
-use wiremock::{
-    Mock, MockServer, ResponseTemplate,
-    matchers::{body_json, method, path, query_param},
-};
+use wiremock::matchers::{body_json, query_param};
+use wiremock::{MockServer, ResponseTemplate};
 
 fn bookmark(id: &str, order: i64) -> serde_json::Value {
     json!({

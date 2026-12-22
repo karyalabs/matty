@@ -5,7 +5,7 @@
 mod common;
 
 use common::{connected, next, ok, on, server};
-use matty_sync::{ChangeSet, Command};
+use matty_sync::{ChangeSet, Request};
 use serde_json::json;
 use wiremock::ResponseTemplate;
 use wiremock::matchers::{body_json, query_param};
@@ -40,7 +40,7 @@ async fn suggestions_come_back_for_the_line_typed() {
         .mount(&server)
         .await;
     let (sync, changes) = connected(&server).await;
-    sync.send(Command::SuggestCommands {
+    sync.send(Request::SuggestCommands {
         team_id: "t1".into(),
         channel_id: "c1".into(),
         root_id: String::new(),
@@ -56,7 +56,7 @@ async fn suggestions_come_back_for_the_line_typed() {
     };
     assert_eq!(suggestions.len(), 1);
     assert_eq!(suggestions[0].complete, "jira create");
-    sync.send(Command::SuggestCommands {
+    sync.send(Request::SuggestCommands {
         team_id: "t2".into(),
         channel_id: "c2".into(),
         root_id: "r2".into(),
@@ -120,7 +120,7 @@ async fn a_command_runs_and_answers_or_is_refused() {
         .mount(&server)
         .await;
     let (sync, changes) = connected(&server).await;
-    let run = |command: &str, root_id: &str| Command::ExecuteCommand {
+    let run = |command: &str, root_id: &str| Request::ExecuteCommand {
         team_id: "t1".into(),
         channel_id: "c1".into(),
         root_id: root_id.into(),

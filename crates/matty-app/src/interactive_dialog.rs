@@ -63,7 +63,7 @@ pub struct DialogSubmit {
 impl DialogSubmit {
     /// The sync command, from the channel the user is in and its team.
     pub fn command(&self, channel_id: String, team_id: String) -> matty_sync::Command {
-        matty_sync::Command::SubmitDialog {
+        matty_sync::Request::SubmitDialog {
             url: self.url.clone(),
             callback_id: self.callback_id.clone(),
             state: self.state.clone(),
@@ -73,6 +73,7 @@ impl DialogSubmit {
             cancelled: self.cancelled,
             refresh: self.refresh,
         }
+        .into()
     }
 }
 

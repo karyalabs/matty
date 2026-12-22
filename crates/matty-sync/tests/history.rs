@@ -8,7 +8,7 @@ use matty_store::Store;
 use matty_sync::{ChangeSet, Command};
 use serde_json::{Value, json};
 use wiremock::ResponseTemplate;
-use wiremock::matchers::{path, query_param};
+use wiremock::matchers::query_param;
 
 fn post(id: &str, at: i64) -> Value {
     json!({"id": id, "channel_id": "c1", "user_id": ME, "create_at": at,
@@ -20,15 +20,6 @@ fn ids(change: &ChangeSet) -> Vec<String> {
         unreachable!()
     };
     posts.iter().map(|post| post.id.clone()).collect()
-}
-
-/// Opens `c1` and connects, without waiting: the channel's posts may come
-/// before the account finishes loading.
-fn open(
-    server: &wiremock::MockServer,
-) -> (matty_sync::SyncHandle, async_channel::Receiver<ChangeSet>) {
-    let (sync, changes) = opened(&server);
-    (sync, changes)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -57,7 +48,7 @@ async fn older_posts_reach_back_to_the_first() {
         .mount(&server)
         .await;
 
-    let (sync, changes) = open(&server);
+    let (sync, changes) = opened(&server);
     let shown = next(
         &changes,
         |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.len() == 2),
@@ -106,7 +97,7 @@ async fn a_failed_page_says_so_and_can_be_asked_again() {
         .mount(&server)
         .await;
 
-    let (sync, changes) = open(&server);
+    let (sync, changes) = opened(&server);
     next(
         &changes,
         |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.len() == 1),
@@ -177,7 +168,7 @@ async fn long_channel() -> wiremock::MockServer {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_jump_shows_the_posts_around_an_old_post_then_pages_forward() {
     let server = long_channel().await;
-    let (sync, changes) = open(&server);
+    let (sync, changes) = opened(&server);
     next(
         &changes,
         |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.len() == 2),
@@ -217,7 +208,7 @@ async fn a_jump_shows_the_posts_around_an_old_post_then_pages_forward() {
 #[tokio::test(flavor = "multi_thread")]
 async fn jumping_back_to_the_latest_leaves_the_history_window() {
     let server = long_channel().await;
-    let (sync, changes) = open(&server);
+    let (sync, changes) = opened(&server);
     next(
         &changes,
         |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.len() == 2),
@@ -342,7 +333,7 @@ async fn a_long_read_back_keeps_a_bounded_window() {
         .respond_with(Pages(all))
         .mount(&server)
         .await;
-    let (sync, changes) = open(&server);
+    let (sync, changes) = opened(&server);
     next(
         &changes,
         |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.len() == 60),
@@ -408,7 +399,7 @@ async fn a_stored_post_that_does_not_reach_the_opened_page_stays_out() {
     let tx = store.write().unwrap();
     matty_store::posts::insert_posts(&tx, &[root]).unwrap();
     tx.commit().unwrap();
-    let (sync, changes) = opened_over(store, &server);
+    let (_sync, changes) = opened_over(store, &server);
     let shown = next(
         &changes,
         |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.iter().any(|p| p.id == "p9")),

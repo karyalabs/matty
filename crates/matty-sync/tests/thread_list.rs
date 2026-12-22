@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{connected, next, ok, on, server};
+use common::{ME, connected, next, ok, on, server};
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
 use wiremock::matchers::{method, path_regex, query_param, query_param_is_missing};

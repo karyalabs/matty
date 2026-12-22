@@ -8,7 +8,7 @@
 
 mod common;
 
-use common::{ok, on, opened, serve};
+use common::{ok, on, serve};
 use std::sync::{Arc, Mutex};
 
 use matty_api::{
@@ -678,10 +678,7 @@ async fn team_and_channel(client: &Client) -> (String, String) {
 #[tokio::test]
 async fn interactive_message_actions_and_dialogs() {
     use matty_api::{models::SubmitDialogRequest, ws::WsEvent};
-    use wiremock::{
-        Mock, ResponseTemplate,
-        matchers::{body_partial_json, method, path},
-    };
+    use wiremock::{ResponseTemplate, matchers::body_partial_json};
     let Some((client, me)) = sign_in_tester().await else {
         eprintln!("MATTY_TEST_SERVER not set; skipping");
         return;
@@ -947,10 +944,7 @@ async fn as_admin(
 #[tokio::test]
 async fn slash_commands_suggest_and_run() {
     use matty_api::{models::ExecuteCommand, ws::WsEvent};
-    use wiremock::{
-        Mock, ResponseTemplate,
-        matchers::{body_string_contains, method, path},
-    };
+    use wiremock::matchers::body_string_contains;
     let Some((client, me)) = sign_in_tester().await else {
         eprintln!("MATTY_TEST_SERVER not set; skipping");
         return;

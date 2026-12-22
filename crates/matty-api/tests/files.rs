@@ -17,10 +17,8 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
 };
-use wiremock::{
-    Mock, MockServer, Request, ResponseTemplate,
-    matchers::{header, method, path, query_param},
-};
+use wiremock::matchers::{header, method, query_param};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 fn upload(bytes: Vec<u8>) -> Upload {
     Upload {

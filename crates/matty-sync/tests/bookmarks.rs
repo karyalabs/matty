@@ -4,13 +4,15 @@
 
 mod common;
 
-use common::{connected, next, ok, on, requested, serve, server, server_licensed};
+use common::{connected, next, ok, on, opened, requested, serve, server, server_licensed};
 use matty_api::models::{AppBinding, AppCall, AppContext, ChannelBookmark};
 use matty_api::ws::WsEvent;
-use matty_sync::{AppAnswer, AppCommand, BookmarkCommand, ChangeSet, Command, CommandError};
+use matty_sync::{
+    AppAnswer, AppCommand, BookmarkCommand, ChangeSet, Command, CommandError, Request,
+};
 use serde_json::json;
 use wiremock::ResponseTemplate;
-use wiremock::matchers::{body_json, body_partial_json, path, query_param};
+use wiremock::matchers::{body_json, body_partial_json, query_param};
 
 fn bookmark(id: &str, order: i64) -> serde_json::Value {
     json!({
@@ -26,15 +28,6 @@ fn ids(change: &ChangeSet) -> Vec<String> {
         panic!("{change:?}")
     };
     bookmarks.iter().map(|b| b.id.clone()).collect()
-}
-
-/// A connected engine with `c1` open, before the account has loaded, so
-/// the first bookmarks fetch is not missed.
-fn opened(
-    server: &wiremock::MockServer,
-) -> (matty_sync::SyncHandle, async_channel::Receiver<ChangeSet>) {
-    let (sync, changes) = opened(&server);
-    (sync, changes)
 }
 
 fn is_bookmarks(change: &ChangeSet) -> bool {
@@ -279,7 +272,7 @@ async fn an_app_form_opens_as_a_dialog_and_its_errors_come_back_to_it() {
     assert!(dialog.url.starts_with(matty_sync::APP_DIALOG_URL));
     assert_eq!(dialog.dialog.elements[0].name, "to");
 
-    let submit = |to: &str| Command::SubmitDialog {
+    let submit = |to: &str| Request::SubmitDialog {
         url: dialog.url.clone(),
         callback_id: dialog.dialog.callback_id.clone(),
         state: dialog.dialog.state.clone(),

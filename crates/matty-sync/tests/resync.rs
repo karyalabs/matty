@@ -13,7 +13,7 @@ use matty_store::posts::{self, Window};
 use matty_store::{Store, sidebar};
 use matty_sync::{ChangeSet, Connection};
 use serde_json::{Value, json};
-use wiremock::matchers::{path, query_param};
+use wiremock::matchers::query_param;
 use wiremock::{MockServer, ResponseTemplate};
 
 const ME: &str = "me";

@@ -282,7 +282,7 @@ impl Engine {
         engine
     }
 
-    pub fn send(&self, command: Command) {
+    pub fn send(&self, command: impl Into<Command>) {
         self.sync.send(command);
     }
 

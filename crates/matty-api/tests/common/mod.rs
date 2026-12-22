@@ -26,6 +26,11 @@ pub fn ok(body: impl Serialize) -> ResponseTemplate {
 }
 
 /// Has `server` answer `verb` on `route` with `body` from now on.
-pub async fn serve(server: &MockServer, verb: &str, route: &str, body: impl Serialize) {
+pub async fn serve(
+    server: &MockServer,
+    verb: &str,
+    route: impl Into<String>,
+    body: impl Serialize,
+) {
     on(verb, route).respond_with(ok(body)).mount(server).await;
 }

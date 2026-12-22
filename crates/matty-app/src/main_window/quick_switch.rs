@@ -287,7 +287,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         if let Some(live) = &self.live {
-            live.send(matty_sync::Command::AddMembers {
+            live.send(matty_sync::Request::AddMembers {
                 channel_id: channel.to_string(),
                 user_ids: vec![user.user_id.to_string()],
             });

@@ -4,7 +4,7 @@
 mod common;
 
 use common::{next, ok, on, opened, server, spawned};
-use matty_sync::{ChangeSet, Command};
+use matty_sync::{ChangeSet, Command, Request};
 use serde_json::json;
 use wiremock::ResponseTemplate;
 
@@ -20,7 +20,7 @@ async fn an_open_channel_sends_itself_and_its_counts() {
         .mount(&server)
         .await;
 
-    let (sync, changes) = opened(&server);
+    let (_sync, changes) = opened(&server);
     // The counts and the channel load side by side, so either may come
     // first.
     let (mut header, mut counts) = (None, None);
@@ -99,7 +99,7 @@ async fn channel_settings_reach_the_server_and_come_back() {
     let (sync, changes) = opened(&server);
     next(&changes, |c| matches!(c, ChangeSet::Stats(_))).await;
 
-    sync.send(Command::PatchChannel {
+    sync.send(Request::PatchChannel {
         channel_id: "c1".into(),
         patch: matty_api::ChannelPatch {
             header: Some("Ship it".into()),
@@ -112,7 +112,7 @@ async fn channel_settings_reach_the_server_and_come_back() {
     )
     .await;
 
-    sync.send(Command::SetChannelNotifications {
+    sync.send(Request::SetChannelNotifications {
         channel_id: "c1".into(),
         props: std::collections::HashMap::from([("desktop".into(), "mention".into())]),
     });
@@ -122,7 +122,7 @@ async fn channel_settings_reach_the_server_and_come_back() {
     })
     .await;
 
-    sync.send(Command::AddMembers {
+    sync.send(Request::AddMembers {
         channel_id: "c1".into(),
         user_ids: vec!["ada".into()],
     });

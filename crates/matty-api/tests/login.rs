@@ -7,10 +7,8 @@ mod common;
 use common::{ok, on};
 use matty_api::{ApiError, Client, Credentials};
 use serde_json::{Value, json};
-use wiremock::{
-    Mock, MockServer, Request, ResponseTemplate,
-    matchers::{body_partial_json, header, method, path},
-};
+use wiremock::matchers::{body_partial_json, header};
+use wiremock::{MockServer, Request, ResponseTemplate};
 
 fn user() -> Value {
     json!({"id": "u1", "username": "arya", "email": "arya@example.com", "roles": "system_user"})

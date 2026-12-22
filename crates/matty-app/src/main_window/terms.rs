@@ -50,7 +50,7 @@ impl MainWindow {
         };
         pending.busy = true;
         if let Some(live) = &self.live {
-            live.send(matty_sync::Command::AnswerTerms {
+            live.send(matty_sync::Request::AnswerTerms {
                 terms_id: pending.terms.id.clone(),
                 accepted,
             });

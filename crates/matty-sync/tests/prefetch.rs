@@ -4,10 +4,9 @@
 
 mod common;
 
-use common::{next, ok, on, server, spawned};
+use common::{ME, next, ok, on, server, spawned};
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
-use wiremock::matchers::path;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_prefetched_channel_and_its_authors_load_before_it_opens_and_once() {

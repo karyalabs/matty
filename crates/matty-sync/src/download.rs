@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use matty_api::Client;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::change::DownloadState;
+use crate::change::{ChangeSet, DownloadState};
 use crate::load::Loaded;
 
 /// Fetches `file_id` into `folder` as it arrives, reporting progress, then
-/// gives it a name of its own and reports where as [`Loaded::Download`].
+/// gives it a name of its own and reports where as [`ChangeSet::Download`].
 pub(crate) async fn download(
     client: Client,
     file_id: String,
@@ -41,7 +41,7 @@ pub(crate) async fn download(
         Ok(path) => DownloadState::Done(path),
         Err(error) => DownloadState::Failed(error),
     };
-    let _ = results.send(Loaded::Download { file_id, state });
+    let _ = results.send(Loaded::change(ChangeSet::Download { file_id, state }));
 }
 
 /// Why a download failed, for the user; the whole error goes to the log.
@@ -85,10 +85,10 @@ async fn save(
             let step = progress_step(received, total);
             if reported != Some(step) {
                 reported = Some(step);
-                let _ = results.send(Loaded::Download {
+                let _ = results.send(Loaded::change(ChangeSet::Download {
                     file_id: file_id.to_owned(),
                     state: DownloadState::Progress { received, total },
-                });
+                }));
             }
             Ok(())
         })

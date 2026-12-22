@@ -106,7 +106,7 @@ impl ServerWatch {
         self.sync.clone()
     }
 
-    pub fn send(&self, command: matty_sync::Command) {
+    pub fn send(&self, command: impl Into<matty_sync::Command>) {
         self.sync.send(command);
     }
 

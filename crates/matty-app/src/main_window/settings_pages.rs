@@ -1294,7 +1294,7 @@ impl MainWindow {
             return;
         }
         if let Some(live) = &self.live {
-            live.send(matty_sync::Command::SetNotifyProps {
+            live.send(matty_sync::Request::SetNotifyProps {
                 notify_props: next.clone(),
             });
         }
@@ -4192,7 +4192,7 @@ impl MainWindow {
                 }
                 timezone.entry("automaticTimezone".into()).or_default();
                 timezone.entry("manualTimezone".into()).or_default();
-                live.send(matty_sync::Command::UpdateProfile {
+                live.send(matty_sync::Request::UpdateProfile {
                     patch: matty_api::ProfilePatch {
                         timezone: Some(Box::new(timezone)),
                         ..Default::default()
@@ -4771,7 +4771,7 @@ impl MainWindow {
                 .label(t!("prefs-test-notification-send"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     if let Some(live) = &this.live {
-                        live.send(matty_sync::Command::SendTestNotification);
+                        live.send(matty_sync::Request::SendTestNotification);
                         this.test_notification_sent = true;
                         cx.notify();
                     }

@@ -7,7 +7,6 @@ use common::{connect, connected, next, ok, on, server, server_slow_account, spaw
 use matty_sync::{ChangeSet, Command, ImageSize, Picture, UploadState};
 use serde_json::json;
 use wiremock::ResponseTemplate;
-use wiremock::matchers::path;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upload_reports_progress_then_its_file_id() {

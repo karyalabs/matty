@@ -1,6 +1,6 @@
 //! What Matty loads at connect time (PLAN §6.3 "Initial load", "Users").
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::paged;
 use crate::{

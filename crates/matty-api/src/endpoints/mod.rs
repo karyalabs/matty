@@ -12,7 +12,7 @@ pub(crate) mod teams;
 pub(crate) mod users;
 
 /// The query for one page of a list, counted from 0.
-fn paged(page: u32, per_page: impl ToString) -> [(&'static str, String); 2] {
+fn paged(page: impl ToString, per_page: impl ToString) -> [(&'static str, String); 2] {
     [
         ("page", page.to_string()),
         ("per_page", per_page.to_string()),

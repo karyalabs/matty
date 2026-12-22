@@ -5,10 +5,9 @@
 mod common;
 
 use common::{ME, connected, next, ok, on, serve, server};
-use matty_sync::{ChangeSet, Command};
+use matty_sync::{ChangeSet, Command, Request};
 use serde_json::{Value, json};
 use wiremock::ResponseTemplate;
-use wiremock::matchers::{method, path};
 
 async fn saved_preferences(server: &wiremock::MockServer) -> Vec<Value> {
     let requests = server.received_requests().await.unwrap_or_default();
@@ -257,10 +256,10 @@ async fn archiving_and_making_private_reach_the_server() {
         .await;
     let (sync, _changes) = connected(&server).await;
 
-    sync.send(Command::ConvertToPrivate {
+    sync.send(Request::ConvertToPrivate {
         channel_id: "c2".into(),
     });
-    sync.send(Command::ArchiveChannel {
+    sync.send(Request::ArchiveChannel {
         channel_id: "c1".into(),
     });
     let sent = |requests: &[wiremock::Request]| {
@@ -312,7 +311,7 @@ async fn removing_a_member_reaches_the_server_and_recounts() {
             r.method.as_str() == "DELETE" && r.url.path() == "/api/v4/channels/c1/members/ada"
         })
     };
-    sync.send(Command::RemoveMember {
+    sync.send(Request::RemoveMember {
         channel_id: "c1".into(),
         user_id: "ada".into(),
     });
@@ -346,7 +345,7 @@ async fn editing_the_profile_patches_only_the_changed_fields() {
         .await;
     let (sync, changes) = connected(&server).await;
 
-    sync.send(Command::UpdateProfile {
+    sync.send(Request::UpdateProfile {
         patch: matty_api::ProfilePatch {
             first_name: Some("Ada".into()),
             position: Some("Engineer".into()),
@@ -385,7 +384,7 @@ async fn a_new_picture_uploads_and_a_removed_one_resets() {
         .await;
     let (sync, changes) = connected(&server).await;
 
-    sync.send(Command::SetPicture {
+    sync.send(Request::SetPicture {
         picture: Some((b"\x89PNG fake".to_vec(), "me.png".into())),
     });
     next(&changes, |c| {
@@ -393,7 +392,7 @@ async fn a_new_picture_uploads_and_a_removed_one_resets() {
             if users.iter().any(|u| u.id == ME && u.last_picture_update == 42))
     })
     .await;
-    sync.send(Command::SetPicture { picture: None });
+    sync.send(Request::SetPicture { picture: None });
     next(&changes, |c| matches!(c, ChangeSet::Users(_))).await;
 
     let requests = server.received_requests().await.unwrap_or_default();
@@ -428,7 +427,7 @@ async fn a_team_icon_uploads_and_a_removed_one_goes() {
         .await;
     let (sync, changes) = connected(&server).await;
 
-    sync.send(Command::SetTeamIcon {
+    sync.send(Request::SetTeamIcon {
         team_id: "t1".into(),
         icon: Some((b"\x89PNG fake".to_vec(), "team.png".into())),
     });
@@ -437,7 +436,7 @@ async fn a_team_icon_uploads_and_a_removed_one_goes() {
             if team.id == "t1" && team.last_team_icon_update == 42)
     })
     .await;
-    sync.send(Command::SetTeamIcon {
+    sync.send(Request::SetTeamIcon {
         team_id: "t1".into(),
         icon: None,
     });
@@ -469,7 +468,7 @@ async fn deactivating_the_account_tells_the_server() {
     .await;
     let (sync, changes) = connected(&server).await;
 
-    sync.send(Command::DeactivateAccount);
+    sync.send(Request::DeactivateAccount);
     next(&changes, |c| matches!(c, ChangeSet::Deactivated)).await;
 
     let requests = server.received_requests().await.unwrap_or_default();
@@ -627,7 +626,7 @@ async fn a_custom_status_is_set_then_cleared_and_the_user_reloads() {
         .await;
     let (sync, changes) = connected(&server).await;
 
-    sync.send(Command::SetCustomStatus {
+    sync.send(Request::SetCustomStatus {
         status: Some(matty_api::models::CustomStatus {
             emoji: "calendar".into(),
             text: "In a meeting".into(),
@@ -641,7 +640,7 @@ async fn a_custom_status_is_set_then_cleared_and_the_user_reloads() {
                 && u.custom_status().is_some_and(|s| s.text == "In a meeting")))
     })
     .await;
-    sync.send(Command::SetCustomStatus { status: None });
+    sync.send(Request::SetCustomStatus { status: None });
     for _ in 0..100 {
         let requests = server.received_requests().await.unwrap_or_default();
         if requests

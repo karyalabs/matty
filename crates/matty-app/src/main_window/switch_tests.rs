@@ -432,7 +432,7 @@ fn a_notification_jump_lands_in_its_channel_not_the_one_on_screen(
 #[gpui_kit::test]
 fn a_channel_info_action_never_reaches_the_channel_switched_to(cx: &mut gpui_kit::TestAppContext) {
     use crate::right_pane::RightPaneEvent;
-    use matty_sync::Command;
+    use matty_sync::{Command, Request};
     let (view, _sender, cx) = launch(cx);
     in_town(&view, cx);
     let fire = |cx: &mut gpui_kit::VisualTestContext| {
@@ -470,9 +470,11 @@ fn a_channel_info_action_never_reaches_the_channel_switched_to(cx: &mut gpui_kit
             .borrow()
             .iter()
             .filter_map(|command| match command {
-                Command::RemoveMember { channel_id, .. }
-                | Command::SetChannelAdmin { channel_id, .. }
-                | Command::UnarchiveChannel { channel_id } => Some(channel_id.clone()),
+                Command::Request(Request::RemoveMember { channel_id, .. })
+                | Command::Request(Request::SetChannelAdmin { channel_id, .. })
+                | Command::Request(Request::UnarchiveChannel { channel_id }) => {
+                    Some(channel_id.clone())
+                }
                 _ => None,
             })
             .collect()

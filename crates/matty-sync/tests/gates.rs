@@ -10,7 +10,6 @@ use common::{ME, connect, connected, next, ok, on, requested, server_with_config
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
 use wiremock::ResponseTemplate;
-use wiremock::matchers::path;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn custom_emoji_are_not_listed_when_the_server_has_them_off() {
@@ -106,7 +105,7 @@ async fn drafts_on_the_server_load_on_connect_when_it_syncs_them() {
         .expect(1)
         .mount(&server)
         .await;
-    let (sync, changes) = spawned(&server);
+    let (_sync, changes) = spawned(&server);
     let ChangeSet::Draft {
         channel_id,
         root_id,
@@ -255,7 +254,7 @@ async fn scheduled_messages_load_on_connect_when_the_server_has_them() {
         .expect(1)
         .mount(&server)
         .await;
-    let (sync, changes) = spawned(&server);
+    let (_sync, changes) = spawned(&server);
     let ChangeSet::Scheduled(posts) =
         next(&changes, |c| matches!(c, ChangeSet::Scheduled(_))).await
     else {

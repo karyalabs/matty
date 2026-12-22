@@ -14,12 +14,9 @@ use matty_api::{
         TeamMember, TeamUnread, User,
     },
 };
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use wiremock::{
-    Mock, MockServer, ResponseTemplate,
-    matchers::{header, method, path, query_param},
-};
+use wiremock::matchers::{header, query_param};
+use wiremock::{MockServer, ResponseTemplate};
 
 #[test]
 fn recorded_responses_decode() {
