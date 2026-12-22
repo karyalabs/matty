@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Changed
+
+- **Unread above** and **Unread below** float over the channel list instead of cutting it short, and the list fades at the top and bottom where there is more to scroll to.
+
 ## [1.1.0] - 2026-12-22
 
 Matty is simpler to use. Menus, Settings and the message box show what most people need first, and everything else is a few letters away in the command palette (Cmd/Ctrl+Shift+P).
