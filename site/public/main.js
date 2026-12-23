@@ -103,22 +103,25 @@
     const coming = () => { try { return !!sessionStorage.getItem("karya-blocks"); } catch { return false; } };
     const show = (on) => {
       motion.hidden = false;
-      motion.setAttribute("aria-pressed", String(on));
+      motion.setAttribute("aria-label", on ? "Pause motion" : "Play motion");
     };
-    const start = async () => {
-      try { stage = (await import("/stage/1/stage.js")).start(); } catch { return; }
+    // The blocks come out of the control they are paused with. Unasked, they do
+    // so only where that doesn't cross the words: at the top of the page, with
+    // the logo beside them.
+    const start = async (pressed = false) => {
+      try { stage = (await import("/stage/1/stage.js")).start(pressed || (scrollY < innerHeight && innerWidth >= 960) ? motion : undefined); } catch { return; }
       show(true);
     };
     if (!wanted()) show(false);
     else if (coming()) start();
     else if (!navigator.connection?.saveData) {
-      const soon = () => (window.requestIdleCallback ? requestIdleCallback(start, { timeout: 1200 }) : setTimeout(start, 200));
+      const soon = () => (window.requestIdleCallback ? requestIdleCallback(() => start(), { timeout: 1200 }) : setTimeout(start, 200));
       if (document.readyState === "complete") soon();
       else addEventListener("load", soon, { once: true });
     }
     motion.addEventListener("click", () => {
       try { localStorage.setItem(KEY, stage ? "off" : "on"); } catch { /* The choice lasts for this page. */ }
-      if (stage) { stage.stop(); stage = null; show(false); } else start();
+      if (stage) { stage.stop(motion); stage = null; show(false); } else { show(true); start(true); }
     });
   }
 
