@@ -263,16 +263,14 @@ section { padding: 96px 0; }
 .home .shot img { max-height: calc(100svh - 124px); object-fit: cover; object-position: left top; }
 @media print { .held::after { display: none; } .stage-canvas { display: none; } .staged [data-stage] > * { opacity: 1 !important; clip-path: none !important; } }
 
-.motion { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 36px; font-size: 14px; }
-.motion button { display: inline-flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 14px 0 8px; border: 0; border-radius: 99px; background: rgb(255 255 255 / .16); color: inherit; font: 500 14px/1 inherit; font-family: inherit; cursor: pointer; }
-.motion button:hover { background: rgb(255 255 255 / .26); }
-.motion button[hidden], .motion p[hidden] { display: none; }
-.motion i { display: grid; align-items: center; width: 30px; height: 20px; padding: 3px; border-radius: 99px; background: rgb(255 255 255 / .4); }
-.motion i::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: #3d5afe; transition: translate .2s; }
-.motion [aria-pressed="true"] i { background: #fff; }
+/* The switch keeps its place while it is hidden, and its words never change, so
+   nothing around it moves. */
+.motion button { display: inline-flex; align-items: center; gap: 9px; min-height: 36px; padding: 0; border: 0; background: none; color: inherit; font: 400 14px/1 inherit; font-family: inherit; cursor: pointer; }
+.motion button[hidden] { visibility: hidden; }
+.motion i { display: grid; align-items: center; width: 28px; height: 18px; padding: 3px; border-radius: 99px; background: rgb(255 255 255 / .5); transition: background-color .2s; }
+.motion i::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: #3d5afe; transition: translate .2s; }
+.motion button:hover i, .motion [aria-pressed="true"] i { background: #fff; }
 .motion [aria-pressed="true"] i::before { translate: 10px 0; }
-.motion p { font-variant-numeric: tabular-nums; }
-@media (max-width: 720px) { .motion p { display: none; } }
 
 .hero { margin-top: -68px; padding: 100px 0 0; background: #3d5afe; color: #fff; }
 .hero .art { color: #fff; }

@@ -97,7 +97,6 @@
   const motion = document.querySelector("[data-motion]");
   if (motion && !matchMedia("(prefers-reduced-motion: reduce)").matches && ("gpu" in navigator || "WebGL2RenderingContext" in window)) {
     const KEY = "karya-motion";
-    const meter = document.querySelector("[data-meter]");
     let stage = null;
     const wanted = () => { try { return localStorage.getItem(KEY) !== "off"; } catch { return true; } };
     // Blocks on their way from the hub or gpuicn, which don't wait.
@@ -105,8 +104,6 @@
     const show = (on) => {
       motion.hidden = false;
       motion.setAttribute("aria-pressed", String(on));
-      motion.querySelector("span").textContent = on ? "Motion on" : "Motion off";
-      meter.hidden = !on;
     };
     const start = async () => {
       try { stage = (await import("/stage/1/stage.js")).start(); } catch { return; }
@@ -122,14 +119,6 @@
     motion.addEventListener("click", () => {
       try { localStorage.setItem(KEY, stage ? "off" : "on"); } catch { /* The choice lasts for this page. */ }
       if (stage) { stage.stop(); stage = null; show(false); } else start();
-    });
-    let shown = 0;
-    document.addEventListener("stage:frame", ({ detail: s }) => {
-      const now = performance.now();
-      if (now - shown < 180 && !s.asleep) return;
-      shown = now;
-      const text = `${s.blocks.toLocaleString("en")} blocks on ${s.engine}, ${s.script.toFixed(1)} ms of script a frame. ${s.asleep ? "Asleep until you move." : "Drawing."}`;
-      if (meter.textContent !== text) meter.textContent = text;
     });
   }
 
