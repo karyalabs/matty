@@ -16,7 +16,7 @@ use crate::common::{
 /// Mounts `p1` in c1, from someone else, asking for acknowledgements.
 async fn with_urgent_post(server: &MockServer) {
     on(
-        &server,
+        server,
         "GET",
         format!("users/{ME}/channels/c1/posts/unread"),
     )

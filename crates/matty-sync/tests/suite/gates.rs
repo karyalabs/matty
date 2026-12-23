@@ -185,7 +185,7 @@ async fn a_saved_draft_and_its_files_come_back_after_a_relaunch() {
 
 /// A Professional license, laid over the unlicensed fixture.
 async fn licensed(server: &wiremock::MockServer) {
-    on(&server, "GET", "license/client")
+    on(server, "GET", "license/client")
         .instead(json!({
             "IsLicensed": "true", "SkuShortName": "professional"
         }))

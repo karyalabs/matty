@@ -13,11 +13,10 @@ async fn resolve(
     sync.send(Command::ResolveLink {
         query: query.clone(),
     });
-    let answer = wait_for!(
+    wait_for!(
         changes, ChangeSet::LinkResolved { answer, query: asked, .. }
             if asked == query => answer
-    );
-    answer
+    )
 }
 
 #[tokio::test(flavor = "multi_thread")]
