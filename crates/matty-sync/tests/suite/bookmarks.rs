@@ -396,3 +396,38 @@ async fn a_dynamic_select_looks_up_its_options() {
     let values: Vec<_> = options.iter().map(|o| o.value.as_str()).collect();
     assert_eq!(values, ["MM-1", "MM-7"]);
 }
+
+/// A dialog's dynamic select asks its own URL, from the dialog's channel,
+/// with the form's values, the query and the field among them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dialog_lookup_asks_the_fields_url() {
+    let server = server().await;
+    on(&server, "POST", "/api/v4/actions/dialogs/lookup")
+        .and(body_partial_json(json!({
+            "url": "https://hook.example.com/regions",
+            "callback_id": "plan", "state": "s", "channel_id": "c1", "team_id": "t1",
+            "submission": {"build": "1482", "query": "eu", "selected_field": "region"}
+        })))
+        .once(json!({"items": [{"text": "Frankfurt", "value": "eu"}]}))
+        .await;
+    let (sync, changes) = connected(&server).await;
+    sync.send(Command::App(AppCommand::DialogLookup {
+        url: "https://hook.example.com/regions".into(),
+        callback_id: "plan".into(),
+        state: "s".into(),
+        field: "region".into(),
+        query: "eu".into(),
+        values: [("build".to_owned(), json!("1482"))].into(),
+        channel_id: "c1".into(),
+        team_id: "t1".into(),
+    }));
+    let (callback_id, field, options) = wait_for!(
+        changes,
+        ChangeSet::AppLookup { callback_id, field, options, .. } => (callback_id, field, options)
+    );
+    assert_eq!((callback_id.as_str(), field.as_str()), ("plan", "region"));
+    assert_eq!(
+        (options[0].label.as_str(), options[0].value.as_str()),
+        ("Frankfurt", "eu")
+    );
+}
