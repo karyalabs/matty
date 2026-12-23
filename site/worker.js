@@ -5,7 +5,8 @@
 // addresses into release.json. Each download adds one to a counter for that
 // day, file kind, version and whether the request looked automated. Nothing
 // about the person (address, browser, referrer) is read or kept.
-// /matty/api/ping is the app's anonymous usage count (UsageCounter below).
+// /matty/api/ping is the app's anonymous usage count (UsageCounter below),
+// and /matty/api/open counts openings of the web app and the demo.
 import { DurableObject } from "cloudflare:workers";
 
 // Link previews, crawlers and scripts. They still get the file; they are
@@ -56,6 +57,10 @@ export class UsageCounter extends DurableObject {
         daily INTEGER NOT NULL DEFAULT 0, new INTEGER NOT NULL DEFAULT 0,
         weekly INTEGER NOT NULL DEFAULT 0, monthly INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (day, os, version, signed_in))`);
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS opens (
+        day TEXT NOT NULL, page TEXT NOT NULL, automated INTEGER NOT NULL,
+        count INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, page, automated))`);
     });
   }
 
@@ -72,6 +77,21 @@ export class UsageCounter extends DurableObject {
   rows() {
     return this.ctx.storage.sql
       .exec("SELECT day, os, version, signed_in, daily, new, weekly, monthly FROM usage ORDER BY day")
+      .toArray();
+  }
+
+  // Each opening of the web app or the demo, not each person.
+  addOpen(day, page, automated) {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO opens (day, page, automated, count) VALUES (?, ?, ?, 1)
+       ON CONFLICT (day, page, automated) DO UPDATE SET count = count + 1`,
+      day, page, automated ? 1 : 0,
+    );
+  }
+
+  opens() {
+    return this.ctx.storage.sql
+      .exec("SELECT day, page, automated, count FROM opens ORDER BY day")
       .toArray();
   }
 }
@@ -98,6 +118,20 @@ const declines = (headers) => headers.get("Sec-GPC") === "1" || headers.get("DNT
 // Any page may post the count (a Matty web build can be hosted anywhere),
 // and none may read anything back.
 const OPEN = { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" };
+
+// Adds one to today's openings of `page`, unless the browser asks not to be
+// tracked. Automated ones are kept apart, as for downloads.
+const PAGES = new Set(["app", "demo"]);
+function countOpen(request, url, env, ctx) {
+  if (request.method !== "POST") return new Response(null, { status: 405, headers: { ...OPEN, Allow: "POST" } });
+  const page = url.searchParams.get("page");
+  if (!PAGES.has(page)) return new Response(null, { status: 400, headers: OPEN });
+  if (!declines(request.headers)) {
+    const automated = AUTOMATED.test(request.headers.get("User-Agent") || "bot");
+    ctx.waitUntil(usage(env).addOpen(new Date().toISOString().slice(0, 10), page, automated));
+  }
+  return new Response(null, { status: 204, headers: OPEN });
+}
 
 // The "Featured on Product Hunt" badge, fetched from here so a visitor's
 // browser never contacts Product Hunt; nothing about the visit is passed on.
@@ -173,6 +207,12 @@ export default {
       const day = new Date().toISOString().slice(0, 10);
       if (!declines(request.headers)) ctx.waitUntil(usage(env).add(day, ping));
       return new Response(null, { status: 204, headers: OPEN });
+    }
+    if (url.pathname === "/matty/api/open") return countOpen(request, url, env, ctx);
+    if (url.pathname === "/matty/api/opens") {
+      return Response.json(await usage(env).opens(), {
+        headers: { "Cache-Control": "public, max-age=300" },
+      });
     }
     if (url.pathname === "/matty/api/usage") {
       return Response.json(await usage(env).rows(), {

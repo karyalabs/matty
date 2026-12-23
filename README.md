@@ -245,6 +245,8 @@ Mattermost servers. Besides those servers, Matty connects to:
   On the web, a browser that sends Global Privacy Control or Do Not Track
   turns it off too.
   Development builds, the preview fixtures and the web demo never send it.
+  The hosted web app and demo also add one to a daily total each time they
+  open, with nothing about who opened them.
   [docs/usage-count.md](docs/usage-count.md) shows the exact request and the
   code.
 

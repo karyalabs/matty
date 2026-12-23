@@ -1,5 +1,6 @@
-// The app's usage count (/api/usage), the site's own download counter
-// (/api/downloads, see worker.js for both), then GitHub's per-file download
+// The app's usage count (/api/usage), openings of the web app and the demo
+// (/api/opens), the site's own download counter
+// (/api/downloads, see worker.js for all three), then GitHub's per-file download
 // counters for every Matty release. Each section shows the same shapes:
 // headline tiles, a 30-day chart where there are days, breakdowns as bars,
 // and every number as a table under a disclosure.
@@ -121,6 +122,38 @@ const show = (name, error) => {
     show("usage");
   } catch (e) {
     show("usage", `Could not load the usage count (${e.message}).`);
+  }
+})();
+
+(async () => {
+  try {
+    const res = await fetch("/matty/api/opens");
+    if (!res.ok) throw new Error(`the counter answered ${res.status}`);
+    const rows = await res.json();
+    if (!rows.length) return show("web", "No openings counted yet.");
+    const people = rows.filter((r) => !r.automated);
+    const cutoff = isoDay(Date.now() - 29 * DAY);
+    const recent = people.filter((r) => r.day >= cutoff);
+    const of = (list, page) => sum(list.filter((r) => r.page === page), "count");
+    $("[data-web-tiles]").innerHTML = tiles([
+      ["Demo", of(recent, "demo"), "last 30 days"],
+      ["Web app", of(recent, "app"), "last 30 days"],
+      ["All openings", sum(people, "count"), `since ${short(rows[0].day)}`],
+      ["Automated", sum(rows.filter((r) => r.automated), "count"), "not counted above"],
+    ]);
+    const byDay = new Map();
+    for (const r of people) byDay.set(r.day, (byDay.get(r.day) || 0) + r.count);
+    draw("[data-web-chart]", dayChart(byDay, "openings"));
+    $("[data-web-tables]").innerHTML = table(
+      ["Day", "Demo", "Web app"],
+      [...byDay.keys()].sort().reverse().slice(0, 30).map((d) => {
+        const these = people.filter((r) => r.day === d);
+        return [d, fmt(of(these, "demo")), fmt(of(these, "app"))];
+      }),
+    );
+    show("web");
+  } catch (e) {
+    show("web", `Could not load the web counts (${e.message}).`);
   }
 })();
 

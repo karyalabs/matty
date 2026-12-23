@@ -37,3 +37,23 @@ test("the usage count takes only the app's query and keeps only flags", async ()
   }
   assert.equal(added.length, 1);
 });
+
+test("openings of the web app and the demo are counted, except for browsers that ask not to be", async () => {
+  const { default: worker } = await load();
+  const added = [];
+  const env = { USAGE: { idFromName: () => "all", get: () => ({ addOpen: (day, page, automated) => added.push([page, automated]) }) } };
+  const open = async (page, headers = {}, method = "POST") =>
+    (await worker.fetch(new Request(`https://karyalabs.dev/matty/api/open?page=${page}`, { method, headers }), env, { waitUntil() {} })).status;
+  const browser = { "User-Agent": "Mozilla/5.0 Chrome/160.0 Safari/537.36" };
+
+  assert.equal(await open("app", browser), 204);
+  assert.equal(await open("demo", browser), 204);
+  assert.equal(await open("demo", { "User-Agent": "Mozilla/5.0 HeadlessChrome/160.0" }), 204);
+  assert.deepEqual(added, [["app", false], ["demo", false], ["demo", true]]);
+
+  assert.equal(await open("app", { ...browser, "Sec-GPC": "1" }), 204);
+  assert.equal(await open("demo", { ...browser, DNT: "1" }), 204);
+  assert.equal(await open("other", browser), 400);
+  assert.equal(await open("app", browser, "GET"), 405);
+  assert.equal(added.length, 3);
+});

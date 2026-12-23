@@ -113,6 +113,22 @@
           ),
         );
         const restored = window.mattyKept.restore();
+        // One more opening of the app or the demo for the site's daily
+        // totals (docs/usage-count.md): no ID, nothing about the browser.
+        // Only on Matty's own hosts, and not for a browser that asks not to
+        // be tracked or someone who turned the usage count off.
+        const countedPage = { "karyalabs.dev": "app", "demo.karyalabs.dev": "demo" }[host];
+        const declines = navigator.globalPrivacyControl === true || navigator.doNotTrack === "1";
+        if (countedPage && !declines) {
+          restored.then(() => {
+            let settings = null;
+            try { settings = JSON.parse(localStorage.getItem("Matty/settings.json")); } catch {}
+            if (settings?.usage_count === false) return;
+            fetch(`https://karyalabs.dev/matty/api/open?page=${countedPage}`, {
+              method: "POST", credentials: "omit", keepalive: true,
+            }).catch(() => {});
+          });
+        }
         const demo = !showDemo
           ? Promise.resolve(null)
           : fetch("./demo.sqlite.gz")

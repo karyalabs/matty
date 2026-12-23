@@ -50,6 +50,11 @@ a browser asking not to be tracked (`Sec-GPC: 1` or `DNT: 1`) isn't added; a
 query the app wouldn't send gets 400. `/matty/api/usage` returns the rows, and
 `/matty/stats#usage` shows them.
 
+`POST /matty/api/open?page=app` (or `demo`) adds one opening of the web app
+or the demo to that day's total, from the page itself
+(`crates/matty-web/web/index.html`), with the same exception. `/matty/api/opens`
+returns the rows, and `/matty/stats#web` shows them.
+
 `/matty/badge/product-hunt-light.svg` and `-dark.svg` are Product Hunt's own
 badge for the launch, fetched by the Worker and kept for five minutes, so the
 vote count stays current and browsers never contact Product Hunt.

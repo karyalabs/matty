@@ -17,9 +17,9 @@
 </div></header>
 <main class="page stats-page"><div class="wrap">
   <h1>Stats</h1>
-  <p class="stats-lede">How many copies of Matty are in use and how often it is downloaded. None of these counts knows who you are.</p>
+  <p class="stats-lede">How many copies of Matty are in use, how often it is opened on the web and how often it is downloaded. None of these counts knows who you are.</p>
   <nav class="stats-jump" aria-label="On this page">
-    <a href="#usage">Installs in use</a><a href="#site">Downloads from this site</a><a href="#github">Downloads from GitHub</a>
+    <a href="#usage">Installs in use</a><a href="#web">Matty on the web</a><a href="#site">Downloads from this site</a><a href="#github">Downloads from GitHub</a>
   </nav>
 
   <section class="stat-section" id="usage" aria-labelledby="usage-h">
@@ -39,6 +39,24 @@
     </div>
     <details class="how"><summary>How this is counted</summary>
       <p>Once a day a running copy of Matty sends its version, its platform, whether a server is signed in, and whether this is its first count ever, this week or this month. It sends no ID, so these are totals of those days and flags, nothing more. "This week" starts on Monday. Copies turned off in Settings or by an IT department, that never sign in, or that never get online are not counted. <a href="/matty/privacy#usage-count">What exactly is sent</a>.</p>
+    </details>
+  </section>
+
+  <section class="stat-section" id="web" aria-labelledby="web-h">
+    <header class="stat-head">
+      <h2 id="web-h">Matty on the web</h2>
+      <p>Openings of the web app and the demo, not people. Days are UTC.</p>
+    </header>
+    <p class="stat-status" data-web-status>Loading…</p>
+    <div class="stat-body" data-web hidden>
+      <dl class="stats" data-web-tiles></dl>
+      <div class="stat-grid">
+        <figure class="card wide"><figcaption>Openings each day <span>last 30 days</span></figcaption><div data-web-chart></div></figure>
+      </div>
+      <details class="how"><summary>Every number as a table</summary><div data-web-tables></div></details>
+    </div>
+    <details class="how"><summary>How this is counted</summary>
+      <p>Each time the web app or the demo opens, the page says which of the two it was, and the site adds one to that day's total. Someone who opens the demo five times counts five times. Openings that look automated are left out of every number except "Automated", and browsers that ask not to be tracked are not counted at all. <a href="/matty/privacy#web-opens">What exactly is sent</a>.</p>
     </details>
   </section>
 

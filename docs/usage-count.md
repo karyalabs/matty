@@ -87,8 +87,32 @@ Cloudflare carries the request and handles it under
   signs in never sees the welcome screen and is never counted.
 - Debug builds, `MATTY_PREVIEW` runs, `matty --offline` and the web demo.
 
+The web app and the demo also count their openings, separately and without
+any of the above ([below](#openings-of-the-web-app-and-the-demo)).
+
 A count that fails (no network, a firewall) is not queued; it is tried again
 an hour later, and a missed day only makes the count smaller.
+
+## Openings of the web app and the demo
+
+The count above starts after signing in, so it never sees someone who tries
+the demo or opens the web app without a server to use. For those, the page
+(`crates/matty-web/web/index.html`) sends one request each time it opens:
+
+```
+POST https://karyalabs.dev/matty/api/open?page=demo
+```
+
+`page` is `app` or `demo`. The Worker adds one to the day's total for that
+page, and keeps requests that look automated (judged from the User-Agent,
+which it doesn't keep) in a total of their own. It counts openings, not
+people: someone who opens the demo five times counts five times. The totals
+are public as `/matty/api/opens` and on the
+[stats page](https://karyalabs.dev/matty/stats#web).
+
+Nothing is sent when the browser asks not to be tracked, when the anonymous
+usage count is off in Settings, or from any other address, such as a local
+or self-hosted build.
 
 ## Where the code is
 
