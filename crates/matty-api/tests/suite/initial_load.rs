@@ -103,12 +103,10 @@ fn emoji(n: usize) -> Vec<Value> {
 async fn emoji_pages_until_a_short_page() {
     let server = MockServer::start().await;
     for (page, count) in [("0", 200), ("1", 200), ("2", 3)] {
-        on("GET", "/api/v4/emoji")
+        on(&server, "GET", "emoji")
             .and(query_param("page", page))
             .and(query_param("per_page", "200"))
-            .respond_with(ok(emoji(count)))
-            .expect(1)
-            .mount(&server)
+            .once(ok(emoji(count)))
             .await;
     }
     let all = Client::new(server.uri())
@@ -127,17 +125,10 @@ async fn users_stop_at_an_empty_page() {
             .map(|i| json!({"id": format!("u{i}"), "username": format!("u{i}")}))
             .collect()
     };
-    on("GET", "/api/v4/users")
-        .and(query_param("page", "0"))
-        .respond_with(ok(page(200)))
-        .mount(&server)
+    on(&server, "GET", "users?page=0")
+        .answer(ok(page(200)))
         .await;
-    on("GET", "/api/v4/users")
-        .and(query_param("page", "1"))
-        .respond_with(ok(page(0)))
-        .expect(1)
-        .mount(&server)
-        .await;
+    on(&server, "GET", "users?page=1").once(ok(page(0))).await;
     let all = Client::new(server.uri())
         .unwrap()
         .all_users()
@@ -149,19 +140,17 @@ async fn users_stop_at_an_empty_page() {
 #[tokio::test]
 async fn avatar_is_not_modified_when_the_etag_matches() {
     let server = MockServer::start().await;
-    on("GET", "/api/v4/users/u1/image")
+    on(&server, "GET", "users/u1/image")
         .and(header("if-none-match", "\"v1\""))
-        .respond_with(ResponseTemplate::new(304))
-        .mount(&server)
+        .answer(ResponseTemplate::new(304))
         .await;
-    on("GET", "/api/v4/users/u1/image")
-        .respond_with(
+    on(&server, "GET", "users/u1/image")
+        .answer(
             ResponseTemplate::new(200)
                 .insert_header("ETag", "\"v1\"")
                 .insert_header("Content-Type", "image/png")
                 .set_body_bytes(vec![0x89, b'P', b'N', b'G']),
         )
-        .mount(&server)
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("t");
     let Fetched::Fresh {
@@ -186,12 +175,9 @@ async fn patch_notify_props_sends_the_whole_map() {
     use wiremock::matchers::body_json;
     let server = MockServer::start().await;
     let props = json!({"desktop": "mention", "mention_keys": "deploy,@arya"});
-    on("PUT", "/api/v4/users/u1/patch")
+    on(&server, "PUT", "users/u1/patch")
         .and(body_json(json!({ "notify_props": props })))
-        .respond_with(ok(
-            json!({"id": "u1", "username": "arya", "notify_props": props}),
-        ))
-        .mount(&server)
+        .answer(json!({"id": "u1", "username": "arya", "notify_props": props}))
         .await;
     let map: std::collections::HashMap<String, String> =
         serde_json::from_value(props.clone()).unwrap();
@@ -207,14 +193,11 @@ async fn patch_notify_props_sends_the_whole_map() {
 async fn set_status_sends_the_dnd_end_time() {
     use wiremock::matchers::body_partial_json;
     let server = MockServer::start().await;
-    on("PUT", "/api/v4/users/u1/status")
+    on(&server, "PUT", "users/u1/status")
         .and(body_partial_json(
             json!({"user_id": "u1", "status": "dnd", "dnd_end_time": 1800000000}),
         ))
-        .respond_with(ok(
-            json!({"user_id": "u1", "status": "dnd", "dnd_end_time": 1800000000}),
-        ))
-        .mount(&server)
+        .answer(json!({"user_id": "u1", "status": "dnd", "dnd_end_time": 1800000000}))
         .await;
     let status = Client::new(server.uri())
         .unwrap()
@@ -229,15 +212,11 @@ async fn one_channel_and_my_membership() {
     let server = MockServer::start().await;
     let channels: Vec<Value> = fixture("my_channels");
     let members: Vec<Value> = fixture("my_channel_members");
-    on("GET", "/api/v4/channels/c1")
-        .respond_with(ok(&channels[0]))
-        .expect(1)
-        .mount(&server)
+    on(&server, "GET", "channels/c1")
+        .once(ok(&channels[0]))
         .await;
-    on("GET", "/api/v4/channels/c1/members/me")
-        .respond_with(ok(&members[0]))
-        .expect(1)
-        .mount(&server)
+    on(&server, "GET", "channels/c1/members/me")
+        .once(ok(&members[0]))
         .await;
     let client = Client::new(server.uri()).unwrap();
     let channel = client.channel("c1").await.unwrap();
@@ -253,12 +232,13 @@ async fn one_channel_and_my_membership() {
 async fn a_channel_by_its_url_name() {
     let server = MockServer::start().await;
     let channels: Vec<Value> = fixture("my_channels");
-    on("GET", "/api/v4/teams/t1/channels/name/town-square")
-        .and(query_param("include_deleted", "true"))
-        .respond_with(ok(&channels[0]))
-        .expect(1)
-        .mount(&server)
-        .await;
+    on(
+        &server,
+        "GET",
+        "teams/t1/channels/name/town-square?include_deleted=true",
+    )
+    .once(ok(&channels[0]))
+    .await;
     let client = Client::new(server.uri()).unwrap();
     // Anything but a channel name's characters is dropped from the path.
     let channel = client
@@ -279,19 +259,15 @@ async fn custom_status_is_set_cleared_and_read_from_props() {
         duration: "one_hour".into(),
         expires_at: "2026-11-05T10:00:00Z".into(),
     };
-    on("PUT", "/api/v4/users/u1/status/custom")
+    on(&server, "PUT", "users/u1/status/custom")
         .and(body_json(json!({
             "emoji": "calendar", "text": "In a meeting",
             "duration": "one_hour", "expires_at": "2026-11-05T10:00:00Z"
         })))
-        .respond_with(ok(json!({"status": "OK"})))
-        .expect(1)
-        .mount(&server)
+        .once(json!({"status": "OK"}))
         .await;
-    on("DELETE", "/api/v4/users/u1/status/custom")
-        .respond_with(ok(json!({"status": "OK"})))
-        .expect(1)
-        .mount(&server)
+    on(&server, "DELETE", "users/u1/status/custom")
+        .once(json!({"status": "OK"}))
         .await;
     let client = Client::new(server.uri()).unwrap();
     client.set_custom_status("u1", &status).await.unwrap();

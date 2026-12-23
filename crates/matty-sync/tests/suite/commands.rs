@@ -1,6 +1,6 @@
 //! Commands the views send (#39), against a mock server.
 
-use crate::common::{ME, connected, get, next, ok, on, server};
+use crate::common::{ME, connected, get, next, ok, on, refused, request, server, wait_for};
 use matty_sync::{ChangeSet, Command, CommandError, Connection};
 use serde_json::json;
 use wiremock::ResponseTemplate;
@@ -31,13 +31,12 @@ async fn a_refused_reaction_is_undone() {
     .with_priority(1)
     .mount(&server)
     .await;
-    on("POST", "/api/v4/reactions")
-        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
-            "id": "api.context.permissions.app_error", "message": "No permission.",
-            "status_code": 403
-        })))
-        .expect(1)
-        .mount(&server)
+    on(&server, "POST", "reactions")
+        .once(refused(
+            403,
+            "api.context.permissions.app_error",
+            "No permission.",
+        ))
         .await;
     let (sync, changes) = connected(&server).await;
     // Opening again publishes the window, whether or not its first
@@ -70,12 +69,12 @@ async fn a_refused_reaction_is_undone() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_save_is_undone_and_named() {
     let server = server().await;
-    on("PUT", format!("/api/v4/users/{ME}/preferences"))
-        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
-            "id": "api.context.permissions.app_error", "message": "No permission.",
-            "status_code": 403
-        })))
-        .mount(&server)
+    on(&server, "PUT", format!("users/{ME}/preferences"))
+        .answer(refused(
+            403,
+            "api.context.permissions.app_error",
+            "No permission.",
+        ))
         .await;
     let (sync, changes) = connected(&server).await;
     let saved = |change: &ChangeSet, held: bool| matches!(change, ChangeSet::Saved(ids) if ids.contains(&"p1".to_owned()) == held);
@@ -145,7 +144,7 @@ const SLOW: std::time::Duration = std::time::Duration::from_millis(800);
 async fn a_posts_edits_reach_the_server_in_the_order_they_were_made() {
     let server = server().await;
     let arrived = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    on("PUT", "/api/v4/posts/p1/patch")
+    request("PUT", "posts/p1/patch")
         .respond_with(SlowEdit {
             slow: "B",
             arrived: arrived.clone(),
@@ -190,7 +189,7 @@ async fn a_posts_edits_reach_the_server_in_the_order_they_were_made() {
 async fn a_channel_that_failed_to_load_can_be_asked_for_again() {
     let server = server().await;
     let posts = format!("/api/v4/users/{ME}/channels/c2/posts/unread");
-    on("GET", posts)
+    request("GET", posts)
         .respond_with(ResponseTemplate::new(501))
         .with_priority(1)
         .up_to_n_times(1)
@@ -210,15 +209,13 @@ async fn a_channel_that_failed_to_load_can_be_asked_for_again() {
         })
     };
     open();
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Connection(Connection::ChannelFailed { channel_id, .. })
-            if channel_id == "c2")
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::Connection(Connection::ChannelFailed { channel_id, .. })
+            if channel_id == "c2"
+    );
     open();
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Connection(Connection::ChannelLoaded { channel_id })
-            if channel_id == "c2")
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::Connection(Connection::ChannelLoaded { channel_id })
+            if channel_id == "c2"
+    );
 }

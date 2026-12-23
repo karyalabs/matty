@@ -1,6 +1,6 @@
 //! Resync and backfill after missed events (#37), against a mock server.
 
-use crate::common::{fixture, get, ok, on, spawned_over};
+use crate::common::{ME, fixture, get, ok, on, request, spawned_over};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -10,10 +10,8 @@ use matty_store::posts::{self, Window};
 use matty_store::{Store, sidebar};
 use matty_sync::{ChangeSet, Connection};
 use serde_json::{Value, json};
-use wiremock::matchers::query_param;
 use wiremock::{MockServer, ResponseTemplate};
 
-const ME: &str = "me";
 const HOUR: i64 = 60 * 60 * 1000;
 
 fn post_json(id: &str, at: i64, delete_at: i64) -> Value {
@@ -125,14 +123,11 @@ fn window(store: &Store) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn since_adds_new_posts_and_marks_deletes() {
     let server = server(4000).await;
-    on("GET", "/api/v4/channels/c1/posts")
-        .and(query_param("since", "2000"))
-        .respond_with(ok(list(&[
+    on(&server, "GET", "channels/c1/posts?since=2000")
+        .once(ok(list(&[
             post_json("p3", 4000, 0),
             post_json("p2", 2000, 4500),
         ])))
-        .expect(1)
-        .mount(&server)
         .await;
     let dir = tempfile::tempdir().unwrap();
     let store = resync(&server, &cache(dir.path())).await;
@@ -155,14 +150,10 @@ async fn since_adds_new_posts_and_marks_deletes() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_gap_over_six_hours_replaces_the_channel_with_its_latest_page() {
     let server = server(2000 + 7 * HOUR).await;
-    on("GET", "/api/v4/channels/c1/posts")
-        .and(query_param("per_page", "60"))
-        .respond_with(ok(list(&[post_json("p9", 2000 + 7 * HOUR, 0)])))
-        .expect(1)
-        .mount(&server)
+    on(&server, "GET", "channels/c1/posts?per_page=60")
+        .once(ok(list(&[post_json("p9", 2000 + 7 * HOUR, 0)])))
         .await;
-    on("GET", "/api/v4/channels/c1/posts")
-        .and(query_param("since", "2000"))
+    request("GET", "channels/c1/posts?since=2000")
         .respond_with(ResponseTemplate::new(500))
         .expect(0)
         .mount(&server)
@@ -184,17 +175,11 @@ async fn a_huge_since_response_reloads_the_channel_instead() {
             post
         })
         .collect();
-    on("GET", "/api/v4/channels/c1/posts")
-        .and(query_param("since", "2000"))
-        .respond_with(ok(list(&big)))
-        .expect(1)
-        .mount(&server)
+    on(&server, "GET", "channels/c1/posts?since=2000")
+        .once(ok(list(&big)))
         .await;
-    on("GET", "/api/v4/channels/c1/posts")
-        .and(query_param("per_page", "60"))
-        .respond_with(ok(list(&[post_json("p9", 4000, 0)])))
-        .expect(1)
-        .mount(&server)
+    on(&server, "GET", "channels/c1/posts?per_page=60")
+        .once(ok(list(&[post_json("p9", 4000, 0)])))
         .await;
     let dir = tempfile::tempdir().unwrap();
     let store = resync(&server, &cache(dir.path())).await;
@@ -250,13 +235,10 @@ async fn a_backfill_adds_the_gap_and_leaves_a_failed_send_alone() {
     changed.push(reacted);
     // The server lists newest first; the order must not matter.
     changed.reverse();
-    on("GET", "/api/v4/channels/c1/posts")
-        .and(query_param("since", "2000"))
-        .respond_with(ok(list(&changed)))
-        .expect(1)
-        .mount(&server)
+    on(&server, "GET", "channels/c1/posts?since=2000")
+        .once(ok(list(&changed)))
         .await;
-    on("POST", "/api/v4/posts")
+    request("POST", "posts")
         .respond_with(ResponseTemplate::new(500))
         .expect(0)
         .mount(&server)
@@ -299,11 +281,8 @@ async fn a_backfill_adds_the_gap_and_leaves_a_failed_send_alone() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_send_survives_a_channel_reset() {
     let server = server(2000 + 7 * HOUR).await;
-    on("GET", "/api/v4/channels/c1/posts")
-        .and(query_param("per_page", "60"))
-        .respond_with(ok(list(&[post_json("p9", 2000 + 7 * HOUR, 0)])))
-        .expect(1)
-        .mount(&server)
+    on(&server, "GET", "channels/c1/posts?per_page=60")
+        .once(ok(list(&[post_json("p9", 2000 + 7 * HOUR, 0)])))
         .await;
     let dir = tempfile::tempdir().unwrap();
     let path = cache(dir.path());

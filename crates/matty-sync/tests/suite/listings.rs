@@ -1,7 +1,7 @@
 //! Saved, pinned and recent-mention listings, and saving and pinning a post
 //! (#130–#132).
 
-use crate::common::{ME, connected, next, ok, on, serve, server};
+use crate::common::{ME, asked, connected, next, ok, on, refused, server, until, wait_for};
 use matty_sync::{ChangeSet, Command, Listing, Request};
 use serde_json::json;
 use wiremock::ResponseTemplate;
@@ -21,37 +21,27 @@ fn post_list(ids: &[(&str, i64)]) -> serde_json::Value {
 }
 
 async fn posts_of(changes: &async_channel::Receiver<ChangeSet>, want: Listing) -> Vec<String> {
-    let ChangeSet::Listing { posts, .. } = next(
-        changes,
-        |c| matches!(c, ChangeSet::Listing { listing, .. } if *listing == want),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let posts = wait_for!(
+        changes, ChangeSet::Listing { posts, listing, .. }
+            if listing == want => posts
+    );
     posts.iter().map(|post| post.id.clone()).collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn listings_come_newest_first() {
     let server = server().await;
-    on("GET", format!("/api/v4/users/{ME}/posts/flagged"))
-        .respond_with(ok(post_list(&[("old", 1), ("new", 2)])))
-        .mount(&server)
+    on(&server, "GET", format!("users/{ME}/posts/flagged"))
+        .answer(ok(post_list(&[("old", 1), ("new", 2)])))
         .await;
-    serve(
-        &server,
-        "GET",
-        "/api/v4/channels/c1/pinned",
-        post_list(&[("pin", 5)]),
-    )
-    .await;
-    on("POST", "/api/v4/teams/t1/posts/search")
+    on(&server, "GET", "channels/c1/pinned")
+        .answer(ok(post_list(&[("pin", 5)])))
+        .await;
+    on(&server, "POST", "teams/t1/posts/search")
         .and(body_partial_json(
             json!({"terms": "@me deploy", "is_or_search": true}),
         ))
-        .respond_with(ok(post_list(&[("m1", 3)])))
-        .mount(&server)
+        .answer(ok(post_list(&[("m1", 3)])))
         .await;
     let (sync, changes) = connected(&server).await;
 
@@ -73,26 +63,20 @@ async fn listings_come_newest_first() {
 #[tokio::test(flavor = "multi_thread")]
 async fn saving_shows_at_once_and_tells_the_server() {
     let server = server().await;
-    on("PUT", format!("/api/v4/users/{ME}/preferences"))
+    on(&server, "PUT", format!("users/{ME}/preferences"))
         .and(body_partial_json(
             json!([{"category": "flagged_post", "name": "p1"}]),
         ))
-        .respond_with(ok(json!({"status": "OK"})))
-        .expect(1)
-        .mount(&server)
+        .once(json!({"status": "OK"}))
         .await;
-    on("POST", format!("/api/v4/users/{ME}/preferences/delete"))
+    on(&server, "POST", format!("users/{ME}/preferences/delete"))
         .and(body_partial_json(
             json!([{"category": "flagged_post", "name": "p1"}]),
         ))
-        .respond_with(ok(json!({"status": "OK"})))
-        .expect(1)
-        .mount(&server)
+        .once(json!({"status": "OK"}))
         .await;
-    on("POST", "/api/v4/posts/p1/pin")
-        .respond_with(ok(json!({"status": "OK"})))
-        .expect(1)
-        .mount(&server)
+    on(&server, "POST", "posts/p1/pin")
+        .once(json!({"status": "OK"}))
         .await;
     let (sync, changes) = connected(&server).await;
 
@@ -100,61 +84,36 @@ async fn saving_shows_at_once_and_tells_the_server() {
         post_id: "p1".into(),
         saved: true,
     });
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Saved(ids) if ids.iter().any(|id| id == "p1")),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::Saved(ids) if ids.iter().any(|id| id == "p1"));
     sync.send(Command::SetSaved {
         post_id: "p1".into(),
         saved: false,
     });
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Saved(ids) if ids.is_empty()),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::Saved(ids) if ids.is_empty());
     sync.send(Request::SetPinned {
         post_id: "p1".into(),
         pinned: true,
     });
-    for _ in 0..100 {
-        let requests = server.received_requests().await.unwrap_or_default();
-        if requests
-            .iter()
-            .any(|r| r.url.path() == "/api/v4/posts/p1/pin")
-            && requests
-                .iter()
-                .any(|r| r.url.path().ends_with("/preferences/delete"))
-        {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    until(async || {
+        asked(&server, "/posts/p1/pin").await && asked(&server, "/preferences/delete").await
+    })
+    .await;
     server.verify().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reminder_reaches_the_server() {
     let server = server().await;
-    on("POST", format!("/api/v4/users/{ME}/posts/p1/reminder"))
+    on(&server, "POST", format!("users/{ME}/posts/p1/reminder"))
         .and(body_partial_json(json!({"target_time": 1_800_000_000})))
-        .respond_with(ok(json!({"status": "OK"})))
-        .expect(1)
-        .mount(&server)
+        .once(json!({"status": "OK"}))
         .await;
     let (sync, _changes) = connected(&server).await;
     sync.send(Request::SetReminder {
         post_id: "p1".into(),
         target_time: 1_800_000_000,
     });
-    for _ in 0..100 {
-        let requests = server.received_requests().await.unwrap_or_default();
-        if requests.iter().any(|r| r.url.path().ends_with("/reminder")) {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    until(async || asked(&server, "/reminder").await).await;
     server.verify().await;
 }
 
@@ -163,21 +122,17 @@ async fn a_reminder_reaches_the_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_post_action_reaches_the_server_and_answers() {
     let server = server().await;
-    on("POST", "/api/v4/posts/p1/actions/approve")
+    on(&server, "POST", "posts/p1/actions/approve")
         .and(body_partial_json(json!({"cookie": "sealed"})))
-        .respond_with(ok(json!({"status": "OK"})))
-        .expect(1)
-        .mount(&server)
+        .once(json!({"status": "OK"}))
         .await;
-    on("POST", "/api/v4/posts/p1/actions/region")
+    on(&server, "POST", "posts/p1/actions/region")
         .and(body_partial_json(json!({"selected_option": "eu"})))
-        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
-            "id": "api.post.do_action.action_integration.app_error",
-            "message": "Action integration error.",
-            "status_code": 400
-        })))
-        .expect(1)
-        .mount(&server)
+        .once(refused(
+            400,
+            "api.post.do_action.action_integration.app_error",
+            "Action integration error.",
+        ))
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(Request::RunPostAction {
@@ -186,11 +141,10 @@ async fn a_post_action_reaches_the_server_and_answers() {
         selected_option: None,
         cookie: "sealed".into(),
     });
-    next(&changes, |c| {
-        matches!(c, ChangeSet::PostActionDone { post_id, action_id }
-            if post_id == "p1" && action_id == "approve")
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::PostActionDone { post_id, action_id }
+            if post_id == "p1" && action_id == "approve"
+    );
     sync.send(Request::RunPostAction {
         post_id: "p1".into(),
         action_id: "region".into(),
@@ -210,7 +164,7 @@ async fn a_post_action_reaches_the_server_and_answers() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dialog_submission_reaches_the_server_and_answers() {
     let server = server().await;
-    on("POST", "/api/v4/actions/dialogs/submit")
+    on(&server, "POST", "actions/dialogs/submit")
         .and(body_partial_json(json!({
             "type": "dialog_submission",
             "callback_id": "deploy",
@@ -219,17 +173,13 @@ async fn a_dialog_submission_reaches_the_server_and_answers() {
             "submission": {"reason": "x"},
             "cancelled": false
         })))
-        .respond_with(ok(json!({"errors": {"reason": "Too short."}})))
-        .expect(1)
-        .mount(&server)
+        .once(json!({"errors": {"reason": "Too short."}}))
         .await;
-    on("POST", "/api/v4/actions/dialogs/submit")
+    on(&server, "POST", "actions/dialogs/submit")
         .and(body_partial_json(
             json!({"callback_id": "deploy", "cancelled": true}),
         ))
-        .respond_with(ResponseTemplate::new(200))
-        .expect(1)
-        .mount(&server)
+        .once(ResponseTemplate::new(200))
         .await;
     let (sync, changes) = connected(&server).await;
     let submit = |cancelled: bool| Request::SubmitDialog {
@@ -247,22 +197,16 @@ async fn a_dialog_submission_reaches_the_server_and_answers() {
         refresh: false,
     };
     sync.send(submit(false));
-    let ChangeSet::DialogSubmitted {
-        answer, cancelled, ..
-    } = next(
-        &changes,
-        |c| matches!(c, ChangeSet::DialogSubmitted { callback_id, .. } if callback_id == "deploy"),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let (answer, cancelled) = wait_for!(
+        changes, ChangeSet::DialogSubmitted { answer, cancelled, callback_id, .. }
+            if callback_id == "deploy" => (answer, cancelled)
+    );
     assert!(!cancelled);
     assert_eq!(answer.errors["reason"], "Too short.");
     sync.send(submit(true));
-    next(&changes, |c| {
-        matches!(c, ChangeSet::DialogSubmitted { cancelled: true, answer, .. } if answer.accepted())
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::DialogSubmitted { cancelled: true, answer, .. }
+            if answer.accepted()
+    );
     server.verify().await;
 }

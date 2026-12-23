@@ -1,40 +1,35 @@
 //! Slash commands (#210): suggestions while typing one, and running one
 //! with the server's answer or refusal.
 
-use crate::common::{connected, next, ok, on, server};
+use crate::common::{connected, on, refused, server, wait_for};
 use matty_sync::{ChangeSet, Request};
 use serde_json::json;
-use wiremock::ResponseTemplate;
 use wiremock::matchers::{body_json, query_param};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn suggestions_come_back_for_the_line_typed() {
     let server = server().await;
-    on("GET", "/api/v4/teams/t1/commands/autocomplete_suggestions")
+    on(&server, "GET", "teams/t1/commands/autocomplete_suggestions")
         .and(query_param("user_input", "/jira "))
         .and(query_param("channel_id", "c1"))
-        .respond_with(ok(json!([
+        .once(json!([
             {"Complete": "jira create", "Suggestion": "create", "Hint": "[text]",
              "Description": "Create a new Issue", "IconData": ""}
-        ])))
-        .expect(1)
-        .mount(&server)
+        ]))
         .await;
     // A server without suggestions lists its commands instead.
-    on("GET", "/api/v4/teams/t2/commands/autocomplete_suggestions")
-        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
-            "id": "api.context.404.app_error", "message": "Sorry, we could not find the page.",
-            "status_code": 404
-        })))
-        .mount(&server)
+    on(&server, "GET", "teams/t2/commands/autocomplete_suggestions")
+        .answer(refused(
+            404,
+            "api.context.404.app_error",
+            "Sorry, we could not find the page.",
+        ))
         .await;
-    on("GET", "/api/v4/teams/t2/commands/autocomplete")
-        .respond_with(ok(json!([
+    on(&server, "GET", "teams/t2/commands/autocomplete")
+        .once(json!([
             {"trigger": "shrug", "auto_complete": true, "auto_complete_desc": "Shrug"},
             {"trigger": "deploy", "auto_complete": true, "auto_complete_hint": "[branch]"}
-        ])))
-        .expect(1)
-        .mount(&server)
+        ]))
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(Request::SuggestCommands {
@@ -43,14 +38,10 @@ async fn suggestions_come_back_for_the_line_typed() {
         root_id: String::new(),
         user_input: "/jira ".into(),
     });
-    let ChangeSet::CommandSuggestions { suggestions, .. } = next(&changes, |c| {
-        matches!(c, ChangeSet::CommandSuggestions { user_input, channel_id, .. }
-            if user_input == "/jira " && channel_id == "c1")
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let suggestions = wait_for!(
+        changes, ChangeSet::CommandSuggestions { suggestions, user_input, channel_id, .. }
+            if user_input == "/jira " && channel_id == "c1" => suggestions
+    );
     assert_eq!(suggestions.len(), 1);
     assert_eq!(suggestions[0].complete, "jira create");
     sync.send(Request::SuggestCommands {
@@ -59,18 +50,10 @@ async fn suggestions_come_back_for_the_line_typed() {
         root_id: "r2".into(),
         user_input: "/de".into(),
     });
-    let ChangeSet::CommandSuggestions {
-        suggestions,
-        root_id,
-        ..
-    } = next(
-        &changes,
-        |c| matches!(c, ChangeSet::CommandSuggestions { user_input, .. } if user_input == "/de"),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let (suggestions, root_id) = wait_for!(
+        changes, ChangeSet::CommandSuggestions { suggestions, root_id, user_input, .. }
+            if user_input == "/de" => (suggestions, root_id)
+    );
     assert_eq!(root_id, "r2");
     assert_eq!(suggestions.len(), 1);
     assert_eq!(suggestions[0].complete, "deploy");
@@ -81,40 +64,34 @@ async fn suggestions_come_back_for_the_line_typed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_runs_and_answers_or_is_refused() {
     let server = server().await;
-    on("POST", "/api/v4/commands/execute")
+    on(&server, "POST", "commands/execute")
         .and(body_json(json!({
             "command": "/me waves",
             "channel_id": "c1",
             "team_id": "t1",
             "root_id": "r1"
         })))
-        .respond_with(ok(json!({
+        .once(json!({
             "response_type": "in_channel", "text": "*waves*"
-        })))
-        .expect(1)
-        .mount(&server)
+        }))
         .await;
-    on("POST", "/api/v4/commands/execute")
+    on(&server, "POST", "commands/execute")
         .and(body_json(
             json!({"command": "/go", "channel_id": "c1", "team_id": "t1"}),
         ))
-        .respond_with(ok(json!({
+        .once(json!({
             "goto_location": "/matty/channels/town-square"
-        })))
-        .expect(1)
-        .mount(&server)
+        }))
         .await;
-    on("POST", "/api/v4/commands/execute")
+    on(&server, "POST", "commands/execute")
         .and(body_json(
             json!({"command": "/nope", "channel_id": "c1", "team_id": "t1"}),
         ))
-        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
-            "id": "api.command.execute_command.not_found.app_error",
-            "message": "Command with a trigger of 'nope' not found.",
-            "status_code": 404
-        })))
-        .expect(1)
-        .mount(&server)
+        .once(refused(
+            404,
+            "api.command.execute_command.not_found.app_error",
+            "Command with a trigger of 'nope' not found.",
+        ))
         .await;
     let (sync, changes) = connected(&server).await;
     let run = |command: &str, root_id: &str| Request::ExecuteCommand {
@@ -124,28 +101,18 @@ async fn a_command_runs_and_answers_or_is_refused() {
         command: command.into(),
     };
     sync.send(run("/me waves", "r1"));
-    let ChangeSet::CommandRan {
-        outcome, root_id, ..
-    } = next(
-        &changes,
-        |c| matches!(c, ChangeSet::CommandRan { command, .. } if command == "/me waves"),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let (outcome, root_id) = wait_for!(
+        changes, ChangeSet::CommandRan { outcome, root_id, command, .. }
+            if command == "/me waves" => (outcome, root_id)
+    );
     assert_eq!(root_id, "r1");
     let answer = outcome.unwrap();
     assert!(!answer.is_ephemeral());
     sync.send(run("/go", ""));
-    let ChangeSet::CommandRan { outcome, .. } = next(
-        &changes,
-        |c| matches!(c, ChangeSet::CommandRan { command, .. } if command == "/go"),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let outcome = wait_for!(
+        changes, ChangeSet::CommandRan { outcome, command, .. }
+            if command == "/go" => outcome
+    );
     let goto = outcome.unwrap().goto_location;
     assert_eq!(
         goto,
@@ -153,14 +120,10 @@ async fn a_command_runs_and_answers_or_is_refused() {
         "a path is on the server"
     );
     sync.send(run("/nope", ""));
-    let ChangeSet::CommandRan { outcome, .. } = next(
-        &changes,
-        |c| matches!(c, ChangeSet::CommandRan { command, .. } if command == "/nope"),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let outcome = wait_for!(
+        changes, ChangeSet::CommandRan { outcome, command, .. }
+            if command == "/nope" => outcome
+    );
     assert_eq!(
         outcome.unwrap_err(),
         "Command with a trigger of 'nope' not found."

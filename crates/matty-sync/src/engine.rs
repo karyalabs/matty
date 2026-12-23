@@ -5483,12 +5483,34 @@ fn peek_posts(conn: &Db, channel_id: &str) -> Result<Vec<Post>, StoreError> {
 mod tests {
     use super::*;
 
-    /// The other client reads a channel while a team load or channel fetch
-    /// sent earlier (every reconnect's resync, a channel the cache lacked)
-    /// is in flight: its membership, from before the read, lands after
-    /// `multiple_channels_viewed` and brings the mention back. Failing: the
-    /// older membership wins, and the dock shows (1) until the channel
-    /// next changes.
+    fn send(engine: &mut Engine, commands: impl IntoIterator<Item = Command>) {
+        let commands = commands.into_iter().map(Message::Command);
+        engine.apply(commands, &mut Dirty::default()).unwrap();
+    }
+
+    fn write(engine: &mut Engine, loaded: Loaded) {
+        engine.write_loaded(loaded, &mut Dirty::default()).unwrap();
+    }
+
+    /// An engine with an empty cache, its session just started.
+    fn connecting() -> Engine {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let client = Client::new("http://localhost:8065").unwrap();
+        send(&mut engine, [Command::Connect { client }]);
+        engine
+    }
+
+    fn socket(state: ConnectionState) -> Loaded {
+        Loaded::Ws(WsSignal::State(state))
+    }
+
+    /// The socket coming up as the connection `id`.
+    fn connected(id: &str) -> Loaded {
+        socket(ConnectionState::Connected {
+            connection_id: id.into(),
+        })
+    }
+
     /// A muted channel's unread posts, fetched to count its mentions, can
     /// come back after the WebSocket edited or deleted one of them. They
     /// are only counted from: the store keeps the edit and the delete, and
@@ -5556,14 +5578,10 @@ mod tests {
             WsEvent::PostEdited(Box::new(edited)),
             WsEvent::PostDeleted(Box::new(deleted)),
         ];
-        engine
-            .apply(
-                events
-                    .into_iter()
-                    .map(|event| Message::Command(Command::Event(Box::new(event)))),
-                &mut Dirty::default(),
-            )
-            .unwrap();
+        send(
+            &mut engine,
+            events.map(|event| Command::Event(Box::new(event))),
+        );
         let cursor = posts::cursor(engine.store.conn(), &posts::channel_since_key("c1")).unwrap();
 
         // Then the fetch answers, from before both.
@@ -5571,19 +5589,15 @@ mod tests {
             post("edited", "@here old text"),
             post("deleted", "@here gone soon"),
         ];
-        engine
-            .write_loaded(
-                Loaded::UnreadPosts {
-                    channel_id: "c1".into(),
-                    posts: PostList {
-                        order: stale.iter().map(|p| p.id.clone()).collect(),
-                        posts: stale.into_iter().map(|p| (p.id.clone(), p)).collect(),
-                        ..PostList::default()
-                    },
-                },
-                &mut Dirty::default(),
-            )
-            .unwrap();
+        let fetched = Loaded::UnreadPosts {
+            channel_id: "c1".into(),
+            posts: PostList {
+                order: stale.iter().map(|p| p.id.clone()).collect(),
+                posts: stale.into_iter().map(|p| (p.id.clone(), p)).collect(),
+                ..PostList::default()
+            },
+        };
+        write(&mut engine, fetched);
         let conn = engine.store.conn();
         let stored = |id: &str| posts::post(conn, id).unwrap().unwrap();
         assert_eq!(stored("edited").message, "fixed, no mention");
@@ -5597,6 +5611,12 @@ mod tests {
         assert_eq!(split.wide_in("c1"), 0);
     }
 
+    /// The other client reads a channel while a team load or channel fetch
+    /// sent earlier (every reconnect's resync, a channel the cache lacked)
+    /// is in flight: its membership, from before the read, lands after
+    /// `multiple_channels_viewed` and brings the mention back. Failing: the
+    /// older membership wins, and the dock shows (1) until the channel
+    /// next changes.
     #[tokio::test]
     async fn an_older_membership_cannot_undo_a_read_made_elsewhere() {
         use matty_api::models::{Channel, ChannelMember};
@@ -5629,26 +5649,17 @@ mod tests {
         let viewed = WsEvent::MultipleChannelsViewed {
             channel_times: std::collections::HashMap::from([("c1".to_owned(), 100)]),
         };
-        engine
-            .apply(
-                std::iter::once(Message::Command(Command::Event(Box::new(viewed)))),
-                &mut Dirty::default(),
-            )
-            .unwrap();
+        send(&mut engine, [Command::Event(Box::new(viewed))]);
         let read = sidebar::channel_member(engine.store.conn(), "c1", "me")
             .unwrap()
             .unwrap();
         assert_eq!(read.mention_count_root, 0);
 
-        engine
-            .write_loaded(
-                Loaded::Channel {
-                    channel: Box::new(channel),
-                    member: Some(Box::new(unread)),
-                },
-                &mut Dirty::default(),
-            )
-            .unwrap();
+        let fetched = Loaded::Channel {
+            channel: Box::new(channel),
+            member: Some(Box::new(unread)),
+        };
+        write(&mut engine, fetched);
         let member = sidebar::channel_member(engine.store.conn(), "c1", "me")
             .unwrap()
             .unwrap();
@@ -5663,27 +5674,15 @@ mod tests {
     async fn a_failed_outbox_write_cannot_hide_a_reconnected_socket() {
         use ConnectionState::{Connected, Reconnecting};
 
-        let mut engine = Engine::new(Store::open_in_memory().unwrap());
-        let client = Client::new("http://localhost:8065").unwrap();
-        let connect = Message::Command(Command::Connect { client });
-        engine
-            .apply(std::iter::once(connect), &mut Dirty::default())
-            .unwrap();
+        let mut engine = connecting();
 
         // Drive the socket signals directly, without yielding to the network.
-        let socket = |state| Loaded::Ws(WsSignal::State(state));
-        let connected = Connected {
-            connection_id: "session".into(),
-        };
         let lost = Reconnecting {
             attempt: 1,
             reason: "network changed".into(),
         };
         let mut dirty = Dirty::default();
-        engine.write_all(
-            [socket(connected.clone()), socket(lost)].into_iter(),
-            &mut dirty,
-        );
+        engine.write_all([connected("session"), socket(lost)].into_iter(), &mut dirty);
 
         // An offline send cannot record its next attempt in a read-only cache.
         let db = engine.store.conn();
@@ -5694,7 +5693,11 @@ mod tests {
         };
         queue::push(db, &send).unwrap();
         db.pragma_update(None, "query_only", true).unwrap();
-        assert!(engine.write_loaded(socket(connected), &mut dirty).is_err());
+        assert!(
+            engine
+                .write_loaded(connected("session"), &mut dirty)
+                .is_err()
+        );
 
         let states: Vec<_> = dirty
             .direct
@@ -5715,17 +5718,7 @@ mod tests {
 
     #[tokio::test]
     async fn writes_name_the_socket_they_go_with() {
-        let mut engine = Engine::new(Store::open_in_memory().unwrap());
-        let client = Client::new("http://localhost:8065").unwrap();
-        let connect = Message::Command(Command::Connect { client });
-        engine
-            .apply(std::iter::once(connect), &mut Dirty::default())
-            .unwrap();
-        let connected = |id: &str| {
-            Loaded::Ws(WsSignal::State(ConnectionState::Connected {
-                connection_id: id.into(),
-            }))
-        };
+        let mut engine = connecting();
         let named = |engine: &Engine| {
             engine
                 .session
@@ -5744,12 +5737,7 @@ mod tests {
     /// An engine whose socket is up, with sends "me:1" and "me:2" queued in
     /// one channel and the first on its way.
     fn sending() -> Engine {
-        let mut engine = Engine::new(Store::open_in_memory().unwrap());
-        let client = Client::new("http://localhost:8065").unwrap();
-        let connect = Message::Command(Command::Connect { client });
-        engine
-            .apply(std::iter::once(connect), &mut Dirty::default())
-            .unwrap();
+        let mut engine = connecting();
         for (at, id) in [(1, "me:1"), (2, "me:2")] {
             let send = Outgoing {
                 channel_id: "town".into(),
@@ -5759,13 +5747,7 @@ mod tests {
             };
             queue::push(engine.store.conn(), &send).unwrap();
         }
-        let connected = ConnectionState::Connected {
-            connection_id: "session".into(),
-        };
-        let connected = Loaded::Ws(WsSignal::State(connected));
-        engine
-            .write_loaded(connected, &mut Dirty::default())
-            .unwrap();
+        write(&mut engine, connected("session"));
         assert_eq!(engine.sending["town"], "me:1");
         engine
     }
@@ -5778,7 +5760,7 @@ mod tests {
             transient: true,
             server_fault: fault,
         };
-        engine.write_loaded(failed, &mut Dirty::default()).unwrap();
+        write(engine, failed);
     }
 
     /// The pause after a failed try is over.
@@ -5786,7 +5768,7 @@ mod tests {
         let drain = Loaded::Drain {
             channel_id: "town".into(),
         };
-        engine.write_loaded(drain, &mut Dirty::default()).unwrap();
+        write(engine, drain);
     }
 
     fn last_error(engine: &Engine, id: &str) -> Option<String> {
@@ -5825,9 +5807,7 @@ mod tests {
             attempt: 1,
             reason: "restart".into(),
         };
-        engine
-            .write_loaded(Loaded::Ws(WsSignal::State(lost)), &mut Dirty::default())
-            .unwrap();
+        write(&mut engine, socket(lost));
         for _ in 0..10 {
             engine.sending.insert("town".into(), "me:1".into());
             fail_send(&mut engine, true);
@@ -5865,16 +5845,9 @@ mod tests {
     async fn a_failed_load_goes_again_once() {
         let waiting = |engine: &Engine| engine.session.as_ref().unwrap().load_waiting;
         let task = |engine: &Engine| engine.session.as_ref().unwrap().load.id();
-        let mut engine = Engine::new(Store::open_in_memory().unwrap());
-        let client = Client::new("http://localhost:8065").unwrap();
-        let connect = Message::Command(Command::Connect { client });
+        let mut engine = connecting();
         let mut dirty = Dirty::default();
-        engine.apply(std::iter::once(connect), &mut dirty).unwrap();
-        let connected = || {
-            Loaded::Ws(WsSignal::State(ConnectionState::Connected {
-                connection_id: "session".into(),
-            }))
-        };
+        let connected = || connected("session");
         // The first load is still running: connecting starts no other.
         let first = task(&engine);
         engine.write_loaded(connected(), &mut dirty).unwrap();
@@ -5899,8 +5872,7 @@ mod tests {
         assert_ne!(third, second);
 
         engine.write_loaded(failed(), &mut dirty).unwrap();
-        let retry = Message::Command(Command::Reconnect);
-        engine.apply(std::iter::once(retry), &mut dirty).unwrap();
+        send(&mut engine, [Command::Reconnect]);
         let fourth = task(&engine);
         assert_ne!(fourth, third);
         assert!(!waiting(&engine));

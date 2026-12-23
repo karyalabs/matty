@@ -2,7 +2,7 @@
 //! same small cache, sends events through the engine, and checks the store
 //! and the change sets.
 
-use crate::common::{ok, on, spawned_over};
+use crate::common::{ME, on, spawned_over};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -15,8 +15,6 @@ use matty_api::ws::{PostUnread, Posted, ThreadReadChanged, WsEvent};
 use matty_store::sidebar::{self, UnreadMode};
 use matty_store::{Store, posts};
 use matty_sync::{ChangeSet, Command};
-
-const ME: &str = "me";
 
 fn post(id: &str, channel: &str, root: &str, user: &str, at: i64) -> Post {
     Post {
@@ -1018,21 +1016,17 @@ mod fetches {
         for mock in mocks {
             mock.mount(&server).await;
         }
-        on("GET", "/api/v4/channels/new")
-            .respond_with(ok(json!({
+        on(&server, "GET", "channels/new")
+            .once(json!({
                 "id": "new", "team_id": "t9", "type": "O", "name": "new",
                 "display_name": "New", "total_msg_count": 1, "total_msg_count_root": 1
-            })))
-            .expect(1)
-            .mount(&server)
+            }))
             .await;
-        on("GET", "/api/v4/channels/new/members/me")
-            .respond_with(ok(json!({
+        on(&server, "GET", "channels/new/members/me")
+            .once(json!({
                 "channel_id": "new", "user_id": ME, "msg_count": 0, "msg_count_root": 0,
                 "mention_count": 0, "notify_props": {"mark_unread": "all"}
-            })))
-            .expect(1)
-            .mount(&server)
+            }))
             .await;
         server
     }

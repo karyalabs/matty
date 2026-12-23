@@ -1,48 +1,42 @@
 //! Browse channels, find people and create a channel (PLAN §3 M1).
 
-use crate::common::{ME, next, ok, on, server, spawned};
+use crate::common::{ME, made, next, on, server, spawned, wait_for};
 use matty_sync::{ChangeSet, Command, Request};
 use serde_json::json;
-use wiremock::ResponseTemplate;
-use wiremock::matchers::{body_json, query_param};
+use wiremock::matchers::body_json;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn browse_people_and_create_answer_with_their_change_sets() {
     let server = server().await;
-    on("GET", "/api/v4/teams/t1/channels").and(query_param("page", "0")).respond_with(ok(json!([
+    on(&server, "GET", "teams/t1/channels?page=0").once(json!([
             {"id": "c1", "team_id": "t1", "type": "O", "name": "c1", "display_name": "C1"},
             {"id": "c2", "team_id": "t1", "type": "O", "name": "design", "display_name": "Design", "purpose": "Pixels"}
-        ]))).expect(1).mount(&server).await;
-    on("POST", "/api/v4/channels/stats/member_count")
+        ])).await;
+    on(&server, "POST", "channels/stats/member_count")
         .and(body_json(json!(["c1", "c2"])))
-        .respond_with(ok(json!({"c1": 4, "c2": 9})))
-        .mount(&server)
+        .answer(json!({"c1": 4, "c2": 9}))
         .await;
     // New message lists the whole server: by default anyone may message
     // anyone (`RestrictDirectMessage` = `any`).
-    on("GET", "/api/v4/users")
-        .and(query_param("active", "true"))
+    on(&server, "GET", "users?active=true")
         .and(wiremock::matchers::query_param_is_missing("in_team"))
-        .respond_with(ok(json!([
+        .answer(json!([
             {"id": "ada", "username": "ada", "first_name": "Ada"}
-        ])))
-        .mount(&server)
+        ]))
         .await;
-    on("POST", "/api/v4/channels")
+    on(&server, "POST", "channels")
         .and(body_json(json!({
             "team_id": "t1", "name": "ship-it", "display_name": "Ship it",
             "purpose": "", "type": "O"
         })))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+        .answer(made(json!({
             "id": "c9", "team_id": "t1", "type": "O", "name": "ship-it", "display_name": "Ship it"
         })))
-        .mount(&server)
         .await;
-    on("GET", format!("/api/v4/channels/c9/members/{ME}"))
-        .respond_with(ok(json!({
+    on(&server, "GET", format!("channels/c9/members/{ME}"))
+        .answer(json!({
             "channel_id": "c9", "user_id": ME, "notify_props": {"mark_unread": "all"}
-        })))
-        .mount(&server)
+        }))
         .await;
 
     let (sync, changes) = spawned(&server);
@@ -51,23 +45,16 @@ async fn browse_people_and_create_answer_with_their_change_sets() {
     sync.send(Command::Browse {
         team_id: "t1".into(),
     });
-    let ChangeSet::Directory {
-        channels, members, ..
-    } = next(&changes, |c| matches!(c, ChangeSet::Directory { .. })).await
-    else {
-        unreachable!()
-    };
+    let (channels, members) = wait_for!(
+        changes, ChangeSet::Directory { channels, members, .. } => (channels, members)
+    );
     assert_eq!(channels.len(), 2);
     assert_eq!(members["c2"], 9);
 
     sync.send(Command::FindPeople {
         team_id: "t1".into(),
     });
-    let ChangeSet::People { users, .. } =
-        next(&changes, |c| matches!(c, ChangeSet::People { .. })).await
-    else {
-        unreachable!()
-    };
+    let users = wait_for!(changes, ChangeSet::People { users, .. } => users);
     assert_eq!(users[0].first_name, "Ada");
 
     sync.send(Request::CreateChannel {
@@ -77,30 +64,25 @@ async fn browse_people_and_create_answer_with_their_change_sets() {
         purpose: String::new(),
         private: false,
     });
-    let ChangeSet::ChannelReady { channel_id } =
-        next(&changes, |c| matches!(c, ChangeSet::ChannelReady { .. })).await
-    else {
-        unreachable!()
-    };
+    let channel_id = wait_for!(changes, ChangeSet::ChannelReady { channel_id } => channel_id);
     assert_eq!(channel_id, "c9");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_search_answers_with_its_posts_and_their_authors_first() {
     let server = server().await;
-    on("POST", "/api/v4/teams/t1/posts/search").and(wiremock::matchers::body_partial_json(json!({"terms": "lunch from:ada", "time_zone_offset": 3600}))).respond_with(ok(json!({
+    on(&server, "POST", "teams/t1/posts/search").and(wiremock::matchers::body_partial_json(json!({"terms": "lunch from:ada", "time_zone_offset": 3600}))).once(json!({
             "order": ["p2", "p1"],
             "posts": {
                 "p1": {"id": "p1", "channel_id": "c1", "user_id": "ada", "create_at": 1, "message": "lunch?"},
                 "p2": {"id": "p2", "channel_id": "c1", "user_id": "ada", "create_at": 2, "message": "lunch!"}
             },
             "matches": {"p1": ["lunch"], "p2": ["lunch"]}
-        }))).expect(1).mount(&server).await;
-    on("POST", "/api/v4/users/ids")
-        .respond_with(ok(json!([
+        })).await;
+    on(&server, "POST", "users/ids")
+        .answer(json!([
             {"id": "ada", "username": "ada", "first_name": "Ada"}
-        ])))
-        .mount(&server)
+        ]))
         .await;
 
     let (sync, changes) = spawned(&server);
@@ -112,35 +94,29 @@ async fn a_search_answers_with_its_posts_and_their_authors_first() {
         page: 0,
         all_teams: false,
     });
-    let ChangeSet::Search { terms, posts, .. } =
-        next(&changes, |c| matches!(c, ChangeSet::Search { .. })).await
-    else {
-        unreachable!()
-    };
+    let (terms, posts) = wait_for!(
+        changes, ChangeSet::Search { terms, posts, .. } => (terms, posts)
+    );
     assert_eq!(terms, "lunch from:ada");
     assert_eq!(
         posts.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
         ["p2", "p1"]
     );
-    let ChangeSet::Users(users) = next(&changes, |c| matches!(c, ChangeSet::Users(_))).await else {
-        unreachable!()
-    };
+    let users = wait_for!(changes, ChangeSet::Users(users) => users);
     assert_eq!(users[0].id, "ada");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_all_teams_search_asks_the_whole_server() {
     let server = server().await;
-    on("POST", "/api/v4/posts/search").and(wiremock::matchers::body_partial_json(json!({"terms": "lunch"}))).respond_with(ok(json!({
+    on(&server, "POST", "posts/search").and(wiremock::matchers::body_partial_json(json!({"terms": "lunch"}))).once(json!({
             "order": ["p1"],
             "posts": {
                 "p1": {"id": "p1", "channel_id": "c9", "user_id": "ada", "create_at": 1, "message": "lunch?"}
             }
-        }))).expect(1).mount(&server).await;
-    on("POST", "/api/v4/files/search")
-        .respond_with(ok(json!({"order": [], "file_infos": {}})))
-        .expect(1)
-        .mount(&server)
+        })).await;
+    on(&server, "POST", "files/search")
+        .once(json!({"order": [], "file_infos": {}}))
         .await;
 
     let (sync, changes) = spawned(&server);
@@ -152,41 +128,31 @@ async fn an_all_teams_search_asks_the_whole_server() {
         page: 0,
         all_teams: true,
     });
-    let ChangeSet::Search { posts, .. } =
-        next(&changes, |c| matches!(c, ChangeSet::Search { .. })).await
-    else {
-        unreachable!()
-    };
+    let posts = wait_for!(changes, ChangeSet::Search { posts, .. } => posts);
     assert_eq!(posts[0].id, "p1");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_channel_lists_its_members_and_admins_and_changes_an_admin() {
     let server = server().await;
-    on("GET", "/api/v4/users")
-        .and(query_param("in_channel", "c1"))
-        .and(query_param("sort", "admin"))
-        .respond_with(ok(json!([
+    on(&server, "GET", "users?in_channel=c1&sort=admin")
+        .answer(json!([
             {"id": "ada", "username": "ada", "first_name": "Ada"},
             {"id": "bob", "username": "bob", "first_name": "Bob"}
-        ])))
-        .mount(&server)
+        ]))
         .await;
-    on("GET", "/api/v4/channels/c1/members")
-        .respond_with(ok(json!([
+    on(&server, "GET", "channels/c1/members")
+        .answer(json!([
             {"channel_id": "c1", "user_id": "ada", "roles": "channel_user channel_admin"},
             {"channel_id": "c1", "user_id": "bob", "roles": "channel_user", "scheme_admin": false},
             {"channel_id": "c1", "user_id": "cy", "roles": "channel_user", "scheme_admin": true}
-        ])))
-        .mount(&server)
+        ]))
         .await;
-    on("PUT", "/api/v4/channels/c1/members/bob/schemeRoles")
+    on(&server, "PUT", "channels/c1/members/bob/schemeRoles")
         .and(body_json(
             json!({"scheme_admin": true, "scheme_user": true}),
         ))
-        .respond_with(ok(json!({"status": "OK"})))
-        .expect(1)
-        .mount(&server)
+        .once(json!({"status": "OK"}))
         .await;
 
     let (sync, changes) = spawned(&server);
@@ -195,11 +161,9 @@ async fn a_channel_lists_its_members_and_admins_and_changes_an_admin() {
     sync.send(Request::ChannelMembers {
         channel_id: "c1".into(),
     });
-    let ChangeSet::ChannelMembers { users, admins, .. } =
-        next(&changes, |c| matches!(c, ChangeSet::ChannelMembers { .. })).await
-    else {
-        unreachable!()
-    };
+    let (users, admins) = wait_for!(
+        changes, ChangeSet::ChannelMembers { users, admins, .. } => (users, admins)
+    );
     assert_eq!(users.len(), 2);
     assert_eq!(&*admins, ["ada".to_owned(), "cy".to_owned()]);
 
@@ -214,14 +178,14 @@ async fn a_channel_lists_its_members_and_admins_and_changes_an_admin() {
 #[tokio::test(flavor = "multi_thread")]
 async fn channel_files_search_the_channel_newest_first() {
     let server = server().await;
-    on("POST", "/api/v4/teams/t1/files/search").and(wiremock::matchers::body_partial_json(json!({"terms": "channel:c1"}))).respond_with(ok(json!({
+    on(&server, "POST", "teams/t1/files/search").and(wiremock::matchers::body_partial_json(json!({"terms": "channel:c1"}))).once(json!({
             "order": ["f1", "f2", "f3"],
             "file_infos": {
                 "f1": {"id": "f1", "channel_id": "c1", "user_id": "ada", "name": "old.png", "create_at": 1},
                 "f2": {"id": "f2", "channel_id": "c1", "user_id": "ada", "name": "new.pdf", "create_at": 3},
                 "f3": {"id": "f3", "channel_id": "c1", "user_id": "ada", "name": "gone.txt", "create_at": 2, "delete_at": 5}
             }
-        }))).expect(1).mount(&server).await;
+        })).await;
 
     let (sync, changes) = spawned(&server);
     next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
@@ -230,11 +194,9 @@ async fn channel_files_search_the_channel_newest_first() {
         team_id: "t1".into(),
         channel_id: "c1".into(),
     });
-    let ChangeSet::ChannelFiles { channel_id, files } =
-        next(&changes, |c| matches!(c, ChangeSet::ChannelFiles { .. })).await
-    else {
-        unreachable!()
-    };
+    let (channel_id, files) = wait_for!(
+        changes, ChangeSet::ChannelFiles { channel_id, files } => (channel_id, files)
+    );
     assert_eq!(channel_id, "c1");
     let names: Vec<_> = files.iter().map(|file| file.name.as_str()).collect();
     assert_eq!(names, ["new.pdf", "old.png"]);
@@ -243,14 +205,10 @@ async fn channel_files_search_the_channel_newest_first() {
 #[tokio::test(flavor = "multi_thread")]
 async fn add_members_offers_the_team_people_not_in_the_channel() {
     let server = server().await;
-    on("GET", "/api/v4/users")
-        .and(query_param("in_team", "t1"))
-        .and(query_param("not_in_channel", "c1"))
-        .respond_with(ok(json!([
+    on(&server, "GET", "users?in_team=t1&not_in_channel=c1")
+        .once(json!([
             {"id": "bo", "username": "bo", "first_name": "Bo"}
-        ])))
-        .expect(1)
-        .mount(&server)
+        ]))
         .await;
 
     let (sync, changes) = spawned(&server);
@@ -261,11 +219,9 @@ async fn add_members_offers_the_team_people_not_in_the_channel() {
         channel_id: "c1".into(),
         group_constrained: false,
     });
-    let ChangeSet::NonMembers { channel_id, users } =
-        next(&changes, |c| matches!(c, ChangeSet::NonMembers { .. })).await
-    else {
-        unreachable!()
-    };
+    let (channel_id, users) = wait_for!(
+        changes, ChangeSet::NonMembers { channel_id, users } => (channel_id, users)
+    );
     assert_eq!(channel_id, "c1");
     assert_eq!(users[0].first_name, "Bo");
 }
@@ -273,21 +229,19 @@ async fn add_members_offers_the_team_people_not_in_the_channel() {
 #[tokio::test(flavor = "multi_thread")]
 async fn browse_lists_archived_channels_without_counting_their_members() {
     let server = server().await;
-    on("GET", "/api/v4/teams/t1/channels")
-        .respond_with(ok(json!([
+    on(&server, "GET", "teams/t1/channels")
+        .answer(json!([
             {"id": "c1", "team_id": "t1", "type": "O", "name": "c1", "display_name": "C1"}
-        ])))
-        .mount(&server)
+        ]))
         .await;
-    on("GET", "/api/v4/teams/t1/channels/deleted").respond_with(ok(json!([
+    on(&server, "GET", "teams/t1/channels/deleted").answer(json!([
             {"id": "old", "team_id": "t1", "type": "O", "name": "old", "display_name": "Old", "delete_at": 5}
-        ]))).mount(&server).await;
+        ])).await;
     // The server refuses a count that names an archived channel the user
     // isn't in, so asking for one emptied Browse.
-    on("POST", "/api/v4/channels/stats/member_count")
+    on(&server, "POST", "channels/stats/member_count")
         .and(body_json(json!(["c1"])))
-        .respond_with(ok(json!({"c1": 4})))
-        .mount(&server)
+        .answer(json!({"c1": 4}))
         .await;
 
     let (sync, changes) = spawned(&server);
@@ -296,12 +250,9 @@ async fn browse_lists_archived_channels_without_counting_their_members() {
     sync.send(Command::Browse {
         team_id: "t1".into(),
     });
-    let ChangeSet::Directory {
-        channels, members, ..
-    } = next(&changes, |c| matches!(c, ChangeSet::Directory { .. })).await
-    else {
-        unreachable!()
-    };
+    let (channels, members) = wait_for!(
+        changes, ChangeSet::Directory { channels, members, .. } => (channels, members)
+    );
     assert_eq!(channels.len(), 2);
     assert_eq!(members["c1"], 4);
 }

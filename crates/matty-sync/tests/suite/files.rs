@@ -1,6 +1,9 @@
 //! Files: uploads ahead of the post that carries them, and thumbnails.
 
-use crate::common::{self, connect, connected, next, ok, on, server, server_slow_account, spawned};
+use crate::common::{
+    self, connect, connected, made, next, on, refused, request, server, server_slow_account,
+    spawned, wait_for,
+};
 use matty_sync::{ChangeSet, Command, ImageSize, Picture, UploadState};
 use serde_json::json;
 use wiremock::ResponseTemplate;
@@ -8,17 +11,16 @@ use wiremock::ResponseTemplate;
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upload_reports_progress_then_its_file_id() {
     let server = server().await;
-    on("POST", "/api/v4/files")
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+    request("POST", "files")
+        .respond_with(made(json!({
             "file_infos": [{"id": "f1", "name": "notes.txt", "size": 200000}],
             "client_ids": ["u1"]
         })))
         .up_to_n_times(1)
         .mount(&server)
         .await;
-    on("POST", "/api/v4/files")
-        .respond_with(ResponseTemplate::new(413))
-        .mount(&server)
+    on(&server, "POST", "files")
+        .answer(ResponseTemplate::new(413))
         .await;
 
     let (sync, changes) = connected(&server).await;
@@ -74,10 +76,10 @@ async fn an_upload_reports_progress_then_its_file_id() {
         file_name: "huge.bin".into(),
         bytes: vec![0; 10],
     });
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Upload { upload_id, state: UploadState::Failed(_) } if upload_id == "u2")
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::Upload { upload_id, state: UploadState::Failed(_) }
+            if upload_id == "u2"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -85,38 +87,30 @@ async fn a_thumbnail_comes_from_the_server_once_then_the_cache() {
     use matty_sync::Connection;
 
     let server = server().await;
-    on("GET", "/api/v4/files/f1/thumbnail")
-        .respond_with(
+    on(&server, "GET", "files/f1/thumbnail")
+        .answer(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "image/jpeg")
                 .set_body_bytes(b"jpeg".to_vec()),
         )
-        .mount(&server)
         .await;
     let dir = tempfile::tempdir().unwrap();
     let sync =
         matty_sync::spawn_at(dir.path().join("db.sqlite"), Some(dir.path().join("media"))).unwrap();
     let changes = sync.subscribe();
     sync.send(connect(&server));
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Connection(Connection::Loaded))
-    })
-    .await;
+    wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
 
     for _ in 0..2 {
         sync.send(Command::LoadImage {
             file_id: "f1".into(),
             size: ImageSize::Thumbnail,
         });
-        let ChangeSet::Image {
-            file_id,
-            size,
-            bytes,
-            content_type,
-        } = next(&changes, |c| matches!(c, ChangeSet::Image { .. })).await
-        else {
-            unreachable!()
-        };
+        let (file_id, size, bytes, content_type) = wait_for!(
+            changes,
+            ChangeSet::Image { file_id, size, bytes, content_type }
+                => (file_id, size, bytes, content_type)
+        );
         assert_eq!(
             (file_id.as_str(), &*bytes, content_type.as_str()),
             ("f1", &b"jpeg"[..], "image/jpeg")
@@ -136,9 +130,8 @@ async fn a_download_lands_in_the_folder_with_the_servers_bytes() {
     use matty_sync::DownloadState;
 
     let server = server().await;
-    on("GET", "/api/v4/files/f1")
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"%PDF-1.7 notes".to_vec()))
-        .mount(&server)
+    on(&server, "GET", "files/f1")
+        .answer(ResponseTemplate::new(200).set_body_bytes(b"%PDF-1.7 notes".to_vec()))
         .await;
     let (sync, changes) = connected(&server).await;
     let folder = tempfile::tempdir().unwrap();
@@ -149,11 +142,9 @@ async fn a_download_lands_in_the_folder_with_the_servers_bytes() {
         folder: folder.path().to_path_buf(),
         name: "notes.pdf".into(),
     });
-    let ChangeSet::Download { file_id, state } =
-        next(&changes, |c| matches!(c, ChangeSet::Download { .. })).await
-    else {
-        unreachable!()
-    };
+    let (file_id, state) = wait_for!(
+        changes, ChangeSet::Download { file_id, state } => (file_id, state)
+    );
     // Progress comes first, counting up to the whole file.
     assert_eq!(file_id, "f1");
     assert_eq!(
@@ -197,13 +188,12 @@ async fn a_failed_download_says_why_and_leaves_nothing_behind() {
     use matty_sync::DownloadState;
 
     let server = server().await;
-    on("GET", "/api/v4/files/f2")
-        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
-            "id": "app.file_info.get.app_error",
-            "message": "Unable to get the file.",
-            "status_code": 404
-        })))
-        .mount(&server)
+    on(&server, "GET", "files/f2")
+        .answer(refused(
+            404,
+            "app.file_info.get.app_error",
+            "Unable to get the file.",
+        ))
         .await;
     let (sync, changes) = connected(&server).await;
     let folder = tempfile::tempdir().unwrap();
@@ -212,11 +202,9 @@ async fn a_failed_download_says_why_and_leaves_nothing_behind() {
         folder: folder.path().to_path_buf(),
         name: "gone.pdf".into(),
     });
-    let ChangeSet::Download { file_id, state } =
-        next(&changes, |c| matches!(c, ChangeSet::Download { .. })).await
-    else {
-        unreachable!()
-    };
+    let (file_id, state) = wait_for!(
+        changes, ChangeSet::Download { file_id, state } => (file_id, state)
+    );
     assert_eq!(file_id, "f2");
     assert!(
         matches!(&state, DownloadState::Failed(why) if why == "It's no longer there."),
@@ -231,35 +219,28 @@ async fn an_outside_image_is_fetched_directly_once_then_cached() {
 
     let server = server().await;
     let outside = wiremock::MockServer::start().await;
-    on("GET", "/og.png")
-        .respond_with(
+    on(&outside, "GET", "/og.png")
+        .answer(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "image/png")
                 .set_body_bytes(b"png".to_vec()),
         )
-        .mount(&outside)
         .await;
     let dir = tempfile::tempdir().unwrap();
     let sync =
         matty_sync::spawn_at(dir.path().join("db.sqlite"), Some(dir.path().join("media"))).unwrap();
     let changes = sync.subscribe();
     sync.send(connect(&server));
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Connection(Connection::Loaded))
-    })
-    .await;
+    wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
 
     let url = format!("{}/og.png", outside.uri());
     for _ in 0..2 {
         sync.send(Command::LoadRemoteImage { url: url.clone() });
-        let ChangeSet::RemoteImage {
-            url: answered,
-            bytes,
-            content_type,
-        } = next(&changes, |c| matches!(c, ChangeSet::RemoteImage { .. })).await
-        else {
-            unreachable!()
-        };
+        let (answered, bytes, content_type) = wait_for!(
+            changes,
+            ChangeSet::RemoteImage { url: answered, bytes, content_type }
+                => (answered, bytes, content_type)
+        );
         assert_eq!(
             (answered.as_str(), &*bytes, content_type.as_str()),
             (url.as_str(), &b"png"[..], "image/png")
@@ -282,33 +263,24 @@ async fn with_the_image_proxy_on_an_outside_image_comes_through_the_server() {
     let server = common::server_with_config(json!({"HasImageProxy": "true"})).await;
     let outside = wiremock::MockServer::start().await;
     let url = format!("{}/og.png", outside.uri());
-    on("GET", "/api/v4/image")
+    on(&server, "GET", "image")
         .and(wiremock::matchers::query_param("url", url.as_str()))
         .and(wiremock::matchers::header("authorization", "Bearer token"))
-        .respond_with(
+        .once(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "image/png")
                 .set_body_bytes(b"proxied".to_vec()),
         )
-        .expect(1)
-        .mount(&server)
         .await;
     let dir = tempfile::tempdir().unwrap();
     let sync =
         matty_sync::spawn_at(dir.path().join("db.sqlite"), Some(dir.path().join("media"))).unwrap();
     let changes = sync.subscribe();
     sync.send(connect(&server));
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Connection(Connection::Loaded))
-    })
-    .await;
+    wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
 
     sync.send(Command::LoadRemoteImage { url: url.clone() });
-    let ChangeSet::RemoteImage { bytes, .. } =
-        next(&changes, |c| matches!(c, ChangeSet::RemoteImage { .. })).await
-    else {
-        unreachable!()
-    };
+    let bytes = wait_for!(changes, ChangeSet::RemoteImage { bytes, .. } => bytes);
     assert_eq!(&*bytes, b"proxied");
     // The outside host never hears from Matty.
     assert!(outside.received_requests().await.unwrap().is_empty());
@@ -319,17 +291,15 @@ async fn a_profile_picture_is_fetched_once_per_version_and_kept() {
     use matty_sync::Connection;
 
     let server = server().await;
-    on("GET", "/api/v4/users/u2/image")
-        .respond_with(
+    on(&server, "GET", "users/u2/image")
+        .answer(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "image/png")
                 .set_body_bytes(b"\x89PNGface".to_vec()),
         )
-        .mount(&server)
         .await;
-    on("GET", "/api/v4/users/gone/image")
-        .respond_with(ResponseTemplate::new(404))
-        .mount(&server)
+    on(&server, "GET", "users/gone/image")
+        .answer(ResponseTemplate::new(404))
         .await;
     let dir = tempfile::tempdir().unwrap();
     let media = dir.path().join("media");
@@ -351,10 +321,7 @@ async fn a_profile_picture_is_fetched_once_per_version_and_kept() {
         let sync = matty_sync::spawn_at(dir.path().join("db.sqlite"), Some(media.clone())).unwrap();
         let changes = sync.subscribe();
         connect(&sync);
-        next(&changes, |c| {
-            matches!(c, ChangeSet::Connection(Connection::Loaded))
-        })
-        .await;
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
         for _ in 0..2 {
             sync.send(avatar("u2", 10));
             let (user_id, version, image) = answer(&changes).await;
@@ -392,32 +359,26 @@ type Answer = (String, i64, Option<(std::sync::Arc<[u8]>, String)>);
 
 /// The next picture answer.
 async fn answer(changes: &async_channel::Receiver<ChangeSet>) -> Answer {
-    let ChangeSet::Picture {
-        id, version, image, ..
-    } = next(changes, |c| matches!(c, ChangeSet::Picture { .. })).await
-    else {
-        unreachable!()
-    };
+    let (id, version, image) = wait_for!(
+        changes, ChangeSet::Picture { id, version, image, .. } => (id, version, image)
+    );
     (id, version, image)
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn emoji_images_and_team_icons_are_fetched_once_per_version_and_kept() {
     let server = common::server_with_config(json!({"EnableCustomEmoji": "true"})).await;
-    on("GET", "/api/v4/emoji")
-        .respond_with(ok(json!([
+    on(&server, "GET", "emoji")
+        .instead(json!([
             {"id": "e1", "name": "partyparrot", "creator_id": "u2", "update_at": 5}
-        ])))
-        .with_priority(1)
-        .mount(&server)
+        ]))
         .await;
     for (route, body) in [
         ("/api/v4/emoji/e1/image", &b"GIF89aparrot"[..]),
         ("/api/v4/teams/t1/image", &b"\x89PNGteam"[..]),
     ] {
-        on("GET", route)
-            .respond_with(ResponseTemplate::new(200).set_body_bytes(body.to_vec()))
-            .mount(&server)
+        on(&server, "GET", route)
+            .answer(ResponseTemplate::new(200).set_body_bytes(body.to_vec()))
             .await;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -443,14 +404,7 @@ async fn emoji_images_and_team_icons_are_fetched_once_per_version_and_kept() {
         let changes = sync.subscribe();
         sync.send(connect(&server));
         // The emoji list reaches the app, so it can map names to ids.
-        let ChangeSet::CustomEmoji(emoji) = next(
-            &changes,
-            |c| matches!(c, ChangeSet::CustomEmoji(emoji) if !emoji.is_empty()),
-        )
-        .await
-        else {
-            unreachable!()
-        };
+        let emoji = wait_for!(changes, ChangeSet::CustomEmoji(emoji) if !emoji.is_empty() => emoji);
         assert_eq!(
             (emoji[0].id.as_str(), emoji[0].name.as_str()),
             ("e1", "partyparrot")
@@ -504,21 +458,19 @@ async fn emoji_images_and_team_icons_are_fetched_once_per_version_and_kept() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_image_without_a_preview_loads_the_file_itself() {
     let server = server().await;
-    on("GET", "/api/v4/files/f1/preview")
-        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
-            "id": "api.file.get_file_preview.no_preview.app_error",
-            "message": "File doesn't have a preview image.",
-            "status_code": 400
-        })))
-        .mount(&server)
+    on(&server, "GET", "files/f1/preview")
+        .answer(refused(
+            400,
+            "api.file.get_file_preview.no_preview.app_error",
+            "File doesn't have a preview image.",
+        ))
         .await;
-    on("GET", "/api/v4/files/f1")
-        .respond_with(
+    on(&server, "GET", "files/f1")
+        .answer(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "image/png")
                 .set_body_bytes(b"png".to_vec()),
         )
-        .mount(&server)
         .await;
     let (sync, changes) = connected(&server).await;
 
@@ -526,24 +478,18 @@ async fn an_image_without_a_preview_loads_the_file_itself() {
         file_id: "f1".into(),
         size: ImageSize::Preview,
     });
-    let ChangeSet::Image { size, bytes, .. } =
-        next(&changes, |c| matches!(c, ChangeSet::Image { .. })).await
-    else {
-        unreachable!()
-    };
+    let (size, bytes) = wait_for!(changes, ChangeSet::Image { size, bytes, .. } => (size, bytes));
     assert_eq!((size, &*bytes), (ImageSize::Preview, &b"png"[..]));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_image_the_server_will_not_give_is_reported_missing() {
     let server = server().await;
-    on("GET", "/api/v4/files/f1/preview")
-        .respond_with(ResponseTemplate::new(404))
-        .mount(&server)
+    on(&server, "GET", "files/f1/preview")
+        .answer(ResponseTemplate::new(404))
         .await;
-    on("GET", "/api/v4/files/f1")
-        .respond_with(ResponseTemplate::new(404))
-        .mount(&server)
+    on(&server, "GET", "files/f1")
+        .answer(ResponseTemplate::new(404))
         .await;
     let (sync, changes) = connected(&server).await;
 
@@ -551,11 +497,9 @@ async fn an_image_the_server_will_not_give_is_reported_missing() {
         file_id: "f1".into(),
         size: ImageSize::Preview,
     });
-    let ChangeSet::ImageMissing { file_id, size } =
-        next(&changes, |c| matches!(c, ChangeSet::ImageMissing { .. })).await
-    else {
-        unreachable!()
-    };
+    let (file_id, size) = wait_for!(
+        changes, ChangeSet::ImageMissing { file_id, size } => (file_id, size)
+    );
     assert_eq!((file_id.as_str(), size), ("f1", ImageSize::Preview));
 }
 
@@ -564,23 +508,20 @@ async fn an_image_the_server_will_not_give_is_reported_missing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_image_asked_for_before_the_account_loads_still_comes() {
     let server = server_slow_account(std::time::Duration::from_millis(500)).await;
-    on("GET", "/api/v4/files/f1/preview")
-        .respond_with(
+    on(&server, "GET", "files/f1/preview")
+        .answer(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "image/png")
                 .set_body_bytes(b"png".to_vec()),
         )
-        .mount(&server)
         .await;
     let (sync, changes) = spawned(&server);
     sync.send(Command::LoadImage {
         file_id: "f1".into(),
         size: ImageSize::Preview,
     });
-    let ChangeSet::Image { file_id, bytes, .. } =
-        next(&changes, |c| matches!(c, ChangeSet::Image { .. })).await
-    else {
-        unreachable!()
-    };
+    let (file_id, bytes) = wait_for!(
+        changes, ChangeSet::Image { file_id, bytes, .. } => (file_id, bytes)
+    );
     assert_eq!((file_id.as_str(), &*bytes), ("f1", &b"png"[..]));
 }

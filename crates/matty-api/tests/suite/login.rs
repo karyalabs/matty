@@ -1,6 +1,6 @@
 //! Sign-in endpoints against a mock server.
 
-use crate::common::{ok, on};
+use crate::common::{ok, on, refused};
 use matty_api::{ApiError, Client, Credentials};
 use serde_json::{Value, json};
 use wiremock::matchers::{body_partial_json, header};
@@ -22,22 +22,20 @@ fn credentials() -> Credentials {
 #[tokio::test]
 async fn login_takes_the_token_from_the_header() {
     let server = MockServer::start().await;
-    on("POST", "/api/v4/users/login")
+    on(&server, "POST", "users/login")
         .and(body_partial_json(
             json!({"login_id": "arya", "password": "hunter2", "device_id": "apple:matty-test"}),
         ))
-        .respond_with(
+        .answer(
             ResponseTemplate::new(200)
                 .insert_header("Token", "session-from-header")
                 // A token in the body must never be used.
                 .set_body_json(json!({"id": "u1", "username": "arya", "token": "not-this"})),
         )
-        .mount(&server)
         .await;
-    on("GET", "/api/v4/users/me")
+    on(&server, "GET", "users/me")
         .and(header("authorization", "Bearer session-from-header"))
-        .respond_with(ok(user()))
-        .mount(&server)
+        .answer(ok(user()))
         .await;
 
     let signed_in = Client::new(server.uri())
@@ -53,13 +51,12 @@ async fn login_takes_the_token_from_the_header() {
 #[tokio::test]
 async fn mfa_is_detected_by_error_id_not_status() {
     let server = MockServer::start().await;
-    on("POST", "/api/v4/users/login")
-        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
-            "id": "mfa.validate_token.authenticate.app_error",
-            "message": "Invalid MFA token.",
-            "status_code": 401
-        })))
-        .mount(&server)
+    on(&server, "POST", "users/login")
+        .answer(refused(
+            401,
+            "mfa.validate_token.authenticate.app_error",
+            "Invalid MFA token.",
+        ))
         .await;
     let error = Client::new(server.uri())
         .unwrap()
@@ -72,14 +69,13 @@ async fn mfa_is_detected_by_error_id_not_status() {
 #[tokio::test]
 async fn a_wrong_mfa_code_also_asks_for_the_code() {
     let server = MockServer::start().await;
-    on("POST", "/api/v4/users/login")
+    on(&server, "POST", "users/login")
         .and(body_partial_json(json!({"token": "000000"})))
-        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
-            "id": "api.user.check_user_mfa.bad_code.app_error",
-            "message": "Invalid MFA token.",
-            "status_code": 401
-        })))
-        .mount(&server)
+        .answer(refused(
+            401,
+            "api.user.check_user_mfa.bad_code.app_error",
+            "Invalid MFA token.",
+        ))
         .await;
     let credentials = Credentials {
         mfa_token: Some("000000".into()),
@@ -96,13 +92,12 @@ async fn a_wrong_mfa_code_also_asks_for_the_code() {
 #[tokio::test]
 async fn other_login_errors_pass_through() {
     let server = MockServer::start().await;
-    on("POST", "/api/v4/users/login")
-        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
-            "id": "api.user.login.invalid_credentials_email_username",
-            "message": "Enter a valid email or username and/or password.",
-            "status_code": 401
-        })))
-        .mount(&server)
+    on(&server, "POST", "users/login")
+        .answer(refused(
+            401,
+            "api.user.login.invalid_credentials_email_username",
+            "Enter a valid email or username and/or password.",
+        ))
         .await;
     let error = Client::new(server.uri())
         .unwrap()
@@ -117,13 +112,12 @@ async fn other_login_errors_pass_through() {
 
 async fn login_body(ldap_only: bool, mfa: Option<&str>) -> Value {
     let server = MockServer::start().await;
-    on("POST", "/api/v4/users/login")
-        .respond_with(
+    on(&server, "POST", "users/login")
+        .answer(
             ResponseTemplate::new(200)
                 .insert_header("Token", "t")
                 .set_body_json(user()),
         )
-        .mount(&server)
         .await;
     let credentials = Credentials {
         ldap_only,
@@ -152,22 +146,19 @@ async fn ldap_only_is_sent_only_when_asked() {
 #[tokio::test]
 async fn desktop_token_and_logout() {
     let server = MockServer::start().await;
-    on("POST", "/api/v4/users/login/desktop_token")
+    on(&server, "POST", "users/login/desktop_token")
         .and(body_partial_json(
             json!({"token": "server-token", "device_id": "d1"}),
         ))
-        .respond_with(
+        .answer(
             ResponseTemplate::new(200)
                 .insert_header("Token", "sso-session")
                 .set_body_json(user()),
         )
-        .mount(&server)
         .await;
-    on("POST", "/api/v4/users/logout")
+    on(&server, "POST", "users/logout")
         .and(header("authorization", "Bearer sso-session"))
-        .respond_with(ok(json!({"status": "OK"})))
-        .expect(1)
-        .mount(&server)
+        .once(json!({"status": "OK"}))
         .await;
     let client = Client::new(server.uri()).unwrap();
     let signed_in = client
@@ -180,19 +171,16 @@ async fn desktop_token_and_logout() {
 #[tokio::test]
 async fn personal_access_token_and_sessions() {
     let server = MockServer::start().await;
-    on("GET", "/api/v4/users/me")
+    on(&server, "GET", "users/me")
         .and(header("authorization", "Bearer pat"))
-        .respond_with(ok(user()))
-        .mount(&server)
+        .answer(ok(user()))
         .await;
-    on("GET", "/api/v4/users/u1/sessions").respond_with(ok(json!([
+    on(&server, "GET", "users/u1/sessions").answer(json!([
             {"id": "s1", "device_id": "matty-test", "create_at": 1, "expires_at": 0, "last_activity_at": 2, "token": "never-read"}
-        ]))).mount(&server).await;
-    on("POST", "/api/v4/users/u1/sessions/revoke")
+        ])).await;
+    on(&server, "POST", "users/u1/sessions/revoke")
         .and(body_partial_json(json!({"session_id": "s1"})))
-        .respond_with(ok(json!({"status": "OK"})))
-        .expect(1)
-        .mount(&server)
+        .once(json!({"status": "OK"}))
         .await;
     let signed_in = Client::new(server.uri())
         .unwrap()

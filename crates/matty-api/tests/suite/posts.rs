@@ -2,7 +2,7 @@
 //! seeded Mattermost 10.5 dev server (`scripts/record-fixtures.py`), and the
 //! endpoints send the queries and bodies the server expects.
 
-use crate::common::{fixture, ok, on};
+use crate::common::{fixture, made, ok, on, recorded, refused};
 use matty_api::{
     Client, Direction, NewPost, PostPatch, PostsQuery, ThreadQuery, ThreadsQuery,
     models::{
@@ -11,9 +11,7 @@ use matty_api::{
     },
 };
 use serde_json::{Value, json};
-use wiremock::matchers::{
-    body_json, body_partial_json, header, query_param, query_param_is_missing,
-};
+use wiremock::matchers::{body_json, body_partial_json, header, query_param_is_missing};
 use wiremock::{MockServer, ResponseTemplate};
 
 #[test]
@@ -250,21 +248,16 @@ fn writes_and_read_state_decode() {
 async fn channel_posts_sends_paging_or_since() {
     let server = MockServer::start().await;
     let list: Value = fixture("channel_posts");
-    on("GET", "/api/v4/channels/c1/posts")
-        .and(query_param("before", "p9"))
-        .and(query_param("per_page", "60"))
-        .and(query_param("page", "0"))
-        .and(query_param("collapsedThreads", "true"))
-        .respond_with(ok(&list))
-        .expect(1)
-        .mount(&server)
-        .await;
-    on("GET", "/api/v4/channels/c1/posts")
-        .and(query_param("since", "1700000000000"))
+    on(
+        &server,
+        "GET",
+        "channels/c1/posts?before=p9&per_page=60&page=0&collapsedThreads=true",
+    )
+    .once(ok(&list))
+    .await;
+    on(&server, "GET", "channels/c1/posts?since=1700000000000")
         .and(query_param_is_missing("per_page"))
-        .respond_with(ok(&list))
-        .expect(1)
-        .mount(&server)
+        .once(ok(&list))
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("t");
     let page = client
@@ -281,24 +274,20 @@ async fn channel_posts_sends_paging_or_since() {
 #[tokio::test]
 async fn thread_and_threads_queries() {
     let server = MockServer::start().await;
-    on("GET", "/api/v4/posts/r1/thread")
-        .and(query_param("perPage", "50"))
-        .and(query_param("direction", "up"))
-        .and(query_param("fromCreateAt", "123"))
-        .and(query_param("fromPost", "p5"))
-        .respond_with(ok(fixture::<Value>("post_thread")))
-        .expect(1)
-        .mount(&server)
-        .await;
-    on("GET", "/api/v4/users/u1/teams/t1/threads")
-        .and(query_param("since", "99"))
-        .and(query_param("unread", "true"))
-        .and(query_param("pageSize", "25"))
-        .and(query_param("extended", "true"))
-        .respond_with(ok(fixture::<Value>("user_threads_unread")))
-        .expect(1)
-        .mount(&server)
-        .await;
+    on(
+        &server,
+        "GET",
+        "posts/r1/thread?perPage=50&direction=up&fromCreateAt=123&fromPost=p5",
+    )
+    .once(recorded("post_thread"))
+    .await;
+    on(
+        &server,
+        "GET",
+        "users/u1/teams/t1/threads?since=99&unread=true&pageSize=25&extended=true",
+    )
+    .once(recorded("user_threads_unread"))
+    .await;
     let client = Client::new(server.uri()).unwrap().with_token("t");
     client
         .post_thread("r1", &ThreadQuery::from("p5", 123, Direction::Up, 50))
@@ -318,58 +307,45 @@ async fn thread_and_threads_queries() {
 async fn writes_send_the_expected_bodies() {
     let server = MockServer::start().await;
     let created: Value = fixture("post_created");
-    on("POST", "/api/v4/posts")
+    on(&server, "POST", "posts")
         .and(body_json(json!({
             "channel_id": "c1",
             "message": "hi",
             "root_id": "r1",
             "pending_post_id": "u1:1700000000000",
         })))
-        .respond_with(ResponseTemplate::new(201).set_body_json(&created))
-        .expect(1)
-        .mount(&server)
+        .once(made(&created))
         .await;
-    on("PUT", "/api/v4/posts/p1/patch")
+    on(&server, "PUT", "posts/p1/patch")
         .and(body_json(json!({"message": "edited"})))
-        .respond_with(ok(fixture::<Value>("post_patched")))
-        .expect(1)
-        .mount(&server)
+        .once(recorded("post_patched"))
         .await;
-    on("DELETE", "/api/v4/posts/p1")
-        .respond_with(ok(fixture::<Value>("status_ok")))
-        .expect(1)
-        .mount(&server)
+    on(&server, "DELETE", "posts/p1")
+        .once(recorded("status_ok"))
         .await;
-    on("POST", "/api/v4/channels/members/me/view")
+    on(&server, "POST", "channels/members/me/view")
         .and(body_json(json!({
             "channel_id": "c1",
             "prev_channel_id": "c0",
             "collapsed_threads_supported": true,
         })))
-        .respond_with(ok(fixture::<Value>("channel_viewed")))
-        .expect(1)
-        .mount(&server)
+        .once(recorded("channel_viewed"))
         .await;
-    on("POST", "/api/v4/users/u1/posts/p1/set_unread")
+    on(&server, "POST", "users/u1/posts/p1/set_unread")
         .and(body_json(json!({"collapsed_threads_supported": true})))
-        .respond_with(ok(fixture::<Value>("channel_unread_at")))
-        .expect(1)
-        .mount(&server)
+        .once(recorded("channel_unread_at"))
         .await;
     for verb in ["PUT", "DELETE"] {
-        on(verb, "/api/v4/users/u1/teams/t1/threads/r1/following")
-            .respond_with(ok(fixture::<Value>("status_ok")))
-            .expect(1)
-            .mount(&server)
+        on(&server, verb, "users/u1/teams/t1/threads/r1/following")
+            .once(recorded("status_ok"))
             .await;
     }
     on(
+        &server,
         "PUT",
-        "/api/v4/users/u1/teams/t1/threads/r1/read/1700000000000",
+        "users/u1/teams/t1/threads/r1/read/1700000000000",
     )
-    .respond_with(ok(fixture::<Value>("thread_read")))
-    .expect(1)
-    .mount(&server)
+    .once(recorded("thread_read"))
     .await;
 
     let client = Client::new(server.uri()).unwrap().with_token("t");
@@ -397,48 +373,38 @@ async fn writes_send_the_expected_bodies() {
 #[tokio::test]
 async fn reactions_and_drafts_send_the_expected_requests() {
     let server = MockServer::start().await;
-    on("POST", "/api/v4/reactions")
+    on(&server, "POST", "reactions")
         .and(body_json(
             json!({"user_id": "u1", "post_id": "p1", "emoji_name": "+1"}),
         ))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+        .once(made(json!({
             "user_id": "u1", "post_id": "p1", "emoji_name": "+1", "create_at": 5,
             "update_at": 5, "delete_at": 0, "remote_id": "", "channel_id": "c1",
         })))
-        .expect(1)
-        .mount(&server)
         .await;
-    on("DELETE", "/api/v4/users/u1/posts/p1/reactions/+1")
-        .respond_with(ok(fixture::<Value>("status_ok")))
-        .expect(1)
-        .mount(&server)
+    on(&server, "DELETE", "users/u1/posts/p1/reactions/+1")
+        .once(recorded("status_ok"))
         .await;
     // Draft writes name the WebSocket connection, so the server leaves
     // their events off it.
-    on("POST", "/api/v4/drafts")
+    on(&server, "POST", "drafts")
         .and(header("connection-id", "conn-1"))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+        .once(made(json!({
             "create_at": 1, "update_at": 2, "delete_at": 0, "user_id": "u1",
             "channel_id": "c1", "root_id": "", "message": "draft", "props": {},
             "metadata": {},
         })))
-        .expect(1)
-        .mount(&server)
         .await;
-    on("GET", "/api/v4/users/u1/teams/t1/drafts")
-        .respond_with(ResponseTemplate::new(200).set_body_string("null"))
-        .expect(1)
-        .mount(&server)
+    on(&server, "GET", "users/u1/teams/t1/drafts")
+        .once(ResponseTemplate::new(200).set_body_string("null"))
         .await;
     for at in [
         "/api/v4/users/u1/channels/c1/drafts",
         "/api/v4/users/u1/channels/c1/drafts/r1",
     ] {
-        on("DELETE", at)
+        on(&server, "DELETE", at)
             .and(header("connection-id", "conn-1"))
-            .respond_with(ok(fixture::<Value>("status_ok")))
-            .expect(1)
-            .mount(&server)
+            .once(recorded("status_ok"))
             .await;
     }
 
@@ -464,25 +430,20 @@ async fn reactions_and_drafts_send_the_expected_requests() {
 #[tokio::test]
 async fn post_actions_send_the_choice_and_the_cookie() {
     let server = MockServer::start().await;
-    on("POST", "/api/v4/posts/p1/actions/approve")
+    on(&server, "POST", "posts/p1/actions/approve")
         .and(body_json(json!({ "cookie": "sealed" })))
-        .respond_with(ok(json!({ "status": "OK", "trigger_id": "" })))
-        .expect(1)
-        .mount(&server)
+        .once(json!({ "status": "OK", "trigger_id": "" }))
         .await;
-    on("POST", "/api/v4/posts/p1/actions/region")
+    on(&server, "POST", "posts/p1/actions/region")
         .and(body_json(json!({ "selected_option": "us-east-1" })))
-        .respond_with(ok(json!({ "status": "OK" })))
-        .expect(1)
-        .mount(&server)
+        .once(json!({ "status": "OK" }))
         .await;
-    on("POST", "/api/v4/posts/p1/actions/gone")
-        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
-            "id": "api.post.do_action.action_integration.app_error",
-            "message": "Action integration error.",
-            "status_code": 400
-        })))
-        .mount(&server)
+    on(&server, "POST", "posts/p1/actions/gone")
+        .answer(refused(
+            400,
+            "api.post.do_action.action_integration.app_error",
+            "Action integration error.",
+        ))
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("t");
     let answer = client
@@ -508,7 +469,7 @@ async fn post_actions_send_the_choice_and_the_cookie() {
 async fn dialogs_submit_their_values_and_read_the_integrations_errors() {
     use matty_api::models::{SubmitDialogRequest, SubmitDialogResponse};
     let server = MockServer::start().await;
-    on("POST", "/api/v4/actions/dialogs/submit")
+    on(&server, "POST", "actions/dialogs/submit")
         .and(body_json(json!({
             "type": "dialog_submission",
             "url": "https://hook.example.com/dialog",
@@ -520,26 +481,20 @@ async fn dialogs_submit_their_values_and_read_the_integrations_errors() {
             "submission": {"reason": "hi", "notify": true},
             "cancelled": false
         })))
-        .respond_with(ok(json!({
+        .once(json!({
             "error": "Not now.",
             "errors": {"reason": "Say more."}
-        })))
-        .expect(1)
-        .mount(&server)
+        }))
         .await;
-    on("POST", "/api/v4/actions/dialogs/submit")
+    on(&server, "POST", "actions/dialogs/submit")
         .and(body_partial_json(
             json!({"cancelled": true, "callback_id": "gone"}),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_string("null"))
-        .expect(1)
-        .mount(&server)
+        .once(ResponseTemplate::new(200).set_body_string("null"))
         .await;
-    on("POST", "/api/v4/actions/dialogs/submit")
+    on(&server, "POST", "actions/dialogs/submit")
         .and(body_partial_json(json!({"callback_id": "quiet"})))
-        .respond_with(ResponseTemplate::new(200))
-        .expect(1)
-        .mount(&server)
+        .once(ResponseTemplate::new(200))
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("t");
     let submit = SubmitDialogRequest {
@@ -584,24 +539,20 @@ async fn dialogs_submit_their_values_and_read_the_integrations_errors() {
 async fn a_dialog_lookup_reads_its_items() {
     use matty_api::models::{PostActionOption, SubmitDialogRequest};
     let server = MockServer::start().await;
-    on("POST", "/api/v4/actions/dialogs/lookup")
+    on(&server, "POST", "actions/dialogs/lookup")
         .and(body_partial_json(json!({
             "url": "https://hook.example.com/regions",
             "submission": {"query": "eu", "selected_field": "region"}
         })))
-        .respond_with(ok(json!({
+        .once(json!({
             "items": [{"text": "Frankfurt", "value": "eu-central-1"}]
-        })))
-        .expect(1)
-        .mount(&server)
+        }))
         .await;
-    on("POST", "/api/v4/actions/dialogs/lookup")
+    on(&server, "POST", "actions/dialogs/lookup")
         .and(body_partial_json(
             json!({"url": "https://hook.example.com/none"}),
         ))
-        .respond_with(ok(json!({"items": null})))
-        .expect(1)
-        .mount(&server)
+        .once(json!({"items": null}))
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("t");
     let lookup = SubmitDialogRequest {
@@ -657,7 +608,7 @@ async fn priority_goes_under_metadata_and_only_when_set() {
     assert!(plain.get("metadata").is_none(), "{plain}");
 
     let server = MockServer::start().await;
-    on("POST", "/api/v4/posts")
+    on(&server, "POST", "posts")
         .and(body_partial_json(json!({
             "message": "deploy now",
             "metadata": {"priority": {
@@ -666,15 +617,13 @@ async fn priority_goes_under_metadata_and_only_when_set() {
                 "persistent_notifications": true,
             }},
         })))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+        .once(made(json!({
             "id": "p1", "channel_id": "c1", "message": "deploy now",
             "metadata": {
                 "priority": {"priority": "urgent", "requested_ack": true},
                 "acknowledgements": [{"user_id": "u2", "post_id": "p1", "acknowledged_at": 5}],
             },
         })))
-        .expect(1)
-        .mount(&server)
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("t");
     let post = client
@@ -715,17 +664,13 @@ fn a_label_only_priority_reads_its_null_requests_as_off() {
 #[tokio::test]
 async fn acknowledgements_post_and_delete_for_the_user() {
     let server = MockServer::start().await;
-    on("POST", "/api/v4/users/u1/posts/p1/ack")
-        .respond_with(ok(json!({
+    on(&server, "POST", "users/u1/posts/p1/ack")
+        .once(json!({
             "user_id": "u1", "post_id": "p1", "acknowledged_at": 1_700_000_000_000_i64,
-        })))
-        .expect(1)
-        .mount(&server)
+        }))
         .await;
-    on("DELETE", "/api/v4/users/u1/posts/p1/ack")
-        .respond_with(ok(json!({"status": "OK"})))
-        .expect(1)
-        .mount(&server)
+    on(&server, "DELETE", "users/u1/posts/p1/ack")
+        .once(json!({"status": "OK"}))
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("t");
     let ack = client.acknowledge_post("u1", "p1").await.unwrap();
@@ -743,34 +688,29 @@ async fn scheduled_posts_are_created_listed_changed_and_deleted() {
         "metadata": {"priority": {"priority": "important"}},
         "scheduled_at": 1_800_000_000_000_i64, "processed_at": 0, "error_code": "",
     });
-    on("POST", "/api/v4/posts/schedule")
+    on(&server, "POST", "posts/schedule")
         .and(body_partial_json(json!({
             "channel_id": "c1", "message": "later", "scheduled_at": 1_800_000_000_000_i64,
             "metadata": {"priority": {"priority": "important"}},
         })))
-        .respond_with(ResponseTemplate::new(201).set_body_json(stored.clone()))
-        .expect(1)
-        .mount(&server)
+        .once(made(stored.clone()))
         .await;
-    on("GET", "/api/v4/posts/scheduled/team/t1")
-        .and(query_param("includeDirectChannels", "true"))
-        .respond_with(ok(json!({
-            "t1": [stored.clone()],
-            "directChannels": [{"id": "s2", "channel_id": "d1", "message": "dm later"}],
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-    on("PUT", "/api/v4/posts/schedule/s1")
+    on(
+        &server,
+        "GET",
+        "posts/scheduled/team/t1?includeDirectChannels=true",
+    )
+    .once(json!({
+        "t1": [stored.clone()],
+        "directChannels": [{"id": "s2", "channel_id": "d1", "message": "dm later"}],
+    }))
+    .await;
+    on(&server, "PUT", "posts/schedule/s1")
         .and(body_partial_json(json!({"id": "s1", "message": "sooner"})))
-        .respond_with(ok(stored))
-        .expect(1)
-        .mount(&server)
+        .once(ok(stored))
         .await;
-    on("DELETE", "/api/v4/posts/schedule/s1")
-        .respond_with(ok(json!({"id": "s1"})))
-        .expect(1)
-        .mount(&server)
+    on(&server, "DELETE", "posts/schedule/s1")
+        .once(json!({"id": "s1"}))
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("t");
     let created = client

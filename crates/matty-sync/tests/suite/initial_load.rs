@@ -1,6 +1,6 @@
 //! Initial load into the store (#35), against a mock server.
 
-use crate::common::{connect, fixture, ok, on, spawned, spawned_over};
+use crate::common::{connect, fixture, ok, on, recorded, refused, request, spawned, spawned_over};
 use std::path::Path;
 use std::time::Duration;
 
@@ -14,10 +14,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 const ME: &str = "rm9qb436airnmmjzxy7soiff9c";
 
 async fn get(server: &MockServer, route: &str, response: ResponseTemplate) {
-    on("GET", format!("/api/v4/{route}"))
-        .respond_with(response)
-        .mount(server)
-        .await;
+    on(server, "GET", route).answer(response).await;
 }
 
 fn channel(id: &str, team: &str, total: i64) -> Value {
@@ -61,21 +58,11 @@ async fn server_with(delay: Duration, first: Option<Mock>) -> MockServer {
     get(
         &server,
         "users/me",
-        ok(fixture::<Value>("users_me")).set_delay(delay),
+        ok(recorded("users_me")).set_delay(delay),
     )
     .await;
-    get(
-        &server,
-        "config/client",
-        ok(fixture::<Value>("config_client")),
-    )
-    .await;
-    get(
-        &server,
-        "license/client",
-        ok(fixture::<Value>("license_client")),
-    )
-    .await;
+    get(&server, "config/client", ok(recorded("config_client"))).await;
+    get(&server, "license/client", ok(recorded("license_client"))).await;
     get(
         &server,
         "users/me/preferences",
@@ -285,12 +272,11 @@ async fn the_cache_is_published_before_the_server_answers() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn one_team_failing_does_not_stop_the_others() {
-    let broken = on("GET", "/api/v4/users/me/teams/t2/channels").respond_with(
-        ResponseTemplate::new(500).set_body_json(json!({
-            "id": "app.channel.get_channels.get.app_error",
-            "message": "Unable to get the channels.", "status_code": 500
-        })),
-    );
+    let broken = request("GET", "users/me/teams/t2/channels").respond_with(refused(
+        500,
+        "app.channel.get_channels.get.app_error",
+        "Unable to get the channels.",
+    ));
     let server = server_with(Duration::ZERO, Some(broken)).await;
     let dir = tempfile::tempdir().unwrap();
     let (_sync, changes) = spawned_over(open(dir.path()), &server);
@@ -343,7 +329,7 @@ async fn a_deleted_draft_stays_deleted_after_restart_with_sync_off() {
     config["AllowSyncedDrafts"] = json!("true");
     let server = server_with(
         Duration::ZERO,
-        Some(on("GET", "/api/v4/config/client").respond_with(ok(config))),
+        Some(request("GET", "config/client").respond_with(ok(config))),
     )
     .await;
     get(
@@ -370,11 +356,9 @@ async fn a_deleted_draft_stays_deleted_after_restart_with_sync_off() {
             .message,
         "already sent"
     );
-    on("GET", "/api/v4/users/me/preferences")
-        .respond_with(ok(json!([{"user_id": ME, "category": "advanced_settings",
-            "name": "sync_drafts", "value": "false"}])))
-        .with_priority(1)
-        .mount(&server)
+    on(&server, "GET", "users/me/preferences")
+        .instead(json!([{"user_id": ME, "category": "advanced_settings",
+            "name": "sync_drafts", "value": "false"}]))
         .await;
     posts::delete_draft(store.conn(), "a", "").unwrap();
     drop(store);
@@ -390,10 +374,8 @@ async fn a_deleted_draft_stays_deleted_after_restart_with_sync_off() {
 
 /// Answers `route` with a 503 the first `times` times, ahead of the rest.
 fn down(route: &str, times: u64) -> Mock {
-    on("GET", format!("/api/v4/{route}"))
-        .respond_with(ResponseTemplate::new(503).set_body_json(json!({
-            "id": "down", "message": "Down for a moment.", "status_code": 503
-        })))
+    request("GET", route)
+        .respond_with(refused(503, "down", "Down for a moment."))
         .up_to_n_times(times)
 }
 

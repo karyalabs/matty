@@ -2,8 +2,9 @@
 #![allow(dead_code)] // Each test file uses some of these.
 
 use serde::{Serialize, de::DeserializeOwned};
-use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Match, Mock, MockBuilder, MockServer, Request, ResponseTemplate};
 
 /// The answer a Mattermost 10.5 server gave, recorded as `name`.
 pub fn fixture<T: DeserializeOwned>(name: &str) -> T {
@@ -15,9 +16,81 @@ pub fn fixture<T: DeserializeOwned>(name: &str) -> T {
     serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("{name}: {error}"))
 }
 
-/// The start of an answer to `verb` on the whole path `route`.
-pub fn on(verb: &str, route: impl Into<String>) -> MockBuilder {
-    Mock::given(method(verb)).and(path(route))
+/// [`fixture`] as it came.
+pub fn recorded(name: &str) -> Value {
+    fixture(name)
+}
+
+/// Matches `verb` on the whole path `route`, under `/api/v4` unless it starts
+/// with a slash. A query in `route` must be among the request's.
+pub fn request(verb: &str, route: impl Into<String>) -> MockBuilder {
+    let route = route.into();
+    let (whole, query) = route.split_once('?').unwrap_or((&route, ""));
+    let whole = match whole.starts_with('/') {
+        true => whole.to_owned(),
+        false => format!("/api/v4/{whole}"),
+    };
+    let pairs = query.split('&').filter_map(|pair| pair.split_once('='));
+    pairs.fold(
+        Mock::given(method(verb)).and(path(whole)),
+        |asked, (key, value)| asked.and(query_param(key, value)),
+    )
+}
+
+/// The start of an answer by `server` to a [`request`].
+pub fn on<'a>(server: &'a MockServer, verb: &str, route: impl Into<String>) -> Asked<'a> {
+    Asked(server, request(verb, route))
+}
+
+/// A request a server is to answer.
+pub struct Asked<'a>(&'a MockServer, MockBuilder);
+
+impl Asked<'_> {
+    pub fn and(self, matcher: impl Match + 'static) -> Self {
+        Self(self.0, self.1.and(matcher))
+    }
+
+    /// Answers with `response` from now on.
+    pub async fn answer(self, response: impl Response) {
+        let mock = response.answers(self.1);
+        mock.mount(self.0).await;
+    }
+
+    /// Answers with `response`, and the server must be asked exactly once.
+    pub async fn once(self, response: impl Response) {
+        let mock = response.answers(self.1);
+        mock.expect(1).mount(self.0).await;
+    }
+
+    /// Answers with `response` over the mocks the account came with.
+    pub async fn instead(self, response: impl Response) {
+        let mock = response.answers(self.1);
+        mock.with_priority(1).mount(self.0).await;
+    }
+}
+
+/// What a mock answers: a response, the body of a 200, or whatever a
+/// closure makes of the request.
+pub trait Response {
+    fn answers(self, asked: MockBuilder) -> Mock;
+}
+
+impl Response for ResponseTemplate {
+    fn answers(self, asked: MockBuilder) -> Mock {
+        asked.respond_with(self)
+    }
+}
+
+impl Response for Value {
+    fn answers(self, asked: MockBuilder) -> Mock {
+        asked.respond_with(ok(self))
+    }
+}
+
+impl<F: Fn(&Request) -> ResponseTemplate + Send + Sync + 'static> Response for F {
+    fn answers(self, asked: MockBuilder) -> Mock {
+        asked.respond_with(self)
+    }
 }
 
 /// A 200 with `body`.
@@ -25,12 +98,13 @@ pub fn ok(body: impl Serialize) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(body)
 }
 
-/// Has `server` answer `verb` on `route` with `body` from now on.
-pub async fn serve(
-    server: &MockServer,
-    verb: &str,
-    route: impl Into<String>,
-    body: impl Serialize,
-) {
-    on(verb, route).respond_with(ok(body)).mount(server).await;
+/// A 201 with `body`.
+pub fn made(body: impl Serialize) -> ResponseTemplate {
+    ResponseTemplate::new(201).set_body_json(body)
+}
+
+/// The server's error `id`, in its words.
+pub fn refused(status: u16, id: &str, message: &str) -> ResponseTemplate {
+    ResponseTemplate::new(status)
+        .set_body_json(json!({"id": id, "message": message, "status_code": status}))
 }

@@ -1,35 +1,29 @@
 //! The link preview while composing asks the server once per link (#188).
 
-use crate::common::{self, connected, next, ok, on, server, spawned};
+use crate::common::{self, connected, on, server, spawned, wait_for};
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_link_is_asked_about_once() {
     let server = server().await;
-    on("POST", "/api/v4/opengraph")
-        .respond_with(ok(json!({
+    on(&server, "POST", "opengraph")
+        .once(json!({
             "type": "website",
             "url": "https://github.com/karyalabs/matty",
             "title": "karyalabs/matty",
             "description": "A native Mattermost client",
             "site_name": "GitHub",
-        })))
-        .expect(1)
-        .mount(&server)
+        }))
         .await;
     let (sync, changes) = connected(&server).await;
     let url = "https://github.com/karyalabs/matty".to_owned();
 
     for _ in 0..3 {
         sync.send(Command::LoadLinkPreview { url: url.clone() });
-        let ChangeSet::LinkPreview {
-            url: answered,
-            graph,
-        } = next(&changes, |c| matches!(c, ChangeSet::LinkPreview { .. })).await
-        else {
-            unreachable!()
-        };
+        let (answered, graph) = wait_for!(
+            changes, ChangeSet::LinkPreview { url: answered, graph } => (answered, graph)
+        );
         assert_eq!(answered, url);
         let graph = graph.unwrap();
         assert_eq!(graph.title, "karyalabs/matty");
@@ -43,10 +37,6 @@ async fn previews_follow_the_servers_setting() {
     for (setting, shown) in [("true", true), ("false", false)] {
         let server = common::server_with_config(json!({"EnableLinkPreviews": setting})).await;
         let (_sync, changes) = spawned(&server);
-        next(
-            &changes,
-            |c| matches!(c, ChangeSet::LinkPreviews(on) if *on == shown),
-        )
-        .await;
+        wait_for!(changes, ChangeSet::LinkPreviews(on) if on == shown);
     }
 }

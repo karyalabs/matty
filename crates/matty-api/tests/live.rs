@@ -8,8 +8,10 @@
 
 mod common;
 
-use common::{ok, on, serve};
+use common::{ok, on, request};
 use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
 
 use matty_api::{
     ApiError, Client, Credentials, Fetched, NewPost, PostPatch, PostsQuery, SearchQuery,
@@ -18,17 +20,29 @@ use matty_api::{
     ws::{ConnectionState, WsClient, WsConnection, WsMessage, WsSignal},
 };
 
+/// The server's address, and a login and password for it.
 fn server() -> Option<(String, String, String)> {
-    let url = std::env::var("MATTY_TEST_SERVER").ok()?;
+    let Ok(url) = std::env::var("MATTY_TEST_SERVER") else {
+        eprintln!("MATTY_TEST_SERVER not set; skipping");
+        return None;
+    };
     let login = std::env::var("MATTY_TEST_LOGIN").unwrap_or_else(|_| "tester".into());
     let password = std::env::var("MATTY_TEST_PASSWORD").ok()?;
     Some((url, login, password))
 }
 
+/// Without a device id: signing in revokes other sessions with the same one.
+fn credentials(login: &str, password: &str) -> Credentials {
+    Credentials {
+        login_id: login.into(),
+        password: password.into(),
+        ..Default::default()
+    }
+}
+
 #[tokio::test]
 async fn login_load_and_logout() {
     let Some((url, login, password)) = server() else {
-        eprintln!("MATTY_TEST_SERVER not set; skipping");
         return;
     };
     let client = Client::new(url).unwrap();
@@ -36,23 +50,14 @@ async fn login_load_and_logout() {
     let caps = client.capabilities().await.unwrap();
     caps.minimum_supported().unwrap();
 
-    let wrong = Credentials {
-        login_id: login.clone(),
-        password: "not-the-password".into(),
-        ..Default::default()
-    };
+    let wrong = credentials(&login, "not-the-password");
     let error = client.login(&wrong).await.unwrap_err();
     assert_eq!(
         error.id(),
         Some("api.user.login.invalid_credentials_email_username")
     );
 
-    let credentials = Credentials {
-        login_id: login.clone(),
-        password,
-        ..Default::default()
-    };
-    let signed_in = client.login(&credentials).await.unwrap();
+    let signed_in = client.login(&credentials(&login, &password)).await.unwrap();
     let session = signed_in.client;
     assert_eq!(signed_in.user.username, login);
     let teams = session.my_teams().await.unwrap();
@@ -78,30 +83,14 @@ async fn login_load_and_logout() {
 
 #[tokio::test]
 async fn post_thread_and_read_state_round_trip() {
-    let Some((url, login, password)) = server() else {
-        eprintln!("MATTY_TEST_SERVER not set; skipping");
+    let Some((client, me)) = sign_in_tester().await else {
         return;
     };
-    let credentials = Credentials {
-        login_id: login,
-        password,
-        // Signing in revokes other sessions with the same device id.
-        ..Default::default()
-    };
-    let signed_in = Client::new(url).unwrap().login(&credentials).await.unwrap();
-    let (client, me) = (signed_in.client, signed_in.user);
-    let team = client.my_teams().await.unwrap().remove(0);
-    let channel = client
-        .my_channels(&team.id)
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|c| c.kind == "O")
-        .expect("a public channel");
+    let (team_id, channel_id) = team_and_channel(&client).await;
 
     let pending = pending_id(&me.id);
     let root = client
-        .create_post(&NewPost::new(&channel.id, "live test root", &pending))
+        .create_post(&NewPost::new(&channel_id, "live test root", &pending))
         .await
         .unwrap();
     assert_eq!(
@@ -110,7 +99,7 @@ async fn post_thread_and_read_state_round_trip() {
     );
     let reply = client
         .create_post(
-            &NewPost::new(&channel.id, "live test reply", format!("{pending}-r"))
+            &NewPost::new(&channel_id, "live test reply", format!("{pending}-r"))
                 .reply_to(&root.id),
         )
         .await
@@ -139,7 +128,7 @@ async fn post_thread_and_read_state_round_trip() {
         .unwrap();
     assert_eq!(thread.order, vec![root.id.clone(), reply.id.clone()]);
     let latest = client
-        .channel_posts(&channel.id, &PostsQuery::latest(5).collapsed_threads(true))
+        .channel_posts(&channel_id, &PostsQuery::latest(5).collapsed_threads(true))
         .await
         .unwrap();
     // Other live tests post to the same channel at the same time, so
@@ -150,36 +139,36 @@ async fn post_thread_and_read_state_round_trip() {
     );
 
     client
-        .follow_thread(&me.id, &team.id, &root.id)
+        .follow_thread(&me.id, &team_id, &root.id)
         .await
         .unwrap();
     let threads = client
-        .user_threads(&me.id, &team.id, &ThreadsQuery::default())
+        .user_threads(&me.id, &team_id, &ThreadsQuery::default())
         .await
         .unwrap();
     assert!(threads.threads.iter().any(|t| t.id == root.id));
     client
-        .mark_thread_read(&me.id, &team.id, &root.id, reply.create_at)
+        .mark_thread_read(&me.id, &team_id, &root.id, reply.create_at)
         .await
         .unwrap();
     client
-        .unfollow_thread(&me.id, &team.id, &root.id)
+        .unfollow_thread(&me.id, &team_id, &root.id)
         .await
         .unwrap();
 
-    client.view_channel(&channel.id, "").await.unwrap();
+    client.view_channel(&channel_id, "").await.unwrap();
     let unread = client
         .set_post_unread(&me.id, &root.id, false)
         .await
         .unwrap();
-    assert_eq!(unread.channel_id, channel.id);
+    assert_eq!(unread.channel_id, channel_id);
     assert!(unread.last_viewed_at < root.create_at);
-    client.view_channel(&channel.id, "").await.unwrap();
+    client.view_channel(&channel_id, "").await.unwrap();
 
     client.delete_post(&reply.id).await.unwrap();
     client.delete_post(&root.id).await.unwrap();
     let since = client
-        .channel_posts(&channel.id, &PostsQuery::since(root.create_at))
+        .channel_posts(&channel_id, &PostsQuery::since(root.create_at))
         .await
         .unwrap();
     let deleted: Vec<&str> = since
@@ -195,39 +184,24 @@ async fn post_thread_and_read_state_round_trip() {
 
 #[tokio::test]
 async fn search_pin_save_and_direct_messages() {
-    let Some((url, login, password)) = server() else {
-        eprintln!("MATTY_TEST_SERVER not set; skipping");
+    let Some((client, me)) = sign_in_tester().await else {
         return;
     };
-    let credentials = Credentials {
-        login_id: login,
-        password,
-        ..Default::default()
-    };
-    let signed_in = Client::new(url).unwrap().login(&credentials).await.unwrap();
-    let (client, me) = (signed_in.client, signed_in.user);
-    let team = client.my_teams().await.unwrap().remove(0);
-    let channel = client
-        .my_channels(&team.id)
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|c| c.kind == "O")
-        .expect("a public channel");
+    let (team_id, channel_id) = team_and_channel(&client).await;
 
     // Search finds a post by a word only it has.
     let word = format!("needle{}", web_time_millis());
     let pending = pending_id(&me.id);
     let post = client
         .create_post(&NewPost::new(
-            &channel.id,
+            &channel_id,
             format!("live search {word}"),
             &pending,
         ))
         .await
         .unwrap();
     let found = client
-        .search_posts(&team.id, &SearchQuery::new(&word))
+        .search_posts(&team_id, &SearchQuery::new(&word))
         .await
         .unwrap();
     assert_eq!(found.list.order, std::slice::from_ref(&post.id));
@@ -235,10 +209,10 @@ async fn search_pin_save_and_direct_messages() {
     // Pinning shows in the channel's pinned list, and unpinning removes it.
     client.pin_post(&post.id).await.unwrap();
     assert!(client.get_post(&post.id).await.unwrap().is_pinned);
-    let pinned = client.pinned_posts(&channel.id).await.unwrap();
+    let pinned = client.pinned_posts(&channel_id).await.unwrap();
     assert!(pinned.order.contains(&post.id));
     client.unpin_post(&post.id).await.unwrap();
-    let pinned = client.pinned_posts(&channel.id).await.unwrap();
+    let pinned = client.pinned_posts(&channel_id).await.unwrap();
     assert!(!pinned.order.contains(&post.id));
 
     // Saving is a `flagged_post` preference.
@@ -260,7 +234,7 @@ async fn search_pin_save_and_direct_messages() {
 
     // A direct message with another team member, found again on a second ask.
     let others = client
-        .autocomplete_users("", Some(&team.id), None)
+        .autocomplete_users("", Some(&team_id), None)
         .await
         .unwrap();
     let other = others
@@ -278,25 +252,10 @@ async fn search_pin_save_and_direct_messages() {
 
 #[tokio::test]
 async fn upload_an_image_and_fetch_its_thumbnail_and_preview() {
-    let Some((url, login, password)) = server() else {
-        eprintln!("MATTY_TEST_SERVER not set; skipping");
+    let Some((client, me)) = sign_in_tester().await else {
         return;
     };
-    let credentials = Credentials {
-        login_id: login,
-        password,
-        ..Default::default()
-    };
-    let signed_in = Client::new(url).unwrap().login(&credentials).await.unwrap();
-    let (client, me) = (signed_in.client, signed_in.user);
-    let team = client.my_teams().await.unwrap().remove(0);
-    let channel = client
-        .my_channels(&team.id)
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|c| c.kind == "O")
-        .expect("a public channel");
+    let (_, channel_id) = team_and_channel(&client).await;
     // The server's own PNG of the user's avatar is a real image to upload.
     let Fetched::Fresh { bytes: png, .. } = client.avatar(&me.id, None).await.unwrap() else {
         panic!("no avatar")
@@ -306,7 +265,7 @@ async fn upload_an_image_and_fetch_its_thumbnail_and_preview() {
     let uploaded = client
         .upload_file(
             Upload {
-                channel_id: channel.id.clone(),
+                channel_id: channel_id.clone(),
                 client_id: "live-upload".into(),
                 file_name: "avatar.png".into(),
                 bytes: png.clone(),
@@ -347,18 +306,9 @@ async fn upload_an_image_and_fetch_its_thumbnail_and_preview() {
 
 #[tokio::test]
 async fn websocket_hello_events_and_replies() {
-    let Some((url, login, password)) = server() else {
-        eprintln!("MATTY_TEST_SERVER not set; skipping");
+    let Some((client, me)) = sign_in_tester().await else {
         return;
     };
-    let credentials = Credentials {
-        login_id: login,
-        password,
-        // Signing in revokes other sessions with the same device id.
-        ..Default::default()
-    };
-    let signed_in = Client::new(url).unwrap().login(&credentials).await.unwrap();
-    let (client, me) = (signed_in.client, signed_in.user);
     let (connection, mut events) = WsConnection::connect(&client).await.unwrap();
     assert!(!connection.hello().connection_id.is_empty());
     assert!(
@@ -368,23 +318,16 @@ async fn websocket_hello_events_and_replies() {
             .starts_with(char::is_numeric)
     );
 
-    let team = client.my_teams().await.unwrap().remove(0);
-    let channel = client
-        .my_channels(&team.id)
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|c| c.kind == "O")
-        .expect("a public channel");
+    let (_, channel_id) = team_and_channel(&client).await;
 
-    let typing = connection.user_typing(&channel.id, "").await.unwrap();
+    let typing = connection.user_typing(&channel_id, "").await.unwrap();
     assert!(typing.is_ok(), "{typing:?}");
     let statuses = connection.get_statuses_by_ids(&[&me.id]).await.unwrap();
     assert!(statuses.data.unwrap().get(&me.id).is_some());
 
     let pending = pending_id(&me.id);
     let post = client
-        .create_post(&NewPost::new(&channel.id, "live websocket test", &pending))
+        .create_post(&NewPost::new(&channel_id, "live websocket test", &pending))
         .await
         .unwrap();
     let posted = tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -392,7 +335,7 @@ async fn websocket_hello_events_and_replies() {
             match events.recv().await {
                 Some(WsMessage::Event(event)) if event.event == "posted" => {
                     let raw = event.data["post"].as_str().unwrap().to_string();
-                    let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+                    let value: Value = serde_json::from_str(&raw).unwrap();
                     if value["id"] == post.id.as_str() {
                         break value;
                     }
@@ -411,25 +354,10 @@ async fn websocket_hello_events_and_replies() {
 
 #[tokio::test]
 async fn websocket_resumes_after_reconnect() {
-    let Some((url, login, password)) = server() else {
-        eprintln!("MATTY_TEST_SERVER not set; skipping");
+    let Some((client, me)) = sign_in_tester().await else {
         return;
     };
-    let credentials = Credentials {
-        login_id: login,
-        password,
-        ..Default::default()
-    };
-    let signed_in = Client::new(url).unwrap().login(&credentials).await.unwrap();
-    let (client, me) = (signed_in.client, signed_in.user);
-    let team = client.my_teams().await.unwrap().remove(0);
-    let channel = client
-        .my_channels(&team.id)
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|c| c.kind == "O")
-        .expect("a public channel");
+    let (_, channel_id) = team_and_channel(&client).await;
     let (ws, mut signals) = WsClient::connect(client.clone());
 
     let first = wait_for(&mut signals, |s| {
@@ -443,7 +371,7 @@ async fn websocket_resumes_after_reconnect() {
 
     let pending = pending_id(&me.id);
     let one = client
-        .create_post(&NewPost::new(&channel.id, "resume test one", &pending))
+        .create_post(&NewPost::new(&channel_id, "resume test one", &pending))
         .await
         .unwrap();
     let seen = wait_for(
@@ -475,7 +403,7 @@ async fn websocket_resumes_after_reconnect() {
     }
     let two = client
         .create_post(&NewPost::new(
-            &channel.id,
+            &channel_id,
             "resume test two",
             format!("{pending}-2"),
         ))
@@ -512,21 +440,9 @@ async fn websocket_resumes_after_reconnect() {
 
 #[tokio::test]
 async fn websocket_connection_resumes() {
-    let Some((url, login, password)) = server() else {
-        eprintln!("MATTY_TEST_SERVER not set; skipping");
+    let Some((client, _)) = sign_in_tester().await else {
         return;
     };
-    let credentials = Credentials {
-        login_id: login,
-        password,
-        ..Default::default()
-    };
-    let client = Client::new(url)
-        .unwrap()
-        .login(&credentials)
-        .await
-        .unwrap()
-        .client;
     let (connection, mut events) = WsConnection::connect(&client).await.unwrap();
     let id = connection.hello().connection_id.clone();
     connection.get_statuses_by_ids(&[]).await.unwrap();
@@ -653,12 +569,11 @@ async fn received(mock: &wiremock::MockServer, path: &str) -> Vec<String> {
 
 async fn sign_in_tester() -> Option<(Client, matty_api::models::User)> {
     let (url, login, password) = server()?;
-    let credentials = Credentials {
-        login_id: login,
-        password,
-        ..Default::default()
-    };
-    let signed_in = Client::new(url).unwrap().login(&credentials).await.unwrap();
+    let signed_in = Client::new(url)
+        .unwrap()
+        .login(&credentials(&login, &password))
+        .await
+        .unwrap();
     Some((signed_in.client, signed_in.user))
 }
 
@@ -680,46 +595,43 @@ async fn interactive_message_actions_and_dialogs() {
     use matty_api::{models::SubmitDialogRequest, ws::WsEvent};
     use wiremock::{ResponseTemplate, matchers::body_partial_json};
     let Some((client, me)) = sign_in_tester().await else {
-        eprintln!("MATTY_TEST_SERVER not set; skipping");
         return;
     };
     let (team_id, channel_id) = team_and_channel(&client).await;
     let (mock, hook) = integration().await;
-    let answer = |action: &str, body: serde_json::Value| {
-        on("POST", "/action")
+    let answer = |action: &str, body: Value| {
+        request("POST", "/action")
             .and(body_partial_json(
-                serde_json::json!({ "context": { "action": action } }),
+                json!({ "context": { "action": action } }),
             ))
             .respond_with(ok(body))
     };
     answer(
         "ephemeral",
-        serde_json::json!({ "ephemeral_text": "only you see this" }),
+        json!({ "ephemeral_text": "only you see this" }),
     )
     .mount(&mock)
     .await;
     answer(
         "update",
-        serde_json::json!({ "update": { "message": "updated by the integration" } }),
+        json!({ "update": { "message": "updated by the integration" } }),
     )
     .mount(&mock)
     .await;
-    answer("pick", serde_json::json!({})).mount(&mock).await;
-    answer("dialog", serde_json::json!({})).mount(&mock).await;
-    on("POST", "/dialog")
+    answer("pick", json!({})).mount(&mock).await;
+    answer("dialog", json!({})).mount(&mock).await;
+    on(&mock, "POST", "/dialog")
         .and(body_partial_json(
-            serde_json::json!({ "submission": { "name": "bad" } }),
+            json!({ "submission": { "name": "bad" } }),
         ))
-        .respond_with(ok(serde_json::json!({ "errors": { "name": "taken" } })))
-        .mount(&mock)
+        .answer(json!({ "errors": { "name": "taken" } }))
         .await;
-    on("POST", "/dialog")
-        .respond_with(ResponseTemplate::new(200))
-        .mount(&mock)
+    on(&mock, "POST", "/dialog")
+        .answer(ResponseTemplate::new(200))
         .await;
 
     let action = |id: &str, kind: &str, act: &str| {
-        serde_json::json!({
+        json!({
             "id": id, "name": id, "type": kind,
             "options": [{ "text": "Europe", "value": "eu" }],
             "integration": { "url": format!("{hook}/action"), "context": { "action": act } },
@@ -728,7 +640,7 @@ async fn interactive_message_actions_and_dialogs() {
     let mut new = NewPost::new(&channel_id, "", pending_id(&me.id));
     new.props.insert(
         "attachments".into(),
-        serde_json::json!([{ "text": "live interactive", "actions": [
+        json!([{ "text": "live interactive", "actions": [
             action("tell", "button", "ephemeral"),
             action("change", "button", "update"),
             action("region", "select", "pick"),
@@ -793,7 +705,7 @@ async fn interactive_message_actions_and_dialogs() {
         .await
         .unwrap();
     assert!(!asked.trigger_id.is_empty());
-    let request: serde_json::Value = serde_json::from_str(
+    let request: Value = serde_json::from_str(
         received(&mock, "/action")
             .await
             .iter()
@@ -809,7 +721,7 @@ async fn interactive_message_actions_and_dialogs() {
                 .join("api/v4/actions/dialogs/open")
                 .unwrap(),
         )
-        .json(&serde_json::json!({
+        .json(&json!({
             "trigger_id": request["trigger_id"],
             "url": format!("{hook}/dialog"),
             "dialog": {
@@ -847,8 +759,8 @@ async fn interactive_message_actions_and_dialogs() {
             Default::default()
         } else {
             [
-                ("name".to_string(), serde_json::json!(name)),
-                ("agree".to_string(), serde_json::json!(true)),
+                ("name".to_string(), json!(name)),
+                ("agree".to_string(), json!(true)),
             ]
             .into()
         },
@@ -889,7 +801,7 @@ async fn fresh_user(prefix: &str) -> (Client, matty_api::models::User) {
     let user = as_admin(
         reqwest::Method::POST,
         "users",
-        Some(serde_json::json!({
+        Some(json!({
             "username": username,
             "email": format!("{username}@example.com"),
             "password": password,
@@ -900,32 +812,27 @@ async fn fresh_user(prefix: &str) -> (Client, matty_api::models::User) {
     as_admin(
         reqwest::Method::POST,
         &format!("teams/{}/members", team.id),
-        Some(serde_json::json!({ "team_id": team.id, "user_id": user_id })),
+        Some(json!({ "team_id": team.id, "user_id": user_id })),
     )
     .await;
-    let credentials = Credentials {
-        login_id: username,
-        password,
-        ..Default::default()
-    };
-    let signed_in = Client::new(url).unwrap().login(&credentials).await.unwrap();
+    let signed_in = Client::new(url)
+        .unwrap()
+        .login(&credentials(&username, &password))
+        .await
+        .unwrap();
     (signed_in.client, signed_in.user)
 }
 
 /// Calls the REST API as the seed's admin, for setup the client has no
 /// method for (Matty never manages integrations).
-async fn as_admin(
-    method: reqwest::Method,
-    path: &str,
-    body: Option<serde_json::Value>,
-) -> serde_json::Value {
+async fn as_admin(method: reqwest::Method, path: &str, body: Option<Value>) -> Value {
     let (url, _, password) = server().unwrap();
     let login = std::env::var("MATTY_TEST_ADMIN").unwrap_or_else(|_| "admin".into());
     let http = reqwest::Client::new();
     let api = format!("{}/api/v4", url.trim_end_matches('/'));
     let signed_in = http
         .post(format!("{api}/users/login"))
-        .json(&serde_json::json!({ "login_id": login, "password": password }))
+        .json(&json!({ "login_id": login, "password": password }))
         .send()
         .await
         .unwrap();
@@ -946,51 +853,43 @@ async fn slash_commands_suggest_and_run() {
     use matty_api::{models::ExecuteCommand, ws::WsEvent};
     use wiremock::matchers::body_string_contains;
     let Some((client, me)) = sign_in_tester().await else {
-        eprintln!("MATTY_TEST_SERVER not set; skipping");
         return;
     };
     let (team_id, channel_id) = team_and_channel(&client).await;
     let (mock, hook) = integration().await;
-    let reply = |text: &str, body: serde_json::Value| {
-        on("POST", "/command")
+    let reply = |text: &str, body: Value| {
+        request("POST", "/command")
             .and(body_string_contains(format!("text={text}")))
             .respond_with(ok(body))
     };
     reply(
         "hello",
-        serde_json::json!({ "response_type": "ephemeral", "text": "hi from the integration" }),
+        json!({ "response_type": "ephemeral", "text": "hi from the integration" }),
     )
     .mount(&mock)
     .await;
-    reply(
-        "goto",
-        serde_json::json!({ "goto_location": "/dev/channels/design" }),
-    )
-    .mount(&mock)
-    .await;
+    reply("goto", json!({ "goto_location": "/dev/channels/design" }))
+        .mount(&mock)
+        .await;
     reply(
         "buttons",
-        serde_json::json!({ "response_type": "ephemeral", "text": "pick one", "attachments": [{
+        json!({ "response_type": "ephemeral", "text": "pick one", "attachments": [{
             "actions": [{ "id": "press", "name": "Press", "integration": {
                 "url": format!("{hook}/action"), "context": { "from": "command" } } }],
         }] }),
     )
     .mount(&mock)
     .await;
-    serve(
-        &mock,
-        "POST",
-        "/action",
-        serde_json::json!({ "ephemeral_text": "pressed" }),
-    )
-    .await;
+    on(&mock, "POST", "/action")
+        .answer(json!({ "ephemeral_text": "pressed" }))
+        .await;
 
     // Its own trigger, since the tests share a server.
     let trigger = format!("live{}", web_time_millis() % 1_000_000_000);
     let command = as_admin(
         reqwest::Method::POST,
         "commands",
-        Some(serde_json::json!({
+        Some(json!({
             "team_id": team_id, "trigger": trigger, "method": "P",
             "url": format!("{hook}/command"), "display_name": "Live",
             "auto_complete": true, "auto_complete_desc": "Live test command",
@@ -1099,7 +998,6 @@ async fn slash_commands_suggest_and_run() {
 async fn bookmarks_round_trip_where_the_license_allows() {
     use matty_api::models::{BookmarkKind, BookmarkPatch, NewBookmark};
     let Some((client, _me)) = sign_in_tester().await else {
-        eprintln!("MATTY_TEST_SERVER not set; skipping");
         return;
     };
     let (_, channel_id) = team_and_channel(&client).await;
@@ -1163,7 +1061,6 @@ async fn bookmarks_round_trip_where_the_license_allows() {
 #[tokio::test]
 async fn custom_emoji_upload_and_delete() {
     let Some((client, me)) = sign_in_tester().await else {
-        eprintln!("MATTY_TEST_SERVER not set; skipping");
         return;
     };
     if !client.capabilities().await.unwrap().custom_emoji {
@@ -1177,13 +1074,7 @@ async fn custom_emoji_upload_and_delete() {
         0xcf, 0xc0, 0xf0, 0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00,
         0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
     ];
-    let name = format!(
-        "live-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis()
-    );
+    let name = format!("live-{}", web_time_millis());
     let emoji = client
         .create_emoji(&me.id, &name, png, "dot.png".into())
         .await
@@ -1216,7 +1107,6 @@ async fn custom_emoji_upload_and_delete() {
 #[tokio::test]
 async fn channel_members_admins_and_files_round_trip() {
     let Some((_, tester, _)) = server() else {
-        eprintln!("MATTY_TEST_SERVER not set; skipping");
         return;
     };
     // A user of its own rather than the tester, whose channel lists the

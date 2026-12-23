@@ -1,14 +1,14 @@
 //! A sidebar peek answers with a channel's newest posts without opening it:
 //! fetched once when nothing is cached, from the cache after that.
 
-use crate::common::{ME, next, ok, on, server, spawned};
+use crate::common::{ME, ok, on, request, server, spawned, wait_for};
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_peek_fetches_the_latest_posts_once_then_answers_from_the_cache() {
     let server = server().await;
-    on("GET", format!("/api/v4/users/{ME}/channels/c1/posts/unread")).respond_with(ok(json!({
+    request("GET", format!("users/{ME}/channels/c1/posts/unread")).respond_with(ok(json!({
             "order": ["p4", "p3", "p2", "p1"],
             "posts": {
                 "p1": {"id": "p1", "channel_id": "c1", "user_id": "ada", "create_at": 1, "update_at": 1, "message": "one"},
@@ -17,11 +17,10 @@ async fn a_peek_fetches_the_latest_posts_once_then_answers_from_the_cache() {
                 "p4": {"id": "p4", "channel_id": "c1", "user_id": "ada", "create_at": 4, "update_at": 4, "message": "four"}
             }
         }))).with_priority(1).expect(1).mount(&server).await;
-    on("POST", "/api/v4/users/ids")
-        .respond_with(ok(json!([
+    on(&server, "POST", "users/ids")
+        .answer(json!([
             {"id": "ada", "username": "ada", "first_name": "Ada"}
-        ])))
-        .mount(&server)
+        ]))
         .await;
 
     let (sync, changes) = spawned(&server);
@@ -29,11 +28,9 @@ async fn a_peek_fetches_the_latest_posts_once_then_answers_from_the_cache() {
         sync.send(Command::Peek {
             channel_id: "c1".into(),
         });
-        let ChangeSet::Peeked { channel_id, posts } =
-            next(&changes, |c| matches!(c, ChangeSet::Peeked { .. })).await
-        else {
-            unreachable!()
-        };
+        let (channel_id, posts) = wait_for!(
+            changes, ChangeSet::Peeked { channel_id, posts } => (channel_id, posts)
+        );
         assert_eq!(channel_id, "c1");
         let ids: Vec<_> = posts.iter().map(|post| post.id.as_str()).collect();
         assert_eq!(ids, ["p2", "p3", "p4"], "the newest three, oldest first");

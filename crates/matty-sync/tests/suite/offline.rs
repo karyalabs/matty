@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use crate::common::{ME, connect, get, next, opened, server_unpooled};
+use crate::common::{ME, connect, get, next, opened, server_unpooled, wait_for};
 use matty_sync::{ChangeSet, Command, CommandError, Listing, Request};
 use serde_json::json;
 use wiremock::MockServer;
@@ -326,19 +326,11 @@ async fn the_demo_browses_channels_and_people_from_its_snapshot() {
     sync.send(Command::Browse {
         team_id: team_id.clone(),
     });
-    let ChangeSet::Directory { channels, .. } =
-        next(&changes, |c| matches!(c, ChangeSet::Directory { .. })).await
-    else {
-        unreachable!()
-    };
+    let channels = wait_for!(changes, ChangeSet::Directory { channels, .. } => channels);
     assert_eq!(channels.len() as i64, public);
 
     sync.send(Command::FindPeople { team_id });
-    let ChangeSet::People { users, .. } =
-        next(&changes, |c| matches!(c, ChangeSet::People { .. })).await
-    else {
-        unreachable!()
-    };
+    let users = wait_for!(changes, ChangeSet::People { users, .. } => users);
     assert_eq!(users.len() as i64, people);
 }
 
@@ -365,14 +357,10 @@ async fn the_demo_searches_its_snapshot() {
             page: 0,
             all_teams: true,
         });
-        let found = next(
-            &changes,
-            |c| matches!(c, ChangeSet::Search { terms: asked, .. } if asked == terms),
-        )
-        .await;
-        let ChangeSet::Search { posts, more, .. } = found else {
-            unreachable!()
-        };
+        let (posts, more) = wait_for!(
+            changes, ChangeSet::Search { posts, more, terms: asked, .. }
+                if asked == terms => (posts, more)
+        );
         assert_eq!(posts.len(), want, "{terms}");
         assert!(!more, "{terms}");
         assert!(
@@ -416,13 +404,7 @@ async fn the_demo_sends_reacts_and_saves_on_the_page() {
         kind: String::new(),
         priority: None,
     });
-    let sent = next(&changes, |c| {
-        matches!(c, ChangeSet::Sent { .. } | ChangeSet::Failed(_))
-    })
-    .await;
-    let ChangeSet::Sent { post_id: sent, .. } = sent else {
-        panic!("the send failed: {sent:?}");
-    };
+    let sent = wait_for!(changes, ChangeSet::Sent { post_id: sent, .. } => sent);
     assert_eq!(sent.len(), 26, "the post gets an id like the server's");
 
     sync.send(Command::ToggleReaction {
