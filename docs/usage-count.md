@@ -70,6 +70,15 @@ Cloudflare carries the request and handles it under
   department can set either for everyone, for example in
   `/etc/environment` on Linux, as a system environment variable on Windows,
   or with `launchctl setenv` on macOS.
+- On the web, the browser asks sites not to track: it sends
+  [Global Privacy Control](https://www.w3.org/TR/gpc/)
+  (`navigator.globalPrivacyControl`), or the older Do Not Track
+  (`navigator.doNotTrack`), which is discontinued but which some browsers
+  still offer. The switch shows as off and names the one that turned it off.
+  The Worker also drops a count that arrives with either signal
+  (`Sec-GPC: 1`, `DNT: 1`), from a web version that didn't check yet.
+  Some browsers, such as Brave, send Global Privacy Control from the start,
+  so Matty in them is never counted.
 - Less than an hour has passed since the person was told: on the
   welcome screen for a new install (shown after the first sign-in),
   or, for an install that updates into counting, its first launch of the

@@ -45,8 +45,9 @@ GitHub and Cloudflare keep their own counts.
 `POST /matty/api/ping` is the app's anonymous usage count
 ([docs/usage-count.md](../docs/usage-count.md)). It adds the query's flags to
 one row per day, platform, version and signed-in in the `UsageCounter`
-Durable Object and reads nothing else about the request; a query the app
-wouldn't send gets 400. `/matty/api/usage` returns the rows, and
+Durable Object and reads nothing else about the request, except that one from
+a browser asking not to be tracked (`Sec-GPC: 1` or `DNT: 1`) isn't added; a
+query the app wouldn't send gets 400. `/matty/api/usage` returns the rows, and
 `/matty/stats#usage` shows them.
 
 `/matty/badge/product-hunt-light.svg` and `-dark.svg` are Product Hunt's own

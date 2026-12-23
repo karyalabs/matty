@@ -242,6 +242,8 @@ Mattermost servers. Besides those servers, Matty connects to:
   [stats page](https://karyalabs.dev/matty/stats#usage). Turn it off in
   **Settings › General › Privacy**, or for a whole team with
   `MATTY_NO_USAGE_COUNT=1` (or `DO_NOT_TRACK=1`) in Matty's environment.
+  On the web, a browser that sends Global Privacy Control or Do Not Track
+  turns it off too.
   Development builds, the preview fixtures and the web demo never send it.
   [docs/usage-count.md](docs/usage-count.md) shows the exact request and the
   code.

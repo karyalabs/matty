@@ -9,7 +9,8 @@
 //! welcome card for a new install, in the release notes for one that
 //! updates into counting ([`told`]). Nothing ever goes out from a debug
 //! build, a preview, the web demo or `matty --offline`. `MATTY_NO_USAGE_COUNT` or `DO_NOT_TRACK` in the
-//! environment turn it off and grey out the setting.
+//! environment, or a browser that asks sites not to track, turn it off and
+//! grey out the setting ([`blocked_by`]).
 
 use std::time::Duration;
 
@@ -18,9 +19,13 @@ use matty_update::usage::{self, Ping};
 
 use crate::settings::{Settings, SettingsStore};
 
-/// How often a running app looks whether a new day needs counting. Only
-/// the date is compared; the network is used once a day at most.
-const RECHECK: Duration = Duration::from_secs(60 * 60);
+/// How often a running app looks whether a count is due. Only times are
+/// compared. The hour after the notice starts some time after launch, so
+/// looking once an hour would just miss its end and count a new install an
+/// hour late, which a browser tab may not live to see.
+const RECHECK: Duration = Duration::from_secs(5 * 60);
+/// How long a count that did not go out waits before it is tried again.
+const RETRY: Duration = Duration::from_secs(60 * 60);
 /// What the count sends, in words, on the site's privacy page.
 pub(crate) const PRIVACY_URL: &str = "https://karyalabs.dev/matty/privacy#usage-count";
 
@@ -28,6 +33,25 @@ pub(crate) const PRIVACY_URL: &str = "https://karyalabs.dev/matty/privacy#usage-
 /// web demo and `--offline`.
 fn build_counts() -> bool {
     !cfg!(debug_assertions) && !crate::preview::enabled() && !crate::offline()
+}
+
+/// What outside Matty turns the count off here, if anything does: the
+/// environment variable's name, or in a browser the name of its signal.
+pub(crate) fn blocked_by() -> Option<&'static str> {
+    #[cfg(not(target_family = "wasm"))]
+    return usage::opted_out_by_env();
+    #[cfg(target_family = "wasm")]
+    {
+        // Read by name: web-sys has neither property.
+        let navigator = web_sys::window()?.navigator();
+        let read = |name: &str| js_sys::Reflect::get(&navigator, &name.into()).ok();
+        usage::browser_signal(
+            read("globalPrivacyControl").and_then(|value| value.as_bool()),
+            read("doNotTrack")
+                .and_then(|value| value.as_string())
+                .as_deref(),
+        )
+    }
 }
 
 /// Now, in Unix seconds.
@@ -59,6 +83,7 @@ pub(crate) fn start(cx: &mut App) {
     }
     cx.spawn(async move |cx| {
         loop {
+            let mut wait = RECHECK;
             // The web demo can open after launch, so this is asked each time.
             let ping = cx.update(|cx| build_counts().then(|| due(store.read(cx).get(), now())));
             if let Some((now, ping)) = ping.flatten() {
@@ -70,23 +95,25 @@ pub(crate) fn start(cx: &mut App) {
                     Ok(Ok(())) => cx.update(|cx| {
                         crate::settings::change(cx, |settings| settings.usage.sent(now))
                     }),
-                    // Tried again on the next look; a missed day is only a
-                    // smaller count.
-                    Ok(Err(error)) => tracing::debug!(%error, "the usage count did not go out"),
+                    // A missed day is only a smaller count.
+                    Ok(Err(error)) => {
+                        tracing::debug!(%error, "the usage count did not go out");
+                        wait = RETRY;
+                    }
                     Err(_) => return,
                 }
             }
-            cx.background_executor().timer(RECHECK).await;
+            cx.background_executor().timer(wait).await;
         }
     })
     .detach();
 }
 
 /// The count to send at `now`, if one is due and allowed: the setting is
-/// on, no environment variable turns it off, and the notice showed at
+/// on, nothing outside Matty turns it off ([`blocked_by`]), and the notice showed at
 /// least `usage::GRACE` ago.
 fn due(settings: &Settings, now: u64) -> Option<(u64, Ping)> {
-    if !settings.usage_count || usage::opted_out_by_env().is_some() {
+    if !settings.usage_count || blocked_by().is_some() {
         return None;
     }
     let (new, week, month) = settings.usage.due(now)?;

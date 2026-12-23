@@ -2236,6 +2236,7 @@ impl MainWindow {
         // A browser tab has no login items, tray, download folder or
         // updater: the page loads the latest Matty each time.
         if cfg!(target_family = "wasm") {
+            let counted = settings::get(cx).usage_count;
             return vec![
                 Group::new("preferences.updates", t!("prefs-updates")).row(
                     Row::new(
@@ -2244,6 +2245,7 @@ impl MainWindow {
                     )
                     .description(t!("prefs-update-web")),
                 ),
+                self.usage_group(counted),
             ];
         }
         let settings = settings::get(cx).clone();
@@ -2347,11 +2349,21 @@ impl MainWindow {
                     |channel, _, cx| settings::change(cx, |s| s.update_channel = channel),
                 ),
         );
-        let blocked_by = matty_update::usage::opted_out_by_env();
-        let privacy = Group::new("preferences.usage", t!("prefs-privacy"))
+        let privacy = self.usage_group(settings.usage_count);
+        vec![startup, files, updates, privacy]
+    }
+
+    /// The anonymous usage count: its switch, or what turned it off, and
+    /// the page that says what is sent.
+    fn usage_group(&self, on: bool) -> Group {
+        let blocked_by = crate::usage::blocked_by();
+        Group::new("preferences.usage", t!("prefs-privacy"))
             .row(
                 Row::new("preferences.usage-count", t!("prefs-usage-count"))
                     .description(match blocked_by {
+                        Some(signal) if cfg!(target_family = "wasm") => {
+                            t!("prefs-usage-count-browser", signal = signal)
+                        }
                         Some(variable) => t!("prefs-usage-count-env", variable = variable),
                         None => t!("prefs-usage-count-detail"),
                     })
@@ -2359,11 +2371,7 @@ impl MainWindow {
                         local_switch(
                             "preferences.usage-count.switch",
                             t!("prefs-usage-count"),
-                            (
-                                settings.usage_count && blocked_by.is_none(),
-                                |s, v| s.usage_count = v,
-                                false,
-                            ),
+                            (on && blocked_by.is_none(), |s, v| s.usage_count = v, false),
                         )
                         .disabled(blocked_by.is_some()),
                     ),
@@ -2379,8 +2387,7 @@ impl MainWindow {
                         .aria_label(t!("prefs-usage-what-label"))
                         .on_click(|_, _, cx| cx.open_url(crate::usage::PRIVACY_URL)),
                     ),
-            );
-        vec![startup, files, updates, privacy]
+            )
     }
 
     fn messages(

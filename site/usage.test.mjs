@@ -20,8 +20,8 @@ test("the usage count takes only the app's query and keeps only flags", async ()
   const { default: worker } = await load();
   const added = [];
   const env = { USAGE: { idFromName: () => "all", get: () => ({ add: (day, ping) => added.push(ping) }) } };
-  const post = (query, method = "POST") =>
-    worker.fetch(new Request(`https://karyalabs.dev/matty/api/ping?${query}`, { method }), env, { waitUntil() {} });
+  const post = (query, method = "POST", headers = {}) =>
+    worker.fetch(new Request(`https://karyalabs.dev/matty/api/ping?${query}`, { method, headers }), env, { waitUntil() {} });
 
   const ok = await post("v=1.0.1&os=linux&signed_in=1&week=1");
   assert.equal(ok.status, 204);
@@ -32,5 +32,8 @@ test("the usage count takes only the app's query and keeps only flags", async ()
     assert.equal((await post(bad)).status, 400, bad);
   }
   assert.equal((await post("v=1.0.1&os=web", "GET")).status, 405);
+  for (const asked of [{ "Sec-GPC": "1" }, { DNT: "1" }]) {
+    assert.equal((await post("v=1.0.1&os=web", "POST", asked)).status, 204);
+  }
   assert.equal(added.length, 1);
 });

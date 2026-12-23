@@ -12,15 +12,18 @@ Fixed, Removed.
 ### Changed
 
 - **Unread above** and **Unread below** float over the channel list instead of cutting it short, and the list fades at the top and bottom where there is more to scroll to.
+- On the web, the anonymous usage count respects your browser's Global Privacy Control or Do Not Track setting, as `DO_NOT_TRACK` does on the desktop. **Settings › General › Privacy** says when one of them turned it off.
 
 ### Fixed
 
+- On the web, **Settings › General** has the switch for the anonymous usage count, which it was missing.
 - Autocomplete in a thread's reply box shows emoji and people's avatars, as in a channel.
 - People's online status shows on their avatars in a thread opened from **Threads**, and follows changes while the thread is open.
 - The button for unread mentions sits beside **Next unread** at the end of a channel. It covered it.
 - A click on the button for unread mentions no longer also opens the picture or file under it.
 - A message no longer keeps its hover buttons and highlight after the pointer leaves the window, and a sidebar row's text no longer stays highlighted after its background has gone.
 - On Linux with Wayland, dragging text from one app to another across Matty's window no longer cancels the drag on Sway and other wlroots desktops.
+- A new install's first anonymous usage count goes out an hour after the welcome card, as documented. A Matty left open sent it after about two.
 
 ## [1.1.0] - 2026-12-22
 
