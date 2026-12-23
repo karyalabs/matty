@@ -3,7 +3,6 @@
 //! pane's, and typed text is never lost.
 
 use crate::window_host::WindowHost as _;
-use std::sync::Arc;
 
 use gpui_kit::{
     AppContext as _, Entity, SharedString, TestAppContext, VisualTestContext, WindowHandle,
@@ -15,7 +14,7 @@ use super::switch_tests::{launch_with_engine, posts};
 use crate::channel::{ChannelEvent, ChannelView};
 use crate::fields::TextEntity as _;
 use crate::live::Live;
-use crate::live::tests::{channel, section, team};
+use crate::live::tests::{change, channel, section, user};
 use crate::popout::{Host, PopOutView, Target};
 use crate::right_pane::RightPaneEvent;
 use crate::settings::{SavedAccount, Settings};
@@ -36,27 +35,23 @@ fn account(server: &str) -> SavedAccount {
 
 /// `town`, `general` and a direct message with Ada, who is not online.
 fn sidebar() -> [ChangeSet; 2] {
-    let ada = matty_api::models::User {
-        id: "u-ada".into(),
-        username: "ada".into(),
-        ..Default::default()
-    };
+    let ada = user("u-ada", "ada");
     let mut direct = channel("ada", "D", 0, 0);
     direct.dm_user_id = Some(ada.id.clone());
     direct.dm_user = Some(ada.clone());
     [
-        ChangeSet::Users(Arc::from(vec![ada])),
-        ChangeSet::Sidebar {
-            team_id: "t1".into(),
-            sections: Arc::from(vec![section(
+        change::users([ada]),
+        change::sidebar(
+            "t1",
+            [section(
                 "c1",
                 vec![
                     channel("town", "O", 0, 0),
                     channel("general", "O", 0, 0),
                     direct,
                 ],
-            )]),
-        },
+            )],
+        ),
     ]
 }
 
@@ -119,9 +114,7 @@ fn pop_out(
     let dir = tempfile::tempdir().unwrap();
     let (mut live, _changes) = Live::start(dir.path().join("db"), &account(server)).unwrap();
     std::mem::forget(dir);
-    live.apply(&ChangeSet::Unreads {
-        teams: Arc::from(vec![team("t1")]),
-    });
+    live.apply(&change::unreads(&["t1"]));
     for change in sidebar() {
         live.apply(&change);
     }

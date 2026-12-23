@@ -8,9 +8,7 @@
 use crate::common;
 #[gpui_kit::test]
 fn the_main_window_has_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) {
-    // Its own test binary, so turning the fixtures on touches nothing else.
     let mut cx = common::main_window(cx, "1");
-    cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     // The fixtures drew: the sidebar, channel and composer are all there.
     let drawn = cx.update(|window, _| {

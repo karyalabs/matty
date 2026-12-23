@@ -3,14 +3,13 @@
 //! another server answers, and must not reach the dialog or its Copy
 //! details. No preview here, so the window lists real sessions only.
 
-use crate::common::Root;
-use gpui_kit::{Modifiers, VisualTestContext};
+use crate::common::{self, Drive};
+use gpui_kit::Modifiers;
 
 #[gpui_kit::test]
 fn a_signed_out_servers_details_stay_out_of_about(cx: &mut gpui_kit::TestAppContext) {
     cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let (_, mut cx) = common::open_view(cx);
     cx.run_until_parked();
     // Signed out of Alpha, whose session's word is still about.
     cx.update(|_, cx| {
@@ -25,8 +24,7 @@ fn a_signed_out_servers_details_stay_out_of_about(cx: &mut gpui_kit::TestAppCont
     });
 
     cx.dispatch_action(matty_app::about::ShowAbout);
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.redraw();
     let copy = cx.update(|window, _| {
         use gpui_kit::test::TestQueryExt as _;
         window.find_by_label("Copy details").bounds().center()

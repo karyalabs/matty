@@ -10648,6 +10648,11 @@ mod tests {
     use crate::attachments::AttachmentStatus;
     use crate::surface::LightboxItem;
     use crate::ui::composer::ComposerEvent;
+    use gpui_kit::test::TestQueryExt as _;
+    use gpui_kit::{
+        Bounds, ElementId, Focusable as _, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+        VisualTestContext, point,
+    };
 
     /// A public channel "c" with one member and `posts`.
     fn small(posts: Vec<Post>) -> ChannelModel {
@@ -10679,7 +10684,7 @@ mod tests {
     /// the row, so two views showing posts with one id each copy their own,
     /// and a view that goes (signed out, closed) leaves nothing behind.
     #[gpui_kit::test]
-    fn copy_sources_belong_to_their_view(cx: &mut gpui_kit::TestAppContext) {
+    fn copy_sources_belong_to_their_view(cx: &mut TestAppContext) {
         use gpui_kit::AppContext as _;
         cx.update(|cx| crate::settings::SettingsStore::init(None, cx));
         let shown = |body: &str| {
@@ -10700,7 +10705,7 @@ mod tests {
             copy_source_key(&first.downgrade(), "p1"),
             copy_source_key(&second.downgrade(), "p1"),
         );
-        let source = |key: &SharedString, cx: &mut gpui_kit::TestAppContext| {
+        let source = |key: &SharedString, cx: &mut TestAppContext| {
             cx.update(|cx| resolve_copy_source(key, cx).map(|copy| copy.source))
         };
         assert_eq!(source(&first_key, cx).as_deref(), Some("**first** view"));
@@ -10722,7 +10727,7 @@ mod tests {
     /// A copy of a whole message takes its Markdown as written, with each
     /// post it quotes as a Markdown quote under its author and time.
     #[gpui_kit::test]
-    fn a_whole_message_copies_its_markdown_and_its_quoted_posts(cx: &mut gpui_kit::TestAppContext) {
+    fn a_whole_message_copies_its_markdown_and_its_quoted_posts(cx: &mut TestAppContext) {
         cx.update(|cx| crate::settings::SettingsStore::init(None, cx));
         let quoted = crate::embeds::QuotedPost {
             post_id: "q1".into(),
@@ -10757,7 +10762,7 @@ mod tests {
     /// A quoted author whose display name has Markdown's special characters
     /// in it copies as that name, in bold, not as markup.
     #[gpui_kit::test]
-    fn a_quoted_authors_name_is_escaped_in_the_copy(cx: &mut gpui_kit::TestAppContext) {
+    fn a_quoted_authors_name_is_escaped_in_the_copy(cx: &mut TestAppContext) {
         cx.update(|cx| crate::settings::SettingsStore::init(None, cx));
         for name in [
             "Ada *the* Countess",
@@ -10854,7 +10859,7 @@ mod tests {
     /// The hover bar offers the emoji picked most, topped up with the
     /// defaults, without repeats (#679).
     #[gpui_kit::test]
-    fn quick_reactions_lead_with_the_emoji_picked_most(cx: &mut gpui_kit::TestAppContext) {
+    fn quick_reactions_lead_with_the_emoji_picked_most(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::settings::SettingsStore::init(None, cx);
             assert_eq!(
@@ -10874,9 +10879,7 @@ mod tests {
 
     /// A copied thread names what it leaves out and marks new days (#1517).
     #[gpui_kit::test]
-    fn a_copied_thread_reads_in_order_and_names_unloaded_replies(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    fn a_copied_thread_reads_in_order_and_names_unloaded_replies(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::settings::SettingsStore::init(None, cx);
             let root = Post {
@@ -10923,11 +10926,10 @@ mod tests {
     /// Connected with nothing open, the view no longer says Matty is not
     /// connected; it asks for a channel.
     #[gpui_kit::test]
-    fn an_empty_view_says_whether_matty_is_connected(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
+    fn an_empty_view_says_whether_matty_is_connected(cx: &mut TestAppContext) {
         assert_eq!(empty_text(false).0, "Not connected yet");
         assert_eq!(empty_text(true).0, "No channel open");
-        let (view, cx) = cx.add_window_view(|window, cx| ChannelView::new(None, "me", window, cx));
+        let (view, cx) = open(None, cx);
         cx.update(|window, cx| {
             assert!(!view.read(cx).connected);
             window.draw(cx).clear(cx);
@@ -10940,8 +10942,7 @@ mod tests {
     /// Back in a channel left scrolled up, the reader is where they were;
     /// one left at the newest message opens at the newest message.
     #[gpui_kit::test]
-    fn a_channel_opens_where_the_reader_left_it(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
+    fn a_channel_opens_where_the_reader_left_it(cx: &mut TestAppContext) {
         let channel = |id: &str| {
             let mut model = crate::preview::channel(id).expect("a preview channel");
             model.first_unread = None;
@@ -10955,7 +10956,7 @@ mod tests {
                 .collect();
             model
         };
-        let (view, cx) = cx.add_window_view(|window, cx| ChannelView::new(None, "me", window, cx));
+        let (view, cx) = open(None, cx);
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.set_model(Some(channel("general")), window, cx)
@@ -11008,45 +11009,26 @@ mod tests {
     /// #1857: read to the end, a channel offers the next unread one; with
     /// the setting off it ends at the newest message, keeping no room.
     #[gpui_kit::test]
-    fn next_unread_shows_at_the_end_unless_turned_off(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
+    fn next_unread_shows_at_the_end_unless_turned_off(cx: &mut TestAppContext) {
         let mut general = crate::preview::channel("general").unwrap();
         general.first_unread = None;
-        let (view, cx) = cx.add_window_view(|window, cx| ChannelView::new(None, "me", window, cx));
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| view.set_model(Some(general), window, cx));
-            window.draw(cx).clear(cx);
-            view.read(cx)
-                .list
-                .clone()
-                .update(cx, |list, cx| list.scroll_to_end(cx));
+        let (view, cx) = open(None, cx);
+        view.update_in(cx, |view, window, cx| {
+            view.set_model(Some(general), window, cx)
         });
-        let end = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|window, cx| {
-                window.draw(cx).clear(cx);
-                window.draw(cx).clear(cx);
-            });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        scroll_to_end(&view, cx);
+        let end = |cx: &mut VisualTestContext| {
+            draw(cx);
             cx.debug_bounds("channel.end")
                 .expect("the transcript drawn to its end")
                 .size
                 .height
         };
         assert_eq!(end(cx), px(0.), "nothing unread, nothing offered");
-        cx.update(|_, cx| {
-            view.update(cx, |view, cx| {
-                view.set_next_unread(
-                    Some(NextUnread {
-                        name: "random".into(),
-                        mentions: 0,
-                        place: UnreadPlace::Channel,
-                    }),
-                    cx,
-                )
-            })
-        });
+        view.update(cx, |view, cx| view.set_next_unread(next_unread(), cx));
         assert!(end(cx) > px(20.), "the link");
-        let set = |on: bool, cx: &mut gpui_kit::VisualTestContext| {
+        let set = |on: bool, cx: &mut VisualTestContext| {
             cx.update(|_, cx| crate::settings::change(cx, |s| s.next_unread_link = on))
         };
         set(false, cx);
@@ -11059,11 +11041,7 @@ mod tests {
     /// for it is beside Next unread, clear of it and of the last message,
     /// and in the middle without it.
     #[gpui_kit::test]
-    fn the_mentions_pill_keeps_clear_of_next_unread(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
+    fn the_mentions_pill_keeps_clear_of_next_unread(cx: &mut TestAppContext) {
         let mut general = crate::preview::channel("general").unwrap();
         general.posts = (0..60)
             .map(|ix| Post {
@@ -11073,31 +11051,19 @@ mod tests {
             })
             .collect();
         general.first_unread = Some(1);
-        let (view, cx) = cx.add_window_view(|window, cx| ChannelView::new(None, "me", window, cx));
+        let (view, cx) = open(None, cx);
+        // In one update, before the transcript settles at the first unread.
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.set_model(Some(general), window, cx);
-                view.set_next_unread(
-                    Some(NextUnread {
-                        name: "random".into(),
-                        mentions: 0,
-                        place: UnreadPlace::Channel,
-                    }),
-                    cx,
-                );
+                view.set_next_unread(next_unread(), cx);
             });
             window.draw(cx).clear(cx);
-            view.read(cx)
-                .list
-                .clone()
-                .update(cx, |list, cx| list.scroll_to_end(cx));
+            let list = view.read(cx).list.clone();
+            list.update(cx, |list, cx| list.scroll_to_end(cx));
         });
-        let drawn = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|window, cx| {
-                window.draw(cx).clear(cx);
-                window.draw(cx).clear(cx);
-            });
+        let drawn = |cx: &mut VisualTestContext| {
+            draw(cx);
             cx.debug_bounds("channel.mentions").expect("the pill")
         };
         let pill = drawn(cx);
@@ -11107,11 +11073,7 @@ mod tests {
             "the pill {pill:?} is not beside Next unread {next:?}"
         );
         assert_eq!(pill.top(), next.top(), "in one row");
-        cx.update(|_, cx| {
-            SettingsStore::global(cx).update(cx, |store, cx| {
-                store.update(cx, |s| s.next_unread_link = false)
-            })
-        });
+        cx.update(|_, cx| crate::settings::change(cx, |s| s.next_unread_link = false));
         let alone = drawn(cx);
         assert!(alone.center().x > pill.right(), "back in the middle");
         assert!(cx.debug_bounds("channel.next-unread").is_none());
@@ -11120,8 +11082,8 @@ mod tests {
     /// The pill over a message with a picture: a click goes to the mention
     /// and doesn't open the picture as well.
     #[gpui_kit::test]
-    fn a_click_on_the_mentions_pill_reaches_nothing_under_it(cx: &mut gpui_kit::TestAppContext) {
-        let (view, cx) = lightbox_view(cx);
+    fn a_click_on_the_mentions_pill_reaches_nothing_under_it(cx: &mut TestAppContext) {
+        let (view, cx) = general_view(cx);
         let mut channel = crate::preview::channel("general").unwrap();
         let picture = channel
             .posts
@@ -11137,17 +11099,10 @@ mod tests {
             })
             .collect();
         channel.first_unread = Some(1);
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| view.set_model(Some(channel), window, cx));
+        view.update_in(cx, |view, window, cx| {
+            view.set_model(Some(channel), window, cx)
         });
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|window, cx| {
-                window.draw(cx).clear(cx);
-                window.draw(cx).clear(cx);
-            });
-        };
-        let is_open = |cx: &mut gpui_kit::VisualTestContext| {
+        let is_open = |cx: &mut VisualTestContext| {
             view.read_with(cx, |view, _| view.lightbox_handle.is_open())
         };
         let mut over_a_picture = 0;
@@ -11161,7 +11116,7 @@ mod tests {
             let pill = cx.debug_bounds("channel.mentions").expect("the pill");
             // Just beside the pill, to know what is there.
             cx.simulate_click(
-                gpui_kit::point(pill.left() - px(6.), pill.center().y),
+                point(pill.left() - px(6.), pill.center().y),
                 Default::default(),
             );
             draw(cx);
@@ -11740,7 +11695,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn open_all_takes_each_web_link_once(cx: &mut gpui_kit::TestAppContext) {
+    fn open_all_takes_each_web_link_once(cx: &mut TestAppContext) {
         cx.update(|cx| crate::settings::SettingsStore::init(None, cx));
         let post = Post {
             body: "[PR](https://example.com/pr/1), https://example.com/ci and \
@@ -11780,13 +11735,43 @@ mod tests {
 
     /// A window showing `model`.
     fn open(
-        model: ChannelModel,
-        cx: &mut gpui_kit::TestAppContext,
-    ) -> (Entity<ChannelView>, gpui_kit::VisualTestContext) {
-        let window = cx.add_window(|window, cx| ChannelView::new(Some(model), "me", window, cx));
-        let view = window.root(cx).unwrap();
-        let cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        (view, cx)
+        model: impl Into<Option<ChannelModel>>,
+        cx: &mut TestAppContext,
+    ) -> (Entity<ChannelView>, &mut VisualTestContext) {
+        cx.update(crate::init_for_tests);
+        let model = model.into();
+        cx.add_window_view(|window, cx| ChannelView::new(model, "me", window, cx))
+    }
+
+    /// Lets what was started finish, then draws, twice so what the first
+    /// frame measured is in the second.
+    fn draw(cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+    }
+
+    fn scroll_to_end(view: &Entity<ChannelView>, cx: &mut VisualTestContext) {
+        let list = view.read_with(cx, |view, _| view.list.clone());
+        list.update(cx, |list, cx| list.scroll_to_end(cx));
+    }
+
+    fn focus_composer(view: &Entity<ChannelView>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            let input = view.read(cx).composer.read(cx).input().clone();
+            input.read(cx).focus_handle(cx).focus(window, cx);
+        });
+    }
+
+    fn next_unread() -> Option<NextUnread> {
+        Some(NextUnread {
+            name: "random".into(),
+            mentions: 0,
+            place: UnreadPlace::Channel,
+        })
     }
 
     fn system(id: &str, activity: bool, change: bool) -> Post {
@@ -11919,7 +11904,7 @@ mod tests {
     /// #113: `@` asks the server once per query, and its matches follow the
     /// channel's own posters without repeating anyone.
     #[gpui_kit::test]
-    fn server_matches_follow_the_channels_people(cx: &mut gpui_kit::TestAppContext) {
+    fn server_matches_follow_the_channels_people(cx: &mut TestAppContext) {
         cx.update(crate::init_for_tests);
         let model = ChannelModel {
             // The user, "greta", never suggests themselves (#2144).
@@ -11947,7 +11932,7 @@ mod tests {
                 .map(|s| s.value.to_string())
                 .collect::<Vec<_>>()
         };
-        let complete = |trigger, query: &str, cx: &mut gpui_kit::TestAppContext| {
+        let complete = |trigger, query: &str, cx: &mut TestAppContext| {
             let query = SharedString::from(query.to_string());
             view.update(cx, |view, cx| {
                 view.composer.update(cx, |_, cx| {
@@ -11977,22 +11962,21 @@ mod tests {
     /// An older page going in above a bottom-aligned transcript keeps the
     /// reader's place: the same message at the top, as far into it.
     #[gpui_kit::test]
-    fn an_older_page_keeps_the_readers_place(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
+    fn an_older_page_keeps_the_readers_place(cx: &mut TestAppContext) {
         let posts = |range: std::ops::Range<usize>| -> Vec<Post> {
             range.map(|i| post(&format!("p{i:03}"), "Today")).collect()
         };
         let model = small(posts(40..100));
-        let (view, mut cx) = open(model, cx);
+        let (view, cx) = open(model, cx);
         cx.simulate_resize(gpui_kit::size(px(800.), px(600.)));
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+        let draw = |cx: &mut VisualTestContext| {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.run_until_parked();
         };
-        cx.update(|_, cx| view.update(cx, |view, cx| view.set_history(false, true, false, cx)));
-        draw(&mut cx);
+        view.update(cx, |view, cx| view.set_history(false, true, false, cx));
+        draw(cx);
         assert!(!cx.update(|_, cx| view.read(cx).history.loading));
-        let top_post = |cx: &mut gpui_kit::VisualTestContext| {
+        let top_post = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| {
                 let view = view.read(cx);
                 let top = view.list.read(cx).logical_scroll_top();
@@ -12007,26 +11991,26 @@ mod tests {
         // Wheel input moves the actual viewport and redraws the cached
         // transcript. Stop well outside the list's 400 px overdraw.
         let position = cx.update(|_, cx| view.read(cx).transcript_bounds.get().center());
-        let top_row = |cx: &mut gpui_kit::VisualTestContext| {
+        let top_row = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| view.read(cx).list.read(cx).logical_scroll_top().item_ix)
         };
         for _ in 0..100 {
-            if top_row(&mut cx) <= 25 {
+            if top_row(cx) <= 25 {
                 break;
             }
             cx.simulate_event(gpui_kit::ScrollEvent {
                 position,
-                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(40.))),
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(40.))),
                 ..Default::default()
             });
-            draw(&mut cx);
+            draw(cx);
         }
-        assert!((20..=25).contains(&top_row(&mut cx)));
-        let before = top_post(&mut cx);
+        assert!((20..=25).contains(&top_row(cx)));
+        let before = top_post(cx);
         assert!(cx.update(|_, cx| view.read(cx).history.loading));
-        cx.update(|_, cx| view.update(cx, |view, cx| view.prepend_posts(posts(0..40), cx)));
-        draw(&mut cx);
-        assert_eq!(top_post(&mut cx), before);
+        view.update(cx, |view, cx| view.prepend_posts(posts(0..40), cx));
+        draw(cx);
+        assert_eq!(top_post(cx), before);
     }
 
     /// Mattermost's edit box takes files off a sent message and adds new
@@ -12034,8 +12018,7 @@ mod tests {
     /// added uploads (closing the editor doesn't cancel them), and taking the last file off an emptied
     /// message asks to delete it.
     #[gpui_kit::test]
-    fn editing_removes_a_posts_files(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
+    fn editing_removes_a_posts_files(cx: &mut TestAppContext) {
         let file = |id: &str| crate::attachments::PostFile {
             id: id.to_owned().into(),
             name: format!("{id}.pdf").into(),
@@ -12055,7 +12038,7 @@ mod tests {
             ..post("me:2", "Today")
         };
         let model = small(vec![two, one]);
-        let (view, mut cx) = open(model, cx);
+        let (view, cx) = open(model, cx);
         let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
                 ChannelEvent::Post(PostEvent::SaveEdit { .. })
@@ -12063,33 +12046,31 @@ mod tests {
                 _ => None,
             })
         });
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.set_away(false, cx);
-                view.start_edit("me:1".into(), window, cx);
-                view.remove_edit_file("f1".into(), cx);
-                view.add_edit_sources(
-                    vec![UploadSource::Path(PathBuf::from("/tmp/minutes.pdf"))],
-                    cx,
-                );
-                // Still uploading: the editor stays open.
-                view.save_edit("Notes attached.".into(), window, cx);
-                assert!(view.editing.is_some());
-                view.set_upload_status("edit-upload-1", AttachmentStatus::Ready, window, cx);
-                view.save_edit("Notes attached.".into(), window, cx);
-                assert!(view.editing.is_none());
-                let files: Vec<_> = view.model.as_ref().unwrap().posts[0]
-                    .files
-                    .iter()
-                    .map(|file| file.name.to_string())
-                    .collect();
-                assert_eq!(files, ["f2.pdf", "minutes.pdf"]);
+        view.update_in(cx, |view, window, cx| {
+            view.set_away(false, cx);
+            view.start_edit("me:1".into(), window, cx);
+            view.remove_edit_file("f1".into(), cx);
+            view.add_edit_sources(
+                vec![UploadSource::Path(PathBuf::from("/tmp/minutes.pdf"))],
+                cx,
+            );
+            // Still uploading: the editor stays open.
+            view.save_edit("Notes attached.".into(), window, cx);
+            assert!(view.editing.is_some());
+            view.set_upload_status("edit-upload-1", AttachmentStatus::Ready, window, cx);
+            view.save_edit("Notes attached.".into(), window, cx);
+            assert!(view.editing.is_none());
+            let files: Vec<_> = view.model.as_ref().unwrap().posts[0]
+                .files
+                .iter()
+                .map(|file| file.name.to_string())
+                .collect();
+            assert_eq!(files, ["f2.pdf", "minutes.pdf"]);
 
-                view.start_edit("me:2".into(), window, cx);
-                view.remove_edit_file("f3".into(), cx);
-                view.save_edit("".into(), window, cx);
-                assert_eq!(view.deleting.as_deref(), Some("me:2"));
-            })
+            view.start_edit("me:2".into(), window, cx);
+            view.remove_edit_file("f3".into(), cx);
+            view.save_edit("".into(), window, cx);
+            assert_eq!(view.deleting.as_deref(), Some("me:2"));
         });
         assert_eq!(
             *events.borrow(),
@@ -12105,8 +12086,7 @@ mod tests {
     /// #195: a message queued while offline is edited in place, unmarked,
     /// or discarded, before it sends.
     #[gpui_kit::test]
-    fn a_queued_post_can_be_edited_or_discarded(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
+    fn a_queued_post_can_be_edited_or_discarded(cx: &mut TestAppContext) {
         let queued = Post {
             mine: true,
             status: PostStatus::Pending,
@@ -12117,7 +12097,7 @@ mod tests {
             offline: true,
             ..small(vec![post("1", "Today"), queued])
         };
-        let (view, mut cx) = open(model, cx);
+        let (view, cx) = open(model, cx);
         let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
                 ChannelEvent::Post(PostEvent::SaveEdit { .. })
@@ -12134,37 +12114,31 @@ mod tests {
         };
 
         // Online, it is on its way and cannot be edited.
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.set_away(false, cx);
-                view.start_edit("me:1".into(), window, cx);
-                assert!(view.editing.is_none());
-            })
+        view.update_in(cx, |view, window, cx| {
+            view.set_away(false, cx);
+            view.start_edit("me:1".into(), window, cx);
+            assert!(view.editing.is_none());
         });
 
         // Offline, it waits: the edit changes the text, not "Edited".
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.set_away(true, cx);
-                view.start_edit("me:1".into(), window, cx);
-                assert!(view.editing.is_some());
-                view.save_edit("Pushing the fix tonight.".into(), window, cx);
-                assert_eq!(
-                    body(view),
-                    Some(("Pushing the fix tonight.".to_owned(), false))
-                );
-            })
+        view.update_in(cx, |view, window, cx| {
+            view.set_away(true, cx);
+            view.start_edit("me:1".into(), window, cx);
+            assert!(view.editing.is_some());
+            view.save_edit("Pushing the fix tonight.".into(), window, cx);
+            assert_eq!(
+                body(view),
+                Some(("Pushing the fix tonight.".to_owned(), false))
+            );
         });
 
         // Discard asks first, then the row goes and sync drops the send.
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.ask_delete("me:1".into(), window, cx);
-                assert_eq!(view.deleting.as_deref(), Some("me:1"));
-                let id = view.deleting.take().unwrap();
-                view.discard_post(id, window, cx);
-                assert_eq!(body(view), None);
-            })
+        view.update_in(cx, |view, window, cx| {
+            view.ask_delete("me:1".into(), window, cx);
+            assert_eq!(view.deleting.as_deref(), Some("me:1"));
+            let id = view.deleting.take().unwrap();
+            view.discard_post(id, window, cx);
+            assert_eq!(body(view), None);
         });
         assert_eq!(
             *events.borrow(),
@@ -12184,38 +12158,33 @@ mod tests {
     /// message is refused before the transcript changes, and the window is
     /// asked to say so; back online they go through again.
     #[gpui_kit::test]
-    fn offline_server_actions_are_refused_before_anything_changes(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        cx.update(crate::init_for_tests);
+    fn offline_server_actions_are_refused_before_anything_changes(cx: &mut TestAppContext) {
         let mine = Post {
             mine: true,
             body: "Shipped.".into(),
             ..post("p1", "Today")
         };
         let model = small(vec![mine]);
-        let (view, mut cx) = open(model, cx);
+        let (view, cx) = open(model, cx);
         let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &ChannelEvent| Some(event.clone()))
         });
         let shown = |view: &ChannelView| view.shown_post("p1").cloned().unwrap();
 
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.set_away(true, cx);
-                view.set_offline(true);
-                view.toggle_reaction("p1".into(), "👍".into(), cx);
-                view.toggle_save("p1".into(), cx);
-                view.toggle_pin("p1".into(), cx);
-                view.ask_delete("p1".into(), window, cx);
-                assert_eq!(view.deleting, None, "no confirmation for a refused delete");
-                view.start_edit("p1".into(), window, cx);
-                view.save_edit("Shipped today.".into(), window, cx);
-                assert!(view.editing.is_some(), "the edit stays open to try again");
-                let post = shown(view);
-                assert!(post.reactions.is_empty() && !post.saved && !post.pinned);
-                assert_eq!((post.body.as_ref(), post.edited), ("Shipped.", false));
-            })
+        view.update_in(cx, |view, window, cx| {
+            view.set_away(true, cx);
+            view.set_offline(true);
+            view.toggle_reaction("p1".into(), "👍".into(), cx);
+            view.toggle_save("p1".into(), cx);
+            view.toggle_pin("p1".into(), cx);
+            view.ask_delete("p1".into(), window, cx);
+            assert_eq!(view.deleting, None, "no confirmation for a refused delete");
+            view.start_edit("p1".into(), window, cx);
+            view.save_edit("Shipped today.".into(), window, cx);
+            assert!(view.editing.is_some(), "the edit stays open to try again");
+            let post = shown(view);
+            assert!(post.reactions.is_empty() && !post.saved && !post.pinned);
+            assert_eq!((post.body.as_ref(), post.edited), ("Shipped.", false));
         });
         assert_eq!(
             *events.borrow(),
@@ -12229,11 +12198,9 @@ mod tests {
         );
 
         events.borrow_mut().clear();
-        cx.update(|_, cx| {
-            view.update(cx, |view, cx| {
-                view.set_offline(false);
-                view.toggle_reaction("p1".into(), "👍".into(), cx);
-            })
+        view.update(cx, |view, cx| {
+            view.set_offline(false);
+            view.toggle_reaction("p1".into(), "👍".into(), cx);
         });
         assert_eq!(
             *events.borrow(),
@@ -12247,10 +12214,9 @@ mod tests {
     /// `+:name:` reacts to the latest message and `-:name:` takes the
     /// reaction off, as in Mattermost; an unknown emoji is sent as text.
     #[gpui_kit::test]
-    fn a_plus_emoji_message_reacts_to_the_latest_message(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
+    fn a_plus_emoji_message_reacts_to_the_latest_message(cx: &mut TestAppContext) {
         let model = small(vec![post("p1", "Today"), system("p2", true, false)]);
-        let (view, mut cx) = open(model, cx);
+        let (view, cx) = open(model, cx);
         let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
                 ChannelEvent::Post(PostEvent::ToggleReaction { .. })
@@ -12264,7 +12230,7 @@ mod tests {
         });
 
         for text in ["+:thumbsup:", "+:+1: ", "-:+1:", "-:thumbsup:"] {
-            cx.update(|window, cx| view.update(cx, |view, cx| view.send(text.into(), window, cx)));
+            view.update_in(cx, |view, window, cx| view.send(text.into(), window, cx));
         }
         assert_eq!(*events.borrow(), [toggled.clone(), toggled]);
         cx.update(|_, cx| {
@@ -12273,10 +12239,8 @@ mod tests {
         });
 
         events.borrow_mut().clear();
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.send("+:not_an_emoji:".into(), window, cx)
-            })
+        view.update_in(cx, |view, window, cx| {
+            view.send("+:not_an_emoji:".into(), window, cx)
         });
         assert!(matches!(
             events.borrow().as_slice(),
@@ -12594,8 +12558,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn enter_follows_the_send_key_as_the_text_changes(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::Focusable as _;
+    fn enter_follows_the_send_key_as_the_text_changes(cx: &mut TestAppContext) {
         cx.update(crate::init_for_tests);
         let (composer, cx) =
             cx.add_window_view(|window, cx| super::ComposerState::new(4, window, cx));
@@ -12641,17 +12604,11 @@ mod tests {
     /// switching back restores it with the caret at the end, and sending
     /// clears it.
     #[gpui_kit::test]
-    fn a_channels_draft_survives_switching_and_sending_clears_it(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    fn a_channels_draft_survives_switching_and_sending_clears_it(cx: &mut TestAppContext) {
         use crate::composer_draft::{DraftBook, DraftKey, SAVE_PAUSE};
-        use gpui_kit::Focusable as _;
-        cx.update(crate::init_for_tests);
         let general = crate::preview::channel("general").unwrap();
         let design = crate::preview::channel("design").unwrap();
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            ChannelView::new(Some(general.clone()), "me", window, cx)
-        });
+        let (view, cx) = open(general.clone(), cx);
         let saves = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
                 ChannelEvent::Post(PostEvent::SaveDraft(save)) => {
@@ -12660,11 +12617,8 @@ mod tests {
                 _ => None,
             })
         });
-        cx.update(|window, cx| {
-            let input = view.read(cx).composer.read(cx).input().clone();
-            input.read(cx).focus_handle(cx).focus(window, cx);
-        });
-        let text = |cx: &mut gpui_kit::VisualTestContext| {
+        focus_composer(&view, cx);
+        let text = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| view.read(cx).composer.read(cx).value(cx).to_string())
         };
 
@@ -12681,10 +12635,8 @@ mod tests {
 
         // More typing, then leaving before the pause: saved on the way out.
         cx.simulate_input(" and more");
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.set_model(Some(design.clone()), window, cx)
-            })
+        view.update_in(cx, |view, window, cx| {
+            view.set_model(Some(design.clone()), window, cx)
         });
         cx.run_until_parked();
         assert_eq!(text(cx), "");
@@ -12695,10 +12647,8 @@ mod tests {
 
         // Back again: the text returns, caret at the end, and is not saved
         // again or sent as typing.
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.set_model(Some(general.clone()), window, cx)
-            })
+        view.update_in(cx, |view, window, cx| {
+            view.set_model(Some(general.clone()), window, cx)
         });
         cx.executor().advance_clock(SAVE_PAUSE);
         cx.run_until_parked();
@@ -12709,11 +12659,9 @@ mod tests {
         assert!(cx.update(|_, cx| DraftBook::channels(cx).contains("general")));
 
         // Sending clears it here and in sync.
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                let text = view.composer.read(cx).value(cx);
-                view.send(text, window, cx);
-            })
+        view.update_in(cx, |view, window, cx| {
+            let text = view.composer.read(cx).value(cx);
+            view.send(text, window, cx);
         });
         cx.executor().advance_clock(SAVE_PAUSE);
         cx.run_until_parked();
@@ -12727,31 +12675,19 @@ mod tests {
 
     /// A channel view on the preview's #general with the composer focused.
     fn writing_in_general(
-        cx: &mut gpui_kit::TestAppContext,
-    ) -> (Entity<ChannelView>, &mut gpui_kit::VisualTestContext) {
-        use gpui_kit::Focusable as _;
-        cx.update(crate::init_for_tests);
+        cx: &mut TestAppContext,
+    ) -> (Entity<ChannelView>, &mut VisualTestContext) {
         let general = crate::preview::channel("general").unwrap();
-        let (view, cx) =
-            cx.add_window_view(|window, cx| ChannelView::new(Some(general), "me", window, cx));
-        cx.update(|window, cx| {
-            let input = view.read(cx).composer.read(cx).input().clone();
-            input.read(cx).focus_handle(cx).focus(window, cx);
-            // At the newest messages, past the New messages line it opens at.
-            let list = view.read(cx).list.clone();
-            list.update(cx, |list, cx| list.scroll_to_end(cx));
-            window.draw(cx).clear(cx);
-        });
+        let (view, cx) = open(general, cx);
+        focus_composer(&view, cx);
+        // At the newest messages, past the New messages line it opens at.
+        scroll_to_end(&view, cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         (view, cx)
     }
 
     /// A message from someone else, `ms` after the newest one in `view`.
-    fn arrives(
-        view: &Entity<ChannelView>,
-        id: &str,
-        ms: i64,
-        cx: &mut gpui_kit::VisualTestContext,
-    ) {
+    fn arrives(view: &Entity<ChannelView>, id: &str, ms: i64, cx: &mut VisualTestContext) {
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 let model = view.model.as_ref().unwrap();
@@ -12775,16 +12711,12 @@ mod tests {
     /// away counts until they type with it in view, and the line saying so
     /// takes the typing line's room, moving nothing.
     #[gpui_kit::test]
-    fn new_messages_while_writing_count_only_what_was_out_of_view(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    fn new_messages_while_writing_count_only_what_was_out_of_view(cx: &mut TestAppContext) {
         let (view, cx) = writing_in_general(cx);
-        let count = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.update(|_, cx| view.read(cx).written_meanwhile_count())
-        };
-        let transcript = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.update(|_, cx| view.read(cx).transcript_bounds.get())
-        };
+        let count =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).written_meanwhile_count());
+        let transcript =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).transcript_bounds.get());
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         assert!(cx.update(|_, cx| view.read(cx).window_active));
@@ -12815,11 +12747,10 @@ mod tests {
     /// arrives isn't seen, although the window is active and the list is at
     /// its end; back in the channel it counts until the user types.
     #[gpui_kit::test]
-    fn new_messages_behind_threads_or_drafts_are_not_seen(cx: &mut gpui_kit::TestAppContext) {
+    fn new_messages_behind_threads_or_drafts_are_not_seen(cx: &mut TestAppContext) {
         let (view, cx) = writing_in_general(cx);
-        let count = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.update(|_, cx| view.read(cx).written_meanwhile_count())
-        };
+        let count =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).written_meanwhile_count());
         // A full history window: 200 posts, the oldest dropped as one comes.
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
@@ -12850,7 +12781,7 @@ mod tests {
         cx.update(|_, cx| view.update(cx, |view, _| view.set_in_view(false)));
         // Sync's patch for the window: the oldest post out, the new one in.
         let oldest = cx.update(|_, cx| view.read(cx).model.as_ref().unwrap().posts[0].id.clone());
-        cx.update(|_, cx| view.update(cx, |view, cx| view.remove_posts(&[oldest], cx)));
+        view.update(cx, |view, cx| view.remove_posts(&[oldest], cx));
         arrives(&view, "behind", 1_000, cx);
         assert_eq!(
             cx.update(|_, cx| view.read(cx).model.as_ref().unwrap().posts.len()),
@@ -12924,13 +12855,13 @@ mod tests {
     /// take its place without changing it, and only a send the server
     /// hasn't taken within the grace dims as pending.
     #[gpui_kit::test]
-    fn a_send_looks_sent_at_once_and_dims_only_when_slow(cx: &mut gpui_kit::TestAppContext) {
+    fn a_send_looks_sent_at_once_and_dims_only_when_slow(cx: &mut TestAppContext) {
         use crate::post_row::{SEND_GRACE_MS, settling};
         let (view, cx) = writing_in_general(cx);
         // Sends made in the millisecond the pane opened count as older.
         std::thread::sleep(std::time::Duration::from_millis(2));
         let list = cx.update(|_, cx| view.read(cx).list.entity_id());
-        let last = |cx: &mut gpui_kit::VisualTestContext| {
+        let last = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| {
                 let view = view.read(cx);
                 let post = view.model.as_ref().unwrap().posts.last().unwrap().clone();
@@ -12938,9 +12869,7 @@ mod tests {
                 (post, looks_sent, view.rows.len())
             })
         };
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.update(|window, cx| window.draw(cx).clear(cx))
-        };
+        let draw = |cx: &mut VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
 
         // The name sync writes on the user's posts, as the window passes it.
         let own = cx.update(|_, cx| {
@@ -12955,7 +12884,7 @@ mod tests {
             post.unwrap().clone()
         });
         cx.update(|_, cx| view.update(cx, |view, _| view.set_my_name(own.author.clone())));
-        let header = |post: &Post, cx: &mut gpui_kit::VisualTestContext| {
+        let header = |post: &Post, cx: &mut VisualTestContext| {
             let profile = cx.update(|_, cx| view.read(cx).profile_index.get(&post.author).copied());
             (post.author.clone(), post.author_id.clone(), profile)
         };
@@ -12988,22 +12917,20 @@ mod tests {
         // under a new id, with the same time and place in the run.
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(300));
-        cx.update(|_, cx| {
-            view.update(cx, |view, cx| {
-                view.remove_posts(std::slice::from_ref(&sent.id), cx);
-                view.append_posts(
-                    vec![Post {
-                        id: "p-server".into(),
-                        status: PostStatus::Sent,
-                        created_ms: sent.created_ms + 40,
-                        // The server's post names its author as sync does.
-                        author: own.author.clone(),
-                        author_id: own.author_id.clone(),
-                        ..sent.clone()
-                    }],
-                    cx,
-                );
-            })
+        view.update(cx, |view, cx| {
+            view.remove_posts(std::slice::from_ref(&sent.id), cx);
+            view.append_posts(
+                vec![Post {
+                    id: "p-server".into(),
+                    status: PostStatus::Sent,
+                    created_ms: sent.created_ms + 40,
+                    // The server's post names its author as sync does.
+                    author: own.author.clone(),
+                    author_id: own.author_id.clone(),
+                    ..sent.clone()
+                }],
+                cx,
+            );
         });
         draw(cx);
         let (confirmed, _, rows_after) = last(cx);
@@ -13046,16 +12973,10 @@ mod tests {
     /// link; its card shows above the composer, Remove preview hides it,
     /// and the sent post goes without a preview.
     #[gpui_kit::test]
-    fn a_drafts_link_is_previewed_once_and_removing_it_sends_without_one(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    fn a_drafts_link_is_previewed_once_and_removing_it_sends_without_one(cx: &mut TestAppContext) {
         use crate::draft_link::PAUSE;
-        use gpui_kit::Focusable as _;
-        cx.update(crate::init_for_tests);
         let general = crate::preview::channel("general").unwrap();
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            ChannelView::new(Some(general.clone()), "me", window, cx)
-        });
+        let (view, cx) = open(general.clone(), cx);
         let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
                 ChannelEvent::Post(PostEvent::PreviewLink(_)) | ChannelEvent::Send { .. } => {
@@ -13064,23 +12985,18 @@ mod tests {
                 _ => None,
             })
         });
-        cx.update(|window, cx| {
-            let input = view.read(cx).composer.read(cx).input().clone();
-            input.read(cx).focus_handle(cx).focus(window, cx);
-        });
+        focus_composer(&view, cx);
         let url = "https://github.com/karyalabs/matty";
-        let shown = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.update(|_, cx| {
-                view.update(cx, |view, cx| {
-                    view.link
-                        .preview(
-                            "composer.link-preview".into(),
-                            cx,
-                            |_, _, _| {},
-                            |_, _, _| {},
-                        )
-                        .is_some()
-                })
+        let shown = |cx: &mut VisualTestContext| {
+            view.update(cx, |view, cx| {
+                view.link
+                    .preview(
+                        "composer.link-preview".into(),
+                        cx,
+                        |_, _, _| {},
+                        |_, _, _| {},
+                    )
+                    .is_some()
             })
         };
 
@@ -13105,31 +13021,27 @@ mod tests {
 
         // The answer shows the card; Remove preview hides it.
         assert!(!shown(cx), "no card before the answer");
-        cx.update(|_, cx| {
-            view.update(cx, |view, cx| {
-                view.set_link_preview(
-                    url,
-                    Some(crate::embeds::LinkCard {
-                        url: url.into(),
-                        site_name: "GitHub".into(),
-                        title: "karyalabs/matty".into(),
-                        description: SharedString::default(),
-                        image: None,
-                    }),
-                    cx,
-                )
-            })
+        view.update(cx, |view, cx| {
+            view.set_link_preview(
+                url,
+                Some(crate::embeds::LinkCard {
+                    url: url.into(),
+                    site_name: "GitHub".into(),
+                    title: "karyalabs/matty".into(),
+                    description: SharedString::default(),
+                    image: None,
+                }),
+                cx,
+            )
         });
         assert!(shown(cx));
         cx.update(|_, cx| view.update(cx, |view, _| view.link.remove()));
         assert!(!shown(cx));
 
         // Sent without its preview.
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                let text = view.composer.read(cx).value(cx);
-                view.send(text, window, cx);
-            })
+        view.update_in(cx, |view, window, cx| {
+            let text = view.composer.read(cx).value(cx);
+            view.send(text, window, cx);
         });
         cx.run_until_parked();
         assert!(matches!(
@@ -13142,15 +13054,13 @@ mod tests {
     /// ask again: over nothing it must not read as a new, empty channel, and
     /// over kept messages the line is at their end.
     #[gpui_kit::test]
-    fn a_channel_that_could_not_load_says_so(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
+    fn a_channel_that_could_not_load_says_so(cx: &mut TestAppContext) {
         let mut general = crate::preview::channel("general").unwrap();
         let mut kept = general.clone();
         kept.posts.truncate(2);
         kept.first_unread = None;
         general.posts.clear();
-        let (view, cx) =
-            cx.add_window_view(|window, cx| ChannelView::new(Some(general), "me", window, cx));
+        let (view, cx) = open(general, cx);
         cx.simulate_resize(gpui_kit::size(px(800.), px(600.)));
         let asked = std::rc::Rc::new(std::cell::Cell::new(0));
         cx.update(|_, cx| {
@@ -13162,10 +13072,10 @@ mod tests {
             })
             .detach();
         });
-        let press = |id: &'static str, cx: &mut gpui_kit::VisualTestContext| {
+        let press = |id: &'static str, cx: &mut VisualTestContext| {
             cx.run_until_parked();
             let button = cx.debug_bounds(id).expect("a way to ask again").center();
-            cx.simulate_click(button, gpui_kit::Modifiers::default());
+            cx.simulate_click(button, Modifiers::default());
             cx.run_until_parked();
         };
         view.update(cx, |view, cx| view.set_load_failed(true, cx));
@@ -13190,14 +13100,11 @@ mod tests {
     /// #114: a draft changed on another device replaces the composer only
     /// while the user has nothing unsaved in it.
     #[gpui_kit::test]
-    fn a_draft_from_elsewhere_never_overwrites_unsaved_typing(cx: &mut gpui_kit::TestAppContext) {
+    fn a_draft_from_elsewhere_never_overwrites_unsaved_typing(cx: &mut TestAppContext) {
         use crate::composer_draft::{DraftBook, DraftKey, Kept};
-        use gpui_kit::Focusable as _;
-        cx.update(crate::init_for_tests);
         let general = crate::preview::channel("general").unwrap();
-        let (view, cx) =
-            cx.add_window_view(|window, cx| ChannelView::new(Some(general), "me", window, cx));
-        let remote = |text: &str, cx: &mut gpui_kit::VisualTestContext| {
+        let (view, cx) = open(general, cx);
+        let remote = |text: &str, cx: &mut VisualTestContext| {
             let kept = Kept {
                 text: text.to_owned().into(),
                 ..Kept::default()
@@ -13210,26 +13117,19 @@ mod tests {
             cx.update(|_, cx| view.read(cx).composer.read(cx).value(cx).to_string())
         };
         assert_eq!(remote("from the web app", cx), "from the web app");
-        cx.update(|window, cx| {
-            let input = view.read(cx).composer.read(cx).input().clone();
-            input.read(cx).focus_handle(cx).focus(window, cx);
-        });
+        focus_composer(&view, cx);
         cx.simulate_input("!");
         cx.run_until_parked();
         assert_eq!(remote("edited again", cx), "from the web app!");
     }
 
     /// A channel view on the preview's #general, focus in its transcript.
-    fn lightbox_view(
-        cx: &mut gpui_kit::TestAppContext,
-    ) -> (Entity<ChannelView>, &mut gpui_kit::VisualTestContext) {
-        cx.update(crate::init_for_tests);
-        let general = crate::preview::channel("general").unwrap();
-        cx.add_window_view(|window, cx| ChannelView::new(Some(general), "me", window, cx))
+    fn general_view(cx: &mut TestAppContext) -> (Entity<ChannelView>, &mut VisualTestContext) {
+        open(crate::preview::channel("general").unwrap(), cx)
     }
 
     /// Selects `post` in the transcript, with focus there, as Up does.
-    fn select_post(view: &Entity<ChannelView>, post: &str, cx: &mut gpui_kit::VisualTestContext) {
+    fn select_post(view: &Entity<ChannelView>, post: &str, cx: &mut VisualTestContext) {
         cx.update(|window, cx| {
             view.update(cx, |this, cx| {
                 let posts = &this.model.as_ref().unwrap().posts;
@@ -13250,13 +13150,9 @@ mod tests {
     /// lightbox on its first, Left and Right move between the post's
     /// images, and Escape closes it with focus back on the same post.
     #[gpui_kit::test]
-    fn the_lightbox_opens_moves_and_closes_back_on_the_post(cx: &mut gpui_kit::TestAppContext) {
-        let (view, cx) = lightbox_view(cx);
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-        };
-        let state = |cx: &mut gpui_kit::VisualTestContext| {
+    fn the_lightbox_opens_moves_and_closes_back_on_the_post(cx: &mut TestAppContext) {
+        let (view, cx) = general_view(cx);
+        let state = |cx: &mut VisualTestContext| {
             cx.update(|window, cx| {
                 let this = view.read(cx);
                 let lightbox = this.lightbox.read(cx);
@@ -13320,13 +13216,11 @@ mod tests {
     /// A second click on a post's More button, or a right-click on the
     /// same post, closes the menu the first opened instead of reopening it.
     #[gpui_kit::test]
-    fn post_menus_close_on_a_second_click(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::MouseButton;
-        let (view, cx) = lightbox_view(cx);
+    fn post_menus_close_on_a_second_click(cx: &mut TestAppContext) {
+        let (view, cx) = general_view(cx);
         select_post(&view, "p8", cx);
-        let open = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.update(|_, cx| view.read(cx).menu.read(cx).is_open())
-        };
+        let open =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).menu.read(cx).is_open());
         press("More actions", (0., 0.), MouseButton::Left, cx);
         assert!(open(cx));
         press("More actions", (0., 0.), MouseButton::Left, cx);
@@ -13336,7 +13230,7 @@ mod tests {
         cx.simulate_keystrokes("escape");
         // On the post's text, left of its hover bar, which hides while the
         // right-click menu is open (#2148).
-        let text = label_center("More actions", cx) - gpui_kit::point(px(240.), px(0.));
+        let text = label_center("More actions", cx) - point(px(240.), px(0.));
         press_at(text, MouseButton::Right, cx);
         assert!(open(cx));
         assert!(
@@ -13384,22 +13278,19 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn header_menus_close_on_a_second_click(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::MouseButton;
-        let (view, cx) = lightbox_view(cx);
-        cx.update(|_, cx| {
-            view.update(cx, |this, cx| {
-                this.set_chrome(
-                    crate::chrome::PaneChrome {
-                        drag: true,
-                        controls: true,
-                        ..Default::default()
-                    },
-                    cx,
-                )
-            })
+    fn header_menus_close_on_a_second_click(cx: &mut TestAppContext) {
+        let (view, cx) = general_view(cx);
+        view.update(cx, |this, cx| {
+            this.set_chrome(
+                crate::chrome::PaneChrome {
+                    drag: true,
+                    controls: true,
+                    ..Default::default()
+                },
+                cx,
+            )
         });
-        let open = |cx: &mut gpui_kit::VisualTestContext| {
+        let open = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| {
                 let this = view.read(cx);
                 (
@@ -13421,35 +13312,21 @@ mod tests {
     /// A post's hover bar goes once its menu closes and the pointer
     /// leaves the post, however the menu closed.
     #[gpui_kit::test]
-    fn a_posts_hover_bar_goes_with_its_menu(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::MouseButton;
-        use gpui_kit::test::TestQueryExt as _;
-        let (_view, cx) = lightbox_view(cx);
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-        };
+    fn a_posts_hover_bar_goes_with_its_menu(cx: &mut TestAppContext) {
+        let (_view, cx) = general_view(cx);
         // Onto p8's text, left of its code block's Copy button.
-        let hover_post = |cx: &mut gpui_kit::VisualTestContext| {
+        let hover_post = |cx: &mut VisualTestContext| {
             draw(cx);
             let copy = cx.update(|window, _| window.find_by_label("Copy code").bounds());
-            let at = copy.center() - gpui_kit::point(px(300.), px(0.));
-            cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+            let at = copy.center() - point(px(300.), px(0.));
+            cx.simulate_mouse_move(at, None, Modifiers::none());
             draw(cx);
         };
-        let bar_after_leaving = |cx: &mut gpui_kit::VisualTestContext| {
+        let bar_after_leaving = |cx: &mut VisualTestContext| {
             draw(cx);
-            cx.simulate_mouse_move(
-                gpui_kit::point(px(400.), px(4.)),
-                None,
-                gpui_kit::Modifiers::none(),
-            );
+            cx.simulate_mouse_move(point(px(400.), px(4.)), None, Modifiers::none());
             draw(cx);
-            cx.simulate_mouse_move(
-                gpui_kit::point(px(410.), px(6.)),
-                None,
-                gpui_kit::Modifiers::none(),
-            );
+            cx.simulate_mouse_move(point(px(410.), px(6.)), None, Modifiers::none());
             draw(cx);
             cx.update(|window, _| window.try_find_by_label("More actions").is_some())
         };
@@ -13470,7 +13347,7 @@ mod tests {
         assert!(!bar_after_leaving(cx), "closed by picking an item");
 
         hover_post(cx);
-        let text = label_center("More actions", cx) - gpui_kit::point(px(240.), px(0.));
+        let text = label_center("More actions", cx) - point(px(240.), px(0.));
         press_at(text, MouseButton::Right, cx);
         cx.simulate_keystrokes("escape");
         assert!(
@@ -13479,7 +13356,7 @@ mod tests {
         );
 
         hover_post(cx);
-        let text = label_center("More actions", cx) - gpui_kit::point(px(240.), px(0.));
+        let text = label_center("More actions", cx) - point(px(240.), px(0.));
         press_at(text, MouseButton::Right, cx);
         press_at(text, MouseButton::Right, cx);
         assert!(
@@ -13492,10 +13369,8 @@ mod tests {
     /// over the web app's backdrop does: the post it lands on does not open
     /// its thread until a further click.
     #[gpui_kit::test]
-    fn the_click_that_closes_a_menu_opens_no_thread(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::MouseButton;
-        use gpui_kit::test::TestQueryExt as _;
-        let (view, cx) = lightbox_view(cx);
+    fn the_click_that_closes_a_menu_opens_no_thread(cx: &mut TestAppContext) {
+        let (view, cx) = general_view(cx);
         let opened = std::rc::Rc::new(std::cell::Cell::new(0));
         cx.update(|_, cx| {
             let opened = opened.clone();
@@ -13506,51 +13381,21 @@ mod tests {
             })
             .detach();
         });
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-        };
-        let click = |at: gpui_kit::Point<Pixels>, cx: &mut gpui_kit::VisualTestContext| {
-            cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
-            cx.simulate_mouse_down(at, MouseButton::Left, gpui_kit::Modifiers::none());
-            cx.simulate_mouse_up(at, MouseButton::Left, gpui_kit::Modifiers::none());
-            draw(cx);
+        let click = |at: Point<Pixels>, cx: &mut VisualTestContext| {
+            press_at(at, MouseButton::Left, cx);
         };
         draw(cx);
         // The empty end of p6's first line, which opens its thread.
-        let avatar = cx.update(|window, _| {
-            window
-                .elements()
-                .into_iter()
-                .find(|element| {
-                    element.path().last()
-                        == Some(&gpui_kit::ElementId::Name("post.p6.avatar".into()))
-                })
-                .map(|element| element.bounds())
-                .expect("p6 shows its avatar")
-        });
+        let avatar = place("post.p6.avatar", cx).expect("p6 shows its avatar");
         let size = cx.update(|window, _| window.viewport_size());
-        let thread_line = gpui_kit::point(size.width - px(60.), avatar.center().y);
+        let thread_line = point(size.width - px(60.), avatar.center().y);
         click(thread_line, cx);
         assert_eq!(opened.get(), 1, "a click on the post opens its thread");
 
         // A right-click on p8, the next post, opens its menu.
-        let p8 = cx.update(|window, _| {
-            window
-                .elements()
-                .into_iter()
-                .find(|element| {
-                    element.path().last()
-                        == Some(&gpui_kit::ElementId::Name("post.p8.avatar".into()))
-                })
-                .map(|element| element.bounds())
-                .expect("p8 shows its avatar")
-        });
-        let on_p8 = gpui_kit::point(size.width - px(60.), p8.center().y);
-        cx.simulate_mouse_move(on_p8, None, gpui_kit::Modifiers::none());
-        cx.simulate_mouse_down(on_p8, MouseButton::Right, gpui_kit::Modifiers::none());
-        cx.simulate_mouse_up(on_p8, MouseButton::Right, gpui_kit::Modifiers::none());
-        draw(cx);
+        let p8 = place("post.p8.avatar", cx).expect("p8 shows its avatar");
+        let on_p8 = point(size.width - px(60.), p8.center().y);
+        press_at(on_p8, MouseButton::Right, cx);
         assert!(cx.update(|_, cx| view.read(cx).menu.read(cx).is_open()));
         click(thread_line, cx);
         assert!(!cx.update(|_, cx| view.read(cx).menu.read(cx).is_open()));
@@ -13567,43 +13412,22 @@ mod tests {
     /// closes it and opens that post's menu in the same click; a second
     /// click there closes it. A press on one's own More still toggles.
     #[gpui_kit::test]
-    fn a_click_on_another_posts_more_moves_its_menu_there(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::MouseButton;
-        use gpui_kit::test::TestQueryExt as _;
-        let (view, cx) = lightbox_view(cx);
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-        };
-        let bounds = |name: &str, cx: &mut gpui_kit::VisualTestContext| {
-            cx.update(|window, _| {
-                window
-                    .elements()
-                    .into_iter()
-                    .find(|element| {
-                        element.path().last() == Some(&gpui_kit::ElementId::Name(name.into()))
-                    })
-                    .map(|element| element.bounds())
-            })
-        };
-        let open = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.update(|_, cx| view.read(cx).menu.read(cx).is_open())
-        };
+    fn a_click_on_another_posts_more_moves_its_menu_there(cx: &mut TestAppContext) {
+        let (view, cx) = general_view(cx);
+        let open =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).menu.read(cx).is_open());
         // Hovers `post`, then clicks its More actions.
-        let more = |post: &str, cx: &mut gpui_kit::VisualTestContext| {
+        let more = |post: &str, cx: &mut VisualTestContext| {
             draw(cx);
-            let avatar = bounds(&format!("post.{post}.avatar"), cx).expect("the post is shown");
+            let avatar = place(&format!("post.{post}.avatar"), cx).expect("the post is shown");
             let size = cx.update(|window, _| window.viewport_size());
-            let on_post = gpui_kit::point(size.width - px(300.), avatar.center().y);
-            cx.simulate_mouse_move(on_post, None, gpui_kit::Modifiers::none());
+            let on_post = point(size.width - px(300.), avatar.center().y);
+            cx.simulate_mouse_move(on_post, None, Modifiers::none());
             draw(cx);
-            let at = bounds(&format!("post.{post}.more"), cx)
+            let at = place(&format!("post.{post}.more"), cx)
                 .expect("the post shows its hover bar")
                 .center();
-            cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
-            cx.simulate_mouse_down(at, MouseButton::Left, gpui_kit::Modifiers::none());
-            cx.simulate_mouse_up(at, MouseButton::Left, gpui_kit::Modifiers::none());
-            draw(cx);
+            press_at(at, MouseButton::Left, cx);
         };
         more("p6", cx);
         assert!(open(cx), "p6's menu opens");
@@ -13617,13 +13441,8 @@ mod tests {
     /// names the hovered link: the link may have gone from under the
     /// pointer, or unloaded with its row, and says nothing more of itself.
     #[gpui_kit::test]
-    fn a_scroll_clears_the_hovered_links_address(cx: &mut gpui_kit::TestAppContext) {
-        let (view, cx) = lightbox_view(cx);
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            cx.run_until_parked();
-        };
+    fn a_scroll_clears_the_hovered_links_address(cx: &mut TestAppContext) {
+        let (view, cx) = general_view(cx);
         draw(cx);
         cx.update(|window, cx| {
             crate::link_status::hover(Some(&"https://example.com/a".into()), window, cx)
@@ -13659,9 +13478,8 @@ mod tests {
     /// Copy text and C copy the message as written, Markdown and all, as
     /// Mattermost does; Copy as plain text drops the Markdown.
     #[gpui_kit::test]
-    fn copy_text_copies_the_markdown(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::MouseButton;
-        let (view, cx) = lightbox_view(cx);
+    fn copy_text_copies_the_markdown(cx: &mut TestAppContext) {
+        let (view, cx) = general_view(cx);
         let body = cx.update(|_, cx| {
             let this = view.read(cx);
             let posts = &this.model.as_ref().unwrap().posts;
@@ -13673,7 +13491,7 @@ mod tests {
                 .to_string()
         });
         assert!(body.contains("```rust"));
-        let copied = |cx: &mut gpui_kit::VisualTestContext| {
+        let copied = |cx: &mut VisualTestContext| {
             cx.read_from_clipboard()
                 .and_then(|item| item.text())
                 .unwrap_or_default()
@@ -13688,48 +13506,37 @@ mod tests {
         assert!(!plain_text(&body).contains('`'));
     }
 
-    /// Presses and lets go of `button` at `offset` from the middle of the
-    /// button labelled `label`.
+    /// Where the element with the id `id` drew.
+    fn place(id: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+        let id = ElementId::Name(id.to_owned().into());
+        let seen = cx.update(|window, _| window.elements());
+        let found = seen
+            .iter()
+            .find(|element| element.path().last() == Some(&id));
+        found.map(|element| element.bounds())
+    }
+
     /// The middle of the element named `label`, as drawn now.
-    fn label_center(
-        label: &str,
-        cx: &mut gpui_kit::VisualTestContext,
-    ) -> gpui_kit::Point<gpui_kit::Pixels> {
-        use gpui_kit::test::TestQueryExt as _;
+    fn label_center(label: &str, cx: &mut VisualTestContext) -> Point<Pixels> {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|window, _| window.find_by_label(label).bounds().center())
     }
 
     /// Presses and releases `button` at `at`.
-    fn press_at(
-        at: gpui_kit::Point<gpui_kit::Pixels>,
-        button: gpui_kit::MouseButton,
-        cx: &mut gpui_kit::VisualTestContext,
-    ) {
-        cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
-        cx.simulate_mouse_down(at, button, gpui_kit::Modifiers::none());
-        cx.simulate_mouse_up(at, button, gpui_kit::Modifiers::none());
+    fn press_at(at: Point<Pixels>, button: MouseButton, cx: &mut VisualTestContext) {
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.simulate_mouse_down(at, button, Modifiers::none());
+        cx.simulate_mouse_up(at, button, Modifiers::none());
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
-    fn press(
-        label: &str,
-        offset: (f32, f32),
-        button: gpui_kit::MouseButton,
-        cx: &mut gpui_kit::VisualTestContext,
-    ) {
-        use gpui_kit::test::TestQueryExt as _;
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let center = cx.update(|window, _| window.find_by_label(label).bounds().center());
-        let at = center + gpui_kit::point(px(offset.0), px(offset.1));
-        cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
-        cx.simulate_mouse_down(at, button, gpui_kit::Modifiers::none());
-        cx.simulate_mouse_up(at, button, gpui_kit::Modifiers::none());
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+    /// Presses and lets go of `button` at `offset` from the middle of the
+    /// button labelled `label`.
+    fn press(label: &str, offset: (f32, f32), button: MouseButton, cx: &mut VisualTestContext) {
+        let at = label_center(label, cx) + point(px(offset.0), px(offset.1));
+        press_at(at, button, cx);
     }
 
     /// A click on any file waiting in the tray shows it in the lightbox
@@ -13737,10 +13544,9 @@ mod tests {
     /// one Matty cannot draw. Rename is in the lightbox's bar and on a
     /// right-click.
     #[gpui_kit::test]
-    fn a_tray_file_opens_in_the_lightbox(cx: &mut gpui_kit::TestAppContext) {
+    fn a_tray_file_opens_in_the_lightbox(cx: &mut TestAppContext) {
         use crate::attachments::PickedFile;
-        use gpui_kit::MouseButton;
-        let (view, cx) = lightbox_view(cx);
+        let (view, cx) = general_view(cx);
         let mockup = include_bytes!("../assets/preview/mockup.png").to_vec();
         let file = |name: &'static str, bytes: &[u8]| {
             UploadSource::Picked(Arc::new(PickedFile::new(name, bytes.to_vec())))
@@ -13760,7 +13566,7 @@ mod tests {
             cx.notify();
         });
         // The lightbox's picture, and the file being renamed.
-        let shown = |cx: &mut gpui_kit::VisualTestContext| {
+        let shown = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| {
                 let this = view.read(cx);
                 let current = this.lightbox.read(cx).current().cloned();
@@ -13772,7 +13578,7 @@ mod tests {
                 )
             })
         };
-        let size = |cx: &mut gpui_kit::VisualTestContext| {
+        let size = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| view.read(cx).lightbox.read(cx).current().unwrap().size)
         };
         let mockup_size = image::load_from_memory(&mockup).unwrap();
@@ -13823,8 +13629,8 @@ mod tests {
     /// Copy link and Open in browser in place of Download, and closing it
     /// returns focus to where it was.
     #[gpui_kit::test]
-    fn a_linked_image_opens_in_the_lightbox(cx: &mut gpui_kit::TestAppContext) {
-        let (view, cx) = lightbox_view(cx);
+    fn a_linked_image_opens_in_the_lightbox(cx: &mut TestAppContext) {
+        let (view, cx) = general_view(cx);
         let url = SharedString::from("https://matty.example.com/shots/sidebar-unread.png");
         select_post(&view, "p4b", cx);
         cx.update(|window, cx| {

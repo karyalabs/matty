@@ -6532,6 +6532,198 @@ pub(crate) mod tests {
         assert_eq!(thumbnail_size("shot.png"), ImageSize::Thumbnail);
     }
 
+    /// What the engine reports.
+    pub(crate) mod change {
+        use super::*;
+        use matty_api::models::{Role, TeamMember};
+
+        pub(crate) fn unreads(teams: &[&str]) -> ChangeSet {
+            ChangeSet::Unreads {
+                teams: teams.iter().map(|id| team(id)).collect(),
+            }
+        }
+
+        pub(crate) fn sidebar(
+            team_id: impl Into<String>,
+            sections: impl Into<Arc<[SidebarSection]>>,
+        ) -> ChangeSet {
+            ChangeSet::Sidebar {
+                team_id: team_id.into(),
+                sections: sections.into(),
+            }
+        }
+
+        pub(crate) fn posts(
+            channel_id: impl Into<String>,
+            posts: impl Into<Arc<[ServerPost]>>,
+        ) -> ChangeSet {
+            ChangeSet::Posts {
+                channel_id: channel_id.into(),
+                posts: posts.into(),
+            }
+        }
+
+        /// The whole thread, its root first.
+        pub(crate) fn thread(
+            root_id: impl Into<String>,
+            posts: impl Into<Arc<[ServerPost]>>,
+        ) -> ChangeSet {
+            ChangeSet::Thread {
+                root_id: root_id.into(),
+                posts: posts.into(),
+                older: false,
+                failed: false,
+            }
+        }
+
+        pub(crate) fn users(users: impl Into<Arc<[User]>>) -> ChangeSet {
+            ChangeSet::Users(users.into())
+        }
+
+        pub(crate) fn presence(statuses: impl Into<Arc<[Status]>>) -> ChangeSet {
+            ChangeSet::Presence(statuses.into())
+        }
+
+        pub(super) fn members(members: impl Into<Arc<[TeamMember]>>) -> ChangeSet {
+            ChangeSet::TeamMembers(members.into())
+        }
+
+        pub(super) fn roles(roles: impl Into<Arc<[Role]>>) -> ChangeSet {
+            ChangeSet::Roles(roles.into())
+        }
+
+        pub(super) fn stats(channel_id: &str, members: i64, pinned: i64) -> ChangeSet {
+            ChangeSet::Stats(Arc::new(ChannelStats {
+                channel_id: channel_id.into(),
+                member_count: members,
+                pinnedpost_count: pinned,
+                ..ChannelStats::default()
+            }))
+        }
+
+        /// A page of what a search found, with no files.
+        pub(super) fn search(
+            terms: &str,
+            page: u32,
+            posts: impl Into<Arc<[ServerPost]>>,
+            more: bool,
+        ) -> ChangeSet {
+            ChangeSet::Search {
+                terms: terms.into(),
+                page,
+                posts: posts.into(),
+                more,
+                files: Arc::default(),
+                archived: Arc::default(),
+            }
+        }
+
+        /// The PNG `bytes` of a file.
+        pub(super) fn image(file_id: &str, size: ImageSize, bytes: &[u8]) -> ChangeSet {
+            ChangeSet::Image {
+                file_id: file_id.into(),
+                size,
+                bytes: Arc::from(bytes),
+                content_type: "image/png".into(),
+            }
+        }
+
+        /// The server's refusal of `action`.
+        pub(super) fn refused(action: &'static str, target: &str, error: &str) -> ChangeSet {
+            ChangeSet::Failed(matty_sync::CommandError::Server {
+                action,
+                target: target.into(),
+                error: error.into(),
+            })
+        }
+
+        pub(super) fn socket(state: matty_api::ws::ConnectionState) -> ChangeSet {
+            ChangeSet::Connection(Connection::Socket(state))
+        }
+
+        pub(super) fn connected() -> ChangeSet {
+            socket(matty_api::ws::ConnectionState::Connected {
+                connection_id: "c".into(),
+            })
+        }
+    }
+
+    pub(crate) fn user(id: impl Into<String>, username: impl Into<String>) -> User {
+        User {
+            id: id.into(),
+            username: username.into(),
+            ..User::default()
+        }
+    }
+
+    pub(crate) fn status(user_id: impl Into<String>, status: &str) -> Status {
+        Status {
+            user_id: user_id.into(),
+            status: status.into(),
+            ..Status::default()
+        }
+    }
+
+    /// A message `user` wrote in `channel`.
+    pub(crate) fn written(
+        id: impl Into<String>,
+        channel: impl Into<String>,
+        user: impl Into<String>,
+        message: impl Into<String>,
+    ) -> ServerPost {
+        ServerPost {
+            id: id.into(),
+            channel_id: channel.into(),
+            user_id: user.into(),
+            message: message.into(),
+            ..ServerPost::default()
+        }
+    }
+
+    /// `post` as it arrives in the public channel shown as `channel`.
+    fn arrived(post: ServerPost, channel: &str) -> matty_sync::Arrived {
+        matty_sync::Arrived {
+            sender_name: format!("@{}", post.user_id),
+            post,
+            channel_type: "O".into(),
+            channel_display_name: channel.into(),
+            team_display_name: String::new(),
+            team_id: String::new(),
+            mentioned: false,
+            followed: false,
+            channel_props: HashMap::new(),
+            collapsed_threads: false,
+        }
+    }
+
+    /// The channel as `update` shows it anew.
+    #[track_caller]
+    fn whole(update: Update) -> crate::channel::ChannelModel {
+        match update.channel {
+            Some(ChannelUpdate::Replace(model)) => *model,
+            other => panic!("expected a whole channel, got {other:?}"),
+        }
+    }
+
+    /// The posts `update` changes in place.
+    #[track_caller]
+    fn patched(update: Update) -> Vec<Post> {
+        match update.channel {
+            Some(ChannelUpdate::Patch { updated, .. }) => updated,
+            other => panic!("expected a patch, got {other:?}"),
+        }
+    }
+
+    /// The ids of the rows in each category of the sidebar.
+    fn sidebar_ids(live: &Live) -> Vec<Vec<String>> {
+        let ids = |rows: &[ChannelRow]| rows.iter().map(|row| row.id.to_string()).collect();
+        let categories = live.sidebar().categories.unwrap();
+        categories
+            .iter()
+            .map(|category| ids(&category.rows))
+            .collect()
+    }
+
     pub(crate) fn channel(id: &str, kind: &str, messages: i64, mentions: i64) -> SidebarChannel {
         SidebarChannel {
             id: id.into(),
@@ -6695,25 +6887,23 @@ pub(crate) mod tests {
         let everything = TeamRights::default();
         // Nothing known yet: everything shows, as before.
         assert_eq!(live.team_rights("t"), everything);
-        live.apply(&ChangeSet::Users(Arc::from(vec![User {
+        live.apply(&change::users([User {
             id: "me".into(),
             roles: "system_guest".into(),
             ..User::default()
-        }])));
-        live.apply(&ChangeSet::TeamMembers(Arc::from(vec![
-            matty_api::models::TeamMember {
-                team_id: "t".into(),
-                user_id: "me".into(),
-                scheme_guest: true,
-                ..Default::default()
-            },
-        ])));
+        }]));
+        live.apply(&change::members([matty_api::models::TeamMember {
+            team_id: "t".into(),
+            user_id: "me".into(),
+            scheme_guest: true,
+            ..Default::default()
+        }]));
         assert_eq!(live.team_rights("t"), everything, "roles not loaded yet");
         let role = |name: &str, permissions: &[&str]| matty_api::models::Role {
             name: name.into(),
             permissions: permissions.iter().map(|p| p.to_string()).collect(),
         };
-        live.apply(&ChangeSet::Roles(Arc::from(vec![
+        live.apply(&change::roles([
             role("team_guest", &["view_team"]),
             role("system_guest", &["create_direct_channel"]),
             role(
@@ -6724,7 +6914,7 @@ pub(crate) mod tests {
                     "add_user_to_team",
                 ],
             ),
-        ])));
+        ]));
         assert_eq!(
             live.team_rights("t"),
             TeamRights {
@@ -6735,19 +6925,17 @@ pub(crate) mod tests {
             }
         );
         // A member with team_user gets what that role grants.
-        live.apply(&ChangeSet::Users(Arc::from(vec![User {
+        live.apply(&change::users([User {
             id: "me".into(),
             roles: "system_user".into(),
             ..User::default()
-        }])));
-        live.apply(&ChangeSet::Roles(Arc::from(vec![role("system_user", &[])])));
-        live.apply(&ChangeSet::TeamMembers(Arc::from(vec![
-            matty_api::models::TeamMember {
-                team_id: "t".into(),
-                user_id: "me".into(),
-                ..Default::default()
-            },
-        ])));
+        }]));
+        live.apply(&change::roles([role("system_user", &[])]));
+        live.apply(&change::members([matty_api::models::TeamMember {
+            team_id: "t".into(),
+            user_id: "me".into(),
+            ..Default::default()
+        }]));
         assert_eq!(
             live.team_rights("t"),
             TeamRights {
@@ -6762,9 +6950,9 @@ pub(crate) mod tests {
     #[test]
     fn guests_can_be_invited_to_the_teams_channels_once_each() {
         let mut live = live();
-        let _ = live.apply(&ChangeSet::Sidebar {
-            team_id: "t".into(),
-            sections: Arc::from([
+        let _ = live.apply(&change::sidebar(
+            "t",
+            [
                 section("favorites", vec![channel("b", "P", 0, 0)]),
                 section(
                     "channels",
@@ -6775,8 +6963,8 @@ pub(crate) mod tests {
                         channel("g", "G", 0, 0),
                     ],
                 ),
-            ]),
-        });
+            ],
+        ));
         let channels = live.team_channels("t");
         let names: Vec<_> = channels
             .iter()
@@ -7046,20 +7234,14 @@ pub(crate) mod tests {
     fn a_profile_edit_renames_the_account() {
         let mut live = live();
         let me = User {
-            id: "me".into(),
-            username: "ada".into(),
             first_name: "Ada".into(),
             last_name: "Lovelace".into(),
-            ..Default::default()
+            ..user("me", "ada")
         };
-        let other = User {
-            id: "bo".into(),
-            username: "bo".into(),
-            ..Default::default()
-        };
-        let update = live.apply(&ChangeSet::Users(Arc::from(vec![other.clone()])));
+        let other = user("bo", "bo");
+        let update = live.apply(&change::users([other.clone()]));
         assert_eq!(update.me, None);
-        let update = live.apply(&ChangeSet::Users(Arc::from(vec![me, other])));
+        let update = live.apply(&change::users([me, other]));
         let (name, username) = update.me.unwrap();
         assert_eq!(username, "ada");
         assert!(name.contains("Ada"), "{name}");
@@ -7074,16 +7256,16 @@ pub(crate) mod tests {
             display_name: shown.into(),
             ..channel(name, kind, 0, 0)
         };
-        live.apply(&ChangeSet::Sidebar {
-            team_id: "t1".into(),
-            sections: Arc::from(vec![section(
+        live.apply(&change::sidebar(
+            "t1",
+            [section(
                 "c",
                 vec![
                     named("town-square", "Town Square", "O"),
                     named("ada", "ada", "D"),
                 ],
-            )]),
-        });
+            )],
+        ));
         // A direct message is no channel to mention.
         assert_eq!(
             crate::links::resolve_channels(
@@ -7094,32 +7276,21 @@ pub(crate) mod tests {
             "[~Town Square](matty://channel/town-square) \\~ada"
         );
         let seen = live.channel_names.identity();
-        live.apply(&ChangeSet::Sidebar {
-            team_id: "t1".into(),
-            sections: Arc::from(vec![section(
-                "c",
-                vec![named("town-square", "Town Square", "O")],
-            )]),
-        });
+        live.apply(&change::sidebar(
+            "t1",
+            [section("c", vec![named("town-square", "Town Square", "O")])],
+        ));
         assert_eq!(live.channel_names.identity(), seen, "nothing new to learn");
     }
 
     #[test]
     fn the_first_team_in_the_users_order_is_shown() {
         let mut live = live();
-        let t2 = ChangeSet::Sidebar {
-            team_id: "t2".into(),
-            sections: Arc::from(vec![section("c", vec![channel("town", "O", 0, 0)])]),
-        };
-        let t1 = ChangeSet::Sidebar {
-            team_id: "t1".into(),
-            sections: Arc::from(vec![section("c", vec![channel("general", "O", 3, 1)])]),
-        };
+        let t2 = change::sidebar("t2", [section("c", vec![channel("town", "O", 0, 0)])]);
+        let t1 = change::sidebar("t1", [section("c", vec![channel("general", "O", 3, 1)])]);
         live.apply(&t2);
         live.apply(&t1);
-        let update = live.apply(&ChangeSet::Unreads {
-            teams: Arc::from(vec![team("t1"), team("t2")]),
-        });
+        let update = live.apply(&change::unreads(&["t1", "t2"]));
         assert_eq!(update.team_name.as_deref(), Some("Team t1"));
         let categories = update.categories.unwrap();
         let row = &categories[0].rows[0];
@@ -7134,16 +7305,11 @@ pub(crate) mod tests {
     #[test]
     fn a_channel_row_keeps_its_url_name_for_tilde_mentions() {
         let mut live = live();
-        live.apply(&ChangeSet::Unreads {
-            teams: Arc::from(vec![team("t1")]),
-        });
+        live.apply(&change::unreads(&["t1"]));
         let mut town = channel("c1", "O", 0, 0);
         town.name = "town-square".into();
         town.display_name = "Town Square".into();
-        let update = live.apply(&ChangeSet::Sidebar {
-            team_id: "t1".into(),
-            sections: Arc::from(vec![section("c", vec![town])]),
-        });
+        let update = live.apply(&change::sidebar("t1", [section("c", vec![town])]));
         let row = &update.categories.unwrap()[0].rows[0];
         assert_eq!(row.name.as_ref(), "Town Square");
         assert_eq!(row.handle.as_deref(), Some("town-square"));
@@ -7153,23 +7319,16 @@ pub(crate) mod tests {
     fn a_dm_row_follows_the_name_format_and_keeps_the_username_to_find_it() {
         use crate::settings::NameFormat;
         let mut live = live();
-        live.apply(&ChangeSet::Unreads {
-            teams: Arc::from(vec![team("t1")]),
-        });
+        live.apply(&change::unreads(&["t1"]));
         let mut dm = channel("dm", "D", 0, 0);
         dm.display_name = "ada".into();
         dm.dm_user = Some(User {
-            id: "dm-user".into(),
-            username: "ada".into(),
             first_name: "Ada".into(),
             last_name: "Lovelace".into(),
             nickname: "Countess".into(),
-            ..User::default()
+            ..user("dm-user", "ada")
         });
-        let update = live.apply(&ChangeSet::Sidebar {
-            team_id: "t1".into(),
-            sections: Arc::from(vec![section("c", vec![dm])]),
-        });
+        let update = live.apply(&change::sidebar("t1", [section("c", vec![dm])]));
         let row = &update.categories.unwrap()[0].rows[0];
         assert_eq!(row.name.as_ref(), "Countess");
         assert_eq!(row.handle.as_deref(), Some("ada"));
@@ -7187,21 +7346,14 @@ pub(crate) mod tests {
     #[test]
     fn an_open_dm_takes_its_persons_new_name() {
         let mut live = live();
-        live.apply(&ChangeSet::Unreads {
-            teams: Arc::from(vec![team("t1")]),
-        });
+        live.apply(&change::unreads(&["t1"]));
         let dm = |nickname: &str| {
             let mut dm = channel("dm", "D", 0, 0);
             dm.dm_user = Some(User {
-                id: "dm-user".into(),
-                username: "ada".into(),
                 nickname: nickname.into(),
-                ..User::default()
+                ..user("dm-user", "ada")
             });
-            ChangeSet::Sidebar {
-                team_id: "t1".into(),
-                sections: Arc::from(vec![section("c", vec![dm])]),
-            }
+            change::sidebar("t1", [section("c", vec![dm])])
         };
         let update = live.apply(&dm("Countess"));
         let row = update.categories.unwrap()[0].rows[0].clone();
@@ -7220,23 +7372,17 @@ pub(crate) mod tests {
     #[test]
     fn last_active_shows_only_when_away_and_shared() {
         let mut live = live();
-        let status = |id: &str, status: &str| Status {
-            user_id: id.into(),
-            status: status.into(),
+        let status = |id: &str, now: &str| Status {
             last_activity_at: 1_000,
-            ..Status::default()
+            ..status(id, now)
         };
-        live.apply(&ChangeSet::Presence(Arc::from(vec![
+        live.apply(&change::presence([
             status("away", "away"),
             status("online", "online"),
             status("private", "offline"),
             status("bot", "offline"),
-        ])));
-        let user = |id: &str| User {
-            id: id.into(),
-            username: id.into(),
-            ..User::default()
-        };
+        ]));
+        let user = |id: &str| user(id, id);
         let private = User {
             props: [("show_last_active".to_owned(), "false".to_owned())].into(),
             ..user("private")
@@ -7259,31 +7405,24 @@ pub(crate) mod tests {
     fn a_group_is_named_by_the_other_people_in_the_name_format() {
         use crate::settings::NameFormat;
         let mut live = live();
-        live.apply(&ChangeSet::Unreads {
-            teams: Arc::from(vec![team("t1")]),
-        });
+        live.apply(&change::unreads(&["t1"]));
         let mut group = channel("gm", "G", 0, 0);
         group.display_name = "me, zed, ada".into();
-        let update = live.apply(&ChangeSet::Sidebar {
-            team_id: "t1".into(),
-            sections: Arc::from(vec![section("c", vec![group])]),
-        });
+        let update = live.apply(&change::sidebar("t1", [section("c", vec![group])]));
         // People Matty hasn't loaded keep their usernames.
         assert_eq!(
             update.categories.unwrap()[0].rows[0].name.as_ref(),
             "ada, zed"
         );
         let person = |id: &str, username: &str, first: &str| User {
-            id: id.into(),
-            username: username.into(),
             first_name: first.into(),
             last_name: "Example".into(),
-            ..User::default()
+            ..user(id, username)
         };
-        let update = live.apply(&ChangeSet::Users(Arc::from(vec![
+        let update = live.apply(&change::users([
             person("u1", "zed", "Ada"),
             person("u2", "ada", "Zoe"),
-        ])));
+        ]));
         assert_eq!(
             update.categories.unwrap()[0].rows[0].name.as_ref(),
             "Ada Example, Zoe Example"
@@ -7298,20 +7437,15 @@ pub(crate) mod tests {
     #[test]
     fn rows_take_their_kind_and_states_from_the_snapshot() {
         let mut live = live();
-        live.apply(&ChangeSet::Unreads {
-            teams: Arc::from(vec![team("t1")]),
-        });
+        live.apply(&change::unreads(&["t1"]));
         let mut muted = channel("quiet", "P", 2, 0);
         muted.muted = true;
         let mut group = channel("gm", "G", 0, 0);
         group.display_name = "ada, alan, grace".into();
-        let update = live.apply(&ChangeSet::Sidebar {
-            team_id: "t1".into(),
-            sections: Arc::from(vec![section(
-                "c",
-                vec![muted, group, channel("dm", "D", 0, 0)],
-            )]),
-        });
+        let update = live.apply(&change::sidebar(
+            "t1",
+            [section("c", vec![muted, group, channel("dm", "D", 0, 0)])],
+        ));
         let rows = &update.categories.unwrap()[0].rows;
         assert_eq!(rows[0].kind, ChannelKind::Private);
         assert!(rows[0].muted && rows[0].unread);
@@ -7324,11 +7458,7 @@ pub(crate) mod tests {
         );
 
         // A status change redraws the direct message's dot.
-        let update = live.apply(&ChangeSet::Presence(Arc::from(vec![Status {
-            user_id: "dm-user".into(),
-            status: "dnd".into(),
-            ..Status::default()
-        }])));
+        let update = live.apply(&change::presence([status("dm-user", "dnd")]));
         assert_eq!(
             update.categories.unwrap()[0].rows[2].kind,
             ChannelKind::Direct {
@@ -7338,18 +7468,10 @@ pub(crate) mod tests {
 
         // The same status again, or someone with no row here, leaves the
         // sidebar alone (#787).
-        let update = live.apply(&ChangeSet::Presence(Arc::from(vec![
-            Status {
-                user_id: "dm-user".into(),
-                status: "dnd".into(),
-                ..Status::default()
-            },
-            Status {
-                user_id: "stranger".into(),
-                status: "online".into(),
-                ..Status::default()
-            },
-        ])));
+        let update = live.apply(&change::presence([
+            status("dm-user", "dnd"),
+            status("stranger", "online"),
+        ]));
         assert!(update.categories.is_none());
         assert!(update.profiles.is_none());
     }
@@ -7357,13 +7479,9 @@ pub(crate) mod tests {
     #[test]
     fn categories_sort_as_their_sorting_says_and_name_the_users_own_dm() {
         let live = live();
-        let dm = |id: &str, user: &str, username: &str, active_at: i64| SidebarChannel {
-            dm_user_id: Some(user.into()),
-            dm_user: Some(User {
-                id: user.into(),
-                username: username.into(),
-                ..User::default()
-            }),
+        let dm = |id: &str, who: &str, username: &str, active_at: i64| SidebarChannel {
+            dm_user_id: Some(who.into()),
+            dm_user: Some(user(who, username)),
             display_name: username.into(),
             active_at,
             ..channel(id, "D", 0, 0)
@@ -7441,21 +7559,10 @@ pub(crate) mod tests {
         live.sections
             .insert("t1".into(), Arc::from(vec![favorites, channels]));
         live.team = Some("t1".into());
-        let ids = |live: &Live| {
-            live.sidebar()
-                .categories
-                .unwrap()
-                .iter()
-                .map(|category| {
-                    category
-                        .rows
-                        .iter()
-                        .map(|row| row.id.to_string())
-                        .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(ids(&live), [vec!["busy", "starred"], vec![], vec!["quiet"]]);
+        assert_eq!(
+            sidebar_ids(&live),
+            [vec!["busy", "starred"], vec![], vec!["quiet"]]
+        );
         let categories = live.sidebar().categories.unwrap();
         assert!(categories[0].rows[1].favorite);
 
@@ -7468,13 +7575,16 @@ pub(crate) mod tests {
             *sections = Arc::from(read);
         }
         assert_eq!(
-            ids(&live)[0],
+            sidebar_ids(&live)[0],
             ["busy", "starred"],
             "read but open, it stays"
         );
         let row = live.row("quiet").expect("quiet has a row");
         live.open(row);
-        assert_eq!(ids(&live), [vec!["starred"], vec![], vec!["quiet", "busy"]]);
+        assert_eq!(
+            sidebar_ids(&live),
+            [vec!["starred"], vec![], vec!["quiet", "busy"]]
+        );
     }
 
     /// A channel the user filed under two custom categories, which the web
@@ -7495,24 +7605,10 @@ pub(crate) mod tests {
             ]),
         );
         live.team = Some("t1".into());
-        let ids = |live: &Live| {
-            live.sidebar()
-                .categories
-                .unwrap()
-                .iter()
-                .map(|category| {
-                    category
-                        .rows
-                        .iter()
-                        .map(|row| row.id.to_string())
-                        .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(ids(&live), [vec!["filed"], vec![], vec![]]);
+        assert_eq!(sidebar_ids(&live), [vec!["filed"], vec![], vec![]]);
         live.unread_section_default = false;
         // Without the section, each category keeps its row, as in the web app.
-        assert_eq!(ids(&live), [vec!["filed"], vec!["filed"]]);
+        assert_eq!(sidebar_ids(&live), [vec!["filed"], vec!["filed"]]);
     }
 
     /// New message on a direct message past the sidebar's limit opened
@@ -7592,8 +7688,6 @@ pub(crate) mod tests {
             .unwrap()
         };
         let me = User {
-            id: live.me.0.clone(),
-            username: "me".into(),
             props: [
                 (
                     "customStatus".to_string(),
@@ -7609,7 +7703,7 @@ pub(crate) mod tests {
             ]
             .into_iter()
             .collect(),
-            ..User::default()
+            ..user(live.me.0.clone(), "me")
         };
         let update = live.apply(&ChangeSet::Me(Arc::new(me)));
         let (own, recent) = update.own_status.unwrap();
@@ -7619,23 +7713,17 @@ pub(crate) mod tests {
 
         // Someone else's expired status shows nowhere.
         let other = |expires_at: &str| User {
-            id: "u2".into(),
-            username: "ana".into(),
             props: [(
                 "customStatus".to_string(),
                 status("coffee", "Break", expires_at),
             )]
             .into_iter()
             .collect(),
-            ..User::default()
+            ..user("u2", "ana")
         };
-        live.apply(&ChangeSet::Users(Arc::from(vec![other(
-            "2020-01-01T00:00:00Z",
-        )])));
+        live.apply(&change::users([other("2020-01-01T00:00:00Z")]));
         assert_eq!(live.known_user("ana").unwrap().status, None);
-        live.apply(&ChangeSet::Users(Arc::from(vec![other(
-            "2999-01-01T00:00:00Z",
-        )])));
+        live.apply(&change::users([other("2999-01-01T00:00:00Z")]));
         let profile = live.known_user("ana").unwrap();
         assert_eq!(profile.status.unwrap().emoji, "coffee");
     }
@@ -7659,12 +7747,10 @@ pub(crate) mod tests {
     fn the_users_notify_props_set_the_mention_keys() {
         let mut live = live();
         let me = User {
-            id: live.me.0.clone(),
-            username: "me".into(),
             notify_props: [("mention_keys".to_string(), "me,@me,deploy".to_string())]
                 .into_iter()
                 .collect(),
-            ..User::default()
+            ..user(live.me.0.clone(), "me")
         };
         let update = live.apply(&ChangeSet::Me(Arc::new(me.clone())));
         assert_eq!(update.notify_props.as_ref().map(|p| p.len()), Some(1));
@@ -7674,7 +7760,7 @@ pub(crate) mod tests {
             notify_props: Default::default(),
             ..me
         };
-        let update = live.apply(&ChangeSet::Users(Arc::from(vec![bare])));
+        let update = live.apply(&change::users([bare]));
         assert_eq!(update.notify_props, None);
         assert!(live.prefs.keys.mentioned("the deploy is out"));
     }
@@ -7683,34 +7769,19 @@ pub(crate) mod tests {
     fn an_arriving_post_notifies_with_the_users_keywords() {
         let mut live = live();
         let me = User {
-            id: live.me.0.clone(),
-            username: "me".into(),
             notify_props: [("mention_keys".to_string(), "deploy".to_string())]
                 .into_iter()
                 .collect(),
-            ..User::default()
+            ..user(live.me.0.clone(), "me")
         };
         live.apply(&ChangeSet::Me(Arc::new(me)));
         let arrived = |message: &str, channel_props: &[(&str, &str)]| matty_sync::Arrived {
-            post: ServerPost {
-                id: "p9".into(),
-                channel_id: "c2".into(),
-                user_id: "u2".into(),
-                message: message.into(),
-                ..Default::default()
-            },
-            channel_type: "O".into(),
-            channel_display_name: "Town Square".into(),
-            sender_name: "@sam".into(),
-            team_display_name: String::new(),
-            team_id: String::new(),
-            mentioned: false,
-            followed: false,
             channel_props: channel_props
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
-            collapsed_threads: false,
+            sender_name: "@sam".into(),
+            ..arrived(written("p9", "c2", "u2", message), "Town Square")
         };
         let away = matty_notify::AppState::default();
         let update = live.apply(&ChangeSet::Arrived(Arc::new(arrived(
@@ -7748,42 +7819,26 @@ pub(crate) mod tests {
     fn the_users_own_status_reaches_the_account_menu() {
         let mut live = live();
         let me = live.me.0.clone();
-        let update = live.apply(&ChangeSet::Presence(Arc::from(vec![Status {
-            user_id: me.clone(),
-            status: "dnd".into(),
+        let update = live.apply(&change::presence([Status {
             dnd_end_time: 1_800_000_000,
-            ..Status::default()
-        }])));
+            ..status(me.clone(), "dnd")
+        }]));
         assert_eq!(
             update.own_presence,
             Some((Presence::Dnd, Some(1_800_000_000)))
         );
         // A status_change event carries no end time.
-        let update = live.apply(&ChangeSet::Presence(Arc::from(vec![Status {
-            user_id: me,
-            status: "online".into(),
-            ..Status::default()
-        }])));
+        let update = live.apply(&change::presence([status(me, "online")]));
         assert_eq!(update.own_presence, Some((Presence::Online, None)));
         // Someone else's status leaves the menu alone.
-        let update = live.apply(&ChangeSet::Presence(Arc::from(vec![Status {
-            user_id: "someone".into(),
-            status: "away".into(),
-            ..Status::default()
-        }])));
+        let update = live.apply(&change::presence([status("someone", "away")]));
         assert_eq!(update.own_presence, None);
     }
 
     #[test]
     fn being_online_is_reported_each_time() {
         let mut live = live();
-        let status = |status: &str| {
-            ChangeSet::Presence(Arc::from(vec![Status {
-                user_id: "grace".into(),
-                status: status.into(),
-                ..Status::default()
-            }]))
-        };
+        let status = |now: &str| change::presence([status("grace", now)]);
         assert!(live.apply(&status("away")).online.is_empty());
         assert_eq!(live.apply(&status("online")).online, vec!["grace"]);
         // The minute's poll repeats it.
@@ -7822,11 +7877,11 @@ pub(crate) mod tests {
     #[test]
     fn a_refused_profile_save_says_why() {
         let mut live = live();
-        let update = live.apply(&ChangeSet::Failed(matty_sync::CommandError::Server {
-            action: "save your profile",
-            target: "me".into(),
-            error: "Login failed because of invalid password.".into(),
-        }));
+        let update = live.apply(&change::refused(
+            "save your profile",
+            "me",
+            "Login failed because of invalid password.",
+        ));
         let said = update.refused.expect("a toast");
         assert_eq!(
             said,
@@ -7840,11 +7895,11 @@ pub(crate) mod tests {
     fn a_refusal_says_what_did_not_happen_and_why() {
         let mut live = live();
         let mut refused = |action| {
-            live.apply(&ChangeSet::Failed(matty_sync::CommandError::Server {
+            live.apply(&change::refused(
                 action,
-                target: "p1".into(),
-                error: "You don't have permission to do that.".into(),
-            }))
+                "p1",
+                "You don't have permission to do that.",
+            ))
             .refused
         };
         for (action, said) in [
@@ -7904,10 +7959,10 @@ pub(crate) mod tests {
             create_at: at,
             ..Default::default()
         };
-        live.apply(&ChangeSet::Posts {
-            channel_id: "c1".into(),
-            posts: Arc::from(vec![post("p0", 0), post("p1", 1), post("p2", 2)]),
-        });
+        live.apply(&change::posts(
+            "c1",
+            [post("p0", 0), post("p1", 1), post("p2", 2)],
+        ));
         let edit = Command::EditPost {
             post_id: "p1".into(),
             message: "as I wrote it".into(),
@@ -7927,11 +7982,11 @@ pub(crate) mod tests {
                 // What the app sends by itself doesn't move the notice.
                 live.fork().0.send(Command::WatchUsers { ids: Vec::new() });
             }
-            let update = live.apply(&ChangeSet::Failed(matty_sync::CommandError::Server {
+            let update = live.apply(&change::refused(
                 action,
-                target: "p1".into(),
-                error: "You don't have permission to do that.".into(),
-            }));
+                "p1",
+                "You don't have permission to do that.",
+            ));
             assert!(update.refused.is_some(), "{action}");
             assert_eq!(
                 update.unsaved_edit.as_deref(),
@@ -7967,11 +8022,11 @@ pub(crate) mod tests {
                 "https://chat.example.com/files/f1/public?h=x".into()
             ))
         );
-        let update = live.apply(&ChangeSet::Failed(matty_sync::CommandError::Server {
-            action: "get a public link",
-            target: "f1".into(),
-            error: "Public links have been disabled.".into(),
-        }));
+        let update = live.apply(&change::refused(
+            "get a public link",
+            "f1",
+            "Public links have been disabled.",
+        ));
         let said = update.refused.expect("a toast");
         assert_eq!(
             said,
@@ -7989,9 +8044,7 @@ pub(crate) mod tests {
         let update = live.apply(&refused("add reaction"));
         assert_eq!(update.offline_refused, Some("add reaction"));
 
-        live.apply(&ChangeSet::Unreads {
-            teams: Arc::from(vec![team("t1")]),
-        });
+        live.apply(&change::unreads(&["t1"]));
         live.search("lunch");
         let update = live.apply(&refused("search"));
         let search = update.search.expect("the search stops");
@@ -8009,28 +8062,20 @@ pub(crate) mod tests {
     #[test]
     fn the_connection_and_sign_out_reach_the_window() {
         let mut live = live();
-        let update = live.apply(&ChangeSet::Connection(Connection::Socket(
-            matty_api::ws::ConnectionState::Reconnecting {
-                attempt: 2,
+        let reconnecting = |attempt| {
+            change::socket(matty_api::ws::ConnectionState::Reconnecting {
+                attempt,
                 reason: "closed".into(),
-            },
-        )));
+            })
+        };
+        let update = live.apply(&reconnecting(2));
         assert_eq!(
             update.connection,
             Some(ConnectionState::Reconnecting { attempt: 2 })
         );
-        let update = live.apply(&ChangeSet::Connection(Connection::Socket(
-            matty_api::ws::ConnectionState::Reconnecting {
-                attempt: OFFLINE_AFTER + 1,
-                reason: "dns error".into(),
-            },
-        )));
+        let update = live.apply(&reconnecting(OFFLINE_AFTER + 1));
         assert_eq!(update.connection, Some(ConnectionState::Offline));
-        let update = live.apply(&ChangeSet::Connection(Connection::Socket(
-            matty_api::ws::ConnectionState::Connected {
-                connection_id: "c".into(),
-            },
-        )));
+        let update = live.apply(&change::connected());
         assert_eq!(update.connection, Some(ConnectionState::Online));
         assert!(
             live.apply(&ChangeSet::Connection(Connection::SignedOut))
@@ -8041,11 +8086,7 @@ pub(crate) mod tests {
     #[test]
     fn a_connected_socket_is_not_online_until_the_account_loads() {
         let mut live = live();
-        let connected = ChangeSet::Connection(Connection::Socket(
-            matty_api::ws::ConnectionState::Connected {
-                connection_id: "c".into(),
-            },
-        ));
+        let connected = change::connected();
         let failed = ChangeSet::Connection(Connection::Failed {
             error: "down (x, HTTP 503)".into(),
         });
@@ -8071,9 +8112,7 @@ pub(crate) mod tests {
     #[test]
     fn files_added_offline_wait_and_resume_when_back() {
         let mut live = live();
-        live.apply(&ChangeSet::Connection(Connection::Socket(
-            matty_api::ws::ConnectionState::Stopped,
-        )));
+        live.apply(&change::socket(matty_api::ws::ConnectionState::Stopped));
         assert!(live.is_offline());
         for id in ["upload-1", "upload-2"] {
             let path = PathBuf::from(format!("/home/me/{id}.pdf"));
@@ -8087,11 +8126,7 @@ pub(crate) mod tests {
         assert!(file_ids.is_empty());
         assert_eq!(local, [PathBuf::from("/home/me/upload-1.pdf")]);
 
-        let update = live.apply(&ChangeSet::Connection(Connection::Socket(
-            matty_api::ws::ConnectionState::Connected {
-                connection_id: "c".into(),
-            },
-        )));
+        let update = live.apply(&change::connected());
         assert!(!live.is_offline());
         assert_eq!(update.resume_uploads, [SharedString::from("upload-2")]);
         // Resumed, it no longer goes as a local file.
@@ -8107,11 +8142,9 @@ pub(crate) mod tests {
         live.users.insert(
             "me".into(),
             User {
-                id: "me".into(),
-                username: "ada".into(),
                 first_name: "Ada".into(),
                 last_name: "Lovelace".into(),
-                ..User::default()
+                ..user("me", "ada")
             },
         );
         assert_eq!(live.my_display_name().as_deref(), Some("Ada Lovelace"));
@@ -8122,11 +8155,9 @@ pub(crate) mod tests {
     #[test]
     fn the_remembered_name_prefers_the_nickname_then_the_full_name() {
         let mut user = User {
-            id: "u1".into(),
-            username: "ada".into(),
             first_name: "Ada".into(),
             last_name: "Lovelace".into(),
-            ..User::default()
+            ..user("u1", "ada")
         };
         assert_eq!(
             saved_account("https://x", &user).display_name,
@@ -8303,20 +8334,17 @@ pub(crate) mod tests {
         let mut live = live();
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
         let post = |index: usize| ServerPost {
-            id: format!("p{index:04}"),
-            channel_id: "c1".into(),
-            user_id: "ada".into(),
-            message: format!("Message {index}"),
             create_at: 1_700_000_000_000 + index as i64 * 3_600_000,
-            ..Default::default()
+            ..written(
+                format!("p{index:04}"),
+                "c1",
+                "ada",
+                format!("Message {index}"),
+            )
         };
         let mut show = |range: std::ops::Range<usize>, skip: &[usize]| {
             let posts: Vec<_> = range.filter(|i| !skip.contains(i)).map(post).collect();
-            live.apply(&ChangeSet::Posts {
-                channel_id: "c1".into(),
-                posts: Arc::from(posts),
-            })
-            .channel
+            live.apply(&change::posts("c1", posts)).channel
         };
         const TOTAL: usize = 3000;
         const PAGE: usize = 200;
@@ -8373,16 +8401,12 @@ pub(crate) mod tests {
     fn the_open_thread_reaches_the_pane_and_others_do_not() {
         let mut live = live();
         let post = |id: &str, message: &str| ServerPost {
-            id: id.into(),
-            channel_id: "c1".into(),
-            user_id: "ada".into(),
-            message: message.into(),
             root_id: if id == "root" {
                 String::new()
             } else {
                 "root".into()
             },
-            ..Default::default()
+            ..written(id, "c1", "ada", message)
         };
         let thread = |root: &str| ChangeSet::Thread {
             root_id: root.into(),
@@ -8410,28 +8434,14 @@ pub(crate) mod tests {
     #[test]
     fn a_thread_brings_its_authors_presence() {
         let mut live = live();
-        let user = |id: &str| matty_api::models::User {
-            id: id.into(),
-            username: id.into(),
-            ..Default::default()
-        };
-        live.apply(&ChangeSet::Users(Arc::from(vec![user("ada"), user("me")])));
-        let status = |id: &str, status: &str| {
-            ChangeSet::Presence(Arc::from(vec![Status {
-                user_id: id.into(),
-                status: status.into(),
-                ..Status::default()
-            }]))
-        };
+        let user = |id: &str| user(id, id);
+        live.apply(&change::users([user("ada"), user("me")]));
+        let status = |id: &str, now: &str| change::presence([status(id, now)]);
         live.apply(&status("ada", "online"));
         live.open_thread("root");
         let post = |id: &str, author: &str, root: &str| ServerPost {
-            id: id.into(),
-            channel_id: "c1".into(),
-            user_id: author.into(),
-            message: id.into(),
             root_id: root.into(),
-            ..Default::default()
+            ..written(id, "c1", author, id)
         };
         let presence = |model: crate::right_pane::ThreadModel| -> Vec<(String, Presence)> {
             model
@@ -8441,12 +8451,10 @@ pub(crate) mod tests {
                 .collect()
         };
         let model = live
-            .apply(&ChangeSet::Thread {
-                root_id: "root".into(),
-                posts: Arc::from(vec![post("root", "ada", ""), post("r1", "me", "root")]),
-                older: false,
-                failed: false,
-            })
+            .apply(&change::thread(
+                "root",
+                [post("root", "ada", ""), post("r1", "me", "root")],
+            ))
             .thread
             .unwrap();
         assert_eq!(
@@ -8472,19 +8480,11 @@ pub(crate) mod tests {
     fn a_thread_opened_again_has_its_replies_at_once() {
         let mut live = live();
         let post = |id: &str, root: &str| ServerPost {
-            id: id.into(),
-            channel_id: "c1".into(),
-            user_id: "ada".into(),
-            message: format!("post {id}"),
             root_id: root.into(),
-            ..Default::default()
+            ..written(id, "c1", "ada", format!("post {id}"))
         };
-        let thread = |root: &str| ChangeSet::Thread {
-            root_id: root.into(),
-            posts: Arc::from(vec![post(root, ""), post(&format!("{root}-r1"), root)]),
-            older: false,
-            failed: false,
-        };
+        let thread =
+            |root: &str| change::thread(root, [post(root, ""), post(&format!("{root}-r1"), root)]);
         assert!(live.open_thread("a").is_none(), "never opened");
         live.apply(&thread("a"));
         assert!(live.open_thread("b").is_none(), "never opened");
@@ -8497,16 +8497,10 @@ pub(crate) mod tests {
         live.open_thread("c");
         let reply = post("b-r2", "b");
         live.apply(&ChangeSet::Arrived(Arc::new(matty_sync::Arrived {
-            post: reply,
-            channel_type: "O".into(),
-            channel_display_name: "town".into(),
-            sender_name: "@ada".into(),
-            team_display_name: String::new(),
             team_id: "t1".into(),
-            mentioned: false,
             followed: true,
-            channel_props: HashMap::new(),
             collapsed_threads: true,
+            ..arrived(reply, "town")
         })));
         assert!(live.open_thread("b").is_none(), "a reply came since");
     }
@@ -8516,9 +8510,9 @@ pub(crate) mod tests {
         let mut live = live();
         live.open_thread("root");
         let model = live
-            .apply(&ChangeSet::Thread {
-                root_id: "root".into(),
-                posts: Arc::from(vec![
+            .apply(&change::thread(
+                "root",
+                [
                     ServerPost {
                         id: "root".into(),
                         channel_id: "c1".into(),
@@ -8526,17 +8520,11 @@ pub(crate) mod tests {
                         ..Default::default()
                     },
                     ServerPost {
-                        id: "r1".into(),
-                        channel_id: "c1".into(),
                         root_id: "root".into(),
-                        user_id: "ada".into(),
-                        message: "Yes".into(),
-                        ..Default::default()
+                        ..written("r1", "c1", "ada", "Yes")
                     },
-                ]),
-                older: false,
-                failed: false,
-            })
+                ],
+            ))
             .thread
             .unwrap();
         assert!(model.root.body.contains("data retention policy"));
@@ -8566,18 +8554,11 @@ pub(crate) mod tests {
             },
             ..Default::default()
         };
-        let update = live.apply(&ChangeSet::Posts {
-            channel_id: "c1".into(),
-            posts: Arc::from(vec![post]),
-        });
-        let Some(ChannelUpdate::Replace(model)) = update.channel else {
-            panic!("the channel shows");
-        };
+        let update = live.apply(&change::posts("c1", [post]));
+        let model = whole(update);
         assert_eq!(model.posts[0].embeds.len(), 1);
         let update = live.apply(&ChangeSet::LinkPreviews(false));
-        let Some(ChannelUpdate::Patch { updated, .. }) = update.channel else {
-            panic!("patched in place");
-        };
+        let updated = patched(update);
         assert!(updated[0].embeds.is_empty());
         assert!(!live.link_previews());
         assert!(
@@ -8591,16 +8572,8 @@ pub(crate) mod tests {
     #[test]
     fn the_shown_teams_thread_list_reaches_the_threads_view() {
         let mut live = live();
-        live.apply(&ChangeSet::Unreads {
-            teams: Arc::from(vec![team("t1")]),
-        });
-        let root = ServerPost {
-            id: "root".into(),
-            channel_id: "c1".into(),
-            user_id: "ada".into(),
-            message: "Plan?".into(),
-            ..Default::default()
-        };
+        live.apply(&change::unreads(&["t1"]));
+        let root = written("root", "c1", "ada", "Plan?");
         let summary = |id: &str, unread| matty_sync::ThreadSummary {
             id: id.into(),
             channel_id: "c1".into(),
@@ -8642,40 +8615,28 @@ pub(crate) mod tests {
     fn an_empty_channel_says_so_only_while_online() {
         let mut live = live();
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
-        let empty = ChangeSet::Posts {
-            channel_id: "c1".into(),
-            posts: Arc::from(Vec::new()),
-        };
-        let Some(ChannelUpdate::Replace(model)) = live.apply(&empty).channel else {
-            panic!("the channel shows");
-        };
+        let empty = change::posts("c1", []);
+        let model = whole(live.apply(&empty));
         assert!(!model.offline);
-        let socket = |state| ChangeSet::Connection(Connection::Socket(state));
-        let update = live.apply(&socket(matty_api::ws::ConnectionState::Stopped));
-        let Some(ChannelUpdate::Replace(model)) = update.channel else {
-            panic!("redrawn offline");
-        };
+        let update = live.apply(&change::socket(matty_api::ws::ConnectionState::Stopped));
+        let model = whole(update);
         assert!(model.offline && model.posts.is_empty());
-        let update = live.apply(&socket(matty_api::ws::ConnectionState::Connected {
-            connection_id: "x".into(),
-        }));
-        let Some(ChannelUpdate::Replace(model)) = update.channel else {
-            panic!("redrawn online");
-        };
+        let update = live.apply(&change::connected());
+        let model = whole(update);
         assert!(!model.offline);
     }
 
     fn opened(live: &mut Live) {
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
-        live.apply(&ChangeSet::Posts {
-            channel_id: "c1".into(),
-            posts: Arc::from(vec![ServerPost {
+        live.apply(&change::posts(
+            "c1",
+            [ServerPost {
                 id: "p1".into(),
                 user_id: "ada".into(),
                 is_pinned: true,
                 ..Default::default()
-            }]),
-        });
+            }],
+        ));
     }
 
     #[test]
@@ -8683,10 +8644,8 @@ pub(crate) mod tests {
         let mut live = live();
         opened(&mut live);
         let person = |id: &str, is_bot: bool| User {
-            id: id.into(),
-            username: id.into(),
             is_bot,
-            ..User::default()
+            ..user(id, id)
         };
         let update = live.apply(&ChangeSet::NonMembers {
             channel_id: "c2".into(),
@@ -8715,12 +8674,10 @@ pub(crate) mod tests {
     fn channel_files_list_the_open_channel_until_closed() {
         let mut live = live();
         opened(&mut live);
-        live.apply(&ChangeSet::Users(Arc::from(vec![User {
-            id: "ada".into(),
-            username: "ada".into(),
+        live.apply(&change::users([User {
             first_name: "Ada".into(),
-            ..User::default()
-        }])));
+            ..user("ada", "ada")
+        }]));
         live.team = Some("t1".into());
         live.show_files_of("c1");
         let file = |id: &str, channel_id: &str| matty_api::models::FileInfo {
@@ -8731,17 +8688,15 @@ pub(crate) mod tests {
             name: format!("{id}.pdf"),
             ..Default::default()
         };
+        let list = |id: &str, channel_id: &str| ChangeSet::ChannelFiles {
+            channel_id: channel_id.into(),
+            files: Arc::from([file(id, channel_id)]),
+        };
         // Another channel's answer is not this list.
-        let update = live.apply(&ChangeSet::ChannelFiles {
-            channel_id: "c2".into(),
-            files: Arc::from(vec![file("f9", "c2")]),
-        });
+        let update = live.apply(&list("f9", "c2"));
         assert!(update.channel_files.is_none());
 
-        let update = live.apply(&ChangeSet::ChannelFiles {
-            channel_id: "c1".into(),
-            files: Arc::from(vec![file("f1", "c1")]),
-        });
+        let update = live.apply(&list("f1", "c1"));
         let files = update.channel_files.unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].file.name, "f1.pdf");
@@ -8749,10 +8704,7 @@ pub(crate) mod tests {
         assert!(files[0].author.contains("Ada"), "{}", files[0].author);
 
         live.close_channel_files();
-        let update = live.apply(&ChangeSet::ChannelFiles {
-            channel_id: "c1".into(),
-            files: Arc::from(vec![file("f1", "c1")]),
-        });
+        let update = live.apply(&list("f1", "c1"));
         assert!(update.channel_files.is_none());
     }
 
@@ -8763,11 +8715,7 @@ pub(crate) mod tests {
     fn member_commands_name_their_channel() {
         let mut live = live();
         opened(&mut live);
-        let person = |id: &str| User {
-            id: id.into(),
-            username: id.into(),
-            ..User::default()
-        };
+        let person = |id: &str| user(id, id);
         live.apply(&ChangeSet::ChannelMembers {
             channel_id: "c1".into(),
             users: Arc::from(vec![person("bob"), person("ada")]),
@@ -8806,11 +8754,7 @@ pub(crate) mod tests {
     fn the_full_member_list_replaces_the_posters_with_admins_marked() {
         let mut live = live();
         opened(&mut live);
-        let person = |id: &str| User {
-            id: id.into(),
-            username: id.into(),
-            ..User::default()
-        };
+        let person = |id: &str| user(id, id);
         let update = live.apply(&ChangeSet::ChannelMembers {
             channel_id: "c1".into(),
             users: Arc::from(vec![person("bob"), person("ada"), person("cy")]),
@@ -8859,19 +8803,19 @@ pub(crate) mod tests {
             })),
         };
         let team = |roles: &str, scheme_admin: bool| {
-            ChangeSet::TeamMembers(Arc::from(vec![matty_api::models::TeamMember {
+            change::members([matty_api::models::TeamMember {
                 team_id: "t1".into(),
                 user_id: "me".into(),
                 roles: roles.into(),
                 scheme_admin,
                 ..Default::default()
-            }]))
+            }])
         };
         let role = |name: &str, permissions: &[&str]| matty_api::models::Role {
             name: name.into(),
             permissions: permissions.iter().map(|p| p.to_string()).collect(),
         };
-        let roles = |roles: Vec<matty_api::models::Role>| ChangeSet::Roles(Arc::from(roles));
+        let roles = |roles: Vec<matty_api::models::Role>| change::roles(roles);
         live.apply(&member("channel_user", false));
         // Until the server says what the roles grant, it decides.
         let unknown = ChannelRights::default();
@@ -8944,20 +8888,9 @@ pub(crate) mod tests {
                 members: false,
                 edit: false,
                 archive: true,
-                banner: false,
                 convert: true,
                 unarchive: true,
-                leave: true,
-                read_only: false,
-                move_thread: false,
-                no_reactions: false,
-                no_channel_mentions: false,
-                no_group_mentions: false,
-                flag: false,
-                group_synced: false,
-                guests_only_removable: false,
-                remote_conversation: false,
-                no_shared_team: false,
+                ..member_rights
             }
         );
         // A moderated channel: its scheme's member role has no
@@ -8978,11 +8911,11 @@ pub(crate) mod tests {
         assert!(!live.details(0).rights.read_only);
         assert!(!live.details(0).rights.no_reactions);
         assert_eq!(live.closed_note("c1"), None);
-        live.apply(&ChangeSet::Users(Arc::from(vec![User {
+        live.apply(&change::users([User {
             id: "me".into(),
             roles: "system_user system_admin".into(),
             ..User::default()
-        }])));
+        }]));
         assert_eq!(live.details(0).rights, ChannelRights::default());
         assert!(live.details(0).delete_others);
         // Town Square: not even a system admin leaves, archives or converts it.
@@ -8996,12 +8929,12 @@ pub(crate) mod tests {
     #[test]
     fn move_thread_follows_the_server_settings_and_the_channel_kind() {
         let mut live = live();
-        live.apply(&ChangeSet::Users(Arc::from(vec![User {
+        live.apply(&change::users([User {
             id: "me".into(),
             roles: "system_user".into(),
             email: "ada@example.com".into(),
             ..User::default()
-        }])));
+        }]));
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
         // Off unless the server has it on.
         assert!(!live.details(0).rights.move_thread);
@@ -9092,15 +9025,15 @@ pub(crate) mod tests {
     fn the_launch_channel_opens_with_the_posts_sync_sent_before_its_row() {
         let mut live = live();
         live.open_early("c1".into());
-        let posts = ChangeSet::Posts {
-            channel_id: "c1".into(),
-            posts: Arc::from(vec![ServerPost {
+        let posts = change::posts(
+            "c1",
+            [ServerPost {
                 id: "p1".into(),
                 user_id: "ada".into(),
                 message: "hello".into(),
                 ..Default::default()
-            }]),
-        };
+            }],
+        );
         assert_eq!(live.apply(&posts).channel, None);
         let model = live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
         assert!(!model.loading);
@@ -9111,13 +9044,13 @@ pub(crate) mod tests {
     fn opening_another_channel_than_the_launch_one_drops_it() {
         let mut live = live();
         live.open_early("c1".into());
-        live.apply(&ChangeSet::Posts {
-            channel_id: "c1".into(),
-            posts: Arc::from(vec![ServerPost {
+        live.apply(&change::posts(
+            "c1",
+            [ServerPost {
                 id: "p1".into(),
                 ..Default::default()
-            }]),
-        });
+            }],
+        ));
         let model = live.open(ChannelRow::new("c2", "other", ChannelKind::Public));
         assert!(model.loading);
         assert!(live.view.early.is_none());
@@ -9127,15 +9060,15 @@ pub(crate) mod tests {
     fn a_failed_send_reads_not_sent_until_it_goes_again() {
         let mut live = live();
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
-        live.apply(&ChangeSet::Posts {
-            channel_id: "c1".into(),
-            posts: Arc::from(vec![ServerPost {
+        live.apply(&change::posts(
+            "c1",
+            [ServerPost {
                 id: "me:1".into(),
                 pending_post_id: "me:1".into(),
                 user_id: "ada".into(),
                 ..Default::default()
-            }]),
-        });
+            }],
+        ));
         let outbox = |error: Option<&str>| ChangeSet::Outbox {
             channel_id: "c1".into(),
             sends: Arc::from(vec![matty_sync::Outgoing {
@@ -9215,19 +9148,11 @@ pub(crate) mod tests {
                 },
             })
         );
-        let update = live.apply(&ChangeSet::Stats(Arc::new(ChannelStats {
-            channel_id: "c1".into(),
-            member_count: 12,
-            pinnedpost_count: 4,
-            ..ChannelStats::default()
-        })));
+        let update = live.apply(&change::stats("c1", 12, 4));
         let details = update.details.unwrap();
         assert_eq!((details.members, details.pinned), (12, 4));
         // Another channel's counts are not this one's.
-        let update = live.apply(&ChangeSet::Stats(Arc::new(ChannelStats {
-            channel_id: "c2".into(),
-            ..ChannelStats::default()
-        })));
+        let update = live.apply(&change::stats("c2", 0, 0));
         assert_eq!(update.details, None);
     }
 
@@ -9238,32 +9163,18 @@ pub(crate) mod tests {
     #[test]
     fn a_reconnect_forgets_kept_channels_and_threads() {
         let post = |id: &str, root: &str| ServerPost {
-            id: id.into(),
-            channel_id: "c1".into(),
-            user_id: "ada".into(),
-            message: format!("post {id}"),
             root_id: root.into(),
-            ..Default::default()
+            ..written(id, "c1", "ada", format!("post {id}"))
         };
         for change in [
-            ChangeSet::Connection(Connection::Socket(
-                matty_api::ws::ConnectionState::Connecting,
-            )),
+            change::socket(matty_api::ws::ConnectionState::Connecting),
             ChangeSet::Connection(Connection::Resynced),
         ] {
             let mut live = live();
             live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
-            live.apply(&ChangeSet::Posts {
-                channel_id: "c1".into(),
-                posts: Arc::from(vec![post("p1", "")]),
-            });
+            live.apply(&change::posts("c1", [post("p1", "")]));
             live.open_thread("p1");
-            live.apply(&ChangeSet::Thread {
-                root_id: "p1".into(),
-                posts: Arc::from(vec![post("p1", ""), post("r1", "p1")]),
-                older: false,
-                failed: false,
-            });
+            live.apply(&change::thread("p1", [post("p1", ""), post("r1", "p1")]));
             live.close_thread();
             live.open(ChannelRow::new("c2", "random", ChannelKind::Public));
             live.apply(&change);
@@ -9287,19 +9198,13 @@ pub(crate) mod tests {
     /// places it, still waits for them.
     #[test]
     fn a_channel_opened_again_has_its_messages_at_once() {
-        let posts = |channel: &str, ids: &[&str]| ChangeSet::Posts {
-            channel_id: channel.into(),
-            posts: Arc::from(
+        let posts = |channel: &str, ids: &[&str]| {
+            change::posts(
+                channel,
                 ids.iter()
-                    .map(|id| ServerPost {
-                        id: (*id).into(),
-                        channel_id: channel.into(),
-                        user_id: "ada".into(),
-                        message: format!("post {id}"),
-                        ..Default::default()
-                    })
+                    .map(|id| written(*id, channel, "ada", format!("post {id}")))
                     .collect::<Vec<_>>(),
-            ),
+            )
         };
         let ids = |model: &crate::channel::ChannelModel| -> Vec<String> {
             model.posts.iter().map(|post| post.id.to_string()).collect()
@@ -9342,27 +9247,18 @@ pub(crate) mod tests {
     /// than with a stale post.
     #[test]
     fn a_kept_channel_is_forgotten_when_it_changes() {
-        let post = |id: &str| ServerPost {
-            id: id.into(),
-            channel_id: "c1".into(),
-            user_id: "ada".into(),
-            message: format!("post {id}"),
-            ..Default::default()
-        };
+        let post = |id: &str| written(id, "c1", "ada", format!("post {id}"));
         let reopened = |change: ChangeSet| {
             let mut live = live();
-            live.apply(&ChangeSet::Sidebar {
-                team_id: "t1".into(),
-                sections: Arc::from(vec![section(
+            live.apply(&change::sidebar(
+                "t1",
+                [section(
                     "s1",
                     vec![channel("c1", "O", 0, 0), channel("c2", "O", 0, 0)],
-                )]),
-            });
+                )],
+            ));
             live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
-            live.apply(&ChangeSet::Posts {
-                channel_id: "c1".into(),
-                posts: Arc::from(vec![post("p1"), post("p2")]),
-            });
+            live.apply(&change::posts("c1", [post("p1"), post("p2")]));
             live.open(ChannelRow::new("c2", "random", ChannelKind::Public));
             live.apply(&change);
             live.open(ChannelRow::new("c1", "town", ChannelKind::Public))
@@ -9382,16 +9278,8 @@ pub(crate) mod tests {
             ..post("p2")
         };
         let arrived = Arc::new(matty_sync::Arrived {
-            post: post("p3"),
-            channel_type: "O".into(),
-            channel_display_name: "town".into(),
-            sender_name: "@ada".into(),
-            team_display_name: String::new(),
             team_id: "t1".into(),
-            mentioned: false,
-            followed: false,
-            channel_props: HashMap::new(),
-            collapsed_threads: false,
+            ..arrived(post("p3"), "town")
         });
         let cases = [
             ("an edit", ChangeSet::PostChanged(Arc::new(edited))),
@@ -9432,10 +9320,7 @@ pub(crate) mod tests {
             ),
             (
                 "a sidebar without it (archived)",
-                ChangeSet::Sidebar {
-                    team_id: "t1".into(),
-                    sections: Arc::from(vec![section("s1", vec![channel("c2", "O", 0, 0)])]),
-                },
+                change::sidebar("t1", [section("s1", vec![channel("c2", "O", 0, 0)])]),
             ),
         ];
         for (what, change) in cases {
@@ -9455,12 +9340,7 @@ pub(crate) mod tests {
         let mut live = live();
         let model = live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
         assert_eq!((model.members, model.pinned), (0, 0));
-        let _ = live.apply(&ChangeSet::Stats(Arc::new(ChannelStats {
-            channel_id: "c1".into(),
-            member_count: 12,
-            pinnedpost_count: 4,
-            ..ChannelStats::default()
-        })));
+        let _ = live.apply(&change::stats("c1", 12, 4));
         let model = live.open(ChannelRow::new("c2", "random", ChannelKind::Public));
         assert_eq!(
             (model.members, model.pinned),
@@ -9470,12 +9350,7 @@ pub(crate) mod tests {
         let model = live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
         assert_eq!((model.members, model.pinned), (12, 4));
         // Fresh counts replace the remembered ones.
-        let _ = live.apply(&ChangeSet::Stats(Arc::new(ChannelStats {
-            channel_id: "c1".into(),
-            member_count: 13,
-            pinnedpost_count: 4,
-            ..ChannelStats::default()
-        })));
+        let _ = live.apply(&change::stats("c1", 13, 4));
         assert_eq!(live.channel_model().map(|model| model.members), Some(13));
         let _ = live.open(ChannelRow::new("c2", "random", ChannelKind::Public));
         let model = live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
@@ -9484,25 +9359,18 @@ pub(crate) mod tests {
 
     #[test]
     fn a_watched_header_change_notifies_even_in_a_muted_channel() {
-        let arrived = matty_sync::Arrived {
-            post: ServerPost {
-                id: "p1".into(),
-                channel_id: "c1".into(),
-                user_id: "bob".into(),
+        let arrived = arrived(
+            ServerPost {
                 kind: "system_header_change".into(),
-                message: "@bob updated the channel header to: On call: Ada".into(),
-                ..Default::default()
+                ..written(
+                    "p1",
+                    "c1",
+                    "bob",
+                    "@bob updated the channel header to: On call: Ada",
+                )
             },
-            channel_type: "O".into(),
-            channel_display_name: "Ops".into(),
-            sender_name: "@bob".into(),
-            team_display_name: String::new(),
-            team_id: String::new(),
-            mentioned: false,
-            followed: false,
-            channel_props: Default::default(),
-            collapsed_threads: false,
-        };
+            "Ops",
+        );
         let user = matty_notify::UserPrefs::from_props("me", "", &HashMap::new());
         let mut arrival = Arrival::new(&arrived, "me", &user);
         arrival.channel.muted = true;
@@ -9520,23 +9388,18 @@ pub(crate) mod tests {
     #[test]
     fn dnd_answers_each_person_once_and_never_an_automatic_answer() {
         let arrived = |user: &str, kind: &str, props: &str| matty_sync::Arrived {
-            post: ServerPost {
-                id: "p1".into(),
-                channel_id: "dm".into(),
-                user_id: user.into(),
-                kind: kind.into(),
-                props: serde_json::from_str(props).unwrap_or_default(),
-                ..Default::default()
-            },
             channel_type: "D".into(),
-            channel_display_name: String::new(),
-            sender_name: format!("@{user}"),
-            team_display_name: String::new(),
-            team_id: String::new(),
-            mentioned: false,
-            followed: false,
-            channel_props: Default::default(),
-            collapsed_threads: false,
+            ..arrived(
+                ServerPost {
+                    id: "p1".into(),
+                    channel_id: "dm".into(),
+                    user_id: user.into(),
+                    kind: kind.into(),
+                    props: serde_json::from_str(props).unwrap_or_default(),
+                    ..Default::default()
+                },
+                "",
+            )
         };
         let user = matty_notify::UserPrefs::from_props("me", "", &HashMap::new());
         let mut answered = std::collections::HashSet::new();
@@ -9556,25 +9419,19 @@ pub(crate) mod tests {
 
     #[test]
     fn a_join_counts_unless_it_adds_the_user() {
-        let arrived = |kind: &str, added: &str| matty_sync::Arrived {
-            post: ServerPost {
-                id: "p1".into(),
-                channel_id: "c1".into(),
-                user_id: "bob".into(),
-                kind: kind.into(),
-                props: serde_json::from_str(&format!(r#"{{"addedUserId":"{added}"}}"#))
-                    .unwrap_or_default(),
-                ..Default::default()
-            },
-            channel_type: "O".into(),
-            channel_display_name: "Ops".into(),
-            sender_name: "@bob".into(),
-            team_display_name: String::new(),
-            team_id: String::new(),
-            mentioned: false,
-            followed: false,
-            channel_props: Default::default(),
-            collapsed_threads: false,
+        let arrived = |kind: &str, added: &str| {
+            arrived(
+                ServerPost {
+                    id: "p1".into(),
+                    channel_id: "c1".into(),
+                    user_id: "bob".into(),
+                    kind: kind.into(),
+                    props: serde_json::from_str(&format!(r#"{{"addedUserId":"{added}"}}"#))
+                        .unwrap_or_default(),
+                    ..Default::default()
+                },
+                "Ops",
+            )
         };
         let user = matty_notify::UserPrefs::from_props("me", "", &HashMap::new());
         let joined =
@@ -9590,11 +9447,7 @@ pub(crate) mod tests {
     fn typing_shows_names_and_runs_out() {
         let mut live = live();
         opened(&mut live);
-        live.apply(&ChangeSet::Users(Arc::from(vec![User {
-            id: "ada".into(),
-            username: "ada".into(),
-            ..User::default()
-        }])));
+        live.apply(&change::users([user("ada", "ada")]));
         let typing = |user: &str, channel: &str| ChangeSet::Typing {
             user_id: user.into(),
             channel_id: channel.into(),
@@ -9616,23 +9469,15 @@ pub(crate) mod tests {
             ]))
         );
         // Bob's message landing where the user isn't looking ends it there.
-        let landed = live.apply(&ChangeSet::Arrived(Arc::new(matty_sync::Arrived {
-            post: ServerPost {
+        let landed = live.apply(&ChangeSet::Arrived(Arc::new(arrived(
+            ServerPost {
                 id: "p9".into(),
                 channel_id: "c2".into(),
                 user_id: "bob".into(),
                 ..Default::default()
             },
-            channel_type: "O".into(),
-            channel_display_name: String::new(),
-            sender_name: "@bob".into(),
-            team_display_name: String::new(),
-            team_id: String::new(),
-            mentioned: false,
-            followed: false,
-            channel_props: Default::default(),
-            collapsed_threads: false,
-        })));
+            "",
+        ))));
         assert_eq!(
             landed.channel_typing,
             Some(HashMap::from([("c1".into(), vec!["ada".into()])]))
@@ -9671,9 +9516,9 @@ pub(crate) mod tests {
         );
         // Their reply landing ends it at once.
         live.apply(&reply("ada", "r1"));
-        let landed = live.apply(&ChangeSet::Thread {
-            root_id: "r1".into(),
-            posts: Arc::from(vec![
+        let landed = live.apply(&change::thread(
+            "r1",
+            [
                 ServerPost {
                     id: "r1".into(),
                     user_id: "bob".into(),
@@ -9687,10 +9532,8 @@ pub(crate) mod tests {
                     create_at: 2,
                     ..Default::default()
                 },
-            ]),
-            older: false,
-            failed: false,
-        });
+            ],
+        ));
         assert_eq!(landed.thread_typing, Some(Vec::new()));
         live.apply(&reply("ada", "r1"));
         live.close_thread();
@@ -9700,14 +9543,9 @@ pub(crate) mod tests {
     #[test]
     fn browse_marks_joined_channels_and_a_join_opens_once_in_the_sidebar() {
         let mut live = live();
-        let sidebar = |channels| ChangeSet::Sidebar {
-            team_id: "t1".into(),
-            sections: Arc::from(vec![section("c", channels)]),
-        };
+        let sidebar = |channels| change::sidebar("t1", [section("c", channels)]);
         live.apply(&sidebar(vec![channel("town", "O", 0, 0)]));
-        live.apply(&ChangeSet::Unreads {
-            teams: Arc::from(vec![team("t1")]),
-        });
+        live.apply(&change::unreads(&["t1"]));
         let public = |id: &str, name: &str| Channel {
             id: id.into(),
             display_name: name.into(),
@@ -9749,14 +9587,10 @@ pub(crate) mod tests {
     #[test]
     fn people_list_the_user_as_you_and_leave_out_bots() {
         let mut live = live();
-        live.apply(&ChangeSet::Unreads {
-            teams: Arc::from(vec![team("t1")]),
-        });
+        live.apply(&change::unreads(&["t1"]));
         let person = |id: &str, bot: bool| User {
-            id: id.into(),
-            username: id.into(),
             is_bot: bot,
-            ..User::default()
+            ..user(id, id)
         };
         let update = live.apply(&ChangeSet::People {
             team_id: "t1".into(),
@@ -9780,28 +9614,19 @@ pub(crate) mod tests {
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
         live.view.viewed_before = Some(25);
         let post = |id: &str, user: &str, at: i64, edited: i64| ServerPost {
-            id: id.into(),
-            channel_id: "c1".into(),
-            user_id: user.into(),
-            message: id.into(),
             create_at: at,
             edit_at: edited,
-            ..Default::default()
+            ..written(id, "c1", user, id)
         };
-        let Some(ChannelUpdate::Replace(model)) = live
-            .apply(&ChangeSet::Posts {
-                channel_id: "c1".into(),
-                posts: Arc::from(vec![
-                    post("seen-then-edited", "bob", 10, 30),
-                    post("edited-before", "bob", 11, 20),
-                    post("new", "bob", 30, 40),
-                    post("mine", live.me.0.as_str(), 12, 30),
-                ]),
-            })
-            .channel
-        else {
-            panic!("the channel shows");
-        };
+        let model = whole(live.apply(&change::posts(
+            "c1",
+            [
+                post("seen-then-edited", "bob", 10, 30),
+                post("edited-before", "bob", 11, 20),
+                post("new", "bob", 30, 40),
+                post("mine", live.me.0.as_str(), 12, 30),
+            ],
+        )));
         let marked: Vec<&str> = model
             .posts
             .iter()
@@ -9818,31 +9643,20 @@ pub(crate) mod tests {
         let mut live = live();
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
         let post = |id: &str, at: i64| ServerPost {
-            id: id.into(),
-            channel_id: "c1".into(),
-            user_id: "bob".into(),
-            message: id.into(),
             create_at: at,
-            ..Default::default()
+            ..written(id, "c1", "bob", id)
         };
-        let Some(ChannelUpdate::Replace(model)) = live
-            .apply(&ChangeSet::Posts {
-                channel_id: "c1".into(),
-                posts: Arc::from(vec![post("p1", 10), post("p2", 20), post("p3", 30)]),
-            })
-            .channel
-        else {
-            panic!("the channel shows");
-        };
+        let model = whole(live.apply(&change::posts(
+            "c1",
+            [post("p1", 10), post("p2", 20), post("p3", 30)],
+        )));
         assert_eq!(model.first_unread, None, "read when it opened");
         let marked = |channel: &str| ChangeSet::MarkedUnread {
             channel_id: channel.into(),
             last_viewed_at: 19,
         };
         assert_eq!(live.apply(&marked("c2")).channel, None, "another channel");
-        let Some(ChannelUpdate::Replace(model)) = live.apply(&marked("c1")).channel else {
-            panic!("the line comes with a whole model");
-        };
+        let model = whole(live.apply(&marked("c1")));
         assert_eq!(model.first_unread, Some(1));
     }
 
@@ -9854,38 +9668,22 @@ pub(crate) mod tests {
         let mut live = live();
         let mut unread = channel("c1", "O", 2, 0);
         unread.last_viewed_at = 20;
-        live.apply(&ChangeSet::Sidebar {
-            team_id: "t1".into(),
-            sections: Arc::from(vec![section("c", vec![unread])]),
-        });
+        live.apply(&change::sidebar("t1", [section("c", vec![unread])]));
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
         let post = |id: &str, user: &str, at: i64| ServerPost {
-            id: id.into(),
-            channel_id: "c1".into(),
-            user_id: user.into(),
-            message: id.into(),
             create_at: at,
-            ..Default::default()
+            ..written(id, "c1", user, id)
         };
-        let posts = |list: Vec<ServerPost>| ChangeSet::Posts {
-            channel_id: "c1".into(),
-            posts: Arc::from(list),
-        };
+        let posts = |list: Vec<ServerPost>| change::posts("c1", list);
         // Only unread messages so far: no line without one seen above it.
-        let Some(ChannelUpdate::Replace(model)) =
-            live.apply(&posts(vec![post("p3", "ada", 30)])).channel
-        else {
-            panic!("the channel shows");
-        };
+        let model = whole(live.apply(&posts(vec![post("p3", "ada", 30)])));
         assert_eq!(model.first_unread, None);
         let seen = vec![
             post("p1", "ada", 10),
             post("p2", "ada", 30),
             post("p3", "ada", 40),
         ];
-        let Some(ChannelUpdate::Replace(model)) = live.apply(&posts(seen.clone())).channel else {
-            panic!("the line comes with a whole model");
-        };
+        let model = whole(live.apply(&posts(seen.clone())));
         assert_eq!(model.first_unread, Some(1));
         assert!(
             !model.posts[1].continues,
@@ -9905,12 +9703,8 @@ pub(crate) mod tests {
     fn the_unread_digest_keeps_the_channel_order_it_asked_for() {
         let mut live = live();
         let post = |id: &str, channel: &str, at: i64| ServerPost {
-            id: id.into(),
-            channel_id: channel.into(),
-            user_id: "ada".into(),
-            message: "news".into(),
             create_at: at,
-            ..Default::default()
+            ..written(id, channel, "ada", "news")
         };
         live.show_unreads(vec!["b".into(), "a".into()]);
         let asked = matty_sync::Listing::Unreads {
@@ -9939,16 +9733,8 @@ pub(crate) mod tests {
     #[test]
     fn a_listed_post_follows_its_edit_and_delete_from_any_channel() {
         let mut live = live();
-        live.apply(&ChangeSet::Unreads {
-            teams: Arc::from(vec![team("t1")]),
-        });
-        let post = |id: &str, message: &str| ServerPost {
-            id: id.into(),
-            channel_id: "elsewhere".into(),
-            user_id: "bob".into(),
-            message: message.into(),
-            ..Default::default()
-        };
+        live.apply(&change::unreads(&["t1"]));
+        let post = |id: &str, message: &str| written(id, "elsewhere", "bob", message);
         live.show_mentions();
         let Some((listing, _)) = live.view.listing.clone() else {
             panic!("the mentions listing is asked for");
@@ -9998,16 +9784,8 @@ pub(crate) mod tests {
     #[test]
     fn listings_show_once_loaded_and_unsaving_drops_a_saved_post() {
         let mut live = live();
-        live.apply(&ChangeSet::Unreads {
-            teams: Arc::from(vec![team("t1")]),
-        });
-        let post = |id: &str| ServerPost {
-            id: id.into(),
-            channel_id: "elsewhere".into(),
-            user_id: "ada".into(),
-            message: "keep this".into(),
-            ..Default::default()
-        };
+        live.apply(&change::unreads(&["t1"]));
+        let post = |id: &str| written(id, "elsewhere", "ada", "keep this");
         live.apply(&ChangeSet::Saved(Arc::from(vec![
             "p1".to_string(),
             "p2".to_string(),
@@ -10071,9 +9849,7 @@ pub(crate) mod tests {
     #[test]
     fn more_search_results_add_to_the_first_page() {
         let mut live = live();
-        live.apply(&ChangeSet::Unreads {
-            teams: Arc::from(vec![team("t1")]),
-        });
+        live.apply(&change::unreads(&["t1"]));
         let hit = |id: &str| ServerPost {
             id: id.into(),
             channel_id: "c1".into(),
@@ -10117,14 +9893,7 @@ pub(crate) mod tests {
         assert!(asked.loading_more);
         assert!(live.search_more().is_none(), "one page at a time");
         let model = live
-            .apply(&ChangeSet::Search {
-                terms: "lunch".into(),
-                page: 1,
-                posts: Arc::from(vec![hit("p2"), hit("p3")]),
-                more: false,
-                files: Arc::from(Vec::new()),
-                archived: Arc::default(),
-            })
+            .apply(&change::search("lunch", 1, [hit("p2"), hit("p3")], false))
             .search
             .unwrap();
         assert_eq!(
@@ -10154,39 +9923,22 @@ pub(crate) mod tests {
     #[test]
     fn search_results_name_their_channel_and_ignore_older_searches() {
         let mut live = live();
-        live.apply(&ChangeSet::Sidebar {
-            team_id: "t1".into(),
-            sections: Arc::from(vec![section("c", vec![channel("town", "O", 0, 0)])]),
-        });
-        live.apply(&ChangeSet::Unreads {
-            teams: Arc::from(vec![team("t1")]),
-        });
+        live.apply(&change::sidebar(
+            "t1",
+            [section("c", vec![channel("town", "O", 0, 0)])],
+        ));
+        live.apply(&change::unreads(&["t1"]));
         live.search("lunch");
-        let hit = |id: &str, channel: &str| ServerPost {
-            id: id.into(),
-            channel_id: channel.into(),
-            user_id: "ada".into(),
-            message: "lunch?".into(),
-            ..Default::default()
-        };
-        let stale = live.apply(&ChangeSet::Search {
-            page: 0,
-            more: false,
-            terms: "lunc".into(),
-            posts: Arc::from(vec![hit("p0", "town")]),
-            files: Arc::from(Vec::new()),
-            archived: Arc::default(),
-        });
+        let hit = |id: &str, channel: &str| written(id, channel, "ada", "lunch?");
+        let stale = live.apply(&change::search("lunc", 0, [hit("p0", "town")], false));
         assert_eq!(stale.search, None);
         let model = live
-            .apply(&ChangeSet::Search {
-                page: 0,
-                more: false,
-                terms: "lunch".into(),
-                posts: Arc::from(vec![hit("p1", "town"), hit("p2", "elsewhere")]),
-                files: Arc::from(Vec::new()),
-                archived: Arc::default(),
-            })
+            .apply(&change::search(
+                "lunch",
+                0,
+                [hit("p1", "town"), hit("p2", "elsewhere")],
+                false,
+            ))
             .search
             .unwrap();
         assert!(!model.searching);
@@ -10199,11 +9951,7 @@ pub(crate) mod tests {
             [("p1", "town"), ("p2", "Another channel")]
         );
         // Names arriving later redraw the results.
-        let update = live.apply(&ChangeSet::Users(Arc::from(vec![User {
-            id: "ada".into(),
-            username: "ada".into(),
-            ..User::default()
-        }])));
+        let update = live.apply(&change::users([user("ada", "ada")]));
         assert_eq!(
             update.search.unwrap().results[0].post.author.as_ref(),
             "ada"
@@ -10211,23 +9959,19 @@ pub(crate) mod tests {
         // With a second team, each result of a search of all teams names
         // its team; a reply or a root with replies reads "Thread in", as
         // in Mattermost.
-        live.apply(&ChangeSet::Unreads {
-            teams: Arc::from(vec![team("t1"), team("t2")]),
-        });
+        live.apply(&change::unreads(&["t1", "t2"]));
         live.set_search_all_teams(true);
         let reply = ServerPost {
             root_id: "p1".into(),
             ..hit("p3", "town")
         };
         let model = live
-            .apply(&ChangeSet::Search {
-                page: 0,
-                more: false,
-                terms: "lunch".into(),
-                posts: Arc::from(vec![hit("p1", "town"), reply]),
-                files: Arc::from(Vec::new()),
-                archived: Arc::default(),
-            })
+            .apply(&change::search(
+                "lunch",
+                0,
+                [hit("p1", "town"), reply],
+                false,
+            ))
             .search
             .unwrap();
         assert_eq!(
@@ -10314,20 +10058,18 @@ pub(crate) mod tests {
         live.queue_upload("upload-1", "notes.txt".into());
         assert!(live.can_take_files(&files, false));
         assert!(!live.can_take_files(&files, true));
-        let update = live.apply(&ChangeSet::Upload {
+        let report = |state| ChangeSet::Upload {
             upload_id: "upload-1".into(),
-            state: UploadState::Sending(0.5),
-        });
+            state,
+        };
+        let update = live.apply(&report(UploadState::Sending(0.5)));
         assert_eq!(
             update.upload,
             Some(("upload-1".into(), AttachmentStatus::Uploading(0.5)))
         );
-        let update = live.apply(&ChangeSet::Upload {
-            upload_id: "upload-1".into(),
-            state: UploadState::Done {
-                file_id: "f1".into(),
-            },
-        });
+        let update = live.apply(&report(UploadState::Done {
+            file_id: "f1".into(),
+        }));
         assert_eq!(
             update.upload,
             Some(("upload-1".into(), AttachmentStatus::Ready))
@@ -10335,10 +10077,7 @@ pub(crate) mod tests {
         assert!(live.can_take_files(&files, true));
         assert_eq!(live.take_files(&files).0, vec!["f1"]);
         // It left with the post; a late report changes nothing.
-        let update = live.apply(&ChangeSet::Upload {
-            upload_id: "upload-1".into(),
-            state: UploadState::Failed("gone".into()),
-        });
+        let update = live.apply(&report(UploadState::Failed("gone".into())));
         assert_eq!(update.upload, None);
     }
 
@@ -10422,10 +10161,8 @@ pub(crate) mod tests {
         assert!(live.take_files(&["upload-1".into()]).0.is_empty());
     }
 
-    #[test]
-    fn a_preview_fills_its_file_on_screen() {
-        let mut live = live();
-        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+    /// Ada's post p1 with the file f1, named `name`.
+    fn with_file(name: &str) -> ServerPost {
         let mut post = ServerPost {
             id: "p1".into(),
             user_id: "ada".into(),
@@ -10433,32 +10170,24 @@ pub(crate) mod tests {
         };
         post.metadata.files.push(matty_api::models::FileInfo {
             id: "f1".into(),
-            name: "menu.png".into(),
+            name: name.into(),
             ..Default::default()
         });
-        live.apply(&ChangeSet::Posts {
-            channel_id: "c1".into(),
-            posts: Arc::from(vec![post]),
-        });
+        post
+    }
+
+    #[test]
+    fn a_preview_fills_its_file_on_screen() {
+        let mut live = live();
+        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        live.apply(&change::posts("c1", [with_file("menu.png")]));
         assert!(live.asked_thumbnails.contains("f1"));
-        let update = live.apply(&ChangeSet::Image {
-            file_id: "f1".into(),
-            size: ImageSize::Preview,
-            bytes: Arc::from(&b"png"[..]),
-            content_type: "image/png".into(),
-        });
-        let Some(ChannelUpdate::Patch { updated, .. }) = update.channel else {
-            panic!("expected a patch, got {:?}", update.channel);
-        };
+        let update = live.apply(&change::image("f1", ImageSize::Preview, b"png"));
+        let updated = patched(update);
         assert!(updated[0].files[0].preview.is_some());
         // A small thumbnail that comes later, as for a search result, does
         // not replace the sharper preview on the tile.
-        let update = live.apply(&ChangeSet::Image {
-            file_id: "f1".into(),
-            size: ImageSize::Thumbnail,
-            bytes: Arc::from(&b"png"[..]),
-            content_type: "image/png".into(),
-        });
+        let update = live.apply(&change::image("f1", ImageSize::Thumbnail, b"png"));
         assert!(update.channel.is_none());
     }
 
@@ -10466,77 +10195,36 @@ pub(crate) mod tests {
     fn an_image_the_server_will_not_give_shows_as_missing() {
         let mut live = live();
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
-        let mut post = ServerPost {
-            id: "p1".into(),
-            user_id: "ada".into(),
-            ..Default::default()
-        };
-        post.metadata.files.push(matty_api::models::FileInfo {
-            id: "f1".into(),
-            name: "menu.png".into(),
-            ..Default::default()
-        });
-        live.apply(&ChangeSet::Posts {
-            channel_id: "c1".into(),
-            posts: Arc::from(vec![post]),
-        });
+        live.apply(&change::posts("c1", [with_file("menu.png")]));
         let update = live.apply(&ChangeSet::ImageMissing {
             file_id: "f1".into(),
             size: ImageSize::Preview,
         });
-        let Some(ChannelUpdate::Patch { updated, .. }) = update.channel else {
-            panic!("expected a patch, got {:?}", update.channel);
-        };
+        let updated = patched(update);
         assert!(updated[0].files[0].missing);
         assert!(matches!(
             updated[0].files[0].shown_as(),
             crate::attachments::Shown::Missing
         ));
         // The image coming after all puts the tile back.
-        let update = live.apply(&ChangeSet::Image {
-            file_id: "f1".into(),
-            size: ImageSize::Preview,
-            bytes: Arc::from(&b"png"[..]),
-            content_type: "image/png".into(),
-        });
-        let Some(ChannelUpdate::Patch { updated, .. }) = update.channel else {
-            panic!("expected a patch, got {:?}", update.channel);
-        };
+        let update = live.apply(&change::image("f1", ImageSize::Preview, b"png"));
+        let updated = patched(update);
         assert!(!updated[0].files[0].missing);
     }
 
     #[test]
     fn a_preview_fills_its_file_in_the_open_thread() {
         let mut live = live();
-        let mut root = ServerPost {
+        let root = ServerPost {
             id: "root".into(),
             channel_id: "c1".into(),
-            user_id: "ada".into(),
-            ..Default::default()
+            ..with_file("menu.png")
         };
-        root.metadata.files.push(matty_api::models::FileInfo {
-            id: "f1".into(),
-            name: "menu.png".into(),
-            ..Default::default()
-        });
         live.open_thread("root");
-        let model = live
-            .apply(&ChangeSet::Thread {
-                root_id: "root".into(),
-                posts: Arc::from(vec![root]),
-                older: false,
-                failed: false,
-            })
-            .thread
-            .unwrap();
+        let model = live.apply(&change::thread("root", [root])).thread.unwrap();
         assert!(model.root.files[0].preview.is_none());
         assert!(live.asked_thumbnails.contains("f1"), "the pane asks for it");
-        let image = |id: &str| ChangeSet::Image {
-            file_id: id.into(),
-            size: ImageSize::Preview,
-            bytes: Arc::from(&b"png"[..]),
-            content_type: "image/png".into(),
-        };
+        let image = |id: &str| change::image(id, ImageSize::Preview, b"png");
         let model = live
             .apply(&image("f1"))
             .thread
@@ -10572,19 +10260,14 @@ pub(crate) mod tests {
                 ..Default::default()
             },
         );
-        live.apply(&ChangeSet::Posts {
-            channel_id: "c1".into(),
-            posts: Arc::from(vec![post]),
-        });
+        live.apply(&change::posts("c1", [post]));
         assert!(live.remote_images.asked("https://example.com/og.png"));
         let update = live.apply(&ChangeSet::RemoteImage {
             url: "https://example.com/og.png".into(),
             bytes: Arc::from(&b"\x89PNG\r\n\x1a\n"[..]),
             content_type: "image/png".into(),
         });
-        let Some(ChannelUpdate::Patch { updated, .. }) = update.channel else {
-            panic!("expected a patch, got {:?}", update.channel);
-        };
+        let updated = patched(update);
         let image = updated[0].embeds[0].image().unwrap();
         assert_eq!((image.width, image.height), (1200, 630));
         assert!(image.loaded.is_some());
@@ -10614,10 +10297,7 @@ pub(crate) mod tests {
                 ..Default::default()
             },
         );
-        live.apply(&ChangeSet::Posts {
-            channel_id: "c1".into(),
-            posts: Arc::from(vec![post]),
-        });
+        live.apply(&change::posts("c1", [post]));
         let url = "https://example.com/og.png";
         assert!(!live.remote_images.asked(url), "nothing fetched yet");
         assert!(live.remote_images.waiting(url));
@@ -10633,11 +10313,11 @@ pub(crate) mod tests {
     fn a_profile_picture_lands_for_the_views_and_a_failure_keeps_initials() {
         let mut live = live();
         let avatars = live.avatars();
-        live.apply(&ChangeSet::Users(Arc::from(vec![User {
+        live.apply(&change::users([User {
             id: "ada".into(),
             last_picture_update: 5,
             ..User::default()
-        }])));
+        }]));
         assert!(avatars.image("ada").is_none(), "initials until it lands");
         let answer = |user_id: &str, image: Option<&[u8]>| ChangeSet::Picture {
             picture: matty_sync::Picture::Avatar,
@@ -10717,19 +10397,7 @@ pub(crate) mod tests {
     fn a_file_on_screen_has_its_posted_name() {
         let mut live = live();
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
-        let mut post = ServerPost {
-            id: "p1".into(),
-            ..Default::default()
-        };
-        post.metadata.files.push(matty_api::models::FileInfo {
-            id: "f1".into(),
-            name: "notes.pdf".into(),
-            ..Default::default()
-        });
-        live.apply(&ChangeSet::Posts {
-            channel_id: "c1".into(),
-            posts: Arc::from(vec![post]),
-        });
+        live.apply(&change::posts("c1", [with_file("notes.pdf")]));
         assert_eq!(live.file_name("f1").as_deref(), Some("notes.pdf"));
         assert_eq!(live.file_name("f2"), None);
     }
@@ -10754,12 +10422,7 @@ pub(crate) mod tests {
     #[test]
     fn copy_image_fetches_and_copies_the_original_not_the_preview() {
         let mut live = live();
-        let image = |size, bytes| ChangeSet::Image {
-            file_id: "f1".into(),
-            size,
-            bytes,
-            content_type: "image/png".into(),
-        };
+        let image = |size, bytes: Arc<[u8]>| change::image("f1", size, &bytes);
         // The preview is here; the original isn't.
         live.apply(&image(ImageSize::Preview, png_of(8, 5)));
         assert!(live.copy_original("f1").is_none(), "it's fetched first");
@@ -10818,12 +10481,7 @@ pub(crate) mod tests {
     #[test]
     fn an_original_in_the_lightbox_outlasts_its_preview() {
         let mut live = live();
-        let image = |size, bytes: &[u8]| ChangeSet::Image {
-            file_id: "f1".into(),
-            size,
-            bytes: Arc::from(bytes),
-            content_type: "image/png".into(),
-        };
+        let image = |size, bytes: &[u8]| change::image("f1", size, bytes);
         live.apply(&image(ImageSize::Preview, b"\x89PNG small"));
         assert!(live.original_images(&["f1".into()]).is_empty());
         let update = live.apply(&image(ImageSize::Original, b"\x89PNG whole"));

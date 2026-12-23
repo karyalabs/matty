@@ -8218,6 +8218,7 @@ mod tests {
 
     use super::*;
     use crate::attachments::AttachmentStatus;
+    use gpui_kit::{TestAppContext, VisualTestContext};
 
     #[test]
     fn a_date_preset_replaces_the_date_already_in_the_query() {
@@ -8460,49 +8461,45 @@ mod tests {
     /// opened: chosen after the pane moved on to another channel, Remove
     /// and Make admin still act on that one.
     #[gpui_kit::test]
-    fn a_member_menu_acts_on_the_channel_it_opened_on(cx: &mut gpui_kit::TestAppContext) {
+    fn a_member_menu_acts_on_the_channel_it_opened_on(cx: &mut TestAppContext) {
         use gpui_kit::test::TestQueryExt as _;
-        let (view, events, mut cx) = pane(cx);
+        let (view, events, cx) = pane(cx);
         let info = |id: &str| {
             let mut channel = crate::preview::channel("general").unwrap();
             channel.id = id.into();
             channel
         };
         let person = info("town").profiles[0].clone();
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+        let draw = |cx: &mut VisualTestContext| {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.run_until_parked();
         };
-        cx.update(|window, cx| {
-            view.update(cx, |pane, cx| {
-                pane.set_content(Some(RightPaneContent::ChannelInfo(info("town"))), cx);
-                let items = RightPaneView::member_items(
-                    &cx.entity().downgrade(),
-                    &"town".into(),
-                    &person,
-                    false,
-                    (true, true),
-                );
-                pane.open_menu(
-                    "member",
-                    items,
-                    gpui_kit::point(px(40.), px(40.)),
-                    window,
-                    cx,
-                );
-            })
+        view.update_in(cx, |pane, window, cx| {
+            pane.set_content(Some(RightPaneContent::ChannelInfo(info("town"))), cx);
+            let items = RightPaneView::member_items(
+                &cx.entity().downgrade(),
+                &"town".into(),
+                &person,
+                false,
+                (true, true),
+            );
+            pane.open_menu(
+                "member",
+                items,
+                gpui_kit::point(px(40.), px(40.)),
+                window,
+                cx,
+            );
         });
-        draw(&mut cx);
+        draw(cx);
         // The pane moves on to another channel before the user chooses.
-        cx.update(|_, cx| {
-            view.update(cx, |pane, cx| {
-                pane.set_content(Some(RightPaneContent::ChannelInfo(info("general"))), cx)
-            })
+        view.update(cx, |pane, cx| {
+            pane.set_content(Some(RightPaneContent::ChannelInfo(info("general"))), cx)
         });
-        draw(&mut cx);
+        draw(cx);
         let remove = cx.update(|window, _| window.find_by_label("Remove from channel").bounds());
         cx.simulate_click(remove.center(), Default::default());
-        draw(&mut cx);
+        draw(cx);
         let named: Vec<String> = events
             .borrow()
             .iter()
@@ -8518,36 +8515,50 @@ mod tests {
     }
 
     fn pane(
-        cx: &mut gpui_kit::TestAppContext,
+        cx: &mut TestAppContext,
     ) -> (
         Entity<RightPaneView>,
         Rc<RefCell<Vec<RightPaneEvent>>>,
-        gpui_kit::VisualTestContext,
+        &mut VisualTestContext,
     ) {
-        cx.update(crate::init_for_tests);
-        let (view, mut cx) = open(cx);
+        let (view, cx) = open(cx);
         let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &RightPaneEvent| Some(event.clone()))
         });
         (view, events, cx)
     }
 
-    fn open(
-        cx: &mut gpui_kit::TestAppContext,
-    ) -> (Entity<RightPaneView>, gpui_kit::VisualTestContext) {
-        let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
-        let view = window.root(cx).unwrap();
-        let cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        (view, cx)
+    fn open(cx: &mut TestAppContext) -> (Entity<RightPaneView>, &mut VisualTestContext) {
+        cx.update(crate::init_for_tests);
+        cx.add_window_view(|window, cx| RightPaneView::new("me", window, cx))
     }
 
-    fn draw(cx: &mut gpui_kit::VisualTestContext) {
+    fn draw(cx: &mut VisualTestContext) {
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
+    /// Shows `model` in the pane, in the first frame it has.
+    fn show(view: &Entity<RightPaneView>, model: ThreadModel, cx: &mut VisualTestContext) {
+        view.update(cx, |pane, cx| pane.set_thread(model, cx));
+        draw(cx);
+    }
+
+    fn focus_composer(view: &Entity<RightPaneView>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            let composer = view.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| composer.focus(window, cx));
+        });
+    }
+
+    /// The preview's thread under post `index` of #general.
+    fn preview_thread(index: usize) -> ThreadModel {
+        let posts = crate::preview::channel("general").unwrap().posts;
+        crate::preview::thread("general", &posts[index].id).unwrap()
+    }
+
     #[gpui_kit::test]
-    fn saved_bulk_actions_respect_both_channel_and_text(cx: &mut gpui_kit::TestAppContext) {
-        let (view, events, mut cx) = pane(cx);
+    fn saved_bulk_actions_respect_both_channel_and_text(cx: &mut TestAppContext) {
+        let (view, events, cx) = pane(cx);
         let saved = |channel: &'static str, id: &str| ListedPost {
             channel_id: channel.into(),
             channel_name: channel.into(),
@@ -8572,14 +8583,12 @@ mod tests {
                 pane.saved_done_tab = true;
             });
         });
-        draw(&mut cx);
-        cx.update(|window, cx| {
-            view.update(cx, |pane, cx| {
-                pane.list_filter
-                    .update(cx, |input, cx| input.set_value("plan", window, cx));
-                pane.copy_checklist(cx);
-                pane.clear_done(cx);
-            });
+        draw(cx);
+        view.update_in(cx, |pane, window, cx| {
+            pane.list_filter
+                .update(cx, |input, cx| input.set_value("plan", window, cx));
+            pane.copy_checklist(cx);
+            pane.clear_done(cx);
         });
         assert!(matches!(
             events.borrow().as_slice(),
@@ -8593,34 +8602,32 @@ mod tests {
     /// Before, opening Saved, Pinned, Mentions or a search with results
     /// panicked.
     #[gpui_kit::test]
-    fn a_listing_draws_with_its_authors_presence(cx: &mut gpui_kit::TestAppContext) {
-        let (view, _, mut cx) = pane(cx);
-        cx.update(|_, cx| {
-            view.update(cx, |pane, cx| {
-                pane.set_profiles(
-                    vec![UserProfile {
-                        user_id: "ada".into(),
-                        username: "ada".into(),
-                        display_name: "Ada".into(),
-                        presence: Presence::Online,
-                        ..Default::default()
-                    }],
-                    cx,
-                );
-                pane.set_content(
-                    Some(RightPaneContent::Saved(vec![ListedPost {
-                        channel_id: "c-town".into(),
-                        channel_name: "town".into(),
-                        plain_name: SharedString::default(),
-                        post: post("s1"),
-                    }])),
-                    cx,
-                );
-            })
+    fn a_listing_draws_with_its_authors_presence(cx: &mut TestAppContext) {
+        let (view, _, cx) = pane(cx);
+        view.update(cx, |pane, cx| {
+            pane.set_profiles(
+                vec![UserProfile {
+                    user_id: "ada".into(),
+                    username: "ada".into(),
+                    display_name: "Ada".into(),
+                    presence: Presence::Online,
+                    ..Default::default()
+                }],
+                cx,
+            );
+            pane.set_content(
+                Some(RightPaneContent::Saved(vec![ListedPost {
+                    channel_id: "c-town".into(),
+                    channel_name: "town".into(),
+                    plain_name: SharedString::default(),
+                    post: post("s1"),
+                }])),
+                cx,
+            );
         });
-        draw(&mut cx);
+        draw(cx);
         assert_eq!(
-            view.read_with(&cx, |pane, _| pane
+            view.read_with(cx, |pane, _| pane
                 .author_of("Ada")
                 .and_then(|(presence, _)| presence)),
             Some(Presence::Online)
@@ -8631,10 +8638,10 @@ mod tests {
     /// reply right above the reply box, from the first frame; a long one
     /// opens at its newest reply, as before.
     #[gpui_kit::test]
-    fn a_short_thread_sits_above_the_reply_box(cx: &mut gpui_kit::TestAppContext) {
-        let (view, _, mut cx) = pane(cx);
+    fn a_short_thread_sits_above_the_reply_box(cx: &mut TestAppContext) {
+        let (view, _, cx) = pane(cx);
         cx.simulate_resize(gpui_kit::size(gpui_kit::px(400.), gpui_kit::px(800.)));
-        let reply_box = |cx: &mut gpui_kit::VisualTestContext| {
+        let reply_box = |cx: &mut VisualTestContext| {
             cx.update(|window, _| {
                 use gpui_kit::test::TestQueryExt as _;
                 window
@@ -8646,15 +8653,13 @@ mod tests {
             })
         };
         for (replies, last) in [(0..2, "thread.r1"), (0..60, "thread.r59")] {
-            cx.update(|_, cx| {
-                view.update(cx, |pane, cx| {
-                    pane.set_thread(thread(replies.clone(), false, false), cx)
-                })
+            view.update(cx, |pane, cx| {
+                pane.set_thread(thread(replies.clone(), false, false), cx)
             });
             // The first frame the thread shows in.
-            draw(&mut cx);
+            draw(cx);
             let row = cx.debug_bounds(last).expect("the last reply is drawn");
-            let gap = reply_box(&mut cx).top() - row.bottom();
+            let gap = reply_box(cx).top() - row.bottom();
             assert!(
                 gap >= gpui_kit::px(0.) && gap < gpui_kit::px(120.),
                 "{} replies: {gap:?} between the last one and the reply box",
@@ -8666,40 +8671,34 @@ mod tests {
     /// #620, #680: a thread post shows the channel's hover toolbar, and
     /// its add-reaction button opens the full emoji picker.
     #[gpui_kit::test]
-    fn a_thread_post_can_be_reacted_to_from_its_hover_toolbar(cx: &mut gpui_kit::TestAppContext) {
-        let (view, _, mut cx) = pane(cx);
-        cx.update(|_, cx| {
-            view.update(cx, |pane, cx| {
-                pane.set_thread(thread(0..2, false, false), cx)
-            })
-        });
-        draw(&mut cx);
+    fn a_thread_post_can_be_reacted_to_from_its_hover_toolbar(cx: &mut TestAppContext) {
+        let (view, _, cx) = pane(cx);
+        show(&view, thread(0..2, false, false), cx);
         let row = cx.debug_bounds("thread.r1").expect("the reply is drawn");
         cx.simulate_mouse_move(row.center(), None, Default::default());
-        draw(&mut cx);
+        draw(cx);
         let react = cx
             .debug_bounds("thread.r1.react")
             .expect("hovering shows the add-reaction button");
         cx.simulate_click(react.center(), Default::default());
-        assert!(view.read_with(&cx, |pane, _| pane.picker_open));
+        assert!(view.read_with(cx, |pane, _| pane.picker_open));
     }
 
     /// The thread's avatar and name open the author's profile card, as in
     /// the channel (#118, #212): a click pins it, resting on the name opens
     /// it, and the card asks for the person's attributes.
     #[gpui_kit::test]
-    fn a_thread_avatar_opens_the_authors_profile_card(cx: &mut gpui_kit::TestAppContext) {
-        let (view, events, mut cx) = pane(cx);
+    fn a_thread_avatar_opens_the_authors_profile_card(cx: &mut TestAppContext) {
+        let (view, events, cx) = pane(cx);
         let ada = crate::preview::profiles().remove(0);
         let mut model = thread(0..1, false, false);
         model.root.author = ada.display_name.clone();
         model.root.author_id = ada.user_id.clone();
         model.people = vec![ada.clone()];
-        cx.update(|_, cx| view.update(cx, |pane, cx| pane.set_thread(model, cx)));
-        draw(&mut cx);
+        show(&view, model, cx);
         // The popover's trigger is gpuicn's button: found by the id it gives
         // the card's, with a card count of zero.
-        let trigger = |cx: &mut gpui_kit::VisualTestContext, slot: &str| {
+        let trigger = |cx: &mut VisualTestContext, slot: &str| {
             use gpui_kit::test::TestWindowExt as _;
             let id = gpui_kit::ElementId::NamedChild(
                 std::sync::Arc::new(id!("thread.root.{slot}.0")),
@@ -8708,7 +8707,7 @@ mod tests {
             cx.update(|window, _| window.find(id).bounds())
         };
         let with_presence = style::presence_name(&ada.display_name, ada.presence);
-        let open_cards = |cx: &mut gpui_kit::VisualTestContext| {
+        let open_cards = |cx: &mut VisualTestContext| {
             use gpui_kit::test::TestQueryExt as _;
             cx.update(|window, _| {
                 window
@@ -8722,11 +8721,11 @@ mod tests {
                     .count()
             })
         };
-        let avatar = trigger(&mut cx, "avatar");
-        let name = trigger(&mut cx, "author");
-        assert_eq!(open_cards(&mut cx), 0, "no card before the pointer comes");
+        let avatar = trigger(cx, "avatar");
+        let name = trigger(cx, "author");
+        assert_eq!(open_cards(cx), 0, "no card before the pointer comes");
         cx.simulate_click(avatar.center(), Default::default());
-        draw(&mut cx);
+        draw(cx);
         cx.run_until_parked();
         // Asked for on every frame the card draws without them, as the
         // channel asks; the window dedupes the request.
@@ -8738,39 +8737,38 @@ mod tests {
             "a click on the avatar opens the card, which asks for the attributes: {:?}",
             events.borrow()
         );
-        assert_eq!(open_cards(&mut cx), 1, "the click pins the avatar's card");
+        assert_eq!(open_cards(cx), 1, "the click pins the avatar's card");
         events.borrow_mut().clear();
         cx.simulate_mouse_move(name.center(), None, Default::default());
         // gpuicn opens a hover popover after a rest of half a second.
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         cx.run_until_parked();
-        draw(&mut cx);
+        draw(cx);
         assert!(
             events.borrow().iter().any(
                 |event| matches!(event, RightPaneEvent::Post(PostEvent::ProfileShown(id)) if *id == ada.user_id)
             ),
             "resting on the name opens the card too"
         );
-        assert_eq!(open_cards(&mut cx), 2, "the avatar's stays pinned");
+        assert_eq!(open_cards(cx), 2, "the avatar's stays pinned");
         // Someone unknown keeps a plain avatar: no card to open.
-        assert!(view.read_with(&cx, |pane, _| pane.profile_of("nobody").is_none()));
+        assert!(view.read_with(cx, |pane, _| pane.profile_of("nobody").is_none()));
     }
 
     /// #2225: a thread opened from the Threads view has no open channel's
     /// people behind it; its avatars show its own people's presence.
     #[gpui_kit::test]
-    fn a_thread_shows_presence_without_an_open_channel(cx: &mut gpui_kit::TestAppContext) {
-        let (view, _, mut cx) = pane(cx);
+    fn a_thread_shows_presence_without_an_open_channel(cx: &mut TestAppContext) {
+        let (view, _, cx) = pane(cx);
         let mut ada = crate::preview::profiles().remove(0);
         ada.presence = Presence::Away;
         let mut model = thread(0..1, false, false);
         model.root.author = ada.display_name.clone();
         model.root.author_id = ada.user_id.clone();
         model.people = vec![ada.clone()];
-        cx.update(|_, cx| view.update(cx, |pane, cx| pane.set_thread(model, cx)));
-        draw(&mut cx);
-        view.read_with(&cx, |pane, _| {
+        show(&view, model, cx);
+        view.read_with(cx, |pane, _| {
             assert!(pane.profiles.is_empty(), "no channel is open");
             assert_eq!(
                 pane.author_of(&ada.display_name)
@@ -8783,9 +8781,9 @@ mod tests {
     /// #2223: the reply box's `@` suggestions show each person's picture,
     /// as the channel's do, and never the user themselves.
     #[gpui_kit::test]
-    fn suggestions_have_pictures(cx: &mut gpui_kit::TestAppContext) {
+    fn suggestions_have_pictures(cx: &mut TestAppContext) {
         use gpui_kit::test::TestWindowExt as _;
-        let (view, _, mut cx) = pane(cx);
+        let (view, _, cx) = pane(cx);
         let mut people = crate::preview::profiles();
         people.truncate(2);
         people[0].own = false;
@@ -8797,16 +8795,16 @@ mod tests {
             let input = view.read(cx).composer.read(cx).input().clone();
             input.read(cx).focus_handle(cx).focus(window, cx);
         });
-        draw(&mut cx);
+        draw(cx);
         cx.simulate_input("@");
         cx.run_until_parked();
-        draw(&mut cx);
-        let picture = |cx: &mut gpui_kit::VisualTestContext, username: &str| {
+        draw(cx);
+        let picture = |cx: &mut VisualTestContext, username: &str| {
             let id = gpui_kit::ElementId::Name(format!("suggest.{username}").into());
             cx.update(|window, _| window.find_all(id).len())
         };
-        assert_eq!(picture(&mut cx, &people[0].username), 1);
-        assert_eq!(picture(&mut cx, &people[1].username), 0, "not the user");
+        assert_eq!(picture(cx, &people[0].username), 1);
+        assert_eq!(picture(cx, &people[1].username), 0, "not the user");
         cx.update(|_, cx| {
             let id = crate::surface::suggested_id(view.downgrade());
             assert_eq!(
@@ -8819,15 +8817,13 @@ mod tests {
     /// #620: a reaction a reply doesn't have yet shows at once and is
     /// sent. Before, only an emoji already on the reply could be added.
     #[gpui_kit::test]
-    fn a_new_reaction_on_a_reply_shows_and_is_sent(cx: &mut gpui_kit::TestAppContext) {
-        let (view, events, mut cx) = pane(cx);
-        cx.update(|_, cx| {
-            view.update(cx, |pane, cx| {
-                pane.set_thread(thread(0..2, false, false), cx);
-                pane.toggle_reaction("r1".into(), "👍".into(), cx);
-            })
+    fn a_new_reaction_on_a_reply_shows_and_is_sent(cx: &mut TestAppContext) {
+        let (view, events, cx) = pane(cx);
+        view.update(cx, |pane, cx| {
+            pane.set_thread(thread(0..2, false, false), cx);
+            pane.toggle_reaction("r1".into(), "👍".into(), cx);
         });
-        let reactions = view.read_with(&cx, |pane, _| {
+        let reactions = view.read_with(cx, |pane, _| {
             pane.shown_post("r1")
                 .map(|post| post.reactions.clone())
                 .unwrap_or_default()
@@ -8854,22 +8850,18 @@ mod tests {
     /// before the thread changes, and older replies wait for the
     /// connection instead of a spinner that never ends.
     #[gpui_kit::test]
-    fn offline_the_thread_refuses_server_actions_and_waits(cx: &mut gpui_kit::TestAppContext) {
-        let (view, events, mut cx) = pane(cx);
-        cx.update(|_, cx| {
-            view.update(cx, |pane, cx| {
-                pane.set_offline(true, cx);
-                pane.set_thread(thread(0..3, true, false), cx);
-            })
+    fn offline_the_thread_refuses_server_actions_and_waits(cx: &mut TestAppContext) {
+        let (view, events, cx) = pane(cx);
+        view.update(cx, |pane, cx| {
+            pane.set_offline(true, cx);
+            pane.set_thread(thread(0..3, true, false), cx);
         });
-        draw(&mut cx);
-        cx.update(|window, cx| {
-            view.update(cx, |pane, cx| {
-                pane.toggle_reaction("r1".into(), "👍".into(), cx);
-                pane.toggle_follow(cx);
-                pane.ask_delete("r2".into(), window, cx);
-                assert_eq!(pane.deleting, None);
-            })
+        draw(cx);
+        view.update_in(cx, |pane, window, cx| {
+            pane.toggle_reaction("r1".into(), "👍".into(), cx);
+            pane.toggle_follow(cx);
+            pane.ask_delete("r2".into(), window, cx);
+            assert_eq!(pane.deleting, None);
         });
         assert_eq!(
             *events.borrow(),
@@ -8880,12 +8872,12 @@ mod tests {
             ],
             "no page of older replies was asked for"
         );
-        assert!(view.read_with(&cx, |pane, _| !pane.loading_older));
+        assert!(view.read_with(cx, |pane, _| !pane.loading_older));
 
         // Back online, the older page is asked for.
         events.borrow_mut().clear();
-        cx.update(|_, cx| view.update(cx, |pane, cx| pane.set_offline(false, cx)));
-        draw(&mut cx);
+        view.update(cx, |pane, cx| pane.set_offline(false, cx));
+        draw(cx);
         assert_eq!(
             *events.borrow(),
             [RightPaneEvent::LoadOlderReplies("root".into())]
@@ -8896,108 +8888,87 @@ mod tests {
     /// 50, and the 450 older ones go in above without moving the reply the
     /// reader is looking at.
     #[gpui_kit::test]
-    fn an_older_page_goes_in_without_moving_the_reader(cx: &mut gpui_kit::TestAppContext) {
-        let (view, events, mut cx) = pane(cx);
-        cx.update(|_, cx| {
-            view.update(cx, |pane, cx| {
-                pane.set_thread(thread(450..500, true, false), cx)
-            })
-        });
-        draw(&mut cx);
+    fn an_older_page_goes_in_without_moving_the_reader(cx: &mut TestAppContext) {
+        let (view, events, cx) = pane(cx);
+        show(&view, thread(450..500, true, false), cx);
         // Opened at the newest reply, far from the oldest loaded one.
         assert!(events.borrow().is_empty(), "{:?}", events.borrow());
 
-        let list = view.read_with(&cx, |pane, _| pane.list.clone());
-        cx.update(|_, cx| list.update(cx, |list, cx| list.scroll_to_item(THREAD_HEAD + 20, cx)));
-        draw(&mut cx);
-        let before = list.read_with(&cx, |list, _| list.logical_scroll_top());
+        let list = view.read_with(cx, |pane, _| pane.list.clone());
+        list.update(cx, |list, cx| list.scroll_to_item(THREAD_HEAD + 20, cx));
+        draw(cx);
+        let before = list.read_with(cx, |list, _| list.logical_scroll_top());
         assert_eq!(before.item_ix, THREAD_HEAD + 20);
 
-        cx.update(|_, cx| {
-            view.update(cx, |pane, cx| {
-                pane.set_thread(thread(0..500, false, false), cx)
-            })
-        });
-        draw(&mut cx);
-        let after = list.read_with(&cx, |list, _| list.logical_scroll_top());
+        show(&view, thread(0..500, false, false), cx);
+        let after = list.read_with(cx, |list, _| list.logical_scroll_top());
         assert_eq!(after.item_ix, before.item_ix + 450);
         assert_eq!(after.offset_in_item, before.offset_in_item);
-        let shown = view.read_with(&cx, |pane, _| match &pane.content {
+        let shown = view.read_with(cx, |pane, _| match &pane.content {
             Some(RightPaneContent::Thread(thread)) => {
                 thread.replies[after.item_ix - THREAD_HEAD].id.clone()
             }
             _ => SharedString::default(),
         });
         assert_eq!(shown.as_ref(), "r470", "the same reply is at the top");
-        assert_eq!(list.read_with(&cx, |list, _| list.item_count()), 503);
+        assert_eq!(list.read_with(cx, |list, _| list.item_count()), 503);
     }
 
-    /// Reaching the oldest loaded reply asks once for the page before it;
-    /// a failed page offers Retry instead of asking again.
     /// #141: a notification's click opens the thread before sync has
     /// sent it; once it arrives the pane scrolls to the reply and tints it.
     #[gpui_kit::test]
-    fn a_jump_waits_for_its_thread_and_tints_the_reply(cx: &mut gpui_kit::TestAppContext) {
-        let (view, _, mut cx) = pane(cx);
-        cx.update(|_, cx| {
-            view.update(cx, |pane, cx| {
-                pane.set_content(None, cx);
-                pane.jump_to("root".into(), "r10".into(), cx);
-            })
+    fn a_jump_waits_for_its_thread_and_tints_the_reply(cx: &mut TestAppContext) {
+        let (view, _, cx) = pane(cx);
+        view.update(cx, |pane, cx| {
+            pane.set_content(None, cx);
+            pane.jump_to("root".into(), "r10".into(), cx);
         });
-        draw(&mut cx);
+        draw(cx);
         assert_eq!(
-            view.read_with(&cx, |pane, _| pane.permalink().cloned()),
+            view.read_with(cx, |pane, _| pane.permalink().cloned()),
             None
         );
 
         // Another thread does not take the jump.
-        cx.update(|_, cx| {
-            view.update(cx, |pane, cx| {
-                pane.set_thread(
-                    ThreadModel {
-                        root: Post {
-                            root_id: SharedString::default(),
-                            ..post("other")
-                        },
-                        ..thread(0..50, false, false)
+        view.update(cx, |pane, cx| {
+            pane.set_thread(
+                ThreadModel {
+                    root: Post {
+                        root_id: SharedString::default(),
+                        ..post("other")
                     },
-                    cx,
-                )
-            })
+                    ..thread(0..50, false, false)
+                },
+                cx,
+            )
         });
         assert_eq!(
-            view.read_with(&cx, |pane, _| pane.permalink().cloned()),
+            view.read_with(cx, |pane, _| pane.permalink().cloned()),
             None
         );
 
-        cx.update(|_, cx| {
-            view.update(cx, |pane, cx| {
-                pane.set_content(None, cx);
-                pane.jump_to("root".into(), "r10".into(), cx);
-                pane.set_thread(thread(0..200, false, false), cx);
-            })
+        view.update(cx, |pane, cx| {
+            pane.set_content(None, cx);
+            pane.jump_to("root".into(), "r10".into(), cx);
+            pane.set_thread(thread(0..200, false, false), cx);
         });
-        draw(&mut cx);
+        draw(cx);
         assert_eq!(
-            view.read_with(&cx, |pane, _| pane.permalink().cloned()),
+            view.read_with(cx, |pane, _| pane.permalink().cloned()),
             Some("r10".into())
         );
-        let list = view.read_with(&cx, |pane, _| pane.list.clone());
-        let top = list.read_with(&cx, |list, _| list.logical_scroll_top());
+        let list = view.read_with(cx, |pane, _| pane.list.clone());
+        let top = list.read_with(cx, |list, _| list.logical_scroll_top());
         assert_eq!(top.item_ix, THREAD_HEAD + 10);
     }
 
+    /// Reaching the oldest loaded reply asks once for the page before it;
+    /// a failed page offers Retry instead of asking again.
     #[gpui_kit::test]
-    fn the_oldest_reply_asks_for_the_page_before_it(cx: &mut gpui_kit::TestAppContext) {
-        let (view, events, mut cx) = pane(cx);
-        cx.update(|_, cx| {
-            view.update(cx, |pane, cx| {
-                pane.set_thread(thread(498..500, true, false), cx)
-            })
-        });
-        draw(&mut cx);
-        draw(&mut cx);
+    fn the_oldest_reply_asks_for_the_page_before_it(cx: &mut TestAppContext) {
+        let (view, events, cx) = pane(cx);
+        show(&view, thread(498..500, true, false), cx);
+        draw(cx);
         let asked = |events: &[RightPaneEvent]| {
             events
                 .iter()
@@ -9005,29 +8976,19 @@ mod tests {
                 .count()
         };
         assert_eq!(asked(&events.borrow()), 1);
-        assert!(view.read_with(&cx, |pane, _| pane.loading_older));
+        assert!(view.read_with(cx, |pane, _| pane.loading_older));
         assert!(cx.debug_bounds("right-pane.older").is_some());
 
-        cx.update(|_, cx| {
-            view.update(cx, |pane, cx| {
-                pane.set_thread(thread(498..500, true, true), cx)
-            })
-        });
-        draw(&mut cx);
+        show(&view, thread(498..500, true, true), cx);
         assert_eq!(asked(&events.borrow()), 1, "a failed page waits for Retry");
         let retry = cx
             .debug_bounds("right-pane.older.retry")
             .expect("Retry shows");
         cx.simulate_click(retry.center(), Default::default());
-        draw(&mut cx);
+        draw(cx);
         assert_eq!(asked(&events.borrow()), 2);
 
-        cx.update(|_, cx| {
-            view.update(cx, |pane, cx| {
-                pane.set_thread(thread(0..500, false, false), cx)
-            })
-        });
-        draw(&mut cx);
+        show(&view, thread(0..500, false, false), cx);
         assert_eq!(
             asked(&events.borrow()),
             2,
@@ -9038,8 +8999,7 @@ mod tests {
 
     /// #107: single keys act on the selected thread row as in the channel.
     #[gpui_kit::test]
-    fn single_keys_act_on_the_selected_reply(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
+    fn single_keys_act_on_the_selected_reply(cx: &mut TestAppContext) {
         let thread = ThreadModel {
             channel_id: "c-town".into(),
             channel_name: "town".into(),
@@ -9053,7 +9013,7 @@ mod tests {
             reply_count: 1,
             ..Default::default()
         };
-        let (view, mut cx) = open(cx);
+        let (view, cx) = open(cx);
         let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &RightPaneEvent| match event {
                 RightPaneEvent::SetPinned { .. }
@@ -9063,21 +9023,19 @@ mod tests {
             })
         });
         let key = |k: &'static str| gpui_kit::Keystroke::parse(k).unwrap();
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
-                let reply = Some(THREAD_HEAD);
-                assert!(view.selection_key(&key("p"), reply, window, cx));
-                assert!(view.selection_key(&key("s"), reply, window, cx));
-                assert!(view.selection_key(&key("u"), Some(0), window, cx));
-                // Someone else's root is not the user's to edit; a modifier
-                // leaves the key to the app.
-                assert!(!view.selection_key(&key("e"), Some(0), window, cx));
-                assert!(!view.selection_key(&key("ctrl-p"), reply, window, cx));
-                assert!(view.selection_key(&key("e"), reply, window, cx));
-                assert!(view.editing.is_some());
-                assert_eq!(view.selection, None);
-            })
+        view.update_in(cx, |view, window, cx| {
+            view.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
+            let reply = Some(THREAD_HEAD);
+            assert!(view.selection_key(&key("p"), reply, window, cx));
+            assert!(view.selection_key(&key("s"), reply, window, cx));
+            assert!(view.selection_key(&key("u"), Some(0), window, cx));
+            // Someone else's root is not the user's to edit; a modifier
+            // leaves the key to the app.
+            assert!(!view.selection_key(&key("e"), Some(0), window, cx));
+            assert!(!view.selection_key(&key("ctrl-p"), reply, window, cx));
+            assert!(view.selection_key(&key("e"), reply, window, cx));
+            assert!(view.editing.is_some());
+            assert_eq!(view.selection, None);
         });
         let events = events.borrow();
         assert!(
@@ -9096,26 +9054,24 @@ mod tests {
     /// deleting it says how many replies go with it. Shift+U reads up to a
     /// reply, as the menu's key says.
     #[gpui_kit::test]
-    fn the_root_is_the_users_to_change_in_its_thread(cx: &mut gpui_kit::TestAppContext) {
-        let (view, events, mut cx) = pane(cx);
+    fn the_root_is_the_users_to_change_in_its_thread(cx: &mut TestAppContext) {
+        let (view, events, cx) = pane(cx);
         let key = |k: &'static str| gpui_kit::Keystroke::parse(k).unwrap();
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                let mut model = thread(0..3, false, false);
-                model.root.mine = true;
-                view.set_content(Some(RightPaneContent::Thread(Rc::new(model))), cx);
-                assert!(view.selection_key(&key("shift-u"), Some(THREAD_HEAD), window, cx));
-                assert!(view.selection_key(&key("e"), Some(0), window, cx));
-                assert!(view.editing.is_some());
-                view.save_edit("Changed.".into(), window, cx);
-                assert!(view.shown_post("root").unwrap().edited);
-                assert!(view.selection_key(&key("delete"), Some(0), window, cx));
-                assert_eq!(view.deleting.as_deref(), Some("root"));
-                view.discard("root".into(), cx);
-                assert!(view.shown_post("root").is_some(), "sync drops it");
-            })
+        view.update_in(cx, |view, window, cx| {
+            let mut model = thread(0..3, false, false);
+            model.root.mine = true;
+            view.set_content(Some(RightPaneContent::Thread(Rc::new(model))), cx);
+            assert!(view.selection_key(&key("shift-u"), Some(THREAD_HEAD), window, cx));
+            assert!(view.selection_key(&key("e"), Some(0), window, cx));
+            assert!(view.editing.is_some());
+            view.save_edit("Changed.".into(), window, cx);
+            assert!(view.shown_post("root").unwrap().edited);
+            assert!(view.selection_key(&key("delete"), Some(0), window, cx));
+            assert_eq!(view.deleting.as_deref(), Some("root"));
+            view.discard("root".into(), cx);
+            assert!(view.shown_post("root").is_some(), "sync drops it");
         });
-        draw(&mut cx);
+        draw(cx);
         let events = events.borrow();
         let has = |wanted: RightPaneEvent| events.contains(&wanted);
         assert!(has(RightPaneEvent::Post(PostEvent::MarkUnread(
@@ -9133,8 +9089,7 @@ mod tests {
     /// #117, #118: the user's sent reply is edited in place, marked
     /// edited, and emptying it asks to delete it for everyone.
     #[gpui_kit::test]
-    fn a_sent_reply_is_edited_or_deleted(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
+    fn a_sent_reply_is_edited_or_deleted(cx: &mut TestAppContext) {
         let mine = Post {
             mine: true,
             status: PostStatus::Sent,
@@ -9150,7 +9105,7 @@ mod tests {
             },
             ..following(vec![mine])
         };
-        let (view, mut cx) = open(cx);
+        let (view, cx) = open(cx);
         let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &RightPaneEvent| match event {
                 RightPaneEvent::Post(PostEvent::SaveEdit { .. })
@@ -9159,28 +9114,26 @@ mod tests {
                 _ => None,
             })
         });
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
-                // Their own root is theirs to edit here too.
-                view.start_edit("root".into(), window, cx);
-                assert!(view.editing.is_some());
-                view.cancel_edit(window, cx);
-                view.start_edit("r1".into(), window, cx);
-                assert!(view.editing.is_some());
-                view.save_edit("Shipping tomorrow.".into(), window, cx);
-                let reply = view.shown_post("r1").unwrap();
-                assert_eq!(reply.body.as_ref(), "Shipping tomorrow.");
-                assert!(reply.edited);
+        view.update_in(cx, |view, window, cx| {
+            view.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
+            // Their own root is theirs to edit here too.
+            view.start_edit("root".into(), window, cx);
+            assert!(view.editing.is_some());
+            view.cancel_edit(window, cx);
+            view.start_edit("r1".into(), window, cx);
+            assert!(view.editing.is_some());
+            view.save_edit("Shipping tomorrow.".into(), window, cx);
+            let reply = view.shown_post("r1").unwrap();
+            assert_eq!(reply.body.as_ref(), "Shipping tomorrow.");
+            assert!(reply.edited);
 
-                view.start_edit("r1".into(), window, cx);
-                view.save_edit("  ".into(), window, cx);
-                assert!(view.editing.is_none());
-                assert_eq!(view.deleting.as_deref(), Some("r1"));
-                let id = view.deleting.take().unwrap();
-                view.discard(id, cx);
-                assert!(view.shown_post("r1").is_none());
-            })
+            view.start_edit("r1".into(), window, cx);
+            view.save_edit("  ".into(), window, cx);
+            assert!(view.editing.is_none());
+            assert_eq!(view.deleting.as_deref(), Some("r1"));
+            let id = view.deleting.take().unwrap();
+            view.discard(id, cx);
+            assert!(view.shown_post("r1").is_none());
         });
         let events = events.borrow();
         assert!(
@@ -9195,8 +9148,7 @@ mod tests {
     /// The edit box adds files to a sent reply: their uploads report to the
     /// pane by id, and the save sends them with the reply's own files.
     #[gpui_kit::test]
-    fn an_edit_adds_files_to_a_reply(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
+    fn an_edit_adds_files_to_a_reply(cx: &mut TestAppContext) {
         let mine = Post {
             mine: true,
             status: PostStatus::Sent,
@@ -9210,30 +9162,28 @@ mod tests {
             ..post("r1")
         };
         let thread = following(vec![mine]);
-        let (view, mut cx) = open(cx);
+        let (view, cx) = open(cx);
         let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &RightPaneEvent| match event {
                 RightPaneEvent::Post(PostEvent::SaveEdit { .. }) => Some(event.clone()),
                 _ => None,
             })
         });
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
-                view.start_edit("r1".into(), window, cx);
-                view.add_edit_sources(
-                    vec![UploadSource::Path(std::path::PathBuf::from(
-                        "/tmp/notes.txt",
-                    ))],
-                    cx,
-                );
-                let id = "thread-upload-edit-1";
-                assert!(id.starts_with(UPLOAD_PREFIX));
-                view.set_upload_status(id, AttachmentStatus::Ready, window, cx);
-                view.save_edit("Slides attached.".into(), window, cx);
-                assert!(view.editing.is_none());
-                assert_eq!(view.shown_post("r1").unwrap().files.len(), 2);
-            })
+        view.update_in(cx, |view, window, cx| {
+            view.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
+            view.start_edit("r1".into(), window, cx);
+            view.add_edit_sources(
+                vec![UploadSource::Path(std::path::PathBuf::from(
+                    "/tmp/notes.txt",
+                ))],
+                cx,
+            );
+            let id = "thread-upload-edit-1";
+            assert!(id.starts_with(UPLOAD_PREFIX));
+            view.set_upload_status(id, AttachmentStatus::Ready, window, cx);
+            view.save_edit("Slides attached.".into(), window, cx);
+            assert!(view.editing.is_none());
+            assert_eq!(view.shown_post("r1").unwrap().files.len(), 2);
         });
         assert_eq!(
             *events.borrow(),
@@ -9249,8 +9199,7 @@ mod tests {
     /// #195: a reply queued while offline is edited in place or discarded
     /// from the thread, as in the channel, and sync hears of both.
     #[gpui_kit::test]
-    fn a_queued_reply_can_be_edited_or_discarded(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
+    fn a_queued_reply_can_be_edited_or_discarded(cx: &mut TestAppContext) {
         let waiting = |id: &str, body: &str| Post {
             mine: true,
             status: PostStatus::Pending,
@@ -9266,7 +9215,7 @@ mod tests {
             },
             waiting("me:2", "Pushing the fix now."),
         ]);
-        let (view, mut cx) = open(cx);
+        let (view, cx) = open(cx);
         let events = cx.update(|_, cx| {
             crate::surface::heard(&view, cx, |event: &RightPaneEvent| match event {
                 RightPaneEvent::Post(PostEvent::SaveEdit { .. })
@@ -9286,42 +9235,40 @@ mod tests {
                 .filter(|id| id.ends_with(".edit") || id.ends_with(".discard"))
                 .collect::<Vec<_>>()
         };
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
-                // Online, it is on its way: no menu items, no editor.
-                view.set_away(false, cx);
-                let reply = view.shown_post("me:2").unwrap().clone();
-                assert!(!queued(&reply, view.away));
-                assert!(waiting_rows(view, &reply, cx).is_empty());
-                view.start_edit("me:2".into(), window, cx);
-                assert!(view.editing.is_none());
+        view.update_in(cx, |view, window, cx| {
+            view.set_content(Some(RightPaneContent::Thread(Rc::new(thread))), cx);
+            // Online, it is on its way: no menu items, no editor.
+            view.set_away(false, cx);
+            let reply = view.shown_post("me:2").unwrap().clone();
+            assert!(!queued(&reply, view.away));
+            assert!(waiting_rows(view, &reply, cx).is_empty());
+            view.start_edit("me:2".into(), window, cx);
+            assert!(view.editing.is_none());
 
-                // Offline, it waits: the menu offers Edit and Discard…,
-                // and the row keeps its header for the clock.
-                view.set_away(true, cx);
-                assert!(queued(&reply, view.away));
-                assert_eq!(
-                    waiting_rows(view, &reply, cx),
-                    ["thread.context.edit", "thread.context.discard"]
-                );
-                view.start_edit("me:2".into(), window, cx);
-                assert!(view.editing.is_some());
-                view.save_edit("Pushing the fix tonight.".into(), window, cx);
-                assert!(view.editing.is_none());
-                assert_eq!(
-                    body(view, "me:2"),
-                    Some(("Pushing the fix tonight.".to_owned(), false))
-                );
+            // Offline, it waits: the menu offers Edit and Discard…,
+            // and the row keeps its header for the clock.
+            view.set_away(true, cx);
+            assert!(queued(&reply, view.away));
+            assert_eq!(
+                waiting_rows(view, &reply, cx),
+                ["thread.context.edit", "thread.context.discard"]
+            );
+            view.start_edit("me:2".into(), window, cx);
+            assert!(view.editing.is_some());
+            view.save_edit("Pushing the fix tonight.".into(), window, cx);
+            assert!(view.editing.is_none());
+            assert_eq!(
+                body(view, "me:2"),
+                Some(("Pushing the fix tonight.".to_owned(), false))
+            );
 
-                // Discard asks first, then the row goes and sync drops it.
-                view.ask_delete("me:1".into(), window, cx);
-                assert_eq!(view.deleting.as_deref(), Some("me:1"));
-                let id = view.deleting.take().unwrap();
-                view.discard(id, cx);
-                assert_eq!(body(view, "me:1"), None);
-                assert!(!view.shown_post("me:2").unwrap().continues);
-            })
+            // Discard asks first, then the row goes and sync drops it.
+            view.ask_delete("me:1".into(), window, cx);
+            assert_eq!(view.deleting.as_deref(), Some("me:1"));
+            let id = view.deleting.take().unwrap();
+            view.discard(id, cx);
+            assert_eq!(body(view, "me:1"), None);
+            assert!(!view.shown_post("me:2").unwrap().continues);
         });
         // The thread draws with the queued reply in it.
         cx.run_until_parked();
@@ -9342,17 +9289,11 @@ mod tests {
     /// #114: each thread keeps its own reply draft; switching threads saves
     /// the one left and restores the one opened, and replying clears it.
     #[gpui_kit::test]
-    fn a_threads_reply_draft_survives_switching_threads(cx: &mut gpui_kit::TestAppContext) {
+    fn a_threads_reply_draft_survives_switching_threads(cx: &mut TestAppContext) {
         use crate::composer_draft::SAVE_PAUSE;
-        cx.update(crate::init_for_tests);
-        let posts = crate::preview::channel("general").unwrap().posts;
-        let thread = |index: usize| {
-            RightPaneContent::Thread(Rc::new(
-                crate::preview::thread("general", &posts[index].id).unwrap(),
-            ))
-        };
+        let thread = |index| RightPaneContent::Thread(Rc::new(preview_thread(index)));
         let (first, second) = (thread(0), thread(1));
-        let (pane, cx) = cx.add_window_view(|window, cx| RightPaneView::new("me", window, cx));
+        let (pane, cx) = open(cx);
         let saves = cx.update(|_, cx| {
             crate::surface::heard(&pane, cx, |event: &RightPaneEvent| match event {
                 RightPaneEvent::Post(PostEvent::SaveDraft(save)) => {
@@ -9361,18 +9302,12 @@ mod tests {
                 _ => None,
             })
         });
-        let show = |content: &RightPaneContent, cx: &mut gpui_kit::VisualTestContext| {
+        let show = |content: &RightPaneContent, cx: &mut VisualTestContext| {
             let content = content.clone();
-            cx.update(|_, cx| pane.update(cx, |pane, cx| pane.set_content(Some(content), cx)));
+            pane.update(cx, |pane, cx| pane.set_content(Some(content), cx));
             cx.run_until_parked();
         };
-        let focus = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.update(|window, cx| {
-                let composer = pane.read(cx).composer.clone();
-                composer.update(cx, |composer, cx| composer.focus(window, cx));
-            });
-        };
-        let text = |cx: &mut gpui_kit::VisualTestContext| {
+        let text = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| pane.read(cx).composer.read(cx).value(cx).to_string())
         };
         let root = |content: &RightPaneContent| match content {
@@ -9381,7 +9316,7 @@ mod tests {
         };
 
         show(&first, cx);
-        focus(cx);
+        focus_composer(&pane, cx);
         cx.simulate_input("on it");
         cx.executor().advance_clock(SAVE_PAUSE);
         cx.run_until_parked();
@@ -9396,11 +9331,9 @@ mod tests {
         assert_eq!(text(cx), "on it");
         assert!(saves.borrow().is_empty(), "restoring saves nothing");
 
-        cx.update(|window, cx| {
-            pane.update(cx, |pane, cx| {
-                let text = pane.composer.read(cx).value(cx);
-                pane.send(text, window, cx);
-            })
+        pane.update_in(cx, |pane, window, cx| {
+            let text = pane.composer.read(cx).value(cx);
+            pane.send(text, window, cx);
         });
         cx.run_until_parked();
         assert_eq!(text(cx), "");
@@ -9413,14 +9346,10 @@ mod tests {
     /// #188: the reply composer asks about its link once typing pauses,
     /// and a reply whose preview was removed goes without one.
     #[gpui_kit::test]
-    fn a_reply_drafts_link_is_previewed_once_and_can_be_removed(cx: &mut gpui_kit::TestAppContext) {
+    fn a_reply_drafts_link_is_previewed_once_and_can_be_removed(cx: &mut TestAppContext) {
         use crate::draft_link::PAUSE;
-        cx.update(crate::init_for_tests);
-        let posts = crate::preview::channel("general").unwrap().posts;
-        let thread = RightPaneContent::Thread(Rc::new(
-            crate::preview::thread("general", &posts[0].id).unwrap(),
-        ));
-        let (pane, cx) = cx.add_window_view(|window, cx| RightPaneView::new("me", window, cx));
+        let thread = RightPaneContent::Thread(Rc::new(preview_thread(0)));
+        let (pane, cx) = open(cx);
         let events = cx.update(|_, cx| {
             crate::surface::heard(&pane, cx, |event: &RightPaneEvent| match event {
                 RightPaneEvent::Post(PostEvent::PreviewLink(_)) | RightPaneEvent::Reply { .. } => {
@@ -9429,11 +9358,8 @@ mod tests {
                 _ => None,
             })
         });
-        cx.update(|window, cx| {
-            pane.update(cx, |pane, cx| pane.set_content(Some(thread), cx));
-            let composer = pane.read(cx).composer.clone();
-            composer.update(cx, |composer, cx| composer.focus(window, cx));
-        });
+        pane.update(cx, |pane, cx| pane.set_content(Some(thread), cx));
+        focus_composer(&pane, cx);
         cx.run_until_parked();
         let url = "https://github.com/karyalabs/matty";
 
@@ -9459,22 +9385,18 @@ mod tests {
             description: SharedString::default(),
             image: None,
         };
-        let shown = cx.update(|_, cx| {
-            pane.update(cx, |pane, cx| {
-                pane.set_link_preview(url, Some(card), cx);
-                pane.link
-                    .preview("thread.link-preview".into(), cx, |_, _, _| {}, |_, _, _| {})
-                    .is_some()
-            })
+        let shown = pane.update(cx, |pane, cx| {
+            pane.set_link_preview(url, Some(card), cx);
+            pane.link
+                .preview("thread.link-preview".into(), cx, |_, _, _| {}, |_, _, _| {})
+                .is_some()
         });
         assert!(shown, "the card shows above the reply composer");
 
-        cx.update(|window, cx| {
-            pane.update(cx, |pane, cx| {
-                pane.link.remove();
-                let text = pane.composer.read(cx).value(cx);
-                pane.send(text, window, cx);
-            })
+        pane.update_in(cx, |pane, window, cx| {
+            pane.link.remove();
+            let text = pane.composer.read(cx).value(cx);
+            pane.send(text, window, cx);
         });
         cx.run_until_parked();
         assert!(matches!(
@@ -9486,33 +9408,26 @@ mod tests {
     /// #2029: "Reply and send to the channel" names the thread's channel on
     /// that reply only.
     #[gpui_kit::test]
-    fn a_reply_can_also_go_to_the_channel_once(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
-        let posts = crate::preview::channel("general").unwrap().posts;
-        let model = crate::preview::thread("general", &posts[0].id).unwrap();
+    fn a_reply_can_also_go_to_the_channel_once(cx: &mut TestAppContext) {
+        let model = preview_thread(0);
         let name = model.channel_name.clone();
         let thread = RightPaneContent::Thread(Rc::new(model));
-        let (pane, cx) = cx.add_window_view(|window, cx| RightPaneView::new("me", window, cx));
+        let (pane, cx) = open(cx);
         let sent = cx.update(|_, cx| {
             crate::surface::heard(&pane, cx, |event: &RightPaneEvent| match event {
                 RightPaneEvent::Reply { to_channel, .. } => Some(to_channel.clone()),
                 _ => None,
             })
         });
-        cx.update(|window, cx| {
-            pane.update(cx, |pane, cx| pane.set_content(Some(thread), cx));
-            let composer = pane.read(cx).composer.clone();
-            composer.update(cx, |composer, cx| composer.focus(window, cx));
-        });
+        pane.update(cx, |pane, cx| pane.set_content(Some(thread), cx));
+        focus_composer(&pane, cx);
         cx.run_until_parked();
         for (to_channel, text) in [(true, "Shipped it"), (false, "Thanks all")] {
             cx.simulate_input(text);
-            cx.update(|window, cx| {
-                pane.update(cx, |pane, cx| {
-                    pane.to_channel_next = to_channel;
-                    let text = pane.composer.read(cx).value(cx);
-                    pane.send(text, window, cx);
-                })
+            pane.update_in(cx, |pane, window, cx| {
+                pane.to_channel_next = to_channel;
+                let text = pane.composer.read(cx).value(cx);
+                pane.send(text, window, cx);
             });
             cx.run_until_parked();
         }
@@ -9543,24 +9458,22 @@ mod tests {
     /// asks the window to run the action, as in the channel; offline it is
     /// refused first.
     #[gpui_kit::test]
-    fn a_button_in_the_thread_runs_its_action(cx: &mut gpui_kit::TestAppContext) {
-        let (view, events, mut cx) = pane(cx);
-        cx.update(|_, cx| {
-            view.update(cx, |pane, cx| {
-                let mut thread = thread(0..0, false, false);
-                thread.replies = vec![interactive_reply()];
-                pane.set_thread(thread, cx);
-            })
+    fn a_button_in_the_thread_runs_its_action(cx: &mut TestAppContext) {
+        let (view, events, cx) = pane(cx);
+        view.update(cx, |pane, cx| {
+            let mut thread = thread(0..0, false, false);
+            thread.replies = vec![interactive_reply()];
+            pane.set_thread(thread, cx);
         });
-        draw(&mut cx);
-        draw(&mut cx);
-        let press = |cx: &mut gpui_kit::VisualTestContext| {
+        draw(cx);
+        draw(cx);
+        let press = |cx: &mut VisualTestContext| {
             let bounds = cx
                 .debug_bounds("post-action-go")
                 .expect("the thread draws the button");
             cx.simulate_click(bounds.center(), Default::default());
         };
-        press(&mut cx);
+        press(cx);
         assert_eq!(
             *events.borrow(),
             [RightPaneEvent::Post(PostEvent::PostAction(
@@ -9573,9 +9486,9 @@ mod tests {
             ))]
         );
         events.borrow_mut().clear();
-        cx.update(|_, cx| view.update(cx, |pane, cx| pane.set_offline(true, cx)));
-        draw(&mut cx);
-        press(&mut cx);
+        view.update(cx, |pane, cx| pane.set_offline(true, cx));
+        draw(cx);
+        press(cx);
         assert_eq!(
             *events.borrow(),
             [RightPaneEvent::Post(PostEvent::Offline("run action"))]
@@ -9585,21 +9498,19 @@ mod tests {
     /// #211: dismissing an ephemeral reply drops it here and tells the
     /// window.
     #[gpui_kit::test]
-    fn an_ephemeral_reply_can_be_dismissed(cx: &mut gpui_kit::TestAppContext) {
-        let (view, events, mut cx) = pane(cx);
-        cx.update(|_, cx| {
-            view.update(cx, |pane, cx| {
-                let mut thread = thread(0..1, false, false);
-                thread.replies.push(Post {
-                    status: PostStatus::Ephemeral,
-                    ..post("e1")
-                });
-                pane.set_thread(thread, cx);
-                pane.dismiss("e1".into(), cx);
-            })
+    fn an_ephemeral_reply_can_be_dismissed(cx: &mut TestAppContext) {
+        let (view, events, cx) = pane(cx);
+        view.update(cx, |pane, cx| {
+            let mut thread = thread(0..1, false, false);
+            thread.replies.push(Post {
+                status: PostStatus::Ephemeral,
+                ..post("e1")
+            });
+            pane.set_thread(thread, cx);
+            pane.dismiss("e1".into(), cx);
         });
-        draw(&mut cx);
-        let replies = view.read_with(&cx, |pane, _| match pane.content() {
+        draw(cx);
+        let replies = view.read_with(cx, |pane, _| match pane.content() {
             Some(RightPaneContent::Thread(thread)) => thread.replies.len(),
             _ => 0,
         });

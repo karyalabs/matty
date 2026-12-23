@@ -9,13 +9,12 @@
 //! window's root, pass through all three. This one presses the keys with
 //! focus where a user has it and asks GPUI which action ran.
 
-use crate::common::{Root, draw};
+use crate::common::{self, Drive};
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    KeyBinding, KeyBindingContextPredicate, KeyContext, Modifiers, MouseButton, TestAppContext,
-    VisualTestContext,
+    KeyBinding, KeyBindingContextPredicate, KeyContext, TestAppContext, VisualTestContext,
 };
 use matty_app::actions::{self, Platform};
 
@@ -67,29 +66,9 @@ enum Place {
 }
 
 fn open(cx: &mut TestAppContext) -> VisualTestContext {
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
-    cx.update(|window, _| window.activate_window());
-    draw(&mut cx);
+    let (_, mut cx) = common::open_active(cx);
+    cx.redraw();
     cx
-}
-
-fn click(cx: &mut VisualTestContext, label: &str) {
-    use gpui_kit::test::TestQueryExt as _;
-    draw(cx);
-    let at = cx.update(|window, _| {
-        window
-            .elements()
-            .into_iter()
-            .find(|element| element.label() == Some(label))
-            .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
-            .bounds()
-            .center()
-    });
-    cx.simulate_mouse_move(at, None, Modifiers::none());
-    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-    draw(cx);
 }
 
 /// Puts focus at `place` and returns the key contexts from the window down
@@ -100,19 +79,19 @@ fn settle(place: Place, cx: &mut VisualTestContext) -> Vec<KeyContext> {
         Place::Composer => cx.dispatch_action(actions::FocusComposer),
         Place::Draft => {
             cx.dispatch_action(actions::FocusComposer);
-            draw(cx);
+            cx.redraw();
             cx.simulate_input("hello");
         }
         Place::Reply => {
             cx.dispatch_action(actions::FocusComposer);
-            draw(cx);
+            cx.redraw();
             // Shift+Up in an empty composer replies to the last message.
             cx.simulate_keystrokes("shift-up");
         }
-        Place::Sidebar => click(cx, "Channels"),
+        Place::Sidebar => cx.click("Channels"),
     }
-    draw(cx);
-    draw(cx);
+    cx.redraw();
+    cx.redraw();
     let stack = cx.update(|window, _| window.context_stack());
     let has = |name: &str| stack.iter().any(|context| context.contains(name));
     let there = match place {
@@ -266,7 +245,7 @@ fn mod_enter_sends_without_a_crash(cx: &mut TestAppContext) {
             cx.simulate_input("hello");
         }
         cx.simulate_keystrokes(send);
-        draw(&mut cx);
+        cx.redraw();
         let stack = cx.update(|window, _| window.context_stack());
         assert!(
             stack.iter().any(|context| context.contains("empty")) || place == Place::Reply,

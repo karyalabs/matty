@@ -10,7 +10,7 @@
 //! window that have no name. What a screen reader then says on each
 //! platform still takes a manual pass: `docs/journeys/m2-screen-readers.md`.
 
-use crate::common;
+use crate::common::{self, Drive};
 use gpui_kit::{Action, AppContext as _, VisualTestContext};
 use matty_app::actions;
 
@@ -42,62 +42,19 @@ fn audit(cx: &mut VisualTestContext, surface: &str, expected: &str, failures: &m
     assert!(shown, "{surface} did not open: nothing drew {expected:?}");
 }
 
-/// Clicks the first control labelled `label`.
-fn click(cx: &mut VisualTestContext, label: &str) {
-    let center = center_of(cx, label);
-    cx.simulate_click(center, gpui_kit::Modifiers::none());
-    cx.run_until_parked();
-}
-
 /// Moves the mouse over the first element labelled `label`.
 fn hover(cx: &mut VisualTestContext, label: &str) {
-    let center = center_of(cx, label);
+    let center = cx.center(label);
     cx.simulate_mouse_move(center, None, gpui_kit::Modifiers::none());
     cx.run_until_parked();
 }
 
-/// The center of the first element labelled `label`.
-fn center_of(cx: &mut VisualTestContext, label: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        let elements = window.elements();
-        elements
-            .iter()
-            .find(|element| element.label().is_some_and(|l| l == label))
-            .unwrap_or_else(|| {
-                let labels: Vec<_> = elements.iter().filter_map(|e| e.label()).collect();
-                panic!("nothing is labelled {label:?}: {labels:?}")
-            })
-            .bounds()
-            .center()
-    })
-}
-
-/// The center of the last element labelled `label`.
-fn last_center_of(cx: &mut VisualTestContext, label: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .iter()
-            .rev()
-            .find(|element| element.label().is_some_and(|l| l == label))
-            .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
-            .bounds()
-            .center()
-    })
-}
-
 fn close(cx: &mut VisualTestContext) {
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    cx.press("escape");
 }
 
 #[gpui_kit::test]
 fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) {
-    // Its own test binary, so turning the fixtures on touches nothing else.
     let mut cx = common::main_window(cx, "priority");
     cx.update(|window, _| window.activate_window());
     // Tall enough that the urgent post draws above the latest ones.
@@ -122,7 +79,7 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
             // A post draws its actions while the mouse is over it.
             hover(&mut cx, "Acknowledge");
         }
-        click(&mut cx, opener);
+        cx.click(opener);
         audit(&mut cx, surface, expected, &mut failures);
         close(&mut cx);
     }
@@ -133,35 +90,33 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
     audit(&mut cx, "Formatting bar", "Numbered list", &mut failures);
     cx.dispatch_action(actions::FocusComposer);
     cx.run_until_parked();
-    cx.simulate_input("See **the plan** at https://example.com/plan");
-    cx.run_until_parked();
+    cx.write("See **the plan** at https://example.com/plan");
     // Preview is in the menu behind "…".
-    click(&mut cx, "More formatting options");
+    cx.click("More formatting options");
     audit(
         &mut cx,
         "More formatting options",
         "Preview message",
         &mut failures,
     );
-    click(&mut cx, "Preview message");
+    cx.click("Preview message");
     audit(&mut cx, "Message preview", "Preview", &mut failures);
-    click(&mut cx, "More formatting options");
-    click(&mut cx, "Preview message");
-    click(&mut cx, "Hide formatting");
+    cx.click("More formatting options");
+    cx.click("Preview message");
+    cx.click("Hide formatting");
     audit(
         &mut cx,
         "Hidden formatting bar",
         "Show formatting",
         &mut failures,
     );
-    click(&mut cx, "Show formatting");
+    cx.click("Show formatting");
     cx.dispatch_action(actions::FocusComposer);
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+    cx.press(if cfg!(target_os = "macos") {
         "cmd-a backspace"
     } else {
         "ctrl-a backspace"
     });
-    cx.run_until_parked();
 
     let surfaces: [(&str, &str, Box<dyn Action>); 10] = [
         (
@@ -214,29 +169,27 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
     // Channel info's own surfaces (#208): Add members and its files.
     cx.dispatch_action(actions::ChannelInfo);
     // The transcript introduction also offers Add members. Target Channel info.
-    let add = last_center_of(&mut cx, "Add members");
+    let add = cx.last("Add members");
     cx.simulate_click(add, gpui_kit::Modifiers::none());
     audit(&mut cx, "Add members", "Search people", &mut failures);
     close(&mut cx);
     // Escape closed the pane with the dialog.
     cx.dispatch_action(actions::ChannelInfo);
-    click(&mut cx, "Files");
+    cx.click("Files");
     audit(&mut cx, "Channel files", "Back", &mut failures);
     cx.dispatch_action(actions::CloseRightPane);
     cx.run_until_parked();
 
     // The account menu and what it opens (#212). Message avatars share its
     // name; the sidebar footer draws last.
-    let center = last_center_of(&mut cx, "Arya, online");
-    cx.simulate_click(center, gpui_kit::Modifiers::none());
-    cx.run_until_parked();
+    cx.click_last("Arya, online");
     audit(
         &mut cx,
         "Account menu",
         "Edit profile\u{2026}",
         &mut failures,
     );
-    click(&mut cx, "Edit profile\u{2026}");
+    cx.click("Edit profile\u{2026}");
     audit(&mut cx, "Edit profile", "Username", &mut failures);
     close(&mut cx);
 
