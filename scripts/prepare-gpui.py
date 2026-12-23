@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+from time import time_ns
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +25,29 @@ def git(folder, *args, env=None):
     return subprocess.check_output(
         ["git", "-C", folder, "-c", "core.autocrlf=false", *args], env=env, text=True
     ).strip()
+
+
+def keep_times(folder, name, content):
+    """Give the freshly written vendor/`name` the file times it had before, if
+    `content` is what it held last. CI clears vendor/ before each job but
+    keeps target/, and cargo goes by file times: new ones made it build GPUI,
+    and all that uses it, on every run."""
+    stamp_file = ROOT / "target" / f"{name}.times"
+    try:
+        kept, time = stamp_file.read_text().split()
+        time = int(time)
+    except (OSError, ValueError):
+        kept, time = None, 0
+    if kept != content:
+        time = time_ns()
+        stamp_file.parent.mkdir(exist_ok=True)
+        stamp_file.write_text(f"{content} {time}")
+    for parent, folders, files in os.walk(folder):
+        if ".git" in folders:
+            folders.remove(".git")
+        for file in (Path(parent) / file for file in files):
+            if not file.is_symlink():
+                os.utime(file, ns=(time, time))
 
 
 def prepare():
@@ -54,6 +78,7 @@ def prepare():
         else:
             git(repo, "read-tree", tree)
             git(repo, "checkout-index", "--all", "--index")
+            keep_times(repo, "gpui", tree)
             repo.rename(TARGET)
     print("GPUI", tree)
 
@@ -106,6 +131,7 @@ def prepare_base():
         (source / ".matty-stamp").write_text(stamp)
         if BASE_TARGET.exists():
             shutil.rmtree(BASE_TARGET)
+        keep_times(source, "gpui-base", stamp)
         source.rename(BASE_TARGET)
     print("gpui-base", version, "patched")
 

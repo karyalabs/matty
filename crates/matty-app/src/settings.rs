@@ -1685,9 +1685,16 @@ pub fn export_text(settings: &Settings) -> String {
 
 /// The settings in an export file's `text`; `None` for anything else.
 pub fn import_text(text: &str) -> Option<Settings> {
-    let mut file: serde_json::Value = serde_json::from_str(text).ok()?;
+    let file: Value = serde_json::from_str(text).ok()?;
     file.get(EXPORT_KEY)?;
-    serde_json::from_value(file.get_mut("settings")?.take()).ok()
+    from_json(file.get("settings")?).ok()
+}
+
+/// The settings in `value`, read back from its text: reading them straight
+/// from a [`Value`] compiles a second copy of the largest function in the
+/// web download.
+fn from_json(value: &Value) -> Result<Settings, serde_json::Error> {
+    serde_json::from_slice(&serde_json::to_vec(value)?)
 }
 
 /// `value` with as little left out as `ok` accepts: a setting only a newer
@@ -1736,9 +1743,9 @@ fn parse(bytes: &[u8]) -> Result<Settings, serde_json::Error> {
     let value: Value = serde_json::from_slice(bytes)?;
     let kept = value
         .is_object()
-        .then(|| salvage(value, &|value| Settings::deserialize(value).is_ok()))
+        .then(|| salvage(value, &|value| from_json(value).is_ok()))
         .flatten();
-    match kept.map(Settings::deserialize) {
+    match kept.as_ref().map(from_json) {
         Some(Ok(settings)) => {
             tracing::warn!(%error, "left out settings this version cannot read");
             Ok(settings)

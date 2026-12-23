@@ -761,7 +761,7 @@ jobs:
 
   # A web-only run of a master commit takes the browser build that After
   # merge made of the same commit (waiting for it while it still builds)
-  # instead of building it a second time, which takes about 20 minutes.
+  # instead of building it a second time.
   # Without one that succeeded, web-build builds it.
   web-reuse:
     name: find the After merge web build
@@ -949,6 +949,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+      # Brotli copies of the app's files, which worker.js serves.
+      - if: env.HAS_CLOUDFLARE == 'true'
+        run: node crates/matty-web/compress.mjs
       - name: Deploy
         if: env.HAS_CLOUDFLARE == 'true'
         working-directory: crates/matty-web

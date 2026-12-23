@@ -18,6 +18,7 @@ Fixed, Removed.
 - **Unread above** and **Unread below** float over the channel list instead of cutting it short, and the list fades at the top and bottom where there is more to scroll to.
 - On the web, the anonymous usage count respects your browser's Global Privacy Control or Do Not Track setting, as `DO_NOT_TRACK` does on the desktop. **Settings › General › Privacy** says when one of them turned it off.
 - The hosted web app and demo add one to a public daily total each time they open, with no ID. [What exactly is sent](https://karyalabs.dev/matty/privacy#web-opens).
+- The hosted web app and demo download about 30% less on a first visit: the app is 6.5 MB instead of 9.2.
 
 ### Fixed
 

@@ -122,7 +122,8 @@ scripts/web deploy
 ```
 
 It builds the release, checks every file is under Cloudflare's 25 MiB limit,
-and runs `npx wrangler@4 deploy`. The first run opens a browser to sign in
+packs the app's files with Brotli (`crates/matty-web/compress.mjs`) and
+runs `npx wrangler@4 deploy`. The first run opens a browser to sign in
 to Cloudflare; on a machine without one, set `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID`.
 
@@ -145,7 +146,13 @@ Once, in the Cloudflare dashboard:
 
 Without the toolchain: every CI run uploads the release build as the
 `matty-web` artifact. Unzip it into `crates/matty-web/dist` and run
-`cd crates/matty-web && npx wrangler@4 deploy`.
+`cd crates/matty-web && node compress.mjs && npx wrangler@4 deploy`.
+
+What a browser downloads is the Brotli copy, about 6.5 MB for the app.
+Cloudflare compresses files by itself, but only as well as it can while
+answering (9.2 MB), so `worker.js` answers for the app's own files
+(`matty-web*`) and sends the copy `compress.mjs` made. A browser that doesn't
+take Brotli, or a deploy without the copies, gets the plain file.
 
 ## Performance
 
@@ -153,6 +160,8 @@ Everything, including the sync engine, runs on the page's one thread, and a
 GPUI frame costs a few times what it does natively, so the web build is
 where slow frames show first. What keeps it smooth:
 
+- After a change to how the app is built, compare processor time per frame,
+  not clock time: in #2301 the clock swung by 10% between runs of one build.
 - The `web` build profile uses `opt-level = "s"`: `"z"` made every frame
   about 30% slower for 15% less download.
 - The sidebar and the right pane are cached views (`cached_pane` in

@@ -35,7 +35,9 @@ types.
 Run `python3 scripts/prepare-gpui.py` before Cargo. The script fetches one
 commit from zed-industries/gpui, applies [the series](../patches/gpui/series.json)
 in a private Git index and checks the resulting Git tree before installing
-it in ignored `vendor/gpui`. Repeat runs work offline. If the checkout has
+it in ignored `vendor/gpui`. Repeat runs work offline. Writing the same
+code again keeps its file times (`target/gpui.times`), so cargo doesn't
+build GPUI again. If the checkout has
 changed, move that directory aside to preserve any edits and run again.
 
 The first five patches preserve Apple video surface formats, scoped redraws

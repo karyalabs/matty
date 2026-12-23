@@ -114,10 +114,13 @@ build() {
         export CFLAGS_wasm32_unknown_unknown="$CFLAGS_wasm32_unknown_unknown -Oz"
     fi
     # Shared memory for GPUI's worker threads, as gpuicn's showcase builds it.
+    # The import limit is how large a function thin LTO copies from one crate
+    # into another: LLVM's own 100 makes the app 5% larger (#2301).
     export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C target-feature=+atomics,+bulk-memory,+mutable-globals \
 -C link-arg=--shared-memory -C link-arg=--max-memory=1073741824 -C link-arg=--import-memory \
 -C link-arg=--export=__wasm_init_tls -C link-arg=--export=__tls_size \
--C link-arg=--export=__tls_align -C link-arg=--export=__tls_base -C link-arg=--export=__heap_base"
+-C link-arg=--export=__tls_align -C link-arg=--export=__tls_base -C link-arg=--export=__heap_base \
+-C llvm-args=-import-instr-limit=10"
     python3 scripts/prepare-gpui.py
     cargo +"$toolchain" build --locked -p matty-web --features app --target wasm32-unknown-unknown --profile "$profile"
 
@@ -128,7 +131,9 @@ build() {
     if [[ "$profile" == web ]] && command -v wasm-opt >/dev/null; then
         # The features rustc's wasm32 target emits, plus threads. Not
         # --all-features: newer binaryen then emits imports browsers reject.
-        wasm-opt -Oz --converge --merge-similar-functions --strip-debug --enable-threads --enable-bulk-memory --enable-mutable-globals \
+        # One pass of -O3: it takes a minute, and compresses smaller than
+        # -Oz --converge, which took ten (#2301).
+        wasm-opt -O3 --merge-similar-functions --strip-debug --enable-threads --enable-bulk-memory --enable-mutable-globals \
             --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types \
             --enable-multivalue "$app/matty-web_bg.wasm" -o "$app/matty-web_bg.wasm"
     fi
@@ -211,6 +216,7 @@ PY
 
 deploy() {
     build
+    node "$crate/compress.mjs"
     # Signs in through the browser the first time; CLOUDFLARE_API_TOKEN works too.
     (cd "$crate" && npx --yes wrangler@4 deploy)
 }

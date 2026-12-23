@@ -24,8 +24,8 @@ filters, so a docs-only change takes the same few minutes. A new push to a
 pull request cancels its older run.
 
 A push that only changes `site/`, `docs/` or Markdown files skips After
-merge: it would hold both Linux runners for about 25 minutes (the web build
-and the Linux tests) while the site deploy waited behind them. The two docs
+merge: it would hold both Linux runners (the web build and the Linux tests)
+while the site deploy waited behind them. The two docs
 that tests read (`docs/accessibility/contrast.md`,
 `docs/markdown-deviations.md`) still start it. `site.yml` builds and deploys
 the website on GitHub's machines, so a site change is live about a minute
