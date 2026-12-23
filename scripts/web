@@ -7,6 +7,10 @@
 #   scripts/web build [--dev]    build into crates/matty-web/dist/matty/app (release by default)
 #   scripts/web serve [--dev]    build, then serve on http://127.0.0.1:8080/matty/app/
 #   scripts/web deploy           release build, then `wrangler deploy`
+#   scripts/web package VERSION  what people who host their own copy download
+#                                (docs/self-hosting.md), from the build in dist:
+#                                a tarball and the Docker image's build context,
+#                                in target/dist/web
 #
 # Environment: MATTY_WEB_PORT (serve, default 8080); MATTY_WEB_MARGIN, bytes
 # the release wasm must stay under Cloudflare's limit by (build, default 0;
@@ -211,13 +215,38 @@ deploy() {
     (cd "$crate" && npx --yes wrangler@4 deploy)
 }
 
+package() {
+    local version="${1:?usage: scripts/web package VERSION}"
+    local out="$root/target/dist/web" file
+    if [[ ! -f "$app/index.html" ]]; then
+        echo "error: no web build in $app; run scripts/web build" >&2
+        exit 1
+    fi
+    rm -rf "$out"
+    mkdir -p "$out/matty"
+    cp "$app"/* "$out/matty/"
+    # The sample workspace is for demo.karyalabs.dev.
+    rm "$out/matty/demo.sqlite.gz"
+    cp LICENSE "$out/matty/LICENSE.txt"
+    # Browsers download 10 MB instead of 27 when the web server sends these;
+    # few servers compress .wasm by themselves.
+    for file in "$out"/matty/*.{wasm,js,ttf}; do
+        gzip -9 -n -k "$file"
+    done
+    cp packaging/web/{Dockerfile,nginx.conf,config.sh} "$out/"
+    tar -czf "$out/Matty-$version-web.tar.gz" -C "$out" --owner=0 --group=0 matty
+    (cd "$out" && shasum -a 256 "Matty-$version-web.tar.gz" > SHA256SUMS)
+    ls -lh "$out" "$out/matty"
+}
+
 case "${1:-}" in
     setup) setup ;;
     build) shift; build "$@" ;;
     serve) shift; serve "$@" ;;
     deploy) deploy ;;
+    package) shift; package "$@" ;;
     *)
-        sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
         ;;
 esac

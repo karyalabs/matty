@@ -22,9 +22,29 @@
     <script type="module">
       import init from "./matty-web.js";
       const loading = document.getElementById("loading");
-      if (!crossOriginIsolated) {
-        loading.textContent = "Matty needs a cross-origin isolated page (COOP and COEP headers).";
+      if (!isSecureContext) {
+        loading.textContent = "Matty needs a secure connection. Open this page with https://.";
+      } else if (!crossOriginIsolated) {
+        loading.textContent =
+          "This page is missing two headers Matty needs: Cross-Origin-Opener-Policy: same-origin " +
+          "and Cross-Origin-Embedder-Policy: require-corp.";
       } else {
+        // Whoever hosts their own copy can put a config.json beside this
+        // page (docs/self-hosting.md): the app gets its text as
+        // window.mattySite. The last one read stands in when the host
+        // doesn't answer. karyalabs.dev has none, so it isn't asked.
+        const SITE = "Matty/site";
+        const site = /(^|\.)karyalabs\.dev$/.test(location.hostname)
+          ? null
+          : await fetch("./config.json", { cache: "no-cache", signal: AbortSignal.timeout(1500) })
+              .then(async (r) => {
+                const text = r.ok ? await r.text() : null;
+                if (text !== null) localStorage.setItem(SITE, text);
+                else if (r.status === 404) localStorage.removeItem(SITE);
+                return text ?? localStorage.getItem(SITE);
+              })
+              .catch(() => localStorage.getItem(SITE));
+        window.mattySite = site;
         // demo.<domain> opens the sample workspace, and its "Connect your
         // server" goes to the app for real servers on <domain>, in app/ under
         // the same folder (demo.karyalabs.dev/matty/ to karyalabs.dev/matty/app/),
@@ -32,10 +52,10 @@
         // too. ?demo=1 or ?demo=0 decides anywhere.
         const params = new URLSearchParams(location.search);
         const host = location.hostname;
-        const demoHost = host.startsWith("demo.");
+        const demoHost = site === null && host.startsWith("demo.");
         const showDemo = params.has("demo")
           ? params.get("demo") !== "0"
-          : demoHost || host === "localhost" || host === "127.0.0.1";
+          : site === null && (demoHost || host === "localhost" || host === "127.0.0.1");
         if (demoHost) {
           const appPath = location.pathname.replace(/(?:app\/)?(?:index\.html)?$/, "app/");
           window.mattyConnectUrl = `https://${host.slice("demo.".length)}${appPath}`;
@@ -44,7 +64,14 @@
         // reads the demo from window.mattyDemo as it starts. The app
         // compiles as it downloads, so the demo's wait doesn't hold it up.
         // The demo is gzipped by scripts/web, since hosts only compress text.
-        const app = WebAssembly.compileStreaming(fetch("./matty-web_bg.wasm"));
+        // Some web servers don't know .wasm files by their type, which
+        // compiling while downloading insists on.
+        const app = fetch("./matty-web_bg.wasm").then(async (r) => {
+          if (!r.ok) throw new Error(`the app download answered ${r.status}`);
+          return r.headers.get("content-type")?.startsWith("application/wasm")
+            ? WebAssembly.compileStreaming(r)
+            : WebAssembly.compile(await r.arrayBuffer());
+        });
         // A browser with neither WebGPU nor WebGL 2 (hardware acceleration
         // off, or blocked by policy) gets GPUI's bare <p> with the
         // renderer's error; say what to do instead, and keep the error for

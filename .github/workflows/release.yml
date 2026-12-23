@@ -467,7 +467,7 @@ jobs:
 
   verify:
     name: Check the release commit
-    needs: [plan, build, hosted-mac, linux, windows]
+    needs: [plan, build, hosted-mac, linux, windows, web-build]
     if: >-
       !cancelled() && needs.plan.outputs.publish == 'true' && needs.build.result == 'success' &&
       ((needs.build.outputs.retry == 'true' && needs.hosted-mac.result == 'success') ||
@@ -506,7 +506,7 @@ jobs:
 
   publish:
     name: GitHub Release
-    needs: [plan, build, hosted-mac, linux, windows, verify]
+    needs: [plan, build, hosted-mac, linux, windows, web-build, verify]
     if: "!cancelled() && needs.verify.result == 'success'"
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -519,6 +519,7 @@ jobs:
       PRERELEASE: ${{ needs.plan.outputs.prerelease }}
       LINUX: ${{ needs.linux.result }}
       WINDOWS: ${{ needs.windows.result }}
+      WEB: ${{ needs.web-build.result }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -533,7 +534,7 @@ jobs:
       - name: Require every platform and signing for an approved plan
         if: needs.plan.outputs.planned == 'true'
         run: |
-          [[ "$LINUX" == success && "$WINDOWS" == success && "$NOTARIZED" == true && "$HAS_UPDATE_KEY" == true ]]
+          [[ "$LINUX" == success && "$WINDOWS" == success && "$WEB" == success && "$NOTARIZED" == true && "$HAS_UPDATE_KEY" == true ]]
       - name: Check the complete package set and its checksums
         run: scripts/ci/release-assets
       - name: Sign the update manifest
@@ -611,6 +612,11 @@ jobs:
             notes+=$'\n\n'"**Windows (preview):** the MSI installs Matty for you alone, with no administrator prompt. Windows builds are a preview and not code signed, so SmartScreen may warn: choose More info, then Run anyway."
           else
             echo "::warning::the Windows installer did not build; this release has none"
+          fi
+          if [[ "$WEB" == success ]]; then
+            notes+=$'\n\n'"**Web:** the web app to host yourself, next to your Mattermost server. See [Host Matty yourself](https://github.com/$GH_REPO/blob/master/docs/self-hosting.md)."
+          else
+            echo "::warning::the web build failed; this release has none to host"
           fi
           # The release PR's CHANGELOG.md entry comes first.
           if [[ -f CHANGELOG.md ]]; then
@@ -840,6 +846,27 @@ jobs:
             https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz - \
             binaryen-version_132/bin/wasm-opt 2
       - run: scripts/web build
+      # For people who host their own copy (docs/self-hosting.md): the
+      # download, and what the Docker image is built from.
+      - run: scripts/web package "$VERSION"
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matty-release-web
+          path: |
+            target/dist/web/*.tar.gz
+            target/dist/web/SHA256SUMS
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-image
+          path: |
+            target/dist/web/
+            !target/dist/web/*.tar.gz
+            !target/dist/web/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           # Not matty-release*: that pattern is what the GitHub release holds.
@@ -847,6 +874,40 @@ jobs:
           path: crates/matty-web/dist
           if-no-files-found: error
           retention-days: 7
+
+  # The Docker image for people who host their own copy
+  # (docs/self-hosting.md), once the release is out: ghcr.io/karyalabs/matty-web.
+  # GitHub makes a new package private; after the first release that has it,
+  # someone sets it to public once (docs/releasing.md).
+  web-image:
+    name: web Docker image
+    needs: [plan, publish, web-build]
+    if: "!cancelled() && needs.publish.result == 'success' && needs.web-build.result == 'success'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-image
+          path: context
+      - uses: docker/setup-buildx-action@v3
+      - name: Build it for Intel and Arm servers and push it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+        run: |
+          image="ghcr.io/$GITHUB_REPOSITORY_OWNER/matty-web"
+          tags=(--tag "$image:$VERSION")
+          [[ "$PRERELEASE" == true ]] || tags+=(--tag "$image:latest")
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          docker buildx build context --push --platform linux/amd64,linux/arm64 "${tags[@]}" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.licenses=MIT" \
+            --label "org.opencontainers.image.description=Matty, a Mattermost client, on the web"
 
   # The deploy to karyalabs.dev/matty/app and demo.karyalabs.dev/matty, once the
   # release is out (or straight away for a web-only run).

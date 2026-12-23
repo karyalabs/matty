@@ -110,6 +110,7 @@ pub mod server_links;
 pub mod servers;
 pub mod settings;
 pub mod sidebar;
+mod site;
 pub mod slash;
 pub mod source_view;
 #[cfg(not(target_family = "wasm"))]
@@ -295,7 +296,8 @@ pub fn run_with_links(links: Vec<String>) {
 /// `demo` is a sample workspace `matty-demo` wrote; it opens instead of the
 /// sign-in card while no account is saved. `connect_url` is the page its
 /// "Connect your server" opens instead of the sign-in card. `fonts` are the
-/// IBM Plex files the page downloaded beside the app.
+/// IBM Plex files the page downloaded beside the app. `site` is the text of
+/// the host's `config.json` ([`site`](mod@site)).
 ///
 /// `threads` runs GPUI's background tasks on web workers. It is off by
 /// default: the main thread may not block in the browser, so when it meets a
@@ -308,7 +310,11 @@ pub fn run_web(
     demo: Option<&'static [u8]>,
     connect_url: Option<String>,
     fonts: Vec<&'static [u8]>,
+    site: Option<String>,
 ) {
+    if let Some(site) = site {
+        site::set(&site);
+    }
     let _ = WEB_FONTS.set(fonts);
     if let Some(demo) = demo {
         let _ = DEMO_SNAPSHOT.set(demo);
@@ -375,7 +381,9 @@ fn launch(links: async_channel::Receiver<String>, cx: &mut App) {
     actions::bind(cx);
     report::init(cx);
     // Before the main window records this version as the last to run.
-    usage::start(cx);
+    if site::allows_usage_count() {
+        usage::start(cx);
+    }
     welcome::init(cx);
     #[cfg(not(target_family = "wasm"))]
     menu::init(cx);

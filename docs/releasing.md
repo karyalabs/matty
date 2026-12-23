@@ -22,7 +22,9 @@ green master, plus a hotfix release when a release-blocking fix lands.
    tag `v<version>` and the GitHub release with the changelog entry on top,
    signs the update manifest, bumps and merges the Homebrew cask on
    karyalabs/homebrew-tap (stable versions only), opens a self-merging pull request that points the Nix flake at
-   the release ([nix.md](nix.md)) and deploys the web build to karyalabs.dev/matty/app and
+   the release ([nix.md](nix.md)), pushes the web app's Docker image to
+   `ghcr.io/karyalabs/matty-web` ([self-hosting.md](self-hosting.md)) and
+   deploys the web build to karyalabs.dev/matty/app and
    demo.karyalabs.dev/matty.
 3. Nothing else is pushed by hand: no tags.
 
@@ -129,3 +131,8 @@ a beta before 1.0 stay on the beta channel until they switch.
   environment, for the web deploy (karyalabs.dev, [web.md](web.md)).
 - karya-karta must be installed on karyalabs/homebrew-tap too: it
   bumps the cask with the same app secrets.
+- `ghcr.io/karyalabs/matty-web` must be public. GitHub makes a new package
+  private, so after the first release that pushes it: the organization's
+  **Packages** tab → **matty-web** → **Package settings** → **Change
+  visibility** → **Public**. If that is greyed out, allow public packages in
+  the organization's **Settings → Packages** first.

@@ -24,6 +24,7 @@ for job, files in (
         f"Matty-{version}-x86_64.AppImage",
         f"Matty-{version}-linux-x86_64.tar.gz",
     }),
+    ("WEB", {f"Matty-{version}-web.tar.gz"}),
 ):
     if os.environ[job] == "success":
         packages[f"matty-release-{job.lower()}"] = files

@@ -611,6 +611,7 @@ prefs-usage-count = Anonymous usage count
 prefs-usage-count-detail = Once a day, Matty sends its version and platform so we know how many copies are in use. Nothing about you or your servers.
 prefs-usage-count-env = Turned off on this computer by { $variable }.
 prefs-usage-count-browser = Turned off by your browser's { $signal } setting.
+prefs-usage-count-site = Turned off by whoever hosts this copy of Matty.
 prefs-usage-what = What's sent
 prefs-usage-what-detail = The exact request is on the privacy page.
 prefs-usage-what-button = Open

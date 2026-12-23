@@ -247,7 +247,7 @@ impl WsConnection {
         // `authentication_challenge` in the handshake signs it in instead.
         #[cfg(target_family = "wasm")]
         return crate::rt::timeout(CONNECT_TIMEOUT, async move {
-            let socket = browser::open(&url).await?;
+            let socket = browser::open(&url, &token).await?;
             Self::handshake(socket, token, config, resume).await
         })
         .await

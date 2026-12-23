@@ -11,6 +11,8 @@ login-browser-refused = The server didn't accept the browser sign-in. Try again.
 login-server-trouble = { $server } is having trouble right now. Try again in a minute.
 login-refused = { $server } didn't accept the sign-in. Check the address and try again.
 login-unreachable = Can't reach { $server }. Check your connection and try again.
+# In a browser: { $origin } is the address of the page Matty runs on.
+login-unreachable-web = Can't reach { $server } from this page. Check the address and your connection. If both are fine, the server's admin has to allow { $origin }.
 login-address-empty = Enter your server's address, like chat.example.com.
 login-address-invalid = That does not look like a server address.
 login-address-scheme = The address has to start with https://.

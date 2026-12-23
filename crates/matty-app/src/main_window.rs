@@ -1695,6 +1695,8 @@ impl MainWindow {
             && let Some(account) = saved
         {
             this.open_server(&account, window, cx);
+        } else {
+            this.start_at_site_server(window, cx);
         }
         this.refresh_servers(cx);
         if let Some(root) = preview::start_thread() {
@@ -6721,6 +6723,7 @@ impl MainWindow {
         // Signed out of the last server: nothing is left to set.
         self.close_settings(window, cx);
         self.show_sign_in(LoginModel::default(), window, cx);
+        self.start_at_site_server(window, cx);
     }
 
     /// Empties the window and shows the sign-in card in its place.
@@ -6741,6 +6744,16 @@ impl MainWindow {
         self.right_pane_open = false;
         cx.notify();
         view
+    }
+
+    /// Takes the sign-in card straight to the server this web copy is for,
+    /// when its host named one (`site`), so nobody types its address.
+    fn start_at_site_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !preview::enabled()
+            && let (Some(view), Some(server)) = (&self.login, crate::site::server())
+        {
+            view.update(cx, |view, cx| view.check_server(server, window, cx));
+        }
     }
 
     /// Deletes the signed-out account's cache. Sync may still be closing

@@ -79,6 +79,9 @@ Cloudflare carries the request and handles it under
   (`Sec-GPC: 1`, `DNT: 1`), from a web version that didn't check yet.
   Some browsers, such as Brave, send Global Privacy Control from the start,
   so Matty in them is never counted.
+- Whoever hosts a copy of Matty on the web turned it off there for everyone
+  ([self-hosting.md](self-hosting.md#settings)). The switch then shows as off
+  and says so, and the welcome screen leaves the count out.
 - Less than an hour has passed since the person was told: on the
   welcome screen for a new install (shown after the first sign-in),
   or, for an install that updates into counting, its first launch of the

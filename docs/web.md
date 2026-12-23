@@ -15,10 +15,13 @@ options (`?demo=0`, `?preview=1`) go on to `/matty/app/`, and the old
 service worker removes itself (`site/public/sw.js`). The old address,
 `matty.jha.sh`, redirects to the demo.
 
+Anyone can also [host their own copy](self-hosting.md). `scripts/web
+package` makes what they download, and each release carries it.
+
 ## What the server needs
 
 The page talks to each Mattermost server from another origin, so a server
-admin has to allow it once (**System Console → Web Server → CORS**, or
+admin has to allow it once (**System Console → Integrations → CORS**, or
 `config.json`):
 
 | Setting | Value |
@@ -26,9 +29,13 @@ admin has to allow it once (**System Console → Web Server → CORS**, or
 | `ServiceSettings.AllowCorsFrom` | `https://karyalabs.dev` (space separated, add others as needed) |
 | `ServiceSettings.CorsExposedHeaders` | `Token ETag X-Request-Id X-Ratelimit-Limit X-Ratelimit-Remaining X-Ratelimit-Reset` |
 
+Restart the Mattermost server afterwards: it reads these two only as it
+starts. To avoid them altogether, [host Matty](self-hosting.md) under the
+server's own address.
+
 Matty reads the session from the `Token` header that signing in returns, and
 a browser only shows a page that header when the server exposes it. Without
-these, the server check fails with "Matty could not reach that server".
+these, the sign-in card says it can't reach the server from this page.
 
 The dev server (`scripts/dev-server`) already allows `http://127.0.0.1:8080`
 and `http://localhost:8080`, which `scripts/web serve` uses.

@@ -6335,11 +6335,30 @@ fn server_error(url: &str, error: &ApiError) -> String {
             redirect_target(location)
         ),
         ApiError::InvalidUrl(_) => "That does not look like a server address.".into(),
+        ApiError::Network(_) => unreachable_server(url, crate::site::origin().as_deref()),
         _ => format!(
             "Can't reach {}. Check the address and your connection.",
             url_host(url)
         ),
     }
+}
+
+/// The sentence for a server that can't be reached. `page` is the origin
+/// Matty runs at in a browser, which doesn't say when a server refused that
+/// page (CORS), so the sentence covers both.
+fn unreachable_server(url: &str, page: Option<&str>) -> String {
+    let server = url_host(url);
+    match page {
+        Some(page) if origin_of(url).as_deref() != Some(page) => {
+            crate::t!("login-unreachable-web", server = server, origin = page).to_string()
+        }
+        _ => format!("Can't reach {server}. Check the address and your connection."),
+    }
+}
+
+/// `https://chat.example.com` from `https://chat.example.com/mattermost`.
+fn origin_of(url: &str) -> Option<String> {
+    Some(url::Url::parse(url).ok()?.origin().ascii_serialization())
 }
 
 /// What was sent to sign in, which is what a 401 is about.
@@ -7096,6 +7115,16 @@ pub(crate) mod tests {
         let say = |error: ProbeError| probe_error(url, &error);
         assert_eq!(
             say(ProbeError::Ping(ApiError::Network("dns error".into()))),
+            "Can't reach chat.example.com. Check the address and your connection."
+        );
+        // In a browser, only another address needs the server's leave.
+        let elsewhere = unreachable_server(url, Some("https://matty.example.com"));
+        assert!(
+            elsewhere.contains("admin has to allow https://matty.example.com"),
+            "{elsewhere}"
+        );
+        assert_eq!(
+            unreachable_server("https://chat.example.com/mattermost", Some(url)),
             "Can't reach chat.example.com. Check the address and your connection."
         );
         assert!(

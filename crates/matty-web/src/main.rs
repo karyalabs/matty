@@ -12,7 +12,8 @@
 //! `window.mattyDemo`, so the app's own download stays small. IBM Plex
 //! comes the same way, as `window.mattyFonts`. On a `demo.`
 //! host it also sets `window.mattyConnectUrl`, where the demo's "Connect
-//! your server" goes. Off the web this binary does nothing.
+//! your server" goes. A copy hosted elsewhere may have a `config.json`
+//! (docs/self-hosting.md), handed over as `window.mattySite`. Off the web this binary does nothing.
 
 // The linker's constructors (the `inventory` registrations behind every
 // GPUI action). Calling them here, once, tells the linker this module runs
@@ -47,7 +48,14 @@ fn main() {
         }
         let webgl = get("backend").as_deref() == Some("webgl");
         let threads = get("threads").as_deref() == Some("1");
-        matty_app::run_web(webgl, threads, demo_snapshot(), connect_url(), fonts());
+        matty_app::run_web(
+            webgl,
+            threads,
+            demo_snapshot(),
+            connect_url(),
+            fonts(),
+            site(),
+        );
     }
 }
 
@@ -80,6 +88,15 @@ fn fonts() -> Vec<&'static [u8]> {
         .filter_map(|font| font.dyn_into::<js_sys::ArrayBuffer>().ok())
         .map(|font| &*js_sys::Uint8Array::new(&font).to_vec().leak())
         .collect()
+}
+
+/// The text of the host's `config.json`, when it has one.
+#[cfg(target_family = "wasm")]
+fn site() -> Option<String> {
+    let window = web_sys::window()?;
+    js_sys::Reflect::get(&window, &"mattySite".into())
+        .ok()?
+        .as_string()
 }
 
 /// Where the demo's "Connect your server" goes, when the page set one.

@@ -2357,6 +2357,7 @@ impl MainWindow {
     /// the page that says what is sent.
     fn usage_group(&self, on: bool) -> Group {
         let blocked_by = crate::usage::blocked_by();
+        let site_allows = crate::site::allows_usage_count();
         Group::new("preferences.usage", t!("prefs-privacy"))
             .row(
                 Row::new("preferences.usage-count", t!("prefs-usage-count"))
@@ -2365,15 +2366,20 @@ impl MainWindow {
                             t!("prefs-usage-count-browser", signal = signal)
                         }
                         Some(variable) => t!("prefs-usage-count-env", variable = variable),
+                        None if !site_allows => t!("prefs-usage-count-site"),
                         None => t!("prefs-usage-count-detail"),
                     })
                     .control(
                         local_switch(
                             "preferences.usage-count.switch",
                             t!("prefs-usage-count"),
-                            (on && blocked_by.is_none(), |s, v| s.usage_count = v, false),
+                            (
+                                on && blocked_by.is_none() && site_allows,
+                                |s, v| s.usage_count = v,
+                                false,
+                            ),
                         )
-                        .disabled(blocked_by.is_some()),
+                        .disabled(blocked_by.is_some() || !site_allows),
                     ),
             )
             .row(

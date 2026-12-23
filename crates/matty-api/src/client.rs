@@ -727,9 +727,7 @@ impl Client {
         let mut attempt = 0;
         loop {
             attempt += 1;
-            let mut request = self
-                .http
-                .request(method.clone(), url.clone())
+            let mut request = without_cookies(self.http.request(method.clone(), url.clone()))
                 .header(header::ACCEPT, "application/json")
                 .header("X-Requested-With", "XMLHttpRequest");
             if !query.is_empty() {
@@ -825,7 +823,7 @@ impl Client {
     }
 
     async fn send_once(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
-        let mut request = request
+        let mut request = without_cookies(request)
             .header("X-Requested-With", "XMLHttpRequest")
             .timeout(UPLOAD_TIMEOUT);
         if let Some(token) = &self.token {
@@ -854,6 +852,17 @@ pub(crate) fn encode(body: &(impl Serialize + ?Sized)) -> Result<Vec<u8>> {
 pub(crate) async fn decode<T: DeserializeOwned>(response: reqwest::Response) -> Result<T> {
     let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
     serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
+}
+
+/// Keeps the browser's cookies off a request. When Matty is hosted at
+/// Mattermost's own address, the browser would otherwise add the session
+/// cookie of Mattermost's web app, which the server puts before the
+/// `Authorization` header: Matty would act as that session, and signing out
+/// of Matty would end it. Off the web there are no cookies.
+fn without_cookies(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    #[cfg(target_family = "wasm")]
+    let request = request.fetch_credentials_omit();
+    request
 }
 
 fn backoff(attempt: u32, limit: Option<RateLimit>, headers: &header::HeaderMap) -> Duration {

@@ -5,7 +5,7 @@
 
 use gpui_kit::{
     App, Context, Div, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window,
-    div,
+    div, prelude::FluentBuilder as _,
 };
 
 use crate::actions::shortcut_for;
@@ -147,11 +147,13 @@ impl Render for WelcomeView {
                     .child(markdown("welcome.hello", hello(), cx)),
             )
             .children(choose)
-            .child(
-                div()
-                    .text(style::UI, theme.colors.foreground, &theme)
-                    .child(t!("welcome-usage")),
-            );
+            .when(crate::site::allows_usage_count(), |body| {
+                body.child(
+                    div()
+                        .text(style::UI, theme.colors.foreground, &theme)
+                        .child(t!("welcome-usage")),
+                )
+            });
         body.child(
             row(&theme, 2.)
                 .flex_wrap()

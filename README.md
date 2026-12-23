@@ -43,7 +43,7 @@ Matty is an unofficial client: Mattermost, Inc. does not make or endorse it.
 | **Arch Linux** | [`matty-bin`](https://aur.archlinux.org/packages/matty-bin) from the AUR. |
 | **Nix, NixOS** | `nix run github:karyalabs/matty` ([docs/nix.md](docs/nix.md)). |
 | **Windows** x86_64 (preview) | `.msi` or portable `.zip` from [Releases](https://github.com/karyalabs/matty/releases/latest). Not code signed yet. |
-| **Web** | <https://karyalabs.dev/matty/app/>, after a one-time [server setting](docs/web.md#what-the-server-needs). |
+| **Web** | <https://karyalabs.dev/matty/app/>, after a one-time [server setting](docs/web.md#what-the-server-needs). Or [host it yourself](docs/self-hosting.md) next to your Mattermost server. |
 | **Just looking** | <https://demo.karyalabs.dev/matty/> opens a sample workspace. No account, no server. |
 
 Then follow the [getting started guide](https://karyalabs.dev/matty/guide/)
@@ -88,7 +88,9 @@ If you installed 0.1.0-beta.35 or earlier, run the newer installer once.
 
 **Web.** <https://karyalabs.dev/matty/app/> is the same app compiled to
 WebAssembly. A server admin allows that address once, as
-[docs/web.md](docs/web.md) explains.
+[docs/web.md](docs/web.md) explains. An admin can also host Matty at the
+Mattermost server's own address, with Docker or as plain files:
+[docs/self-hosting.md](docs/self-hosting.md).
 
 **Checksums.** Every release lists the SHA-256 of its files in
 `SHA256SUMS`:

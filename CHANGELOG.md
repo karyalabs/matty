@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Added
+
+- Host Matty's web app yourself, next to your Mattermost server, with a Docker image or the new web download. The [guide](docs/self-hosting.md) has the steps. People open it at the server's own address, and the sign-in card is already on the right server.
+
 ### Changed
 
 - **Unread above** and **Unread below** float over the channel list instead of cutting it short, and the list fades at the top and bottom where there is more to scroll to.
@@ -23,6 +27,7 @@ Fixed, Removed.
 - The button for unread mentions sits beside **Next unread** at the end of a channel. It covered it.
 - A click on the button for unread mentions no longer also opens the picture or file under it.
 - A message no longer keeps its hover buttons and highlight after the pointer leaves the window, and a sidebar row's text no longer stays highlighted after its background has gone.
+- On the web, a sign-in that can't reach the server says which address the server's admin has to allow.
 - On Linux with Wayland, dragging text from one app to another across Matty's window no longer cancels the drag on Sway and other wlroots desktops.
 - A new install's first anonymous usage count goes out an hour after the welcome card, as documented. A Matty left open sent it after about two.
 

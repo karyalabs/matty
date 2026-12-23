@@ -762,9 +762,13 @@ impl LoginView {
     }
 
     /// Nothing says this person has a server: none checked before, none
-    /// that just signed them out, and not adding a second.
+    /// that just signed them out, not adding a second, and whoever hosts
+    /// this copy named none.
     fn may_need_demo(&self) -> bool {
-        self.recent.is_empty() && self.model.notice.is_none() && !self.model.adding
+        self.recent.is_empty()
+            && self.model.notice.is_none()
+            && !self.model.adding
+            && crate::site::server().is_none()
     }
 
     fn server_step(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
