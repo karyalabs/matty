@@ -373,12 +373,14 @@ fn a_click_right_after_closing_the_right_pane_drawer_lands(cx: &mut gpui_kit::Te
 fn mentions_and_saved_stay_at_the_window_edge(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = preview(cx);
     cx.simulate_resize(size(px(1200.), px(800.)));
+    // Windows draws its minimize, maximize and close buttons at the edge.
+    let edge = px(if cfg!(windows) { 160. } else { 120. });
     let at_edge = |cx: &mut VisualTestContext, when: &str| {
         let right = frame_right(cx);
         let saved = cx.all("Saved messages");
         assert_eq!(saved.len(), 1, "one Saved button {when}");
         assert!(
-            right - saved[0].bounds().right() < px(120.),
+            right - saved[0].bounds().right() < edge,
             "Saved is at the window's edge {when}: {saved:?} {right:?}"
         );
     };
