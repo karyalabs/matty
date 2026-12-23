@@ -134,6 +134,7 @@ pub fn watched_throughout(nudge: &Nudge) -> bool {
 }
 
 /// What the menu knows of the post a nudge is for.
+#[derive(Clone)]
 pub struct Request {
     pub post: SharedString,
     /// Its root; empty for a root.
@@ -142,6 +143,18 @@ pub struct Request {
     pub channel: SharedString,
     pub body: SharedString,
     pub due_ms: i64,
+}
+
+impl Request {
+    fn of(post: &Post, channel: &SharedString, due_ms: i64) -> Self {
+        Self {
+            post: post.id.clone(),
+            root: post.root_id.clone(),
+            channel: channel.clone(),
+            body: post.body.clone(),
+            due_ms,
+        }
+    }
 }
 
 /// Arms a nudge.
@@ -186,10 +199,7 @@ pub fn arm_pending(
     due_ms: i64,
     cx: &mut App,
 ) {
-    if let Some(arm) = cx
-        .try_global::<Nudges>()
-        .and_then(|nudges| nudges.arm.clone())
-    {
+    if let Some(arm) = arm(cx) {
         let request = Request {
             post: pending.to_string().into(),
             root: root.to_string().into(),
@@ -199,6 +209,11 @@ pub fn arm_pending(
         };
         arm(request, cx);
     }
+}
+
+/// How to arm a nudge, while signed in.
+fn arm(cx: &App) -> Option<Arm> {
+    cx.try_global::<Nudges>()?.arm.clone()
 }
 
 /// Moves a reminder armed on the pending id `pending` to `post_id`, the
@@ -246,10 +261,7 @@ pub fn due(post_id: &str, cx: &App) -> Option<i64> {
 
 /// Whether `post_id` waits for a reply.
 pub fn armed(post_id: &str, cx: &App) -> bool {
-    crate::settings::get(cx)
-        .nudges
-        .iter()
-        .any(|nudge| nudge.post_id == post_id)
+    due(post_id, cx).is_some()
 }
 
 /// Stops waiting for a reply to `post_id`.
@@ -302,18 +314,10 @@ pub fn toggle_default(post: &Post, channel: &SharedString, cx: &mut App) -> Opti
         cancel(&post.id, cx);
         return Some(false);
     }
-    let arm = cx.try_global::<Nudges>()?.arm.clone()?;
+    let arm = arm(cx)?;
     let now = crate::clock::now();
-    arm(
-        Request {
-            post: post.id.clone(),
-            root: post.root_id.clone(),
-            channel: channel.clone(),
-            body: post.body.clone(),
-            due_ms: default_after(&now, cx).due_ms(&now),
-        },
-        cx,
-    );
+    let due_ms = default_after(&now, cx).due_ms(&now);
+    arm(Request::of(post, channel, due_ms), cx);
     Some(true)
 }
 
@@ -334,30 +338,19 @@ pub fn menu_item(prefix: &str, post: &Post, channel: &SharedString, cx: &App) ->
             .icon(gpui_icons::LucideIcon::BellOff),
         );
     }
-    let arm = cx.try_global::<Nudges>()?.arm.clone()?;
+    let arm = arm(cx)?;
     let now = crate::clock::now();
     let menu = t!("nudge-menu");
     let items = After::offered(&now).into_iter().map(|after| {
-        let (arm, id, root, body, channel) = (
-            arm.clone(),
-            post.id.clone(),
-            post.root_id.clone(),
-            post.body.clone(),
-            channel.clone(),
-        );
+        let (arm, request) = (arm.clone(), Request::of(post, channel, 0));
         menu_commands::act_in(
             &menu,
             format!("{prefix}.nudge.{after:?}"),
             after.label(&now),
             move |_, _, cx| {
-                let request = Request {
-                    post: id.clone(),
-                    root: root.clone(),
-                    channel: channel.clone(),
-                    body: body.clone(),
-                    due_ms: after.due_ms(&crate::clock::now()),
-                };
-                arm(request, cx)
+                let due_ms = after.due_ms(&crate::clock::now());
+                let request = request.clone();
+                arm(Request { due_ms, ..request }, cx)
             },
         )
     });

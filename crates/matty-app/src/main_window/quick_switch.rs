@@ -7,7 +7,7 @@ use crate::window_host::WindowHost as _;
 use gpui_kit::{Context, SharedString, Window};
 
 use super::{ConnectionState, MainWindow};
-use crate::switcher::{Elsewhere, RECENT, SwitcherEvent, TeamChannels};
+use crate::switcher::{Elsewhere, Pick, RECENT, SwitcherEvent, TeamChannels};
 use crate::ui::toast::Notice;
 
 /// How many closed conversations the switcher offers again.
@@ -121,7 +121,7 @@ impl MainWindow {
                 continue;
             };
             self.recently_closed.retain(|(other, _)| other != user);
-            let name = row.real_name.clone().unwrap_or_else(|| row.name.clone());
+            let name = row.own_name().clone();
             self.recently_closed.push((user.clone(), name));
         }
         let extra = self.recently_closed.len().saturating_sub(CLOSED_KEPT);
@@ -201,22 +201,6 @@ impl MainWindow {
             SwitcherEvent::CreateChannel(name) => self.open_create_channel_named(name, window, cx),
             SwitcherEvent::PopOut(id) => self.pop_out_channel(id.clone(), cx),
             SwitcherEvent::OpenInSplit(id) => self.open_in_split(id.clone(), window, cx),
-            SwitcherEvent::AlsoSend {
-                from,
-                channel,
-                name,
-            } => {
-                let asked = self.also_from.take().and_then(|view| view.upgrade());
-                if let Some(view) = asked.filter(|view| {
-                    let shown = view.read(cx).model().map(|model| &model.id);
-                    shown == Some(from)
-                }) {
-                    let (channel, name) = (channel.clone(), name.clone());
-                    crate::popout::in_its_window(&view, window, cx, |window, cx| {
-                        view.update(cx, |view, cx| view.send_also(channel, name, window, cx))
-                    });
-                }
-            }
             SwitcherEvent::Reopen(user) => self.open_direct(user.clone(), window, cx),
             SwitcherEvent::OpenThread { channel, root } => {
                 self.open_recent_thread(channel.clone(), root.clone(), window, cx)
@@ -231,8 +215,8 @@ impl MainWindow {
                 name,
                 text,
             } => self.send_from_switcher(channel.clone(), name.clone(), text.to_string(), cx),
-            SwitcherEvent::Forward { post, channel } => {
-                self.ask_forward(post.clone(), channel.clone(), None, window, cx)
+            SwitcherEvent::Picked { pick, channel } => {
+                self.picked(pick.clone(), channel.clone(), window, cx)
             }
             SwitcherEvent::ForwardToServer {
                 post,
@@ -245,17 +229,35 @@ impl MainWindow {
                 window,
                 cx,
             ),
-            SwitcherEvent::MoveThread { post, channel } => {
-                self.ask_move_thread(post.clone(), channel.clone(), window, cx)
-            }
-            SwitcherEvent::MoveMine { post, channel } => {
-                self.move_mine(post.clone(), channel.clone(), cx)
-            }
-            SwitcherEvent::MoveDraft { from, channel } => {
-                self.move_draft(from.clone(), channel.clone(), window, cx)
-            }
-            SwitcherEvent::AddTo { user, channel } => self.add_to_channel(user, channel, cx),
             SwitcherEvent::OpenLink(url) => self.open_link(url.clone(), window, cx),
+        }
+    }
+
+    fn picked(
+        &mut self,
+        pick: Pick,
+        channel: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match pick {
+            Pick::Forward(post) => self.ask_forward(post, channel, None, window, cx),
+            Pick::MoveThread { post, .. } => self.ask_move_thread(post, channel, window, cx),
+            Pick::MoveMine { post, .. } => self.move_mine(post, channel, cx),
+            Pick::MoveDraft(from) => self.move_draft(from, channel, window, cx),
+            Pick::AddTo(user) => self.add_to_channel(&user, &channel, cx),
+            Pick::AlsoSend(from) => {
+                let asked = self.also_from.take().and_then(|view| view.upgrade());
+                let row = self.sidebar.read(cx).model().row(&channel);
+                let name = row.map(|row| row.own_name().clone());
+                if let (Some(view), Some(name)) = (asked, name)
+                    && view.read(cx).model().is_some_and(|model| model.id == from)
+                {
+                    crate::popout::in_its_window(&view, window, cx, |window, cx| {
+                        view.update(cx, |view, cx| view.send_also(channel, name, window, cx))
+                    });
+                }
+            }
         }
     }
 

@@ -113,6 +113,11 @@ pub fn until_label(until: i64, now: &Zoned, clock: ClockFormat) -> Option<Shared
     })
 }
 
+/// [`until_label`] now, as the user's clock reads.
+pub fn until_now(until: i64, cx: &App) -> Option<SharedString> {
+    until_label(until, &crate::clock::now(), ClockFormat::current(cx))
+}
+
 /// The timed mutes the window knows, for the menus that show when one ends.
 #[derive(Default)]
 pub struct MuteExpiries(pub HashMap<SharedString, i64>);

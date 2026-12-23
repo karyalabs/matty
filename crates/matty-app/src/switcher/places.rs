@@ -121,16 +121,14 @@ impl Place {
         note: Option<SharedString>,
         team_order: usize,
     ) -> Self {
+        let lower = |text: &Option<SharedString>| text.as_ref().map(|text| text.to_lowercase());
         let keys = Keys {
             name: row.name.to_lowercase(),
-            handle: row.handle.as_ref().map(|handle| handle.to_lowercase()),
-            note: note.as_ref().map(|note| note.to_lowercase()),
+            handle: lower(&row.handle),
+            note: lower(&note),
             color: row.color.map(|color| color.label().to_lowercase()),
-            position: row
-                .position
-                .as_ref()
-                .map(|position| position.to_lowercase()),
-            purpose: row.purpose.as_ref().map(|purpose| purpose.to_lowercase()),
+            position: lower(&row.position),
+            purpose: lower(&row.purpose),
         };
         Self {
             row: row.clone(),
@@ -291,15 +289,8 @@ impl Places {
             .enumerate()
             .filter(|(_, place)| match only {
                 None => true,
-                Some(Only::People) => {
-                    matches!(
-                        place.row.kind,
-                        ChannelKind::Direct { .. } | ChannelKind::Group { .. }
-                    )
-                }
-                Some(Only::Channels) => {
-                    matches!(place.row.kind, ChannelKind::Public | ChannelKind::Private)
-                }
+                Some(Only::People) => place.row.kind.is_direct(),
+                Some(Only::Channels) => is_channel(&place.row),
             });
         let recent: Vec<&SharedString> = recent
             .iter()
@@ -452,7 +443,7 @@ fn is_server(item: &CommandItem) -> bool {
 /// Channels, not conversations: these are what other teams and servers
 /// add, as direct messages already come with the shown team.
 pub(super) fn is_channel(row: &ChannelRow) -> bool {
-    matches!(row.kind, ChannelKind::Public | ChannelKind::Private)
+    !row.kind.is_direct()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

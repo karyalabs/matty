@@ -327,41 +327,33 @@ pub(crate) async fn fetch(
     what: Fetch,
     results: UnboundedSender<Loaded>,
 ) {
-    let outcome: Result<(), ApiError> = async {
+    let outcome: Result<Loaded, ApiError> = async {
         match &what {
             Fetch::Channel(channel_id) => {
                 let channel = client.channel(channel_id).await?;
                 // Not a member (a public channel someone else made): the
                 // sidebar leaves it out, but posts and names still resolve.
                 let member = client.my_channel_member(channel_id).await.ok();
-                let _ = results.send(Loaded::channel(channel, member));
+                Ok(Loaded::channel(channel, member))
             }
             Fetch::Team(team_id) => {
                 let teams = client.my_teams().await?;
-                if let Some(joined) = teams.into_iter().find(|t| &t.id == team_id) {
-                    let _ = results.send(Loaded::TeamInfo(Box::new(joined)));
-                    let loaded = team(&client, &user_id, team_id).await?;
-                    let _ = results.send(loaded);
-                }
+                let Some(joined) = teams.into_iter().find(|t| &t.id == team_id) else {
+                    return Ok(Loaded::Changes(Vec::new()));
+                };
+                let _ = results.send(Loaded::TeamInfo(Box::new(joined)));
+                team(&client, &user_id, team_id).await
             }
-            Fetch::Categories(team_id) => {
-                let categories = client.sidebar_categories(team_id).await?;
-                let _ = results.send(Loaded::Categories {
-                    team_id: team_id.clone(),
-                    categories,
-                });
-            }
+            Fetch::Categories(team_id) => Ok(Loaded::Categories {
+                team_id: team_id.clone(),
+                categories: client.sidebar_categories(team_id).await?,
+            }),
             Fetch::Capabilities => {
                 let capabilities = client.capabilities().await?;
-                let _ = results.send(Loaded::Capabilities(Box::new(capabilities)));
+                Ok(Loaded::Capabilities(Box::new(capabilities)))
             }
-            Fetch::Groups => {
-                let _ = results.send(groups(&client, &user_id).await?);
-            }
-            Fetch::Stats(channel_id) => {
-                let stats = client.channel_stats(channel_id).await?;
-                let _ = results.send(Loaded::Stats(stats));
-            }
+            Fetch::Groups => groups(&client, &user_id).await,
+            Fetch::Stats(channel_id) => client.channel_stats(channel_id).await.map(Loaded::Stats),
             Fetch::UnreadPosts {
                 channel_id,
                 collapsed_threads,
@@ -370,17 +362,38 @@ pub(crate) async fn fetch(
                 let posts = client
                     .posts_around_unread(&user_id, channel_id, 0, limit, *collapsed_threads)
                     .await?;
-                let _ = results.send(Loaded::UnreadPosts {
+                Ok(Loaded::UnreadPosts {
                     channel_id: channel_id.clone(),
                     posts,
-                });
+                })
             }
         }
-        Ok(())
     }
     .await;
-    if let Err(error) = outcome {
-        tracing::warn!(?what, %error, "a fetch for an event failed");
+    match outcome {
+        Ok(loaded) => {
+            let _ = results.send(loaded);
+        }
+        Err(error) => tracing::warn!(?what, %error, "a fetch for an event failed"),
+    }
+}
+
+/// Sends what a load brought, or logs that `what` did not come.
+fn send_or_log(results: &UnboundedSender<Loaded>, what: &str, loaded: Result<Loaded, ApiError>) {
+    match loaded {
+        Ok(loaded) => {
+            let _ = results.send(loaded);
+        }
+        Err(error) => tracing::warn!(%error, "could not load {what}"),
+    }
+}
+
+/// A team that failed to load, for the `attempt`th time in a row.
+fn team_failed(team_id: String, error: &ApiError, attempt: u32) -> Loaded {
+    Loaded::TeamFailed {
+        team_id,
+        error: error.to_string(),
+        attempt,
     }
 }
 
@@ -405,14 +418,10 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
         }
         // The server still answers `users/me`, so the setup knows whose.
         Err(error) if error.id() == Some(MFA_REQUIRED) => {
-            match client.me().await {
-                Ok(me) => {
-                    let _ = results.send(Loaded::MfaRequired(me));
-                }
-                Err(error) => {
-                    let _ = results.send(Loaded::Failed(error.to_string()));
-                }
-            }
+            let _ = results.send(match client.me().await {
+                Ok(me) => Loaded::MfaRequired(me),
+                Err(error) => Loaded::Failed(error.to_string()),
+            });
             return;
         }
         Err(error) => {
@@ -480,11 +489,7 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
                     }
                     loaded
                 }
-                Ok((team_id, Err(error))) => Loaded::TeamFailed {
-                    team_id,
-                    error: error.to_string(),
-                    attempt: 1,
-                },
+                Ok((team_id, Err(error))) => team_failed(team_id, &error, 1),
                 Err(error) => {
                     tracing::error!(%error, "a team load task failed");
                     continue;
@@ -497,12 +502,8 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
         // After the teams, so the sidebar rows are there to take them.
         if user_statuses && !partners.is_empty() {
             let ids: Vec<String> = partners.into_iter().collect();
-            match client.statuses(&ids).await {
-                Ok(statuses) => {
-                    let _ = results.send(Loaded::statuses(statuses));
-                }
-                Err(error) => tracing::warn!(%error, "could not load statuses"),
-            }
+            let statuses = client.statuses(&ids).await.map(Loaded::statuses);
+            send_or_log(&results, "statuses", statuses);
         }
     };
     let drafts = async {
@@ -528,23 +529,14 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
     };
     let emoji = async {
         if custom_emoji {
-            match client.all_emoji().await {
-                Ok(emoji) => {
-                    let _ = results.send(Loaded::Emoji(emoji));
-                }
-                Err(error) => tracing::warn!(%error, "could not load custom emoji"),
-            }
+            let emoji = client.all_emoji().await.map(Loaded::Emoji);
+            send_or_log(&results, "custom emoji", emoji);
         }
     };
     let groups = async {
-        if !groups {
-            return;
-        }
-        match self::groups(&client, &user_id).await {
-            Ok(groups) => {
-                let _ = results.send(groups);
-            }
-            Err(error) => tracing::warn!(%error, "could not load user groups"),
+        if groups {
+            let groups = self::groups(&client, &user_id).await;
+            send_or_log(&results, "user groups", groups);
         }
     };
     futures_util::future::join5(teams, drafts, scheduled, emoji, groups).await;
@@ -582,11 +574,7 @@ pub(crate) async fn retry_team(
 ) {
     matty_api::rt::sleep(retry_wait(failures)).await;
     let loaded = team(&client, &user_id, &team_id).await;
-    let _ = results.send(loaded.unwrap_or_else(|error| Loaded::TeamFailed {
-        team_id,
-        error: error.to_string(),
-        attempt: failures + 1,
-    }));
+    let _ = results.send(loaded.unwrap_or_else(|error| team_failed(team_id, &error, failures + 1)));
 }
 
 /// Lists the user's scheduled messages in every team, direct and group
@@ -686,7 +674,7 @@ pub(crate) async fn open_channel(
     collapsed_threads: bool,
     results: UnboundedSender<Loaded>,
 ) {
-    let message = match client
+    let mut posts = client
         .posts_around_unread(
             &user_id,
             &channel_id,
@@ -694,29 +682,23 @@ pub(crate) async fn open_channel(
             OPEN_LIMIT,
             collapsed_threads,
         )
-        .await
+        .await;
+    // The unread window needs a membership; a channel the user only
+    // reads, such as an archived one from Browse (#965), has none, so
+    // its latest page comes instead.
+    if let Err(error) = &posts
+        && (error.is_not_found() || error.is_forbidden())
     {
+        let query = PostsQuery::latest(OPEN_LIMIT * 2).collapsed_threads(collapsed_threads);
+        posts = client.channel_posts(&channel_id, &query).await;
+    }
+    let _ = results.send(match posts {
         Ok(posts) => Loaded::Posts { channel_id, posts },
-        // The unread window needs a membership; a channel the user only
-        // reads, such as an archived one from Browse (#965), has none, so
-        // its latest page comes instead.
-        Err(error) if error.is_not_found() || error.is_forbidden() => {
-            let mut query = matty_api::PostsQuery::latest(OPEN_LIMIT * 2);
-            query.collapsed_threads = collapsed_threads;
-            match client.channel_posts(&channel_id, &query).await {
-                Ok(posts) => Loaded::Posts { channel_id, posts },
-                Err(error) => Loaded::PostsFailed {
-                    channel_id,
-                    error: error.to_string(),
-                },
-            }
-        }
         Err(error) => Loaded::PostsFailed {
             channel_id,
             error: error.to_string(),
         },
-    };
-    let _ = results.send(message);
+    });
 }
 
 /// Fetches an opened channel's member and pinned-post counts. A failure
@@ -726,12 +708,8 @@ pub(crate) async fn channel_stats(
     channel_id: String,
     results: UnboundedSender<Loaded>,
 ) {
-    match client.channel_stats(&channel_id).await {
-        Ok(stats) => {
-            let _ = results.send(Loaded::Stats(stats));
-        }
-        Err(error) => tracing::warn!(%error, "could not load a channel's counts"),
-    }
+    let stats = client.channel_stats(&channel_id).await.map(Loaded::Stats);
+    send_or_log(&results, "a channel's counts", stats);
 }
 
 /// A `since` gap longer than this reloads the channel's latest page instead.
@@ -768,23 +746,12 @@ pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedS
     }))
     .buffer_unordered(4);
     while let Some((team_id, outcome)) = teams.next().await {
-        match outcome {
-            Ok(loaded) => {
-                if let Loaded::Team { channels, .. } = &loaded {
-                    for channel in channels {
-                        last_post_at.insert(channel.id.clone(), channel.last_post_at);
-                    }
-                }
-                let _ = results.send(loaded);
-            }
-            Err(error) => {
-                let _ = results.send(Loaded::TeamFailed {
-                    team_id,
-                    error: error.to_string(),
-                    attempt: 1,
-                });
+        if let Ok(Loaded::Team { channels, .. }) = &outcome {
+            for channel in channels {
+                last_post_at.insert(channel.id.clone(), channel.last_post_at);
             }
         }
+        let _ = results.send(outcome.unwrap_or_else(|error| team_failed(team_id, &error, 1)));
     }
 
     let max_bytes = plan.max_response_bytes;
@@ -793,36 +760,18 @@ pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedS
             let client = client.clone();
             let newest = last_post_at.get(&channel_id).copied().unwrap_or(0);
             async move {
-                let message = match since {
-                    Some(since) if newest - since <= MAX_GAP_MS => {
-                        match since_page(&client, &channel_id, since, max_bytes).await {
-                            Ok(Some(posts)) => Ok(Loaded::Since {
-                                channel_id: channel_id.clone(),
-                                posts,
-                            }),
-                            Ok(None) => reset(&client, &channel_id).await,
-                            Err(error) => Err(error),
-                        }
-                    }
-                    // No cursor, or too far behind: start the channel over.
-                    _ => reset(&client, &channel_id).await,
-                };
-                (channel_id, message)
+                // No cursor, or too far behind: start the channel over.
+                let since = since.filter(|since| newest - since <= MAX_GAP_MS);
+                let caught_up = catch_up(&client, &channel_id, since, max_bytes).await;
+                caught_up.unwrap_or_else(|error| Loaded::PostsFailed {
+                    channel_id,
+                    error: error.to_string(),
+                })
             }
         }))
         .buffered(4);
-    while let Some((channel_id, message)) = channels.next().await {
-        match message {
-            Ok(message) => {
-                let _ = results.send(message);
-            }
-            Err(error) => {
-                let _ = results.send(Loaded::PostsFailed {
-                    channel_id,
-                    error: error.to_string(),
-                });
-            }
-        }
+    while let Some(message) = channels.next().await {
+        let _ = results.send(message);
     }
 
     let mut threads =
@@ -857,28 +806,31 @@ pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedS
     let _ = results.send(Loaded::Resynced);
 }
 
-/// Every post changed in a channel since `since`, or `None` when the
-/// response is over `max_bytes` (too much to merge; reload instead).
-async fn since_page(
+/// Every post changed in a channel since `since`; without it, or when the
+/// response is over `max_bytes` (too much to merge), the latest page.
+async fn catch_up(
     client: &Client,
     channel_id: &str,
-    since: i64,
+    since: Option<i64>,
     max_bytes: usize,
-) -> Result<Option<PostList>, ApiError> {
-    let path = format!("channels/{channel_id}/posts?since={since}");
-    let bytes = match client.get_bytes(&path, None).await? {
-        Fetched::Fresh { bytes, .. } => bytes,
-        Fetched::NotModified => return Ok(Some(PostList::default())),
-    };
-    if bytes.len() > max_bytes {
-        return Ok(None);
+) -> Result<Loaded, ApiError> {
+    if let Some(since) = since {
+        let path = format!("channels/{channel_id}/posts?since={since}");
+        let posts = match client.get_bytes(&path, None).await? {
+            Fetched::Fresh { bytes, .. } if bytes.len() > max_bytes => None,
+            Fetched::Fresh { bytes, .. } => Some(
+                serde_json::from_slice(&bytes)
+                    .map_err(|error| ApiError::Decode(error.to_string()))?,
+            ),
+            Fetched::NotModified => Some(PostList::default()),
+        };
+        if let Some(posts) = posts {
+            return Ok(Loaded::Since {
+                channel_id: channel_id.to_owned(),
+                posts,
+            });
+        }
     }
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|error| ApiError::Decode(error.to_string()))
-}
-
-async fn reset(client: &Client, channel_id: &str) -> Result<Loaded, ApiError> {
     let posts = client
         .channel_posts(channel_id, &PostsQuery::latest(RESET_PAGE))
         .await?;

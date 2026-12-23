@@ -19,7 +19,6 @@ use crate::ui::toast::Notice;
 const UNDO_DRAFTS: Duration = Duration::from_secs(8);
 use crate::composer_draft::{DraftBook, DraftKey, DraftSave, Kept};
 use crate::drafts::{Draft, DraftsModel};
-use crate::sidebar::ChannelKind;
 use crate::{clock, drafts, settings, t, threads, transcript};
 
 /// The book drops empty drafts, so even an entry with only files is newer work.
@@ -554,10 +553,7 @@ impl MainWindow {
                     Some(live) => live.row(&key.channel_id)?,
                     None => sidebar.row(&key.channel_id)?.clone(),
                 };
-                let direct = matches!(
-                    row.kind,
-                    ChannelKind::Direct { .. } | ChannelKind::Group { .. }
-                );
+                let direct = row.kind.is_direct();
                 let (minutes, day, _) = transcript::when(kept.update_at, &zone, today);
                 let stale = kept.uploads.is_empty() && drafts::is_stale(kept.update_at, now_ms);
                 if !self.shown_drafts.contains(&key) {
@@ -592,10 +588,7 @@ impl MainWindow {
                     .filter(|aside| aside.account == account)
                     .filter_map(|aside| {
                         let row = live.row(&aside.channel_id)?;
-                        let direct = matches!(
-                            row.kind,
-                            ChannelKind::Direct { .. } | ChannelKind::Group { .. }
-                        );
+                        let direct = row.kind.is_direct();
                         let (minutes, day, _) = transcript::when(aside.at, &zone, today);
                         Some(Draft {
                             channel_id: aside.channel_id.into(),

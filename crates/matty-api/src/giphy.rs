@@ -6,7 +6,7 @@
 use reqwest::Url;
 use serde::Deserialize;
 
-use crate::{ApiError, Client};
+use crate::{ApiError, Client, Result, client::decode};
 
 /// GIPHY's GIF API.
 pub const GIPHY_API: &str = "https://api.giphy.com/v1/gifs/";
@@ -153,7 +153,7 @@ impl Client {
         offset: u32,
         limit: u32,
         lang: &str,
-    ) -> Result<GifPage, ApiError> {
+    ) -> Result<GifPage> {
         self.gifs_from(GIPHY_API, key, query, offset, limit, lang)
             .await
     }
@@ -167,7 +167,7 @@ impl Client {
         offset: u32,
         limit: u32,
         lang: &str,
-    ) -> Result<GifPage, ApiError> {
+    ) -> Result<GifPage> {
         let base = Url::parse(api).map_err(|e| ApiError::InvalidUrl(e.to_string()))?;
         let query = query.trim();
         let mut url = base
@@ -197,10 +197,7 @@ impl Client {
             .send()
             .await
             .map_err(ApiError::from_transport)?;
-        let response = Self::checked(response).await?;
-        let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
-        let answer: Answer =
-            serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))?;
+        let answer: Answer = decode(Self::checked(response).await?).await?;
         Ok(answer.page())
     }
 }

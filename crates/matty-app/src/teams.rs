@@ -27,7 +27,7 @@ use crate::ui::{
 };
 
 /// A saved server (#206), as the team menu and Settings list it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Server {
     /// What names the server for good, its data key; its name until set.
     pub key: SharedString,
@@ -48,8 +48,7 @@ impl Server {
             key: name.clone(),
             host: name.clone(),
             name,
-            unread: false,
-            mentions: 0,
+            ..Self::default()
         }
     }
 
@@ -86,7 +85,7 @@ pub(crate) fn initials(name: &str) -> String {
 }
 
 /// A team of the current server.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Team {
     pub id: SharedString,
     pub name: SharedString,
@@ -117,11 +116,6 @@ pub struct Team {
     /// Some channel in the team is unread, whatever `muted` says;
     /// `unread` is what shows.
     pub any_unread: bool,
-}
-
-/// The teams the user muted for themself (#1855), by id.
-fn muted_teams(cx: &App) -> Vec<String> {
-    crate::settings::get(cx).muted_teams.clone()
 }
 
 /// Whether the user may join other teams: not on a server with a primary
@@ -168,16 +162,7 @@ impl Team {
         Self {
             id: id.into(),
             name: name.into(),
-            unread: false,
-            mentions: 0,
-            icon: 0,
-            manage: false,
-            integrations: false,
-            console: None,
-            rights: TeamRights::default(),
-            primary: None,
-            muted: false,
-            any_unread: false,
+            ..Self::default()
         }
     }
 
@@ -413,13 +398,26 @@ impl TeamsModel {
         self.current.as_ref()
     }
 
+    pub(crate) fn current_team(&self) -> Option<&Team> {
+        let id = self.current.as_ref()?;
+        self.teams.iter().find(|team| &team.id == id)
+    }
+
+    /// The saved servers but the one shown.
+    fn others(&self) -> impl Iterator<Item = &Server> {
+        let others = self.servers.iter().enumerate();
+        others
+            .filter(|(index, _)| self.current_server != Some(*index))
+            .map(|(_, server)| server)
+    }
+
     pub fn set_teams(
         &mut self,
         teams: Vec<Team>,
         current: Option<SharedString>,
         cx: &mut Context<Self>,
     ) {
-        let muted = muted_teams(cx);
+        let muted = crate::settings::get(cx).muted_teams.clone();
         let teams: Vec<Team> = teams
             .into_iter()
             .map(|mut team| {
@@ -485,66 +483,51 @@ impl TeamsModel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let event = TeamsEvent::Leave {
-            id: team.id.clone(),
-            name: team.name.clone(),
-        };
-        let invite = TeamsEvent::Invite {
-            id: team.id.clone(),
-            name: team.name.clone(),
+        let (id, name) = (|| team.id.clone(), || team.name.clone());
+        let item = |key: &str, label: SharedString, icon: LucideIcon, event: TeamsEvent| {
+            MenuItem::new(id!("teams.team.{key}"), label)
+                .icon(icon)
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
         };
         let mut items = Vec::new();
         if team.rights.invite {
-            items.push(
-                MenuItem::new("teams.team.invite", t!("teams-invite"))
-                    .icon(LucideIcon::UserPlus)
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(invite.clone()))),
-            );
+            let (id, name) = (id(), name());
+            let invite = TeamsEvent::Invite { id, name };
+            items.push(item(
+                "invite",
+                t!("teams-invite"),
+                LucideIcon::UserPlus,
+                invite,
+            ));
         }
         let members = TeamsEvent::Members {
-            id: team.id.clone(),
-            name: team.name.clone(),
+            id: id(),
+            name: name(),
             manage: team.manage,
         };
-        items.push(
-            MenuItem::new("teams.team.members", members_label(team.manage))
-                .icon(LucideIcon::Users)
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(members.clone()))),
-        );
+        let label = members_label(team.manage);
+        items.push(item("members", label, LucideIcon::Users, members));
         if team.manage {
-            let settings = TeamsEvent::Settings {
-                id: team.id.clone(),
-            };
-            items.push(
-                MenuItem::new("teams.team.settings", t!("teams-settings"))
-                    .icon(LucideIcon::Settings)
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(settings.clone()))),
-            );
+            let settings = TeamsEvent::Settings { id: id() };
+            let label = t!("teams-settings");
+            items.push(item("settings", label, LucideIcon::Settings, settings));
         }
-        let mute_id = team.id.clone();
+        let mute_id = id();
+        let (label, icon) = if team.muted {
+            (t!("teams-unmute"), LucideIcon::Bell)
+        } else {
+            (t!("teams-mute"), LucideIcon::BellOff)
+        };
         items.push(
-            MenuItem::new(
-                "teams.team.mute",
-                if team.muted {
-                    t!("teams-unmute")
-                } else {
-                    t!("teams-mute")
-                },
-            )
-            .icon(if team.muted {
-                LucideIcon::Bell
-            } else {
-                LucideIcon::BellOff
-            })
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_team_mute(&mute_id, cx))),
+            MenuItem::new("teams.team.mute", label)
+                .icon(icon)
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_team_mute(&mute_id, cx))),
         );
         if team.leavable() {
-            items.push(
-                MenuItem::new("teams.team.leave", t!("teams-leave"))
-                    .destructive()
-                    .icon(LucideIcon::LogOut)
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone()))),
-            );
+            let (id, name) = (id(), name());
+            let leave = TeamsEvent::Leave { id, name };
+            let label = t!("teams-leave");
+            items.push(item("leave", label, LucideIcon::LogOut, leave).destructive());
         }
         crate::pointer_menu::open_at(&self.team_menu, team.id.clone(), items, at, window, cx);
     }
@@ -556,40 +539,12 @@ impl TeamsModel {
             .map(|server| server.name.clone())
     }
 
-    /// Mentions in other teams of this server and on other servers, and
-    /// whether anything is unread there: what the header button wears.
-    pub fn elsewhere(&self) -> (usize, bool) {
-        let teams = self
-            .teams
-            .iter()
-            .filter(|team| self.current.as_ref() != Some(&team.id));
-        let servers = self
-            .servers
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| self.current_server != Some(*index))
-            .map(|(_, server)| server);
-        let mut mentions = 0;
-        let mut unread = false;
-        for (m, u) in teams
-            .map(|t| (t.mentions, t.unread))
-            .chain(servers.map(|s| (s.mentions, s.unread)))
-        {
-            mentions += m;
-            unread |= u;
-        }
-        (mentions, unread)
-    }
-
     /// Mentions and unread state on the other saved servers: what the
     /// server button wears (docs/specs/sidebar-places-and-switching.md §6).
     /// Other teams of this server show theirs on their tabs.
     pub fn other_servers(&self) -> (usize, bool) {
-        self.servers
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| self.current_server != Some(*index))
-            .fold((0, false), |(mentions, unread), (_, server)| {
+        self.others()
+            .fold((0, false), |(mentions, unread), server| {
                 (mentions + server.mentions, unread || server.unread)
             })
     }
@@ -631,11 +586,8 @@ impl TeamsModel {
         if !items.is_empty() {
             items.push(MenuItem::separator());
         }
-        if let Some(team) = self
-            .current
-            .as_ref()
-            .and_then(|id| self.teams.iter().find(|team| &team.id == id))
-        {
+        if let Some(team) = self.current_team() {
+            let id = || team.id.clone();
             if team.rights.invite {
                 items.push(
                     menu_commands::act(
@@ -651,44 +603,29 @@ impl TeamsModel {
             }
             // The team's own pages under one item, as the server menu
             // gathers more below.
-            let mut pages = Vec::new();
-            pages.push(
-                menu_commands::act_in(
-                    &team.name,
-                    "teams.members",
-                    members_label(team.manage),
-                    emit(TeamsEvent::Members {
-                        id: team.id.clone(),
-                        name: team.name.clone(),
-                        manage: team.manage,
-                    }),
-                )
-                .icon(LucideIcon::Users),
-            );
+            let page = |id: &'static str, label, event| {
+                menu_commands::act_in(&team.name, id, label, emit(event))
+            };
+            let members = TeamsEvent::Members {
+                id: id(),
+                name: team.name.clone(),
+                manage: team.manage,
+            };
+            let mut pages = vec![
+                page("teams.members", members_label(team.manage), members).icon(LucideIcon::Users),
+            ];
             if team.manage {
+                let settings = TeamsEvent::Settings { id: id() };
                 pages.push(
-                    menu_commands::act_in(
-                        &team.name,
-                        "teams.settings",
-                        t!("teams-settings"),
-                        emit(TeamsEvent::Settings {
-                            id: team.id.clone(),
-                        }),
-                    )
-                    .icon(LucideIcon::Settings),
+                    page("teams.settings", t!("teams-settings"), settings)
+                        .icon(LucideIcon::Settings),
                 );
             }
             if team.integrations && crate::priority::Features::read(cx).integrations {
+                let integrations = TeamsEvent::Integrations { id: id() };
                 pages.push(
-                    menu_commands::act_in(
-                        &team.name,
-                        "teams.integrations",
-                        t!("teams-integrations"),
-                        emit(TeamsEvent::Integrations {
-                            id: team.id.clone(),
-                        }),
-                    )
-                    .icon(LucideIcon::Webhook),
+                    page("teams.integrations", t!("teams-integrations"), integrations)
+                        .icon(LucideIcon::Webhook),
                 );
             }
             if let Some(console) = team.console.clone() {
@@ -702,12 +639,7 @@ impl TeamsModel {
                     .icon(LucideIcon::ShieldCheck)
                     .trailing(|_, cx| {
                         let theme = UiTheme::read(cx);
-                        gpui_icons::lucide(LucideIcon::ExternalLink)
-                            .size(crate::style::scaled(
-                                theme,
-                                crate::style::metrics::ICON_SMALL,
-                            ))
-                            .text_color(theme.colors.muted_foreground)
+                        style::muted_icon(LucideIcon::ExternalLink, metrics::ICON_SMALL, theme)
                             .into_any_element()
                     }),
                 );
@@ -811,26 +743,19 @@ impl TeamsModel {
                     .text_color(theme.colors.sidebar_muted_foreground()),
             )
             .children(elsewhere);
-        let label = match (mentions, unread) {
-            (0, false) => name.clone(),
-            (0, true) => t!("teams-elsewhere-unread", server = name.to_string()),
-            (n, _) => t!(
-                "teams-elsewhere-mentions",
-                server = name.to_string(),
-                count = n
-            ),
-        };
         // The badge says how many and where (#2163).
-        let servers = self
-            .servers
-            .iter()
-            .enumerate()
-            .filter(|(index, server)| self.current_server != Some(*index) && server.mentions > 0)
-            .count();
-        let tip_text = match (mentions, unread) {
-            (0, false) => t!("teams-switch"),
-            (0, true) => t!("teams-switch-unread"),
-            (count, _) => t!("teams-switch-mentions", count = count, servers = servers),
+        let servers = self.others().filter(|server| server.mentions > 0).count();
+        let server = name.to_string();
+        let (label, tip_text) = match (mentions, unread) {
+            (0, false) => (name.clone(), t!("teams-switch")),
+            (0, true) => (
+                t!("teams-elsewhere-unread", server = server),
+                t!("teams-switch-unread"),
+            ),
+            (count, _) => (
+                t!("teams-elsewhere-mentions", server = server, count = count),
+                t!("teams-switch-mentions", count = count, servers = servers),
+            ),
         };
         let style_theme = theme.clone();
         let open = self.menu.read(cx).is_open();
@@ -1182,18 +1107,22 @@ const HEADER_NAME: style::TypeStyle = style::TypeStyle {
     weight: gpui_kit::FontWeight::SEMIBOLD,
 };
 
-/// A team's 24px square: its icon, or its initials.
-pub(crate) fn team_icon(team: &Team, cx: &mut App) -> AnyElement {
-    let theme = UiTheme::read(cx).clone();
-    let square = div()
+/// What a team's icon and a server's draw their initials on.
+fn initials_tile(theme: &UiTheme) -> gpui_kit::Div {
+    div()
         .size(px(24.))
         .flex_shrink_0()
         .centered()
-        .rounded(theme.radius.md)
         .bg(theme.colors.secondary)
         .text_color(theme.colors.secondary_foreground)
         .text_size(theme.text(11.))
-        .font_weight(gpui_kit::FontWeight::SEMIBOLD);
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+}
+
+/// A team's 24px square: its icon, or its initials.
+pub(crate) fn team_icon(team: &Team, cx: &mut App) -> AnyElement {
+    let theme = UiTheme::read(cx).clone();
+    let square = initials_tile(&theme).rounded(theme.radius.md);
     match team.icon_image(cx) {
         Some(icon) => square
             .child(
@@ -1211,16 +1140,8 @@ pub(crate) fn team_icon(team: &Team, cx: &mut App) -> AnyElement {
 
 /// A server's 24px circle with its initials.
 pub(crate) fn server_icon(name: &str, cx: &mut App) -> AnyElement {
-    let theme = UiTheme::read(cx).clone();
-    div()
-        .size(px(24.))
-        .flex_shrink_0()
-        .centered()
+    initials_tile(UiTheme::read(cx))
         .rounded_full()
-        .bg(theme.colors.secondary)
-        .text_color(theme.colors.secondary_foreground)
-        .text_size(theme.text(11.))
-        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
         .child(initials(name).to_uppercase())
         .into_any_element()
 }
@@ -1291,15 +1212,15 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_header_counts_other_teams_and_servers(cx: &mut gpui_kit::TestAppContext) {
+    fn the_header_counts_other_servers(cx: &mut gpui_kit::TestAppContext) {
         let teams = vec![
             Team::new("a", "Matty").mentions(5),
             Team::new("b", "Design").mentions(2),
             Team::new("c", "Quiet").unread(),
         ];
         let model = cx.new(|cx| TeamsModel::new(teams, Some("a".into()), cx));
-        // The current team's own mentions are in the sidebar.
-        model.read_with(cx, |model, _| assert_eq!(model.elsewhere(), (2, true)));
+        // This server's teams show theirs on their tabs.
+        model.read_with(cx, |model, _| assert_eq!(model.other_servers(), (0, false)));
         model.update(cx, |model, cx| {
             model.set_servers(
                 vec![Server::new("Acme"), Server::new("Other").mentions(4)],
@@ -1307,9 +1228,7 @@ mod tests {
                 cx,
             )
         });
-        model.read_with(cx, |model, _| assert_eq!(model.elsewhere(), (6, true)));
-        let quiet = cx.new(|cx| TeamsModel::new(vec![Team::new("a", "Matty")], None, cx));
-        quiet.read_with(cx, |model, _| assert_eq!(model.elsewhere(), (0, false)));
+        model.read_with(cx, |model, _| assert_eq!(model.other_servers(), (4, true)));
     }
 
     /// The header's server button with its menu, for the test below.

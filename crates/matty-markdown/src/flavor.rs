@@ -8,87 +8,6 @@ use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
 use crate::parse::options;
 
-/// `text` with every soft line break written as a hard one (two spaces
-/// before the newline). Mattermost keeps the line breaks a message was
-/// typed with, so `one\ntwo` shows on two lines, where CommonMark would
-/// join them. Code, image descriptions and everything else stay as written.
-/// The break is spaces and not a `\`: a bare URL ending a line would take a
-/// backslash into its link (a GFM autolink runs to the next space), showing
-/// it and breaking the link.
-///
-/// A line that starts a numbered list starts the list there, as in
-/// Mattermost, even right after a line of text and from a number other than
-/// 1 (`Steps:\n3. Open`), where CommonMark reads the line as more of the
-/// paragraph: the paragraph ends before it.
-pub fn hard_line_breaks(text: &str) -> String {
-    if !text.contains('\n') && !text.contains('\r') {
-        return text.to_owned();
-    }
-    let (mut soft_breaks, numbered_lines) = collect_breaks_and_splits(text);
-    let split = if numbered_lines.is_empty() {
-        None
-    } else {
-        split_numbered_lines(text, &numbered_lines)
-    };
-    let text = match split.as_deref() {
-        Some(split) => {
-            soft_breaks = collect_breaks_and_splits(split).0;
-            split
-        }
-        None => text,
-    };
-    if soft_breaks.is_empty() {
-        return text.to_owned();
-    }
-    let mut out = String::with_capacity(text.len() + soft_breaks.len() * 2);
-    let mut copied = 0;
-    for at in soft_breaks {
-        out.push_str(&text[copied..at]);
-        out.push_str("  ");
-        copied = at;
-    }
-    out.push_str(&text[copied..]);
-    out
-}
-
-fn collect_breaks_and_splits(text: &str) -> (Vec<usize>, Vec<usize>) {
-    let mut soft_breaks = Vec::new();
-    let mut numbered_lines = Vec::new();
-    let mut in_image = 0usize;
-    let mut label_depth = 0usize;
-    for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
-        match event {
-            Event::Start(Tag::Image { .. }) => {
-                in_image += 1;
-                label_depth += 1;
-            }
-            Event::End(TagEnd::Image) => {
-                in_image = in_image.saturating_sub(1);
-                label_depth = label_depth.saturating_sub(1);
-            }
-            Event::Start(Tag::Link { .. }) => label_depth += 1,
-            Event::End(TagEnd::Link) => label_depth = label_depth.saturating_sub(1),
-            Event::SoftBreak => {
-                if in_image == 0
-                    && let Some(newline) = text[range.clone()].find(['\n', '\r'])
-                {
-                    soft_breaks.push(range.start + newline);
-                }
-                if label_depth == 0
-                    && let Some(newline) = text[range.clone()].find('\n')
-                {
-                    let line = range.start + newline + 1;
-                    if starts_numbered_item(&text[line..]) {
-                        numbered_lines.push(line);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    (soft_breaks, numbered_lines)
-}
-
 /// Inserts a blank line (inside the same quotes) before each line in `lines`
 /// that genuinely starts a numbered list in CommonMark when split off.
 /// Returns `None` if none of the candidate splits turn into a list.
@@ -511,6 +430,7 @@ fn split_dimensions(inside: &str) -> Option<(&str, Option<u32>, Option<u32>, &st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hard_line_breaks;
 
     #[test]
     fn soft_breaks_become_hard_breaks() {

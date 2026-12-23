@@ -228,11 +228,9 @@ pub struct ThreadsView {
     /// Narrows the list to threads whose channel, people or root message
     /// hold the words typed (#1510).
     filter: Entity<InputState>,
-    /// Each thread's searchable text, lowercased, built with the model so
-    /// filtering doesn't parse every root on every frame.
-    haystacks: Vec<String>,
-    /// Precomputed plain-text root snippet kept 1:1 with `model.threads`.
-    previews: Vec<SharedString>,
+    /// Each of `model.threads`' texts, built with the model so drawing and
+    /// filtering don't parse every root on every frame.
+    texts: Vec<RowText>,
     /// The rows Unfollow took out and where they were, for Undo (#1571).
     unfollowed: Vec<(usize, ThreadRow)>,
     /// Snoozed threads show in the list, each saying when it comes back
@@ -312,8 +310,7 @@ impl ThreadsView {
             middle_down: None,
             is_saved: None,
             filter,
-            haystacks: Vec::new(),
-            previews: Vec::new(),
+            texts: Vec::new(),
             unfollowed: Vec::new(),
             show_snoozed: false,
             snooze_wake: None,
@@ -344,13 +341,7 @@ impl ThreadsView {
             return self.unfollow_quiet_by_themselves(cx);
         }
         self.model = model;
-        self.haystacks = self.model.threads.iter().map(haystack).collect();
-        self.previews = self
-            .model
-            .threads
-            .iter()
-            .map(|row| snippet(&row.thread.root.body).into())
-            .collect();
+        self.texts = self.model.threads.iter().map(RowText::of).collect();
         self.loading_more = false;
         let keep = self
             .selected
@@ -399,12 +390,7 @@ impl ThreadsView {
             return;
         }
         let index = index.min(self.model.threads.len());
-        self.haystacks
-            .insert(index.min(self.haystacks.len()), haystack(&row));
-        self.previews.insert(
-            index.min(self.previews.len()),
-            snippet(&row.thread.root.body).into(),
-        );
+        self.texts.insert(index, RowText::of(&row));
         self.model.threads.insert(index, row);
         cx.notify();
     }
@@ -568,11 +554,7 @@ impl ThreadsView {
             Some(ListEntry::Snoozed(count)) => Some(self.snoozed_row(*count, cx)),
             Some(ListEntry::Quiet) => self.quiet_row(cx),
             Some(ListEntry::Thread(ix, _)) => self.model.threads.get(*ix).map(|row| {
-                let preview = self
-                    .previews
-                    .get(*ix)
-                    .map(SharedString::as_ref)
-                    .unwrap_or("");
+                let preview = self.texts.get(*ix).map_or("", |text| text.preview.as_ref());
                 self.row(row, preview, cx).into_any_element()
             }),
             Some(ListEntry::FilteredEnd(none)) => self.filtered_end(*none, cx),
@@ -650,9 +632,7 @@ impl ThreadsView {
     /// "Threads here" chose.
     fn narrows_to(&self, row: &ThreadRow) -> bool {
         let for_me = row.summary.unread_mentions > 0 || row.thread.root.mentions_me;
-        self.channel
-            .as_ref()
-            .is_none_or(|(id, _)| row.thread.channel_id == *id)
+        self.is_here(row)
             && (!self.mine || row.thread.root.author_id == self.my_id)
             && (!self.mentions || for_me)
             && (!self.no_bots || for_me || !crate::right_pane::by_bot(&row.thread.root))
@@ -969,12 +949,7 @@ impl ThreadsView {
     /// Takes the thread at `index` out of the list, with what was worked
     /// out for it.
     fn take_row(&mut self, index: usize) -> ThreadRow {
-        if index < self.haystacks.len() {
-            self.haystacks.remove(index);
-        }
-        if index < self.previews.len() {
-            self.previews.remove(index);
-        }
+        self.texts.remove(index);
         self.model.threads.remove(index)
     }
 
@@ -1025,15 +1000,17 @@ impl ThreadsView {
     /// Unread threads the header's button would mark: all of them, or
     /// with "Threads here" on, that channel's.
     fn markable(&self) -> usize {
-        match &self.channel {
-            Some((channel, _)) => self
-                .model
-                .threads
-                .iter()
-                .filter(|row| row.thread.channel_id == *channel && row.summary.unread())
-                .count(),
-            None => self.model.unread(),
-        }
+        let threads = self.model.threads.iter();
+        threads
+            .filter(|row| row.summary.unread() && self.is_here(row))
+            .count()
+    }
+
+    /// Whether `row` is in the channel "Threads here" chose; any is,
+    /// without one.
+    fn is_here(&self, row: &ThreadRow) -> bool {
+        let channel = self.channel.as_ref();
+        channel.is_none_or(|(id, _)| row.thread.channel_id == *id)
     }
 
     /// Gives the view its part in the window's chrome.
@@ -1329,19 +1306,21 @@ impl ThreadsView {
     }
 
     fn on_row_menu(&mut self, event: ThreadsEvent, cx: &mut Context<Self>) {
+        let at = |root| self.model.threads.iter().position(|row| row.id() == root);
         match &event {
             ThreadsEvent::Read(root) => {
-                if let Some(row) = self.model.threads.iter_mut().find(|row| row.id() == root) {
-                    row.summary.mark_read();
+                if let Some(index) = at(root) {
+                    self.model.threads[index].summary.mark_read();
                 }
             }
             ThreadsEvent::Unread(root) => {
-                if let Some(row) = self.model.threads.iter_mut().find(|row| row.id() == root) {
-                    row.summary.unread_replies = row.summary.unread_replies.max(1);
+                if let Some(index) = at(root) {
+                    let summary = &mut self.model.threads[index].summary;
+                    summary.unread_replies = summary.unread_replies.max(1);
                 }
             }
             ThreadsEvent::Unfollow(root) => {
-                if let Some(index) = self.model.threads.iter().position(|row| row.id() == root) {
+                if let Some(index) = at(root) {
                     let row = self.take_row(index);
                     // Only the latest has an Undo.
                     self.unfollowed = vec![(index, row)];
@@ -1626,14 +1605,7 @@ impl ThreadsView {
                         .flex_shrink_0()
                         .group_hover(ROW_GROUP, |style| style.invisible())
                         .debug_selector(move || format!("threads.{}.mentions", id_for_badge))
-                        .child(
-                            Badge::count(mentions, 99)
-                                .h(theme.space(4.5))
-                                .min_w(theme.space(4.5))
-                                .px(theme.space(1.5))
-                                .text_size(theme.text(11.))
-                                .line_height(theme.text(11.)),
-                        ),
+                        .child(style::count_pill(Badge::count(mentions, 99), &theme)),
                 )
             })
             .when(unread && mentions == 0, |this| {
@@ -1808,6 +1780,23 @@ fn root_preview(
         .into_any_element()
 }
 
+/// What the list works out for a row once.
+struct RowText {
+    /// What the filter searches, lowercased.
+    haystack: String,
+    /// The root's first plain line.
+    preview: SharedString,
+}
+
+impl RowText {
+    fn of(row: &ThreadRow) -> Self {
+        Self {
+            haystack: haystack(row),
+            preview: snippet(&row.thread.root.body).into(),
+        }
+    }
+}
+
 /// What the filter searches in `row`, lowercased: its channel's name, its
 /// people's names and its root message (#1510). A concealed burn-on-read
 /// root's text stays out, as in Find.
@@ -1833,7 +1822,6 @@ fn matches_filter(haystack: &str, query: &str) -> bool {
     query.split_whitespace().all(|word| haystack.contains(word))
 }
 
-/// The first line of a Markdown body as plain text, for a list row.
 /// An unread thread's newest reply, when its replies are cached: who
 /// wrote it and its first plain line (#2171).
 fn latest_reply(row: &ThreadRow) -> Option<(SharedString, String)> {
@@ -1845,6 +1833,7 @@ fn latest_reply(row: &ThreadRow) -> Option<(SharedString, String)> {
     (!text.is_empty()).then(|| (reply.author.clone(), text))
 }
 
+/// The first line of a Markdown body as plain text, for a list row.
 fn snippet(body: &str) -> String {
     let line = body
         .lines()
@@ -1895,10 +1884,10 @@ impl Render for ThreadsView {
             .threads
             .iter()
             .enumerate()
-            .zip(&self.haystacks)
+            .zip(&self.texts)
             .filter(|((_, row), _)| !self.unread_only || row.summary.unread())
             .filter(|((_, row), _)| self.narrows_to(row))
-            .filter(|(_, haystack)| matches_filter(haystack, &query))
+            .filter(|(_, text)| matches_filter(&text.haystack, &query))
             // A filter finds snoozed threads too, as it is a search.
             .filter(|((_, row), _)| {
                 let away = crate::thread_snooze::until(row.id(), now_ms, cx).is_some();

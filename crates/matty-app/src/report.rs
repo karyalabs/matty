@@ -181,7 +181,7 @@ pub fn scrub<'a>(line: &'a str, home: Option<&str>) -> Cow<'a, str> {
     replace(text, &MENTION, "@[user]")
 }
 
-fn home_dir() -> Option<String> {
+pub(crate) fn home_dir() -> Option<String> {
     #[cfg(target_family = "wasm")]
     return None;
     #[cfg(not(target_family = "wasm"))]

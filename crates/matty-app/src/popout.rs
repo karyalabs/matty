@@ -100,12 +100,8 @@ impl Target {
 
     fn root(&self) -> Option<&SharedString> {
         match self {
-            Self::Channel(_)
-            | Self::Listing(_)
-            | Self::Pinned(_)
-            | Self::Files(_)
-            | Self::Search(_) => None,
             Self::Thread { root, .. } => Some(root),
+            _ => None,
         }
     }
 
@@ -318,7 +314,6 @@ pub fn requests(cx: &mut App) -> Entity<Requests> {
     requests
 }
 
-/// The open pop-outs, each with what it shows and on which server.
 /// Whether the window the user is in is a pop-out.
 pub fn active(cx: &App) -> bool {
     let Some(active) = cx.active_window() else {
@@ -332,6 +327,7 @@ pub fn active(cx: &App) -> bool {
     })
 }
 
+/// The open pop-outs, each with what it shows and on which server.
 fn open_windows(cx: &App) -> Vec<(WindowHandle<PopOutView>, String, Target)> {
     let Some(pop_outs) = cx.try_global::<PopOuts>() else {
         return Vec::new();
@@ -464,11 +460,7 @@ pub fn seen_by_focused(app: AppState, cx: &App) -> AppState {
             focused: true,
             visible_channel: match &target {
                 Target::Channel(channel) => Some(channel.to_string()),
-                Target::Thread { .. }
-                | Target::Listing(_)
-                | Target::Pinned(_)
-                | Target::Files(_)
-                | Target::Search(_) => None,
+                _ => None,
             },
             visible_thread: target.root().map(ToString::to_string),
             ..app
@@ -601,15 +593,11 @@ fn open_window(
     cx.spawn(async move |cx| match opened.await {
         Ok(handle) => cx.update(|cx| {
             pop_outs(cx).opening.retain(|opening| *opening != request);
-            let windows = &mut pop_outs(cx).windows;
-            windows.push(handle);
             // Closed windows' handles go as new ones come.
-            let open: Vec<_> = std::mem::take(windows);
-            let open = open
-                .into_iter()
-                .filter(|window| window.read(cx).is_ok())
-                .collect();
-            pop_outs(cx).windows = open;
+            let mut windows = std::mem::take(&mut pop_outs(cx).windows);
+            windows.push(handle);
+            windows.retain(|window| window.read(cx).is_ok());
+            pop_outs(cx).windows = windows;
             done(cx);
         }),
         Err(error) => {
@@ -645,33 +633,26 @@ fn first_content(target: &Target, preview: bool, live: Option<&Live>) -> Option<
         Target::Listing(PoppedListing::Mentions) => {
             Some(RightPaneContent::Mentions(listed(preview::mentions)))
         }
-        Target::Pinned(channel) => {
+        Target::Pinned(channel) | Target::Files(channel) => {
             let model = preview::channel(channel).filter(|_| preview);
             let (channel_name, direct) = match (live.and_then(|live| live.row(channel)), &model) {
                 (Some(row), _) => (row.name.clone(), row.kind.is_direct()),
                 (None, Some(model)) => (model.name.clone(), model.kind.is_direct()),
                 (None, None) => (SharedString::default(), false),
             };
-            Some(RightPaneContent::Pinned {
-                channel_name,
-                direct,
-                posts: model
-                    .map(|model| preview::pinned(&model))
-                    .unwrap_or_default(),
-            })
-        }
-        Target::Files(channel) => {
-            let model = preview::channel(channel).filter(|_| preview);
-            let (channel_name, direct) = match (live.and_then(|live| live.row(channel)), &model) {
-                (Some(row), _) => (row.name.clone(), row.kind.is_direct()),
-                (None, Some(model)) => (model.name.clone(), model.kind.is_direct()),
-                (None, None) => (SharedString::default(), false),
-            };
-            Some(RightPaneContent::ChannelFiles {
-                channel_name,
-                direct,
-                // `None` while they load.
-                files: model.map(|model| preview::channel_files(&model)),
+            Some(if matches!(target, Target::Pinned(_)) {
+                RightPaneContent::Pinned {
+                    channel_name,
+                    direct,
+                    posts: model.as_ref().map(preview::pinned).unwrap_or_default(),
+                }
+            } else {
+                RightPaneContent::ChannelFiles {
+                    channel_name,
+                    direct,
+                    // `None` while they load.
+                    files: model.as_ref().map(preview::channel_files),
+                }
             })
         }
         Target::Listing(_) | Target::Search(_) | Target::Channel(_) => None,
@@ -832,11 +813,7 @@ impl PopOutView {
                 cx.subscribe_in(&view, window, Self::channel_event).detach();
                 Content::Channel(view)
             }
-            Target::Thread { .. }
-            | Target::Listing(_)
-            | Target::Pinned(_)
-            | Target::Files(_)
-            | Target::Search(_) => {
+            _ => {
                 let pane = cx.new(|cx| {
                     let mut pane = RightPaneView::new(me, window, cx);
                     pane.set_directory(directory);
@@ -986,40 +963,29 @@ impl PopOutView {
         if self.opened {
             return;
         }
-        match (&self.target, &self.content) {
-            (Target::Channel(id), Content::Channel(view)) => {
-                let Some(row) = live.row(id) else {
+        match &self.target {
+            // These look in the shown team, known once the sidebar is.
+            Target::Files(_) | Target::Listing(PoppedListing::Mentions) | Target::Search(_)
+                if live.team().is_none() =>
+            {
+                return;
+            }
+            Target::Channel(id) => {
+                let (Some(row), Content::Channel(view)) = (live.row(id), &self.content) else {
                     return;
                 };
                 let model = live.open(row);
                 view.update(cx, |view, cx| view.set_model(Some(model), window, cx));
             }
-            (Target::Thread { root, .. }, Content::Thread(_)) => {
+            Target::Thread { root, .. } => {
                 live.open_thread(root);
             }
-            (Target::Listing(PoppedListing::Saved), Content::Thread(_)) => live.show_saved(),
-            (Target::Pinned(channel), Content::Thread(_)) => live.show_pinned(channel),
-            (Target::Files(channel), Content::Thread(_)) => {
-                if live.team().is_none() {
-                    return;
-                }
-                live.show_files_of(channel);
-            }
-            // Mentions and search look in the shown team, known once the
-            // sidebar is.
-            (Target::Listing(PoppedListing::Mentions), Content::Thread(_)) => {
-                if live.team().is_none() {
-                    return;
-                }
-                live.show_mentions();
-            }
-            (Target::Search(query), Content::Thread(_)) => {
-                if live.team().is_none() {
-                    return;
-                }
-                live.search(query);
-            }
-            _ => return,
+            Target::Listing(PoppedListing::Saved) => live.show_saved(),
+            Target::Listing(PoppedListing::Mentions) => live.show_mentions(),
+            Target::Pinned(channel) => live.show_pinned(channel),
+            Target::Files(channel) => live.show_files_of(channel),
+            Target::Search(query) => live.search(query),
+            Target::Listing(_) => return,
         }
         self.opened = true;
         self.set_title(window, cx);
@@ -1056,29 +1022,30 @@ impl PopOutView {
                     .map(|model| (model.name.clone(), model.kind.clone())),
                 Content::Thread(_) => None,
             });
+        let listed = match &self.content {
+            Content::Thread(pane) => pane.read(cx).content(),
+            Content::Channel(_) => None,
+        };
         let shown = match name {
             Some((name, ChannelKind::Direct { .. } | ChannelKind::Group { .. })) => {
                 name.to_string()
             }
             Some((name, _)) => format!("#{name}"),
-            None => match &self.content {
-                Content::Thread(pane) => match pane.read(cx).content() {
-                    Some(RightPaneContent::Thread(thread)) => thread.place().to_string(),
-                    Some(
-                        RightPaneContent::Pinned {
-                            channel_name,
-                            direct,
-                            ..
-                        }
-                        | RightPaneContent::ChannelFiles {
-                            channel_name,
-                            direct,
-                            ..
-                        },
-                    ) => crate::right_pane::place_label(channel_name, *direct).to_string(),
-                    _ => String::new(),
-                },
-                Content::Channel(_) => String::new(),
+            None => match listed {
+                Some(RightPaneContent::Thread(thread)) => thread.place().to_string(),
+                Some(
+                    RightPaneContent::Pinned {
+                        channel_name,
+                        direct,
+                        ..
+                    }
+                    | RightPaneContent::ChannelFiles {
+                        channel_name,
+                        direct,
+                        ..
+                    },
+                ) => crate::right_pane::place_label(channel_name, *direct).to_string(),
+                _ => String::new(),
             },
         };
         match (&self.target, shown.is_empty()) {
@@ -1086,12 +1053,9 @@ impl PopOutView {
             (Target::Listing(_), _) => t!("popout-saved"),
             // The search typed here last, else the one it opened with.
             (Target::Search(query), _) => {
-                let shown = match &self.content {
-                    Content::Thread(pane) => match pane.read(cx).content() {
-                        Some(RightPaneContent::Search(model)) => model.query.clone(),
-                        _ => query.clone(),
-                    },
-                    Content::Channel(_) => query.clone(),
+                let shown = match listed {
+                    Some(RightPaneContent::Search(model)) => &model.query,
+                    _ => query,
                 };
                 t!("popout-search", query = shown.to_string())
             }

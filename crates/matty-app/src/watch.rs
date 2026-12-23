@@ -6,11 +6,11 @@
 //! configuration, preferences, presence) so the window can show the server
 //! at once on a switch, over the same engine, without connecting again.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use matty_api::ServerCapabilities;
-use matty_api::models::{Emoji, Preference, Status, User};
+use matty_api::models::{Status, User};
 use matty_api::ws::ConnectionState as Socket;
 use matty_sync::{ChangeSet, Connection, SidebarSection, SyncHandle, TeamWithUnreads};
 
@@ -33,13 +33,8 @@ pub struct ServerWatch {
     /// The engine has started a session or shown its cache.
     started: bool,
     /// What a window showing the server needs from before it subscribed.
-    me_user: Option<Arc<User>>,
-    config: Option<Arc<ServerCapabilities>>,
-    collapsed_threads: Option<bool>,
-    link_previews: Option<bool>,
-    preferences: bool,
-    account_preferences: Option<Arc<[Preference]>>,
-    custom_emoji: Option<Arc<[Emoji]>>,
+    /// The last of each change [`replay_order`] places, by its place.
+    said: BTreeMap<u8, ChangeSet>,
     users: HashMap<String, User>,
     presence: HashMap<String, Status>,
     socket: Option<Socket>,
@@ -76,13 +71,7 @@ impl ServerWatch {
                 sections: HashMap::new(),
                 teams: None,
                 started: false,
-                me_user: None,
-                config: None,
-                collapsed_threads: None,
-                link_previews: None,
-                preferences: false,
-                account_preferences: None,
-                custom_emoji: None,
+                said: BTreeMap::new(),
                 users: HashMap::new(),
                 presence: HashMap::new(),
                 socket: None,
@@ -98,7 +87,10 @@ impl ServerWatch {
 
     /// What the server said about itself, once it has.
     pub fn config(&self) -> Option<&ServerCapabilities> {
-        self.config.as_deref()
+        self.said.values().find_map(|change| match change {
+            ChangeSet::Config(config) => Some(&**config),
+            _ => None,
+        })
     }
 
     /// The engine, for a window to show the server over.
@@ -205,6 +197,9 @@ impl ServerWatch {
     }
 
     pub fn apply(&mut self, change: &ChangeSet) -> Heard {
+        if let Some(place) = replay_order(change) {
+            self.said.insert(place, change.clone());
+        }
         match change {
             ChangeSet::Sidebar { team_id, sections } => {
                 self.sections.insert(team_id.clone(), sections.clone());
@@ -217,10 +212,7 @@ impl ServerWatch {
                 self.teams = Some(teams.clone());
                 return Heard::Unreads;
             }
-            ChangeSet::Me(user) => {
-                self.take_me(user);
-                self.me_user = Some(user.clone());
-            }
+            ChangeSet::Me(user) => self.take_me(user),
             ChangeSet::Users(users) => {
                 for user in users.iter() {
                     self.take_me(user);
@@ -232,14 +224,6 @@ impl ServerWatch {
                     self.presence.insert(status.user_id.clone(), status.clone());
                 }
             }
-            ChangeSet::Config(config) => self.config = Some(config.clone()),
-            ChangeSet::CollapsedThreads(on) => self.collapsed_threads = Some(*on),
-            ChangeSet::LinkPreviews(on) => self.link_previews = Some(*on),
-            ChangeSet::Preferences => self.preferences = true,
-            ChangeSet::AccountPreferences(preferences) => {
-                self.account_preferences = Some(preferences.clone());
-            }
-            ChangeSet::CustomEmoji(emoji) => self.custom_emoji = Some(emoji.clone()),
             ChangeSet::Arrived(arrived) => {
                 return Heard::Arrived(Box::new(Arrival::new(arrived, &self.me, &self.prefs)));
             }
@@ -279,28 +263,7 @@ impl ServerWatch {
     /// [`matty_sync::Command::ShowCache`] then brings the saved posts and
     /// drafts, and the sidebars again.
     pub fn replay(&self) -> Vec<ChangeSet> {
-        let mut changes = Vec::new();
-        if let Some(on) = self.collapsed_threads {
-            changes.push(ChangeSet::CollapsedThreads(on));
-        }
-        if let Some(on) = self.link_previews {
-            changes.push(ChangeSet::LinkPreviews(on));
-        }
-        if let Some(user) = &self.me_user {
-            changes.push(ChangeSet::Me(user.clone()));
-        }
-        if let Some(config) = &self.config {
-            changes.push(ChangeSet::Config(config.clone()));
-        }
-        if self.preferences {
-            changes.push(ChangeSet::Preferences);
-        }
-        if let Some(preferences) = &self.account_preferences {
-            changes.push(ChangeSet::AccountPreferences(preferences.clone()));
-        }
-        if let Some(emoji) = &self.custom_emoji {
-            changes.push(ChangeSet::CustomEmoji(emoji.clone()));
-        }
+        let mut changes: Vec<ChangeSet> = self.said.values().cloned().collect();
         if !self.users.is_empty() {
             changes.push(ChangeSet::Users(self.users.values().cloned().collect()));
         }
@@ -310,7 +273,7 @@ impl ServerWatch {
             ));
         }
         // An account that has not loaded must not read as online.
-        if self.started && self.me_user.is_none() {
+        if self.started && !changes.iter().any(|said| matches!(said, ChangeSet::Me(_))) {
             changes.push(ChangeSet::Connection(Connection::Loading));
             if let Some(error) = &self.load_failed {
                 changes.push(ChangeSet::Connection(Connection::Failed {
@@ -335,6 +298,21 @@ impl ServerWatch {
         }
         changes
     }
+}
+
+/// Where [`ServerWatch::replay`] says a change the engine makes once per
+/// connection, or `None` for the others.
+fn replay_order(change: &ChangeSet) -> Option<u8> {
+    Some(match change {
+        ChangeSet::CollapsedThreads(_) => 0,
+        ChangeSet::LinkPreviews(_) => 1,
+        ChangeSet::Me(_) => 2,
+        ChangeSet::Config(_) => 3,
+        ChangeSet::Preferences => 4,
+        ChangeSet::AccountPreferences(_) => 5,
+        ChangeSet::CustomEmoji(_) => 6,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

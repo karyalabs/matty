@@ -16,7 +16,7 @@ use serde::{
 };
 use url::Url;
 
-use crate::ApiError;
+use crate::{ApiError, Result};
 
 /// Tries per request when the server answers 429, including the first.
 pub const MAX_TRIES: u32 = 3;
@@ -61,12 +61,7 @@ pub struct RateLimit {
 
 impl RateLimit {
     fn from_headers(headers: &header::HeaderMap) -> Option<Self> {
-        let number = |name: &str| {
-            headers
-                .get(name)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.trim().parse::<u64>().ok())
-        };
+        let number = |name| text(headers, name)?.trim().parse::<u64>().ok();
         let limit = number("x-ratelimit-limit");
         let remaining = number("x-ratelimit-remaining");
         let reset = number("x-ratelimit-reset");
@@ -156,7 +151,7 @@ impl ClientBuilder {
 
     /// Builds the client. The URL may omit the scheme, in which case
     /// `https://` is assumed (PLAN §4.5).
-    pub fn build(self) -> Result<Client, ApiError> {
+    pub fn build(self) -> Result<Client> {
         let base = normalize_base(&self.base)?;
         #[cfg(not(target_family = "wasm"))]
         let http = reqwest::Client::builder()
@@ -207,7 +202,7 @@ fn same_host_redirects() -> reqwest::redirect::Policy {
     })
 }
 
-fn normalize_base(input: &str) -> Result<Url, ApiError> {
+fn normalize_base(input: &str) -> Result<Url> {
     let trimmed = input.trim();
     let with_scheme = if trimmed.contains("://") {
         trimmed.to_string()
@@ -296,7 +291,7 @@ impl Client {
     }
 
     /// A client for `base_url` with default settings and no session.
-    pub fn new(base_url: impl Into<String>) -> Result<Self, ApiError> {
+    pub fn new(base_url: impl Into<String>) -> Result<Self> {
         Self::builder(base_url).build()
     }
 
@@ -352,10 +347,7 @@ impl Client {
 
     /// [`Client::checked`], telling [`Client::on_session_expired`]'s hook
     /// when the server refused the session.
-    async fn checked_signed_in(
-        &self,
-        response: reqwest::Response,
-    ) -> Result<reqwest::Response, ApiError> {
+    async fn checked_signed_in(&self, response: reqwest::Response) -> Result<reqwest::Response> {
         let result = Self::checked(response).await;
         if let (
             Some(hook),
@@ -396,7 +388,7 @@ impl Client {
     }
 
     /// The URL for an API v4 path such as `users/me`.
-    pub fn api_url(&self, path: &str) -> Result<Url, ApiError> {
+    pub fn api_url(&self, path: &str) -> Result<Url> {
         self.base
             .join("api/v4/")
             .and_then(|api| api.join(path.trim_start_matches('/')))
@@ -404,7 +396,7 @@ impl Client {
     }
 
     /// `GET` an API path and decode its JSON.
-    pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
+    pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         self.json(Method::GET, path, &[], None::<&()>).await
     }
 
@@ -413,7 +405,7 @@ impl Client {
         &self,
         path: &str,
         query: &[(&str, String)],
-    ) -> Result<T, ApiError> {
+    ) -> Result<T> {
         self.json(Method::GET, path, query, None::<&()>).await
     }
 
@@ -422,17 +414,17 @@ impl Client {
         &self,
         path: &str,
         body: &B,
-    ) -> Result<T, ApiError> {
+    ) -> Result<T> {
         self.json(Method::POST, path, &[], Some(body)).await
     }
 
     /// `POST` with query parameters and no body, and decode the JSON
     /// answer.
-    pub async fn post_query<T: DeserializeOwned>(
+    pub(crate) async fn post_query<T: DeserializeOwned>(
         &self,
         path: &str,
         query: &[(&str, String)],
-    ) -> Result<T, ApiError> {
+    ) -> Result<T> {
         self.json(Method::POST, path, query, None::<&()>).await
     }
 
@@ -442,7 +434,7 @@ impl Client {
         path: &str,
         query: &[(&str, String)],
         body: &B,
-    ) -> Result<T, ApiError> {
+    ) -> Result<T> {
         self.json(Method::POST, path, query, Some(body)).await
     }
 
@@ -452,7 +444,7 @@ impl Client {
         path: &str,
         query: &[(&str, String)],
         body: &B,
-    ) -> Result<T, ApiError> {
+    ) -> Result<T> {
         self.json(Method::PUT, path, query, Some(body)).await
     }
 
@@ -461,7 +453,7 @@ impl Client {
         &self,
         path: &str,
         body: &B,
-    ) -> Result<T, ApiError> {
+    ) -> Result<T> {
         self.json(Method::PUT, path, &[], Some(body)).await
     }
 
@@ -470,7 +462,7 @@ impl Client {
         &self,
         path: &str,
         body: &B,
-    ) -> Result<T, ApiError> {
+    ) -> Result<T> {
         self.json(Method::PATCH, path, &[], Some(body)).await
     }
 
@@ -479,35 +471,27 @@ impl Client {
         &self,
         path: &str,
         body: &B,
-    ) -> Result<T, ApiError> {
+    ) -> Result<T> {
         self.json(Method::DELETE, path, &[], Some(body)).await
     }
 
     /// `DELETE` an API path and decode the JSON answer.
-    pub async fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
+    pub async fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         self.json(Method::DELETE, path, &[], None::<&()>).await
     }
 
     /// `POST` a JSON body whose JSON answer says nothing of use.
-    pub(crate) async fn post_ok<B: Serialize + ?Sized>(
-        &self,
-        path: &str,
-        body: &B,
-    ) -> Result<(), ApiError> {
+    pub(crate) async fn post_ok<B: Serialize + ?Sized>(&self, path: &str, body: &B) -> Result<()> {
         self.post::<_, IgnoredAny>(path, body).await.map(drop)
     }
 
     /// [`Self::post_ok`] as a `PUT`.
-    pub(crate) async fn put_ok<B: Serialize + ?Sized>(
-        &self,
-        path: &str,
-        body: &B,
-    ) -> Result<(), ApiError> {
+    pub(crate) async fn put_ok<B: Serialize + ?Sized>(&self, path: &str, body: &B) -> Result<()> {
         self.put::<_, IgnoredAny>(path, body).await.map(drop)
     }
 
     /// [`Self::post_ok`] as a `DELETE` without a body.
-    pub(crate) async fn delete_ok(&self, path: &str) -> Result<(), ApiError> {
+    pub(crate) async fn delete_ok(&self, path: &str) -> Result<()> {
         self.delete::<IgnoredAny>(path).await.map(drop)
     }
 
@@ -517,14 +501,70 @@ impl Client {
         path: &str,
         query: &[(&str, String)],
         body: Option<&B>,
-    ) -> Result<T, ApiError> {
-        let body = body
-            .map(serde_json::to_vec)
-            .transpose()
-            .map_err(|e| ApiError::Decode(e.to_string()))?;
-        let response = self.send(method, path, query, body).await?;
+    ) -> Result<T> {
+        self.json_at(method, self.api_url(path)?, query, body, &[])
+            .await
+    }
+
+    /// Sends JSON to any URL on the server and decodes the JSON answer.
+    pub(crate) async fn json_at<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        method: Method,
+        url: Url,
+        query: &[(&str, String)],
+        body: Option<&B>,
+        headers: &[(header::HeaderName, String)],
+    ) -> Result<T> {
+        let body = body.map(encode).transpose()?;
+        decode(self.send_to(method, url, query, body, headers).await?).await
+    }
+
+    /// `POST` a JSON body and decode the JSON answer; `None` for an answer
+    /// with no body.
+    pub(crate) async fn post_maybe<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<Option<T>> {
+        let response = self
+            .send(Method::POST, path, &[], Some(encode(body)?))
+            .await?;
         let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
+        if bytes.iter().all(u8::is_ascii_whitespace) {
+            return Ok(None);
+        }
         serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
+    }
+
+    /// `GET` a list, which the server answers as `null` when it is empty.
+    pub(crate) async fn get_list<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>> {
+        self.query_list(path, &[]).await
+    }
+
+    /// [`Self::get_list`] with query parameters.
+    pub(crate) async fn query_list<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<Vec<T>> {
+        let list: Option<Vec<T>> = self.get_query(path, query).await?;
+        Ok(list.unwrap_or_default())
+    }
+
+    /// One page, counted from 0, of the list at `path` that `filters` narrow.
+    pub(crate) async fn page_of<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        filters: &[(&str, &str)],
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<T>> {
+        let query: Vec<(&str, String)> = filters
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned()))
+            .chain(crate::endpoints::paged(page, per_page))
+            .collect();
+        self.query_list(path, &query).await
     }
 
     /// Sends a request and returns the successful response, so callers can
@@ -537,13 +577,13 @@ impl Client {
         path: &str,
         query: &[(&str, String)],
         body: Option<Vec<u8>>,
-    ) -> Result<reqwest::Response, ApiError> {
+    ) -> Result<reqwest::Response> {
         self.send_with(method, path, query, body, &[]).await
     }
 
     /// `GET` raw bytes, such as an avatar or emoji image. With `etag`, sends
     /// `If-None-Match` and returns [`Fetched::NotModified`] on a 304.
-    pub async fn get_bytes(&self, path: &str, etag: Option<&str>) -> Result<Fetched, ApiError> {
+    pub async fn get_bytes(&self, path: &str, etag: Option<&str>) -> Result<Fetched> {
         self.get_bytes_query(path, &[], etag).await
     }
 
@@ -553,7 +593,7 @@ impl Client {
         path: &str,
         query: &[(&str, String)],
         etag: Option<&str>,
-    ) -> Result<Fetched, ApiError> {
+    ) -> Result<Fetched> {
         crate::rt::assert_off_ui_thread("fetching image or file bytes");
         let headers: Vec<(header::HeaderName, String)> = etag
             .map(|etag| (header::IF_NONE_MATCH, etag.to_string()))
@@ -565,15 +605,8 @@ impl Client {
         if response.status() == StatusCode::NOT_MODIFIED {
             return Ok(Fetched::NotModified);
         }
-        let text = |name: header::HeaderName| {
-            response
-                .headers()
-                .get(name)
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_string)
-        };
-        let etag = text(header::ETAG);
-        let content_type = text(header::CONTENT_TYPE);
+        let etag = text(response.headers(), "etag");
+        let content_type = text(response.headers(), "content-type");
         let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
         Ok(Fetched::Fresh {
             bytes: bytes.to_vec(),
@@ -588,7 +621,7 @@ impl Client {
     /// bytes. Redirects to other hosts are followed, as a browser would
     /// (Figma's preview images redirect to S3, #756): no token goes with
     /// these requests.
-    pub async fn outside_image(&self, url: &str) -> Result<Fetched, ApiError> {
+    pub async fn outside_image(&self, url: &str) -> Result<Fetched> {
         let mut parsed = Url::parse(url).map_err(|e| ApiError::InvalidUrl(e.to_string()))?;
         let mut hops = 0;
         let response = loop {
@@ -611,11 +644,7 @@ impl Client {
                 checked => break checked?,
             }
         };
-        let content_type = response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string);
+        let content_type = text(response.headers(), "content-type");
         // Some hosts serve images untyped or as `binary/octet-stream`, as
         // the S3 bucket behind Figma's previews does (#756); a browser
         // sniffs those, and so does the app. Anything else typed, such as
@@ -673,59 +702,18 @@ impl Client {
         query: &[(&str, String)],
         body: Option<Vec<u8>>,
         extra_headers: &[(header::HeaderName, String)],
-    ) -> Result<reqwest::Response, ApiError> {
+    ) -> Result<reqwest::Response> {
         let url = self.api_url(path)?;
         self.send_to(method, url, query, body, extra_headers).await
     }
 
     /// The URL for a plugin's path such as
     /// `com.mattermost.apps/api/v1/bindings`, outside API v4.
-    pub fn plugin_url(&self, path: &str) -> Result<Url, ApiError> {
+    pub fn plugin_url(&self, path: &str) -> Result<Url> {
         self.base
             .join("plugins/")
             .and_then(|plugins| plugins.join(path.trim_start_matches('/')))
             .map_err(|e| ApiError::InvalidUrl(e.to_string()))
-    }
-
-    /// Sends JSON to a plugin's path (see [`Client::plugin_url`]) and
-    /// decodes the JSON answer, with the session and retries API calls get.
-    pub(crate) async fn plugin_json<B: Serialize + ?Sized, T: DeserializeOwned>(
-        &self,
-        method: Method,
-        path: &str,
-        query: &[(&str, String)],
-        body: Option<&B>,
-    ) -> Result<T, ApiError> {
-        let body = body
-            .map(serde_json::to_vec)
-            .transpose()
-            .map_err(|e| ApiError::Decode(e.to_string()))?;
-        let url = self.plugin_url(path)?;
-        let response = self.send_to(method, url, query, body, &[]).await?;
-        let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
-        serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
-    }
-
-    /// Sends JSON to a path at the server's root, outside API v4 (such as
-    /// `oauth/deauthorize`), with the session API calls get, and decodes
-    /// the JSON answer.
-    pub(crate) async fn root_json<B: Serialize + ?Sized, T: DeserializeOwned>(
-        &self,
-        method: Method,
-        path: &str,
-        body: Option<&B>,
-    ) -> Result<T, ApiError> {
-        let body = body
-            .map(serde_json::to_vec)
-            .transpose()
-            .map_err(|e| ApiError::Decode(e.to_string()))?;
-        let url = self
-            .base
-            .join(path.trim_start_matches('/'))
-            .map_err(|e| ApiError::InvalidUrl(e.to_string()))?;
-        let response = self.send_to(method, url, &[], body, &[]).await?;
-        let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
-        serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
     }
 
     async fn send_to(
@@ -735,7 +723,7 @@ impl Client {
         query: &[(&str, String)],
         body: Option<Vec<u8>>,
         extra_headers: &[(header::HeaderName, String)],
-    ) -> Result<reqwest::Response, ApiError> {
+    ) -> Result<reqwest::Response> {
         let mut attempt = 0;
         loop {
             attempt += 1;
@@ -787,27 +775,16 @@ impl Client {
     }
 
     /// The response if it succeeded (or is a 304), otherwise its error.
-    pub(crate) async fn checked(
-        response: reqwest::Response,
-    ) -> Result<reqwest::Response, ApiError> {
+    pub(crate) async fn checked(response: reqwest::Response) -> Result<reqwest::Response> {
         let status = response.status();
         if status.is_success() || status == StatusCode::NOT_MODIFIED {
             return Ok(response);
         }
         if status.is_redirection() {
-            let location = response
-                .headers()
-                .get(header::LOCATION)
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or_default()
-                .to_string();
+            let location = text(response.headers(), "location").unwrap_or_default();
             return Err(ApiError::Redirected { location });
         }
-        let request_id = response
-            .headers()
-            .get("x-request-id")
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string);
+        let request_id = text(response.headers(), "x-request-id");
         let bytes = response.bytes().await.unwrap_or_default();
         Err(ApiError::from_response(status, request_id, &bytes))
     }
@@ -815,10 +792,40 @@ impl Client {
     /// `GET path` once, allowing [`UPLOAD_TIMEOUT`] for the whole body, for
     /// a file read as it streams in.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) async fn send_long_get(&self, path: &str) -> Result<reqwest::Response, ApiError> {
-        let mut request = self
-            .http
-            .get(self.api_url(path)?)
+    pub(crate) async fn send_long_get(&self, path: &str) -> Result<reqwest::Response> {
+        self.send_once(self.http.get(self.api_url(path)?)).await
+    }
+
+    /// Sends a multipart form once: a streamed body cannot be replayed, so a
+    /// 429 is [`ApiError::RateLimited`] at once. Allows [`UPLOAD_TIMEOUT`].
+    pub(crate) async fn send_multipart(
+        &self,
+        path: &str,
+        form: reqwest::multipart::Form,
+    ) -> Result<reqwest::Response> {
+        let request = self.http.post(self.api_url(path)?);
+        self.send_once(
+            request
+                .header(header::ACCEPT, "application/json")
+                .multipart(form),
+        )
+        .await
+    }
+
+    /// `POST`s an image file as the form field `image`.
+    pub(crate) async fn send_image(
+        &self,
+        path: &str,
+        bytes: Vec<u8>,
+        file_name: String,
+    ) -> Result<()> {
+        let image = reqwest::multipart::Part::bytes(bytes).file_name(file_name);
+        let form = reqwest::multipart::Form::new().part("image", image);
+        self.send_multipart(path, form).await.map(drop)
+    }
+
+    async fn send_once(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+        let mut request = request
             .header("X-Requested-With", "XMLHttpRequest")
             .timeout(UPLOAD_TIMEOUT);
         if let Some(token) = &self.token {
@@ -831,40 +838,28 @@ impl Client {
         }
         self.checked_signed_in(response).await
     }
+}
 
-    /// Sends a multipart form once: a streamed body cannot be replayed, so a
-    /// 429 is [`ApiError::RateLimited`] at once. Allows [`UPLOAD_TIMEOUT`].
-    pub(crate) async fn send_multipart(
-        &self,
-        path: &str,
-        form: reqwest::multipart::Form,
-    ) -> Result<reqwest::Response, ApiError> {
-        let mut request = self
-            .http
-            .post(self.api_url(path)?)
-            .header(header::ACCEPT, "application/json")
-            .header("X-Requested-With", "XMLHttpRequest")
-            .timeout(UPLOAD_TIMEOUT)
-            .multipart(form);
-        if let Some(token) = &self.token {
-            request = request.bearer_auth(&token.0);
-        }
-        let response = request.send().await.map_err(ApiError::from_transport)?;
-        self.note_rate_limit(&response);
-        if response.status() == StatusCode::TOO_MANY_REQUESTS {
-            return Err(ApiError::RateLimited);
-        }
-        self.checked_signed_in(response).await
-    }
+/// A header's value, when it is there and is text.
+fn text(headers: &header::HeaderMap, name: &str) -> Option<String> {
+    headers.get(name)?.to_str().ok().map(str::to_owned)
+}
+
+/// A request body as JSON.
+pub(crate) fn encode(body: &(impl Serialize + ?Sized)) -> Result<Vec<u8>> {
+    serde_json::to_vec(body).map_err(|e| ApiError::Decode(e.to_string()))
+}
+
+/// The JSON in an answer.
+pub(crate) async fn decode<T: DeserializeOwned>(response: reqwest::Response) -> Result<T> {
+    let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
+    serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
 }
 
 fn backoff(attempt: u32, limit: Option<RateLimit>, headers: &header::HeaderMap) -> Duration {
-    let named = limit.and_then(|l| l.reset).or_else(|| {
-        headers
-            .get(header::RETRY_AFTER)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.trim().parse::<u64>().ok())
-    });
+    let named = limit
+        .and_then(|limit| limit.reset)
+        .or_else(|| text(headers, "retry-after")?.trim().parse::<u64>().ok());
     let wait = match named {
         Some(seconds) => Duration::from_secs(seconds.max(1)),
         None => Duration::from_secs(1 << (attempt - 1)),

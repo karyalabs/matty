@@ -960,9 +960,7 @@ impl ChannelView {
     /// (#1531).
     pub(super) fn reach_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let channel = self.model.as_ref()?;
-        if !matches!(channel.kind, ChannelKind::Public | ChannelKind::Private)
-            || self.draft_len == 0
-        {
+        if channel.kind.is_direct() || self.draft_len == 0 {
             return None;
         }
         let text = self.composer.read(cx).value(cx);

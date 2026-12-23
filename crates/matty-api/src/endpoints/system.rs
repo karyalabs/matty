@@ -1,7 +1,7 @@
 //! `system/ping`, `config/client` and `license/client`.
 
 use crate::{
-    ApiError, Client,
+    ApiError, Client, Result,
     capabilities::{OldFormat, Ping, ServerCapabilities},
 };
 
@@ -21,28 +21,22 @@ fn old() -> [(&'static str, String); 1] {
     [("format", "old".to_string())]
 }
 
-impl Client {
+endpoints! {
     /// `POST roles/names`: the roles named, with their permissions, for
     /// gating actions the way the server will (#208).
-    pub async fn roles(&self, names: &[String]) -> Result<Vec<crate::models::Role>, ApiError> {
-        self.post("roles/names", names).await
-    }
+    roles(names: &[String]) -> Vec<crate::models::Role> = post("roles/names", names);
 
     /// `GET system/ping`: whether a Mattermost server answers at this URL.
-    pub async fn ping(&self) -> Result<Ping, ApiError> {
-        self.get("system/ping").await
-    }
+    ping() -> Ping = get("system/ping");
 
     /// `GET config/client?format=old`.
-    pub async fn client_config(&self) -> Result<OldFormat, ApiError> {
-        self.get_query("config/client", &old()).await
-    }
+    client_config() -> OldFormat = get_query("config/client", &old());
 
     /// `GET license/client?format=old`.
-    pub async fn client_license(&self) -> Result<OldFormat, ApiError> {
-        self.get_query("license/client", &old()).await
-    }
+    client_license() -> OldFormat = get_query("license/client", &old());
+}
 
+impl Client {
     /// Checks that a Mattermost server answers here, then reads what it
     /// offers: `system/ping` first, so an address that is not Mattermost
     /// is told apart from a Mattermost server whose config failed.
@@ -55,7 +49,7 @@ impl Client {
     }
 
     /// Reads the client config and license and derives the feature gates.
-    pub async fn capabilities(&self) -> Result<ServerCapabilities, ApiError> {
+    pub async fn capabilities(&self) -> Result<ServerCapabilities> {
         let (config, license) = tokio::try_join!(self.client_config(), self.client_license())?;
         ServerCapabilities::from_old_format(&config, &license).map_err(ApiError::Decode)
     }

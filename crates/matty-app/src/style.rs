@@ -21,6 +21,7 @@ use gpui_icons::{LucideIcon, lucide};
 use serde::{Deserialize, Serialize};
 
 use crate::ui::avatar::Avatar;
+use crate::ui::badge::Badge;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::ui::dialog::{DialogHandle, dialog_description, dialog_title};
 use crate::ui::empty::{
@@ -611,6 +612,16 @@ labeled_buttons! {
     link_sm: Link, Sm;
     /// A link in a line of small text.
     link_xs: Link, Xs;
+}
+
+/// A count beside a channel or thread, 4.5 units high.
+pub fn count_pill(badge: Badge, theme: &UiTheme) -> Badge {
+    badge
+        .h(theme.space(4.5))
+        .min_w(theme.space(4.5))
+        .px(theme.space(1.5))
+        .text_size(theme.text(11.))
+        .line_height(theme.text(11.))
 }
 
 /// A small icon button without a frame; `label` names it for a screen reader.

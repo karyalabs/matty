@@ -383,18 +383,12 @@ fn arrival(place: Option<SharedString>, rows: &[crate::sidebar::ChannelRow]) -> 
 /// The channel a team opens on the first time: its town square, as in
 /// Mattermost, else its first channel, else its first conversation.
 fn default_channel(rows: &[crate::sidebar::ChannelRow]) -> Option<SharedString> {
-    use crate::sidebar::ChannelKind;
     let town_square = |row: &&crate::sidebar::ChannelRow| {
         row.handle.as_deref() == Some("town-square")
             || row.name.as_ref() == "town-square"
             || row.name.as_ref() == "Town Square"
     };
-    let channel = |row: &&crate::sidebar::ChannelRow| {
-        !matches!(
-            row.kind,
-            ChannelKind::Direct { .. } | ChannelKind::Group { .. }
-        )
-    };
+    let channel = |row: &&crate::sidebar::ChannelRow| !row.kind.is_direct();
     rows.iter()
         .find(town_square)
         .or_else(|| rows.iter().find(channel))

@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
-    ApiError, Client,
+    Client, Result,
     models::{
         ChannelUnreadAt, ChannelViewed, Draft, Post, PostAcknowledgement, PostActionOption,
         PostActionResponse, PostList, Reaction, ScheduledPost, SubmitDialogRequest,
@@ -199,29 +199,22 @@ pub struct ThreadsQuery {
 
 impl ThreadsQuery {
     fn params(&self) -> Vec<(&'static str, String)> {
-        let mut params = Vec::new();
-        if let Some(since) = self.since {
-            params.push(("since", since.to_string()));
-        }
-        if self.unread {
-            params.push(("unread", "true".into()));
-        }
-        if let Some(before) = &self.before {
-            params.push(("before", before.clone()));
-        }
-        if let Some(after) = &self.after {
-            params.push(("after", after.clone()));
-        }
-        if self.per_page > 0 {
-            params.push(("pageSize", self.per_page.to_string()));
-        }
-        if self.deleted {
-            params.push(("deleted", "true".into()));
-        }
-        if self.extended {
-            params.push(("extended", "true".into()));
-        }
-        params
+        let on = |flag: bool| flag.then(|| "true".to_owned());
+        [
+            ("since", self.since.map(|since| since.to_string())),
+            ("unread", on(self.unread)),
+            ("before", self.before.clone()),
+            ("after", self.after.clone()),
+            (
+                "pageSize",
+                (self.per_page > 0).then(|| self.per_page.to_string()),
+            ),
+            ("deleted", on(self.deleted)),
+            ("extended", on(self.extended)),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?)))
+        .collect()
     }
 }
 
@@ -306,14 +299,135 @@ pub struct PostPatch {
     pub props: Option<HashMap<String, Value>>,
 }
 
-impl Client {
+endpoints! {
     /// `POST opengraph`: the server's Open Graph read of `url`, for a link
     /// preview while composing (#188). The server caches it.
-    pub async fn opengraph(&self, url: &str) -> Result<crate::models::OpenGraph, ApiError> {
-        self.post("opengraph", &serde_json::json!({ "url": url }))
-            .await
-    }
+    opengraph(url: &str) -> crate::models::OpenGraph = post("opengraph", &json!({ "url": url }));
 
+    /// `GET channels/{channel_id}/posts`.
+    channel_posts(channel_id: &str, query: &PostsQuery) -> PostList
+        = get_query("channels/{channel_id}/posts", &query.params());
+
+    /// `GET posts/{post_id}`.
+    get_post(post_id: &str) -> Post = get("posts/{post_id}");
+
+    /// `GET posts/{post_id}/thread`: the root and its replies, oldest first.
+    post_thread(post_id: &str, query: &ThreadQuery) -> PostList
+        = get_query("posts/{post_id}/thread", &query.params());
+
+    /// `GET users/{user_id}/teams/{team_id}/threads`.
+    user_threads(user_id: &str, team_id: &str, query: &ThreadsQuery) -> UserThreads
+        = get_query("users/{user_id}/teams/{team_id}/threads", &query.params());
+
+    /// `PUT users/{user_id}/teams/{team_id}/threads/{thread_id}/read/{millis}`:
+    /// marks the thread read up to `millis`.
+    mark_thread_read(user_id: &str, team_id: &str, thread_id: &str, millis: i64) -> UserThread
+        = put("users/{user_id}/teams/{team_id}/threads/{thread_id}/read/{millis}", &json!({}));
+
+    /// `PUT users/{user_id}/teams/{team_id}/threads/read`: marks every
+    /// followed thread in the team read.
+    mark_all_threads_read(user_id: &str, team_id: &str) -> ()
+        = put_ok("users/{user_id}/teams/{team_id}/threads/read", &json!({}));
+
+    /// `POST users/{user_id}/posts/{post_id}/reminder`: the system bot
+    /// reminds the user of the post at `target_time`, in Unix seconds.
+    set_post_reminder(user_id: &str, post_id: &str, target_time: i64) -> ()
+        = post_ok(
+            "users/{user_id}/posts/{post_id}/reminder",
+            &json!({ "target_time": target_time })
+        );
+
+    /// `POST notifications/test`: the system bot sends the user a direct
+    /// message that notifies on every device they are signed in on.
+    send_test_notification() -> () = post_ok("notifications/test", &json!({}));
+
+    /// `PUT users/{user_id}/teams/{team_id}/threads/{thread_id}/following`.
+    follow_thread(user_id: &str, team_id: &str, thread_id: &str) -> ()
+        = put_ok("users/{user_id}/teams/{team_id}/threads/{thread_id}/following", &json!({}));
+
+    /// `DELETE users/{user_id}/teams/{team_id}/threads/{thread_id}/following`.
+    unfollow_thread(user_id: &str, team_id: &str, thread_id: &str) -> ()
+        = delete_ok("users/{user_id}/teams/{team_id}/threads/{thread_id}/following");
+
+    /// `POST users/{user_id}/posts/{post_id}/ack`: acknowledges a post that
+    /// asked for it (#220).
+    acknowledge_post(user_id: &str, post_id: &str) -> PostAcknowledgement
+        = post("users/{user_id}/posts/{post_id}/ack", &json!({}));
+
+    /// `DELETE users/{user_id}/posts/{post_id}/ack`: takes an
+    /// acknowledgement back, which the server allows for a few minutes.
+    unacknowledge_post(user_id: &str, post_id: &str) -> ()
+        = delete_ok("users/{user_id}/posts/{post_id}/ack");
+
+    /// `POST posts/schedule`: sets a message to post at `scheduled_at`.
+    schedule_post(post: &ScheduledPost) -> ScheduledPost = post("posts/schedule", post);
+
+    /// `DELETE posts/schedule/{id}`.
+    delete_scheduled_post(id: &str) -> () = delete_ok("posts/schedule/{id}");
+
+    /// `POST posts`.
+    create_post(post: &NewPost) -> Post = post("posts", post);
+
+    /// `GET posts/{post_id}/edit_history`: the earlier versions of the
+    /// viewer's own post, each with the message it had then.
+    edit_history(post_id: &str) -> Vec<Post> = get("posts/{post_id}/edit_history");
+
+    /// `PUT posts/{post_id}/patch`.
+    patch_post(post_id: &str, patch: &PostPatch) -> Post = put("posts/{post_id}/patch", patch);
+
+    /// `GET posts/{post_id}/reveal`: a burn-on-read post's words for the
+    /// reader, with when it burns for them; starts their countdown.
+    reveal_post(post_id: &str) -> Post = get("posts/{post_id}/reveal");
+
+    /// `DELETE posts/{post_id}/burn`: burns a burn-on-read post now, for
+    /// the reader, or for everyone when the author asks.
+    burn_post(post_id: &str) -> () = delete_ok("posts/{post_id}/burn");
+
+    /// `DELETE posts/{post_id}`.
+    delete_post(post_id: &str) -> () = delete_ok("posts/{post_id}");
+
+    /// `POST channels/members/me/view`: marks `channel_id` read, and
+    /// `prev_channel_id` (the channel the user left, may be empty) too.
+    view_channel(channel_id: &str, prev_channel_id: &str) -> ChannelViewed
+        = post(
+            "channels/members/me/view",
+            &json!({
+                "channel_id": channel_id,
+                "prev_channel_id": prev_channel_id,
+                "collapsed_threads_supported": true,
+            })
+        );
+
+    /// `POST users/{user_id}/posts/{post_id}/set_unread`: marks the channel
+    /// (or, with Collapsed Reply Threads, the thread) unread from `post_id`.
+    set_post_unread(
+        user_id: &str,
+        post_id: &str,
+        collapsed_threads_supported: bool
+    ) -> ChannelUnreadAt
+        = post(
+            "users/{user_id}/posts/{post_id}/set_unread",
+            &json!({ "collapsed_threads_supported": collapsed_threads_supported })
+        );
+
+    /// `POST reactions`: adds `emoji_name` from `user_id` to `post_id`.
+    add_reaction(user_id: &str, post_id: &str, emoji_name: &str) -> Reaction
+        = post(
+            "reactions",
+            &json!({ "user_id": user_id, "post_id": post_id, "emoji_name": emoji_name })
+        );
+
+    /// `DELETE users/{user_id}/posts/{post_id}/reactions/{emoji_name}`.
+    remove_reaction(user_id: &str, post_id: &str, emoji_name: &str) -> ()
+        = delete_ok("users/{user_id}/posts/{post_id}/reactions/{emoji_name}");
+
+    /// `GET users/{user_id}/teams/{team_id}/drafts`. The server answers
+    /// `null` for none.
+    drafts(user_id: &str, team_id: &str) -> Vec<Draft>
+        = get_list("users/{user_id}/teams/{team_id}/drafts");
+}
+
+impl Client {
     /// `GET users/{user_id}/channels/{channel_id}/posts/unread`: the posts
     /// around the user's first unread one, for opening a channel there.
     pub async fn posts_around_unread(
@@ -323,7 +437,7 @@ impl Client {
         limit_before: u32,
         limit_after: u32,
         collapsed_threads: bool,
-    ) -> Result<PostList, ApiError> {
+    ) -> Result<PostList> {
         let mut query = vec![
             ("limit_before", limit_before.to_string()),
             ("limit_after", limit_after.to_string()),
@@ -338,96 +452,6 @@ impl Client {
         .await
     }
 
-    /// `GET channels/{channel_id}/posts`.
-    pub async fn channel_posts(
-        &self,
-        channel_id: &str,
-        query: &PostsQuery,
-    ) -> Result<PostList, ApiError> {
-        self.get_query(&format!("channels/{channel_id}/posts"), &query.params())
-            .await
-    }
-
-    /// `GET posts/{post_id}`.
-    pub async fn get_post(&self, post_id: &str) -> Result<Post, ApiError> {
-        self.get(&format!("posts/{post_id}")).await
-    }
-
-    /// `GET posts/{post_id}/thread`: the root and its replies, oldest first.
-    pub async fn post_thread(
-        &self,
-        post_id: &str,
-        query: &ThreadQuery,
-    ) -> Result<PostList, ApiError> {
-        self.get_query(&format!("posts/{post_id}/thread"), &query.params())
-            .await
-    }
-
-    /// `GET users/{user_id}/teams/{team_id}/threads`.
-    pub async fn user_threads(
-        &self,
-        user_id: &str,
-        team_id: &str,
-        query: &ThreadsQuery,
-    ) -> Result<UserThreads, ApiError> {
-        self.get_query(
-            &format!("users/{user_id}/teams/{team_id}/threads"),
-            &query.params(),
-        )
-        .await
-    }
-
-    /// `PUT users/{user_id}/teams/{team_id}/threads/{thread_id}/read/{millis}`:
-    /// marks the thread read up to `millis`.
-    pub async fn mark_thread_read(
-        &self,
-        user_id: &str,
-        team_id: &str,
-        thread_id: &str,
-        millis: i64,
-    ) -> Result<UserThread, ApiError> {
-        self.put(
-            &format!("users/{user_id}/teams/{team_id}/threads/{thread_id}/read/{millis}"),
-            &json!({}),
-        )
-        .await
-    }
-
-    /// `PUT users/{user_id}/teams/{team_id}/threads/read`: marks every
-    /// followed thread in the team read.
-    pub async fn mark_all_threads_read(
-        &self,
-        user_id: &str,
-        team_id: &str,
-    ) -> Result<(), ApiError> {
-        self.put_ok(
-            &format!("users/{user_id}/teams/{team_id}/threads/read"),
-            &json!({}),
-        )
-        .await
-    }
-
-    /// `POST users/{user_id}/posts/{post_id}/reminder`: the system bot
-    /// reminds the user of the post at `target_time`, in Unix seconds.
-    pub async fn set_post_reminder(
-        &self,
-        user_id: &str,
-        post_id: &str,
-        target_time: i64,
-    ) -> Result<(), ApiError> {
-        self.post_ok(
-            &format!("users/{user_id}/posts/{post_id}/reminder"),
-            &json!({ "target_time": target_time }),
-        )
-        .await
-    }
-
-    /// `POST notifications/test`: the system bot sends the user a direct
-    /// message that notifies on every device they are signed in on.
-    pub async fn send_test_notification(&self) -> Result<(), ApiError> {
-        self.post_ok("notifications/test", &json!({})).await
-    }
-
     /// `POST posts/{post_id}/actions/{action_id}`: presses an interactive
     /// message's button, or picks `selected_option` from its menu. The
     /// server passes the choice on to the integration. `cookie` is the
@@ -439,7 +463,7 @@ impl Client {
         action_id: &str,
         selected_option: Option<&str>,
         cookie: &str,
-    ) -> Result<PostActionResponse, ApiError> {
+    ) -> Result<PostActionResponse> {
         let mut body = serde_json::Map::new();
         if let Some(option) = selected_option {
             body.insert("selected_option".into(), json!(option));
@@ -461,18 +485,11 @@ impl Client {
     pub async fn submit_dialog(
         &self,
         submission: &SubmitDialogRequest,
-    ) -> Result<SubmitDialogResponse, ApiError> {
-        let body = serde_json::to_vec(submission).map_err(|e| ApiError::Decode(e.to_string()))?;
-        let response = self
-            .send(Method::POST, "actions/dialogs/submit", &[], Some(body))
+    ) -> Result<SubmitDialogResponse> {
+        let answer = self
+            .post_maybe::<_, Option<_>>("actions/dialogs/submit", submission)
             .await?;
-        let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
-        if bytes.iter().all(u8::is_ascii_whitespace) {
-            return Ok(SubmitDialogResponse::default());
-        }
-        serde_json::from_slice::<Option<SubmitDialogResponse>>(&bytes)
-            .map(Option::unwrap_or_default)
-            .map_err(|e| ApiError::Decode(e.to_string()))
+        Ok(answer.flatten().unwrap_or_default())
     }
 
     /// `POST actions/dialogs/lookup` (Mattermost 11): a dynamic select's
@@ -482,86 +499,21 @@ impl Client {
     pub async fn lookup_dialog(
         &self,
         submission: &SubmitDialogRequest,
-    ) -> Result<Vec<PostActionOption>, ApiError> {
+    ) -> Result<Vec<PostActionOption>> {
         #[derive(serde::Deserialize)]
         struct Items {
             #[serde(default)]
             items: Option<Vec<PostActionOption>>,
         }
-        let body = serde_json::to_vec(submission).map_err(|e| ApiError::Decode(e.to_string()))?;
-        let response = self
-            .send(Method::POST, "actions/dialogs/lookup", &[], Some(body))
+        let answer: Option<Items> = self
+            .post_maybe("actions/dialogs/lookup", submission)
             .await?;
-        let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
-        if bytes.iter().all(u8::is_ascii_whitespace) {
-            return Ok(Vec::new());
-        }
-        serde_json::from_slice::<Items>(&bytes)
-            .map(|items| items.items.unwrap_or_default())
-            .map_err(|e| ApiError::Decode(e.to_string()))
-    }
-
-    /// `PUT users/{user_id}/teams/{team_id}/threads/{thread_id}/following`.
-    pub async fn follow_thread(
-        &self,
-        user_id: &str,
-        team_id: &str,
-        thread_id: &str,
-    ) -> Result<(), ApiError> {
-        self.put_ok(
-            &format!("users/{user_id}/teams/{team_id}/threads/{thread_id}/following"),
-            &json!({}),
-        )
-        .await
-    }
-
-    /// `DELETE users/{user_id}/teams/{team_id}/threads/{thread_id}/following`.
-    pub async fn unfollow_thread(
-        &self,
-        user_id: &str,
-        team_id: &str,
-        thread_id: &str,
-    ) -> Result<(), ApiError> {
-        self.delete_ok(&format!(
-            "users/{user_id}/teams/{team_id}/threads/{thread_id}/following"
-        ))
-        .await
-    }
-
-    /// `POST users/{user_id}/posts/{post_id}/ack`: acknowledges a post that
-    /// asked for it (#220).
-    pub async fn acknowledge_post(
-        &self,
-        user_id: &str,
-        post_id: &str,
-    ) -> Result<PostAcknowledgement, ApiError> {
-        self.post(&format!("users/{user_id}/posts/{post_id}/ack"), &json!({}))
-            .await
-    }
-
-    /// `DELETE users/{user_id}/posts/{post_id}/ack`: takes an
-    /// acknowledgement back, which the server allows for a few minutes.
-    pub async fn unacknowledge_post(&self, user_id: &str, post_id: &str) -> Result<(), ApiError> {
-        self.delete_ok(&format!("users/{user_id}/posts/{post_id}/ack"))
-            .await
-    }
-
-    /// `POST posts/schedule`: sets a message to post at `scheduled_at`.
-    pub async fn schedule_post(&self, post: &ScheduledPost) -> Result<ScheduledPost, ApiError> {
-        self.post("posts/schedule", post).await
+        Ok(answer.and_then(|answer| answer.items).unwrap_or_default())
     }
 
     /// `PUT posts/schedule/{id}`: changes a scheduled message.
-    pub async fn update_scheduled_post(
-        &self,
-        post: &ScheduledPost,
-    ) -> Result<ScheduledPost, ApiError> {
+    pub async fn update_scheduled_post(&self, post: &ScheduledPost) -> Result<ScheduledPost> {
         self.put(&format!("posts/schedule/{}", post.id), post).await
-    }
-
-    /// `DELETE posts/schedule/{id}`.
-    pub async fn delete_scheduled_post(&self, id: &str) -> Result<(), ApiError> {
-        self.delete_ok(&format!("posts/schedule/{id}")).await
     }
 
     /// `GET posts/scheduled/team/{team_id}?includeDirectChannels=true`: the
@@ -572,7 +524,7 @@ impl Client {
         &self,
         team_id: &str,
         direct_channels: bool,
-    ) -> Result<Vec<ScheduledPost>, ApiError> {
+    ) -> Result<Vec<ScheduledPost>> {
         let lists: HashMap<String, Option<Vec<ScheduledPost>>> = self
             .get_query(
                 &format!("posts/scheduled/team/{team_id}"),
@@ -582,131 +534,22 @@ impl Client {
         Ok(lists.into_values().flatten().flatten().collect())
     }
 
-    /// `POST posts`.
-    pub async fn create_post(&self, post: &NewPost) -> Result<Post, ApiError> {
-        self.post("posts", post).await
-    }
-
-    /// `GET posts/{post_id}/edit_history`: the earlier versions of the
-    /// viewer's own post, each with the message it had then.
-    pub async fn edit_history(&self, post_id: &str) -> Result<Vec<Post>, ApiError> {
-        self.get(&format!("posts/{post_id}/edit_history")).await
-    }
-
-    /// `PUT posts/{post_id}/patch`.
-    pub async fn patch_post(&self, post_id: &str, patch: &PostPatch) -> Result<Post, ApiError> {
-        self.put(&format!("posts/{post_id}/patch"), patch).await
-    }
-
-    /// `GET posts/{post_id}/reveal`: a burn-on-read post's words for the
-    /// reader, with when it burns for them; starts their countdown.
-    pub async fn reveal_post(&self, post_id: &str) -> Result<Post, ApiError> {
-        self.get(&format!("posts/{post_id}/reveal")).await
-    }
-
-    /// `DELETE posts/{post_id}/burn`: burns a burn-on-read post now, for
-    /// the reader, or for everyone when the author asks.
-    pub async fn burn_post(&self, post_id: &str) -> Result<(), ApiError> {
-        self.delete_ok(&format!("posts/{post_id}/burn")).await
-    }
-
-    /// `DELETE posts/{post_id}`.
-    pub async fn delete_post(&self, post_id: &str) -> Result<(), ApiError> {
-        self.delete_ok(&format!("posts/{post_id}")).await
-    }
-
-    /// `POST channels/members/me/view`: marks `channel_id` read, and
-    /// `prev_channel_id` (the channel the user left, may be empty) too.
-    pub async fn view_channel(
-        &self,
-        channel_id: &str,
-        prev_channel_id: &str,
-    ) -> Result<ChannelViewed, ApiError> {
-        self.post(
-            "channels/members/me/view",
-            &json!({
-                "channel_id": channel_id,
-                "prev_channel_id": prev_channel_id,
-                "collapsed_threads_supported": true,
-            }),
-        )
-        .await
-    }
-
-    /// `POST users/{user_id}/posts/{post_id}/set_unread`: marks the channel
-    /// (or, with Collapsed Reply Threads, the thread) unread from `post_id`.
-    pub async fn set_post_unread(
-        &self,
-        user_id: &str,
-        post_id: &str,
-        collapsed_threads_supported: bool,
-    ) -> Result<ChannelUnreadAt, ApiError> {
-        self.post(
-            &format!("users/{user_id}/posts/{post_id}/set_unread"),
-            &json!({ "collapsed_threads_supported": collapsed_threads_supported }),
-        )
-        .await
-    }
-
-    /// `POST reactions`: adds `emoji_name` from `user_id` to `post_id`.
-    pub async fn add_reaction(
-        &self,
-        user_id: &str,
-        post_id: &str,
-        emoji_name: &str,
-    ) -> Result<Reaction, ApiError> {
-        self.post(
-            "reactions",
-            &json!({ "user_id": user_id, "post_id": post_id, "emoji_name": emoji_name }),
-        )
-        .await
-    }
-
-    /// `DELETE users/{user_id}/posts/{post_id}/reactions/{emoji_name}`.
-    pub async fn remove_reaction(
-        &self,
-        user_id: &str,
-        post_id: &str,
-        emoji_name: &str,
-    ) -> Result<(), ApiError> {
-        self.delete_ok(&format!(
-            "users/{user_id}/posts/{post_id}/reactions/{emoji_name}"
-        ))
-        .await
-    }
-
     /// `POST drafts`: creates or replaces the draft for its channel and root.
     /// Only when the server allows synced drafts.
-    pub async fn save_draft(&self, draft: &Draft) -> Result<Draft, ApiError> {
-        let body = serde_json::to_vec(draft).map_err(|e| ApiError::Decode(e.to_string()))?;
-        let response = self
-            .send_with(
-                Method::POST,
-                "drafts",
-                &[],
-                Some(body),
-                &self.connection_header(),
-            )
-            .await?;
-        let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
-        serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
-    }
-
-    /// `GET users/{user_id}/teams/{team_id}/drafts`. The server answers
-    /// `null` for none.
-    pub async fn drafts(&self, user_id: &str, team_id: &str) -> Result<Vec<Draft>, ApiError> {
-        self.get::<Option<Vec<Draft>>>(&format!("users/{user_id}/teams/{team_id}/drafts"))
-            .await
-            .map(Option::unwrap_or_default)
+    pub async fn save_draft(&self, draft: &Draft) -> Result<Draft> {
+        let url = self.api_url("drafts")?;
+        self.json_at(
+            Method::POST,
+            url,
+            &[],
+            Some(draft),
+            &self.connection_header(),
+        )
+        .await
     }
 
     /// `DELETE users/{user_id}/channels/{channel_id}/drafts[/{root_id}]`.
-    pub async fn delete_draft(
-        &self,
-        user_id: &str,
-        channel_id: &str,
-        root_id: &str,
-    ) -> Result<(), ApiError> {
+    pub async fn delete_draft(&self, user_id: &str, channel_id: &str, root_id: &str) -> Result<()> {
         let mut path = format!("users/{user_id}/channels/{channel_id}/drafts");
         if !root_id.is_empty() {
             path.push('/');

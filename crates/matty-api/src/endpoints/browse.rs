@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::paged;
 use crate::{
-    ApiError, Client,
+    Client, Result,
     models::{
         Channel, ChannelMember, PostList, Reaction, SearchResults, Team, User, UserAutocomplete,
     },
@@ -142,310 +142,210 @@ impl SearchQuery {
     }
 }
 
-impl Client {
+endpoints! {
     /// `POST teams/{team_id}/posts/search`.
-    pub async fn search_posts(
-        &self,
-        team_id: &str,
-        query: &SearchQuery,
-    ) -> Result<SearchResults, ApiError> {
-        self.post(&format!("teams/{team_id}/posts/search"), query)
-            .await
-    }
+    search_posts(team_id: &str, query: &SearchQuery) -> SearchResults
+        = post("teams/{team_id}/posts/search", query);
 
     /// `POST teams/{team_id}/files/search`: files whose name or content
     /// match, with the same modifiers as a post search (#207).
-    pub async fn search_files(
-        &self,
-        team_id: &str,
-        query: &SearchQuery,
-    ) -> Result<crate::models::FileInfoList, ApiError> {
-        self.post(&format!("teams/{team_id}/files/search"), query)
-            .await
-    }
+    search_files(team_id: &str, query: &SearchQuery) -> crate::models::FileInfoList
+        = post("teams/{team_id}/files/search", query);
 
     /// `POST posts/search`: a search across every team the user is on,
     /// as the web app's All teams.
-    pub async fn search_posts_everywhere(
-        &self,
-        query: &SearchQuery,
-    ) -> Result<SearchResults, ApiError> {
-        self.post("posts/search", query).await
-    }
+    search_posts_everywhere(query: &SearchQuery) -> SearchResults = post("posts/search", query);
 
     /// `POST files/search`: files in every team the user is on.
-    pub async fn search_files_everywhere(
-        &self,
-        query: &SearchQuery,
-    ) -> Result<crate::models::FileInfoList, ApiError> {
-        self.post("files/search", query).await
-    }
+    search_files_everywhere(query: &SearchQuery) -> crate::models::FileInfoList
+        = post("files/search", query);
 
     /// `GET users/{user_id}/posts/flagged`: saved posts, newest first,
     /// across all teams.
-    pub async fn saved_posts(
-        &self,
-        user_id: &str,
-        page: u32,
-        per_page: u32,
-    ) -> Result<PostList, ApiError> {
-        self.get_query(
-            &format!("users/{user_id}/posts/flagged"),
-            &paged(page, per_page),
-        )
-        .await
-    }
+    saved_posts(user_id: &str, page: u32, per_page: u32) -> PostList
+        = get_query("users/{user_id}/posts/flagged", &paged(page, per_page));
 
     /// `GET channels/{channel_id}/pinned`.
-    pub async fn pinned_posts(&self, channel_id: &str) -> Result<PostList, ApiError> {
-        self.get(&format!("channels/{channel_id}/pinned")).await
-    }
+    pinned_posts(channel_id: &str) -> PostList = get("channels/{channel_id}/pinned");
 
     /// `POST posts/{post_id}/pin`.
-    pub async fn pin_post(&self, post_id: &str) -> Result<(), ApiError> {
-        self.post_ok(&format!("posts/{post_id}/pin"), &json!({}))
-            .await
-    }
+    pin_post(post_id: &str) -> () = post_ok("posts/{post_id}/pin", &json!({}));
 
     /// `POST posts/{post_id}/move`: moves the post's thread, root and
     /// replies, to `channel_id` (Move Thread, licensed servers only).
-    pub async fn move_thread(&self, post_id: &str, channel_id: &str) -> Result<(), ApiError> {
-        self.post_ok(
-            &format!("posts/{post_id}/move"),
-            &json!({ "channel_id": channel_id }),
-        )
-        .await
-    }
+    move_thread(post_id: &str, channel_id: &str) -> ()
+        = post_ok("posts/{post_id}/move", &json!({ "channel_id": channel_id }));
 
+    /// `GET content_flagging/flag/config`: the reasons to pick from, and
+    /// whether a comment is required.
+    flag_config() -> crate::models::FlagConfig = get("content_flagging/flag/config");
+
+    /// `POST content_flagging/post/{post_id}/flag`: reports the post to
+    /// the team's content reviewers (Quarantine for Review).
+    flag_post(post_id: &str, reason: &str, comment: &str) -> ()
+        = post_ok(
+            "content_flagging/post/{post_id}/flag",
+            &json!({ "reason": reason, "comment": comment })
+        );
+
+    /// `POST posts/{post_id}/unpin`.
+    unpin_post(post_id: &str) -> () = post_ok("posts/{post_id}/unpin", &json!({}));
+
+    /// `GET posts/{post_id}/reactions`. The server answers `null` for none.
+    post_reactions(post_id: &str) -> Vec<Reaction> = get_list("posts/{post_id}/reactions");
+
+    /// `GET teams/{team_id}/channels`: one page of the team's public
+    /// channels, for browsing.
+    public_channels(team_id: &str, page: u32, per_page: u32) -> Vec<Channel>
+        = get_query("teams/{team_id}/channels", &paged(page, per_page));
+
+    /// `POST channels/stats/member_count`: member counts by channel id.
+    channel_member_counts(channel_ids: &[String]) -> std::collections::HashMap<String, i64>
+        = post("channels/stats/member_count", channel_ids);
+
+    /// `PUT users/{user_id}/patch`: changes the user's names, nickname,
+    /// position or username, and returns the updated user.
+    patch_profile(user_id: &str, patch: &ProfilePatch) -> crate::models::User
+        = put("users/{user_id}/patch", patch);
+
+    /// `PUT channels/{channel_id}/patch`: renames a channel or changes its
+    /// header or purpose.
+    patch_channel(channel_id: &str, patch: &ChannelPatch) -> Channel
+        = put("channels/{channel_id}/patch", patch);
+
+    /// `DELETE channels/{channel_id}`: archives the channel. Its posts stay
+    /// on the server.
+    archive_channel(channel_id: &str) -> () = delete_ok("channels/{channel_id}");
+
+    /// `GET teams/{team_id}/channels/deleted`: the team's archived public
+    /// channels, and the private ones the user is in.
+    archived_channels(team_id: &str, page: u32, per_page: u32) -> Vec<Channel>
+        = get_query("teams/{team_id}/channels/deleted", &paged(page, per_page));
+
+    /// `POST channels/{channel_id}/restore`: unarchives the channel.
+    restore_channel(channel_id: &str) -> Channel
+        = post("channels/{channel_id}/restore", &json!({}));
+
+    /// `GET channels/{channel_id}/common_teams`: the teams everyone in a
+    /// group message is in, where it may become a channel.
+    common_teams(channel_id: &str) -> Vec<Team> = get("channels/{channel_id}/common_teams");
+
+    /// `POST channels/{channel_id}/convert_to_channel`: turns a group
+    /// message into a private channel in `team_id`, named `name` (the URL
+    /// handle) and `display_name`. Everyone in it stays, with its history.
+    convert_group_to_channel(
+        channel_id: &str,
+        team_id: &str,
+        name: &str,
+        display_name: &str
+    ) -> Channel
+        = post(
+            "channels/{channel_id}/convert_to_channel?team_id={team_id}",
+            &json!({
+                "channel_id": channel_id,
+                "team_id": team_id,
+                "name": name,
+                "display_name": display_name,
+            })
+        );
+
+    /// `PUT channels/{channel_id}/members/{user_id}/notify_props`: changes
+    /// these of the user's notification properties for the channel.
+    update_channel_notify_props(
+        channel_id: &str,
+        user_id: &str,
+        props: &std::collections::HashMap<String, String>
+    ) -> ()
+        = put_ok("channels/{channel_id}/members/{user_id}/notify_props", props);
+
+    /// `POST channels`: creates a public (`O`) or private (`P`) channel the
+    /// user is then a member of.
+    create_channel(channel: &NewChannel) -> Channel = post("channels", channel);
+
+    /// `GET users?in_team=&active=true`: one page of a team's people, for
+    /// starting a direct message.
+    team_users(team_id: &str, page: u32, per_page: u32) -> Vec<User>
+        = page_of("users", &[("in_team", team_id), ("active", "true")], page, per_page);
+
+    /// `GET users?in_team=&team_roles=team_admin`: one page of a team's
+    /// admins, for the Team Admin tag on profile cards.
+    team_admin_users(team_id: &str, page: u32, per_page: u32) -> Vec<User>
+        = page_of("users", &[("in_team", team_id), ("team_roles", "team_admin")], page, per_page);
+
+    /// `GET users?active=true`: one page of everyone active on the server,
+    /// for starting a direct message where any two people may talk.
+    active_users(page: u32, per_page: u32) -> Vec<User>
+        = page_of("users", &[("active", "true")], page, per_page);
+
+    /// `POST teams/{team_id}/channels/search`: public channels whose name
+    /// matches `term`.
+    search_channels(team_id: &str, term: &str) -> Vec<Channel>
+        = post("teams/{team_id}/channels/search", &json!({ "term": term }));
+
+    /// `GET teams/{team_id}/channels/autocomplete`: channels for `~name`.
+    autocomplete_channels(team_id: &str, name: &str) -> Vec<Channel>
+        = get_query("teams/{team_id}/channels/autocomplete", &[("name", name.to_owned())]);
+
+    /// `POST channels/{channel_id}/members`: joins a public channel, or adds
+    /// someone to a channel.
+    add_channel_member(channel_id: &str, user_id: &str) -> ChannelMember
+        = post("channels/{channel_id}/members", &json!({ "user_id": user_id }));
+
+    /// `DELETE channels/{channel_id}/members/{user_id}`: leaves a channel,
+    /// or removes someone from it.
+    remove_channel_member(channel_id: &str, user_id: &str) -> ()
+        = delete_ok("channels/{channel_id}/members/{user_id}");
+
+    /// `GET users?in_channel=`: one page of a channel's active members,
+    /// its admins first (#208).
+    channel_users(channel_id: &str, page: u32, per_page: u32) -> Vec<User>
+        = page_of(
+            "users",
+            &[("in_channel", channel_id), ("active", "true"), ("sort", "admin")],
+            page,
+            per_page
+        );
+
+    /// `GET channels/{channel_id}/members`: one page of a channel's
+    /// memberships, which carry each member's roles (#208).
+    channel_members(channel_id: &str, page: u32, per_page: u32) -> Vec<ChannelMember>
+        = get_query("channels/{channel_id}/members", &paged(page, per_page));
+
+    /// `PUT channels/{channel_id}/members/{user_id}/schemeRoles`: makes a
+    /// member a channel admin, or a plain member again (#208).
+    set_channel_admin(channel_id: &str, user_id: &str, admin: bool) -> ()
+        = put_ok(
+            "channels/{channel_id}/members/{user_id}/schemeRoles",
+            &json!({ "scheme_admin": admin, "scheme_user": true })
+        );
+
+    /// `POST channels/direct`: the direct message channel between two users,
+    /// created if needed. Pass the same id twice for a self-DM.
+    direct_channel(user_id: &str, other_id: &str) -> Channel
+        = post("channels/direct", &[user_id, other_id]);
+
+    /// `POST channels/group`: the group message channel of 3 to 8 users,
+    /// including the caller, created if needed.
+    group_channel(user_ids: &[String]) -> Channel = post("channels/group", user_ids);
+}
+
+impl Client {
     /// `GET content_flagging/team/{team_id}/status`: whether people may
     /// report messages in the team's channels for review.
-    pub async fn content_flagging_on(&self, team_id: &str) -> Result<bool, ApiError> {
+    pub async fn content_flagging_on(&self, team_id: &str) -> Result<bool> {
         let status: Value = self
             .get(&format!("content_flagging/team/{team_id}/status"))
             .await?;
         Ok(status["enabled"].as_bool().unwrap_or(false))
     }
 
-    /// `GET content_flagging/flag/config`: the reasons to pick from, and
-    /// whether a comment is required.
-    pub async fn flag_config(&self) -> Result<crate::models::FlagConfig, ApiError> {
-        self.get("content_flagging/flag/config").await
-    }
-
-    /// `POST content_flagging/post/{post_id}/flag`: reports the post to
-    /// the team's content reviewers (Quarantine for Review).
-    pub async fn flag_post(
-        &self,
-        post_id: &str,
-        reason: &str,
-        comment: &str,
-    ) -> Result<(), ApiError> {
-        self.post_ok(
-            &format!("content_flagging/post/{post_id}/flag"),
-            &json!({ "reason": reason, "comment": comment }),
-        )
-        .await
-    }
-
-    /// `POST posts/{post_id}/unpin`.
-    pub async fn unpin_post(&self, post_id: &str) -> Result<(), ApiError> {
-        self.post_ok(&format!("posts/{post_id}/unpin"), &json!({}))
-            .await
-    }
-
-    /// `GET posts/{post_id}/reactions`. The server answers `null` for none.
-    pub async fn post_reactions(&self, post_id: &str) -> Result<Vec<Reaction>, ApiError> {
-        self.get::<Option<Vec<Reaction>>>(&format!("posts/{post_id}/reactions"))
-            .await
-            .map(Option::unwrap_or_default)
-    }
-
-    /// `GET teams/{team_id}/channels`: one page of the team's public
-    /// channels, for browsing.
-    pub async fn public_channels(
-        &self,
-        team_id: &str,
-        page: u32,
-        per_page: u32,
-    ) -> Result<Vec<Channel>, ApiError> {
-        self.get_query(&format!("teams/{team_id}/channels"), &paged(page, per_page))
-            .await
-    }
-
-    /// `POST channels/stats/member_count`: member counts by channel id.
-    pub async fn channel_member_counts(
-        &self,
-        channel_ids: &[String],
-    ) -> Result<std::collections::HashMap<String, i64>, ApiError> {
-        self.post("channels/stats/member_count", channel_ids).await
-    }
-
-    /// `PUT users/{user_id}/patch`: changes the user's names, nickname,
-    /// position or username, and returns the updated user.
-    pub async fn patch_profile(
-        &self,
-        user_id: &str,
-        patch: &ProfilePatch,
-    ) -> Result<crate::models::User, ApiError> {
-        self.put(&format!("users/{user_id}/patch"), patch).await
-    }
-
-    /// `PUT channels/{channel_id}/patch`: renames a channel or changes its
-    /// header or purpose.
-    pub async fn patch_channel(
-        &self,
-        channel_id: &str,
-        patch: &ChannelPatch,
-    ) -> Result<Channel, ApiError> {
-        self.put(&format!("channels/{channel_id}/patch"), patch)
-            .await
-    }
-
-    /// `DELETE channels/{channel_id}`: archives the channel. Its posts stay
-    /// on the server.
-    pub async fn archive_channel(&self, channel_id: &str) -> Result<(), ApiError> {
-        self.delete_ok(&format!("channels/{channel_id}")).await
-    }
-
-    /// `GET teams/{team_id}/channels/deleted`: the team's archived public
-    /// channels, and the private ones the user is in.
-    pub async fn archived_channels(
-        &self,
-        team_id: &str,
-        page: u32,
-        per_page: u32,
-    ) -> Result<Vec<Channel>, ApiError> {
-        self.get_query(
-            &format!("teams/{team_id}/channels/deleted"),
-            &paged(page, per_page),
-        )
-        .await
-    }
-
-    /// `POST channels/{channel_id}/restore`: unarchives the channel.
-    pub async fn restore_channel(&self, channel_id: &str) -> Result<Channel, ApiError> {
-        self.post(
-            &format!("channels/{channel_id}/restore"),
-            &serde_json::json!({}),
-        )
-        .await
-    }
-
-    /// `GET channels/{channel_id}/common_teams`: the teams everyone in a
-    /// group message is in, where it may become a channel.
-    pub async fn common_teams(&self, channel_id: &str) -> Result<Vec<Team>, ApiError> {
-        self.get(&format!("channels/{channel_id}/common_teams"))
-            .await
-    }
-
-    /// `POST channels/{channel_id}/convert_to_channel`: turns a group
-    /// message into a private channel in `team_id`, named `name` (the URL
-    /// handle) and `display_name`. Everyone in it stays, with its history.
-    pub async fn convert_group_to_channel(
-        &self,
-        channel_id: &str,
-        team_id: &str,
-        name: &str,
-        display_name: &str,
-    ) -> Result<Channel, ApiError> {
-        self.post(
-            &format!("channels/{channel_id}/convert_to_channel?team_id={team_id}"),
-            &json!({
-                "channel_id": channel_id,
-                "team_id": team_id,
-                "name": name,
-                "display_name": display_name,
-            }),
-        )
-        .await
-    }
-
     /// `PUT channels/{channel_id}/privacy`: makes a public channel private
     /// (`private`) or a private one public.
-    pub async fn set_channel_privacy(
-        &self,
-        channel_id: &str,
-        private: bool,
-    ) -> Result<Channel, ApiError> {
+    pub async fn set_channel_privacy(&self, channel_id: &str, private: bool) -> Result<Channel> {
         let privacy = if private { "P" } else { "O" };
         self.put(
             &format!("channels/{channel_id}/privacy"),
             &json!({ "privacy": privacy }),
-        )
-        .await
-    }
-
-    /// `PUT channels/{channel_id}/members/{user_id}/notify_props`: changes
-    /// these of the user's notification properties for the channel.
-    pub async fn update_channel_notify_props(
-        &self,
-        channel_id: &str,
-        user_id: &str,
-        props: &std::collections::HashMap<String, String>,
-    ) -> Result<(), ApiError> {
-        self.put_ok(
-            &format!("channels/{channel_id}/members/{user_id}/notify_props"),
-            props,
-        )
-        .await
-    }
-
-    /// `POST channels`: creates a public (`O`) or private (`P`) channel the
-    /// user is then a member of.
-    pub async fn create_channel(&self, channel: &NewChannel) -> Result<Channel, ApiError> {
-        self.post("channels", channel).await
-    }
-
-    /// `GET users?in_team=&active=true`: one page of a team's people, for
-    /// starting a direct message.
-    pub async fn team_users(
-        &self,
-        team_id: &str,
-        page: u32,
-        per_page: u32,
-    ) -> Result<Vec<User>, ApiError> {
-        self.get_query(
-            "users",
-            &[
-                ("in_team", team_id.to_owned()),
-                ("active", "true".to_owned()),
-                ("page", page.to_string()),
-                ("per_page", per_page.to_string()),
-            ],
-        )
-        .await
-    }
-
-    /// `GET users?in_team=&team_roles=team_admin`: one page of a team's
-    /// admins, for the Team Admin tag on profile cards.
-    pub async fn team_admin_users(
-        &self,
-        team_id: &str,
-        page: u32,
-        per_page: u32,
-    ) -> Result<Vec<User>, ApiError> {
-        self.get_query(
-            "users",
-            &[
-                ("in_team", team_id.to_owned()),
-                ("team_roles", "team_admin".to_owned()),
-                ("page", page.to_string()),
-                ("per_page", per_page.to_string()),
-            ],
-        )
-        .await
-    }
-
-    /// `GET users?active=true`: one page of everyone active on the server,
-    /// for starting a direct message where any two people may talk.
-    pub async fn active_users(&self, page: u32, per_page: u32) -> Result<Vec<User>, ApiError> {
-        self.get_query(
-            "users",
-            &[
-                ("active", "true".to_owned()),
-                ("page", page.to_string()),
-                ("per_page", per_page.to_string()),
-            ],
         )
         .await
     }
@@ -459,17 +359,12 @@ impl Client {
         group_constrained: bool,
         page: u32,
         per_page: u32,
-    ) -> Result<Vec<User>, ApiError> {
-        let mut query = vec![
-            ("not_in_team", team_id.to_owned()),
-            ("active", "true".to_owned()),
-            ("page", page.to_string()),
-            ("per_page", per_page.to_string()),
-        ];
+    ) -> Result<Vec<User>> {
+        let mut filters = vec![("not_in_team", team_id), ("active", "true")];
         if group_constrained {
-            query.push(("group_constrained", "true".to_owned()));
+            filters.push(("group_constrained", "true"));
         }
-        self.get_query("users", &query).await
+        self.page_of("users", &filters, page, per_page).await
     }
 
     /// `GET users?in_team=&not_in_channel=`: the team's people who are not
@@ -482,133 +377,16 @@ impl Client {
         group_constrained: bool,
         page: u32,
         per_page: u32,
-    ) -> Result<Vec<User>, ApiError> {
-        let mut query = vec![
-            ("in_team", team_id.to_owned()),
-            ("not_in_channel", channel_id.to_owned()),
-            ("active", "true".to_owned()),
-            ("page", page.to_string()),
-            ("per_page", per_page.to_string()),
+    ) -> Result<Vec<User>> {
+        let mut filters = vec![
+            ("in_team", team_id),
+            ("not_in_channel", channel_id),
+            ("active", "true"),
         ];
         if group_constrained {
-            query.push(("group_constrained", "true".to_owned()));
+            filters.push(("group_constrained", "true"));
         }
-        self.get_query("users", &query).await
-    }
-
-    /// `POST teams/{team_id}/channels/search`: public channels whose name
-    /// matches `term`.
-    pub async fn search_channels(
-        &self,
-        team_id: &str,
-        term: &str,
-    ) -> Result<Vec<Channel>, ApiError> {
-        self.post(
-            &format!("teams/{team_id}/channels/search"),
-            &json!({ "term": term }),
-        )
-        .await
-    }
-
-    /// `GET teams/{team_id}/channels/autocomplete`: channels for `~name`.
-    pub async fn autocomplete_channels(
-        &self,
-        team_id: &str,
-        name: &str,
-    ) -> Result<Vec<Channel>, ApiError> {
-        self.get_query(
-            &format!("teams/{team_id}/channels/autocomplete"),
-            &[("name", name.to_owned())],
-        )
-        .await
-    }
-
-    /// `POST channels/{channel_id}/members`: joins a public channel, or adds
-    /// someone to a channel.
-    pub async fn add_channel_member(
-        &self,
-        channel_id: &str,
-        user_id: &str,
-    ) -> Result<ChannelMember, ApiError> {
-        self.post(
-            &format!("channels/{channel_id}/members"),
-            &json!({ "user_id": user_id }),
-        )
-        .await
-    }
-
-    /// `DELETE channels/{channel_id}/members/{user_id}`: leaves a channel,
-    /// or removes someone from it.
-    pub async fn remove_channel_member(
-        &self,
-        channel_id: &str,
-        user_id: &str,
-    ) -> Result<(), ApiError> {
-        self.delete_ok(&format!("channels/{channel_id}/members/{user_id}"))
-            .await
-    }
-
-    /// `GET users?in_channel=`: one page of a channel's active members,
-    /// its admins first (#208).
-    pub async fn channel_users(
-        &self,
-        channel_id: &str,
-        page: u32,
-        per_page: u32,
-    ) -> Result<Vec<User>, ApiError> {
-        self.get_query(
-            "users",
-            &[
-                ("in_channel", channel_id.to_owned()),
-                ("active", "true".to_owned()),
-                ("sort", "admin".to_owned()),
-                ("page", page.to_string()),
-                ("per_page", per_page.to_string()),
-            ],
-        )
-        .await
-    }
-
-    /// `GET channels/{channel_id}/members`: one page of a channel's
-    /// memberships, which carry each member's roles (#208).
-    pub async fn channel_members(
-        &self,
-        channel_id: &str,
-        page: u32,
-        per_page: u32,
-    ) -> Result<Vec<ChannelMember>, ApiError> {
-        self.get_query(
-            &format!("channels/{channel_id}/members"),
-            &paged(page, per_page),
-        )
-        .await
-    }
-
-    /// `PUT channels/{channel_id}/members/{user_id}/schemeRoles`: makes a
-    /// member a channel admin, or a plain member again (#208).
-    pub async fn set_channel_admin(
-        &self,
-        channel_id: &str,
-        user_id: &str,
-        admin: bool,
-    ) -> Result<(), ApiError> {
-        self.put_ok(
-            &format!("channels/{channel_id}/members/{user_id}/schemeRoles"),
-            &json!({ "scheme_admin": admin, "scheme_user": true }),
-        )
-        .await
-    }
-
-    /// `POST channels/direct`: the direct message channel between two users,
-    /// created if needed. Pass the same id twice for a self-DM.
-    pub async fn direct_channel(&self, user_id: &str, other_id: &str) -> Result<Channel, ApiError> {
-        self.post("channels/direct", &[user_id, other_id]).await
-    }
-
-    /// `POST channels/group`: the group message channel of 3 to 8 users,
-    /// including the caller, created if needed.
-    pub async fn group_channel(&self, user_ids: &[String]) -> Result<Channel, ApiError> {
-        self.post("channels/group", user_ids).await
+        self.page_of("users", &filters, page, per_page).await
     }
 
     /// `GET users/autocomplete`: users for `@name`, those in `channel_id`
@@ -618,7 +396,7 @@ impl Client {
         name: &str,
         team_id: Option<&str>,
         channel_id: Option<&str>,
-    ) -> Result<UserAutocomplete, ApiError> {
+    ) -> Result<UserAutocomplete> {
         let mut query = vec![("name", name.to_owned())];
         if let Some(team) = team_id {
             query.push(("in_team", team.to_owned()));

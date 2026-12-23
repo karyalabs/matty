@@ -463,7 +463,8 @@ impl WindowHost for MainWindow {
                 self.also_from = Some(view.downgrade());
                 let switcher = self.switcher.clone();
                 window.on_next_frame(move |window, cx| {
-                    switcher.update(cx, |switcher, cx| switcher.open_also_send(here, window, cx));
+                    let pick = crate::switcher::Pick::AlsoSend(here);
+                    switcher.update(cx, |switcher, cx| switcher.open_to(pick, window, cx));
                 });
             }
             ChannelEvent::AlsoSend {

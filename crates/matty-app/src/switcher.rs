@@ -47,36 +47,13 @@ pub enum SwitcherEvent {
     Search(SharedString),
     /// The user chose "Create channel …" with the typed name (#1658).
     CreateChannel(SharedString),
-    /// The user picked where to forward `post` (#213).
-    Forward {
-        post: SharedString,
-        channel: SharedString,
-    },
+    /// The user picked the channel the switcher was opened to ask for.
+    Picked { pick: Pick, channel: SharedString },
     /// The user picked a channel on another saved server, by its key on
     /// the rail, to forward `post` to as a quote (#1679).
     ForwardToServer {
         post: SharedString,
         server: SharedString,
-        channel: SharedString,
-    },
-    /// The user picked where to move `post`'s thread.
-    MoveThread {
-        post: SharedString,
-        channel: SharedString,
-    },
-    /// The user picked where their own message `post` goes (#1794).
-    MoveMine {
-        post: SharedString,
-        channel: SharedString,
-    },
-    /// The user picked where to move the draft now in `from` (#1588).
-    MoveDraft {
-        from: SharedString,
-        channel: SharedString,
-    },
-    /// The user picked a channel to add `user` to (#212).
-    AddTo {
-        user: Box<crate::profile::UserProfile>,
         channel: SharedString,
     },
     /// The user pasted a link and chose "Open link" (#85).
@@ -96,18 +73,17 @@ pub enum SwitcherEvent {
     /// The user picked a direct message closed this session, by the
     /// other person's id (#1736).
     Reopen(SharedString),
-    /// The user picked where the message being sent in `from` also goes
-    /// (#1737).
-    AlsoSend {
-        from: SharedString,
-        channel: SharedString,
-        name: SharedString,
-    },
     /// The user picked a recent thread (#1636).
     OpenThread {
         channel: SharedString,
         root: SharedString,
     },
+}
+
+/// What `list` holds for the row `value`.
+fn of<T: Copy>(list: &[(SharedString, T)], value: &SharedString) -> Option<T> {
+    let found = list.iter().find(|(of, _)| of == value);
+    found.map(|(_, what)| *what)
 }
 
 /// The value of the search row; the query follows it.
@@ -144,31 +120,18 @@ fn send_target<'a>(
     if target.is_empty() || text.is_empty() || target.chars().count() > 64 {
         return None;
     }
-    let mut seen = std::collections::HashSet::new();
-    let rows: Vec<_> = model.rows().filter(|row| seen.insert(&row.id)).collect();
-    let names = |row: &crate::sidebar::ChannelRow| -> Vec<String> {
-        [Some(&row.name), row.real_name.as_ref(), row.handle.as_ref()]
-            .into_iter()
-            .flatten()
-            .map(|name| name.to_lowercase())
-            .collect()
+    let rows: Vec<_> = model.channels().collect();
+    let named = |fits: &dyn Fn(&String) -> bool| -> Vec<&'a crate::sidebar::ChannelRow> {
+        let rows = rows.iter().copied();
+        rows.filter(|row| row.names().iter().any(fits)).collect()
     };
-    let only = |found: Vec<&'a crate::sidebar::ChannelRow>| (found.len() == 1).then(|| found[0]);
-    let exact: Vec<&crate::sidebar::ChannelRow> = rows
-        .iter()
-        .copied()
-        .filter(|row| names(row).contains(&target))
-        .collect();
-    let row = if exact.is_empty() {
-        only(
-            rows.iter()
-                .copied()
-                .filter(|row| names(row).iter().any(|name| name.starts_with(&target)))
-                .collect(),
-        )
-    } else {
-        only(exact)
-    }?;
+    let mut found = named(&|name| *name == target);
+    if found.is_empty() {
+        found = named(&|name| name.starts_with(&target));
+    }
+    let [row] = found[..] else {
+        return None;
+    };
     (!row.deactivated && !guarded(&row.id)).then(|| (row, text.to_string()))
 }
 
@@ -189,16 +152,13 @@ fn create_item(query: &str, model: &SidebarModel) -> Option<CommandItem> {
         return None;
     }
     let wanted = name.to_lowercase();
-    let taken = model
-        .rows()
-        .filter(|row| matches!(row.kind, ChannelKind::Public | ChannelKind::Private))
-        .any(|row| {
-            row.name.to_lowercase() == wanted
-                || row
-                    .handle
-                    .as_ref()
-                    .is_some_and(|handle| handle.to_lowercase() == wanted)
-        });
+    let taken = model.rows().filter(|row| !row.kind.is_direct()).any(|row| {
+        row.name.to_lowercase() == wanted
+            || row
+                .handle
+                .as_ref()
+                .is_some_and(|handle| handle.to_lowercase() == wanted)
+    });
     (!taken).then(|| {
         CommandItem::new(
             format!("{CREATE_PREFIX}{name}"),
@@ -215,7 +175,7 @@ fn create_item(query: &str, model: &SidebarModel) -> Option<CommandItem> {
 fn only_channels(model: &SidebarModel, items: &mut Vec<CommandItem>) {
     let channels: std::collections::HashSet<&SharedString> = model
         .rows()
-        .filter(|row| matches!(row.kind, ChannelKind::Public | ChannelKind::Private))
+        .filter(|row| !row.kind.is_direct())
         .map(|row| &row.id)
         .collect();
     items.retain(|item| channels.contains(&item.value));
@@ -262,8 +222,8 @@ fn key_hint(keys: SharedString, what: SharedString, theme: &UiTheme) -> gpui_kit
 }
 
 /// A channel the switcher picks for something other than opening it.
-#[derive(Clone, Debug)]
-enum Pick {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pick {
     /// Where to forward this post (#213).
     Forward(SharedString),
     /// A channel to add this person to (#212): the team's channels only.
@@ -282,6 +242,22 @@ enum Pick {
     },
     /// Where the message being sent in this channel also goes (#1737).
     AlsoSend(SharedString),
+}
+
+impl Pick {
+    fn placeholder(&self) -> SharedString {
+        match self {
+            Self::Forward(_) => t!("switcher-forward-placeholder"),
+            Self::MoveThread { .. } => t!("switcher-move-placeholder"),
+            Self::MoveMine { .. } => t!("switcher-move-mine-placeholder"),
+            Self::AlsoSend(_) => t!("switcher-also-send-placeholder"),
+            Self::MoveDraft(_) => t!("switcher-move-draft-placeholder"),
+            Self::AddTo(user) => t!(
+                "switcher-add-to-placeholder",
+                name = user.display_name.to_string()
+            ),
+        }
+    }
 }
 
 pub struct Switcher {
@@ -381,31 +357,18 @@ impl Switcher {
     fn event_for(&mut self, value: &SharedString) -> Option<SwitcherEvent> {
         let channel = value.clone();
         if let Some(pick) = self.forwarding.take() {
-            return Some(match pick {
-                Pick::Forward(post) => match value.strip_prefix(SERVER_PREFIX) {
-                    Some(rest) if rest.contains(':') => {
-                        let (server, channel) = self.on_server(rest)?;
-                        SwitcherEvent::ForwardToServer {
-                            post,
-                            server,
-                            channel,
-                        }
-                    }
-                    _ => SwitcherEvent::Forward { post, channel },
-                },
-                Pick::MoveThread { post, .. } => SwitcherEvent::MoveThread { post, channel },
-                Pick::MoveMine { post, .. } => SwitcherEvent::MoveMine { post, channel },
-                Pick::AlsoSend(from) => {
-                    let name = self.name_of(value)?;
-                    SwitcherEvent::AlsoSend {
-                        from,
-                        channel,
-                        name,
-                    }
-                }
-                Pick::MoveDraft(from) => SwitcherEvent::MoveDraft { from, channel },
-                Pick::AddTo(user) => SwitcherEvent::AddTo { user, channel },
-            });
+            if let Pick::Forward(post) = &pick
+                && let Some(rest) = value.strip_prefix(SERVER_PREFIX)
+                && rest.contains(':')
+            {
+                let (server, channel) = self.on_server(rest)?;
+                return Some(SwitcherEvent::ForwardToServer {
+                    post: post.clone(),
+                    server,
+                    channel,
+                });
+            }
+            return Some(SwitcherEvent::Picked { pick, channel });
         }
         Some(if let Some(query) = value.strip_prefix(SEARCH_PREFIX) {
             SwitcherEvent::Search(query.into())
@@ -441,8 +404,7 @@ impl Switcher {
 
     /// The own name of the conversation `id`, whatever the user calls it.
     fn name_of(&self, id: &str) -> Option<SharedString> {
-        let row = self.model.row(id)?;
-        Some(row.real_name.clone().unwrap_or(row.name.clone()))
+        self.model.row(id).map(|row| row.own_name().clone())
     }
 
     /// The server and channel that "index:channel" names.
@@ -466,12 +428,8 @@ impl Switcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(value) = self
-            .command
-            .read(cx)
-            .highlighted()
-            .map(|item| item.value.clone())
-        else {
+        let command = self.command.read(cx);
+        let Some(value) = command.highlighted().map(|item| item.value.clone()) else {
             return;
         };
         if value.as_ref() == ALL_SERVERS || value.as_ref() == NO_SERVER_MATCH {
@@ -721,99 +679,10 @@ impl Switcher {
         cx.notify();
     }
 
-    /// Opens the switcher to pick where to forward `post`.
-    pub fn open_forward(
-        &mut self,
-        post: SharedString,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.forwarding = Some(Pick::Forward(post));
-        self.refresh(cx);
-        self.command.update(cx, |state, cx| {
-            state.set_placeholder(t!("switcher-forward-placeholder"), window, cx)
-        });
-        self.open(window, cx);
-    }
-
-    /// Opens the switcher to pick where to move `post`'s thread, which is
-    /// in `from`.
-    pub fn open_move_thread(
-        &mut self,
-        post: SharedString,
-        from: SharedString,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.forwarding = Some(Pick::MoveThread { post, from });
-        self.refresh(cx);
-        self.command.update(cx, |state, cx| {
-            state.set_placeholder(t!("switcher-move-placeholder"), window, cx)
-        });
-        self.open(window, cx);
-    }
-
-    /// Opens the switcher to pick where the user's message `post`, now in
-    /// `from`, goes (#1794).
-    pub fn open_move_mine(
-        &mut self,
-        post: SharedString,
-        from: SharedString,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.forwarding = Some(Pick::MoveMine { post, from });
-        self.refresh(cx);
-        self.command.update(cx, |state, cx| {
-            state.set_placeholder(t!("switcher-move-mine-placeholder"), window, cx)
-        });
-        self.open(window, cx);
-    }
-
-    /// Opens the switcher to pick where the message being sent in `from`
-    /// also goes (#1737).
-    pub fn open_also_send(
-        &mut self,
-        from: SharedString,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.forwarding = Some(Pick::AlsoSend(from));
-        self.refresh(cx);
-        self.command.update(cx, |state, cx| {
-            state.set_placeholder(t!("switcher-also-send-placeholder"), window, cx)
-        });
-        self.open(window, cx);
-    }
-
-    /// Opens the switcher to pick where the draft in `from` goes.
-    pub fn open_move_draft(
-        &mut self,
-        from: SharedString,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.forwarding = Some(Pick::MoveDraft(from));
-        self.refresh(cx);
-        self.command.update(cx, |state, cx| {
-            state.set_placeholder(t!("switcher-move-draft-placeholder"), window, cx)
-        });
-        self.open(window, cx);
-    }
-
-    /// Opens the switcher to pick a channel of the shown team to add
-    /// `user` to (#212).
-    pub fn open_add_to(
-        &mut self,
-        user: crate::profile::UserProfile,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let placeholder = t!(
-            "switcher-add-to-placeholder",
-            name = user.display_name.to_string()
-        );
-        self.forwarding = Some(Pick::AddTo(Box::new(user)));
+    /// Opens the switcher to pick a channel for `pick`.
+    pub fn open_to(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        let placeholder = pick.placeholder();
+        self.forwarding = Some(pick);
         self.refresh(cx);
         self.command.update(cx, |state, cx| {
             state.set_placeholder(placeholder, window, cx)
@@ -905,18 +774,9 @@ impl Switcher {
             state.set_trailing(
                 move |item, _, cx| {
                     let theme = UiTheme::read(cx);
-                    let tag = tags
-                        .iter()
-                        .find(|(id, _)| *id == item.value)
-                        .map(|(_, tag)| *tag);
-                    let mentions = trailing
-                        .iter()
-                        .find(|(value, _)| *value == item.value)
-                        .map(|(_, mentions)| *mentions);
-                    let color = colors
-                        .iter()
-                        .find(|(value, _)| *value == item.value)
-                        .map(|(_, color)| *color);
+                    let tag = of(&tags, &item.value);
+                    let mentions = of(&trailing, &item.value);
+                    let color = of(&colors, &item.value);
                     if tag.is_none() && mentions.is_none() && color.is_none() {
                         return None;
                     }
@@ -925,12 +785,7 @@ impl Switcher {
                             .children(color.map(|color| color.dot(theme)))
                             .children(tag.map(|tag| crate::profile::author_tag(tag, cx)))
                             .children(mentions.map(|mentions| {
-                                Badge::count(mentions, 99)
-                                    .h(theme.space(4.5))
-                                    .min_w(theme.space(4.5))
-                                    .px(theme.space(1.5))
-                                    .text_size(theme.text(11.))
-                                    .line_height(theme.text(11.))
+                                style::count_pill(Badge::count(mentions, 99), theme)
                             }))
                             .into_any_element(),
                     )

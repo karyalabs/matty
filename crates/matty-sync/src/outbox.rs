@@ -146,17 +146,8 @@ pub(crate) async fn send(client: Client, mut outgoing: Outgoing, results: Unboun
                 });
                 outgoing.file_ids.push(file_id);
             }
-            Err(UploadFailed {
-                error,
-                transient,
-                server_fault,
-            }) => {
-                let _ = results.send(Loaded::SendFailed {
-                    pending_post_id: outgoing.pending_post_id,
-                    transient,
-                    server_fault,
-                    error,
-                });
+            Err(failed) => {
+                let _ = results.send(failed.of(outgoing.pending_post_id));
                 return;
             }
         }
@@ -173,45 +164,48 @@ pub(crate) async fn send(client: Client, mut outgoing: Outgoing, results: Unboun
             .filter(matty_api::models::PostPriority::is_set),
         kind: outgoing.kind,
     };
-    let result: Result<Post, ApiError> = client.create_post(&request).await;
-    let _ = results.send(match result {
+    let _ = results.send(match client.create_post(&request).await {
         Ok(post) => Loaded::Sent {
             pending_post_id: outgoing.pending_post_id,
             post: Box::new(post),
         },
-        Err(error) => Loaded::SendFailed {
-            pending_post_id: outgoing.pending_post_id,
-            transient: transient(&error),
-            server_fault: server_fault(&error),
-            error: reason(&error),
-        },
+        Err(error) => NotSent::by_server(&error).of(outgoing.pending_post_id),
     });
 }
 
-/// Why a send failed, for its "Not sent" row; the whole error goes to the
-/// log.
-fn reason(error: &ApiError) -> String {
-    tracing::warn!(%error, "a send failed");
-    if error.is_forbidden() {
-        "You don't have permission to post here.".into()
-    } else {
-        error.user_reason()
-    }
-}
-
-/// Why a file on this computer could not go with its message.
-fn unreadable(file_name: &str) -> String {
-    format!("Matty couldn't read {file_name}.")
-}
-
-/// Why an offline file did not go up, as [`Loaded::SendFailed`] says it.
-struct UploadFailed {
+/// Why a post or one of its offline files did not go, as
+/// [`Loaded::SendFailed`] says it.
+struct NotSent {
+    /// For the "Not sent" row.
     error: String,
     transient: bool,
     server_fault: bool,
 }
 
-impl UploadFailed {
+impl NotSent {
+    /// The whole error goes to the log.
+    fn by_server(error: &ApiError) -> Self {
+        tracing::warn!(%error, "a send failed");
+        Self {
+            error: if error.is_forbidden() {
+                "You don't have permission to post here.".into()
+            } else {
+                error.user_reason()
+            },
+            transient: transient(error),
+            server_fault: server_fault(error),
+        }
+    }
+
+    fn of(self, pending_post_id: String) -> Loaded {
+        Loaded::SendFailed {
+            pending_post_id,
+            error: self.error,
+            transient: self.transient,
+            server_fault: self.server_fault,
+        }
+    }
+
     fn here(error: String, transient: bool) -> Self {
         Self {
             error,
@@ -224,12 +218,9 @@ impl UploadFailed {
 /// Reads and uploads one file attached while offline. A file no longer on
 /// disk, or one the server refuses, fails the send for the user to see;
 /// a network or server failure is transient.
-async fn upload_local(
-    client: &Client,
-    outgoing: &Outgoing,
-    path: &str,
-) -> Result<String, UploadFailed> {
+async fn upload_local(client: &Client, outgoing: &Outgoing, path: &str) -> Result<String, NotSent> {
     let file_name = local_file_name(path);
+    let unreadable = format!("Matty couldn't read {file_name}.");
     let read = {
         let path = path.to_owned();
         tokio::task::spawn_blocking(move || std::fs::read(path)).await
@@ -238,11 +229,11 @@ async fn upload_local(
         Ok(Ok(bytes)) => bytes,
         Ok(Err(error)) => {
             tracing::warn!(%error, "could not read a file to upload");
-            return Err(UploadFailed::here(unreadable(&file_name), false));
+            return Err(NotSent::here(unreadable, false));
         }
         Err(error) => {
             tracing::error!(%error, "reading a file to upload stopped");
-            return Err(UploadFailed::here(unreadable(&file_name), true));
+            return Err(NotSent::here(unreadable, true));
         }
     };
     let upload = matty_api::Upload {
@@ -255,16 +246,12 @@ async fn upload_local(
     match client.upload_file(upload, progress).await {
         Ok(uploaded) => match uploaded.file_infos.into_iter().next() {
             Some(file) => Ok(file.id),
-            None => Err(UploadFailed::here(
+            None => Err(NotSent::here(
                 "The server didn't keep the file.".into(),
                 false,
             )),
         },
-        Err(error) => Err(UploadFailed {
-            transient: transient(&error),
-            server_fault: server_fault(&error),
-            error: reason(&error),
-        }),
+        Err(error) => Err(NotSent::by_server(&error)),
     }
 }
 

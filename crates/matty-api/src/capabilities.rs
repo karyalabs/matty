@@ -643,6 +643,7 @@ impl ServerCapabilities {
         let sku = licensed
             .then(|| text(license, "SkuShortName").map(str::to_string))
             .flatten();
+        let advanced = matches!(sku.as_deref(), Some("advanced" | "entry"));
         let post_priority = flag(config, "PostPriority");
         // Acknowledgements and persistent notifications need Professional
         // or above; the server only sends their settings then.
@@ -801,8 +802,7 @@ impl ServerCapabilities {
                     Some(_) => flag(config, "FeatureFlagChannelBookmarks"),
                     None => version >= Version::new(10, 0, 0),
                 },
-            channel_banners: licensed
-                && matches!(text(license, "SkuShortName"), Some("advanced" | "entry")),
+            channel_banners: licensed && advanced,
             custom_brand: flag(config, "EnableCustomBrand").then(|| CustomBrand {
                 text: named(config, "CustomBrandText"),
             }),
@@ -811,18 +811,16 @@ impl ServerCapabilities {
             burn_on_read: (licensed
                 && flag(config, "FeatureFlagBurnOnRead")
                 && flag(config, "EnableBurnOnRead")
-                && matches!(text(license, "SkuShortName"), Some("advanced" | "entry")))
-            .then(|| {
-                text(config, "BurnOnReadDurationSeconds")
-                    .and_then(|seconds| seconds.parse().ok())
-                    .unwrap_or(600)
-            }),
-            content_flagging: licensed
-                && flag(config, "FeatureFlagContentFlagging")
-                && matches!(text(license, "SkuShortName"), Some("advanced" | "entry")),
+                && advanced)
+                .then(|| {
+                    text(config, "BurnOnReadDurationSeconds")
+                        .and_then(|seconds| seconds.parse().ok())
+                        .unwrap_or(600)
+                }),
+            content_flagging: licensed && flag(config, "FeatureFlagContentFlagging") && advanced,
             profile_attributes: licensed
                 && matches!(
-                    text(license, "SkuShortName"),
+                    sku.as_deref(),
                     Some("enterprise" | "E20" | "advanced" | "entry")
                 ),
             custom_terms: (licensed

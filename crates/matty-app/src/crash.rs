@@ -127,7 +127,7 @@ fn redact_message(message: &str) -> String {
             format!("`{}`", crate::logging::REDACTED)
         }
     });
-    crate::report::scrub(&message, home().as_deref()).into_owned()
+    crate::report::scrub(&message, crate::report::home_dir().as_deref()).into_owned()
 }
 
 fn is_keyword(text: &str) -> bool {
@@ -164,13 +164,6 @@ fn own_frames(backtrace: &str) -> Vec<String> {
     frames
 }
 
-fn home() -> Option<String> {
-    #[cfg(target_family = "wasm")]
-    return None;
-    #[cfg(not(target_family = "wasm"))]
-    return dirs::home_dir().map(|home| home.to_string_lossy().into_owned());
-}
-
 /// A crash from an earlier run that nobody has been asked about yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pending {
@@ -195,7 +188,7 @@ impl Pending {
 
     /// The report to file: this crash's message and log, today's system.
     fn report(&self, cx: &gpui_kit::App) -> Report {
-        let home = home();
+        let home = crate::report::home_dir();
         Report {
             crash: Some(self.summary.clone()),
             log: self
