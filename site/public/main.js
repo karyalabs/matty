@@ -88,13 +88,14 @@
     seen.observe(race);
   }
 
-  // The 3D blocks: 1,024 of them build the logo, then fly to each screenshot
-  // and assemble it. The code is shared by the Karya Labs sites and served from
-  // karyalabs.dev/stage/ (karyalabs/karyalabs.dev, src/stage). It loads once the
-  // page is idle, and not with reduced motion, data saving or no WebGL 2;
-  // without it every picture is simply there.
+  // The 3D blocks: 1,024 of them build the logo, then run down the page as a
+  // plaited thread and knit each screenshot. The code is shared by the Karya
+  // Labs sites and served from karyalabs.dev/stage/ (karyalabs/karyalabs.dev,
+  // src/stage). It loads once the page is idle, and not with reduced motion,
+  // data saving, or neither WebGPU nor WebGL 2; without it every picture is
+  // simply there.
   const motion = document.querySelector("[data-motion]");
-  if (motion && !matchMedia("(prefers-reduced-motion: reduce)").matches && "WebGL2RenderingContext" in window) {
+  if (motion && !matchMedia("(prefers-reduced-motion: reduce)").matches && ("gpu" in navigator || "WebGL2RenderingContext" in window)) {
     const KEY = "karya-motion";
     const meter = document.querySelector("[data-meter]");
     let stage = null;
@@ -127,7 +128,7 @@
       const now = performance.now();
       if (now - shown < 180 && !s.asleep) return;
       shown = now;
-      const text = `${s.blocks.toLocaleString("en")} blocks, ${s.calls} draw ${s.calls === 1 ? "call" : "calls"}, ${s.script.toFixed(1)} ms of script a frame. ${s.asleep ? "Asleep until you move." : "Drawing."}`;
+      const text = `${s.blocks.toLocaleString("en")} blocks on ${s.engine}, ${s.script.toFixed(1)} ms of script a frame. ${s.asleep ? "Asleep until you move." : "Drawing."}`;
       if (meter.textContent !== text) meter.textContent = text;
     });
   }

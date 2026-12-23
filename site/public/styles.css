@@ -233,7 +233,7 @@ section { padding: 96px 0; }
 }
 
 /* The front page: full-width chapters in the logo's colours, each melting into
-   the next, with the 3D blocks on one fixed canvas between the coloured
+   the next, with the 3D blocks on one canvas between the coloured
    grounds and everything on them (main.js). */
 .home { overflow-x: clip; }
 .home main { overflow-x: clip; }
@@ -244,18 +244,19 @@ section { padding: 96px 0; }
 .home .nav-row { pointer-events: auto; height: 56px; max-width: 1376px; padding: 0 8px 0 18px; border-radius: 18px; background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(18px) saturate(1.5); -webkit-backdrop-filter: blur(18px) saturate(1.5); box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 12%, transparent), 0 10px 30px -14px rgb(0 0 0 / .3); }
 .home h1, .home h2 { font-weight: 600; letter-spacing: -.055em; line-height: .9; }
 
-.stage-canvas { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
+.stage-canvas { z-index: 1; pointer-events: none; }
 .solid { display: grid; place-items: center; }
 .solid > .art { width: 82%; height: 82%; }
 .solid:empty { display: none; }
 .staged .solid { display: grid; cursor: pointer; }
 .staged .solid.built > * { opacity: 0; }
-/* There is one set of blocks. A picture is whole while they are there, and a
-   faint plan of itself while they are elsewhere; the stage sets --shown from the
-   scroll position, so it plays the same both ways. */
-.staged [data-stage="flat"] { --shown: 1; background: none; border-color: rgb(140 140 150 / calc(.45 * (1 - var(--shown)))); box-shadow: 0 40px 90px -30px rgb(0 0 0 / calc(.55 * var(--shown))); }
-.staged [data-stage="flat"] > * { opacity: calc(.1 + .9 * var(--shown)); }
-@media print { .stage-canvas { display: none; } .staged [data-stage] > * { opacity: 1 !important; } }
+/* There is one set of blocks. They knit a picture from the top and unravel it
+   from the bottom, and the real one shows down to that edge. The stage sets
+   --shown from the scroll position, so it plays the same both ways. An empty
+   frame marks the place meanwhile. */
+.staged [data-stage="flat"] { --shown: 1; background: rgb(140 140 150 / calc(.1 * (1 - var(--shown)))); border-color: rgb(140 140 150 / calc(.45 * (1 - var(--shown)))); box-shadow: 0 40px 90px -30px rgb(0 0 0 / calc(.55 * var(--shown))); }
+.staged [data-stage="flat"] > * { clip-path: inset(-24px -24px calc(100% * (1 - var(--shown)) - 24px * max(0, var(--shown) * 50 - 49)) -24px); }
+@media print { .stage-canvas { display: none; } .staged [data-stage] > * { opacity: 1 !important; clip-path: none !important; } }
 
 .motion { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 36px; font-size: 14px; }
 .motion button { display: inline-flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 14px 0 8px; border: 0; border-radius: 99px; background: rgb(255 255 255 / .16); color: inherit; font: 500 14px/1 inherit; font-family: inherit; cursor: pointer; }
