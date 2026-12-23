@@ -85,7 +85,7 @@ use crate::sidebar::{Category, ChannelRow, SidebarEvent, SidebarModel, SidebarVi
 use crate::style::{
     self, TypeStyleExt as _, ghost_icon, glyph, metrics, muted_icon, one_line, row, scaled,
 };
-use crate::surface::PostHost as _;
+use crate::surface::{PostEvent, PostHost as _};
 use crate::switcher::{Pick, RecentThread, Switcher, SwitcherEvent};
 use crate::team_members::{TeamMembersView, TeamPerson};
 use crate::team_settings::TeamSettingsView;

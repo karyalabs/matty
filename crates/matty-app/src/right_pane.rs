@@ -3004,12 +3004,10 @@ impl RightPaneView {
         let Some(RightPaneContent::Thread(thread)) = &self.content else {
             return;
         };
-        let at_end = SettingsStore::try_global(cx).is_some_and(|store| {
-            let settings = store.read(cx).get();
-            settings
-                .opens_at_newest(&thread.channel_id)
-                .unwrap_or(settings.open_at_newest)
-        });
+        let settings = crate::settings::get(cx);
+        let at_end = settings
+            .opens_at_newest(&thread.channel_id)
+            .unwrap_or(settings.open_at_newest);
         if let Some(row) = new_replies_row(thread).filter(|_| !at_end) {
             self.list
                 .update(cx, |list, cx| list.scroll_to_item(row, cx));
@@ -8749,7 +8747,7 @@ mod tests {
     /// again as sync fetches them; one set to open at the newest does not.
     #[gpui_kit::test]
     fn an_unread_thread_opens_at_its_new_messages_line(cx: &mut gpui_kit::TestAppContext) {
-        let (view, _, mut cx) = pane(cx);
+        let (view, _, cx) = pane(cx);
         cx.simulate_resize(gpui_kit::size(gpui_kit::px(400.), gpui_kit::px(800.)));
         let unread = |root: &str| ThreadModel {
             root: post(root),
@@ -8766,33 +8764,29 @@ mod tests {
                 cx.debug_bounds("thread.r59").is_some(),
             )
         };
-        show(unread("a"), &mut cx);
-        assert_eq!(drawn(&mut cx), (true, false), "at the line");
-        show(unread("a"), &mut cx);
-        assert_eq!(drawn(&mut cx), (true, false), "published again");
+        show(unread("a"), cx);
+        assert_eq!(drawn(cx), (true, false), "at the line");
+        show(unread("a"), cx);
+        assert_eq!(drawn(cx), (true, false), "published again");
         // The server's first page starts below what the cache had.
         let page = ThreadModel {
             new_from: Some("r10".into()),
             root: post("a"),
             ..thread(5..60, true, false)
         };
-        show(page, &mut cx);
-        assert_eq!(drawn(&mut cx), (true, false), "cut to a page");
+        show(page, cx);
+        assert_eq!(drawn(cx), (true, false), "cut to a page");
         let alone = ThreadModel {
             replies: Vec::new(),
             new_from: None,
             ..unread("b")
         };
-        show(alone, &mut cx);
-        show(unread("b"), &mut cx);
-        assert_eq!(drawn(&mut cx), (true, false), "after its root");
-        cx.update(|_, cx| {
-            SettingsStore::global(cx).clone().update(cx, |store, cx| {
-                store.update(cx, |settings| settings.open_at_newest = true)
-            })
-        });
-        show(unread("c"), &mut cx);
-        assert_eq!(drawn(&mut cx), (false, true), "at the newest");
+        show(alone, cx);
+        show(unread("b"), cx);
+        assert_eq!(drawn(cx), (true, false), "after its root");
+        cx.update(|_, cx| crate::settings::change(cx, |settings| settings.open_at_newest = true));
+        show(unread("c"), cx);
+        assert_eq!(drawn(cx), (false, true), "at the newest");
     }
 
     /// #620, #680: a thread post shows the channel's hover toolbar, and
