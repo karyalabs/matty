@@ -1,0 +1,20 @@
+# The phone builds' toolchain. The Flutter build hook needs this file next to
+# the crate, with an exact version and the targets it may build; a test keeps
+# the version equal to the one at the root of the repository.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
+targets = [
+  "aarch64-apple-ios",
+  "aarch64-apple-ios-sim",
+  "x86_64-apple-ios",
+  "aarch64-linux-android",
+  "armv7-linux-androideabi",
+  "x86_64-linux-android",
+  # The computer itself, for `flutter test`.
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "aarch64-unknown-linux-gnu",
+  "x86_64-unknown-linux-gnu",
+]

@@ -1,0 +1,1348 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND
+// coverage:ignore-file
+// ignore_for_file: type=lint, type=warning, deprecated_member_use, deprecated_member_use_from_same_package
+// ignore_for_file: unused_element, deprecated_member_use, deprecated_member_use_from_same_package, use_function_type_syntax_for_parameters, unnecessary_const, avoid_init_to_null, invalid_override_different_default_values_named, prefer_expression_function_bodies, annotate_overrides, invalid_annotation_target, unnecessary_question_mark
+
+part of 'rows.dart';
+
+// **************************************************************************
+// FreezedGenerator
+// **************************************************************************
+
+// GENERATED CODE - DO NOT MODIFY BY HAND
+// dart format off
+T _$identity<T>(T value) => value;
+/// @nodoc
+mixin _$CoreEvent {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'CoreEvent()';
+}
+
+
+}
+
+/// @nodoc
+class $CoreEventCopyWith<$Res>  {
+$CoreEventCopyWith(CoreEvent _, $Res Function(CoreEvent) __);
+}
+
+
+/// Adds pattern-matching-related methods to [CoreEvent].
+extension CoreEventPatterns on CoreEvent {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEvent_Home value)?  home,TResult Function( CoreEvent_Channel value)?  channel,TResult Function( CoreEvent_Thread value)?  thread,TResult Function( CoreEvent_Avatar value)?  avatar,TResult Function( CoreEvent_CustomEmoji value)?  customEmoji,TResult Function( CoreEvent_Image value)?  image,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case CoreEvent_Home() when home != null:
+return home(_that);case CoreEvent_Channel() when channel != null:
+return channel(_that);case CoreEvent_Thread() when thread != null:
+return thread(_that);case CoreEvent_Avatar() when avatar != null:
+return avatar(_that);case CoreEvent_CustomEmoji() when customEmoji != null:
+return customEmoji(_that);case CoreEvent_Image() when image != null:
+return image(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEvent_Home value)  home,required TResult Function( CoreEvent_Channel value)  channel,required TResult Function( CoreEvent_Thread value)  thread,required TResult Function( CoreEvent_Avatar value)  avatar,required TResult Function( CoreEvent_CustomEmoji value)  customEmoji,required TResult Function( CoreEvent_Image value)  image,}){
+final _that = this;
+switch (_that) {
+case CoreEvent_Home():
+return home(_that);case CoreEvent_Channel():
+return channel(_that);case CoreEvent_Thread():
+return thread(_that);case CoreEvent_Avatar():
+return avatar(_that);case CoreEvent_CustomEmoji():
+return customEmoji(_that);case CoreEvent_Image():
+return image(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEvent_Home value)?  home,TResult? Function( CoreEvent_Channel value)?  channel,TResult? Function( CoreEvent_Thread value)?  thread,TResult? Function( CoreEvent_Avatar value)?  avatar,TResult? Function( CoreEvent_CustomEmoji value)?  customEmoji,TResult? Function( CoreEvent_Image value)?  image,}){
+final _that = this;
+switch (_that) {
+case CoreEvent_Home() when home != null:
+return home(_that);case CoreEvent_Channel() when channel != null:
+return channel(_that);case CoreEvent_Thread() when thread != null:
+return thread(_that);case CoreEvent_Avatar() when avatar != null:
+return avatar(_that);case CoreEvent_CustomEmoji() when customEmoji != null:
+return customEmoji(_that);case CoreEvent_Image() when image != null:
+return image(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( Person me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections)?  home,TResult Function( String id,  List<PostRow> posts)?  channel,TResult Function( String rootId,  List<PostRow> posts)?  thread,TResult Function( String userId,  Uint8List bytes)?  avatar,TResult Function( String name,  Uint8List bytes)?  customEmoji,TResult Function( String fileId,  Uint8List bytes)?  image,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case CoreEvent_Home() when home != null:
+return home(_that.me,_that.teams,_that.teamId,_that.sections);case CoreEvent_Channel() when channel != null:
+return channel(_that.id,_that.posts);case CoreEvent_Thread() when thread != null:
+return thread(_that.rootId,_that.posts);case CoreEvent_Avatar() when avatar != null:
+return avatar(_that.userId,_that.bytes);case CoreEvent_CustomEmoji() when customEmoji != null:
+return customEmoji(_that.name,_that.bytes);case CoreEvent_Image() when image != null:
+return image(_that.fileId,_that.bytes);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( Person me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections)  home,required TResult Function( String id,  List<PostRow> posts)  channel,required TResult Function( String rootId,  List<PostRow> posts)  thread,required TResult Function( String userId,  Uint8List bytes)  avatar,required TResult Function( String name,  Uint8List bytes)  customEmoji,required TResult Function( String fileId,  Uint8List bytes)  image,}) {final _that = this;
+switch (_that) {
+case CoreEvent_Home():
+return home(_that.me,_that.teams,_that.teamId,_that.sections);case CoreEvent_Channel():
+return channel(_that.id,_that.posts);case CoreEvent_Thread():
+return thread(_that.rootId,_that.posts);case CoreEvent_Avatar():
+return avatar(_that.userId,_that.bytes);case CoreEvent_CustomEmoji():
+return customEmoji(_that.name,_that.bytes);case CoreEvent_Image():
+return image(_that.fileId,_that.bytes);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( Person me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections)?  home,TResult? Function( String id,  List<PostRow> posts)?  channel,TResult? Function( String rootId,  List<PostRow> posts)?  thread,TResult? Function( String userId,  Uint8List bytes)?  avatar,TResult? Function( String name,  Uint8List bytes)?  customEmoji,TResult? Function( String fileId,  Uint8List bytes)?  image,}) {final _that = this;
+switch (_that) {
+case CoreEvent_Home() when home != null:
+return home(_that.me,_that.teams,_that.teamId,_that.sections);case CoreEvent_Channel() when channel != null:
+return channel(_that.id,_that.posts);case CoreEvent_Thread() when thread != null:
+return thread(_that.rootId,_that.posts);case CoreEvent_Avatar() when avatar != null:
+return avatar(_that.userId,_that.bytes);case CoreEvent_CustomEmoji() when customEmoji != null:
+return customEmoji(_that.name,_that.bytes);case CoreEvent_Image() when image != null:
+return image(_that.fileId,_that.bytes);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_Home extends CoreEvent {
+  const CoreEvent_Home({required this.me, required  List<TeamTab> teams, required this.teamId, required  List<ChannelSection> sections}): _teams = teams,_sections = sections,super._();
+  
+
+/// The signed-in user.
+ final  Person me;
+/// Every team.
+ final  List<TeamTab> _teams;
+/// Every team.
+ List<TeamTab> get teams {
+  if (_teams is EqualUnmodifiableListView) return _teams;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_teams);
+}
+
+/// The open team.
+ final  String teamId;
+/// Its channels and direct messages, in the user's own order.
+ final  List<ChannelSection> _sections;
+/// Its channels and direct messages, in the user's own order.
+ List<ChannelSection> get sections {
+  if (_sections is EqualUnmodifiableListView) return _sections;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_sections);
+}
+
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_HomeCopyWith<CoreEvent_Home> get copyWith => _$CoreEvent_HomeCopyWithImpl<CoreEvent_Home>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Home&&(identical(other.me, me) || other.me == me)&&const DeepCollectionEquality().equals(other.teams, _teams)&&(identical(other.teamId, teamId) || other.teamId == teamId)&&const DeepCollectionEquality().equals(other.sections, _sections));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,me,const DeepCollectionEquality().hash(_teams),teamId,const DeepCollectionEquality().hash(_sections));
+}
+
+@override
+String toString() {
+    return 'CoreEvent.home(me: $me, teams: $teams, teamId: $teamId, sections: $sections)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_HomeCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_HomeCopyWith(CoreEvent_Home value, $Res Function(CoreEvent_Home) _then) = _$CoreEvent_HomeCopyWithImpl;
+@useResult
+$Res call({
+ Person me, List<TeamTab> teams, String teamId, List<ChannelSection> sections
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_HomeCopyWithImpl<$Res>
+    implements $CoreEvent_HomeCopyWith<$Res> {
+  _$CoreEvent_HomeCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_Home _self;
+  final $Res Function(CoreEvent_Home) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? me = null,Object? teams = null,Object? teamId = null,Object? sections = null,}) {
+  return _then(CoreEvent_Home(
+me: null == me ? _self.me : me // ignore: cast_nullable_to_non_nullable
+as Person,teams: null == teams ? _self._teams : teams // ignore: cast_nullable_to_non_nullable
+as List<TeamTab>,teamId: null == teamId ? _self.teamId : teamId // ignore: cast_nullable_to_non_nullable
+as String,sections: null == sections ? _self._sections : sections // ignore: cast_nullable_to_non_nullable
+as List<ChannelSection>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_Channel extends CoreEvent {
+  const CoreEvent_Channel({required this.id, required  List<PostRow> posts}): _posts = posts,super._();
+  
+
+/// Channel id.
+ final  String id;
+/// Its messages.
+ final  List<PostRow> _posts;
+/// Its messages.
+ List<PostRow> get posts {
+  if (_posts is EqualUnmodifiableListView) return _posts;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_posts);
+}
+
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_ChannelCopyWith<CoreEvent_Channel> get copyWith => _$CoreEvent_ChannelCopyWithImpl<CoreEvent_Channel>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Channel&&(identical(other.id, id) || other.id == id)&&const DeepCollectionEquality().equals(other.posts, _posts));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,id,const DeepCollectionEquality().hash(_posts));
+}
+
+@override
+String toString() {
+    return 'CoreEvent.channel(id: $id, posts: $posts)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_ChannelCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_ChannelCopyWith(CoreEvent_Channel value, $Res Function(CoreEvent_Channel) _then) = _$CoreEvent_ChannelCopyWithImpl;
+@useResult
+$Res call({
+ String id, List<PostRow> posts
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_ChannelCopyWithImpl<$Res>
+    implements $CoreEvent_ChannelCopyWith<$Res> {
+  _$CoreEvent_ChannelCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_Channel _self;
+  final $Res Function(CoreEvent_Channel) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? id = null,Object? posts = null,}) {
+  return _then(CoreEvent_Channel(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String,posts: null == posts ? _self._posts : posts // ignore: cast_nullable_to_non_nullable
+as List<PostRow>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_Thread extends CoreEvent {
+  const CoreEvent_Thread({required this.rootId, required  List<PostRow> posts}): _posts = posts,super._();
+  
+
+/// The first message's id.
+ final  String rootId;
+/// The messages.
+ final  List<PostRow> _posts;
+/// The messages.
+ List<PostRow> get posts {
+  if (_posts is EqualUnmodifiableListView) return _posts;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_posts);
+}
+
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_ThreadCopyWith<CoreEvent_Thread> get copyWith => _$CoreEvent_ThreadCopyWithImpl<CoreEvent_Thread>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Thread&&(identical(other.rootId, rootId) || other.rootId == rootId)&&const DeepCollectionEquality().equals(other.posts, _posts));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,rootId,const DeepCollectionEquality().hash(_posts));
+}
+
+@override
+String toString() {
+    return 'CoreEvent.thread(rootId: $rootId, posts: $posts)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_ThreadCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_ThreadCopyWith(CoreEvent_Thread value, $Res Function(CoreEvent_Thread) _then) = _$CoreEvent_ThreadCopyWithImpl;
+@useResult
+$Res call({
+ String rootId, List<PostRow> posts
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_ThreadCopyWithImpl<$Res>
+    implements $CoreEvent_ThreadCopyWith<$Res> {
+  _$CoreEvent_ThreadCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_Thread _self;
+  final $Res Function(CoreEvent_Thread) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? rootId = null,Object? posts = null,}) {
+  return _then(CoreEvent_Thread(
+rootId: null == rootId ? _self.rootId : rootId // ignore: cast_nullable_to_non_nullable
+as String,posts: null == posts ? _self._posts : posts // ignore: cast_nullable_to_non_nullable
+as List<PostRow>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_Avatar extends CoreEvent {
+  const CoreEvent_Avatar({required this.userId, required this.bytes}): super._();
+  
+
+/// Whose it is.
+ final  String userId;
+/// The image file.
+ final  Uint8List bytes;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_AvatarCopyWith<CoreEvent_Avatar> get copyWith => _$CoreEvent_AvatarCopyWithImpl<CoreEvent_Avatar>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Avatar&&(identical(other.userId, userId) || other.userId == userId)&&const DeepCollectionEquality().equals(other.bytes, bytes));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,userId,const DeepCollectionEquality().hash(bytes));
+}
+
+@override
+String toString() {
+    return 'CoreEvent.avatar(userId: $userId, bytes: $bytes)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_AvatarCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_AvatarCopyWith(CoreEvent_Avatar value, $Res Function(CoreEvent_Avatar) _then) = _$CoreEvent_AvatarCopyWithImpl;
+@useResult
+$Res call({
+ String userId, Uint8List bytes
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_AvatarCopyWithImpl<$Res>
+    implements $CoreEvent_AvatarCopyWith<$Res> {
+  _$CoreEvent_AvatarCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_Avatar _self;
+  final $Res Function(CoreEvent_Avatar) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? userId = null,Object? bytes = null,}) {
+  return _then(CoreEvent_Avatar(
+userId: null == userId ? _self.userId : userId // ignore: cast_nullable_to_non_nullable
+as String,bytes: null == bytes ? _self.bytes : bytes // ignore: cast_nullable_to_non_nullable
+as Uint8List,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_CustomEmoji extends CoreEvent {
+  const CoreEvent_CustomEmoji({required this.name, required this.bytes}): super._();
+  
+
+/// Its name, without colons.
+ final  String name;
+/// The image file.
+ final  Uint8List bytes;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_CustomEmojiCopyWith<CoreEvent_CustomEmoji> get copyWith => _$CoreEvent_CustomEmojiCopyWithImpl<CoreEvent_CustomEmoji>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_CustomEmoji&&(identical(other.name, name) || other.name == name)&&const DeepCollectionEquality().equals(other.bytes, bytes));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,name,const DeepCollectionEquality().hash(bytes));
+}
+
+@override
+String toString() {
+    return 'CoreEvent.customEmoji(name: $name, bytes: $bytes)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_CustomEmojiCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_CustomEmojiCopyWith(CoreEvent_CustomEmoji value, $Res Function(CoreEvent_CustomEmoji) _then) = _$CoreEvent_CustomEmojiCopyWithImpl;
+@useResult
+$Res call({
+ String name, Uint8List bytes
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_CustomEmojiCopyWithImpl<$Res>
+    implements $CoreEvent_CustomEmojiCopyWith<$Res> {
+  _$CoreEvent_CustomEmojiCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_CustomEmoji _self;
+  final $Res Function(CoreEvent_CustomEmoji) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? name = null,Object? bytes = null,}) {
+  return _then(CoreEvent_CustomEmoji(
+name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,bytes: null == bytes ? _self.bytes : bytes // ignore: cast_nullable_to_non_nullable
+as Uint8List,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_Image extends CoreEvent {
+  const CoreEvent_Image({required this.fileId, required this.bytes}): super._();
+  
+
+/// The file's id.
+ final  String fileId;
+/// The image file.
+ final  Uint8List bytes;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_ImageCopyWith<CoreEvent_Image> get copyWith => _$CoreEvent_ImageCopyWithImpl<CoreEvent_Image>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Image&&(identical(other.fileId, fileId) || other.fileId == fileId)&&const DeepCollectionEquality().equals(other.bytes, bytes));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,fileId,const DeepCollectionEquality().hash(bytes));
+}
+
+@override
+String toString() {
+    return 'CoreEvent.image(fileId: $fileId, bytes: $bytes)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_ImageCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_ImageCopyWith(CoreEvent_Image value, $Res Function(CoreEvent_Image) _then) = _$CoreEvent_ImageCopyWithImpl;
+@useResult
+$Res call({
+ String fileId, Uint8List bytes
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_ImageCopyWithImpl<$Res>
+    implements $CoreEvent_ImageCopyWith<$Res> {
+  _$CoreEvent_ImageCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_Image _self;
+  final $Res Function(CoreEvent_Image) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? fileId = null,Object? bytes = null,}) {
+  return _then(CoreEvent_Image(
+fileId: null == fileId ? _self.fileId : fileId // ignore: cast_nullable_to_non_nullable
+as String,bytes: null == bytes ? _self.bytes : bytes // ignore: cast_nullable_to_non_nullable
+as Uint8List,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$RichBlock {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is RichBlock);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'RichBlock()';
+}
+
+
+}
+
+/// @nodoc
+class $RichBlockCopyWith<$Res>  {
+$RichBlockCopyWith(RichBlock _, $Res Function(RichBlock) __);
+}
+
+
+/// Adds pattern-matching-related methods to [RichBlock].
+extension RichBlockPatterns on RichBlock {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( RichBlock_Paragraph value)?  paragraph,TResult Function( RichBlock_Heading value)?  heading,TResult Function( RichBlock_Code value)?  code,TResult Function( RichBlock_Quote value)?  quote,TResult Function( RichBlock_ListItem value)?  listItem,TResult Function( RichBlock_Table value)?  table,TResult Function( RichBlock_Rule value)?  rule,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case RichBlock_Paragraph() when paragraph != null:
+return paragraph(_that);case RichBlock_Heading() when heading != null:
+return heading(_that);case RichBlock_Code() when code != null:
+return code(_that);case RichBlock_Quote() when quote != null:
+return quote(_that);case RichBlock_ListItem() when listItem != null:
+return listItem(_that);case RichBlock_Table() when table != null:
+return table(_that);case RichBlock_Rule() when rule != null:
+return rule(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( RichBlock_Paragraph value)  paragraph,required TResult Function( RichBlock_Heading value)  heading,required TResult Function( RichBlock_Code value)  code,required TResult Function( RichBlock_Quote value)  quote,required TResult Function( RichBlock_ListItem value)  listItem,required TResult Function( RichBlock_Table value)  table,required TResult Function( RichBlock_Rule value)  rule,}){
+final _that = this;
+switch (_that) {
+case RichBlock_Paragraph():
+return paragraph(_that);case RichBlock_Heading():
+return heading(_that);case RichBlock_Code():
+return code(_that);case RichBlock_Quote():
+return quote(_that);case RichBlock_ListItem():
+return listItem(_that);case RichBlock_Table():
+return table(_that);case RichBlock_Rule():
+return rule(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( RichBlock_Paragraph value)?  paragraph,TResult? Function( RichBlock_Heading value)?  heading,TResult? Function( RichBlock_Code value)?  code,TResult? Function( RichBlock_Quote value)?  quote,TResult? Function( RichBlock_ListItem value)?  listItem,TResult? Function( RichBlock_Table value)?  table,TResult? Function( RichBlock_Rule value)?  rule,}){
+final _that = this;
+switch (_that) {
+case RichBlock_Paragraph() when paragraph != null:
+return paragraph(_that);case RichBlock_Heading() when heading != null:
+return heading(_that);case RichBlock_Code() when code != null:
+return code(_that);case RichBlock_Quote() when quote != null:
+return quote(_that);case RichBlock_ListItem() when listItem != null:
+return listItem(_that);case RichBlock_Table() when table != null:
+return table(_that);case RichBlock_Rule() when rule != null:
+return rule(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( List<Span> spans)?  paragraph,TResult Function( int level,  List<Span> spans)?  heading,TResult Function( String language,  String code)?  code,TResult Function( List<RichBlock> blocks)?  quote,TResult Function( int depth,  String marker,  List<Span> spans)?  listItem,TResult Function( List<List<String>> rows)?  table,TResult Function()?  rule,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case RichBlock_Paragraph() when paragraph != null:
+return paragraph(_that.spans);case RichBlock_Heading() when heading != null:
+return heading(_that.level,_that.spans);case RichBlock_Code() when code != null:
+return code(_that.language,_that.code);case RichBlock_Quote() when quote != null:
+return quote(_that.blocks);case RichBlock_ListItem() when listItem != null:
+return listItem(_that.depth,_that.marker,_that.spans);case RichBlock_Table() when table != null:
+return table(_that.rows);case RichBlock_Rule() when rule != null:
+return rule();case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( List<Span> spans)  paragraph,required TResult Function( int level,  List<Span> spans)  heading,required TResult Function( String language,  String code)  code,required TResult Function( List<RichBlock> blocks)  quote,required TResult Function( int depth,  String marker,  List<Span> spans)  listItem,required TResult Function( List<List<String>> rows)  table,required TResult Function()  rule,}) {final _that = this;
+switch (_that) {
+case RichBlock_Paragraph():
+return paragraph(_that.spans);case RichBlock_Heading():
+return heading(_that.level,_that.spans);case RichBlock_Code():
+return code(_that.language,_that.code);case RichBlock_Quote():
+return quote(_that.blocks);case RichBlock_ListItem():
+return listItem(_that.depth,_that.marker,_that.spans);case RichBlock_Table():
+return table(_that.rows);case RichBlock_Rule():
+return rule();}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( List<Span> spans)?  paragraph,TResult? Function( int level,  List<Span> spans)?  heading,TResult? Function( String language,  String code)?  code,TResult? Function( List<RichBlock> blocks)?  quote,TResult? Function( int depth,  String marker,  List<Span> spans)?  listItem,TResult? Function( List<List<String>> rows)?  table,TResult? Function()?  rule,}) {final _that = this;
+switch (_that) {
+case RichBlock_Paragraph() when paragraph != null:
+return paragraph(_that.spans);case RichBlock_Heading() when heading != null:
+return heading(_that.level,_that.spans);case RichBlock_Code() when code != null:
+return code(_that.language,_that.code);case RichBlock_Quote() when quote != null:
+return quote(_that.blocks);case RichBlock_ListItem() when listItem != null:
+return listItem(_that.depth,_that.marker,_that.spans);case RichBlock_Table() when table != null:
+return table(_that.rows);case RichBlock_Rule() when rule != null:
+return rule();case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class RichBlock_Paragraph extends RichBlock {
+  const RichBlock_Paragraph({required  List<Span> spans}): _spans = spans,super._();
+  
+
+/// The text.
+ final  List<Span> _spans;
+/// The text.
+ List<Span> get spans {
+  if (_spans is EqualUnmodifiableListView) return _spans;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_spans);
+}
+
+
+/// Create a copy of RichBlock
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$RichBlock_ParagraphCopyWith<RichBlock_Paragraph> get copyWith => _$RichBlock_ParagraphCopyWithImpl<RichBlock_Paragraph>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is RichBlock_Paragraph&&const DeepCollectionEquality().equals(other.spans, _spans));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_spans));
+}
+
+@override
+String toString() {
+    return 'RichBlock.paragraph(spans: $spans)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $RichBlock_ParagraphCopyWith<$Res> implements $RichBlockCopyWith<$Res> {
+  factory $RichBlock_ParagraphCopyWith(RichBlock_Paragraph value, $Res Function(RichBlock_Paragraph) _then) = _$RichBlock_ParagraphCopyWithImpl;
+@useResult
+$Res call({
+ List<Span> spans
+});
+
+
+
+
+}
+/// @nodoc
+class _$RichBlock_ParagraphCopyWithImpl<$Res>
+    implements $RichBlock_ParagraphCopyWith<$Res> {
+  _$RichBlock_ParagraphCopyWithImpl(this._self, this._then);
+
+  final RichBlock_Paragraph _self;
+  final $Res Function(RichBlock_Paragraph) _then;
+
+/// Create a copy of RichBlock
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? spans = null,}) {
+  return _then(RichBlock_Paragraph(
+spans: null == spans ? _self._spans : spans // ignore: cast_nullable_to_non_nullable
+as List<Span>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class RichBlock_Heading extends RichBlock {
+  const RichBlock_Heading({required this.level, required  List<Span> spans}): _spans = spans,super._();
+  
+
+/// 1 (largest) to 6.
+ final  int level;
+/// The text.
+ final  List<Span> _spans;
+/// The text.
+ List<Span> get spans {
+  if (_spans is EqualUnmodifiableListView) return _spans;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_spans);
+}
+
+
+/// Create a copy of RichBlock
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$RichBlock_HeadingCopyWith<RichBlock_Heading> get copyWith => _$RichBlock_HeadingCopyWithImpl<RichBlock_Heading>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is RichBlock_Heading&&(identical(other.level, level) || other.level == level)&&const DeepCollectionEquality().equals(other.spans, _spans));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,level,const DeepCollectionEquality().hash(_spans));
+}
+
+@override
+String toString() {
+    return 'RichBlock.heading(level: $level, spans: $spans)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $RichBlock_HeadingCopyWith<$Res> implements $RichBlockCopyWith<$Res> {
+  factory $RichBlock_HeadingCopyWith(RichBlock_Heading value, $Res Function(RichBlock_Heading) _then) = _$RichBlock_HeadingCopyWithImpl;
+@useResult
+$Res call({
+ int level, List<Span> spans
+});
+
+
+
+
+}
+/// @nodoc
+class _$RichBlock_HeadingCopyWithImpl<$Res>
+    implements $RichBlock_HeadingCopyWith<$Res> {
+  _$RichBlock_HeadingCopyWithImpl(this._self, this._then);
+
+  final RichBlock_Heading _self;
+  final $Res Function(RichBlock_Heading) _then;
+
+/// Create a copy of RichBlock
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? level = null,Object? spans = null,}) {
+  return _then(RichBlock_Heading(
+level: null == level ? _self.level : level // ignore: cast_nullable_to_non_nullable
+as int,spans: null == spans ? _self._spans : spans // ignore: cast_nullable_to_non_nullable
+as List<Span>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class RichBlock_Code extends RichBlock {
+  const RichBlock_Code({required this.language, required this.code}): super._();
+  
+
+/// As written after the three backticks, or empty.
+ final  String language;
+/// The code.
+ final  String code;
+
+/// Create a copy of RichBlock
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$RichBlock_CodeCopyWith<RichBlock_Code> get copyWith => _$RichBlock_CodeCopyWithImpl<RichBlock_Code>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is RichBlock_Code&&(identical(other.language, language) || other.language == language)&&(identical(other.code, code) || other.code == code));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,language,code);
+}
+
+@override
+String toString() {
+    return 'RichBlock.code(language: $language, code: $code)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $RichBlock_CodeCopyWith<$Res> implements $RichBlockCopyWith<$Res> {
+  factory $RichBlock_CodeCopyWith(RichBlock_Code value, $Res Function(RichBlock_Code) _then) = _$RichBlock_CodeCopyWithImpl;
+@useResult
+$Res call({
+ String language, String code
+});
+
+
+
+
+}
+/// @nodoc
+class _$RichBlock_CodeCopyWithImpl<$Res>
+    implements $RichBlock_CodeCopyWith<$Res> {
+  _$RichBlock_CodeCopyWithImpl(this._self, this._then);
+
+  final RichBlock_Code _self;
+  final $Res Function(RichBlock_Code) _then;
+
+/// Create a copy of RichBlock
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? language = null,Object? code = null,}) {
+  return _then(RichBlock_Code(
+language: null == language ? _self.language : language // ignore: cast_nullable_to_non_nullable
+as String,code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class RichBlock_Quote extends RichBlock {
+  const RichBlock_Quote({required  List<RichBlock> blocks}): _blocks = blocks,super._();
+  
+
+/// What is quoted.
+ final  List<RichBlock> _blocks;
+/// What is quoted.
+ List<RichBlock> get blocks {
+  if (_blocks is EqualUnmodifiableListView) return _blocks;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_blocks);
+}
+
+
+/// Create a copy of RichBlock
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$RichBlock_QuoteCopyWith<RichBlock_Quote> get copyWith => _$RichBlock_QuoteCopyWithImpl<RichBlock_Quote>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is RichBlock_Quote&&const DeepCollectionEquality().equals(other.blocks, _blocks));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_blocks));
+}
+
+@override
+String toString() {
+    return 'RichBlock.quote(blocks: $blocks)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $RichBlock_QuoteCopyWith<$Res> implements $RichBlockCopyWith<$Res> {
+  factory $RichBlock_QuoteCopyWith(RichBlock_Quote value, $Res Function(RichBlock_Quote) _then) = _$RichBlock_QuoteCopyWithImpl;
+@useResult
+$Res call({
+ List<RichBlock> blocks
+});
+
+
+
+
+}
+/// @nodoc
+class _$RichBlock_QuoteCopyWithImpl<$Res>
+    implements $RichBlock_QuoteCopyWith<$Res> {
+  _$RichBlock_QuoteCopyWithImpl(this._self, this._then);
+
+  final RichBlock_Quote _self;
+  final $Res Function(RichBlock_Quote) _then;
+
+/// Create a copy of RichBlock
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? blocks = null,}) {
+  return _then(RichBlock_Quote(
+blocks: null == blocks ? _self._blocks : blocks // ignore: cast_nullable_to_non_nullable
+as List<RichBlock>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class RichBlock_ListItem extends RichBlock {
+  const RichBlock_ListItem({required this.depth, required this.marker, required  List<Span> spans}): _spans = spans,super._();
+  
+
+/// 0 for the outer list.
+ final  int depth;
+/// `•`, `1.`, `☐` or `☑`.
+ final  String marker;
+/// The text.
+ final  List<Span> _spans;
+/// The text.
+ List<Span> get spans {
+  if (_spans is EqualUnmodifiableListView) return _spans;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_spans);
+}
+
+
+/// Create a copy of RichBlock
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$RichBlock_ListItemCopyWith<RichBlock_ListItem> get copyWith => _$RichBlock_ListItemCopyWithImpl<RichBlock_ListItem>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is RichBlock_ListItem&&(identical(other.depth, depth) || other.depth == depth)&&(identical(other.marker, marker) || other.marker == marker)&&const DeepCollectionEquality().equals(other.spans, _spans));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,depth,marker,const DeepCollectionEquality().hash(_spans));
+}
+
+@override
+String toString() {
+    return 'RichBlock.listItem(depth: $depth, marker: $marker, spans: $spans)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $RichBlock_ListItemCopyWith<$Res> implements $RichBlockCopyWith<$Res> {
+  factory $RichBlock_ListItemCopyWith(RichBlock_ListItem value, $Res Function(RichBlock_ListItem) _then) = _$RichBlock_ListItemCopyWithImpl;
+@useResult
+$Res call({
+ int depth, String marker, List<Span> spans
+});
+
+
+
+
+}
+/// @nodoc
+class _$RichBlock_ListItemCopyWithImpl<$Res>
+    implements $RichBlock_ListItemCopyWith<$Res> {
+  _$RichBlock_ListItemCopyWithImpl(this._self, this._then);
+
+  final RichBlock_ListItem _self;
+  final $Res Function(RichBlock_ListItem) _then;
+
+/// Create a copy of RichBlock
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? depth = null,Object? marker = null,Object? spans = null,}) {
+  return _then(RichBlock_ListItem(
+depth: null == depth ? _self.depth : depth // ignore: cast_nullable_to_non_nullable
+as int,marker: null == marker ? _self.marker : marker // ignore: cast_nullable_to_non_nullable
+as String,spans: null == spans ? _self._spans : spans // ignore: cast_nullable_to_non_nullable
+as List<Span>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class RichBlock_Table extends RichBlock {
+  const RichBlock_Table({required  List<List<String>> rows}): _rows = rows,super._();
+  
+
+/// Rows of cells; the first row is the header.
+ final  List<List<String>> _rows;
+/// Rows of cells; the first row is the header.
+ List<List<String>> get rows {
+  if (_rows is EqualUnmodifiableListView) return _rows;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_rows);
+}
+
+
+/// Create a copy of RichBlock
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$RichBlock_TableCopyWith<RichBlock_Table> get copyWith => _$RichBlock_TableCopyWithImpl<RichBlock_Table>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is RichBlock_Table&&const DeepCollectionEquality().equals(other.rows, _rows));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_rows));
+}
+
+@override
+String toString() {
+    return 'RichBlock.table(rows: $rows)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $RichBlock_TableCopyWith<$Res> implements $RichBlockCopyWith<$Res> {
+  factory $RichBlock_TableCopyWith(RichBlock_Table value, $Res Function(RichBlock_Table) _then) = _$RichBlock_TableCopyWithImpl;
+@useResult
+$Res call({
+ List<List<String>> rows
+});
+
+
+
+
+}
+/// @nodoc
+class _$RichBlock_TableCopyWithImpl<$Res>
+    implements $RichBlock_TableCopyWith<$Res> {
+  _$RichBlock_TableCopyWithImpl(this._self, this._then);
+
+  final RichBlock_Table _self;
+  final $Res Function(RichBlock_Table) _then;
+
+/// Create a copy of RichBlock
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? rows = null,}) {
+  return _then(RichBlock_Table(
+rows: null == rows ? _self._rows : rows // ignore: cast_nullable_to_non_nullable
+as List<List<String>>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class RichBlock_Rule extends RichBlock {
+  const RichBlock_Rule(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is RichBlock_Rule);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'RichBlock.rule()';
+}
+
+
+}
+
+
+
+
+// dart format on

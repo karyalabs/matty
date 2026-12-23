@@ -1,0 +1,87 @@
+//! What the app can ask for. None of these wait for the server: each one
+//! returns at once, and what changed arrives as a [`CoreEvent`].
+
+use std::collections::HashMap;
+
+use flutter_rust_bridge::frb;
+use matty_sync::{Command, ImageSize};
+
+use super::rows::CoreEvent;
+use crate::frb_generated::StreamSink;
+use crate::session::{self, session};
+
+/// Runs once, when Dart calls `RustLib.init()`.
+#[frb(init)]
+pub fn init_app() {
+    flutter_rust_bridge::setup_default_user_utils();
+}
+
+/// Opens the made-up demo workspace, which needs no server. The stream it
+/// returns to Dart is where every change arrives. Opening again replaces the
+/// workspace that was open, so a hot restart starts over.
+pub fn open_demo(events: StreamSink<CoreEvent>) -> Result<(), String> {
+    session::open_demo(move |event| events.add(event).is_ok())
+}
+
+/// Shows another team's channels.
+pub fn show_team(team_id: String) {
+    session().show_team(team_id);
+}
+
+/// Starts sending a channel's messages, and marks it read.
+pub fn open_channel(channel_id: String) {
+    session().open_channel(channel_id);
+}
+
+/// Stops sending a channel's messages.
+pub fn close_channel(channel_id: String) {
+    session().close_channel(channel_id);
+}
+
+/// Loads messages from before the oldest one of an open channel.
+pub fn load_older(channel_id: String) {
+    session().send(Command::LoadOlder { channel_id });
+}
+
+/// Starts sending a thread's messages.
+pub fn open_thread(root_id: String) {
+    session().send(Command::OpenThread { root_id });
+}
+
+/// Stops sending a thread's messages.
+pub fn close_thread(root_id: String) {
+    session().close_thread(root_id);
+}
+
+/// Sends a message, written in Markdown. `root_id` is the thread it replies
+/// to, or empty.
+pub fn send_message(channel_id: String, root_id: String, message: String) {
+    session().send(Command::SendPost {
+        pending_post_id: String::new(),
+        channel_id,
+        root_id,
+        message,
+        file_ids: Vec::new(),
+        local_files: Vec::new(),
+        props: HashMap::new(),
+        priority: None,
+        kind: String::new(),
+    });
+}
+
+/// Adds the user's reaction to a message, or takes it back. `name` is the
+/// emoji's Mattermost name, such as `heart`.
+pub fn toggle_reaction(post_id: String, name: String) {
+    session().send(Command::ToggleReaction {
+        post_id,
+        emoji_name: name,
+    });
+}
+
+/// Loads an attached image, which arrives as `CoreEvent::Image`.
+pub fn load_image(file_id: String) {
+    session().send(Command::LoadImage {
+        file_id,
+        size: ImageSize::Preview,
+    });
+}

@@ -1,0 +1,175 @@
+//! Message Markdown into the blocks and spans the app draws.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use matty_markdown::{Block, Inline};
+
+use crate::api::rows::{RichBlock, Span};
+
+/// The character for a standard emoji's Mattermost name.
+pub fn emoji(name: &str) -> Option<&'static str> {
+    static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    TABLE
+        .get_or_init(|| {
+            // The desktop app's own list. `E` lines are emoji, `T` lines their
+            // skin tones.
+            let list = include_str!("../../matty-app/src/emoji.tsv");
+            let mut table = HashMap::new();
+            for line in list.lines() {
+                let (character, names) = match line.split('\t').collect::<Vec<_>>()[..] {
+                    ["E", _, character, names, ..] | ["T", character, names] => (character, names),
+                    _ => continue,
+                };
+                for name in names.split(' ') {
+                    table.entry(name).or_insert(character);
+                }
+            }
+            table
+        })
+        .get(name)
+        .copied()
+}
+
+/// Parses `message`. `username` is the signed-in user's, to mark their
+/// mentions, and `is_custom` knows the server's own emoji.
+pub fn blocks(message: &str, username: &str, is_custom: &dyn Fn(&str) -> bool) -> Vec<RichBlock> {
+    let is_emoji = |name: &str| emoji(name).is_some() || is_custom(name);
+    let document = matty_markdown::parse_with(message, &is_emoji);
+    let mut blocks = Vec::new();
+    Reader { username }.push_blocks(&document.blocks, 0, &mut blocks);
+    blocks
+}
+
+struct Reader<'a> {
+    username: &'a str,
+}
+
+impl Reader<'_> {
+    fn push_blocks(&self, from: &[Block], depth: i32, out: &mut Vec<RichBlock>) {
+        for block in from {
+            match block {
+                Block::Paragraph(inlines) => out.push(RichBlock::Paragraph {
+                    spans: self.spans(inlines),
+                }),
+                Block::Heading { level, content } => out.push(RichBlock::Heading {
+                    level: i32::from(*level),
+                    spans: self.spans(content),
+                }),
+                Block::CodeBlock { language, code } => out.push(RichBlock::Code {
+                    language: language.clone().unwrap_or_default(),
+                    code: code.trim_end().to_owned(),
+                }),
+                Block::BlockQuote(inner) => {
+                    let mut blocks = Vec::new();
+                    self.push_blocks(inner, 0, &mut blocks);
+                    out.push(RichBlock::Quote { blocks });
+                }
+                Block::List { start, items } => {
+                    for (ix, item) in items.iter().enumerate() {
+                        let marker = match (item.checked, start) {
+                            (Some(true), _) => "☑".to_owned(),
+                            (Some(false), _) => "☐".to_owned(),
+                            (None, Some(start)) => format!("{}.", start + ix as u64),
+                            (None, None) => "•".to_owned(),
+                        };
+                        let mut rest = item.blocks.as_slice();
+                        let mut spans = Vec::new();
+                        if let Some((Block::Paragraph(inlines), tail)) = rest.split_first() {
+                            spans = self.spans(inlines);
+                            rest = tail;
+                        }
+                        out.push(RichBlock::ListItem {
+                            depth,
+                            marker,
+                            spans,
+                        });
+                        self.push_blocks(rest, depth + 1, out);
+                    }
+                }
+                Block::Table { header, rows, .. } => {
+                    let text = |cells: &Vec<Vec<Inline>>| {
+                        cells
+                            .iter()
+                            .map(|c| {
+                                self.spans(c)
+                                    .into_iter()
+                                    .map(|s| s.text)
+                                    .collect::<String>()
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    let mut all = vec![text(header)];
+                    all.extend(rows.iter().map(text));
+                    out.push(RichBlock::Table { rows: all });
+                }
+                Block::ThematicBreak => out.push(RichBlock::Rule),
+            }
+        }
+    }
+
+    fn spans(&self, inlines: &[Inline]) -> Vec<Span> {
+        let mut out = Vec::new();
+        self.walk(inlines, &Span::default(), &mut out);
+        out
+    }
+
+    fn walk(&self, inlines: &[Inline], style: &Span, out: &mut Vec<Span>) {
+        for inline in inlines {
+            let mut s = style.clone();
+            match inline {
+                Inline::Text(text) => s.text = text.clone(),
+                Inline::Code(text) | Inline::Math(text) => {
+                    s.text = text.clone();
+                    s.code = true;
+                }
+                Inline::Emphasis(inner) => {
+                    s.italic = true;
+                    self.walk(inner, &s, out);
+                    continue;
+                }
+                Inline::Strong(inner) => {
+                    s.bold = true;
+                    self.walk(inner, &s, out);
+                    continue;
+                }
+                Inline::Strikethrough(inner) => {
+                    s.strike = true;
+                    self.walk(inner, &s, out);
+                    continue;
+                }
+                Inline::Link { url, children, .. } => {
+                    if let Some(name) = url.strip_prefix("matty://emoji/") {
+                        match emoji(name) {
+                            Some(character) => s.text = character.to_owned(),
+                            None => {
+                                s.text = format!(":{name}:");
+                                s.custom_emoji = Some(name.to_owned());
+                            }
+                        }
+                    } else if let Some(entity) = url.strip_prefix("matty://") {
+                        s.mention = true;
+                        s.mentions_me = entity.starts_with("special/")
+                            || entity.strip_prefix("user/") == Some(self.username);
+                        self.walk(children, &s, out);
+                        continue;
+                    } else {
+                        s.url = Some(url.clone());
+                        self.walk(children, &s, out);
+                        continue;
+                    }
+                }
+                Inline::Image { url, alt, .. } => {
+                    s.text = if alt.is_empty() {
+                        url.clone()
+                    } else {
+                        alt.clone()
+                    };
+                    s.url = Some(url.clone());
+                }
+                Inline::SoftBreak | Inline::HardBreak => s.text = "\n".into(),
+            }
+            out.push(s);
+        }
+    }
+}

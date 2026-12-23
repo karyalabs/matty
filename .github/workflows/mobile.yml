@@ -1,0 +1,46 @@
+name: Mobile
+
+# The phone app's Dart side (docs/mobile.md): the generated bridge code is up
+# to date, formatting, lints, and its tests over the real Rust library. The
+# Rust side is a workspace crate, so check.yml covers it.
+
+on:
+  pull_request:
+    paths: &paths
+      - 'apps/mobile/**'
+      - 'crates/matty-mobile/**'
+      - 'scripts/mobile'
+      - '.github/workflows/mobile.yml'
+  push:
+    branches: [master]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: "0"
+  FLUTTER_VERSION: 3.50.4
+
+jobs:
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Flutter
+        run: |
+          git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" \
+            https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mobile
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - run: scripts/mobile setup
+      - run: scripts/mobile check

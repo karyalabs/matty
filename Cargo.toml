@@ -60,6 +60,9 @@ regex = "1"
 # Decodes message images scaled down, with the formats GPUI already builds.
 image = { version = "0.25", default-features = false }
 async-channel = "2"
+# Generates and runs the Dart side of the phone app's bridge (docs/mobile.md).
+# The same version as in apps/mobile/pubspec.yaml and scripts/mobile.
+flutter_rust_bridge = "=2.13.0"
 futures-lite = "2.6"
 getrandom = "0.3"
 # Raises the open file limit at launch (#206), without unsafe code.
@@ -114,6 +117,8 @@ gpui-base = { path = "vendor/gpui-base" }
 [workspace.lints.rust]
 missing_docs = "warn"
 unsafe_code = "deny"
+# Set only while flutter_rust_bridge reads matty-mobile.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(frb_expand)"] }
 
 [workspace.lints.clippy]
 dbg_macro = "deny"

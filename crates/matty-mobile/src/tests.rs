@@ -1,0 +1,160 @@
+//! The bridge over the demo workspace, as Dart uses it but without Flutter.
+
+use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
+use std::time::Duration;
+
+use crate::api::actions;
+use crate::api::rows::{ChannelKind, ChannelRow, CoreEvent, PostRow, RichBlock};
+use crate::session;
+
+/// There is one open workspace per process, so these tests take turns.
+static TURN: Mutex<()> = Mutex::new(());
+
+struct App {
+    events: mpsc::Receiver<CoreEvent>,
+    _turn: MutexGuard<'static, ()>,
+}
+
+impl App {
+    fn open() -> Self {
+        let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        Self {
+            events: start(),
+            _turn: turn,
+        }
+    }
+
+    /// Waits for the first event `pick` takes something from.
+    fn until<T>(&self, pick: impl FnMut(CoreEvent) -> Option<T>) -> T {
+        first(&self.events, pick)
+    }
+
+    fn channels(&self) -> Vec<ChannelRow> {
+        self.until(|event| match event {
+            CoreEvent::Home { sections, .. } if !sections.is_empty() => {
+                Some(sections.into_iter().flat_map(|s| s.channels).collect())
+            }
+            _ => None,
+        })
+    }
+
+    fn posts(&self, channel: &str, ready: impl Fn(&[PostRow]) -> bool) -> Vec<PostRow> {
+        self.until(|event| match event {
+            CoreEvent::Channel { id, posts } if id == channel && ready(&posts) => Some(posts),
+            _ => None,
+        })
+    }
+}
+
+fn start() -> mpsc::Receiver<CoreEvent> {
+    let (sender, events) = mpsc::channel();
+    session::open_demo(move |event| sender.send(event).is_ok()).unwrap();
+    events
+}
+
+fn first<T>(events: &mpsc::Receiver<CoreEvent>, mut pick: impl FnMut(CoreEvent) -> Option<T>) -> T {
+    loop {
+        let event = events.recv_timeout(Duration::from_secs(20)).unwrap();
+        if let Some(found) = pick(event) {
+            return found;
+        }
+    }
+}
+
+fn plain(post: &PostRow) -> String {
+    let mut text = String::new();
+    for block in &post.blocks {
+        if let RichBlock::Paragraph { spans } = block {
+            text.extend(spans.iter().map(|span| span.text.as_str()));
+        }
+    }
+    text
+}
+
+#[test]
+fn a_channel_opens_and_takes_a_message() {
+    let app = App::open();
+    let channels = app.channels();
+    assert!(channels.iter().any(|c| c.kind == ChannelKind::Direct));
+    let channel = channels
+        .iter()
+        .find(|c| c.kind == ChannelKind::Public)
+        .unwrap()
+        .id
+        .clone();
+
+    actions::open_channel(channel.clone());
+    let before = app.posts(&channel, |posts| !posts.is_empty());
+    assert!(before.is_sorted_by_key(|post| post.created_at));
+
+    actions::send_message(
+        channel.clone(),
+        String::new(),
+        "Hello **there** :tada:".into(),
+    );
+    let after = app.posts(&channel, |posts| {
+        posts.last().is_some_and(|p| plain(p) == "Hello there 🎉")
+    });
+    let sent = after.last().unwrap();
+    assert!(sent.mine);
+    let RichBlock::Paragraph { spans } = &sent.blocks[0] else {
+        panic!("a paragraph, got {:?}", sent.blocks);
+    };
+    assert!(spans.iter().any(|span| span.bold && span.text == "there"));
+}
+
+#[test]
+fn a_reaction_is_added_and_taken_back() {
+    let app = App::open();
+    let channel = app.channels()[0].id.clone();
+    actions::open_channel(channel.clone());
+    let post = app
+        .posts(&channel, |posts| !posts.is_empty())
+        .pop()
+        .unwrap()
+        .id;
+    let mine = |posts: &[PostRow]| {
+        posts.iter().find(|p| p.id == post).is_some_and(|p| {
+            p.reactions
+                .iter()
+                .any(|r| r.name == "badminton_racquet_and_shuttlecock" && r.mine && r.emoji == "🏸")
+        })
+    };
+
+    let name = "badminton_racquet_and_shuttlecock";
+    actions::toggle_reaction(post.clone(), name.into());
+    app.posts(&channel, mine);
+    actions::toggle_reaction(post.clone(), name.into());
+    app.posts(&channel, |posts| !mine(posts));
+}
+
+/// What a Flutter hot restart does: Dart starts over while Rust lives on.
+#[test]
+fn opening_again_ends_the_old_stream() {
+    let app = App::open();
+    app.channels();
+    let again = start();
+    first(&again, |event| {
+        matches!(event, CoreEvent::Home { .. }).then_some(())
+    });
+    // The old stream ends once what was on its way has been read.
+    while let Ok(_event) = app.events.recv_timeout(Duration::from_secs(20)) {}
+    assert_eq!(
+        app.events.try_recv().unwrap_err(),
+        mpsc::TryRecvError::Disconnected
+    );
+}
+
+/// The phone builds read their own toolchain file (see its comment).
+#[test]
+fn the_toolchain_is_the_repositorys() {
+    let channel = |file: &'static str| {
+        file.lines()
+            .find(|line| line.starts_with("channel"))
+            .unwrap()
+    };
+    assert_eq!(
+        channel(include_str!("../rust-toolchain.toml")),
+        channel(include_str!("../../../rust-toolchain.toml"))
+    );
+}

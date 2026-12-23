@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# The phone app: Flutter in apps/mobile over the Rust bridge in
+# crates/matty-mobile. docs/mobile.md explains how they fit together.
+#
+#   scripts/mobile setup             get this computer ready; run it once
+#   scripts/mobile run [arguments]   run the app (arguments go to `flutter run`)
+#   scripts/mobile bridge [--watch]  write the Dart code again after a change
+#                                    in crates/matty-mobile/src/api
+#   scripts/mobile check             everything CI checks
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+app="$root/apps/mobile"
+
+# The version in Cargo.toml and apps/mobile/pubspec.yaml.
+bridge=2.13.0
+# Kept out of ~/.cargo, so another project can use another version.
+tools="$root/target/mobile-tools"
+export PATH="$tools/bin:$PATH"
+
+need_flutter() {
+	command -v flutter >/dev/null && return
+	echo "Flutter is missing: https://docs.flutter.dev/get-started" >&2
+	exit 1
+}
+
+setup() {
+	need_flutter
+	# Cargo reads the whole workspace, so GPUI's sources have to be there.
+	python3 "$root/scripts/prepare-gpui.py"
+	# The Rust toolchain with the phone targets.
+	(cd "$root/crates/matty-mobile" && rustup toolchain install)
+	if [[ "$(flutter_rust_bridge_codegen --version 2>/dev/null)" != *" $bridge" ]]; then
+		cargo install flutter_rust_bridge_codegen --version "$bridge" --locked --root "$tools"
+	fi
+	command -v cargo-expand >/dev/null ||
+		cargo install cargo-expand --locked --root "$tools"
+	(cd "$app" && flutter pub get)
+}
+
+bridge() {
+	(cd "$app" && flutter_rust_bridge_codegen generate "$@")
+}
+
+generated() {
+	cat "$app"/lib/src/rust/*.dart "$app"/lib/src/rust/api/*.dart \
+		"$root/crates/matty-mobile/src/frb_generated.rs" | git hash-object --stdin
+}
+
+check() {
+	cd "$app"
+	before="$(generated)"
+	bridge
+	if [[ "$(generated)" != "$before" ]]; then
+		git diff --stat
+		echo "The generated code was out of date: run scripts/mobile bridge and commit it." >&2
+		exit 1
+	fi
+	dart format --output=none --set-exit-if-changed lib/*.dart hook test
+	flutter analyze
+	flutter test
+}
+
+command="${1:-}"
+[[ $# -gt 0 ]] && shift
+case "$command" in
+setup) setup ;;
+run)
+	need_flutter
+	cd "$app"
+	exec flutter run "$@"
+	;;
+bridge) bridge "$@" ;;
+check) check ;;
+*)
+	sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p;}' "$0"
+	exit 1
+	;;
+esac

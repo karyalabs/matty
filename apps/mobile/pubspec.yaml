@@ -1,0 +1,29 @@
+name: matty
+description: Matty on iPhone and Android.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.4
+  flutter: ">=3.50.4"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  # The bridge to Rust (docs/mobile.md). The three versions of
+  # flutter_rust_bridge move together with Cargo.toml and scripts/mobile.
+  flutter_rust_bridge: 2.13.0
+  flutter_rust_bridge_hooks: 2.13.0
+  freezed_annotation: ^3.1.0
+  material_ui: ^1.1.0
+
+dev_dependencies:
+  build_runner: ^2.17.2
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+  freezed: ^4.0.3
+
+flutter:
+  uses-material-design: true

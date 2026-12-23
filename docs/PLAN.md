@@ -296,6 +296,11 @@ starts early.
   ask. Show incoming call posts with an "Open in browser" action.
 - **Admin console and System Console.** Link out to the web app.
 
+### Phones
+
+One Flutter app for iPhone and Android over the shared Rust core:
+[docs/mobile.md](mobile.md). Nothing in this plan's milestones depends on it.
+
 ## 4. UX specification
 
 ### 4.1 Layout
@@ -542,7 +547,9 @@ matty/
     matty-markdown Mattermost Markdown flavor → AST used by the view (no GPUI)
     matty-notify   OS notifications, badges, sounds per platform
     matty-app      GPUI app: windows, views, actions, keymap, settings
+    matty-mobile   Bridge between the core and the phone app (no GPUI)
     matty          binary
+  apps/mobile      Flutter phone app (docs/mobile.md)
   docs/  scripts/  packaging/
 ```
 

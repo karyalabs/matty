@@ -8,6 +8,10 @@ Three workflows, one required check, no merge queue and no CI labels.
 | `after-merge.yml` | every push to master that touches more than `site/`, `docs/` and Markdown | `check` again on the merged commit, now with the Linux workspace tests; the web build; the live tests against Mattermost 12.0 | no: a failure opens or comments on "Master is failing" |
 | `nightly.yml` | 02:23 UTC and by hand | Linux and macOS workspace tests, the macOS release build and dev bundle, the universal bundle, the Linux packages, Windows (clippy, tests, release build, tray test, installer and its smoke test), live tests on every supported Mattermost, cargo-deny | no: a failure opens or comments on "Nightly is failing" |
 
+`mobile.yml` runs beside them on GitHub's machines when a pull request
+touches the phone app or its bridge ([mobile.md](mobile.md)). It is not
+required, so it does not block a merge.
+
 ## From pull request to master
 
 1. Open the pull request, and turn on auto-merge (`gh pr merge --auto
@@ -67,3 +71,6 @@ The iPhone simulator build (#1153) runs on no workflow. Check it by hand on
 a Mac with Xcode when a change touches iOS code or bumps GPUI, GPUI Kit or
 gpuicn: `scripts/ios-sim` builds it, `scripts/ios-sim --run` opens it in a
 simulator.
+
+The Flutter app's iPhone and Android builds run on no workflow either:
+`scripts/mobile run` on a Mac covers both.

@@ -1,0 +1,254 @@
+//! What the app draws. Everything is ready to show: names are resolved,
+//! Markdown is parsed, and emoji are characters.
+
+/// Something changed on screen. Each event replaces what the last one of its
+/// kind said.
+#[derive(Clone, Debug)]
+pub enum CoreEvent {
+    /// The signed-in user, their teams, and the channels of the open team.
+    Home {
+        /// The signed-in user.
+        me: Person,
+        /// Every team.
+        teams: Vec<TeamTab>,
+        /// The open team.
+        team_id: String,
+        /// Its channels and direct messages, in the user's own order.
+        sections: Vec<ChannelSection>,
+    },
+    /// An open channel's messages, oldest first, without replies.
+    Channel {
+        /// Channel id.
+        id: String,
+        /// Its messages.
+        posts: Vec<PostRow>,
+    },
+    /// An open thread: its first message, then the replies.
+    Thread {
+        /// The first message's id.
+        root_id: String,
+        /// The messages.
+        posts: Vec<PostRow>,
+    },
+    /// Someone's profile picture, as an encoded image.
+    Avatar {
+        /// Whose it is.
+        user_id: String,
+        /// The image file.
+        bytes: Vec<u8>,
+    },
+    /// A custom emoji's picture, as an encoded image.
+    CustomEmoji {
+        /// Its name, without colons.
+        name: String,
+        /// The image file.
+        bytes: Vec<u8>,
+    },
+    /// An image that `load_image` asked for.
+    Image {
+        /// The file's id.
+        file_id: String,
+        /// The image file.
+        bytes: Vec<u8>,
+    },
+}
+
+/// The signed-in user.
+#[derive(Clone, Debug, Default)]
+pub struct Person {
+    /// User id, which `CoreEvent::Avatar` uses.
+    pub id: String,
+    /// Without the `@`.
+    pub username: String,
+    /// The name to show.
+    pub name: String,
+}
+
+/// A team the user can switch to.
+#[derive(Clone, Debug)]
+pub struct TeamTab {
+    /// Team id.
+    pub id: String,
+    /// The name to show.
+    pub name: String,
+    /// Something in it is unread.
+    pub unread: bool,
+    /// How many messages mention the user.
+    pub mentions: i32,
+}
+
+/// What a channel is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChannelKind {
+    /// Anyone in the team can join.
+    Public,
+    /// By invitation.
+    Private,
+    /// A conversation with one person.
+    Direct,
+    /// A conversation with a few people.
+    Group,
+}
+
+/// One of the user's categories, such as Favorites.
+#[derive(Clone, Debug)]
+pub struct ChannelSection {
+    /// Category id.
+    pub id: String,
+    /// The name to show.
+    pub title: String,
+    /// Its channels, in order.
+    pub channels: Vec<ChannelRow>,
+}
+
+/// A channel or a direct message.
+#[derive(Clone, Debug)]
+pub struct ChannelRow {
+    /// Channel id.
+    pub id: String,
+    /// What it is.
+    pub kind: ChannelKind,
+    /// The channel's name, or the other person's.
+    pub name: String,
+    /// It has unread messages and is not muted.
+    pub unread: bool,
+    /// How many unread messages mention the user.
+    pub mentions: i32,
+    /// The user muted it.
+    pub muted: bool,
+    /// When its last message arrived, in milliseconds since 1970.
+    pub last_post_at: i64,
+    /// The other person in a direct message, for their picture.
+    pub user_id: Option<String>,
+}
+
+/// One message.
+#[derive(Clone, Debug)]
+pub struct PostRow {
+    /// Message id.
+    pub id: String,
+    /// Who wrote it, for their picture.
+    pub user_id: String,
+    /// Their name.
+    pub author: String,
+    /// The signed-in user wrote it.
+    pub mine: bool,
+    /// When, in milliseconds since 1970.
+    pub created_at: i64,
+    /// The message above is by the same person, a few minutes earlier.
+    pub continues: bool,
+    /// The first message the user has not read: the "New messages" line goes
+    /// above it.
+    pub first_unread: bool,
+    /// It was edited.
+    pub edited: bool,
+    /// The server has not confirmed it yet.
+    pub sending: bool,
+    /// Mattermost wrote it, such as "Ada joined the channel".
+    pub system: bool,
+    /// The text.
+    pub blocks: Vec<RichBlock>,
+    /// Reactions, in the order they were first used.
+    pub reactions: Vec<ReactionChip>,
+    /// Attached images. `load_image` fetches one.
+    pub images: Vec<ImageTile>,
+    /// How many replies its thread has.
+    pub replies: i32,
+}
+
+/// One paragraph-like part of a message.
+#[derive(Clone, Debug)]
+pub enum RichBlock {
+    /// Plain text.
+    Paragraph {
+        /// The text.
+        spans: Vec<Span>,
+    },
+    /// A heading.
+    Heading {
+        /// 1 (largest) to 6.
+        level: i32,
+        /// The text.
+        spans: Vec<Span>,
+    },
+    /// A block of code.
+    Code {
+        /// As written after the three backticks, or empty.
+        language: String,
+        /// The code.
+        code: String,
+    },
+    /// A quote, which holds blocks of its own.
+    Quote {
+        /// What is quoted.
+        blocks: Vec<RichBlock>,
+    },
+    /// One line of a list.
+    ListItem {
+        /// 0 for the outer list.
+        depth: i32,
+        /// `•`, `1.`, `☐` or `☑`.
+        marker: String,
+        /// The text.
+        spans: Vec<Span>,
+    },
+    /// A table.
+    Table {
+        /// Rows of cells; the first row is the header.
+        rows: Vec<Vec<String>>,
+    },
+    /// A horizontal line.
+    Rule,
+}
+
+/// A run of text in one style.
+#[derive(Clone, Debug, Default)]
+pub struct Span {
+    /// What to show.
+    pub text: String,
+    /// Bold.
+    pub bold: bool,
+    /// Italic.
+    pub italic: bool,
+    /// Struck through.
+    pub strike: bool,
+    /// Code.
+    pub code: bool,
+    /// Where a link goes.
+    pub url: Option<String>,
+    /// It names a person, a group or a channel.
+    pub mention: bool,
+    /// It names the signed-in user.
+    pub mentions_me: bool,
+    /// A custom emoji's name. `CoreEvent::CustomEmoji` has the picture;
+    /// `text` is what to show without it.
+    pub custom_emoji: Option<String>,
+}
+
+/// One emoji under a message and how many people used it.
+#[derive(Clone, Debug)]
+pub struct ReactionChip {
+    /// Its name, which `toggle_reaction` takes.
+    pub name: String,
+    /// The character, or empty for a custom emoji.
+    pub emoji: String,
+    /// `CoreEvent::CustomEmoji` has the picture.
+    pub custom: bool,
+    /// How many people.
+    pub count: i32,
+    /// The user is one of them.
+    pub mine: bool,
+}
+
+/// An attached image, before its picture is loaded.
+#[derive(Clone, Debug)]
+pub struct ImageTile {
+    /// What `load_image` takes.
+    pub file_id: String,
+    /// The file's name.
+    pub name: String,
+    /// In pixels, 0 when unknown.
+    pub width: i32,
+    /// In pixels, 0 when unknown.
+    pub height: i32,
+}

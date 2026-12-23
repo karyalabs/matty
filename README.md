@@ -335,9 +335,11 @@ The workspace is split into crates under `crates/`:
 | `matty-update` | The in-app updater and the usage count. |
 | `matty-web` | Matty in the browser. |
 | `matty-demo` | Builds the web demo's sample workspace. |
+| `matty-mobile` | The bridge between the core and the phone app. |
 
 `matty-api`, `matty-sync`, `matty-store` and `matty-markdown` don't depend
-on GPUI.
+on GPUI. The phone app is an early skeleton in Flutter, in `apps/mobile`
+([docs/mobile.md](docs/mobile.md)).
 
 ## Star History
 

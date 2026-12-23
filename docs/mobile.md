@@ -1,0 +1,152 @@
+# Matty on phones
+
+Matty's iPhone and Android apps are one **Flutter** app over the same Rust core
+as the desktop app (Arya's decision, 23 December 2026). Flutter only draws.
+Everything that knows Mattermost stays in Rust, and has its tests there.
+
+What is in the repository is a **skeleton**: the bridge between the two works,
+and `apps/mobile/lib/placeholder.dart` shows it with two bare screens over the
+demo workspace. It has no design yet.
+
+## Run it
+
+You need [Flutter](https://docs.flutter.dev/get-started) 3.50.4 or newer,
+[rustup](https://rustup.rs), and Xcode for the iPhone or Android Studio (with
+its NDK) for Android.
+
+```sh
+scripts/mobile setup    # once; about 5 minutes
+scripts/mobile run      # on an open simulator, emulator or plugged-in phone
+```
+
+The first run compiles the Rust side and takes a few minutes. After that:
+
+| You changed | Do |
+| --- | --- |
+| Dart | Save, then press `r` in the terminal: about a second, and the app stays where it was |
+| Rust, but nothing in `crates/matty-mobile/src/api` | Stop and run again |
+| Rust in `crates/matty-mobile/src/api` | `scripts/mobile bridge`, then run again |
+
+Hot reload never picks up Rust. Pressing `R` (hot restart) starts the Dart side
+over and opens the demo workspace again.
+
+## How the pieces fit
+
+```
+apps/mobile/lib            Flutter screens
+apps/mobile/lib/core.dart  the latest of everything Rust sent
+apps/mobile/lib/src/rust   generated Dart: never edit it
+        |
+crates/matty-mobile/src/frb_generated.rs   generated Rust: never edit it
+crates/matty-mobile/src/api                what Dart can see: rows and actions
+crates/matty-mobile/src                    turns the engine's changes into rows
+        |
+matty-sync, matty-store, matty-api, matty-markdown    the core, also under the desktop app
+```
+
+## How the bridge works
+
+Dart can call functions in a C library. Writing that by hand is tedious and
+easy to get wrong, so
+[flutter_rust_bridge](https://cjycode.com/flutter_rust_bridge/) does it.
+`scripts/mobile bridge` reads the public types and functions in
+`crates/matty-mobile/src/api` and writes matching ones in Dart, plus the code
+that carries values across.
+
+**Dart asks Rust for something** by calling an ordinary function. This one is
+in `api/actions.rs`:
+
+```rust
+pub fn open_channel(channel_id: String) { ... }
+```
+
+and Dart calls it as:
+
+```dart
+import 'src/rust/api/actions.dart' as rust;
+
+rust.openChannel(channelId: channel.id);
+```
+
+It runs on a Rust thread, so it never holds up a frame. It returns no messages:
+they come back the other way.
+
+**Rust tells Dart what changed** through one stream, which `open_demo` returns.
+Each event is a whole list of rows, ready to draw, that replaces the last one:
+
+1. The sync engine reports a change.
+2. `session.rs` turns it into a `CoreEvent`, such as `Channel { id, posts }`.
+3. `lib/core.dart` stores it and tells its listeners.
+4. Every widget that called `Core.of(context)` is built again.
+
+So a screen asks for what it needs when it opens, reads the rows from `Core`,
+and asks Rust to stop when it closes. `PlaceholderChannel` is a complete
+example.
+
+**A Rust `struct` becomes a Dart class, and an `enum` with data becomes a
+sealed class,** so Dart's `switch` tells you when you missed a case. `Vec<u8>`
+arrives as `Uint8List`, `Option<T>` as `T?`, and an `Err` or a panic as an
+exception.
+
+**You never build Rust yourself.** Flutter runs `apps/mobile/hook/build.dart`
+before each build. It compiles `crates/matty-mobile` for the phone and puts the
+library in the app. There is no CocoaPods or Gradle setup for it.
+
+## Add something to the bridge
+
+To show who is online, for example:
+
+1. In `api/rows.rs`, add `online: bool` to `ChannelRow`.
+2. In `session.rs`, handle the engine's change for it in `State::apply`, and
+   fill the field in where the row is made. `matty_sync::ChangeSet` lists
+   everything the engine reports.
+3. Add a test in `src/tests.rs`, and run `cargo test -p matty-mobile`.
+4. Run `scripts/mobile bridge`. `channel.online` now exists in Dart.
+
+For something the user does, add a function to `api/actions.rs` that sends one
+of `matty_sync::Command`'s variants, then run `scripts/mobile bridge`.
+
+Rules:
+
+- **Decisions stay in Rust.** If Dart needs an `if` about Mattermost data (is
+  this unread, what is this person called, may they delete this), it wants a
+  field on a row instead.
+- **Only public types and functions go in `api/`.** The generator tries to
+  bridge anything it finds there.
+- **Commit the generated files**, and never edit them. CI fails when they don't
+  match `api/`.
+- The GPUI components of the desktop app are not used here; the phone app has
+  its own widgets.
+
+## What the bridge has
+
+| Works | Not there yet |
+| --- | --- |
+| Teams, sections, channels, direct messages, with unread and mention counts | Signing in to a real server: only the demo workspace opens |
+| Messages as formatted blocks, the "New messages" line, older messages | Message previews in the channel list, presence, typing |
+| Threads, sending, reactions | Editing and deleting, drafts, uploads |
+| Profile pictures, custom emoji, attached images | Other files, link previews, cards from integrations |
+| | Search, notifications, settings, translations |
+
+## Checks
+
+`Check` runs the Rust side's lints and tests with every other crate's. The
+`Mobile` workflow runs `scripts/mobile check` when a pull request touches the
+app or its bridge: the generated code is up to date, formatting, `flutter
+analyze`, and `flutter test` over the real Rust library.
+
+## Later
+
+- **Shared rules.** `session.rs` has small versions of the desktop app's naming,
+  unread and grouping rules (`crates/matty-app/src/live.rs`). They should move
+  to one GPUI-free crate that both apps use.
+- **Notifications.** Mattermost's hosted push service only serves the official
+  apps. Matty needs its own `mattermost-push-proxy` with Apple and Google
+  credentials, and each server's admin has to point `PushNotificationServer`
+  at it.
+- **SSO.** The `mattermost://` address belongs to the official app. Matty needs
+  one of its own, which each server lists in
+  `NativeAppSettings.AppCustomURLSchemes`, or the desktop-token flow in
+  [PLAN.md](PLAN.md).
+- **The GPUI phone layout** (`scripts/ios-sim`, `packaging/ios`) goes away once
+  this app replaces it.
