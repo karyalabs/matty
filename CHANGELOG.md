@@ -9,12 +9,18 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-23
+
+You can now host Matty's web app yourself, next to your Mattermost server. Threads and notifications keep better track of what is unread, and Matty does less work in the background.
+
 ### Added
 
-- Host Matty's web app yourself, next to your Mattermost server, with a Docker image or the new web download. The [guide](docs/self-hosting.md) has the steps. People open it at the server's own address, and the sign-in card is already on the right server.
+- Host Matty's web app yourself, next to your Mattermost server, with a Docker image or the new web download. The [guide](https://github.com/karyalabs/matty/blob/master/docs/self-hosting.md) has the steps. People open it at the server's own address, and the sign-in card is already on the right server.
 
 ### Changed
 
+- Matty redraws only what changed. A message in another unread channel takes about a ninth of the processor time it did.
+- The web app's download is about 29% smaller: 6.5 MB instead of 9.2 MB.
 - **Unread above** and **Unread below** float over the channel list instead of cutting it short, and the list fades at the top and bottom where there is more to scroll to.
 - On the web, the anonymous usage count respects your browser's Global Privacy Control or Do Not Track setting, as `DO_NOT_TRACK` does on the desktop. **Settings › General › Privacy** says when one of them turned it off.
 - The hosted web app and demo add one to a public daily total each time they open, with no ID. [What exactly is sent](https://karyalabs.dev/matty/privacy#web-opens).
@@ -22,6 +28,8 @@ Fixed, Removed.
 
 ### Fixed
 
+- A reply you wrote while offline is no longer lost when its thread was deleted meanwhile. It stays under the messages not sent, where you can take it back to edit or discard it.
+- The browser tab's name no longer changes to **Threads** or **Drafts** for a moment when you open those. It is always the channel and team.
 - On the web, **Settings › General** has the switch for the anonymous usage count, which it was missing.
 - Autocomplete in a thread's reply box shows emoji and people's avatars, as in a channel.
 - People's online status shows on their avatars in a thread opened from **Threads**, and follows changes while the thread is open.
@@ -1394,7 +1402,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/karyalabs/matty/releases/tag/v1.2.0
 [1.1.0]: https://github.com/karyalabs/matty/releases/tag/v1.1.0
 [1.0.3]: https://github.com/karyalabs/matty/releases/tag/v1.0.3
 [1.0.2]: https://github.com/karyalabs/matty/releases/tag/v1.0.2

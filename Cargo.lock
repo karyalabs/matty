@@ -4950,7 +4950,7 @@ dependencies = [
 
 [[package]]
 name = "matty"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "embed-resource",
  "matty-app",
@@ -4959,7 +4959,7 @@ dependencies = [
 
 [[package]]
 name = "matty-api"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bytes",
  "flate2",
@@ -4988,7 +4988,7 @@ dependencies = [
 
 [[package]]
 name = "matty-app"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "apple-native-keyring-store",
  "async-channel",
@@ -5046,7 +5046,7 @@ dependencies = [
 
 [[package]]
 name = "matty-demo"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "async-channel",
  "matty-api",
@@ -5059,7 +5059,7 @@ dependencies = [
 
 [[package]]
 name = "matty-markdown"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "insta",
  "markdown",
@@ -5070,7 +5070,7 @@ dependencies = [
 
 [[package]]
 name = "matty-notify"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "async-channel",
  "async-io",
@@ -5091,7 +5091,7 @@ dependencies = [
 
 [[package]]
 name = "matty-spell"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -5100,7 +5100,7 @@ dependencies = [
 
 [[package]]
 name = "matty-store"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dirs 6.0.0",
  "matty-api",
@@ -5116,7 +5116,7 @@ dependencies = [
 
 [[package]]
 name = "matty-sync"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "async-channel",
  "block2 0.6.2",
@@ -5145,7 +5145,7 @@ dependencies = [
 
 [[package]]
 name = "matty-update"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -5164,7 +5164,7 @@ dependencies = [
 
 [[package]]
 name = "matty-web"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "js-sys",
  "matty-app",
@@ -7894,7 +7894,7 @@ dependencies = [
 
 [[package]]
 name = "spike-s1"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "gpui-icons",
  "gpui-kit",
