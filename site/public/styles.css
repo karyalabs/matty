@@ -256,7 +256,12 @@ section { padding: 96px 0; }
    frame marks the place meanwhile. */
 .staged [data-stage="flat"] { --shown: 1; background: rgb(140 140 150 / calc(.1 * (1 - var(--shown)))); border-color: rgb(140 140 150 / calc(.45 * (1 - var(--shown)))); box-shadow: 0 40px 90px -30px rgb(0 0 0 / calc(.55 * var(--shown))); }
 .staged [data-stage="flat"] > * { clip-path: inset(-24px -24px calc(100% * (1 - var(--shown)) - 24px * max(0, var(--shown) * 50 - 49)) -24px); }
-@media print { .stage-canvas { display: none; } .staged [data-stage] > * { opacity: 1 !important; clip-path: none !important; } }
+/* It is held in the middle of the screen while they work: its frame is longer
+   than it is by --stage-hold, which the stage sets with --stage-top. */
+.held::after { content: ""; display: block; height: var(--stage-hold, 0); }
+.staged .held > [data-stage-sticky] { position: sticky; top: var(--stage-top); }
+.home .shot img { max-height: calc(100svh - 124px); object-fit: cover; object-position: left top; }
+@media print { .held::after { display: none; } .stage-canvas { display: none; } .staged [data-stage] > * { opacity: 1 !important; clip-path: none !important; } }
 
 .motion { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 36px; font-size: 14px; }
 .motion button { display: inline-flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 14px 0 8px; border: 0; border-radius: 99px; background: rgb(255 255 255 / .16); color: inherit; font: 500 14px/1 inherit; font-family: inherit; cursor: pointer; }
@@ -335,6 +340,7 @@ section { padding: 96px 0; }
 .night { --from: #3d5afe; --to: #111114; }
 @media (min-width: 1000px) {
   .feature:not(.night) .wrap { grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); min-height: min(80svh, 860px); }
+  .staged .feature:not(.night) .copy { position: sticky; top: var(--stage-top); align-self: start; }
   .violet .copy { order: 2; }
   .violet .wrap.wrap { grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); }
   .night .copy { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: end; }
