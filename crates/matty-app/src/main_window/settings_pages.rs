@@ -2353,6 +2353,7 @@ impl MainWindow {
         // A browser tab has no login items, tray, download folder or
         // updater: the page loads the latest Matty each time.
         if cfg!(target_family = "wasm") {
+            let counted = self.settings.read(cx).get().usage_count;
             return vec![
                 Group::new("preferences.updates", t!("prefs-updates")).row(
                     Row::new(
@@ -2361,6 +2362,7 @@ impl MainWindow {
                     )
                     .description(t!("prefs-update-web")),
                 ),
+                self.usage_group(counted),
             ];
         }
         let settings = self.settings.read(cx).get().clone();
@@ -2499,11 +2501,21 @@ impl MainWindow {
                     &self.theme_of(cx),
                 )),
         );
-        let blocked_by = matty_update::usage::opted_out_by_env();
-        let privacy = Group::new("preferences.usage", t!("prefs-privacy"))
+        let privacy = self.usage_group(settings.usage_count);
+        vec![startup, files, updates, privacy]
+    }
+
+    /// The anonymous usage count: its switch, or what turned it off, and
+    /// the page that says what is sent.
+    fn usage_group(&self, on: bool) -> Group {
+        let blocked_by = crate::usage::blocked_by();
+        Group::new("preferences.usage", t!("prefs-privacy"))
             .row(
                 Row::new("preferences.usage-count", t!("prefs-usage-count"))
                     .description(match blocked_by {
+                        Some(signal) if cfg!(target_family = "wasm") => {
+                            t!("prefs-usage-count-browser", signal = signal)
+                        }
                         Some(variable) => t!("prefs-usage-count-env", variable = variable),
                         None => t!("prefs-usage-count-detail"),
                     })
@@ -2511,7 +2523,7 @@ impl MainWindow {
                         self.local_switch(
                             "preferences.usage-count.switch",
                             t!("prefs-usage-count"),
-                            settings.usage_count && blocked_by.is_none(),
+                            on && blocked_by.is_none(),
                             |s, v| s.usage_count = v,
                         )
                         .disabled(blocked_by.is_some()),
@@ -2528,8 +2540,7 @@ impl MainWindow {
                             .label(t!("prefs-usage-what-button"))
                             .on_click(|_, _, cx| cx.open_url(crate::usage::PRIVACY_URL)),
                     ),
-            );
-        vec![startup, files, updates, privacy]
+            )
     }
 
     fn theme_of(&self, cx: &App) -> UiTheme {

@@ -14,7 +14,7 @@ prefs-section-keyboard = Keyboard
 prefs-section-advanced = Advanced
 
 prefs-summary-general = How Matty starts, where files go and how it updates.
-prefs-summary-general-web = Which version of Matty this is.
+prefs-summary-general-web = Which version of Matty this is, and the usage count.
 prefs-summary-appearance = How Matty looks on this computer.
 prefs-summary-messages = How messages read and how you write them.
 prefs-summary-notifications = What notifies you, and how.
@@ -610,6 +610,7 @@ prefs-auto-updates-detail = Every few hours, Matty looks for a new version and d
 prefs-usage-count = Anonymous usage count
 prefs-usage-count-detail = Once a day, Matty sends its version and platform so we know how many copies are in use. Nothing about you or your servers.
 prefs-usage-count-env = Turned off on this computer by { $variable }.
+prefs-usage-count-browser = Turned off by your browser's { $signal } setting.
 prefs-usage-what = What's sent
 prefs-usage-what-detail = The exact request is on the privacy page.
 prefs-usage-what-button = Open

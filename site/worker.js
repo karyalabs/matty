@@ -46,7 +46,7 @@ const counter = (env) => env.DOWNLOADS.get(env.DOWNLOADS.idFromName("all"));
 // sends no identifier, so the counter keeps only per-day totals: summing
 // `daily` gives daily active installs, `weekly` over a week the weekly
 // ones, `monthly` over a month the monthly ones, `new` the new installs.
-// As for downloads, nothing about the request (address, browser) is read.
+// As for downloads, nothing about who sent it (address, browser) is read.
 export class UsageCounter extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -89,6 +89,11 @@ export function parsePing(params) {
   const flag = (name) => (params.get(name) === "1" ? 1 : 0);
   return { os, version, signed_in: flag("signed_in"), new: flag("new"), week: flag("week"), month: flag("month") };
 }
+
+// The browser asks sites not to track (Global Privacy Control, or the older
+// Do Not Track). The web app then sends no count; one from a version before
+// it knew to is dropped here.
+const declines = (headers) => headers.get("Sec-GPC") === "1" || headers.get("DNT") === "1";
 
 // Any page may post the count (a Matty web build can be hosted anywhere),
 // and none may read anything back.
@@ -166,7 +171,7 @@ export default {
       const ping = parsePing(url.searchParams);
       if (!ping) return new Response(null, { status: 400, headers: OPEN });
       const day = new Date().toISOString().slice(0, 10);
-      ctx.waitUntil(usage(env).add(day, ping));
+      if (!declines(request.headers)) ctx.waitUntil(usage(env).add(day, ping));
       return new Response(null, { status: 204, headers: OPEN });
     }
     if (url.pathname === "/matty/api/usage") {

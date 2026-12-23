@@ -12,7 +12,8 @@
 //! This is how Fedora's `countme` counts systems.
 //!
 //! Turned off by the `usage_count` setting, by [`OPT_OUT_VARS`] in the
-//! environment, and in every debug build. Plain Rust with no GPUI; the app
+//! environment, by the browser's own signal ([`browser_signal`]), and in
+//! every debug build. Plain Rust with no GPUI; the app
 //! decides when to call [`send`].
 
 use serde::{Deserialize, Serialize};
@@ -27,11 +28,29 @@ pub const PING_URL: &str = "https://karyalabs.dev/matty/api/ping";
 pub const OPT_OUT_VARS: [&str; 2] = ["MATTY_NO_USAGE_COUNT", "DO_NOT_TRACK"];
 
 /// The environment variable among [`OPT_OUT_VARS`] that turns the count
-/// off here, if one does. Always `None` in a browser.
+/// off here, if one does. A browser has [`browser_signal`] instead.
 pub fn opted_out_by_env() -> Option<&'static str> {
     OPT_OUT_VARS.into_iter().find(|name| {
         std::env::var(name).is_ok_and(|value| !value.trim().is_empty() && value.trim() != "0")
     })
+}
+
+/// The browser's request not to be tracked that turns the count off on the
+/// web, if it makes one, given `navigator.globalPrivacyControl` and
+/// `navigator.doNotTrack`: the web's `DO_NOT_TRACK`. Global Privacy Control
+/// (<https://www.w3.org/TR/gpc/>) is the current standard. Do Not Track is
+/// discontinued, but a browser that still sends it means it.
+pub fn browser_signal(
+    global_privacy_control: Option<bool>,
+    do_not_track: Option<&str>,
+) -> Option<&'static str> {
+    if global_privacy_control == Some(true) {
+        Some("Global Privacy Control")
+    } else if do_not_track == Some("1") {
+        Some("Do Not Track")
+    } else {
+        None
+    }
 }
 
 /// What an install remembers about its own counting: two dates and two
@@ -279,6 +298,19 @@ mod tests {
         let mut fresh = told(false);
         assert!(!fresh.launched(true));
         assert_eq!(fresh.due(at(MONDAY)), Some((true, true, true)));
+    }
+
+    #[test]
+    fn a_browser_that_asks_not_to_be_tracked_is_not_counted() {
+        assert_eq!(browser_signal(None, None), None);
+        assert_eq!(browser_signal(Some(false), Some("0")), None);
+        // Firefox answers this when nothing is set.
+        assert_eq!(browser_signal(Some(false), Some("unspecified")), None);
+        assert_eq!(browser_signal(None, Some("1")), Some("Do Not Track"));
+        assert_eq!(
+            browser_signal(Some(true), Some("1")),
+            Some("Global Privacy Control")
+        );
     }
 
     #[test]

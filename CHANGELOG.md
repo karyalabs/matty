@@ -12,9 +12,11 @@ Fixed, Removed.
 ### Changed
 
 - **Unread above** and **Unread below** float over the channel list instead of cutting it short, and the list fades at the top and bottom where there is more to scroll to.
+- On the web, the anonymous usage count respects your browser's Global Privacy Control or Do Not Track setting, as `DO_NOT_TRACK` does on the desktop. **Settings › General › Privacy** says when one of them turned it off.
 
 ### Fixed
 
+- On the web, **Settings › General** has the switch for the anonymous usage count, which it was missing.
 - Autocomplete in a thread's reply box shows emoji and people's avatars, as in a channel.
 - People's online status shows on their avatars in a thread opened from **Threads**, and follows changes while the thread is open.
 - The button for unread mentions sits beside **Next unread** at the end of a channel. It covered it.
