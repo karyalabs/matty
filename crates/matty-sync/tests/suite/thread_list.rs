@@ -2,11 +2,11 @@
 //! server, and reading or unfollowing one shows at once and reaches the
 //! server.
 
-use crate::common::{self, ME, connected, next, ok, on, server};
+use crate::common::{self, ME, connected, next, ok, on, refused, server, wait_for};
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
-use wiremock::matchers::{method, path_regex, query_param, query_param_is_missing};
-use wiremock::{Mock, ResponseTemplate};
+use wiremock::Mock;
+use wiremock::matchers::{method, path_regex, query_param_is_missing};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_thread_list_loads_reads_and_unfollows() {
@@ -16,12 +16,10 @@ async fn the_thread_list_loads_reads_and_unfollows() {
     let thread = json!({"id": "root1", "reply_count": 2, "last_reply_at": 300,
                         "last_viewed_at": 100, "participants": [], "post": root,
                         "unread_replies": 2, "unread_mentions": 1});
-    on("GET", format!("/api/v4/users/{ME}/teams/t1/threads"))
-        .respond_with(ok(json!({
+    on(&server, "GET", format!("users/{ME}/teams/t1/threads"))
+        .once(json!({
             "threads": [thread], "total": 1,
-        })))
-        .expect(1)
-        .mount(&server)
+        }))
         .await;
     let mut read = thread.clone();
     read["unread_replies"] = json!(0);
@@ -35,26 +33,21 @@ async fn the_thread_list_loads_reads_and_unfollows() {
         .mount(&server)
         .await;
     on(
+        &server,
         "DELETE",
-        format!("/api/v4/users/{ME}/teams/t1/threads/root1/following"),
+        format!("users/{ME}/teams/t1/threads/root1/following"),
     )
-    .respond_with(ok(json!({"status": "OK"})))
-    .expect(1)
-    .mount(&server)
+    .once(json!({"status": "OK"}))
     .await;
     let (sync, changes) = connected(&server).await;
 
     sync.send(Command::OpenThreadList {
         team_id: "t1".into(),
     });
-    let ChangeSet::ThreadList { threads, roots, .. } = next(
-        &changes,
-        |c| matches!(c, ChangeSet::ThreadList { threads, .. } if threads.len() == 1),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let (threads, roots) = wait_for!(
+        changes, ChangeSet::ThreadList { threads, roots, .. }
+            if threads.len() == 1 => (threads, roots)
+    );
     assert_eq!(
         (threads[0].unread_replies, threads[0].unread_mentions),
         (2, 1)
@@ -65,22 +58,17 @@ async fn the_thread_list_loads_reads_and_unfollows() {
         team_id: "t1".into(),
         root_id: "root1".into(),
     });
-    next(&changes, |c| {
-        matches!(c, ChangeSet::ThreadList { threads, .. }
-            if threads.len() == 1 && threads[0].unread_replies == 0)
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::ThreadList { threads, .. }
+            if threads.len() == 1 && threads[0].unread_replies == 0
+    );
 
     sync.send(Command::FollowThread {
         team_id: "t1".into(),
         root_id: "root1".into(),
         follow: false,
     });
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::ThreadList { threads, .. } if threads.is_empty()),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::ThreadList { threads, .. } if threads.is_empty());
     // Let the server calls land before the mocks check their counts.
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 }
@@ -94,21 +82,21 @@ async fn a_refused_unfollow_is_undone() {
     let thread = json!({"id": "root1", "reply_count": 2, "last_reply_at": 300,
                         "last_viewed_at": 300, "participants": [], "post": root,
                         "unread_replies": 0, "unread_mentions": 0});
-    on("GET", format!("/api/v4/users/{ME}/teams/t1/threads"))
-        .respond_with(ok(json!({
+    on(&server, "GET", format!("users/{ME}/teams/t1/threads"))
+        .answer(json!({
             "threads": [thread], "total": 1,
-        })))
-        .mount(&server)
+        }))
         .await;
     on(
+        &server,
         "DELETE",
-        format!("/api/v4/users/{ME}/teams/t1/threads/root1/following"),
+        format!("users/{ME}/teams/t1/threads/root1/following"),
     )
-    .respond_with(ResponseTemplate::new(403).set_body_json(json!({
-        "id": "api.context.permissions.app_error", "message": "No permission.",
-        "status_code": 403
-    })))
-    .mount(&server)
+    .answer(refused(
+        403,
+        "api.context.permissions.app_error",
+        "No permission.",
+    ))
     .await;
     let (sync, changes) = connected(&server).await;
     let listed = |change: &ChangeSet, count: usize| matches!(change, ChangeSet::ThreadList { threads, .. } if threads.len() == count);
@@ -135,42 +123,35 @@ async fn mark_as_unread_reads_up_to_before_the_newest_reply() {
     let thread = json!({"id": "root1", "reply_count": 2, "last_reply_at": 300,
                         "last_viewed_at": 300, "participants": [], "post": root,
                         "unread_replies": 0, "unread_mentions": 0});
-    on("GET", format!("/api/v4/users/{ME}/teams/t1/threads"))
-        .respond_with(ok(json!({
+    on(&server, "GET", format!("users/{ME}/teams/t1/threads"))
+        .answer(json!({
             "threads": [thread], "total": 1,
-        })))
-        .mount(&server)
+        }))
         .await;
     let mut unread = thread.clone();
     unread["last_viewed_at"] = json!(299);
     unread["unread_replies"] = json!(1);
     on(
+        &server,
         "PUT",
-        format!("/api/v4/users/{ME}/teams/t1/threads/root1/read/299"),
+        format!("users/{ME}/teams/t1/threads/root1/read/299"),
     )
-    .respond_with(ok(unread))
-    .expect(1)
-    .mount(&server)
+    .once(ok(unread))
     .await;
     let (sync, changes) = connected(&server).await;
     sync.send(Command::OpenThreadList {
         team_id: "t1".into(),
     });
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::ThreadList { threads, .. } if threads.len() == 1),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::ThreadList { threads, .. } if threads.len() == 1);
 
     sync.send(Command::UnreadThread {
         team_id: "t1".into(),
         root_id: "root1".into(),
     });
-    next(&changes, |c| {
-        matches!(c, ChangeSet::ThreadList { threads, .. }
-            if threads.len() == 1 && threads[0].unread_replies == 1)
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::ThreadList { threads, .. }
+            if threads.len() == 1 && threads[0].unread_replies == 1
+    );
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 }
 
@@ -185,44 +166,37 @@ async fn the_thread_list_pages_until_a_short_page() {
                "post": {"id": id, "channel_id": "c1", "user_id": "ada", "root_id": "",
                         "create_at": at, "update_at": at, "message": id}})
     };
-    on("GET", format!("/api/v4/users/{ME}/teams/t1/threads"))
+    on(&server, "GET", format!("users/{ME}/teams/t1/threads"))
         .and(query_param_is_missing("before"))
-        .respond_with(ok(json!({
+        .once(json!({
             "threads": [thread("new", 300)], "total": 2,
-        })))
-        .expect(1)
-        .mount(&server)
+        }))
         .await;
-    on("GET", format!("/api/v4/users/{ME}/teams/t1/threads"))
-        .and(query_param("before", "new"))
-        .and(query_param("pageSize", "25"))
-        .respond_with(ok(json!({
-            "threads": [thread("old", 100)], "total": 2,
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
+    on(
+        &server,
+        "GET",
+        format!("users/{ME}/teams/t1/threads?before=new&pageSize=25"),
+    )
+    .once(json!({
+        "threads": [thread("old", 100)], "total": 2,
+    }))
+    .await;
     let (sync, changes) = connected(&server).await;
 
     sync.send(Command::OpenThreadList {
         team_id: "t1".into(),
     });
-    next(&changes, |c| {
-        matches!(c, ChangeSet::ThreadList { threads, more: true, failed: false, .. }
-            if threads.len() == 1)
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::ThreadList { threads, more: true, failed: false, .. }
+            if threads.len() == 1
+    );
     sync.send(Command::LoadMoreThreads {
         team_id: "t1".into(),
     });
-    let ChangeSet::ThreadList { threads, .. } = next(
-        &changes,
-        |c| matches!(c, ChangeSet::ThreadList { threads, more: false, .. } if threads.len() == 2),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let threads = wait_for!(
+        changes, ChangeSet::ThreadList { threads, more: false, .. }
+            if threads.len() == 2 => threads
+    );
     let ids: Vec<_> = threads.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, ["new", "old"]);
     // A short page was the last: nothing more to ask for.
@@ -259,11 +233,7 @@ async fn editing_then_deleting_a_root_updates_the_open_thread_list() {
         team_id: "t1".into(),
     });
     let list = || next(&changes, |c| matches!(c, ChangeSet::ThreadList { .. }));
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::ThreadList { threads, .. } if threads.len() == 1),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::ThreadList { threads, .. } if threads.len() == 1);
 
     root.message = "New plan".into();
     sync.send(Command::Event(Box::new(WsEvent::PostEdited(Box::new(

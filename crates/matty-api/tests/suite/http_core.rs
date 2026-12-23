@@ -1,6 +1,6 @@
 //! The HTTP core against a mock server and a self-signed TLS listener.
 
-use crate::common::{ok, on, serve};
+use crate::common::{ok, on, refused, request};
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -28,14 +28,13 @@ impl Sleeper for FakeClock {
 #[tokio::test]
 async fn decodes_server_errors() {
     let server = MockServer::start().await;
-    on("GET", "/api/v4/users/me")
-        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+    on(&server, "GET", "users/me")
+        .answer(ResponseTemplate::new(401).set_body_json(json!({
             "id": "api.context.session_expired.app_error",
             "message": "Invalid or expired session, please login again.",
             "request_id": "r-42",
             "status_code": 401
         })))
-        .mount(&server)
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("t");
     let error = client.get::<Value>("users/me").await.unwrap_err();
@@ -59,18 +58,12 @@ async fn decodes_server_errors() {
 #[tokio::test]
 async fn a_refused_session_calls_the_expiry_hook() {
     let server = MockServer::start().await;
-    let refused = |id: &str| {
-        ResponseTemplate::new(401).set_body_json(json!({
-            "id": id, "message": "no", "status_code": 401
-        }))
-    };
-    on("GET", "/api/v4/users/me")
-        .respond_with(refused("api.context.session_expired.app_error"))
-        .mount(&server)
+    let refused = |id: &str| refused(401, id, "no");
+    on(&server, "GET", "users/me")
+        .answer(refused("api.context.session_expired.app_error"))
         .await;
-    on("PUT", "/api/v4/users/me/password")
-        .respond_with(refused("api.user.check_user_password.invalid.app_error"))
-        .mount(&server)
+    on(&server, "PUT", "users/me/password")
+        .answer(refused("api.user.check_user_password.invalid.app_error"))
         .await;
     let calls = Arc::new(Mutex::new(0));
     let client = Client::new(server.uri())
@@ -92,17 +85,16 @@ async fn a_refused_session_calls_the_expiry_hook() {
 #[tokio::test]
 async fn sends_the_token_and_user_agent() {
     let server = MockServer::start().await;
-    on("GET", "/api/v4/users/me")
+    on(&server, "GET", "users/me")
         .and(header("authorization", "Bearer tok"))
         .and(header("user-agent", matty_api::USER_AGENT))
-        .respond_with(
+        .answer(
             ResponseTemplate::new(200)
                 .insert_header("X-RateLimit-Limit", "10")
                 .insert_header("X-RateLimit-Remaining", "9")
                 .insert_header("X-RateLimit-Reset", "1")
                 .set_body_json(json!({"id": "u1"})),
         )
-        .mount(&server)
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("tok");
     let me: Value = client.get("users/me").await.unwrap();
@@ -119,13 +111,12 @@ async fn decodes_gzip_responses() {
         202, 207, 86, 178, 42, 41, 42, 77, 173, 5, 0, 53, 226, 227, 116, 22, 0, 0, 0,
     ];
     let server = MockServer::start().await;
-    on("GET", "/api/v4/users/me")
-        .respond_with(
+    on(&server, "GET", "users/me")
+        .answer(
             ResponseTemplate::new(200)
                 .insert_header("content-encoding", "gzip")
                 .set_body_raw(BODY.to_vec(), "application/json"),
         )
-        .mount(&server)
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("tok");
     let me: Value = client.get("users/me").await.unwrap();
@@ -136,7 +127,7 @@ async fn decodes_gzip_responses() {
 #[tokio::test]
 async fn retries_once_after_a_429() {
     let server = MockServer::start().await;
-    on("GET", "/api/v4/system/ping")
+    request("GET", "system/ping")
         .respond_with(
             ResponseTemplate::new(429)
                 .insert_header("X-RateLimit-Remaining", "0")
@@ -145,13 +136,9 @@ async fn retries_once_after_a_429() {
         .up_to_n_times(1)
         .mount(&server)
         .await;
-    serve(
-        &server,
-        "GET",
-        "/api/v4/system/ping",
-        json!({"status": "OK"}),
-    )
-    .await;
+    on(&server, "GET", "system/ping")
+        .answer(json!({"status": "OK"}))
+        .await;
     let clock = FakeClock::default();
     let client = Client::builder(server.uri())
         .sleeper(clock.clone())
@@ -220,28 +207,19 @@ async fn a_self_signed_certificate_is_a_tls_error() {
 
 #[tokio::test]
 async fn reads_capabilities_with_format_old() {
-    use wiremock::matchers::query_param;
     let server = MockServer::start().await;
     let fixture = |name: &str| -> Value {
         let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
     };
-    serve(
-        &server,
-        "GET",
-        "/api/v4/system/ping",
-        json!({"status": "OK"}),
-    )
-    .await;
-    on("GET", "/api/v4/config/client")
-        .and(query_param("format", "old"))
-        .respond_with(ok(fixture("config_client_team.json")))
-        .mount(&server)
+    on(&server, "GET", "system/ping")
+        .answer(json!({"status": "OK"}))
         .await;
-    on("GET", "/api/v4/license/client")
-        .and(query_param("format", "old"))
-        .respond_with(ok(fixture("license_client_unlicensed.json")))
-        .mount(&server)
+    on(&server, "GET", "config/client?format=old")
+        .answer(ok(fixture("config_client_team.json")))
+        .await;
+    on(&server, "GET", "license/client?format=old")
+        .answer(ok(fixture("license_client_unlicensed.json")))
         .await;
     let client = Client::new(server.uri()).unwrap();
     assert!(client.ping().await.unwrap().is_ok());
@@ -258,20 +236,12 @@ async fn probed(ping: ResponseTemplate) -> MockServer {
         let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
     };
-    on("GET", "/api/v4/system/ping")
-        .respond_with(ping)
-        .mount(&server)
+    on(&server, "GET", "system/ping").answer(ping).await;
+    on(&server, "GET", "config/client")
+        .answer(ok(fixture("config_client_team.json")))
         .await;
-    serve(
-        &server,
-        "GET",
-        "/api/v4/config/client",
-        fixture("config_client_team.json"),
-    )
-    .await;
-    on("GET", "/api/v4/license/client")
-        .respond_with(ok(fixture("license_client_unlicensed.json")))
-        .mount(&server)
+    on(&server, "GET", "license/client")
+        .answer(ok(fixture("license_client_unlicensed.json")))
         .await;
     server
 }
@@ -330,21 +300,13 @@ async fn a_probe_pings_then_reads_the_config() {
 async fn a_probe_reports_a_config_that_fails_after_a_good_ping() {
     use matty_api::ProbeError;
     let server = MockServer::start().await;
-    serve(
-        &server,
-        "GET",
-        "/api/v4/system/ping",
-        json!({"status": "OK"}),
-    )
-    .await;
-    serve(
-        &server,
-        "GET",
-        "/api/v4/config/client",
-        json!(["not", "a", "map"]),
-    )
-    .await;
-    serve(&server, "GET", "/api/v4/license/client", json!({})).await;
+    on(&server, "GET", "system/ping")
+        .answer(json!({"status": "OK"}))
+        .await;
+    on(&server, "GET", "config/client")
+        .answer(json!(["not", "a", "map"]))
+        .await;
+    on(&server, "GET", "license/client").answer(json!({})).await;
     let error = Client::new(server.uri())
         .unwrap()
         .probe()
@@ -357,12 +319,11 @@ async fn a_probe_reports_a_config_that_fails_after_a_good_ping() {
 async fn a_probe_never_follows_a_redirect_to_another_host() {
     use matty_api::ProbeError;
     let server = MockServer::start().await;
-    on("GET", "/api/v4/system/ping")
-        .respond_with(
+    on(&server, "GET", "system/ping")
+        .answer(
             ResponseTemplate::new(301)
                 .insert_header("location", "https://chat.example.com/api/v4/system/ping"),
         )
-        .mount(&server)
         .await;
     let error = Client::new(server.uri())
         .unwrap()

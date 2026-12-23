@@ -2,26 +2,17 @@
 //! servers with every control named, over the `MATTY_PREVIEW=servers`
 //! fixtures, and the header says what waits on other servers.
 
-use crate::common::{self, placed};
+use crate::common::{self, Drive};
 
 #[gpui_kit::test]
 fn the_switcher_lists_teams_and_servers(cx: &mut gpui_kit::TestAppContext) {
-    // Its own test binary, so turning the fixtures on touches nothing else.
     let mut cx = common::main_window(cx, "servers");
-    cx.run_until_parked();
 
     // The header is the current server, and its name says how many
     // mentions wait on the other servers.
-    let drawn = placed(&mut cx);
-    let (_, header) = drawn
-        .iter()
-        .find(|(label, _)| label == "Matty Community, 4 mentions on other servers")
-        .unwrap_or_else(|| panic!("no switcher in the header: {drawn:?}"))
-        .clone();
-    cx.simulate_click(header, gpui_kit::Modifiers::none());
-    cx.run_until_parked();
+    cx.click("Matty Community, 4 mentions on other servers");
 
-    let drawn: Vec<String> = placed(&mut cx).into_iter().map(|(l, _)| l).collect();
+    let drawn = cx.labels();
     for expected in [
         "Matty Community",
         "Acme Corp",

@@ -1,6 +1,8 @@
 //! Older posts load page by page, until the channel's first post.
 
-use crate::common::{self, ME, next, ok, on, opened, opened_over, server};
+use crate::common::{
+    self, ME, Response, next, ok, on, opened, opened_over, request, server, wait_for,
+};
 use matty_store::Store;
 use matty_sync::{ChangeSet, Command};
 use serde_json::{Value, json};
@@ -23,19 +25,17 @@ fn ids(change: &ChangeSet) -> Vec<String> {
 async fn older_posts_reach_back_to_the_first() {
     let server = server().await;
     on(
+        &server,
         "GET",
-        format!("/api/v4/users/{ME}/channels/c1/posts/unread"),
+        format!("users/{ME}/channels/c1/posts/unread"),
     )
-    .respond_with(ok(json!({
+    .instead(json!({
         "order": ["p3", "p2"],
         "posts": {"p2": post("p2", 20), "p3": post("p3", 30)},
         "prev_post_id": "p1"
-    })))
-    .with_priority(1)
-    .mount(&server)
+    }))
     .await;
-    on("GET", "/api/v4/channels/c1/posts")
-        .and(query_param("before", "p2"))
+    request("GET", "channels/c1/posts?before=p2")
         .respond_with(ok(json!({
             "order": ["p1"],
             "posts": {"p1": post("p1", 10)},
@@ -80,26 +80,20 @@ async fn older_posts_reach_back_to_the_first() {
 async fn a_failed_page_says_so_and_can_be_asked_again() {
     let server = server().await;
     on(
+        &server,
         "GET",
-        format!("/api/v4/users/{ME}/channels/c1/posts/unread"),
+        format!("users/{ME}/channels/c1/posts/unread"),
     )
-    .respond_with(ok(json!({
+    .instead(json!({
         "order": ["p2"], "posts": {"p2": post("p2", 20)}, "prev_post_id": "p1"
-    })))
-    .with_priority(1)
-    .mount(&server)
+    }))
     .await;
-    on("GET", "/api/v4/channels/c1/posts")
-        .respond_with(ResponseTemplate::new(500))
-        .mount(&server)
+    on(&server, "GET", "channels/c1/posts")
+        .answer(ResponseTemplate::new(500))
         .await;
 
     let (sync, changes) = opened(&server);
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.len() == 1),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.len() == 1);
     for _ in 0..2 {
         sync.send(Command::LoadOlder {
             channel_id: "c1".into(),
@@ -120,20 +114,19 @@ async fn a_failed_page_says_so_and_can_be_asked_again() {
 async fn long_channel() -> wiremock::MockServer {
     let server = server().await;
     on(
+        &server,
         "GET",
-        format!("/api/v4/users/{ME}/channels/c1/posts/unread"),
+        format!("users/{ME}/channels/c1/posts/unread"),
     )
-    .respond_with(ok(json!({
+    .instead(json!({
         "order": ["p9", "p8"],
         "posts": {"p8": post("p8", 80), "p9": post("p9", 90)},
         "prev_post_id": "p7"
-    })))
-    .with_priority(1)
-    .mount(&server)
+    }))
     .await;
     common::get("posts/p3", post("p3", 30)).mount(&server).await;
     let page = |key: &str, at: &str, body: Value| {
-        on("GET", "/api/v4/channels/c1/posts")
+        request("GET", "channels/c1/posts")
             .and(query_param(key, at))
             .respond_with(ok(body))
     };
@@ -166,11 +159,7 @@ async fn long_channel() -> wiremock::MockServer {
 async fn a_jump_shows_the_posts_around_an_old_post_then_pages_forward() {
     let server = long_channel().await;
     let (sync, changes) = opened(&server);
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.len() == 2),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.len() == 2);
 
     sync.send(Command::LoadAround {
         channel_id: "c1".into(),
@@ -206,11 +195,7 @@ async fn a_jump_shows_the_posts_around_an_old_post_then_pages_forward() {
 async fn jumping_back_to_the_latest_leaves_the_history_window() {
     let server = long_channel().await;
     let (sync, changes) = opened(&server);
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.len() == 2),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.len() == 2);
     sync.send(Command::LoadAround {
         channel_id: "c1".into(),
         post_id: "p3".into(),
@@ -243,10 +228,9 @@ async fn jumping_back_to_the_latest_leaves_the_history_window() {
                    "prev_post_id": "p2"}),
         ),
     ] {
-        on("GET", "/api/v4/channels/c1/posts")
+        on(&server, "GET", "channels/c1/posts")
             .and(query_param("before", before))
-            .respond_with(ok(body))
-            .mount(&server)
+            .answer(ok(body))
             .await;
     }
     sync.send(Command::LoadOlder {
@@ -285,6 +269,12 @@ impl Pages {
     }
 }
 
+impl Response for Pages {
+    fn answers(self, asked: wiremock::MockBuilder) -> wiremock::Mock {
+        asked.respond_with(self)
+    }
+}
+
 impl wiremock::Respond for Pages {
     fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
         let param = |key: &str| {
@@ -319,23 +309,17 @@ async fn a_long_read_back_keeps_a_bounded_window() {
     let server = server().await;
     let all = 1_200;
     on(
+        &server,
         "GET",
-        format!("/api/v4/users/{ME}/channels/c1/posts/unread"),
+        format!("users/{ME}/channels/c1/posts/unread"),
     )
-    .respond_with(ok(Pages(all).list(all - 60..all)))
-    .with_priority(1)
-    .mount(&server)
+    .instead(ok(Pages(all).list(all - 60..all)))
     .await;
-    on("GET", "/api/v4/channels/c1/posts")
-        .respond_with(Pages(all))
-        .mount(&server)
+    on(&server, "GET", "channels/c1/posts")
+        .answer(Pages(all))
         .await;
     let (sync, changes) = opened(&server);
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.len() == 60),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.len() == 60);
 
     // Fifteen pages up: 960 posts read, never more than 600 held.
     let mut shown = Vec::new();

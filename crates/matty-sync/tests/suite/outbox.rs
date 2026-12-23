@@ -8,7 +8,10 @@ use matty_sync::{ChangeSet, Command, CommandError, Connection};
 use serde_json::json;
 use wiremock::ResponseTemplate;
 
-use crate::common::{ME, connected, created, next, ok, on, server, spawned_over};
+use crate::common::{
+    ME, Response, connected, created, made, next, on, refused, request, server, spawned_over,
+    wait_for,
+};
 
 fn send() -> Command {
     Command::SendPost {
@@ -35,32 +38,23 @@ fn window(change: &ChangeSet) -> Vec<String> {
 async fn a_failed_send_keeps_its_text_and_a_retry_sends_it() {
     let server = server().await;
     // A refusal, not a server fault: it waits for Retry.
-    on("POST", "/api/v4/posts")
-        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
-            "id": "api.post.create_post.bad", "message": "Bad post.", "status_code": 400
-        })))
+    request("POST", "posts")
+        .respond_with(refused(400, "api.post.create_post.bad", "Bad post."))
         .up_to_n_times(1)
         .mount(&server)
         .await;
-    on("POST", "/api/v4/posts")
-        .respond_with(created())
-        .mount(&server)
-        .await;
+    on(&server, "POST", "posts").answer(created()).await;
     let (sync, changes) = connected(&server).await;
 
     sync.send(send());
-    let optimistic = next(&changes, |c| window(c) == ["me:1"]).await;
-    let ChangeSet::Posts { posts, .. } = optimistic else {
+    let ChangeSet::Posts { posts, .. } = next(&changes, |c| window(c) == ["me:1"]).await else {
         unreachable!()
     };
     assert_eq!(posts[0].message, "hello");
-    let failed = next(&changes, |c| {
-        matches!(c, ChangeSet::Outbox { sends, .. } if sends.first().is_some_and(|s| s.last_error.is_some()))
-    })
-    .await;
-    let ChangeSet::Outbox { sends, .. } = failed else {
-        unreachable!()
-    };
+    let sends = wait_for!(
+        changes, ChangeSet::Outbox { sends, .. }
+            if sends.first().is_some_and(|s| s.last_error.is_some()) => sends
+    );
     assert_eq!(sends[0].message, "hello");
     assert_eq!(sends[0].attempts, 1);
     assert_eq!(sends[0].last_error.as_deref(), Some("Bad post."));
@@ -69,11 +63,7 @@ async fn a_failed_send_keeps_its_text_and_a_retry_sends_it() {
         pending_post_id: "me:1".into(),
     });
     // The outbox empties, then the row carries the server's id.
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Outbox { sends, .. } if sends.is_empty()),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::Outbox { sends, .. } if sends.is_empty());
     next(&changes, |c| window(c) == ["server1"]).await;
 }
 
@@ -82,17 +72,16 @@ async fn a_failed_send_keeps_its_text_and_a_retry_sends_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_send_on_its_way_cannot_be_edited_or_discarded() {
     let server = server().await;
-    on("POST", "/api/v4/posts")
-        .respond_with(created().set_delay(Duration::from_secs(2)))
-        .mount(&server)
+    on(&server, "POST", "posts")
+        .answer(created().set_delay(Duration::from_secs(2)))
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(send());
     // On its way: one attempt started.
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Outbox { sends, .. } if sends.first().is_some_and(|s| s.attempts == 1))
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::Outbox { sends, .. }
+            if sends.first().is_some_and(|s| s.attempts == 1)
+    );
     sync.send(Command::EditPost {
         post_id: "me:1".into(),
         message: "changed".into(),
@@ -115,23 +104,21 @@ async fn a_send_on_its_way_cannot_be_edited_or_discarded() {
     }
     // Once sent, the edit goes through.
     next(&changes, |c| window(c) == ["server1"]).await;
-    on("PUT", "/api/v4/posts/server1/patch")
-        .respond_with(ok(json!({
+    on(&server, "PUT", "posts/server1/patch")
+        .once(json!({
             "id": "server1", "channel_id": "c1", "user_id": ME, "create_at": 100,
             "update_at": 200, "edit_at": 200, "message": "changed"
-        })))
-        .expect(1)
-        .mount(&server)
+        }))
         .await;
     sync.send(Command::EditPost {
         post_id: "server1".into(),
         message: "changed".into(),
         file_ids: None,
     });
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Posts { posts, .. } if posts.first().is_some_and(|p| p.message == "changed"))
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::Posts { posts, .. }
+            if posts.first().is_some_and(|p| p.message == "changed")
+    );
 }
 
 /// A reply whose thread is deleted before it goes is refused, but its text
@@ -149,16 +136,15 @@ async fn a_refused_reply_to_a_deleted_thread_keeps_its_text() {
         delete_at,
         ..Default::default()
     };
-    on("POST", "/api/v4/posts")
-        .respond_with(
-            ResponseTemplate::new(400)
-                .set_body_json(json!({
-                    "id": "api.post.create_post.root_id.app_error",
-                    "message": "Invalid RootId parameter.", "status_code": 400
-                }))
-                .set_delay(Duration::from_secs(1)),
+    on(&server, "POST", "posts")
+        .answer(
+            refused(
+                400,
+                "api.post.create_post.root_id.app_error",
+                "Invalid RootId parameter.",
+            )
+            .set_delay(Duration::from_secs(1)),
         )
-        .mount(&server)
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(Command::Event(Box::new(WsEvent::Posted(Box::new(
@@ -175,33 +161,26 @@ async fn a_refused_reply_to_a_deleted_thread_keeps_its_text() {
         *root_id = "root".into();
     }
     sync.send(reply);
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Outbox { sends, .. } if sends.first().is_some_and(|s| s.attempts == 1))
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::Outbox { sends, .. }
+            if sends.first().is_some_and(|s| s.attempts == 1)
+    );
     sync.send(Command::Event(Box::new(WsEvent::PostDeleted(Box::new(
         root(200),
     )))));
-    let thread = next(
-        &changes,
-        |c| matches!(c, ChangeSet::Thread { posts, .. } if posts[0].delete_at != 0),
-    )
-    .await;
-    let ChangeSet::Thread { posts, .. } = thread else {
-        unreachable!()
-    };
+    let posts = wait_for!(
+        changes, ChangeSet::Thread { posts, .. }
+            if posts[0].delete_at != 0 => posts
+    );
     let shown: Vec<_> = posts
         .iter()
         .map(|p| (p.id.as_str(), p.message.as_str()))
         .collect();
     assert_eq!(shown, [("root", ""), ("me:1", "hello")]);
-    let failed = next(&changes, |c| {
-        matches!(c, ChangeSet::Outbox { sends, .. } if sends.first().is_some_and(|s| s.last_error.is_some()))
-    })
-    .await;
-    let ChangeSet::Outbox { sends, .. } = failed else {
-        unreachable!()
-    };
+    let sends = wait_for!(
+        changes, ChangeSet::Outbox { sends, .. }
+            if sends.first().is_some_and(|s| s.last_error.is_some()) => sends
+    );
     assert_eq!(sends[0].message, "hello");
     assert!(sends[0].root_gone);
 }
@@ -211,9 +190,8 @@ async fn a_refused_reply_to_a_deleted_thread_keeps_its_text() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_waiting_send_can_be_edited_or_discarded() {
     let server = server().await;
-    on("POST", "/api/v4/posts")
-        .respond_with(Echo(Duration::from_millis(800)))
-        .mount(&server)
+    on(&server, "POST", "posts")
+        .answer(Echo(Duration::from_millis(800)))
         .await;
     let (sync, changes) = connected(&server).await;
     // The first goes at once; the others wait behind it.
@@ -230,22 +208,15 @@ async fn a_waiting_send_can_be_edited_or_discarded() {
     });
     // The edit and the discard are two commands, so a snapshot can show
     // the edit before the discard lands; wait for both.
-    let edited = next(&changes, |c| {
-        matches!(c, ChangeSet::Outbox { sends, .. }
-            if sends.iter().any(|s| s.message == "second, fixed")
-                && sends.iter().all(|s| s.pending_post_id != "me:3"))
-    })
-    .await;
-    let ChangeSet::Outbox { sends, .. } = edited else {
-        unreachable!()
-    };
+    let sends = wait_for!(
+        changes,
+        ChangeSet::Outbox { sends, .. }
+            if sends.iter().any(|s| s.message == "second, fixed") && sends.iter().all(|s| s.pending_post_id != "me:3")
+            => sends
+    );
     let queued: Vec<&str> = sends.iter().map(|s| s.pending_post_id.as_str()).collect();
     assert_eq!(queued, ["me:1", "me:2"]);
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Outbox { sends, .. } if sends.is_empty()),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::Outbox { sends, .. } if sends.is_empty());
     assert_eq!(
         sent(&server).await,
         [
@@ -273,24 +244,18 @@ async fn queued_posts_survive_a_relaunch_and_go_in_order() {
     // First run: the server takes nothing, so everything stays queued.
     {
         let down = server().await;
-        on("POST", "/api/v4/posts")
-            .respond_with(ResponseTemplate::new(503).set_body_json(json!({
-                "id": "app.busy", "message": "Busy.", "status_code": 503
-            })))
-            .mount(&down)
+        on(&down, "POST", "posts")
+            .answer(refused(503, "app.busy", "Busy."))
             .await;
         let (sync, changes) = spawned_over(Store::open(&path_on_disk).unwrap(), &down);
-        next(&changes, |c| {
-            matches!(c, ChangeSet::Connection(Connection::Loaded))
-        })
-        .await;
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
         for (channel, id, message) in written {
             sync.send(post_in(channel, id, message));
         }
-        next(&changes, |c| {
-            matches!(c, ChangeSet::Outbox { channel_id, sends } if channel_id == "c1" && sends.len() == 3)
-        })
-        .await;
+        wait_for!(
+            changes, ChangeSet::Outbox { channel_id, sends }
+                if channel_id == "c1" && sends.len() == 3
+        );
         // Killed: the engine stops with nothing delivered.
         drop(sync);
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -307,9 +272,8 @@ async fn queued_posts_survive_a_relaunch_and_go_in_order() {
 
     // Relaunch against a server that is back.
     let up = server().await;
-    on("POST", "/api/v4/posts")
-        .respond_with(Echo(Duration::from_millis(50)))
-        .mount(&up)
+    on(&up, "POST", "posts")
+        .answer(Echo(Duration::from_millis(50)))
         .await;
     let (sync, changes) = spawned_over(Store::open(&path_on_disk).unwrap(), &up);
     tokio::time::timeout(Duration::from_secs(15), async {
@@ -362,17 +326,22 @@ fn post_in(channel: &str, id: &str, message: &str) -> Command {
 /// Creates whatever post it is sent, as the server would, after a pause.
 struct Echo(Duration);
 
+impl Response for Echo {
+    fn answers(self, asked: wiremock::MockBuilder) -> wiremock::Mock {
+        asked.respond_with(self)
+    }
+}
+
 impl wiremock::Respond for Echo {
     fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
         let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
         let pending = body["pending_post_id"].as_str().unwrap_or_default();
-        ResponseTemplate::new(201)
-            .set_body_json(json!({
-                "id": format!("s-{pending}"), "channel_id": body["channel_id"], "user_id": ME,
-                "create_at": 100, "update_at": 100, "message": body["message"],
-                "pending_post_id": pending
-            }))
-            .set_delay(self.0)
+        made(json!({
+            "id": format!("s-{pending}"), "channel_id": body["channel_id"], "user_id": ME,
+            "create_at": 100, "update_at": 100, "message": body["message"],
+            "pending_post_id": pending
+        }))
+        .set_delay(self.0)
     }
 }
 
@@ -397,17 +366,12 @@ async fn sent(server: &wiremock::MockServer) -> Vec<(String, String)> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_fault_is_tried_again_without_retry() {
     let server = server().await;
-    on("POST", "/api/v4/posts")
-        .respond_with(ResponseTemplate::new(503).set_body_json(json!({
-            "id": "app.busy", "message": "Busy.", "status_code": 503
-        })))
+    request("POST", "posts")
+        .respond_with(refused(503, "app.busy", "Busy."))
         .up_to_n_times(1)
         .mount(&server)
         .await;
-    on("POST", "/api/v4/posts")
-        .respond_with(created())
-        .mount(&server)
-        .await;
+    on(&server, "POST", "posts").answer(created()).await;
     let (sync, changes) = connected(&server).await;
     sync.send(send());
     // No failure shows: after a pause the same send goes again.
@@ -419,9 +383,8 @@ async fn a_server_fault_is_tried_again_without_retry() {
 #[tokio::test(flavor = "multi_thread")]
 async fn sends_in_a_channel_go_one_at_a_time_in_order() {
     let server = server().await;
-    on("POST", "/api/v4/posts")
-        .respond_with(created().set_delay(Duration::from_millis(500)))
-        .mount(&server)
+    on(&server, "POST", "posts")
+        .answer(created().set_delay(Duration::from_millis(500)))
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(send());
@@ -439,11 +402,7 @@ async fn sends_in_a_channel_go_one_at_a_time_in_order() {
     // While the first is on its way, the second waits.
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(post_requests(&server).await, 1);
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Outbox { sends, .. } if sends.is_empty()),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::Outbox { sends, .. } if sends.is_empty());
     let bodies: Vec<String> = server
         .received_requests()
         .await
@@ -465,10 +424,7 @@ async fn sends_in_a_channel_go_one_at_a_time_in_order() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_held_send_waits_and_can_be_taken_back() {
     let server = server().await;
-    on("POST", "/api/v4/posts")
-        .respond_with(created())
-        .mount(&server)
-        .await;
+    on(&server, "POST", "posts").answer(created()).await;
     let (sync, changes) = connected(&server).await;
     sync.send(Command::HoldPost {
         pending_post_id: "me:1".into(),
@@ -519,10 +475,7 @@ async fn post_requests(server: &wiremock::MockServer) -> usize {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_posts_properties_reach_the_server() {
     let server = server().await;
-    on("POST", "/api/v4/posts")
-        .respond_with(created())
-        .mount(&server)
-        .await;
+    on(&server, "POST", "posts").answer(created()).await;
     let (sync, changes) = connected(&server).await;
     sync.send(Command::SendPost {
         pending_post_id: "me:3".into(),
@@ -535,11 +488,7 @@ async fn a_posts_properties_reach_the_server() {
         kind: String::new(),
         priority: None,
     });
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Outbox { sends, .. } if sends.is_empty()),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::Outbox { sends, .. } if sends.is_empty());
     let request = server
         .received_requests()
         .await
@@ -558,28 +507,19 @@ async fn sign_out_clears_the_outbox() {
     let dir = tempfile::tempdir().unwrap();
     let path_on_disk = dir.path().join("account.sqlite");
     let down = server().await;
-    on("POST", "/api/v4/posts")
-        .respond_with(ResponseTemplate::new(503).set_body_json(json!({
-            "id": "app.busy", "message": "Busy.", "status_code": 503
-        })))
-        .mount(&down)
+    on(&down, "POST", "posts")
+        .answer(refused(503, "app.busy", "Busy."))
         .await;
     let (sync, changes) = spawned_over(Store::open(&path_on_disk).unwrap(), &down);
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Connection(Connection::Loaded))
-    })
-    .await;
+    wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
     sync.send(post_in("c1", "me:1", "one"));
     sync.send(post_in("c2", "me:2", "two"));
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Outbox { channel_id, sends } if channel_id == "c2" && sends.len() == 1)
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::Outbox { channel_id, sends }
+            if channel_id == "c2" && sends.len() == 1
+    );
     sync.send(Command::SignOut);
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Connection(Connection::SignedOut))
-    })
-    .await;
+    wait_for!(changes, ChangeSet::Connection(Connection::SignedOut));
     drop(changes);
     drop(sync);
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -602,28 +542,20 @@ async fn sign_out_clears_the_outbox() {
 #[tokio::test(flavor = "multi_thread")]
 async fn files_attached_offline_upload_before_their_post() {
     let server = server().await;
-    on("POST", "/api/v4/files")
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+    on(&server, "POST", "files")
+        .answer(made(json!({
             "file_infos": [{"id": "f9", "name": "notes.txt", "size": 5}],
             "client_ids": ["x"]
         })))
-        .mount(&server)
         .await;
-    on("POST", "/api/v4/posts")
-        .respond_with(created())
-        .mount(&server)
-        .await;
+    on(&server, "POST", "posts").answer(created()).await;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("notes.txt");
     std::fs::write(&file, b"notes").unwrap();
     let (sync, changes) = connected(&server).await;
 
     sync.send(send_with("me:1", vec![file]));
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Outbox { sends, .. } if sends.is_empty()),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::Outbox { sends, .. } if sends.is_empty());
     let requests = server.received_requests().await.unwrap();
     let paths: Vec<&str> = requests.iter().map(|r| r.url.path()).collect();
     let files_at = paths.iter().position(|p| *p == "/api/v4/files").unwrap();
@@ -633,13 +565,10 @@ async fn files_attached_offline_upload_before_their_post() {
     assert_eq!(body["file_ids"], json!(["f9"]));
 
     sync.send(send_with("me:2", vec![dir.path().join("gone.txt")]));
-    let failed = next(&changes, |c| {
-        matches!(c, ChangeSet::Outbox { sends, .. } if sends.first().is_some_and(|s| s.last_error.is_some()))
-    })
-    .await;
-    let ChangeSet::Outbox { sends, .. } = failed else {
-        unreachable!()
-    };
+    let sends = wait_for!(
+        changes, ChangeSet::Outbox { sends, .. }
+            if sends.first().is_some_and(|s| s.last_error.is_some()) => sends
+    );
     assert!(
         sends[0]
             .last_error

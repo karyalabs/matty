@@ -16,16 +16,11 @@ async fn a_late_subscriber_gets_the_sidebars_without_reconnecting() {
         .count();
     let late = sync.subscribe();
     sync.send(Command::ShowCache);
-    next(&late, |c| {
-        matches!(c, ChangeSet::Sidebar { team_id, sections }
-            if team_id == "t1" && sections.iter().any(|s| s.channels.iter().any(|c| c.id == "c1")))
-    })
-    .await;
-    next(
-        &late,
-        |c| matches!(c, ChangeSet::Unreads { teams } if teams.iter().any(|t| t.id == "t1")),
-    )
-    .await;
+    wait_for!(
+        late, ChangeSet::Sidebar { team_id, sections }
+            if team_id == "t1" && sections.iter().any(|s| s.channels.iter().any(|c| c.id == "c1"))
+    );
+    wait_for!(late, ChangeSet::Unreads { teams } if teams.iter().any(|t| t.id == "t1"));
     let again = requested(&server)
         .await
         .iter()

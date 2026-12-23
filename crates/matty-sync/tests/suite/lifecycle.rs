@@ -4,7 +4,7 @@
 use crate::common;
 use std::time::Duration;
 
-use crate::common::{connect, next, ok, on, server};
+use crate::common::{connect, next, on, server, wait_for};
 use matty_api::Client;
 use matty_sync::{ChangeSet, Command, Connection};
 
@@ -24,10 +24,7 @@ async fn the_cache_shows_offline_from_the_database_file() {
         let sync = matty_sync::spawn_at(path.clone(), None).unwrap();
         let changes = sync.subscribe();
         sync.send(connect(&server));
-        next(&changes, |c| {
-            matches!(c, ChangeSet::Connection(Connection::Loaded))
-        })
-        .await;
+        wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
     }
     // Let the first engine close the database.
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -37,10 +34,7 @@ async fn the_cache_shows_offline_from_the_database_file() {
     let changes = sync.subscribe();
     sync.send(Command::ShowCache);
     next(&changes, sidebar_shows_c1).await;
-    let unreads = next(&changes, |c| matches!(c, ChangeSet::Unreads { .. })).await;
-    let ChangeSet::Unreads { teams } = unreads else {
-        unreachable!()
-    };
+    let teams = wait_for!(changes, ChangeSet::Unreads { teams } => teams);
     assert_eq!(
         teams.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
         ["t1"]
@@ -59,41 +53,29 @@ async fn a_database_that_will_not_open_still_gives_a_running_engine() {
     let sync = matty_sync::spawn_at(dir.path().to_path_buf(), None).unwrap();
     let changes = sync.subscribe();
     sync.send(Command::SignOut);
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Connection(Connection::SignedOut))
-    })
-    .await;
+    wait_for!(changes, ChangeSet::Connection(Connection::SignedOut));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn signing_out_ends_the_session_on_the_server() {
     let server = server().await;
-    on("POST", "/api/v4/users/logout")
-        .respond_with(ok(serde_json::json!({"status": "OK"})))
-        .expect(1)
-        .mount(&server)
+    on(&server, "POST", "users/logout")
+        .once(serde_json::json!({"status": "OK"}))
         .await;
     let (sync, changes) = common::connected(&server).await;
     sync.send(Command::SignOut);
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Connection(Connection::SignedOut))
-    })
-    .await;
+    wait_for!(changes, ChangeSet::Connection(Connection::SignedOut));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn signing_out_finishes_when_the_server_cannot_be_reached() {
     let server = server().await;
-    on("POST", "/api/v4/users/logout")
-        .respond_with(ResponseTemplate::new(500))
-        .mount(&server)
+    on(&server, "POST", "users/logout")
+        .answer(ResponseTemplate::new(500))
         .await;
     let (sync, changes) = common::connected(&server).await;
     sync.send(Command::SignOut);
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Connection(Connection::SignedOut))
-    })
-    .await;
+    wait_for!(changes, ChangeSet::Connection(Connection::SignedOut));
 }
 
 #[test]
@@ -112,10 +94,11 @@ fn io_runs_futures_for_a_caller_without_tokio() {
 async fn a_refused_token_says_the_session_expired() {
     let server = wiremock::MockServer::start().await;
     wiremock::Mock::given(wiremock::matchers::any())
-        .respond_with(wiremock::ResponseTemplate::new(401).set_body_json(serde_json::json!({
-            "id": "api.context.session_expired.app_error", "message": "Invalid or expired session",
-            "status_code": 401
-        })))
+        .respond_with(common::refused(
+            401,
+            "api.context.session_expired.app_error",
+            "Invalid or expired session",
+        ))
         .mount(&server)
         .await;
     let sync = matty_sync::spawn(matty_store::Store::open_in_memory().unwrap()).unwrap();

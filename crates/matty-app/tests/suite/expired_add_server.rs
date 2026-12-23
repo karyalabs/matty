@@ -3,47 +3,15 @@
 //! behind its card, instead of leaving the expired server on screen with
 //! nothing to sign in from.
 
-use crate::common::Root;
-use gpui_kit::{AnyView, Modifiers, VisualTestContext};
+use crate::common::{self, Drive};
+use gpui_kit::{AnyView, VisualTestContext};
 
 const EXPIRED: &str = "Your session expired. Sign in again.";
 
-/// Clicks the element whose label starts with `label`.
-fn click(cx: &mut VisualTestContext, label: &str) {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let at = cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        let elements = window.elements();
-        let found = elements
-            .iter()
-            .find(|element| element.label().is_some_and(|l| l == label))
-            .or_else(|| {
-                elements
-                    .iter()
-                    .find(|element| element.label().is_some_and(|l| l.starts_with(label)))
-            });
-        found
-            .unwrap_or_else(|| panic!("{label:?} did not draw"))
-            .bounds()
-            .center()
-    });
-    cx.simulate_click(at, Modifiers::none());
-    cx.run_until_parked();
-}
-
 fn open(cx: &mut gpui_kit::TestAppContext) -> (VisualTestContext, AnyView) {
-    // Its own test binary, so turning the fixtures on touches nothing else.
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let mut view = None;
-    let window = cx.add_window(|window, cx| {
-        let main = matty_app::test_support::main_window(window, cx);
-        view = Some(main.clone());
-        Root(main)
-    });
-    let cx = VisualTestContext::from_window(window.into(), cx);
+    let (view, cx) = common::main_view(cx, "1");
     cx.run_until_parked();
-    (cx, view.unwrap())
+    (cx, view)
 }
 
 fn card(cx: &mut VisualTestContext, view: &AnyView) -> Option<(bool, Option<String>)> {
@@ -94,8 +62,8 @@ fn cancelling_add_server_asks_to_sign_in_to_the_server_that_expired_behind_it(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let (mut cx, view) = open(cx);
-    click(&mut cx, "Matty Demo");
-    click(&mut cx, "Add a server\u{2026}");
+    cx.click_item("Matty Demo");
+    cx.click_item("Add a server\u{2026}");
     assert_eq!(card(&mut cx, &view), Some((true, None)));
 
     // The session expires behind the card, which stays as it was.
@@ -103,7 +71,7 @@ fn cancelling_add_server_asks_to_sign_in_to_the_server_that_expired_behind_it(
     cx.run_until_parked();
     assert_eq!(card(&mut cx, &view), Some((true, None)));
 
-    click(&mut cx, "Cancel");
+    cx.click_item("Cancel");
     assert_eq!(
         card(&mut cx, &view),
         Some((false, Some(EXPIRED.into()))),
@@ -116,8 +84,8 @@ fn cancelling_add_server_with_the_session_alive_returns_to_the_server(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let (mut cx, view) = open(cx);
-    click(&mut cx, "Matty Demo");
-    click(&mut cx, "Add a server\u{2026}");
-    click(&mut cx, "Cancel");
+    cx.click_item("Matty Demo");
+    cx.click_item("Add a server\u{2026}");
+    cx.click_item("Cancel");
     assert_eq!(card(&mut cx, &view), None);
 }

@@ -9,17 +9,15 @@
 //! GPUI's test window panics on `start_window_move` and `zoom`, so a press
 //! that would drag or zoom the window by mistake fails these tests.
 
-use crate::common;
+use crate::common::{self, Drive};
 use gpui_kit::{
-    Bounds, Decorations, Modifiers, MouseButton, NavigationDirection, Pixels, Point, Tiling,
+    Decorations, Modifiers, MouseButton, NavigationDirection, Pixels, Point, Tiling,
     VisualTestContext, point, px, size,
 };
 
 fn preview(cx: &mut gpui_kit::TestAppContext) -> VisualTestContext {
     // Preview mode is set once per process, so every test needs the long group name.
-    let cx = common::main_window(cx, "long-names");
-    cx.run_until_parked();
-    cx
+    common::main_window(cx, "long-names")
 }
 
 /// Decorates the window as a Linux desktop without server-side decorations
@@ -33,47 +31,6 @@ fn client_decorated(cx: &mut VisualTestContext) {
         },
     );
     cx.run_until_parked();
-}
-
-/// Every element labelled `label`, top first.
-fn all(cx: &mut VisualTestContext, label: &str) -> Vec<Bounds<Pixels>> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let mut found: Vec<_> = cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .filter(|element| element.label().is_some_and(|l| l == label))
-            .map(|element| element.bounds())
-            .collect()
-    });
-    found.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
-    found
-}
-
-/// The first element whose label starts with `prefix`.
-fn starting(cx: &mut VisualTestContext, prefix: &str) -> Bounds<Pixels> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .find(|element| element.label().is_some_and(|l| l.starts_with(prefix)))
-            .map(|element| element.bounds())
-            .unwrap_or_else(|| panic!("nothing is labelled {prefix}…"))
-    })
-}
-
-fn find(cx: &mut VisualTestContext, label: &str) -> Bounds<Pixels> {
-    all(cx, label)
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
-}
-
-fn shown(cx: &mut VisualTestContext, label: &str) -> bool {
-    !all(cx, label).is_empty()
 }
 
 fn press(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
@@ -100,30 +57,6 @@ fn drag_to(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
 }
 
-fn click(cx: &mut VisualTestContext, label: &str) {
-    let at = find(cx, label).center();
-    press(cx, at, 1);
-    release(cx, at, 1);
-}
-
-/// The rows the sidebar marks as the current destination.
-fn current(cx: &mut VisualTestContext) -> Vec<String> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .filter_map(|element| {
-                element
-                    .label()?
-                    .strip_suffix(", current destination")
-                    .map(str::to_owned)
-            })
-            .collect()
-    })
-}
-
 #[gpui_kit::test]
 fn the_frame_keeps_its_edges_for_resizing(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = preview(cx);
@@ -132,7 +65,7 @@ fn the_frame_keeps_its_edges_for_resizing(cx: &mut gpui_kit::TestAppContext) {
 
     // The content starts inside the frame's 1px border, so the band along
     // each edge is the frame's.
-    assert_eq!(find(&mut cx, "Resize sidebar").top(), paddings.top + px(1.));
+    assert_eq!(cx.bounds("Resize sidebar").top(), paddings.top + px(1.));
 
     // A press on the frame's top edge resizes the window: dragging from it
     // never reaches the header under it as a window move.
@@ -145,13 +78,13 @@ fn the_frame_keeps_its_edges_for_resizing(cx: &mut gpui_kit::TestAppContext) {
 #[gpui_kit::test]
 fn a_header_button_keeps_its_click_when_the_pointer_wobbles(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = preview(cx);
-    let star = find(&mut cx, "Add to favorites").center();
+    let star = cx.center("Add to favorites");
     press(&mut cx, star, 1);
     drag_to(&mut cx, star + point(px(1.), px(0.)));
     drag_to(&mut cx, star + point(px(3.), px(1.)));
     release(&mut cx, star + point(px(3.), px(1.)), 1);
     assert!(
-        shown(&mut cx, "Remove from favorites"),
+        cx.has("Remove from favorites"),
         "the press stays a click on the star"
     );
 }
@@ -166,10 +99,10 @@ fn a_header_button_keeps_its_click_when_the_pointer_wobbles(cx: &mut gpui_kit::T
 #[should_panic(expected = "not implemented")]
 fn dragging_a_header_button_past_the_threshold_moves_the_window(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = preview(cx);
-    let star = find(&mut cx, "Add to favorites").center();
+    let star = cx.center("Add to favorites");
     press(&mut cx, star, 1);
     drag_to(&mut cx, star + point(px(2.), px(1.)));
-    assert!(shown(&mut cx, "Add to favorites"), "no click yet");
+    assert!(cx.has("Add to favorites"), "no click yet");
     drag_to(&mut cx, star + point(px(12.), px(0.)));
 }
 
@@ -178,8 +111,8 @@ fn dragging_the_sidebar_resize_handle_in_the_header_row_never_moves_the_window(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let mut cx = preview(cx);
-    let handle = find(&mut cx, "Resize sidebar");
-    let row = find(&mut cx, "Add to favorites").center().y;
+    let handle = cx.bounds("Resize sidebar");
+    let row = cx.bounds("Add to favorites").center().y;
     let from = point(handle.center().x, row);
     assert!(handle.top() <= row && row <= handle.bottom());
     press(&mut cx, from, 1);
@@ -191,22 +124,19 @@ fn dragging_the_sidebar_resize_handle_in_the_header_row_never_moves_the_window(
 #[gpui_kit::test]
 fn a_double_click_on_a_header_button_does_not_zoom(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = preview(cx);
-    let star = find(&mut cx, "Add to favorites").center();
+    let star = cx.center("Add to favorites");
     for count in 1..=2 {
         press(&mut cx, star, count);
         release(&mut cx, star, count);
     }
-    assert!(
-        shown(&mut cx, "Add to favorites"),
-        "both clicks went to the star"
-    );
+    assert!(cx.has("Add to favorites"), "both clicks went to the star");
 }
 
 /// Opens Recent mentions beside the channel, docked at the window's right.
 fn mentions_docked(cx: &mut VisualTestContext) {
     cx.simulate_resize(size(px(1400.), px(800.)));
     client_decorated(cx);
-    click(cx, "Recent mentions");
+    cx.click("Recent mentions");
 }
 
 #[gpui_kit::test]
@@ -214,8 +144,8 @@ fn the_window_controls_keep_a_row_above_the_right_pane(cx: &mut gpui_kit::TestAp
     let mut cx = preview(cx);
     mentions_docked(&mut cx);
     let right = frame_right(&mut cx);
-    let mentions = find(&mut cx, "Recent mentions");
-    let close = find(&mut cx, "Close");
+    let mentions = cx.bounds("Recent mentions");
+    let close = cx.bounds("Close");
     if cfg!(target_os = "macos") {
         // Native traffic lights are on the left. Close shares this row.
         assert_eq!(close.center().y, mentions.center().y);
@@ -245,7 +175,7 @@ fn dragging_the_empty_row_above_the_right_pane_moves_the_window(cx: &mut gpui_ki
     let mut cx = preview(cx);
     mentions_docked(&mut cx);
     // The row's empty start, left of Mentions and the window controls.
-    let mentions = find(&mut cx, "Recent mentions");
+    let mentions = cx.bounds("Recent mentions");
     let empty = point(frame_right(&mut cx) - px(360.), mentions.center().y);
     assert!(empty.x < mentions.left());
     press(&mut cx, empty, 1);
@@ -256,12 +186,9 @@ fn dragging_the_empty_row_above_the_right_pane_moves_the_window(cx: &mut gpui_ki
 #[gpui_kit::test]
 fn a_tooltip_goes_when_the_pointer_leaves_the_window(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = preview(cx);
-    let star = find(&mut cx, "Add to favorites").center();
-    cx.simulate_mouse_move(star, None, Modifiers::none());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let star = cx.center("Add to favorites");
+    cx.rest_at(star);
+    cx.redraw();
     assert!(cx.debug_bounds("anchored-tooltip").is_some());
 
     cx.simulate_event(gpui_kit::MouseExitEvent {
@@ -269,17 +196,16 @@ fn a_tooltip_goes_when_the_pointer_leaves_the_window(cx: &mut gpui_kit::TestAppC
         pressed_button: None,
         modifiers: Modifiers::none(),
     });
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.redraw();
     assert!(cx.debug_bounds("anchored-tooltip").is_none());
 }
 
 #[gpui_kit::test]
 fn the_mouse_back_and_forward_buttons_step_through_history(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = preview(cx);
-    assert_eq!(current(&mut cx), vec!["general".to_owned()]);
-    click(&mut cx, "random");
-    assert_eq!(current(&mut cx), vec!["random".to_owned()]);
+    assert_eq!(cx.open_rows(), ["general"]);
+    cx.click("random");
+    assert_eq!(cx.open_rows(), ["random"]);
 
     let content = cx.update(|window, _| {
         let viewport = window.viewport_size();
@@ -292,72 +218,41 @@ fn the_mouse_back_and_forward_buttons_step_through_history(cx: &mut gpui_kit::Te
         cx.run_until_parked();
     };
     navigate(&mut cx, NavigationDirection::Back);
-    assert_eq!(current(&mut cx), vec!["general".to_owned()]);
+    assert_eq!(cx.open_rows(), ["general"]);
     navigate(&mut cx, NavigationDirection::Forward);
-    assert_eq!(current(&mut cx), vec!["random".to_owned()]);
+    assert_eq!(cx.open_rows(), ["random"]);
 }
 
 #[gpui_kit::test]
 fn a_long_channel_name_truncates_before_the_header_buttons(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = preview(cx);
     cx.simulate_resize(size(px(900.), px(700.)));
-    let group = starting(&mut cx, "Priya Nair, Sam Okafor, Lena Fischer").center();
-    press(&mut cx, group, 1);
-    release(&mut cx, group, 1);
+    cx.click_starting("Priya Nair, Sam Okafor, Lena Fischer");
     let viewport = cx.update(|window, _| window.viewport_size());
-    let title = find(&mut cx, "Channel menu");
-    let star = find(&mut cx, "Add to favorites");
-    let actions = find(&mut cx, "Channel actions");
+    let title = cx.bounds("Channel menu");
+    let star = cx.bounds("Add to favorites");
+    let actions = cx.bounds("Channel actions");
     assert!(title.right() <= star.left(), "{title:?} {star:?}");
     assert!(star.right() <= actions.left(), "{star:?} {actions:?}");
     assert!(actions.right() <= viewport.width, "{actions:?}");
-}
-
-/// Whether the control labelled `label` shows pressed.
-fn pressed(cx: &mut VisualTestContext, label: &str) -> Option<bool> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .find(|element| element.label().is_some_and(|l| l == label))
-            .and_then(|element| element.checked())
-    })
-}
-
-/// The first label that ends with `suffix`.
-fn label_ending(cx: &mut VisualTestContext, suffix: &str) -> Option<String> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .filter_map(|element| element.label().map(|l| l.to_string()))
-            .find(|l| l.ends_with(suffix))
-    })
 }
 
 #[gpui_kit::test]
 fn the_channel_header_opens_members_pinned_and_files(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = preview(cx);
     cx.simulate_resize(size(px(1400.), px(800.)));
-    let members = label_ending(&mut cx, " members").expect("a members button");
-    let pinned = label_ending(&mut cx, "pinned message")
-        .or_else(|| label_ending(&mut cx, "pinned messages"))
+    let members = cx.label_ending(" members").expect("a members button");
+    let pinned = cx
+        .label_ending("pinned message")
+        .or_else(|| cx.label_ending("pinned messages"))
         .unwrap_or_else(|| "Pinned messages".to_owned());
     for label in [members, pinned, "Channel files".to_owned()] {
-        assert_eq!(pressed(&mut cx, &label), Some(false), "{label} starts up");
-        click(&mut cx, &label);
+        assert_eq!(cx.pressed(&label), Some(false), "{label} starts up");
+        cx.click(&label);
+        assert_eq!(cx.pressed(&label), Some(true), "{label} shows its pane");
+        cx.click("Close");
         assert_eq!(
-            pressed(&mut cx, &label),
-            Some(true),
-            "{label} shows its pane"
-        );
-        click(&mut cx, "Close");
-        assert_eq!(
-            pressed(&mut cx, &label),
+            cx.pressed(&label),
             Some(false),
             "{label} with its pane closed"
         );
@@ -368,22 +263,17 @@ fn the_channel_header_opens_members_pinned_and_files(cx: &mut gpui_kit::TestAppC
 fn the_header_buttons_outlast_the_name_then_fold_into_the_menu(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = preview(cx);
     cx.simulate_resize(size(px(860.), px(700.)));
-    let group = starting(&mut cx, "Priya Nair, Sam Okafor, Lena Fischer").center();
-    press(&mut cx, group, 1);
-    release(&mut cx, group, 1);
+    cx.click_starting("Priya Nair, Sam Okafor, Lena Fischer");
     // The name truncates before the buttons give way.
-    let title = find(&mut cx, "Channel menu");
-    let files = find(&mut cx, "Channel files");
+    let title = cx.bounds("Channel menu");
+    let files = cx.bounds("Channel files");
     assert!(title.right() <= files.left(), "{title:?} {files:?}");
     // Too narrow to keep some of the name beside them, they fold into the
     // channel's actions.
     cx.simulate_resize(size(px(420.), px(700.)));
-    assert!(!shown(&mut cx, "Channel files"));
-    click(&mut cx, "Channel actions");
-    assert!(
-        shown(&mut cx, "Channel files"),
-        "the menu still offers them"
-    );
+    assert!(!cx.has("Channel files"));
+    cx.click("Channel actions");
+    assert!(cx.has("Channel files"), "the menu still offers them");
 }
 
 /// The window controls end the window's top row in a place that fills the
@@ -417,23 +307,25 @@ fn the_window_controls_stay_at_the_window_edge_in_threads_and_drafts(
         );
     };
     at_the_edge(&mut cx, "the channel");
-    click(&mut cx, "Threads");
+    cx.click("Threads");
     at_the_edge(&mut cx, "Threads, no thread picked");
     cx.simulate_resize(size(px(900.), px(700.)));
     at_the_edge(&mut cx, "Threads, no thread picked, narrow");
     cx.simulate_resize(size(px(1400.), px(800.)));
     // The first thread row, beside its author's picture (the rows aren't
     // labelled for queries; the picture is).
-    let avatar = all(&mut cx, "Sam Okafor")
+    let avatar = cx
+        .all("Sam Okafor")
         .into_iter()
+        .map(|picture| picture.bounds())
         .find(|bounds| bounds.left() > px(266.))
         .expect("the first thread's author");
     let row = point(avatar.right() + px(120.), avatar.center().y);
     cx.simulate_click(row, Modifiers::none());
     cx.run_until_parked();
-    assert!(shown(&mut cx, "Following"), "the thread opened");
+    assert!(cx.has("Following"), "the thread opened");
     at_the_edge(&mut cx, "Threads, a thread open");
-    click(&mut cx, "Drafts");
+    cx.click("Drafts");
     at_the_edge(&mut cx, "Drafts");
 }
 
@@ -444,8 +336,8 @@ fn the_window_controls_stay_at_the_window_edge_in_threads_and_drafts(
 fn a_click_right_after_closing_the_right_pane_drawer_lands(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = preview(cx);
     cx.simulate_resize(size(px(700.), px(800.)));
-    click(&mut cx, "Channel files");
-    assert_eq!(pressed(&mut cx, "Channel files"), Some(true));
+    cx.click("Channel files");
+    assert_eq!(cx.pressed("Channel files"), Some(true));
     // Let the drawer finish sliding in.
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(400));
@@ -453,24 +345,24 @@ fn a_click_right_after_closing_the_right_pane_drawer_lands(cx: &mut gpui_kit::Te
     let panel = cx
         .debug_bounds("drawer-panel")
         .expect("the pane is a drawer");
-    let actions = find(&mut cx, "Channel actions");
+    let actions = cx.bounds("Channel actions");
     assert!(
         panel.contains(&actions.center()),
         "the drawer covers the channel's actions"
     );
     // The channel actions list its members first.
-    let saved = all(&mut cx, "42 members").len();
+    let saved = cx.all("42 members").len();
     cx.simulate_keystrokes("escape");
     assert_eq!(
-        pressed(&mut cx, "Channel files"),
+        cx.pressed("Channel files"),
         Some(false),
         "Escape closes the pane"
     );
     // No clock moves on: the drawer is still fading out.
     assert!(cx.debug_bounds("drawer-panel").is_some());
-    click(&mut cx, "Channel actions");
+    cx.click("Channel actions");
     assert!(
-        all(&mut cx, "42 members").len() > saved,
+        cx.all("42 members").len() > saved,
         "the first click opens the channel's actions"
     );
 }
@@ -483,10 +375,10 @@ fn mentions_and_saved_stay_at_the_window_edge(cx: &mut gpui_kit::TestAppContext)
     cx.simulate_resize(size(px(1200.), px(800.)));
     let at_edge = |cx: &mut VisualTestContext, when: &str| {
         let right = frame_right(cx);
-        let saved = all(cx, "Saved messages");
+        let saved = cx.all("Saved messages");
         assert_eq!(saved.len(), 1, "one Saved button {when}");
         assert!(
-            right - saved[0].right() < px(120.),
+            right - saved[0].bounds().right() < px(120.),
             "Saved is at the window's edge {when}: {saved:?} {right:?}"
         );
     };
@@ -497,7 +389,7 @@ fn mentions_and_saved_stay_at_the_window_edge(cx: &mut gpui_kit::TestAppContext)
     cx.simulate_resize(size(px(1200.), px(800.)));
     cx.simulate_keystrokes("ctrl-\\");
     at_edge(&mut cx, "in split view");
-    click(&mut cx, "Threads");
+    cx.click("Threads");
     at_edge(&mut cx, "in Threads");
 }
 
@@ -507,8 +399,8 @@ fn mentions_and_saved_stay_at_the_window_edge(cx: &mut gpui_kit::TestAppContext)
 fn a_right_pane_docks_at_820px_with_the_sidebar_aside(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = preview(cx);
     cx.simulate_resize(size(px(820.), px(800.)));
-    assert!(shown(&mut cx, "Threads"), "the sidebar is pinned");
-    click(&mut cx, "Recent mentions");
+    assert!(cx.has("Threads"), "the sidebar is pinned");
+    cx.click("Recent mentions");
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(400));
     cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -516,11 +408,11 @@ fn a_right_pane_docks_at_820px_with_the_sidebar_aside(cx: &mut gpui_kit::TestApp
         cx.debug_bounds("drawer-panel").is_none(),
         "the pane docks rather than sliding over the channel"
     );
-    assert!(!shown(&mut cx, "Threads"), "the sidebar stepped aside");
+    assert!(!cx.has("Threads"), "the sidebar stepped aside");
     // Closing the pane, a second click on Mentions, brings the sidebar back.
-    click(&mut cx, "Recent mentions");
-    assert_eq!(pressed(&mut cx, "Recent mentions"), Some(false));
-    assert!(shown(&mut cx, "Threads"), "the sidebar is back");
+    cx.click("Recent mentions");
+    assert_eq!(cx.pressed("Recent mentions"), Some(false));
+    assert!(cx.has("Threads"), "the sidebar is back");
 }
 
 #[gpui_kit::test]
@@ -530,11 +422,11 @@ fn no_post_shows_its_hover_bar_while_the_pointer_is_out_of_the_window(
     let mut cx = preview(cx);
     cx.simulate_resize(size(px(1400.), px(800.)));
     // The window opens with the pointer somewhere it never said it entered.
-    assert!(!shown(&mut cx, "More actions"), "a hover bar at startup");
-    let post = find(&mut cx, "Following").center();
+    assert!(!cx.has("More actions"), "a hover bar at startup");
+    let post = cx.bounds("Following").center();
     cx.simulate_mouse_move(post, None, Modifiers::none());
     cx.run_until_parked();
-    assert!(shown(&mut cx, "More actions"), "the post under the pointer");
+    assert!(cx.has("More actions"), "the post under the pointer");
     // Out of the window from over the post: its last place is still over
     // the post, and the next frames must not hover it again.
     cx.simulate_event(gpui_kit::MouseExitEvent {
@@ -543,9 +435,9 @@ fn no_post_shows_its_hover_bar_while_the_pointer_is_out_of_the_window(
         modifiers: Modifiers::none(),
     });
     cx.run_until_parked();
-    assert!(!shown(&mut cx, "More actions"), "a hover bar after leaving");
+    assert!(!cx.has("More actions"), "a hover bar after leaving");
     // And on the frames after, once the exit's refresh has been drawn.
     cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.run_until_parked();
-    assert!(!shown(&mut cx, "More actions"), "a hover bar a frame later");
+    assert!(!cx.has("More actions"), "a hover bar a frame later");
 }

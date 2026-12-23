@@ -8,28 +8,12 @@
 //! leaving or archiving its channel closes it, and its toasts join the
 //! main window's.
 
-use crate::common::{Root, has, labels, settle};
+use crate::common::{self, Drive};
+use gpui_kit::test::ElementSnapshot;
 use gpui_kit::{AnyView, Modifiers, MouseButton, VisualTestContext};
 use matty_app::channel::ChannelEvent;
 use matty_app::settings::{SettingsStore, SplitPlace};
 use matty_app::surface::PostEvent;
-
-fn click(cx: &mut VisualTestContext, label: &str) {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let center = cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .find(|element| element.label().is_some_and(|l| l == label))
-            .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
-            .bounds()
-            .center()
-    });
-    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
-}
 
 fn close_pane_keys() -> &'static str {
     if cfg!(target_os = "macos") {
@@ -41,31 +25,8 @@ fn close_pane_keys() -> &'static str {
 
 #[gpui_kit::test]
 fn two_channels_side_by_side_follow_focus(cx: &mut gpui_kit::TestAppContext) {
-    // Its own test binary, so turning the fixtures on touches nothing else.
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
     // The preview's split, saved as a server's is, with an unread channel.
-    cx.update(|cx| {
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                settings.splits = vec![SplitPlace {
-                    server: String::new(),
-                    channel_id: "town-square".into(),
-                    ratio: 0.5,
-                }]
-            })
-        })
-    });
-    let mut main = None;
-    let window = cx.add_window(|window, cx| {
-        let view = matty_app::test_support::main_window(window, cx);
-        main = Some(view.clone());
-        Root(view)
-    });
-    let main = main.unwrap();
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    let (mut cx, main) = split_window(cx, "town-square");
     let unread = |cx: &mut VisualTestContext, id: &str| {
         let main = main.clone();
         cx.update(|_, cx| matty_app::test_support::is_unread(&main, id, cx))
@@ -77,18 +38,17 @@ fn two_channels_side_by_side_follow_focus(cx: &mut gpui_kit::TestAppContext) {
 
     // The saved split is back, beside the main channel, which keeps focus:
     // the second channel shows but is not read.
-    assert!(has(&mut cx, "Left pane, general, focused"));
-    assert!(has(&mut cx, "Right pane, town-square"));
+    assert!(cx.has("Left pane, general, focused"));
+    assert!(cx.has("Right pane, town-square"));
     assert!(
         unread(&mut cx, "town-square"),
         "an unfocused pane reads nothing"
     );
 
     // F6 moves focus to the second pane, which now counts as seen.
-    cx.simulate_keystrokes("f6");
-    cx.run_until_parked();
-    assert!(has(&mut cx, "Right pane, town-square, focused"));
-    assert!(has(&mut cx, "Left pane, general"));
+    cx.press("f6");
+    assert!(cx.has("Right pane, town-square, focused"));
+    assert!(cx.has("Left pane, general"));
     assert!(!unread(&mut cx, "town-square"), "the focused pane reads it");
 
     // Folding shows only the focused conversation. The pointer can still
@@ -96,19 +56,17 @@ fn two_channels_side_by_side_follow_focus(cx: &mut gpui_kit::TestAppContext) {
     let wide = cx.update(|window, _| window.viewport_size());
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(390.), gpui_kit::px(720.)));
     cx.run_until_parked();
-    assert!(!has(&mut cx, "Resize split view"));
-    click(&mut cx, "Focus other pane");
+    assert!(!cx.has("Resize split view"));
+    cx.click("Focus other pane");
     assert!(!cx.update(|_, cx| matty_app::test_support::second_pane_focused(&main, cx)));
-    cx.simulate_keystrokes("f6");
-    cx.run_until_parked();
+    cx.press("f6");
     cx.simulate_resize(wide);
     cx.run_until_parked();
-    assert!(has(&mut cx, "Right pane, town-square, focused"));
+    assert!(cx.has("Right pane, town-square, focused"));
 
     // Its composer has focus and sends into its own channel.
     cx.simulate_input("hello from the split");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.press("enter");
     let (channel, bodies) = split(&mut cx).unwrap();
     assert_eq!(channel, "town-square");
     assert_eq!(
@@ -118,63 +76,57 @@ fn two_channels_side_by_side_follow_focus(cx: &mut gpui_kit::TestAppContext) {
 
     // A sidebar click opens in the focused pane, and reads it there.
     assert!(unread(&mut cx, "help-desk"));
-    click(&mut cx, "help-desk");
+    cx.click("help-desk");
     assert_eq!(split(&mut cx).unwrap().0, "help-desk");
-    assert!(has(&mut cx, "Left pane, general"));
+    assert!(cx.has("Left pane, general"));
     assert!(!unread(&mut cx, "help-desk"));
     assert!(unread(&mut cx, "lena"), "other channels stay unread");
 
     // The left header's Swap panes trades the channels; the click put
     // focus on the left, where it stays.
-    click(&mut cx, "Channel actions");
+    cx.click("Channel actions");
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(gpuicn::audit::unnamed_controls(window).is_empty());
     });
-    click(&mut cx, "Swap panes");
+    cx.click("Swap panes");
     assert_eq!(split(&mut cx).unwrap().0, "general");
-    assert!(has(&mut cx, "Left pane, help-desk, focused"));
-    assert!(has(&mut cx, "Right pane, general"));
+    assert!(cx.has("Left pane, help-desk, focused"));
+    assert!(cx.has("Right pane, general"));
 
     // Back on the right, closing the focused pane ends the split and
     // forgets it.
-    cx.simulate_keystrokes("f6");
-    cx.run_until_parked();
-    assert!(has(&mut cx, "Right pane, general, focused"));
-    cx.simulate_keystrokes(close_pane_keys());
-    cx.run_until_parked();
+    cx.press("f6");
+    assert!(cx.has("Right pane, general, focused"));
+    cx.press(close_pane_keys());
     assert!(split(&mut cx).is_none());
-    assert!(!labels(&mut cx).iter().any(|l| l.starts_with("Right pane")));
+    assert!(!cx.labels().iter().any(|l| l.starts_with("Right pane")));
     let saved = cx.update(|_, cx| SettingsStore::global(cx).read(cx).get().splits.len());
     assert_eq!(saved, 0);
 }
 
 /// The preview's main window, with `second` saved as its split.
 fn split_window(cx: &mut gpui_kit::TestAppContext, second: &str) -> (VisualTestContext, AnyView) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let second = second.to_owned();
+    common::init(cx, "1");
+    let split = SplitPlace {
+        server: String::new(),
+        channel_id: second.into(),
+        ratio: 0.5,
+    };
     cx.update(|cx| {
         SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                settings.splits = vec![SplitPlace {
-                    server: String::new(),
-                    channel_id: second,
-                    ratio: 0.5,
-                }]
-            })
+            store.update(cx, |settings| settings.splits = vec![split])
         })
     });
-    let mut main = None;
-    let window = cx.add_window(|window, cx| {
-        let view = matty_app::test_support::main_window(window, cx);
-        main = Some(view.clone());
-        Root(view)
-    });
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    (cx, main.unwrap())
+    let (main, cx) = common::open_active(cx);
+    (cx, main)
+}
+
+/// Every message box, left to right.
+fn composers(cx: &mut VisualTestContext) -> Vec<ElementSnapshot> {
+    let mut composers = cx.all("Message");
+    composers.sort_by(|a, b| a.bounds().left().partial_cmp(&b.bounds().left()).unwrap());
+    composers
 }
 
 fn second(cx: &mut VisualTestContext, main: &AnyView) -> Option<String> {
@@ -189,7 +141,7 @@ fn first(cx: &mut VisualTestContext, main: &AnyView) -> Option<String> {
 #[gpui_kit::test]
 fn a_notification_about_the_second_channel_focuses_its_pane(cx: &mut gpui_kit::TestAppContext) {
     let (mut cx, main) = split_window(cx, "town-square");
-    assert!(has(&mut cx, "Left pane, general, focused"));
+    assert!(cx.has("Left pane, general, focused"));
     let post = matty_app::preview::channel("town-square")
         .and_then(|channel| channel.posts.first().map(|post| post.id.to_string()))
         .unwrap();
@@ -201,7 +153,7 @@ fn a_notification_about_the_second_channel_focuses_its_pane(cx: &mut gpui_kit::T
     assert_eq!(first(&mut cx, &main).as_deref(), Some("general"));
     assert_eq!(second(&mut cx, &main).as_deref(), Some("town-square"));
     assert!(cx.update(|_, cx| matty_app::test_support::second_pane_focused(&main, cx)));
-    assert!(has(&mut cx, "Right pane, town-square, focused"));
+    assert!(cx.has("Right pane, town-square, focused"));
 
     // A notification about another channel still opens in the main pane.
     cx.update(|window, cx| {
@@ -225,7 +177,7 @@ fn a_direct_message_asked_for_in_the_second_pane_opens_there(cx: &mut gpui_kit::
     cx.run_until_parked();
     assert_eq!(second(&mut cx, &main).as_deref(), Some("lena"));
     assert_eq!(first(&mut cx, &main).as_deref(), Some("general"));
-    assert!(has(&mut cx, "Right pane, Lena Fischer, focused"));
+    assert!(cx.has("Right pane, Lena Fischer, focused"));
 
     // So does a channel from the quick switcher.
     let keys = if cfg!(target_os = "macos") {
@@ -233,15 +185,12 @@ fn a_direct_message_asked_for_in_the_second_pane_opens_there(cx: &mut gpui_kit::
     } else {
         "ctrl-k"
     };
-    cx.simulate_keystrokes(keys);
-    cx.run_until_parked();
+    cx.press(keys);
     // The field takes focus on the frame after the dialog mounts, which a
     // test window never asks for; a click puts it there.
-    click(&mut cx, "Search commands");
-    cx.simulate_input("help-desk");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.click("Search commands");
+    cx.write("help-desk");
+    cx.press("enter");
     assert_eq!(second(&mut cx, &main).as_deref(), Some("help-desk"));
     assert_eq!(first(&mut cx, &main).as_deref(), Some("general"));
 }
@@ -252,8 +201,7 @@ fn leaving_or_archiving_the_second_channel_closes_its_pane(cx: &mut gpui_kit::Te
     let saved = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| SettingsStore::global(cx).read(cx).get().splits.len())
     };
-    cx.simulate_keystrokes("f6");
-    cx.run_until_parked();
+    cx.press("f6");
 
     // Leaving it closes the pane and forgets the split; the main pane
     // stays where it was.
@@ -262,21 +210,17 @@ fn leaving_or_archiving_the_second_channel_closes_its_pane(cx: &mut gpui_kit::Te
     assert_eq!(second(&mut cx, &main), None);
     assert_eq!(saved(&mut cx), 0);
     assert_eq!(first(&mut cx, &main).as_deref(), Some("general"));
-    assert!(!labels(&mut cx).iter().any(|l| l.starts_with("Right pane")));
-    assert!(
-        !has(&mut cx, "town-square"),
-        "the row goes from the sidebar"
-    );
+    assert!(!cx.labels().iter().any(|l| l.starts_with("Right pane")));
+    assert!(!cx.has("town-square"), "the row goes from the sidebar");
 
     // Archiving it does too.
-    click(&mut cx, "help-desk");
+    cx.click("help-desk");
     let keys = if cfg!(target_os = "macos") {
         "cmd-\\"
     } else {
         "ctrl-\\"
     };
-    cx.simulate_keystrokes(keys);
-    cx.run_until_parked();
+    cx.press(keys);
     assert_eq!(second(&mut cx, &main).as_deref(), Some("general"));
     cx.update(|_, cx| matty_app::test_support::split_event(&main, ChannelEvent::Archive, cx));
     cx.run_until_parked();
@@ -311,58 +255,24 @@ fn the_second_pane_toasts_in_the_main_window(cx: &mut gpui_kit::TestAppContext) 
 /// in its composer) goes to that pane's composer, not the main one (#906).
 #[gpui_kit::test]
 fn typing_on_the_second_pane_goes_to_its_composer(cx: &mut gpui_kit::TestAppContext) {
-    use gpui_kit::test::TestQueryExt as _;
     let (mut cx, _main) = split_window(cx, "town-square");
-    let pane = labels(&mut cx)
-        .into_iter()
-        .find(|label| label.starts_with("Right pane, town-square"))
-        .expect("the second pane is drawn");
     // An empty stretch of the pane, just under its top edge.
-    let at = cx.update(|window, _| {
-        let bounds = window
-            .elements()
-            .into_iter()
-            .find(|element| element.label().is_some_and(|l| l == pane))
-            .unwrap()
-            .bounds();
-        gpui_kit::point(bounds.center().x, bounds.origin.y + gpui_kit::px(4.))
-    });
-    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
-    assert!(has(&mut cx, "Right pane, town-square, focused"));
-    let typing = cx.update(|window, _| {
-        window
-            .context_stack()
-            .iter()
-            .any(|context| context.contains("Input"))
-    });
-    assert!(!typing, "the click left focus resting on the pane");
-
-    cx.simulate_input("hi");
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let composers: Vec<(f32, String)> = cx.update(|window, _| {
-        window
-            .elements()
-            .into_iter()
-            .filter(|element| element.label().is_some_and(|l| l == "Message"))
-            .map(|element| {
-                let x: f32 = element.bounds().origin.x.into();
-                (
-                    x,
-                    element.value().map(|v| v.to_string()).unwrap_or_default(),
-                )
-            })
-            .collect()
-    });
-    let (left, right) = (
-        composers.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap(),
-        composers.iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap(),
+    let pane = "Right pane, town-square";
+    let pane = cx.place_of(pane, |label| label.starts_with(pane));
+    let at = gpui_kit::point(pane.center().x, pane.origin.y + gpui_kit::px(4.));
+    cx.mouse(at, MouseButton::Left);
+    assert!(cx.has("Right pane, town-square, focused"));
+    assert!(
+        !cx.in_text_field(),
+        "the click left focus resting on the pane"
     );
-    assert_eq!(composers.len(), 2, "{composers:?}");
-    assert_eq!(right.1, "hi", "the second pane's composer");
-    assert_eq!(left.1, "", "not the main one");
+
+    cx.write("hi");
+    let composers = composers(&mut cx);
+    let written: Vec<_> = composers.iter().map(|composer| composer.value()).collect();
+    assert_eq!(written.len(), 2, "{written:?}");
+    assert_eq!(written[1], Some("hi"), "the second pane's composer");
+    assert_eq!(written[0].unwrap_or_default(), "", "not the main one");
 }
 
 /// A draft is marked in the sidebar only while its pane is out of sight:
@@ -387,11 +297,9 @@ fn a_draft_in_a_folded_away_pane_is_marked(cx: &mut gpui_kit::TestAppContext) {
         "ctrl-shift-l"
     });
     cx.simulate_input("left draft");
-    cx.simulate_keystrokes("f6");
-    settle(&mut cx);
-    assert!(has(&mut cx, "Right pane, town-square, focused"));
-    cx.simulate_input("right draft");
-    settle(&mut cx);
+    cx.press_and_settle("f6");
+    assert!(cx.has("Right pane, town-square, focused"));
+    cx.write_and_settle("right draft");
     assert!(!marked(&mut cx, "general") && !marked(&mut cx, "town-square"));
     assert_eq!(count(&mut cx), before);
 
@@ -400,23 +308,22 @@ fn a_draft_in_a_folded_away_pane_is_marked(cx: &mut gpui_kit::TestAppContext) {
     let wide = cx.update(|window, _| window.viewport_size());
     let narrow = gpui_kit::size(gpui_kit::px(390.), gpui_kit::px(720.));
     cx.simulate_resize(narrow);
-    settle(&mut cx);
+    cx.settle();
     assert!(marked(&mut cx, "general"), "the hidden first pane's draft");
     assert!(!marked(&mut cx, "town-square"));
     assert_eq!(count(&mut cx), before + 1);
 
     // Unfolded, both show again.
     cx.simulate_resize(wide);
-    settle(&mut cx);
+    cx.settle();
     assert!(!marked(&mut cx, "general") && !marked(&mut cx, "town-square"));
     assert_eq!(count(&mut cx), before);
 
     // Folded with the first pane focused, the second one's is.
-    cx.simulate_keystrokes("f6");
-    settle(&mut cx);
-    assert!(has(&mut cx, "Left pane, general, focused"));
+    cx.press_and_settle("f6");
+    assert!(cx.has("Left pane, general, focused"));
     cx.simulate_resize(narrow);
-    settle(&mut cx);
+    cx.settle();
     assert!(
         marked(&mut cx, "town-square"),
         "the hidden second pane's draft"
@@ -425,7 +332,7 @@ fn a_draft_in_a_folded_away_pane_is_marked(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(count(&mut cx), before + 1);
 
     cx.simulate_resize(wide);
-    settle(&mut cx);
+    cx.settle();
     assert!(!marked(&mut cx, "general") && !marked(&mut cx, "town-square"));
     assert_eq!(count(&mut cx), before);
 }
@@ -434,41 +341,28 @@ fn a_draft_in_a_folded_away_pane_is_marked(cx: &mut gpui_kit::TestAppContext) {
 /// channel that ends on the second pane's text selects nothing of it.
 #[gpui_kit::test]
 fn a_selection_stays_in_the_pane_it_starts_in(cx: &mut gpui_kit::TestAppContext) {
-    use gpui_kit::test::TestQueryExt as _;
     let (mut cx, _main) = split_window(cx, "town-square");
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let (left, right) = cx.update(|window, _| {
-        let mut composers: Vec<_> = window
-            .elements()
-            .into_iter()
-            .filter(|element| element.label().is_some_and(|l| l == "Message"))
-            .map(|element| element.bounds())
-            .collect();
-        composers.sort_by(|a, b| f32::from(a.origin.x).total_cmp(&f32::from(b.origin.x)));
-        (composers[0], composers[composers.len() - 1])
-    });
+    let composers = composers(&mut cx);
+    let (left, right) = (
+        composers[0].bounds(),
+        composers[composers.len() - 1].bounds(),
+    );
     assert!(left.right() < right.left(), "two panes side by side");
     let px = gpui_kit::px;
     // A pane's author names, top to bottom: each message's text runs on the
     // lines under its name, wherever the transcript puts the rows.
     let names_in = |pane: gpui_kit::Bounds<gpui_kit::Pixels>, cx: &mut VisualTestContext| {
-        let mut names: Vec<_> = cx.update(|window, _| {
-            window
-                .elements()
-                .into_iter()
-                .filter(|element| {
-                    let bounds = element.bounds();
-                    element
-                        .label()
-                        .is_some_and(|label| !label.is_empty() && !label.contains(','))
-                        && bounds.left() > pane.left()
-                        && bounds.right() < pane.right()
-                        && bounds.size.height > px(8.)
-                        && bounds.size.height < px(18.)
-                })
-                .map(|element| element.bounds())
-                .collect()
+        let mut names = cx.seen();
+        names.retain(|element| {
+            let (label, bounds) = (element.label().unwrap_or_default(), element.bounds());
+            !label.is_empty()
+                && !label.contains(',')
+                && bounds.left() > pane.left()
+                && bounds.right() < pane.right()
+                && bounds.size.height > px(8.)
+                && bounds.size.height < px(18.)
         });
+        let mut names: Vec<_> = names.iter().map(|element| element.bounds()).collect();
         names.sort_by(|a, b| f32::from(a.origin.y).total_cmp(&f32::from(b.origin.y)));
         assert!(names.len() > 1, "several messages: {names:?}");
         (names[0], names[names.len() - 1])
@@ -512,21 +406,13 @@ fn a_selection_stays_in_the_pane_it_starts_in(cx: &mut gpui_kit::TestAppContext)
 
 /// Clicks the element labelled `label` furthest to the right.
 fn click_right(cx: &mut VisualTestContext, label: &str) {
-    use gpui_kit::test::TestQueryExt as _;
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let center = cx.update(|window, _| {
-        window
-            .elements()
-            .into_iter()
-            .filter(|element| element.label().is_some_and(|l| l == label))
-            .map(|element| element.bounds().center())
-            .max_by(|a, b| a.x.partial_cmp(&b.x).unwrap())
-            .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
-    });
-    cx.simulate_mouse_move(center, None, Modifiers::none());
-    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::none());
-    settle(cx);
+    let places = cx
+        .all(label)
+        .into_iter()
+        .map(|element| element.bounds().center());
+    let rightmost = places.max_by(|a, b| a.x.partial_cmp(&b.x).unwrap());
+    let at = rightmost.unwrap_or_else(|| cx.center(label));
+    cx.click_at(at);
 }
 
 /// Mute channel in the second pane's title menu mutes that channel, and the
@@ -538,12 +424,11 @@ fn muting_from_the_second_panes_menu_mutes_its_channel(cx: &mut gpui_kit::TestAp
     click_right(&mut cx, "Mute channel");
     click_right(&mut cx, "Until I unmute it");
     click_right(&mut cx, "Channel menu");
-    assert!(has(&mut cx, "Unmute channel"), "{:?}", labels(&mut cx));
-    cx.simulate_keystrokes("escape");
-    settle(&mut cx);
-    click(&mut cx, "Channel menu");
-    settle(&mut cx);
-    assert!(has(&mut cx, "Mute channel"), "{:?}", labels(&mut cx));
+    assert!(cx.has("Unmute channel"), "{:?}", cx.labels());
+    cx.press_and_settle("escape");
+    cx.click("Channel menu");
+    cx.settle();
+    assert!(cx.has("Mute channel"), "{:?}", cx.labels());
 }
 
 /// The preview has no account to keep a draft for: Set draft aside in the
@@ -551,24 +436,12 @@ fn muting_from_the_second_panes_menu_mutes_its_channel(cx: &mut gpui_kit::TestAp
 #[gpui_kit::test]
 fn a_draft_the_second_pane_cannot_set_aside_comes_back(cx: &mut gpui_kit::TestAppContext) {
     let (mut cx, main) = split_window(cx, "town-square");
-    cx.simulate_keystrokes("f6");
-    cx.run_until_parked();
-    cx.simulate_input("keep this");
-    settle(&mut cx);
+    cx.press("f6");
+    cx.write_and_settle("keep this");
     click_right(&mut cx, "Schedule message");
     click_right(&mut cx, "Set draft aside");
-    use gpui_kit::test::TestQueryExt as _;
-    let written: Vec<String> = cx.update(|window, _| {
-        window
-            .elements()
-            .into_iter()
-            .filter(|element| element.label().is_some_and(|l| l == "Message"))
-            .filter_map(|element| element.value().map(|value| value.to_string()))
-            .collect()
-    });
-    assert!(
-        written.iter().any(|text| text == "keep this"),
-        "{written:?}"
-    );
+    let composers = cx.all("Message");
+    let written: Vec<_> = composers.iter().map(|composer| composer.value()).collect();
+    assert!(written.contains(&Some("keep this")), "{written:?}");
     assert!(cx.update(|_, cx| matty_app::test_support::toasts_shown(&main, cx)));
 }

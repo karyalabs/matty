@@ -1,11 +1,11 @@
 //! Opening a thread reads it from the server, so a thread whose replies
 //! the cache never saw still shows them.
 
-use crate::common::{self, connected, next, ok, on, server};
+use crate::common::{self, connected, on, request, server, wait_for};
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
 use wiremock::ResponseTemplate;
-use wiremock::matchers::{query_param, query_param_is_missing};
+use wiremock::matchers::query_param_is_missing;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_opened_thread_comes_from_the_server() {
@@ -14,29 +14,24 @@ async fn an_opened_thread_comes_from_the_server() {
         json!({"id": id, "channel_id": "c1", "user_id": "ada", "root_id": root,
                "create_at": at, "update_at": at, "message": message})
     };
-    on("GET", "/api/v4/posts/root1/thread")
-        .respond_with(ok(json!({
+    on(&server, "GET", "posts/root1/thread")
+        .once(json!({
             "order": ["r1", "root1"],
             "posts": {
                 "root1": post("root1", "", 100, "Plan?"),
                 "r1": post("r1", "root1", 200, "Yes"),
             },
-        })))
-        .expect(1)
-        .mount(&server)
+        }))
         .await;
     let (sync, changes) = connected(&server).await;
 
     sync.send(Command::OpenThread {
         root_id: "root1".into(),
     });
-    let ChangeSet::Thread { posts, .. } = next(&changes, |c| {
-        matches!(c, ChangeSet::Thread { root_id, posts, .. } if root_id == "root1" && posts.len() == 2)
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let posts = wait_for!(
+        changes, ChangeSet::Thread { posts, root_id, .. }
+            if root_id == "root1" && posts.len() == 2 => posts
+    );
     let messages: Vec<_> = posts.iter().map(|p| p.message.as_str()).collect();
     assert_eq!(messages, ["Plan?", "Yes"]);
 }
@@ -50,11 +45,9 @@ async fn a_long_thread_pages_back_to_its_root() {
         json!({"id": id, "channel_id": "c1", "user_id": "ada", "root_id": root,
                "create_at": at, "update_at": at, "message": id})
     };
-    on("GET", "/api/v4/posts/root1/thread")
-        .and(query_param("direction", "up"))
-        .and(query_param("perPage", "50"))
+    on(&server, "GET", "posts/root1/thread?direction=up&perPage=50")
         .and(query_param_is_missing("fromPost"))
-        .respond_with(ok(json!({
+        .once(json!({
             "order": ["r4", "r3", "root1"],
             "posts": {
                 "root1": post("root1", "", 100),
@@ -62,39 +55,32 @@ async fn a_long_thread_pages_back_to_its_root() {
                 "r4": post("r4", "root1", 400),
             },
             "has_next": true,
-        })))
-        .expect(1)
-        .mount(&server)
+        }))
         .await;
-    on("GET", "/api/v4/posts/root1/thread")
-        .and(query_param("direction", "up"))
-        .and(query_param("fromPost", "r3"))
-        .and(query_param("fromCreateAt", "300"))
-        .respond_with(ok(json!({
-            "order": ["r2", "r1", "root1"],
-            "posts": {
-                "root1": post("root1", "", 100),
-                "r1": post("r1", "root1", 150),
-                "r2": post("r2", "root1", 200),
-            },
-            "has_next": false,
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
+    on(
+        &server,
+        "GET",
+        "posts/root1/thread?direction=up&fromPost=r3&fromCreateAt=300",
+    )
+    .once(json!({
+        "order": ["r2", "r1", "root1"],
+        "posts": {
+            "root1": post("root1", "", 100),
+            "r1": post("r1", "root1", 150),
+            "r2": post("r2", "root1", 200),
+        },
+        "has_next": false,
+    }))
+    .await;
     let (sync, changes) = connected(&server).await;
 
     sync.send(Command::OpenThread {
         root_id: "root1".into(),
     });
-    let ChangeSet::Thread { posts, failed, .. } = next(
-        &changes,
-        |c| matches!(c, ChangeSet::Thread { posts, older: true, .. } if posts.len() == 3),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let (posts, failed) = wait_for!(
+        changes, ChangeSet::Thread { posts, failed, older: true, .. }
+            if posts.len() == 3 => (posts, failed)
+    );
     let ids: Vec<_> = posts.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(ids, ["root1", "r3", "r4"]);
     assert!(!failed);
@@ -102,14 +88,10 @@ async fn a_long_thread_pages_back_to_its_root() {
     sync.send(Command::LoadOlderReplies {
         root_id: "root1".into(),
     });
-    let ChangeSet::Thread { posts, .. } = next(
-        &changes,
-        |c| matches!(c, ChangeSet::Thread { older: false, posts, .. } if posts.len() == 5),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let posts = wait_for!(
+        changes, ChangeSet::Thread { posts, older: false, .. }
+            if posts.len() == 5 => posts
+    );
     let ids: Vec<_> = posts.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(ids, ["root1", "r1", "r2", "r3", "r4"]);
     // At the root: nothing more to ask for.
@@ -127,17 +109,15 @@ async fn a_failed_older_page_is_reported_and_retried() {
         json!({"id": id, "channel_id": "c1", "user_id": "ada", "root_id": root,
                "create_at": at, "update_at": at, "message": id})
     };
-    on("GET", "/api/v4/posts/root1/thread")
+    on(&server, "GET", "posts/root1/thread")
         .and(query_param_is_missing("fromPost"))
-        .respond_with(ok(json!({
+        .answer(json!({
             "order": ["r2", "root1"],
             "posts": {"root1": post("root1", "", 100), "r2": post("r2", "root1", 200)},
             "has_next": true,
-        })))
-        .mount(&server)
+        }))
         .await;
-    on("GET", "/api/v4/posts/root1/thread")
-        .and(query_param("fromPost", "r2"))
+    request("GET", "posts/root1/thread?fromPost=r2")
         .respond_with(ResponseTemplate::new(500))
         .expect(2)
         .mount(&server)
@@ -146,18 +126,15 @@ async fn a_failed_older_page_is_reported_and_retried() {
     sync.send(Command::OpenThread {
         root_id: "root1".into(),
     });
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Thread { older: true, .. })
-    })
-    .await;
+    wait_for!(changes, ChangeSet::Thread { older: true, .. });
     for _ in 0..2 {
         sync.send(Command::LoadOlderReplies {
             root_id: "root1".into(),
         });
-        next(&changes, |c| {
-            matches!(c, ChangeSet::Thread { older: true, failed: true, posts, .. } if posts.len() == 2)
-        })
-        .await;
+        wait_for!(
+            changes, ChangeSet::Thread { older: true, failed: true, posts, .. }
+                if posts.len() == 2
+        );
     }
 }
 
@@ -183,12 +160,11 @@ async fn replies_come_with_roots_the_window_leaves_out() {
     order.push("reply".into());
     order.reverse();
     on(
+        &server,
         "GET",
-        format!("/api/v4/users/{}/channels/c1/posts/unread", common::ME),
+        format!("users/{}/channels/c1/posts/unread", common::ME),
     )
-    .respond_with(ok(json!({"order": order, "posts": posts})))
-    .with_priority(1)
-    .mount(&server)
+    .instead(json!({"order": order, "posts": posts}))
     .await;
     let (sync, changes) = connected(&server).await;
     // The page may have landed while connecting; opening the channel again
@@ -197,18 +173,10 @@ async fn replies_come_with_roots_the_window_leaves_out() {
         channel_id: "c1".into(),
     });
 
-    let ChangeSet::ReplyRoots { roots, .. } =
-        next(&changes, |c| matches!(c, ChangeSet::ReplyRoots { .. })).await
-    else {
-        unreachable!()
-    };
+    let roots = wait_for!(changes, ChangeSet::ReplyRoots { roots, .. } => roots);
     let ids: Vec<_> = roots.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(ids, ["old"]);
-    let ChangeSet::Posts { posts, .. } =
-        next(&changes, |c| matches!(c, ChangeSet::Posts { .. })).await
-    else {
-        unreachable!()
-    };
+    let posts = wait_for!(changes, ChangeSet::Posts { posts, .. } => posts);
     assert!(posts.iter().all(|p| p.id != "old"));
     assert_eq!(posts.last().map(|p| p.id.as_str()), Some("reply"));
 }

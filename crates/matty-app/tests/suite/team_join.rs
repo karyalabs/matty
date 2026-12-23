@@ -3,45 +3,30 @@
 //! one adds its tab and shows it, and a tab's right-click menu leaves it
 //! after asking.
 
-use crate::common::{self, Root, drew, middle};
+use crate::common::{self, Drive};
 use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
 
 #[gpui_kit::test]
 fn a_team_joins_from_the_tabs_and_leaves_from_its_menu(cx: &mut gpui_kit::TestAppContext) {
-    // Its own test binary, so turning the fixtures on touches nothing else.
     let mut cx = common::main_window(cx, "1");
-    cx.run_until_parked();
 
     // The test window is narrow, so the tabs end in More, which holds
     // Join another team.
-    let more = middle(&mut cx, "More teams");
-    cx.simulate_click(more, Modifiers::none());
-    cx.run_until_parked();
-    let join = middle(&mut cx, "Join another team\u{2026}");
-    cx.simulate_click(join, Modifiers::none());
-    cx.run_until_parked();
-    assert!(drew(&mut cx, "Join Platform"));
-    assert!(drew(&mut cx, "Paste an invite link"));
+    cx.click_last("More teams");
+    cx.click_last("Join another team\u{2026}");
+    assert!(cx.has("Join Platform"));
+    assert!(cx.has("Paste an invite link"));
     let unnamed = cx.update(|window, _| gpuicn::audit::unnamed_controls(window));
     assert!(unnamed.is_empty(), "unnamed controls: {unnamed:?}");
 
-    let platform = middle(&mut cx, "Join Platform");
-    cx.simulate_click(platform, Modifiers::none());
-    cx.run_until_parked();
-    assert!(!drew(&mut cx, "Join Platform"), "the dialog closed");
-    assert!(drew(&mut cx, "Platform"), "the joined team has a tab");
+    cx.click_last("Join Platform");
+    assert!(!cx.has("Join Platform"), "the dialog closed");
+    assert!(cx.has("Platform"), "the joined team has a tab");
 
-    let tab = middle(&mut cx, "Platform");
-    cx.simulate_mouse_down(tab, MouseButton::Right, Modifiers::none());
-    cx.simulate_mouse_up(tab, MouseButton::Right, Modifiers::none());
-    cx.run_until_parked();
-    let leave = middle(&mut cx, "Leave team\u{2026}");
-    cx.simulate_click(leave, Modifiers::none());
-    cx.run_until_parked();
-    let confirm = middle(&mut cx, "Leave team");
-    cx.simulate_click(confirm, Modifiers::none());
-    cx.run_until_parked();
-    assert!(!drew(&mut cx, "Platform"), "the team's tab is gone");
+    cx.right_click_last("Platform");
+    cx.click_last("Leave team\u{2026}");
+    cx.click_last("Leave team");
+    assert!(!cx.has("Platform"), "the team's tab is gone");
 }
 
 /// Join another team, from any team's tabs, closes on Escape and on a click
@@ -50,12 +35,11 @@ fn a_team_joins_from_the_tabs_and_leaves_from_its_menu(cx: &mut gpui_kit::TestAp
 #[gpui_kit::test]
 fn join_a_team_dismisses_from_every_team(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = common::main_window(cx, "1");
-    cx.run_until_parked();
 
     // Wide enough for every tab, so the tabs end in the Join button.
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
     cx.run_until_parked();
-    let grip = middle(&mut cx, "Resize sidebar");
+    let grip = cx.last("Resize sidebar");
     cx.simulate_mouse_down(grip, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_move(
         grip + gpui_kit::point(gpui_kit::px(300.), gpui_kit::px(0.)),
@@ -69,10 +53,8 @@ fn join_a_team_dismisses_from_every_team(cx: &mut gpui_kit::TestAppContext) {
     );
     cx.run_until_parked();
     let open = |cx: &mut VisualTestContext| {
-        let join = middle(cx, "Join another team");
-        cx.simulate_click(join, Modifiers::none());
-        cx.run_until_parked();
-        assert!(drew(cx, "Paste an invite link"), "the dialog opened");
+        cx.click_last("Join another team");
+        assert!(cx.has("Paste an invite link"), "the dialog opened");
     };
 
     for team in [
@@ -80,15 +62,12 @@ fn join_a_team_dismisses_from_every_team(cx: &mut gpui_kit::TestAppContext) {
         "Design Guild, 3 mentions",
         "Open Source, unread messages",
     ] {
-        let tab = middle(&mut cx, team);
-        cx.simulate_click(tab, Modifiers::none());
-        cx.run_until_parked();
+        cx.click_last(team);
 
         open(&mut cx);
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
+        cx.press("escape");
         assert!(
-            !drew(&mut cx, "Paste an invite link"),
+            !cx.has("Paste an invite link"),
             "Escape closes it on {team}"
         );
 
@@ -97,7 +76,7 @@ fn join_a_team_dismisses_from_every_team(cx: &mut gpui_kit::TestAppContext) {
         cx.simulate_click(corner, Modifiers::none());
         cx.run_until_parked();
         assert!(
-            !drew(&mut cx, "Paste an invite link"),
+            !cx.has("Paste an invite link"),
             "a click outside closes it on {team}"
         );
     }
@@ -109,51 +88,31 @@ fn join_a_team_dismisses_from_every_team(cx: &mut gpui_kit::TestAppContext) {
 #[gpui_kit::test]
 fn join_a_team_with_nothing_to_join_still_dismisses(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = common::main_window(cx, "1");
-    cx.run_until_parked();
 
     let open = |cx: &mut VisualTestContext| {
-        let more = middle(cx, "More teams");
-        cx.simulate_click(more, Modifiers::none());
-        cx.run_until_parked();
-        let join = middle(cx, "Join another team\u{2026}");
-        cx.simulate_click(join, Modifiers::none());
-        cx.run_until_parked();
+        cx.click_last("More teams");
+        cx.click_last("Join another team\u{2026}");
     };
     for team in ["Customer Success", "Platform", "Social"] {
         open(&mut cx);
-        let button = middle(&mut cx, &format!("Join {team}"));
-        cx.simulate_click(button, Modifiers::none());
-        cx.run_until_parked();
+        cx.click_last(&format!("Join {team}"));
     }
 
     open(&mut cx);
-    assert!(drew(&mut cx, "Paste an invite link"), "the dialog opened");
-    assert!(!drew(&mut cx, "Search teams"), "nothing to search");
-    cx.simulate_input("x");
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let typed = cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window.elements().iter().any(|element| {
-            element
-                .label()
-                .is_some_and(|label| label == "Paste an invite link")
-                && element.value().is_some_and(|value| value == "x")
-        })
-    });
+    assert!(cx.has("Paste an invite link"), "the dialog opened");
+    assert!(!cx.has("Search teams"), "nothing to search");
+    cx.write("x");
+    let links = cx.all("Paste an invite link");
+    let typed = links.iter().any(|link| link.value() == Some("x"));
     assert!(typed, "typing goes into the invite link");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    assert!(!drew(&mut cx, "Paste an invite link"), "Escape closes it");
+    cx.press("escape");
+    assert!(!cx.has("Paste an invite link"), "Escape closes it");
 
     open(&mut cx);
     let corner = gpui_kit::point(gpui_kit::px(4.), gpui_kit::px(4.));
     cx.simulate_click(corner, Modifiers::none());
     cx.run_until_parked();
-    assert!(
-        !drew(&mut cx, "Paste an invite link"),
-        "a click outside closes it"
-    );
+    assert!(!cx.has("Paste an invite link"), "a click outside closes it");
 }
 
 /// A team tab's menu takes the keyboard like any menu: Escape closes it,
@@ -162,48 +121,28 @@ fn join_a_team_with_nothing_to_join_still_dismisses(cx: &mut gpui_kit::TestAppCo
 #[gpui_kit::test]
 fn a_team_tabs_menu_answers_the_keyboard(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = common::main_window(cx, "1");
-    cx.run_until_parked();
 
     for team in ["Matty", "Design Guild, 3 mentions"] {
-        let tab = middle(&mut cx, team);
-        cx.simulate_mouse_down(tab, MouseButton::Right, Modifiers::none());
-        cx.simulate_mouse_up(tab, MouseButton::Right, Modifiers::none());
-        cx.run_until_parked();
+        cx.right_click_last(team);
+        assert!(cx.has("Leave team\u{2026}"), "the menu opened on {team}");
+        cx.press("escape");
         assert!(
-            drew(&mut cx, "Leave team\u{2026}"),
-            "the menu opened on {team}"
-        );
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
-        assert!(
-            !drew(&mut cx, "Leave team\u{2026}"),
+            !cx.has("Leave team\u{2026}"),
             "Escape closes the menu on {team}"
         );
     }
 
-    let tab = middle(&mut cx, "Matty");
-    cx.simulate_mouse_down(tab, MouseButton::Right, Modifiers::none());
-    cx.simulate_mouse_up(tab, MouseButton::Right, Modifiers::none());
-    cx.run_until_parked();
-    assert!(!drew(&mut cx, "Search people"), "no members list yet");
-    cx.simulate_keystrokes("down enter");
-    cx.run_until_parked();
-    assert!(
-        drew(&mut cx, "Search people"),
-        "Down and Enter pick View members"
-    );
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    cx.right_click_last("Matty");
+    assert!(!cx.has("Search people"), "no members list yet");
+    cx.press("down enter");
+    assert!(cx.has("Search people"), "Down and Enter pick View members");
+    cx.press("escape");
 
-    let tab = middle(&mut cx, "Matty");
-    cx.simulate_mouse_down(tab, MouseButton::Right, Modifiers::none());
-    cx.simulate_mouse_up(tab, MouseButton::Right, Modifiers::none());
-    cx.run_until_parked();
+    cx.right_click_last("Matty");
     // View members, Mute for me (#1855), then Leave team.
-    cx.simulate_keystrokes("down down down enter");
-    cx.run_until_parked();
+    cx.press("down down down enter");
     assert!(
-        drew(&mut cx, "Leave team"),
+        cx.has("Leave team"),
         "Down three times and Enter pick Leave team"
     );
 }
@@ -213,11 +152,7 @@ fn a_team_tabs_menu_answers_the_keyboard(cx: &mut gpui_kit::TestAppContext) {
 /// sidebar (matty#948).
 #[gpui_kit::test]
 fn leaving_the_team_on_screen_leaves_its_channel_too(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let main = window.read_with(cx, |root, _| root.0.clone()).unwrap();
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let (main, mut cx) = common::main_view(cx, "1");
     cx.run_until_parked();
     let channel = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| matty_app::test_support::main_channel(&main, cx))
@@ -228,7 +163,7 @@ fn leaving_the_team_on_screen_leaves_its_channel_too(cx: &mut gpui_kit::TestAppC
         matty_app::test_support::sync_teams(&main, &["design-guild", "open-source"], window, cx)
     });
     cx.run_until_parked();
-    assert!(drew(&mut cx, "critique"), "Design Guild's sidebar shows");
+    assert!(cx.has("critique"), "Design Guild's sidebar shows");
     let matty: Vec<String> = matty_app::preview::team_sidebar("matty")
         .categories
         .iter()
@@ -247,20 +182,13 @@ fn leaving_the_team_on_screen_leaves_its_channel_too(cx: &mut gpui_kit::TestAppC
 #[gpui_kit::test]
 fn leave_team_asks_and_escape_keeps_the_team(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = common::main_window(cx, "1");
-    cx.run_until_parked();
 
     for team in ["Matty", "Design Guild, 3 mentions"] {
-        let tab = middle(&mut cx, team);
-        cx.simulate_mouse_down(tab, MouseButton::Right, Modifiers::none());
-        cx.simulate_mouse_up(tab, MouseButton::Right, Modifiers::none());
-        cx.run_until_parked();
-        let leave = middle(&mut cx, "Leave team\u{2026}");
-        cx.simulate_click(leave, Modifiers::none());
-        cx.run_until_parked();
-        assert!(drew(&mut cx, "Leave team"), "Leave {team}? asks");
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
-        assert!(!drew(&mut cx, "Leave team"), "Escape closes it on {team}");
-        assert!(drew(&mut cx, team), "{team} stays");
+        cx.right_click_last(team);
+        cx.click_last("Leave team\u{2026}");
+        assert!(cx.has("Leave team"), "Leave {team}? asks");
+        cx.press("escape");
+        assert!(!cx.has("Leave team"), "Escape closes it on {team}");
+        assert!(cx.has(team), "{team} stays");
     }
 }

@@ -6,84 +6,50 @@
 //! when closed" keeps Matty running after its window closes.
 #![cfg(not(target_os = "macos"))]
 
-use crate::common::{Root, placed};
+use crate::common::{self, Drive};
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::{Modifiers, VisualTestContext};
-
-/// Clicks the element labelled `label`, or else the first whose label
-/// starts with it (a menu item's label goes on with its shortcut).
-fn click(cx: &mut VisualTestContext, label: &str) {
-    let drawn = placed(cx);
-    let (_, at) = drawn
-        .iter()
-        .find(|(drawn, _)| drawn == label)
-        .or_else(|| drawn.iter().find(|(drawn, _)| drawn.starts_with(label)))
-        .unwrap_or_else(|| panic!("{label:?} did not draw: {drawn:?}"))
-        .clone();
-    cx.simulate_click(at, Modifiers::none());
-    cx.run_until_parked();
-}
+use gpui_kit::{MouseButton, VisualTestContext};
 
 /// Opens the account menu and rests the pointer on its Help.
 fn open_account_help(cx: &mut VisualTestContext) {
-    let drawn = placed(cx);
     // The footer's account button, below any message author of that name.
-    let (_, account) = drawn
-        .iter()
-        .filter(|(label, _)| label == "Arya, online")
-        .max_by(|a, b| a.1.y.partial_cmp(&b.1.y).unwrap())
-        .unwrap_or_else(|| panic!("no account button: {drawn:?}"))
-        .clone();
-    cx.simulate_click(account, Modifiers::none());
-    cx.run_until_parked();
-    let drawn = placed(cx);
-    let (_, help) = drawn
-        .iter()
-        .find(|(label, _)| label == "Help")
-        .unwrap_or_else(|| panic!("no Help: {drawn:?}"))
-        .clone();
-    cx.simulate_mouse_move(help, None, Modifiers::none());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    cx.run_until_parked();
+    let accounts = cx.all("Arya, online");
+    let places = accounts.iter().map(|account| account.bounds().center());
+    let account = places.max_by(|a, b| a.y.partial_cmp(&b.y).unwrap());
+    cx.mouse(account.expect("the account button"), MouseButton::Left);
+    let help = cx.center("Help");
+    cx.rest_at(help);
 }
 
 /// The main window over the preview's three servers, with a count of the
 /// Quit actions that reach the app instead of quitting the test.
 fn open(cx: &mut gpui_kit::TestAppContext) -> (VisualTestContext, Rc<Cell<usize>>) {
-    // Its own test binary, so turning the fixtures on touches nothing else.
-    matty_app::preview::set("servers".into());
-    cx.update(matty_app::test_support::init);
     let quits = Rc::new(Cell::new(0));
     let count = quits.clone();
     cx.update(|cx| {
         cx.on_action(move |_: &matty_app::menu::Quit, _| count.set(count.get() + 1));
     });
-    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
-    let cx = VisualTestContext::from_window(window.into(), cx);
-    cx.run_until_parked();
-    (cx, quits)
+    (common::main_window(cx, "servers"), quits)
 }
 
 #[gpui_kit::test]
 fn the_account_menu_opens_about_matty_and_copies_its_details(cx: &mut gpui_kit::TestAppContext) {
     let (mut cx, _) = open(cx);
     // The server menu keeps to servers and Quit.
-    click(&mut cx, "Matty Community");
-    let drawn: Vec<String> = placed(&mut cx).into_iter().map(|(l, _)| l).collect();
+    cx.click_item("Matty Community");
+    let drawn = cx.labels();
     let has = |drawn: &[String], label: &str| drawn.iter().any(|l| l.starts_with(label));
     assert!(has(&drawn, "Quit Matty"), "{drawn:?}");
     for moved in ["About Matty", "Settings\u{2026}"] {
         assert!(!has(&drawn, moved), "{moved} is still there: {drawn:?}");
     }
     assert!(!drawn.iter().any(|label| label == "Help"), "{drawn:?}");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    cx.press("escape");
 
     open_account_help(&mut cx);
-    let drawn: Vec<String> = placed(&mut cx).into_iter().map(|(l, _)| l).collect();
+    let drawn = cx.labels();
     for expected in [
         "Settings\u{2026}",
         "Keyboard shortcuts",
@@ -96,13 +62,13 @@ fn the_account_menu_opens_about_matty_and_copies_its_details(cx: &mut gpui_kit::
     // The preview updates nothing itself, as a package manager's build.
     assert!(!has(&drawn, "Check for updates"));
 
-    click(&mut cx, "About Matty\u{2026}");
-    let drawn: Vec<String> = placed(&mut cx).into_iter().map(|(l, _)| l).collect();
+    cx.click_item("About Matty\u{2026}");
+    let drawn = cx.labels();
     assert!(
         drawn.iter().any(|label| label == "Copy details"),
         "no About dialog: {drawn:?}"
     );
-    click(&mut cx, "Copy details");
+    cx.click_item("Copy details");
     let copied = cx
         .read_from_clipboard()
         .and_then(|item| item.text())
@@ -118,18 +84,15 @@ fn the_account_menu_opens_about_matty_and_copies_its_details(cx: &mut gpui_kit::
         assert!(copied.contains(server), "{server:?} missing from {copied}");
     }
     assert!(copied.contains("\nSystem: "), "{copied}");
-    let drawn: Vec<String> = placed(&mut cx).into_iter().map(|(l, _)| l).collect();
+    let drawn = cx.labels();
     assert!(drawn.iter().any(|label| label == "Copied"), "{drawn:?}");
 
     // The command palette opens it too.
-    click(&mut cx, "Close");
-    cx.simulate_keystrokes("ctrl-shift-p");
-    cx.run_until_parked();
-    cx.simulate_input("About Matty");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    let drawn: Vec<String> = placed(&mut cx).into_iter().map(|(l, _)| l).collect();
+    cx.click_item("Close");
+    cx.press("ctrl-shift-p");
+    cx.write("About Matty");
+    cx.press("enter");
+    let drawn = cx.labels();
     assert!(
         drawn.iter().any(|label| label == "Copy details"),
         "the palette did not open About Matty: {drawn:?}"
@@ -143,20 +106,16 @@ fn quit_matty_quits_from_the_menu_the_keys_and_the_palette(cx: &mut gpui_kit::Te
     // still quits.
     let sent_to_tray = cx.update(|_, cx| matty_app::test_support::tray_up(cx));
 
-    click(&mut cx, "Matty Community");
-    click(&mut cx, "Quit Matty");
+    cx.click_item("Matty Community");
+    cx.click_item("Quit Matty");
     assert_eq!(quits.get(), 1, "the menu's Quit Matty did not quit");
 
-    cx.simulate_keystrokes("ctrl-q");
-    cx.run_until_parked();
+    cx.press("ctrl-q");
     assert_eq!(quits.get(), 2, "Ctrl+Q did not quit");
 
-    cx.simulate_keystrokes("ctrl-shift-p");
-    cx.run_until_parked();
-    cx.simulate_input("Quit Matty");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.press("ctrl-shift-p");
+    cx.write("Quit Matty");
+    cx.press("enter");
     assert_eq!(quits.get(), 3, "the palette's Quit Matty did not quit");
     assert_eq!(sent_to_tray.get(), 0);
 }

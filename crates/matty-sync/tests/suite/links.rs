@@ -1,10 +1,9 @@
 //! Links in messages find their channel or person from the cache, else the
 //! server (#85, #103).
 
-use crate::common::{connected, get, next, ok, on, server};
+use crate::common::{connected, get, on, refused, server, wait_for};
 use matty_sync::{ChangeSet, Command, LinkAnswer, LinkQuery};
 use serde_json::json;
-use wiremock::ResponseTemplate;
 
 async fn resolve(
     sync: &matty_sync::SyncHandle,
@@ -14,15 +13,10 @@ async fn resolve(
     sync.send(Command::ResolveLink {
         query: query.clone(),
     });
-    let ChangeSet::LinkResolved { answer, .. } = next(
-        changes,
-        |c| matches!(c, ChangeSet::LinkResolved { query: asked, .. } if *asked == query),
+    wait_for!(
+        changes, ChangeSet::LinkResolved { answer, query: asked, .. }
+            if asked == query => answer
     )
-    .await
-    else {
-        unreachable!()
-    };
-    answer
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -56,11 +50,8 @@ async fn a_permalink_finds_its_channel_on_the_server() {
     )
     .mount(&server)
     .await;
-    on("GET", "/api/v4/posts/gone")
-        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
-            "id": "app.post.get.app_error", "message": "not found", "status_code": 404
-        })))
-        .mount(&server)
+    on(&server, "GET", "posts/gone")
+        .answer(refused(404, "app.post.get.app_error", "not found"))
         .await;
     let (sync, changes) = connected(&server).await;
     let found = resolve(
@@ -86,9 +77,8 @@ async fn a_permalink_finds_its_channel_on_the_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_username_is_asked_about() {
     let server = server().await;
-    on("POST", "/api/v4/users/usernames")
-        .respond_with(ok(json!([{"id": "u7", "username": "ana"}])))
-        .mount(&server)
+    on(&server, "POST", "users/usernames")
+        .answer(json!([{"id": "u7", "username": "ana"}]))
         .await;
     let (sync, changes) = connected(&server).await;
     let answer = resolve(

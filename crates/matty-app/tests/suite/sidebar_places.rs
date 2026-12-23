@@ -2,53 +2,23 @@
 //! and Saved are panels that never select a row
 //! (docs/specs/sidebar-places-and-switching.md §1, matty#878).
 
-use crate::common::{self, Root, labels};
+use crate::common::{self, Drive};
 use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
-
-/// The rows the sidebar marks as the current destination.
-fn current(cx: &mut VisualTestContext) -> Vec<String> {
-    labels(cx)
-        .into_iter()
-        .filter_map(|label| {
-            label
-                .strip_suffix(", current destination")
-                .map(str::to_owned)
-        })
-        .collect()
-}
-
-fn click(cx: &mut VisualTestContext, starts_with: &str) {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let center = cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .find(|element| element.label().is_some_and(|l| l.starts_with(starts_with)))
-            .unwrap_or_else(|| panic!("no element labelled {starts_with}"))
-            .bounds()
-            .center()
-    });
-    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
-}
 
 #[gpui_kit::test]
 fn one_row_is_selected_and_panels_never_select_one(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = common::main_window(cx, "1");
-    cx.run_until_parked();
 
     // The listing rows are gone; Threads stays, Drafts shows with drafts.
-    let all = labels(&mut cx);
+    let all = cx.labels();
     for gone in ["Unreads", "Mentions", "Saved"] {
         assert!(!all.iter().any(|l| l == gone), "{gone} is still a row");
     }
-    assert_eq!(current(&mut cx), vec!["general".to_owned()]);
+    assert_eq!(cx.open_rows(), ["general"]);
 
     // Threads is a place: it alone is selected.
-    click(&mut cx, "Threads");
-    assert_eq!(current(&mut cx), vec!["Threads".to_owned()]);
+    cx.click_starting("Threads");
+    assert_eq!(cx.open_rows(), ["Threads"]);
 
     // Mentions is a panel: from Threads it goes back to the channel, which
     // alone is selected again. (The Threads header has no room for the
@@ -57,39 +27,28 @@ fn one_row_is_selected_and_panels_never_select_one(cx: &mut gpui_kit::TestAppCon
         window.dispatch_action(Box::new(matty_app::actions::RecentMentions), cx)
     });
     cx.run_until_parked();
-    assert_eq!(current(&mut cx), vec!["general".to_owned()]);
+    assert_eq!(cx.open_rows(), ["general"]);
 
     // The header button toggles the panel and still selects no row.
-    click(&mut cx, "Recent mentions");
-    assert_eq!(current(&mut cx), vec!["general".to_owned()]);
+    cx.click_starting("Recent mentions");
+    assert_eq!(cx.open_rows(), ["general"]);
 }
 
 /// What the channel counts as seen while the user writes follows what
 /// marks it read: with Threads or Drafts over it, it isn't shown (#2006).
 #[gpui_kit::test]
 fn the_channel_is_not_in_view_behind_threads_or_drafts(cx: &mut gpui_kit::TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let mut main = None;
-    let window = cx.add_window(|window, cx| {
-        let view = matty_app::test_support::main_window(window, cx);
-        main = Some(view.clone());
-        Root(view)
-    });
-    let main = main.unwrap();
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    let (main, mut cx) = common::active_view(cx, "1");
     let in_view = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.redraw();
         cx.update(|_, cx| matty_app::test_support::channel_in_view(&main, cx))
     };
     assert!(in_view(&mut cx));
 
     for place in ["Threads", "Drafts"] {
-        click(&mut cx, place);
+        cx.click_starting(place);
         assert!(!in_view(&mut cx), "{place} covers the channel");
-        click(&mut cx, "general");
+        cx.click_starting("general");
         assert!(in_view(&mut cx), "back from {place}");
     }
 }
@@ -100,33 +59,20 @@ fn the_channel_is_not_in_view_behind_threads_or_drafts(cx: &mut gpui_kit::TestAp
 #[gpui_kit::test]
 fn a_middle_click_pops_a_channel_out(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = common::main_window(cx, "1");
-    cx.run_until_parked();
-    assert_eq!(current(&mut cx), vec!["general".to_owned()]);
+    assert_eq!(cx.open_rows(), ["general"]);
 
     let before = cx.update(|_, cx| cx.windows().len());
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let center = cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .find(|element| element.label().is_some_and(|l| l.starts_with("random")))
-            .unwrap()
-            .bounds()
-            .center()
-    });
+    let center = cx.place_of("random", |l| l.starts_with("random")).center();
     // A release alone, from a press somewhere else, opens nothing.
     cx.simulate_mouse_move(center, None, Modifiers::none());
     cx.simulate_mouse_up(center, MouseButton::Middle, Modifiers::none());
     cx.run_until_parked();
     assert_eq!(cx.update(|_, cx| cx.windows().len()), before);
 
-    cx.simulate_mouse_down(center, MouseButton::Middle, Modifiers::none());
-    cx.simulate_mouse_up(center, MouseButton::Middle, Modifiers::none());
-    cx.run_until_parked();
+    cx.mouse(center, MouseButton::Middle);
 
     assert_eq!(cx.update(|_, cx| cx.windows().len()), before + 1);
-    assert_eq!(current(&mut cx), vec!["general".to_owned()]);
+    assert_eq!(cx.open_rows(), ["general"]);
 }
 
 /// Alt+click on a category's name folds every category, and again opens
@@ -134,30 +80,20 @@ fn a_middle_click_pops_a_channel_out(cx: &mut gpui_kit::TestAppContext) {
 #[gpui_kit::test]
 fn an_alt_click_folds_every_category(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = common::main_window(cx, "1");
-    cx.run_until_parked();
     let shown = |cx: &mut VisualTestContext, row: &str| {
-        labels(cx).iter().any(|label| label.starts_with(row))
+        cx.labels().iter().any(|label| label.starts_with(row))
     };
     assert!(shown(&mut cx, "random"));
     assert!(shown(&mut cx, "Priya, Sam"));
-    let headers: Vec<String> = labels(&mut cx)
+    let headers: Vec<String> = cx
+        .labels()
         .into_iter()
         .filter(|label| label == "Channels" || label == "Direct messages")
         .collect();
     assert_eq!(headers.len(), 2, "{headers:?}");
 
     let alt_click = |cx: &mut VisualTestContext, name: &str| {
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let center = cx.update(|window, _| {
-            use gpui_kit::test::TestQueryExt as _;
-            window
-                .elements()
-                .into_iter()
-                .find(|element| element.label().is_some_and(|l| l == name))
-                .unwrap()
-                .bounds()
-                .center()
-        });
+        let center = cx.center(name);
         let alt = Modifiers {
             alt: true,
             ..Modifiers::none()
@@ -183,63 +119,38 @@ fn an_alt_click_folds_every_category(cx: &mut gpui_kit::TestAppContext) {
 #[gpui_kit::test]
 fn a_middle_click_pops_a_thread_out(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = common::main_window(cx, "1");
-    cx.run_until_parked();
 
     let before = cx.update(|_, cx| cx.windows().len());
     // Scroll back through the channel until a message with replies shows.
     let find = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.update(|window, _| {
-            use gpui_kit::test::TestQueryExt as _;
-            window
-                .elements()
-                .into_iter()
-                // Virtualized rows can sit behind the header or composer.
-                // Aim at the reply footer itself in the middle of the view.
-                .filter(|element| {
-                    element
-                        .label()
-                        .is_some_and(|l| l.starts_with("Open thread,"))
-                })
-                .map(|element| element.bounds().center())
-                .find(|center| {
-                    let height = window.viewport_size().height;
-                    center.y > height * 0.25 && center.y < height * 0.65
-                })
+        let height = cx.update(|window, _| window.viewport_size().height);
+        let mut seen = cx.seen().into_iter();
+        // Virtualized rows can sit behind the header or composer. Aim at the
+        // reply footer itself in the middle of the view.
+        seen.find_map(|element| {
+            let center = element.bounds().center();
+            let footer = element.label()?.starts_with("Open thread,");
+            (footer && center.y > height * 0.25 && center.y < height * 0.65).then_some(center)
         })
     };
-    let transcript = cx.update(|window, _| {
-        let size = window.viewport_size();
-        gpui_kit::point(size.width * 0.6, size.height * 0.5)
-    });
     let mut center = find(&mut cx);
     for _ in 0..20 {
         if center.is_some() {
             break;
         }
-        cx.simulate_event(gpui_kit::ScrollEvent {
-            position: transcript,
-            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
-                gpui_kit::px(0.),
-                gpui_kit::px(300.),
-            )),
-            ..Default::default()
-        });
-        cx.run_until_parked();
+        cx.wheel_back();
         center = find(&mut cx);
     }
-    let center = center.unwrap_or_else(|| panic!("{:?}", labels(&mut cx)));
+    let center = center.unwrap_or_else(|| panic!("{:?}", cx.labels()));
     let closes =
-        |cx: &mut VisualTestContext| labels(cx).iter().filter(|label| *label == "Close").count();
+        |cx: &mut VisualTestContext| cx.labels().iter().filter(|label| *label == "Close").count();
     let panes = closes(&mut cx);
     cx.simulate_mouse_move(center, None, Modifiers::none());
     cx.simulate_mouse_up(center, MouseButton::Middle, Modifiers::none());
     cx.run_until_parked();
     assert_eq!(cx.update(|_, cx| cx.windows().len()), before);
 
-    cx.simulate_mouse_down(center, MouseButton::Middle, Modifiers::none());
-    cx.simulate_mouse_up(center, MouseButton::Middle, Modifiers::none());
-    cx.run_until_parked();
+    cx.mouse(center, MouseButton::Middle);
     assert_eq!(cx.update(|_, cx| cx.windows().len()), before + 1);
     // The thread did not also open in the main window's pane.
     assert_eq!(closes(&mut cx), panes);
@@ -248,9 +159,8 @@ fn a_middle_click_pops_a_thread_out(cx: &mut gpui_kit::TestAppContext) {
 #[gpui_kit::test]
 fn close_read_conversations_keeps_the_unread_ones(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = common::main_window(cx, "1");
-    cx.run_until_parked();
     let rows = |cx: &mut VisualTestContext| -> Vec<String> {
-        labels(cx)
+        cx.labels()
             .into_iter()
             .filter_map(|label| label.strip_prefix("Options for ").map(str::to_owned))
             .filter(|row| {
@@ -260,15 +170,15 @@ fn close_read_conversations_keeps_the_unread_ones(cx: &mut gpui_kit::TestAppCont
     };
     assert_eq!(rows(&mut cx).len(), 4, "{:?}", rows(&mut cx));
 
-    click(&mut cx, "Direct messages options");
-    click(&mut cx, "Close read conversations (3)");
+    cx.click_starting("Direct messages options");
+    cx.click_starting("Close read conversations (3)");
     // It asks first; Cancel keeps them.
-    click(&mut cx, "Cancel");
+    cx.click_starting("Cancel");
     assert_eq!(rows(&mut cx).len(), 4);
 
-    click(&mut cx, "Direct messages options");
-    click(&mut cx, "Close read conversations (3)");
-    click(&mut cx, "Close");
+    cx.click_starting("Direct messages options");
+    cx.click_starting("Close read conversations (3)");
+    cx.click_starting("Close");
     // The unread one stays.
     assert_eq!(rows(&mut cx), vec!["Lena Fischer".to_owned()]);
 }
@@ -293,11 +203,10 @@ fn next_unread_finishes_this_team_first(cx: &mut gpui_kit::TestAppContext) {
         "Threads",
         "critique",
     ] {
-        cx.simulate_keystrokes("alt-shift-down");
-        cx.run_until_parked();
-        assert_eq!(current(cx), vec![place.to_owned()]);
+        cx.press("alt-shift-down");
+        assert_eq!(cx.open_rows(), vec![place.to_owned()]);
         if place.starts_with("Priya") {
-            let all = labels(cx);
+            let all = cx.labels();
             assert!(
                 all.iter()
                     .any(|label| label == "Next unread: Threads · 1 mention"),
@@ -315,11 +224,10 @@ fn typing_after_next_unread_goes_to_the_message_box(cx: &mut gpui_kit::TestAppCo
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
-    click(cx, "Next unread: town-square");
-    assert_eq!(current(cx), ["town-square"]);
-    cx.simulate_keystrokes("h i space t");
-    cx.run_until_parked();
-    assert_eq!(current(cx), ["town-square"]);
+    cx.click_starting("Next unread: town-square");
+    assert_eq!(cx.open_rows(), ["town-square"]);
+    cx.press("h i space t");
+    assert_eq!(cx.open_rows(), ["town-square"]);
 }
 
 /// Recent mentions opens on the recent ones, with no count of what is left;
@@ -329,9 +237,9 @@ fn recent_mentions_is_not_a_backlog(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = common::main_window(cx, "1");
     let cx = &mut cx;
     cx.run_until_parked();
-    click(cx, "Recent mentions");
+    cx.click_starting("Recent mentions");
     let tabs = |cx: &mut VisualTestContext| {
-        labels(cx)
+        cx.labels()
             .into_iter()
             .filter(|label| {
                 ["Recent", "Handled", "Later", "To answer"]
@@ -341,30 +249,28 @@ fn recent_mentions_is_not_a_backlog(cx: &mut gpui_kit::TestAppContext) {
             .collect::<Vec<_>>()
     };
     assert!(tabs(cx).is_empty(), "all of it is recent");
-    let mark = labels(cx)
-        .into_iter()
-        .find(|label| label.ends_with("mention as handled"))
+    let mark = cx
+        .label_ending("mention as handled")
         .expect("a mention to mark");
-    click(cx, &mark);
+    cx.click_starting(&mark);
     assert_eq!(tabs(cx), ["Recent", "Handled (1)"]);
-    click(cx, "Handled (1)");
-    let back = labels(cx)
-        .into_iter()
-        .find(|label| label.ends_with("mention back to Recent"))
+    cx.click_starting("Handled (1)");
+    let back = cx
+        .label_ending("mention back to Recent")
         .expect("the marked one, on Handled");
-    click(cx, &back);
+    cx.click_starting(&back);
     assert!(tabs(cx).is_empty(), "nothing handled, no tab for it");
     // Marking another stays on Recent, though Handled was open before.
-    click(cx, &mark);
+    cx.click_starting(&mark);
     assert_eq!(tabs(cx), ["Recent", "Handled (1)"]);
     assert!(
-        !labels(cx).contains(&back),
+        !cx.labels().contains(&back),
         "the marked one is on Handled, which is not open"
     );
-    click(cx, "Handled (1)");
-    click(cx, &back);
+    cx.click_starting("Handled (1)");
+    cx.click_starting(&back);
     // All of them at once is a menu away.
-    click(cx, "More options");
-    click(cx, "Mark all handled");
+    cx.click_starting("More options");
+    cx.click_starting("Mark all handled");
     assert_eq!(tabs(cx), ["Recent", "Handled (2)"]);
 }

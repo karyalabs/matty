@@ -5,7 +5,7 @@ mod api;
 
 use std::time::Duration;
 
-pub use api::{fixture, ok, on, serve};
+pub use api::{Response, fixture, made, ok, on, recorded, refused, request};
 
 use matty_api::Client;
 use matty_store::Store;
@@ -16,7 +16,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 pub const ME: &str = "me";
 
 pub fn get(route: &str, body: Value) -> Mock {
-    on("GET", format!("/api/v4/{route}")).respond_with(ok(body))
+    request("GET", route).respond_with(ok(body))
 }
 
 pub async fn server() -> MockServer {
@@ -57,7 +57,7 @@ pub async fn server_licensed(overrides: Value) -> MockServer {
 pub async fn server_slow_account(delay: Duration) -> MockServer {
     let server = MockServer::start().await;
     // Mounted first, so it answers before the quick one.
-    on("GET", "/api/v4/users/me")
+    request("GET", "users/me")
         .respond_with(ok(json!({"id": ME, "username": "me"})).set_delay(delay))
         .mount(&server)
         .await;
@@ -181,4 +181,61 @@ pub async fn next(
     })
     .await
     .unwrap()
+}
+
+/// Waits for the change that matches the pattern (and its `if`), and gives
+/// what follows `=>`, from the names it binds.
+macro_rules! wait_for {
+    ($changes:expr, $change:pat $(if $guard:expr)?) => {
+        $crate::common::wait_for!($changes, $change $(if $guard)? => ())
+    };
+    ($changes:expr, $change:pat $(if $guard:expr)? => $out:expr) => {{
+        let found = async {
+            loop {
+                match $changes.recv().await.unwrap() {
+                    $change $(if $guard)? => break $out,
+                    matty_sync::ChangeSet::Failed(error) => eprintln!("refused: {error:?}"),
+                    _ => {}
+                }
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(15), found)
+            .await
+            .unwrap_or_else(|_| panic!("no {}", stringify!($change $(if $guard)?)))
+    }};
+}
+pub(crate) use wait_for;
+
+/// Asks `done` again until it is true; false when it never is.
+pub async fn until(done: impl AsyncFn() -> bool) -> bool {
+    for _ in 0..500 {
+        if done().await {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
+/// Whether `server` has had a request whose path ends with `path`.
+pub async fn asked(server: &MockServer, path: &str) -> bool {
+    requested(server).await.iter().any(|p| p.ends_with(path))
+}
+
+/// The bodies of the `verb` requests `server` has had whose path ends with
+/// `path`, as JSON.
+pub async fn sent(server: &MockServer, verb: &str, path: &str) -> Vec<Value> {
+    let requests = server.received_requests().await.unwrap_or_default();
+    requests
+        .iter()
+        .filter(|r| r.method.as_str() == verb && r.url.path().ends_with(path))
+        .map(|r| serde_json::from_slice(&r.body).unwrap_or(Value::Null))
+        .collect()
+}
+
+/// The preferences saved to `server`.
+pub async fn saved_preferences(server: &MockServer) -> Vec<Value> {
+    let bodies = sent(server, "PUT", &format!("/users/{ME}/preferences")).await;
+    let lists = bodies.iter().map(|body| body.as_array().unwrap().clone());
+    lists.flatten().collect()
 }

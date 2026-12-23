@@ -1235,52 +1235,23 @@ mod tests {
     #[test]
     fn a_links_address_keeps_invisible_and_bidi_characters_escaped() {
         use super::link_destination;
+        let same = |url| (url, url);
         for (url, shown) in [
             // Right-to-left override: "…/%E2%80%AEexe.txt" would draw as "…/txt.exe".
-            (
-                "https://example.com/%E2%80%AEexe.txt",
-                "https://example.com/%E2%80%AEexe.txt",
-            ),
+            same("https://example.com/%E2%80%AEexe.txt"),
             // Right-to-left isolate, left-to-right mark, Arabic letter mark.
-            (
-                "https://example.com/%E2%81%A7a",
-                "https://example.com/%E2%81%A7a",
-            ),
-            (
-                "https://example.com/%E2%80%8Ea",
-                "https://example.com/%E2%80%8Ea",
-            ),
-            ("https://example.com/%D8%9Ca", "https://example.com/%D8%9Ca"),
+            same("https://example.com/%E2%81%A7a"),
+            same("https://example.com/%E2%80%8Ea"),
+            same("https://example.com/%D8%9Ca"),
             // Zero-width space and joiner, word joiner, byte order mark.
-            (
-                "https://exa%E2%80%8Bmple.com.example.net/",
-                "https://exa%E2%80%8Bmple.com.example.net/",
-            ),
-            (
-                "https://example.com/a%E2%80%8Db",
-                "https://example.com/a%E2%80%8Db",
-            ),
-            (
-                "https://example.com/a%E2%81%A0b",
-                "https://example.com/a%E2%81%A0b",
-            ),
-            (
-                "https://example.com/a%EF%BB%BFb",
-                "https://example.com/a%EF%BB%BFb",
-            ),
+            same("https://exa%E2%80%8Bmple.com.example.net/"),
+            same("https://example.com/a%E2%80%8Db"),
+            same("https://example.com/a%E2%81%A0b"),
+            same("https://example.com/a%EF%BB%BFb"),
             // A soft hyphen, a no-break space, a tag character.
-            (
-                "https://example.com/a%C2%ADb",
-                "https://example.com/a%C2%ADb",
-            ),
-            (
-                "https://example.com/a%C2%A0b",
-                "https://example.com/a%C2%A0b",
-            ),
-            (
-                "https://example.com/a%F3%A0%80%A1b",
-                "https://example.com/a%F3%A0%80%A1b",
-            ),
+            same("https://example.com/a%C2%ADb"),
+            same("https://example.com/a%C2%A0b"),
+            same("https://example.com/a%F3%A0%80%A1b"),
             // Raw in the link, they show escaped too.
             (
                 "https://example.com/\u{202E}exe.txt",
@@ -1310,13 +1281,14 @@ mod tests {
     #[test]
     fn a_links_address_keeps_malformed_escapes_as_written() {
         use super::readable_url;
+        let same = |url| (url, url);
         for (url, shown) in [
-            ("https://example.com/%FF", "https://example.com/%FF"),
-            ("https://example.com/%ff%fe", "https://example.com/%ff%fe"),
+            same("https://example.com/%FF"),
+            same("https://example.com/%ff%fe"),
             // A lone lead byte, a cut-short letter, a stray continuation.
-            ("https://example.com/%C3", "https://example.com/%C3"),
-            ("https://example.com/%E2%82", "https://example.com/%E2%82"),
-            ("https://example.com/%A9b", "https://example.com/%A9b"),
+            same("https://example.com/%C3"),
+            same("https://example.com/%E2%82"),
+            same("https://example.com/%A9b"),
             // Letters next to them still read as letters.
             ("https://example.com/%FF%C3%A9", "https://example.com/%FFé"),
             (
@@ -1328,15 +1300,9 @@ mod tests {
                 "https://example.com/é%FFé",
             ),
             // A hidden character among them stays escaped as written.
-            (
-                "https://example.com/%FF%e2%80%8b",
-                "https://example.com/%FF%e2%80%8b",
-            ),
+            same("https://example.com/%FF%e2%80%8b"),
             // Escaped ASCII, and a `%` that escapes nothing.
-            (
-                "https://example.com/%20%FF%2F%",
-                "https://example.com/%20%FF%2F%",
-            ),
+            same("https://example.com/%20%FF%2F%"),
             ("https://example.com/%ZZ%C3%A9", "https://example.com/%ZZé"),
         ] {
             assert_eq!(readable_url(url), shown, "{url}");
@@ -1379,6 +1345,9 @@ mod tests {
 
     use super::*;
     use gpui_kit::base::v_flex;
+    use gpui_kit::{
+        Context, Entity, Pixels, Point, Render, TestAppContext, VisualTestContext, point, px,
+    };
 
     /// Mattermost puts "Edited" at the end of the last paragraph, or on a
     /// line of its own after a list or code.
@@ -1624,7 +1593,7 @@ mod tests {
     /// #788: a stored body's source is made once and handed back as the
     /// same string, until the custom emoji list changes.
     #[gpui_kit::test]
-    fn a_bodys_source_is_made_once(cx: &mut gpui_kit::TestAppContext) {
+    fn a_bodys_source_is_made_once(cx: &mut TestAppContext) {
         let emoji = crate::emoji::CustomEmoji::default();
         cx.update(|cx| cx.set_global(emoji.clone()));
         // Long enough to live on the heap rather than inline.
@@ -1657,7 +1626,7 @@ mod tests {
     /// public channel the user is not in, one renamed or archived since).
     /// Anything else, "it took ~12 years", stays the text it was written as.
     #[gpui_kit::test]
-    fn only_known_channels_link(cx: &mut gpui_kit::TestAppContext) {
+    fn only_known_channels_link(cx: &mut TestAppContext) {
         let names = ChannelNames::default();
         names.set(
             [
@@ -1668,11 +1637,10 @@ mod tests {
         );
         cx.update(|cx| cx.set_global(names.clone()));
         let mentioned = ChannelMentions::named(&[("design-review", "Design Review")]);
-        let source =
-            |body: &str, mentioned: &ChannelMentions, cx: &mut gpui_kit::TestAppContext| {
-                let body: SharedString = body.to_owned().into();
-                cx.update(|cx| cached_source(&body, mentioned, cx).0.to_string())
-            };
+        let source = |body: &str, mentioned: &ChannelMentions, cx: &mut TestAppContext| {
+            let body: SharedString = body.to_owned().into();
+            cx.update(|cx| cached_source(&body, mentioned, cx).0.to_string())
+        };
         let none = ChannelMentions::default();
         assert_eq!(
             source("it took ~12 years", &none, cx),
@@ -1704,7 +1672,7 @@ mod tests {
 
     /// The composer's preview links a channel mention as the message will.
     #[gpui_kit::test]
-    fn the_preview_links_only_known_channels(cx: &mut gpui_kit::TestAppContext) {
+    fn the_preview_links_only_known_channels(cx: &mut TestAppContext) {
         let names = ChannelNames::default();
         names.set([("town-square".to_owned(), "Town Square".to_owned())].into());
         cx.update(|cx| cx.set_global(names));
@@ -1752,7 +1720,7 @@ mod tests {
         edited: Option<EditedMark>,
         cx: &mut gpui_kit::App,
     ) -> gpui_kit::Div {
-        gpui_kit::div().w(gpui_kit::px(800.)).child(message_body(
+        div().w(px(800.)).child(message_body(
             id,
             &body.to_string().into(),
             &[("https://cdn.example.com/chart.png".into(), 1200, 600)],
@@ -1772,12 +1740,8 @@ mod tests {
         edited: bool,
     }
 
-    impl gpui_kit::Render for Body {
-        fn render(
-            &mut self,
-            _: &mut gpui_kit::Window,
-            cx: &mut gpui_kit::Context<Self>,
-        ) -> impl gpui_kit::IntoElement {
+    impl Render for Body {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let mark = self.edited.then(|| EditedMark::new(None));
             crate::ui::markdown::selection_root("root").child(drawn("body", self.text, mark, cx))
         }
@@ -1788,25 +1752,21 @@ mod tests {
     /// hovered link goes; a dialog over the transcript with a link in its
     /// preview, and a preview under the line with another.
     struct LinkPane {
-        status: gpui_kit::Entity<crate::link_status::LinkStatus>,
+        status: Entity<crate::link_status::LinkStatus>,
     }
 
-    impl gpui_kit::Render for LinkPane {
-        fn render(
-            &mut self,
-            _: &mut gpui_kit::Window,
-            cx: &mut gpui_kit::Context<Self>,
-        ) -> impl gpui_kit::IntoElement {
+    impl Render for LinkPane {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             use gpui_kit::prelude::FluentBuilder as _;
             use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
-            let message = |id: &'static str, body: &str, cx: &mut gpui_kit::Context<Self>| {
+            let message = |id: &'static str, body: &str, cx: &mut Context<Self>| {
                 drawn(id, body, None, cx).debug_selector(move || id.into())
             };
             v_flex()
                 .size_full()
                 .relative()
                 .child(
-                    gpui_kit::div()
+                    div()
                         .flex_1()
                         .relative()
                         .child(self.status.read(cx).area())
@@ -1822,16 +1782,16 @@ mod tests {
                                 cx,
                             ))
                             .child(
-                                gpui_kit::div()
-                                    .w(gpui_kit::px(200.))
-                                    .h(gpui_kit::px(100.))
+                                div()
+                                    .w(px(200.))
+                                    .h(px(100.))
                                     .debug_selector(|| "image".into()),
                             )
                         }),
                 )
                 .child(
-                    gpui_kit::div()
-                        .h(gpui_kit::px(20.))
+                    div()
+                        .h(px(20.))
                         .relative()
                         .debug_selector(|| "line-under-composer".into())
                         .child(self.status.clone()),
@@ -1842,12 +1802,12 @@ mod tests {
                     cx,
                 ))
                 .child(
-                    gpui_kit::div()
+                    div()
                         .absolute()
-                        .top(gpui_kit::px(0.))
-                        .right(gpui_kit::px(0.))
-                        .w(gpui_kit::px(300.))
-                        .h(gpui_kit::px(200.))
+                        .top(px(0.))
+                        .right(px(0.))
+                        .w(px(300.))
+                        .h(px(200.))
                         .id("dialog")
                         .occlude()
                         .child(message(
@@ -1864,29 +1824,25 @@ mod tests {
     /// away: onto another message's text, onto an image, or out of the
     /// transcript. A scroll does too (`link_status`'s own test).
     #[gpui_kit::test]
-    fn hovering_a_link_shows_its_address_under_the_composer(cx: &mut gpui_kit::TestAppContext) {
+    fn hovering_a_link_shows_its_address_under_the_composer(cx: &mut TestAppContext) {
         cx.update(crate::init_for_tests);
         let (_, cx) = link_pane(cx);
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+        let draw = |cx: &mut VisualTestContext| {
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear(cx));
         };
-        let shown = |at: gpui_kit::Point<gpui_kit::Pixels>,
-                     cx: &mut gpui_kit::VisualTestContext| {
+        let shown = |at: Point<Pixels>, cx: &mut VisualTestContext| {
             cx.simulate_mouse_move(at, None, Default::default());
             draw(cx);
             cx.debug_bounds("link-status")
         };
         let size = cx.update(|window, _| window.viewport_size());
-        let away = gpui_kit::point(gpui_kit::px(900.), size.height / 2.);
+        let away = point(px(900.), size.height / 2.);
         assert!(shown(away, cx).is_none());
         let link_message = cx.debug_bounds("link-message").unwrap();
-        let link = gpui_kit::point(
-            link_message.left() + gpui_kit::px(20.),
-            link_message.center().y,
-        );
+        let link = point(link_message.left() + px(20.), link_message.center().y);
         let text = cx.debug_bounds("text-message").unwrap().center();
         let image = cx.debug_bounds("image").unwrap().center();
 
@@ -1907,9 +1863,7 @@ mod tests {
         assert!(shown(link, cx).is_some());
     }
 
-    fn link_pane(
-        cx: &mut gpui_kit::TestAppContext,
-    ) -> (gpui_kit::Entity<LinkPane>, &mut gpui_kit::VisualTestContext) {
+    fn link_pane(cx: &mut TestAppContext) -> (Entity<LinkPane>, &mut VisualTestContext) {
         use gpui_kit::AppContext as _;
         cx.add_window_view(|window, cx| LinkPane {
             status: cx.new(|cx| crate::link_status::LinkStatus::new(window, cx)),
@@ -1921,18 +1875,18 @@ mod tests {
     /// Channel settings'), or in a preview elsewhere. One in the
     /// transcript has the line instead.
     #[gpui_kit::test]
-    fn a_link_outside_a_transcript_keeps_its_tooltip(cx: &mut gpui_kit::TestAppContext) {
+    fn a_link_outside_a_transcript_keeps_its_tooltip(cx: &mut TestAppContext) {
         cx.update(crate::init_for_tests);
         let (_, cx) = link_pane(cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         // Hovers the link at the start of `message`: (the line, a tooltip).
-        let hover = |message: &'static str, cx: &mut gpui_kit::VisualTestContext| {
-            let away = gpui_kit::point(gpui_kit::px(900.), gpui_kit::px(260.));
+        let hover = |message: &'static str, cx: &mut VisualTestContext| {
+            let away = point(px(900.), px(260.));
             cx.simulate_mouse_move(away, None, Default::default());
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear(cx));
             let bounds = cx.debug_bounds(message).expect("the message is drawn");
-            let at = gpui_kit::point(bounds.left() + gpui_kit::px(20.), bounds.center().y);
+            let at = point(bounds.left() + px(20.), bounds.center().y);
             cx.simulate_mouse_move(at, None, Default::default());
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -1961,13 +1915,13 @@ mod tests {
     /// As in Mattermost, hovering an emoji in a message shows it large
     /// over its `:name:`.
     #[gpui_kit::test]
-    fn hovering_an_emoji_names_it(cx: &mut gpui_kit::TestAppContext) {
+    fn hovering_an_emoji_names_it(cx: &mut TestAppContext) {
         cx.update(crate::init_for_tests);
         let window = cx.add_window(|_, _| Body {
             text: "Shipping it :tada: today",
             edited: false,
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let emoji = cx
             .debug_bounds("markdown-emoji-tada")
@@ -1984,22 +1938,19 @@ mod tests {
     /// The "Edited" marker after an edited message's words is never copied,
     /// not even as the link that carries it.
     #[gpui_kit::test]
-    fn the_edited_marker_is_not_copied(cx: &mut gpui_kit::TestAppContext) {
+    fn the_edited_marker_is_not_copied(cx: &mut TestAppContext) {
         cx.update(crate::init_for_tests);
         let window = cx.add_window(|_, _| Body {
             text: "Ship it after the **review**",
             edited: true,
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         // Across the whole line and past its end, over the marker.
-        let (start, end) = (
-            gpui_kit::point(gpui_kit::px(1.), gpui_kit::px(10.)),
-            gpui_kit::point(gpui_kit::px(790.), gpui_kit::px(10.)),
-        );
+        let (start, end) = (point(px(1.), px(10.)), point(px(790.), px(10.)));
         cx.simulate_mouse_down(start, gpui_kit::MouseButton::Left, Default::default());
         cx.simulate_mouse_move(
-            gpui_kit::point(gpui_kit::px(40.), gpui_kit::px(10.)),
+            point(px(40.), px(10.)),
             Some(gpui_kit::MouseButton::Left),
             Default::default(),
         );
@@ -2014,16 +1965,12 @@ mod tests {
     /// test below.
     struct LinesBody;
 
-    impl gpui_kit::Render for LinesBody {
-        fn render(
-            &mut self,
-            _: &mut gpui_kit::Window,
-            cx: &mut gpui_kit::Context<Self>,
-        ) -> impl gpui_kit::IntoElement {
+    impl Render for LinesBody {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
             crate::ui::markdown::selection_root("root").child(
-                gpui_kit::div()
-                    .w(gpui_kit::px(220.))
+                div()
+                    .w(px(220.))
                     .debug_selector(|| "lines".into())
                     .child(message_body(
                         "body",
@@ -2046,14 +1993,14 @@ mod tests {
     /// message's line breaks and across the rows it wraps to, not the whole
     /// message, as Mattermost's web app does.
     #[gpui_kit::test]
-    fn a_triple_click_selects_one_line_of_a_message(cx: &mut gpui_kit::TestAppContext) {
+    fn a_triple_click_selects_one_line_of_a_message(cx: &mut TestAppContext) {
         use gpui_kit::{MouseButton, MouseDownEvent, MouseUpEvent};
         cx.update(crate::init_for_tests);
         let window = cx.add_window(|_, _| LinesBody);
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let body = cx.debug_bounds("lines").expect("the message is drawn");
-        let mut triple_click = |at: gpui_kit::Point<gpui_kit::Pixels>| {
+        let mut triple_click = |at: Point<Pixels>| {
             for click_count in 1..=3 {
                 cx.simulate_event(MouseDownEvent {
                     position: at,
@@ -2072,27 +2019,21 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.update(crate::channel::selected_text).trim().to_string()
         };
-        let x = body.left() + gpui_kit::px(20.);
-        assert_eq!(
-            triple_click(gpui_kit::point(x, body.top() + gpui_kit::px(6.))),
-            "First line"
-        );
+        let x = body.left() + px(20.);
+        assert_eq!(triple_click(point(x, body.top() + px(6.))), "First line");
         // The middle of the body is on the wrapped line, whatever its rows.
         assert_eq!(
-            triple_click(gpui_kit::point(x, body.center().y)),
+            triple_click(point(x, body.center().y)),
             "A second line that goes on until it wraps onto more rows"
         );
-        assert_eq!(
-            triple_click(gpui_kit::point(x, body.bottom() - gpui_kit::px(6.))),
-            "Last line"
-        );
+        assert_eq!(triple_click(point(x, body.bottom() - px(6.))), "Last line");
     }
 
     /// #159: under "Load remote images: Ask" an inline image is a
     /// click-to-load placeholder in the box the server measured, and a
     /// click loads it.
     #[gpui_kit::test]
-    fn an_inline_image_waits_in_its_own_box(cx: &mut gpui_kit::TestAppContext) {
+    fn an_inline_image_waits_in_its_own_box(cx: &mut TestAppContext) {
         let fetched = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
         let log = fetched.clone();
         cx.update(|cx| {
@@ -2106,7 +2047,7 @@ mod tests {
             text: "![chart](https://cdn.example.com/chart.png)",
             edited: false,
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let placeholder = cx
             .debug_bounds("markdown-image-placeholder")
@@ -2114,7 +2055,7 @@ mod tests {
         // 1200 by 600, scaled to fit 480 by 500.
         assert_eq!(
             (placeholder.size.width, placeholder.size.height),
-            (gpui_kit::px(480.), gpui_kit::px(240.))
+            (px(480.), px(240.))
         );
         assert!(fetched.borrow().is_empty(), "nothing loads on its own");
         cx.simulate_click(placeholder.center(), Default::default());

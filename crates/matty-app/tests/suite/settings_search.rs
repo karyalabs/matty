@@ -2,21 +2,15 @@
 //! 24-hour clock, telemetry, the toolbar, dark mode, a language or a key,
 //! each under the page and card that keeps it.
 
-use crate::common::Root;
-use gpui_kit::{TestAppContext, VisualTestContext};
+use crate::common::{self, Drive};
+use gpui_kit::{TestAppContext, VisualTestContext, px, size};
+use matty_app::settings::{Settings, SettingsStore};
 use matty_app::{actions, test_support};
+use std::time::Duration;
 
 #[gpui_kit::test]
 fn a_search_finds_what_a_person_means(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        test_support::init(cx);
-        // The same in every test here: the first value set in a process stays.
-        matty_app::preview::set("servers".into());
-    });
-    let window = cx.add_window(|window, cx| Root(test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
-    let cx = &mut cx;
-    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(1400.)));
+    let cx = &mut open(cx, 1400., 1400.);
     let mut missing = Vec::new();
     for (query, found) in [
         ("font", "Interface and messages"),
@@ -44,27 +38,19 @@ fn a_search_finds_what_a_person_means(cx: &mut TestAppContext) {
 /// title.
 #[gpui_kit::test]
 fn every_setting_is_found_by_its_title(cx: &mut TestAppContext) {
-    use matty_app::settings::{MessageDisplay, RemoteImages, SettingsStore};
-    cx.update(|cx| {
-        test_support::init(cx);
-        matty_app::preview::set("servers".into());
-        // The rows that show only then.
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |s| {
-                s.display = MessageDisplay::Compact;
-                s.quiet_hours.on = true;
-                s.mention_reminder_hours = 1;
-                s.load_remote_images = RemoteImages::Ask;
-                s.dictionary = vec!["gpui".into()];
-            })
-        });
+    use matty_app::settings::{MessageDisplay, RemoteImages};
+    common::init(cx, "servers");
+    // The rows that show only then.
+    change(cx, |s| {
+        s.display = MessageDisplay::Compact;
+        s.quiet_hours.on = true;
+        s.mention_reminder_hours = 1;
+        s.load_remote_images = RemoteImages::Ask;
+        s.dictionary = vec!["gpui".into()];
     });
-    let window = cx.add_window(|window, cx| Root(test_support::main_window(window, cx)));
-    let (rows, folded, unfound) = window
-        .update(cx, |root, window, cx| {
-            test_support::unfound_settings(&root.0, window, cx)
-        })
-        .unwrap();
+    let (view, mut cx) = common::open_view(cx);
+    let (rows, folded, unfound) =
+        cx.update(|window, cx| test_support::unfound_settings(&view, window, cx));
     assert!(unfound.is_empty(), "{}", unfound.join("\n"));
     assert!(rows > 150 && folded > 40, "{rows} rows, {folded} folded");
 }
@@ -74,46 +60,24 @@ fn every_setting_is_found_by_its_title(cx: &mut TestAppContext) {
 /// view.
 #[gpui_kit::test]
 fn a_found_setting_opens_the_fold_it_is_in(cx: &mut TestAppContext) {
-    use gpui_kit::test::TestQueryExt as _;
-    cx.update(|cx| {
-        test_support::init(cx);
-        matty_app::preview::set("servers".into());
-    });
-    let window = cx.add_window(|window, cx| Root(test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
-    let cx = &mut cx;
-    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(800.)));
-    let draw = |cx: &mut VisualTestContext| {
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-    };
-    let click = |label: &str, cx: &mut VisualTestContext| {
-        let at = cx.update(|window, _| window.find_by_label(label).bounds().center());
-        cx.simulate_click(at, gpui_kit::Modifiers::none());
-        draw(cx);
-    };
-    draw(cx);
-    cx.dispatch_action(actions::OpenSettings);
-    draw(cx);
-    click("Messages", cx);
-    let shows = |label: &str, cx: &mut VisualTestContext| labels(cx).iter().any(|l| l == label);
-    assert!(shows("More options, Writing", cx), "{:?}", labels(cx));
-    assert!(!shows("Clean pasted links", cx), "a rare row is folded");
-    click("Search settings", cx);
-    cx.simulate_input("clean pasted");
-    draw(cx);
-    assert!(shows("Clean pasted links", cx), "the search finds it");
-    click("Show Messages › Writing", cx);
+    let cx = &mut open(cx, 1280., 800.);
+    open_settings(cx);
+    cx.click("Messages");
+    assert!(cx.has("More options, Writing"), "{:?}", cx.labels());
+    assert!(!cx.has("Clean pasted links"), "a rare row is folded");
+    cx.click("Search settings");
+    cx.write("clean pasted");
+    assert!(cx.has("Clean pasted links"), "the search finds it");
+    cx.click("Show Messages › Writing");
     for _ in 0..12 {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(50));
-        draw(cx);
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.redraw();
     }
-    assert!(shows("Clean pasted links", cx), "its fold is open");
-    assert!(shows("Undo send", cx), "on its own page, not in results");
-    let row = cx.update(|window, _| window.find_all_by_label("Clean pasted links")[0].bounds());
+    assert!(cx.has("Clean pasted links"), "its fold is open");
+    assert!(cx.has("Undo send"), "on its own page, not in results");
+    let row = cx.bounds("Clean pasted links");
     assert!(
-        row.top() > gpui_kit::px(60.) && row.bottom() < gpui_kit::px(780.),
+        row.top() > px(60.) && row.bottom() < px(780.),
         "in view: {row:?}"
     );
 }
@@ -122,25 +86,8 @@ fn a_found_setting_opens_the_fold_it_is_in(cx: &mut TestAppContext) {
 /// card has the row's id, and where the rows drag to reorder.
 #[gpui_kit::test]
 fn a_heading_goes_to_its_row_and_stays(cx: &mut TestAppContext) {
-    use gpui_kit::test::TestQueryExt as _;
-    cx.update(|cx| {
-        test_support::init(cx);
-        matty_app::preview::set("servers".into());
-    });
-    let window = cx.add_window(|window, cx| Root(test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
-    let cx = &mut cx;
     // Low, so that every page scrolls.
-    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(330.)));
-    let draw = |cx: &mut VisualTestContext| {
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-    };
-    let click = |label: &str, cx: &mut VisualTestContext| {
-        let at = cx.update(|window, _| window.find_by_label(label).bounds().center());
-        cx.simulate_click(at, gpui_kit::Modifiers::none());
-        draw(cx);
-    };
+    let cx = &mut open(cx, 1280., 330.);
     for (query, heading, row) in [
         (
             "notify my phone",
@@ -149,29 +96,24 @@ fn a_heading_goes_to_its_row_and_stays(cx: &mut TestAppContext) {
         ),
         ("acme", "Show Servers › Saved servers", "Acme Corp options"),
     ] {
-        draw(cx);
-        cx.dispatch_action(actions::OpenSettings);
-        draw(cx);
-        click("Search settings", cx);
-        cx.simulate_input(query);
-        draw(cx);
-        click(heading, cx);
+        open_settings(cx);
+        cx.click("Search settings");
+        cx.write(query);
+        cx.click(heading);
         let mut tops = Vec::new();
         for _ in 0..12 {
-            cx.executor()
-                .advance_clock(std::time::Duration::from_millis(20));
-            draw(cx);
-            tops.push(cx.update(|window, _| window.find_all_by_label(row)[0].bounds().top()));
+            cx.executor().advance_clock(Duration::from_millis(20));
+            cx.redraw();
+            tops.push(cx.bounds(row).top());
         }
         // Settings has finished opening by then.
         let settled = &tops[7..];
         assert!(settled.iter().all(|top| *top == settled[0]), "{tops:?}");
         assert!(
-            settled[0] > gpui_kit::px(60.) && settled[0] < gpui_kit::px(140.),
+            settled[0] > px(60.) && settled[0] < px(140.),
             "{row} is at the top: {tops:?}"
         );
-        cx.simulate_keystrokes("escape");
-        draw(cx);
+        cx.press("escape");
     }
 }
 
@@ -179,66 +121,54 @@ fn a_heading_goes_to_its_row_and_stays(cx: &mut TestAppContext) {
 /// that are behind it because there are many.
 #[gpui_kit::test]
 fn many_channels_with_choices_are_not_changed_options(cx: &mut TestAppContext) {
-    use gpui_kit::test::TestQueryExt as _;
-    cx.update(|cx| {
-        test_support::init(cx);
-        matty_app::preview::set("servers".into());
-        matty_app::settings::SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |s| {
-                s.keywords_ignored = (0..9).map(|n| format!("channel{n}")).collect();
-            })
-        });
+    common::init(cx, "servers");
+    change(cx, |s| {
+        s.keywords_ignored = (0..9).map(|n| format!("channel{n}")).collect();
     });
-    let window = cx.add_window(|window, cx| Root(test_support::main_window(window, cx)));
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
-    let cx = &mut cx;
-    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(800.)));
-    cx.run_until_parked();
-    cx.dispatch_action(actions::OpenSettings);
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let at = cx.update(|window, _| window.find_by_label("Messages").bounds().center());
-    cx.simulate_click(at, gpui_kit::Modifiers::none());
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let folds: Vec<String> = labels(cx)
-        .into_iter()
-        .filter(|label| label.starts_with("More options, Channels"))
-        .collect();
-    assert_eq!(folds.len(), 1, "{:?}", labels(cx));
+    let cx = &mut sized(cx, 1280., 800.);
+    open_settings(cx);
+    cx.click("Messages");
+    let mut folds = cx.labels();
+    folds.retain(|label| label.starts_with("More options, Channels"));
+    assert_eq!(folds.len(), 1, "{:?}", cx.labels());
     assert!(!folds[0].contains("changed"), "{folds:?}");
+}
+
+fn change(cx: &mut TestAppContext, to: impl FnOnce(&mut Settings)) {
+    cx.update(|cx| SettingsStore::global(cx).update(cx, |store, cx| store.update(cx, to)));
+}
+
+/// The main window of this size over the servers fixtures: the same in every
+/// test here, since the first value set in a process stays.
+fn open(cx: &mut TestAppContext, width: f32, height: f32) -> VisualTestContext {
+    common::init(cx, "servers");
+    sized(cx, width, height)
+}
+
+fn sized(cx: &mut TestAppContext, width: f32, height: f32) -> VisualTestContext {
+    let (_, cx) = common::open_view(cx);
+    cx.simulate_resize(size(px(width), px(height)));
+    cx
+}
+
+fn open_settings(cx: &mut VisualTestContext) {
+    cx.redraw();
+    cx.dispatch_action(actions::OpenSettings);
+    cx.redraw();
 }
 
 /// The labels of what Settings shows for `query`.
 fn search(query: &str, cx: &mut VisualTestContext) -> Vec<String> {
-    use gpui_kit::test::TestQueryExt as _;
-    let draw = |cx: &mut VisualTestContext| {
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-    };
-    draw(cx);
-    let behind: Vec<String> = labels(cx);
-    cx.dispatch_action(actions::OpenSettings);
-    draw(cx);
-    let field = cx.update(|window, _| {
-        window
-            .elements()
-            .into_iter()
-            .find(|element| element.label() == Some("Search settings"))
-            .unwrap()
-            .bounds()
-            .center()
-    });
-    cx.simulate_click(field, gpui_kit::Modifiers::none());
-    cx.simulate_input(query);
-    draw(cx);
-    let found = labels(cx);
+    cx.redraw();
+    let mut behind = cx.labels();
+    open_settings(cx);
+    cx.click("Search settings");
+    cx.write(query);
+    let found = cx.labels();
     // Escape clears the search, then closes.
-    for _ in 0..2 {
-        cx.simulate_keystrokes("escape");
-        draw(cx);
-    }
-    let mut behind = behind;
+    cx.press("escape");
+    cx.press("escape");
+    cx.redraw();
     found
         .into_iter()
         .filter(
@@ -251,15 +181,4 @@ fn search(query: &str, cx: &mut VisualTestContext) -> Vec<String> {
             },
         )
         .collect()
-}
-
-fn labels(cx: &mut VisualTestContext) -> Vec<String> {
-    use gpui_kit::test::TestQueryExt as _;
-    cx.update(|window, _| {
-        window
-            .elements()
-            .iter()
-            .filter_map(|element| element.label().map(str::to_owned))
-            .collect()
-    })
 }

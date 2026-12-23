@@ -2,14 +2,16 @@
 //! badges, so the app can show any team at once, and the Threads list
 //! follows the team on screen.
 
-use crate::common::{self, ME, connected, next, ok, on, server, spawned};
+use crate::common::{
+    self, ME, connected, made, next, ok, on, refused, request, server, spawned, wait_for,
+};
 use matty_sync::{ChangeSet, Command, Request};
 use serde_json::json;
 
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer};
 
 fn get(route: &str, body: serde_json::Value) -> Mock {
-    on("GET", format!("/api/v4/{route}"))
+    request("GET", route)
         .respond_with(ok(body))
         // Ahead of the one-team server's own answers.
         .with_priority(1)
@@ -66,23 +68,15 @@ async fn every_teams_sidebar_and_badge_arrive_for_the_rail() {
     let server = two_teams().await;
     let (_sync, changes) = spawned(&server);
     // The other team's sidebar comes too, so switching paints from it.
-    let ChangeSet::Sidebar { sections, .. } = next(&changes, |c| {
-        matches!(c, ChangeSet::Sidebar { team_id, sections }
-            if team_id == "t2" && !sections.is_empty())
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let sections = wait_for!(
+        changes, ChangeSet::Sidebar { sections, team_id, .. }
+            if team_id == "t2" && !sections.is_empty() => sections
+    );
     assert_eq!(sections[0].channels[0].id, "c2");
-    let ChangeSet::Unreads { teams } = next(&changes, |c| {
-        matches!(c, ChangeSet::Unreads { teams }
-            if teams.len() == 2 && teams.iter().any(|t| t.id == "t2" && t.mentions == 1))
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let teams = wait_for!(
+        changes, ChangeSet::Unreads { teams }
+            if teams.len() == 2 && teams.iter().any(|t| t.id == "t2" && t.mentions == 1) => teams
+    );
     let t2 = teams.iter().find(|t| t.id == "t2").unwrap();
     assert!(t2.has_unreads, "{t2:?}");
     assert_eq!(t2.icon, 1700, "the rail shows the team's icon");
@@ -94,13 +88,11 @@ async fn every_teams_sidebar_and_badge_arrive_for_the_rail() {
 async fn the_threads_list_follows_the_team_on_screen() {
     let server = two_teams().await;
     for (team, root) in [("t1", "r1"), ("t2", "r2")] {
-        on("GET", format!("/api/v4/users/{ME}/teams/{team}/threads"))
-            .respond_with(ok(json!({
+        on(&server, "GET", format!("users/{ME}/teams/{team}/threads"))
+            .once(json!({
                 "threads": [thread(root, if team == "t1" { "c1" } else { "c2" })],
                 "total": 1,
-            })))
-            .expect(1)
-            .mount(&server)
+            }))
             .await;
     }
     let (sync, changes) = connected(&server).await;
@@ -108,11 +100,10 @@ async fn the_threads_list_follows_the_team_on_screen() {
     sync.send(Command::OpenThreadList {
         team_id: "t1".into(),
     });
-    next(&changes, |c| {
-        matches!(c, ChangeSet::ThreadList { team_id, threads, .. }
-            if team_id == "t1" && threads.len() == 1)
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::ThreadList { team_id, threads, .. }
+            if team_id == "t1" && threads.len() == 1
+    );
 
     // The app switches to t2: t1's list stops following, t2's is read.
     sync.send(Command::CloseThreadList {
@@ -121,14 +112,10 @@ async fn the_threads_list_follows_the_team_on_screen() {
     sync.send(Command::OpenThreadList {
         team_id: "t2".into(),
     });
-    let ChangeSet::ThreadList { threads, roots, .. } = next(&changes, |c| {
-        matches!(c, ChangeSet::ThreadList { team_id, threads, .. }
-            if team_id == "t2" && threads.len() == 1)
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let (threads, roots) = wait_for!(
+        changes, ChangeSet::ThreadList { threads, roots, team_id, .. }
+            if team_id == "t2" && threads.len() == 1 => (threads, roots)
+    );
     assert_eq!(threads[0].id, "r2");
     assert_eq!(threads[0].channel_id, "c2");
     assert_eq!(roots[0].id, "r2");
@@ -150,26 +137,16 @@ async fn joining_an_open_team_loads_it_and_leaving_drops_it() {
     )
     .mount(&server)
     .await;
-    on("POST", "/api/v4/teams/t2/members")
-        .respond_with(
-            ResponseTemplate::new(201).set_body_json(json!({"team_id": "t2", "user_id": ME})),
-        )
-        .expect(1)
-        .mount(&server)
+    on(&server, "POST", "teams/t2/members")
+        .once(made(json!({"team_id": "t2", "user_id": ME})))
         .await;
-    on("DELETE", format!("/api/v4/teams/t2/members/{ME}"))
-        .respond_with(ok(json!({"status": "OK"})))
-        .expect(1)
-        .mount(&server)
+    on(&server, "DELETE", format!("teams/t2/members/{ME}"))
+        .once(json!({"status": "OK"}))
         .await;
     let (sync, changes) = connected(&server).await;
 
     sync.send(Request::BrowseTeams);
-    let ChangeSet::JoinableTeams(teams) =
-        next(&changes, |c| matches!(c, ChangeSet::JoinableTeams(_))).await
-    else {
-        unreachable!()
-    };
+    let teams = wait_for!(changes, ChangeSet::JoinableTeams(teams) => teams);
     let names: Vec<_> = teams.iter().map(|t| t.display_name.as_str()).collect();
     assert_eq!(
         names,
@@ -182,60 +159,39 @@ async fn joining_an_open_team_loads_it_and_leaving_drops_it() {
     sync.send(Request::JoinTeam {
         team_id: "t2".into(),
     });
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::TeamJoined { team_id } if team_id == "t2"),
-    )
-    .await;
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Unreads { teams } if teams.iter().any(|t| t.id == "t2")),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::TeamJoined { team_id } if team_id == "t2");
+    wait_for!(changes, ChangeSet::Unreads { teams } if teams.iter().any(|t| t.id == "t2"));
 
     sync.send(Request::LeaveTeam {
         team_id: "t2".into(),
     });
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Unreads { teams } if teams.len() == 1 && teams[0].id == "t1"),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::Unreads { teams } if teams.len() == 1 && teams[0].id == "t1");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_invite_link_joins_the_team_it_names() {
     let server = server().await;
-    on("POST", "/api/v4/teams/members/invite")
+    on(&server, "POST", "teams/members/invite")
         .and(wiremock::matchers::query_param("invite_id", "abc123"))
-        .respond_with(
-            ResponseTemplate::new(201).set_body_json(json!({"team_id": "t2", "user_id": ME})),
-        )
-        .expect(1)
-        .mount(&server)
+        .once(made(json!({"team_id": "t2", "user_id": ME})))
         .await;
     let (sync, changes) = connected(&server).await;
     two_teams_on(&server).await;
     sync.send(Request::JoinTeamByInvite {
         invite_id: "abc123".into(),
     });
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::TeamJoined { team_id } if team_id == "t2"),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::TeamJoined { team_id } if team_id == "t2");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_join_says_so() {
     let server = server().await;
-    on("POST", "/api/v4/teams/t2/members")
-        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
-            "id": "api.context.permissions.app_error",
-            "message": "You do not have the appropriate permissions.",
-            "status_code": 403
-        })))
-        .mount(&server)
+    on(&server, "POST", "teams/t2/members")
+        .answer(refused(
+            403,
+            "api.context.permissions.app_error",
+            "You do not have the appropriate permissions.",
+        ))
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(Request::JoinTeam {
@@ -254,17 +210,15 @@ async fn a_refused_join_says_so() {
 #[tokio::test(flavor = "multi_thread")]
 async fn email_invites_say_which_went_out() {
     let server = server().await;
-    on("POST", "/api/v4/teams/t1/invite/email")
+    on(&server, "POST", "teams/t1/invite/email")
         .and(wiremock::matchers::query_param("graceful", "true"))
-        .respond_with(ok(json!([
+        .once(json!([
             {"email": "ada@example.com", "error": null},
             {"email": "sam@example.com", "error": {
                 "id": "api.team.invite_members.already.app_error",
                 "message": "This person is already a team member."
             }}
-        ])))
-        .expect(1)
-        .mount(&server)
+        ]))
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(Request::InviteByEmail {
@@ -326,11 +280,10 @@ async fn a_muted_channels_unexplained_mention_fetches_its_unread_posts() {
         mock.mount(&server).await;
     }
     let (sync, changes) = spawned(&server);
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Unreads { teams }
-            if teams.iter().any(|t| t.id == "t2" && t.mentions == 1 && t.wide_mentions == 1))
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::Unreads { teams }
+            if teams.iter().any(|t| t.id == "t2" && t.mentions == 1 && t.wide_mentions == 1)
+    );
     let asked = common::requested(&server)
         .await
         .iter()

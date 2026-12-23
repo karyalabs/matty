@@ -4,44 +4,16 @@
 //! by team, and the teams; picking one switches team first. "Search all
 //! servers" lists the other servers' channels; picking one switches server.
 
-use crate::common::{self, has, open_row};
-use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
-
-fn draw(cx: &mut VisualTestContext) -> Vec<gpui_kit::test::ElementSnapshot> {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window.elements()
-    })
-}
-
-/// The labels of everything drawn now.
-fn labels(cx: &mut VisualTestContext) -> Vec<String> {
-    draw(cx)
-        .into_iter()
-        .filter_map(|element| element.label().map(str::to_owned))
-        .collect()
-}
+use crate::common::{self, Drive};
+use gpui_kit::VisualTestContext;
 
 /// The switcher's rows, top to bottom, as far as they are drawn.
 fn options(cx: &mut VisualTestContext) -> Vec<String> {
-    draw(cx)
+    cx.seen()
         .into_iter()
         .filter(|element| element.role() == Some(gpui_kit::Role::ListBoxOption))
         .filter_map(|element| element.label().map(str::to_owned))
         .collect()
-}
-
-fn click(cx: &mut VisualTestContext, label: &str) {
-    let center = draw(cx)
-        .into_iter()
-        .find(|element| element.label().is_some_and(|l| l == label))
-        .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
-        .bounds()
-        .center();
-    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
 }
 
 fn switcher(cx: &mut VisualTestContext, query: &str) {
@@ -50,25 +22,22 @@ fn switcher(cx: &mut VisualTestContext, query: &str) {
     } else {
         "ctrl-k"
     };
-    cx.simulate_keystrokes(keys);
-    cx.run_until_parked();
+    cx.press(keys);
     // The field takes focus on the frame after the dialog mounts, which a
     // test window never asks for; a click puts it there.
-    click(cx, "Search commands");
+    cx.click("Search commands");
     if !query.is_empty() {
-        cx.simulate_input(query);
-        cx.run_until_parked();
+        cx.write(query);
     }
 }
 
 #[gpui_kit::test]
 fn the_switcher_reaches_every_team_and_other_servers(cx: &mut gpui_kit::TestAppContext) {
-    // Its own test binary, so turning the fixtures on touches nothing else.
     let mut cx = common::main_window(cx, "servers");
     // Typing reaches a field only in the active window.
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
-    assert_eq!(open_row(&mut cx), "general");
+    assert_eq!(cx.open_row(), "general");
 
     // With no query, unread rows lead, other teams' among them.
     switcher(&mut cx, "");
@@ -77,26 +46,24 @@ fn the_switcher_reaches_every_team_and_other_servers(cx: &mut gpui_kit::TestAppC
     assert!(rows.iter().any(|row| row == "critique"), "{rows:?}");
 
     // Another team's channel: Enter switches team, then opens it.
-    cx.simulate_input("critiq");
-    cx.run_until_parked();
+    cx.write("critiq");
     let rows = options(&mut cx);
     assert_eq!(
         rows.first().map(String::as_str),
         Some("critique"),
         "{rows:?}"
     );
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    assert_eq!(open_row(&mut cx), "critique");
-    assert!(has(&mut cx, "motion"), "Design Guild's sidebar shows");
+    cx.press("enter");
+    assert_eq!(cx.open_row(), "critique");
+    assert!(cx.has("motion"), "Design Guild's sidebar shows");
 
     // A team by name: picking it switches to it.
     switcher(&mut cx, "open source");
     let rows = options(&mut cx);
     assert!(rows.iter().any(|row| row == "Open Source"), "{rows:?}");
-    click(&mut cx, "Open Source");
-    assert!(has(&mut cx, "contributors"), "Open Source's sidebar shows");
-    assert_eq!(open_row(&mut cx), "town-square");
+    cx.click("Open Source");
+    assert!(cx.has("contributors"), "Open Source's sidebar shows");
+    assert_eq!(cx.open_row(), "town-square");
 
     // Matty's channels are still a keystroke away, from Open Source.
     switcher(&mut cx, "help-d");
@@ -104,10 +71,8 @@ fn the_switcher_reaches_every_team_and_other_servers(cx: &mut gpui_kit::TestAppC
         options(&mut cx).first().map(String::as_str),
         Some("help-desk")
     );
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    cx.press("escape");
+    cx.press("escape");
 
     // Another server's channel: offered behind "Search all servers".
     switcher(&mut cx, "deploys");
@@ -115,7 +80,7 @@ fn the_switcher_reaches_every_team_and_other_servers(cx: &mut gpui_kit::TestAppC
     let rows = options(&mut cx);
     assert!(!rows.iter().any(|row| row == "deploys"), "{rows:?}");
     assert!(rows.iter().any(|row| row == all), "{rows:?}");
-    click(&mut cx, all);
+    cx.click(all);
     let rows = options(&mut cx);
     assert_eq!(
         rows.first().map(String::as_str),
@@ -124,9 +89,9 @@ fn the_switcher_reaches_every_team_and_other_servers(cx: &mut gpui_kit::TestAppC
     );
     let unnamed = cx.update(|window, _| gpuicn::audit::unnamed_controls(window));
     assert!(unnamed.is_empty(), "unnamed controls: {unnamed:?}");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    let composer = draw(&mut cx)
+    cx.press("enter");
+    let composer = cx
+        .seen()
         .into_iter()
         .any(|element| element.placeholder() == Some("Write to deploys"));
     assert!(composer, "deploys is open");
@@ -157,15 +122,13 @@ fn typing_right_after_opening_reaches_the_field_every_time(cx: &mut gpui_kit::Te
             .map(String::from)
             .collect::<Vec<_>>()
             .join(" ");
-        cx.simulate_keystrokes(&format!("{open} {typed} enter"));
-        cx.run_until_parked();
-        assert_eq!(open_row(&mut cx), channel, "after typing {query:?}");
+        cx.press(&format!("{open} {typed} enter"));
+        assert_eq!(cx.open_row(), channel, "after typing {query:?}");
         assert!(options(&mut cx).is_empty(), "the switcher closed");
     }
 
     // Opening again lists the rows for no query, not the last pick's.
-    cx.simulate_keystrokes(open);
-    cx.run_until_parked();
+    cx.press(open);
     let rows = options(&mut cx);
     assert!(rows.len() > 3, "{rows:?}");
     assert!(
@@ -192,11 +155,10 @@ fn ctrl_enter_opens_the_pick_in_a_new_window(cx: &mut gpui_kit::TestAppContext) 
     } else {
         "ctrl-enter"
     };
-    cx.simulate_keystrokes(&format!("{open} r a n d o m {pick}"));
-    cx.run_until_parked();
+    cx.press(&format!("{open} r a n d o m {pick}"));
     assert_eq!(cx.update(|_, cx| cx.windows().len()), before + 1);
     // The main window stays where it was.
-    assert_eq!(open_row(&mut cx), "general");
+    assert_eq!(cx.open_row(), "general");
     assert!(options(&mut cx).is_empty(), "the switcher closed");
 }
 
@@ -206,17 +168,16 @@ fn alt_enter_opens_the_pick_in_split_view(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     let composers =
-        |cx: &mut VisualTestContext| labels(cx).iter().filter(|l| *l == "Message").count();
+        |cx: &mut VisualTestContext| cx.labels().iter().filter(|l| *l == "Message").count();
     assert_eq!(composers(&mut cx), 1);
     let open = if cfg!(target_os = "macos") {
         "cmd-k"
     } else {
         "ctrl-k"
     };
-    cx.simulate_keystrokes(&format!("{open} r a n d o m alt-enter"));
-    cx.run_until_parked();
+    cx.press(&format!("{open} r a n d o m alt-enter"));
     // A second pane, with a composer of its own, beside general.
-    assert_eq!(composers(&mut cx), 2, "{:?}", labels(&mut cx));
+    assert_eq!(composers(&mut cx), 2, "{:?}", cx.labels());
     assert!(options(&mut cx).is_empty(), "the switcher closed");
 }
 
@@ -230,7 +191,7 @@ fn the_sidebars_field_also_searches_messages(cx: &mut gpui_kit::TestAppContext) 
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     let field = |cx: &mut VisualTestContext| {
-        draw(cx)
+        cx.seen()
             .into_iter()
             .filter(|element| element.label() == Some("Search messages"))
             .find_map(|element| element.value().map(str::to_owned))
@@ -240,12 +201,11 @@ fn the_sidebars_field_also_searches_messages(cx: &mut gpui_kit::TestAppContext) 
     } else {
         ("Ctrl+K", "ctrl-shift-f")
     };
-    click(
-        cx,
-        &format!("Jump to a channel or person, or search messages, {jump}"),
-    );
+    cx.click(&format!(
+        "Jump to a channel or person, or search messages, {jump}"
+    ));
     assert!(!options(cx).is_empty(), "the switcher opened");
-    click(cx, "Search messages");
+    cx.click("Search messages");
     assert!(options(cx).is_empty(), "the switcher closed");
     assert_eq!(field(cx).as_deref(), Some(""), "an empty search opened");
 
@@ -255,8 +215,7 @@ fn the_sidebars_field_also_searches_messages(cx: &mut gpui_kit::TestAppContext) 
         "ctrl-k"
     });
     cx.simulate_input("roadmap");
-    cx.simulate_keystrokes(search);
-    cx.run_until_parked();
+    cx.press(search);
     assert!(options(cx).is_empty());
     assert_eq!(field(cx).as_deref(), Some("roadmap"));
 }

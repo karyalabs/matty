@@ -2,24 +2,14 @@
 //! and Down keep walking unread channels after a click, and only move a row
 //! when the list was reached from the keyboard (#505).
 
-use crate::common::{self, labels};
-use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
+use crate::common::{self, Drive};
+use gpui_kit::{MouseButton, VisualTestContext};
 
 /// The sidebar row named `name`; the open one is "name, current destination".
 fn row(cx: &mut VisualTestContext, name: &str) -> gpui_kit::test::ElementSnapshot {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .find(|element| {
-                element.label().is_some_and(|label| {
-                    label == name || label == format!("{name}, current destination")
-                })
-            })
-            .unwrap()
-    })
+    let open = format!("{name}, current destination");
+    let row = cx.find(name).or_else(|| cx.find(&open));
+    row.unwrap_or_else(|| panic!("no row {name}: {:?}", cx.labels()))
 }
 
 fn row_top(cx: &mut VisualTestContext, name: &str) -> gpui_kit::Pixels {
@@ -35,14 +25,11 @@ fn is_open(cx: &mut VisualTestContext, name: &str) -> bool {
 #[gpui_kit::test]
 fn a_clicked_channel_focuses_the_composer_and_keeps_its_place(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = common::main_window(cx, "1");
-    cx.run_until_parked();
 
     let (random, town_square) = (row_top(&mut cx, "random"), row_top(&mut cx, "town-square"));
     assert!(town_square < random, "the fixtures list town-square first");
     let center = row(&mut cx, "random").bounds().center();
-    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
+    cx.mouse(center, MouseButton::Left);
     cx.update(|window, cx| window.draw(cx).clear(cx));
     // Focus sits in a text input (the composer) and not in the sidebar.
     let contexts = cx.update(|window, _| format!("{:?}", window.context_stack()));
@@ -50,8 +37,7 @@ fn a_clicked_channel_focuses_the_composer_and_keeps_its_place(cx: &mut gpui_kit:
     assert!(composer_focused, "focus is not in the composer: {contexts}");
 
     // From the composer the keys walk unreads; the row stays where it was.
-    cx.simulate_keystrokes("alt-shift-up");
-    cx.run_until_parked();
+    cx.press("alt-shift-up");
     assert!(
         is_open(&mut cx, "town-square"),
         "the previous unread opened"
@@ -66,7 +52,6 @@ fn a_clicked_channel_focuses_the_composer_and_keeps_its_place(cx: &mut gpui_kit:
 #[gpui_kit::test]
 fn shortcuts_keep_working_after_focus_is_lost(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = common::main_window(cx, "1");
-    cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
     cx.update(|window, cx| window.blur(cx));
@@ -83,17 +68,9 @@ fn shortcuts_keep_working_after_focus_is_lost(cx: &mut gpui_kit::TestAppContext)
     } else {
         "ctrl-k"
     };
-    cx.simulate_keystrokes(quick_switcher);
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let options = cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .filter(|element| element.role() == Some(gpui_kit::Role::ListBoxOption))
-            .count()
-    });
+    cx.press(quick_switcher);
+    let option = Some(gpui_kit::Role::ListBoxOption);
+    let options = cx.seen().iter().filter(|e| e.role() == option).count();
     assert!(options > 0, "Cmd/Ctrl+K did not open the quick switcher");
 }
 
@@ -115,14 +92,11 @@ fn a_switcher_pick_focuses_the_composer_for_shift_up(cx: &mut gpui_kit::TestAppC
     } else {
         "ctrl-k"
     };
-    cx.simulate_keystrokes(quick_switcher);
-    cx.run_until_parked();
+    cx.press(quick_switcher);
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.simulate_input("random");
-    cx.run_until_parked();
+    cx.write("random");
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.press("enter");
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(
         is_open(&mut cx, "random"),
@@ -134,11 +108,10 @@ fn a_switcher_pick_focuses_the_composer_for_shift_up(cx: &mut gpui_kit::TestAppC
         "focus is not in the composer: {contexts}"
     );
 
-    assert!(!labels(&mut cx).iter().any(|label| label == "Reply"));
-    cx.simulate_keystrokes("shift-up");
-    cx.run_until_parked();
+    assert!(!cx.labels().iter().any(|label| label == "Reply"));
+    cx.press("shift-up");
     assert!(
-        labels(&mut cx).iter().any(|label| label == "Reply"),
+        cx.labels().iter().any(|label| label == "Reply"),
         "Shift+Up did not open the last message's thread"
     );
 }

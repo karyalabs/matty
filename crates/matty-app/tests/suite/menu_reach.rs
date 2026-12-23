@@ -8,7 +8,7 @@
 //! Items the palette lists under another row's name instead are in
 //! `menu_commands::SAME_AS`, beside that row.
 
-use crate::common::{Root, draw};
+use crate::common::{self, Drive};
 use std::collections::{BTreeMap, BTreeSet};
 
 use gpui_kit::{AnyView, ElementId, Modifiers, MouseButton, TestAppContext, VisualTestContext};
@@ -21,46 +21,27 @@ const NOT_LISTED: &[(&str, &str)] = &[(
 )];
 
 fn open(cx: &mut TestAppContext) -> (AnyView, VisualTestContext) {
-    cx.update(|cx| {
-        test_support::init(cx);
-        matty_app::preview::set("1".into());
-    });
-    let window = cx.add_window(|window, cx| Root(test_support::main_window(window, cx)));
-    let view = window.read_with(cx, |root, _| root.0.clone()).unwrap();
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let (view, mut cx) = common::active_view(cx, "1");
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(1400.)));
-    cx.update(|window, _| window.activate_window());
-    draw(&mut cx);
+    cx.redraw();
     (view, cx)
 }
 
 fn press(keys: &str, cx: &mut VisualTestContext) {
     cx.simulate_keystrokes(keys);
-    draw(cx);
+    cx.redraw();
 }
 
 /// Presses `button` on what is labelled `label`, the first one down the
 /// window.
 fn click(label: &str, button: MouseButton, cx: &mut VisualTestContext) {
-    use gpui_kit::test::TestQueryExt as _;
-    draw(cx);
-    let at = cx.update(|window, _| {
-        let elements = window.elements();
-        let found = elements
-            .iter()
-            .find(|element| element.label() == Some(label));
-        let labels: Vec<_> = elements.iter().filter_map(|e| e.label()).collect();
-        found
-            .unwrap_or_else(|| panic!("nothing is labelled {label:?}: {labels:?}"))
-            .bounds()
-            .center()
-    });
+    cx.redraw();
+    let at = cx.center(label);
     cx.simulate_mouse_move(at, None, Modifiers::none());
-    cx.simulate_mouse_down(at, button, Modifiers::none());
-    cx.simulate_mouse_up(at, button, Modifiers::none());
+    cx.mouse(at, button);
     // Off the menu, whose highlight would follow it.
     cx.simulate_mouse_move(gpui_kit::Point::default(), None, Modifiers::none());
-    draw(cx);
+    cx.redraw();
 }
 
 /// A drawn menu item.
@@ -75,7 +56,7 @@ struct Drawn {
 /// The open menu's items at each level, in order.
 fn drawn(cx: &mut VisualTestContext) -> Vec<Drawn> {
     use gpui_kit::test::TestQueryExt as _;
-    draw(cx);
+    cx.redraw();
     let popups: Vec<_> = (0..4)
         .map_while(|level| {
             cx.debug_bounds(
@@ -160,7 +141,7 @@ fn walk_level(
 /// The palette's menu commands with focus where it is, by id.
 fn listed(view: &AnyView, cx: &mut VisualTestContext) -> BTreeMap<String, Option<String>> {
     cx.dispatch_action(actions::CommandPalette);
-    draw(cx);
+    cx.redraw();
     let commands = cx.update(|_, cx| test_support::palette_commands(view, cx));
     press("escape", cx);
     commands.into_iter().map(|(id, _, key)| (id, key)).collect()
@@ -208,7 +189,7 @@ fn every_message_menu_item_is_in_the_palette(cx: &mut TestAppContext) {
     let cx = &mut cx;
     let mut failures = Vec::new();
     cx.dispatch_action(actions::FocusComposer);
-    draw(cx);
+    cx.redraw();
     // The newest messages, others' and the user's own.
     press("shift-tab", cx);
     for step in 0..5 {
@@ -253,7 +234,7 @@ fn every_way_to_a_messages_menu_opens_the_same_one(cx: &mut TestAppContext) {
     let (_, mut cx) = open(cx);
     let cx = &mut cx;
     cx.dispatch_action(actions::FocusComposer);
-    draw(cx);
+    cx.redraw();
     // The newest message and its hover bar, which selecting it shows.
     press("shift-tab", cx);
     let mut menus = Vec::new();
@@ -295,7 +276,7 @@ fn every_channel_account_and_server_item_is_in_the_palette(cx: &mut TestAppConte
     let cx = &mut cx;
     let mut failures = Vec::new();
     cx.dispatch_action(actions::FocusComposer);
-    draw(cx);
+    cx.redraw();
     let rows = listed(&view, cx);
     for (what, label, button) in [
         ("channel title", "Channel menu", MouseButton::Left),
@@ -321,7 +302,7 @@ fn the_channel_menu_leaves_changing_the_channel_to_its_info(cx: &mut TestAppCont
     let (view, mut cx) = open(cx);
     let cx = &mut cx;
     cx.dispatch_action(actions::FocusComposer);
-    draw(cx);
+    cx.redraw();
     let rows = listed(&view, cx);
     click("Channel menu", MouseButton::Left, cx);
     assert_eq!(
@@ -373,7 +354,7 @@ fn the_channel_menu_leaves_changing_the_channel_to_its_info(cx: &mut TestAppCont
 /// The labels of the dialogs on screen.
 fn dialogs(cx: &mut VisualTestContext) -> Vec<String> {
     use gpui_kit::test::TestQueryExt as _;
-    draw(cx);
+    cx.redraw();
     cx.update(|window, _| {
         window
             .elements()
@@ -392,7 +373,7 @@ fn dialogs(cx: &mut VisualTestContext) -> Vec<String> {
 /// What the element labelled `label` holds.
 fn value(label: &str, cx: &mut VisualTestContext) -> String {
     use gpui_kit::test::TestQueryExt as _;
-    draw(cx);
+    cx.redraw();
     cx.update(|window, _| {
         let elements = window.find_all_by_label(label);
         let values: Vec<_> = elements.iter().filter_map(|e| e.value()).collect();
@@ -410,7 +391,7 @@ fn run(query: &str, cx: &mut VisualTestContext) {
     press(keys, cx);
     cx.simulate_input(query);
     press("enter", cx);
-    draw(cx);
+    cx.redraw();
 }
 
 /// In split view the palette is the focused pane's: its rows act on that
@@ -421,7 +402,7 @@ fn the_palette_acts_on_the_focused_pane(cx: &mut TestAppContext) {
     let cx = &mut cx;
     click("Priya Nair, 📆 In a meeting", MouseButton::Left, cx);
     cx.dispatch_action(actions::OpenInSplitView);
-    draw(cx);
+    cx.redraw();
     let (second, posts) = cx.update(|_, cx| test_support::split(&view, cx)).unwrap();
     assert_ne!(
         Some(&second),
@@ -444,7 +425,7 @@ fn the_palette_formats_the_draft(cx: &mut TestAppContext) {
     let (_, mut cx) = open(cx);
     let cx = &mut cx;
     cx.dispatch_action(actions::FocusComposer);
-    draw(cx);
+    cx.redraw();
     let (all, bold) = if cfg!(target_os = "macos") {
         ("cmd-a", "cmd-b")
     } else {
@@ -472,7 +453,7 @@ fn a_key_opens_the_focused_rows_menu(cx: &mut TestAppContext) {
     // Tab into the list, at the open channel.
     let there = (0..200).any(|_| {
         cx.update(|window, cx| window.focus_next(cx));
-        draw(cx);
+        cx.redraw();
         cx.update(|window, _| {
             window
                 .find_all_by_label("general, current destination")
@@ -497,7 +478,7 @@ fn a_key_opens_the_focused_rows_menu(cx: &mut TestAppContext) {
 /// item's name tells whether its message is pinned, saved and so on.
 fn named(view: &AnyView, cx: &mut VisualTestContext) -> BTreeMap<String, String> {
     cx.dispatch_action(actions::CommandPalette);
-    draw(cx);
+    cx.redraw();
     let commands = cx.update(|_, cx| test_support::palette_commands(view, cx));
     press("escape", cx);
     commands
@@ -516,7 +497,7 @@ fn a_letter_in_the_open_menu_runs_one_command(cx: &mut TestAppContext) {
     let (view, mut cx) = open(cx);
     let cx = &mut cx;
     cx.dispatch_action(actions::FocusComposer);
-    draw(cx);
+    cx.redraw();
     press("shift-tab", cx);
     for (keys, item, name) in [
         ("p", "post.menu.pin", "Unpin from channel"),

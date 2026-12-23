@@ -1,79 +1,55 @@
 //! The sidebar's row menu: favorites and closing a conversation reach the
 //! server as preferences (PLAN §4.1).
 
-use crate::common::{self, ME, connected, next, ok, on, serve, server};
+use crate::common::{
+    self, ME, connected, made, next, on, saved_preferences, sent, server, until, wait_for,
+};
 use matty_sync::{ChangeSet, Command, Request};
 use serde_json::{Value, json};
-use wiremock::ResponseTemplate;
-
-async fn saved_preferences(server: &wiremock::MockServer) -> Vec<Value> {
-    let requests = server.received_requests().await.unwrap_or_default();
-    requests
-        .iter()
-        .filter(|r| {
-            r.method.as_str() == "PUT" && r.url.path() == format!("/api/v4/users/{ME}/preferences")
-        })
-        .flat_map(|r| serde_json::from_slice::<Vec<Value>>(&r.body).unwrap())
-        .collect()
-}
+use wiremock::MockServer;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn closing_a_conversation_hides_it_and_tells_the_server() {
     let server = server().await;
     let dm = format!("{ME}__ada");
-    on("GET", "/api/v4/users/me/teams/t1/channels")
-        .respond_with(ok(json!([
+    on(&server, "GET", "users/me/teams/t1/channels")
+        .instead(json!([
             {"id": "c1", "team_id": "t1", "type": "O", "name": "c1", "display_name": "C1"},
             {"id": "d1", "team_id": "", "type": "D", "name": dm, "display_name": ""}
-        ])))
-        .with_priority(1)
-        .mount(&server)
+        ]))
         .await;
     on(
+        &server,
         "GET",
-        format!("/api/v4/users/{ME}/teams/t1/channels/members"),
+        format!("users/{ME}/teams/t1/channels/members"),
     )
-    .respond_with(ok(json!([
+    .instead(json!([
         {"channel_id": "c1", "user_id": ME, "notify_props": {}},
         {"channel_id": "d1", "user_id": ME, "notify_props": {}}
-    ])))
-    .with_priority(1)
-    .mount(&server)
+    ]))
     .await;
-    on("GET", "/api/v4/users/me/teams/t1/channels/categories").respond_with(ok(json!({
+    on(&server, "GET", "users/me/teams/t1/channels/categories").instead(json!({
             "categories": [
                 {"id": "cat", "team_id": "t1", "type": "channels", "display_name": "Channels", "channel_ids": ["c1"]},
                 {"id": "dms", "team_id": "t1", "type": "direct_messages", "display_name": "Direct Messages", "channel_ids": ["d1"]}
             ],
             "order": ["cat", "dms"]
-        }))).with_priority(1).mount(&server).await;
-    serve(
-        &server,
-        "POST",
-        "/api/v4/users/ids",
-        json!([{"id": "ada", "username": "ada"}]),
-    )
-    .await;
-    serve(
-        &server,
-        "PUT",
-        format!("/api/v4/users/{ME}/preferences"),
-        json!({"status": "OK"}),
-    )
-    .await;
+        })).await;
+    on(&server, "POST", "users/ids")
+        .answer(json!([{"id": "ada", "username": "ada"}]))
+        .await;
+    on(&server, "PUT", format!("users/{ME}/preferences"))
+        .answer(json!({"status": "OK"}))
+        .await;
     let (sync, changes) = connected(&server).await;
 
     sync.send(Command::CloseDirect {
         channel_id: "d1".into(),
     });
-    let ChangeSet::Sidebar { sections, .. } = next(&changes, |c| {
-        matches!(c, ChangeSet::Sidebar { sections, .. }
-            if sections.iter().any(|s| s.kind == "direct_messages"))
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let sections = wait_for!(
+        changes, ChangeSet::Sidebar { sections, .. }
+            if sections.iter().any(|s| s.kind == "direct_messages") => sections
+    );
     let dms = sections
         .iter()
         .find(|s| s.kind == "direct_messages")
@@ -84,12 +60,7 @@ async fn closing_a_conversation_hides_it_and_tells_the_server() {
         channel_id: "c1".into(),
         favorite: true,
     });
-    for _ in 0..50 {
-        if saved_preferences(&server).await.len() == 2 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    until(async || saved_preferences(&server).await.len() == 2).await;
     let saved: Vec<(String, String, String)> = saved_preferences(&server)
         .await
         .into_iter()
@@ -110,23 +81,14 @@ async fn closing_a_conversation_hides_it_and_tells_the_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn choosing_collapsed_threads_tells_the_server_and_the_window() {
     let server = common::server_with_config(json!({"CollapsedThreads": "default_off"})).await;
-    serve(
-        &server,
-        "PUT",
-        format!("/api/v4/users/{ME}/preferences"),
-        json!({"status": "OK"}),
-    )
-    .await;
+    on(&server, "PUT", format!("users/{ME}/preferences"))
+        .answer(json!({"status": "OK"}))
+        .await;
     let (sync, changes) = connected(&server).await;
 
     sync.send(Command::SetCollapsedThreads { on: true });
     next(&changes, |c| matches!(c, ChangeSet::CollapsedThreads(true))).await;
-    for _ in 0..50 {
-        if !saved_preferences(&server).await.is_empty() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    until(async || !saved_preferences(&server).await.is_empty()).await;
     let saved = saved_preferences(&server).await;
     assert_eq!(saved.len(), 1, "{saved:?}");
     assert_eq!(saved[0]["category"], "display_settings");
@@ -134,12 +96,20 @@ async fn choosing_collapsed_threads_tells_the_server_and_the_window() {
     assert_eq!(saved[0]["value"], "on");
 }
 
-/// The categories requests the server received, as (method, path, body).
-async fn category_requests(server: &wiremock::MockServer) -> Vec<(String, String, Value)> {
-    let requests = server.received_requests().await.unwrap_or_default();
-    requests
+/// The categories requests the server received, as (method, path, body),
+/// once there are `count`.
+async fn category_requests(server: &MockServer, count: usize) -> Vec<(String, String, Value)> {
+    let received = async || {
+        let mut requests = server.received_requests().await.unwrap_or_default();
+        requests.retain(|r| {
+            r.method.as_str() != "GET" && r.url.path().contains("/channels/categories")
+        });
+        requests
+    };
+    until(async || received().await.len() >= count).await;
+    received()
+        .await
         .iter()
-        .filter(|r| r.method.as_str() != "GET" && r.url.path().contains("/channels/categories"))
         .map(|r| {
             let body = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
             (r.method.to_string(), r.url.path().to_owned(), body)
@@ -150,30 +120,25 @@ async fn category_requests(server: &wiremock::MockServer) -> Vec<(String, String
 #[tokio::test(flavor = "multi_thread")]
 async fn categories_are_created_renamed_moved_into_and_deleted_on_the_server() {
     let server = server().await;
-    on("GET", "/api/v4/users/me/teams/t1/channels/categories").respond_with(ok(json!({
+    on(&server, "GET", "users/me/teams/t1/channels/categories").instead(json!({
             "categories": [
                 {"id": "cat", "team_id": "t1", "type": "channels", "display_name": "Channels", "channel_ids": ["c1"]},
                 {"id": "mine", "team_id": "t1", "type": "custom", "display_name": "Mine", "channel_ids": ["c2"]}
             ],
             "order": ["mine", "cat"]
-        }))).with_priority(1).mount(&server).await;
-    on("POST", "/api/v4/users/me/teams/t1/channels/categories")
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": "new"})))
-        .mount(&server)
+        })).await;
+    on(&server, "POST", "users/me/teams/t1/channels/categories")
+        .answer(made(json!({"id": "new"})))
         .await;
-    serve(
-        &server,
-        "PUT",
-        "/api/v4/users/me/teams/t1/channels/categories",
-        json!([]),
-    )
-    .await;
-    serve(
+    on(&server, "PUT", "users/me/teams/t1/channels/categories")
+        .answer(json!([]))
+        .await;
+    on(
         &server,
         "DELETE",
-        "/api/v4/users/me/teams/t1/channels/categories/mine",
-        json!({}),
+        "users/me/teams/t1/channels/categories/mine",
     )
+    .answer(json!({}))
     .await;
     // Loaded: the categories are stored.
     let (sync, _changes) = connected(&server).await;
@@ -194,14 +159,7 @@ async fn categories_are_created_renamed_moved_into_and_deleted_on_the_server() {
     sync.send(Command::DeleteCategory {
         category_id: "mine".into(),
     });
-    let mut sent = Vec::new();
-    for _ in 0..100 {
-        sent = category_requests(&server).await;
-        if sent.len() == 5 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    let sent = category_requests(&server, 5).await;
     // Moving c1 also writes Channels, the category it leaves, without it.
     assert_eq!(sent.len(), 5, "{sent:?}");
     let find = |verb: &'static str| sent.iter().filter(move |(m, _, _)| m == verb);
@@ -238,18 +196,13 @@ async fn categories_are_created_renamed_moved_into_and_deleted_on_the_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn archiving_and_making_private_reach_the_server() {
     let server = server().await;
-    serve(
-        &server,
-        "DELETE",
-        "/api/v4/channels/c1",
-        json!({"status": "OK"}),
-    )
-    .await;
-    on("PUT", "/api/v4/channels/c2/privacy")
-        .respond_with(ok(
+    on(&server, "DELETE", "channels/c1")
+        .answer(json!({"status": "OK"}))
+        .await;
+    on(&server, "PUT", "channels/c2/privacy")
+        .answer(
             json!({"id": "c2", "team_id": "t1", "type": "P", "name": "c2", "display_name": "C2"}),
-        ))
-        .mount(&server)
+        )
         .await;
     let (sync, _changes) = connected(&server).await;
 
@@ -259,45 +212,20 @@ async fn archiving_and_making_private_reach_the_server() {
     sync.send(Request::ArchiveChannel {
         channel_id: "c1".into(),
     });
-    let sent = |requests: &[wiremock::Request]| {
-        let archived = requests
-            .iter()
-            .any(|r| r.method.as_str() == "DELETE" && r.url.path() == "/api/v4/channels/c1");
-        let private = requests
-            .iter()
-            .any(|r| r.url.path() == "/api/v4/channels/c2/privacy");
-        archived && private
-    };
-    for _ in 0..100 {
-        if sent(&server.received_requests().await.unwrap_or_default()) {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    assert!(sent(&server.received_requests().await.unwrap_or_default()));
-    let requests = server.received_requests().await.unwrap_or_default();
-    let privacy = requests
-        .iter()
-        .find(|r| r.url.path() == "/api/v4/channels/c2/privacy")
-        .unwrap();
-    let body: Value = serde_json::from_slice(&privacy.body).unwrap();
-    assert_eq!(body, json!({"privacy": "P"}));
+    let archived = async || sent(&server, "DELETE", "/channels/c1").await.len() == 1;
+    let private = async || sent(&server, "PUT", "/channels/c2/privacy").await;
+    assert!(until(async || archived().await && !private().await.is_empty()).await);
+    assert_eq!(private().await[0], json!({"privacy": "P"}));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn removing_a_member_reaches_the_server_and_recounts() {
     let server = server().await;
-    serve(
-        &server,
-        "DELETE",
-        "/api/v4/channels/c1/members/ada",
-        json!({"status": "OK"}),
-    )
-    .await;
-    on("GET", "/api/v4/channels/c1/stats")
-        .respond_with(ok(json!({"channel_id": "c1", "member_count": 4})))
-        .with_priority(1)
-        .mount(&server)
+    on(&server, "DELETE", "channels/c1/members/ada")
+        .answer(json!({"status": "OK"}))
+        .await;
+    on(&server, "GET", "channels/c1/stats")
+        .instead(json!({"channel_id": "c1", "member_count": 4}))
         .await;
     let (sync, changes) = connected(&server).await;
 
@@ -312,33 +240,20 @@ async fn removing_a_member_reaches_the_server_and_recounts() {
         channel_id: "c1".into(),
         user_id: "ada".into(),
     });
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Stats(stats) if stats.member_count == 4),
-    )
-    .await;
-    for _ in 0..100 {
+    wait_for!(changes, ChangeSet::Stats(stats) if stats.member_count == 4);
+    let recounted = until(async || {
         let requests = server.received_requests().await.unwrap_or_default();
-        if let Some(at) = removal(&requests)
-            && requests[at..]
-                .iter()
-                .any(|r| r.url.path() == "/api/v4/channels/c1/stats")
-        {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    panic!("no removal followed by a recount");
+        let after = removal(&requests).map_or(&[][..], |at| &requests[at..]);
+        after.iter().any(|r| r.url.path().ends_with("/c1/stats"))
+    });
+    assert!(recounted.await, "no removal followed by a recount");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn editing_the_profile_patches_only_the_changed_fields() {
     let server = server().await;
-    on("PUT", format!("/api/v4/users/{ME}/patch"))
-        .respond_with(ok(
-            json!({"id": ME, "username": "me", "first_name": "Ada", "position": "Engineer"}),
-        ))
-        .mount(&server)
+    on(&server, "PUT", format!("users/{ME}/patch"))
+        .answer(json!({"id": ME, "username": "me", "first_name": "Ada", "position": "Engineer"}))
         .await;
     let (sync, changes) = connected(&server).await;
 
@@ -349,78 +264,69 @@ async fn editing_the_profile_patches_only_the_changed_fields() {
             ..Default::default()
         },
     });
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Users(users)
-            if users.iter().any(|u| u.id == ME && u.position == "Engineer"))
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::Users(users)
+            if users.iter().any(|u| u.id == ME && u.position == "Engineer")
+    );
+    assert_eq!(
+        sent(&server, "PUT", "/patch").await[0],
+        json!({"first_name": "Ada", "position": "Engineer"})
+    );
+}
+
+/// `server` had an image called `file`, then its removal.
+async fn uploaded_then_reset(server: &MockServer, file: &str) {
     let requests = server.received_requests().await.unwrap_or_default();
-    let patch = requests
-        .iter()
-        .find(|r| r.method.as_str() == "PUT" && r.url.path().ends_with("/patch"))
-        .unwrap();
-    let body: Value = serde_json::from_slice(&patch.body).unwrap();
-    assert_eq!(body, json!({"first_name": "Ada", "position": "Engineer"}));
+    let image = |verb: &str| {
+        requests
+            .iter()
+            .find(|r| r.method.as_str() == verb && r.url.path().ends_with("/image"))
+    };
+    let upload = image("POST").unwrap_or_else(|| panic!("{file} was not uploaded"));
+    let body = String::from_utf8_lossy(&upload.body);
+    assert!(body.contains("name=\"image\""), "{body}");
+    assert!(body.contains(&format!("filename=\"{file}\"")), "{body}");
+    assert!(image("DELETE").is_some(), "{file} was not removed");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_picture_uploads_and_a_removed_one_resets() {
     let server = server().await;
     for verb in ["POST", "DELETE"] {
-        on(verb, format!("/api/v4/users/{ME}/image"))
-            .respond_with(ok(json!({"status": "OK"})))
-            .mount(&server)
+        on(&server, verb, format!("users/{ME}/image"))
+            .answer(json!({"status": "OK"}))
             .await;
     }
-    on("GET", "/api/v4/users/me")
-        .respond_with(ok(
-            json!({"id": ME, "username": "me", "last_picture_update": 42}),
-        ))
-        .with_priority(1)
-        .mount(&server)
+    on(&server, "GET", "users/me")
+        .instead(json!({"id": ME, "username": "me", "last_picture_update": 42}))
         .await;
     let (sync, changes) = connected(&server).await;
 
     sync.send(Request::SetPicture {
         picture: Some((b"\x89PNG fake".to_vec(), "me.png".into())),
     });
-    next(&changes, |c| {
-        matches!(c, ChangeSet::Users(users)
-            if users.iter().any(|u| u.id == ME && u.last_picture_update == 42))
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::Users(users)
+            if users.iter().any(|u| u.id == ME && u.last_picture_update == 42)
+    );
     sync.send(Request::SetPicture { picture: None });
     next(&changes, |c| matches!(c, ChangeSet::Users(_))).await;
 
-    let requests = server.received_requests().await.unwrap_or_default();
-    let image = |verb: &str| {
-        requests
-            .iter()
-            .find(|r| r.method.as_str() == verb && r.url.path().ends_with("/image"))
-            .cloned()
-    };
-    let upload = image("POST").expect("the picture was uploaded");
-    let body = String::from_utf8_lossy(&upload.body);
-    assert!(body.contains("name=\"image\""), "{body}");
-    assert!(body.contains("filename=\"me.png\""), "{body}");
-    assert!(image("DELETE").is_some(), "the picture was reset");
+    uploaded_then_reset(&server, "me.png").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_team_icon_uploads_and_a_removed_one_goes() {
     let server = server().await;
     for verb in ["POST", "DELETE"] {
-        on(verb, "/api/v4/teams/t1/image")
-            .respond_with(ok(json!({"status": "OK"})))
-            .mount(&server)
+        on(&server, verb, "teams/t1/image")
+            .answer(json!({"status": "OK"}))
             .await;
     }
-    on("GET", "/api/v4/teams/t1")
-        .respond_with(ok(
+    on(&server, "GET", "teams/t1")
+        .instead(
             json!({"id": "t1", "name": "t1", "display_name": "Team", "last_team_icon_update": 42}),
-        ))
-        .with_priority(1)
-        .mount(&server)
+        )
         .await;
     let (sync, changes) = connected(&server).await;
 
@@ -428,77 +334,59 @@ async fn a_team_icon_uploads_and_a_removed_one_goes() {
         team_id: "t1".into(),
         icon: Some((b"\x89PNG fake".to_vec(), "team.png".into())),
     });
-    next(&changes, |c| {
-        matches!(c, ChangeSet::TeamSettings(team)
-            if team.id == "t1" && team.last_team_icon_update == 42)
-    })
-    .await;
+    wait_for!(
+        changes, ChangeSet::TeamSettings(team)
+            if team.id == "t1" && team.last_team_icon_update == 42
+    );
     sync.send(Request::SetTeamIcon {
         team_id: "t1".into(),
         icon: None,
     });
     next(&changes, |c| matches!(c, ChangeSet::TeamSettings(_))).await;
 
-    let requests = server.received_requests().await.unwrap_or_default();
-    let image = |verb: &str| {
-        requests
-            .iter()
-            .find(|r| r.method.as_str() == verb && r.url.path() == "/api/v4/teams/t1/image")
-            .cloned()
-    };
-    let upload = image("POST").expect("the icon was uploaded");
-    let body = String::from_utf8_lossy(&upload.body);
-    assert!(body.contains("name=\"image\""), "{body}");
-    assert!(body.contains("filename=\"team.png\""), "{body}");
-    assert!(image("DELETE").is_some(), "the icon was removed");
+    uploaded_then_reset(&server, "team.png").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn deactivating_the_account_tells_the_server() {
     let server = server().await;
-    serve(
-        &server,
-        "PUT",
-        format!("/api/v4/users/{ME}/active"),
-        json!({"status": "OK"}),
-    )
-    .await;
+    on(&server, "PUT", format!("users/{ME}/active"))
+        .answer(json!({"status": "OK"}))
+        .await;
     let (sync, changes) = connected(&server).await;
 
     sync.send(Request::DeactivateAccount);
     next(&changes, |c| matches!(c, ChangeSet::Deactivated)).await;
 
-    let requests = server.received_requests().await.unwrap_or_default();
-    let put = requests
-        .iter()
-        .find(|r| r.method.as_str() == "PUT" && r.url.path().ends_with("/active"))
-        .expect("the account was deactivated");
-    let body: Value = serde_json::from_slice(&put.body).unwrap();
-    assert_eq!(body, json!({"active": false}));
+    let bodies = sent(&server, "PUT", "/active").await;
+    assert_eq!(
+        bodies,
+        [json!({"active": false})],
+        "the account was deactivated"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn categories_and_channels_move_up_and_down() {
     let server = server().await;
-    on("GET", "/api/v4/users/me/teams/t1/channels/categories").respond_with(ok(json!({
+    on(&server, "GET", "users/me/teams/t1/channels/categories").instead(json!({
             "categories": [
                 {"id": "cat", "team_id": "t1", "type": "channels", "display_name": "Channels",
                  "sorting": "alpha", "channel_ids": ["c1", "c2", "c3"]},
                 {"id": "mine", "team_id": "t1", "type": "custom", "display_name": "Mine", "channel_ids": []}
             ],
             "order": ["cat", "mine"]
-        }))).with_priority(1).mount(&server).await;
-    serve(
+        })).await;
+    on(&server, "PUT", "users/me/teams/t1/channels/categories")
+        .answer(json!([]))
+        .await;
+    on(
         &server,
         "PUT",
-        "/api/v4/users/me/teams/t1/channels/categories",
-        json!([]),
+        "users/me/teams/t1/channels/categories/order",
     )
+    .answer(json!(["mine", "cat"]))
     .await;
-    on("PUT", "/api/v4/users/me/teams/t1/channels/categories/order")
-        .respond_with(ok(json!(["mine", "cat"])))
-        .mount(&server)
-        .await;
     let (sync, _changes) = connected(&server).await;
 
     // Already at the top: nothing is sent.
@@ -515,22 +403,12 @@ async fn categories_and_channels_move_up_and_down() {
         channel_id: "c3".into(),
         up: true,
     });
-    let mut sent = Vec::new();
-    for _ in 0..100 {
-        sent = category_requests(&server).await;
-        if sent.len() == 2 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    let sent = category_requests(&server, 2).await;
     assert_eq!(sent.len(), 2, "{sent:?}");
     let order = sent.iter().find(|(_, p, _)| p.ends_with("/order")).unwrap();
     assert_eq!(order.2, json!(["mine", "cat"]));
-    let moved = &sent
-        .iter()
-        .find(|(_, p, _)| !p.ends_with("/order"))
-        .unwrap()
-        .2[0];
+    let moved = sent.iter().find(|(_, p, _)| !p.ends_with("/order"));
+    let moved = &moved.unwrap().2[0];
     assert_eq!(moved["channel_ids"], json!(["c1", "c3", "c2"]));
     assert_eq!(moved["sorting"], "manual");
 }
@@ -538,8 +416,8 @@ async fn categories_and_channels_move_up_and_down() {
 #[tokio::test(flavor = "multi_thread")]
 async fn dragged_channels_and_categories_land_where_they_are_dropped() {
     let server = server().await;
-    on("GET", "/api/v4/users/me/teams/t1/channels/categories")
-        .respond_with(ok(json!({
+    on(&server, "GET", "users/me/teams/t1/channels/categories")
+        .instead(json!({
             "categories": [
                 {"id": "cat", "team_id": "t1", "type": "channels", "display_name": "Channels",
                  "sorting": "alpha", "channel_ids": ["c1", "c2", "c3"]},
@@ -549,21 +427,18 @@ async fn dragged_channels_and_categories_land_where_they_are_dropped() {
                  "channel_ids": []}
             ],
             "order": ["cat", "mine", "dms"]
-        })))
-        .with_priority(1)
-        .mount(&server)
+        }))
         .await;
-    serve(
+    on(&server, "PUT", "users/me/teams/t1/channels/categories")
+        .answer(json!([]))
+        .await;
+    on(
         &server,
         "PUT",
-        "/api/v4/users/me/teams/t1/channels/categories",
-        json!([]),
+        "users/me/teams/t1/channels/categories/order",
     )
+    .answer(json!(["dms", "cat", "mine"]))
     .await;
-    on("PUT", "/api/v4/users/me/teams/t1/channels/categories/order")
-        .respond_with(ok(json!(["dms", "cat", "mine"])))
-        .mount(&server)
-        .await;
     let (sync, _changes) = connected(&server).await;
 
     // Already in place: nothing is sent.
@@ -583,22 +458,12 @@ async fn dragged_channels_and_categories_land_where_they_are_dropped() {
         category_id: "dms".into(),
         index: 0,
     });
-    let mut sent = Vec::new();
-    for _ in 0..100 {
-        sent = category_requests(&server).await;
-        if sent.len() == 2 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    let sent = category_requests(&server, 2).await;
     assert_eq!(sent.len(), 2, "{sent:?}");
     let order = sent.iter().find(|(_, p, _)| p.ends_with("/order")).unwrap();
     assert_eq!(order.2, json!(["dms", "cat", "mine"]));
-    let moved = &sent
-        .iter()
-        .find(|(_, p, _)| !p.ends_with("/order"))
-        .unwrap()
-        .2[0];
+    let moved = sent.iter().find(|(_, p, _)| !p.ends_with("/order"));
+    let moved = &moved.unwrap().2[0];
     assert_eq!(moved["id"], "mine");
     assert_eq!(moved["channel_ids"], json!(["c4", "c2"]));
     assert_eq!(moved["sorting"], "manual");
@@ -608,18 +473,15 @@ async fn dragged_channels_and_categories_land_where_they_are_dropped() {
 async fn a_custom_status_is_set_then_cleared_and_the_user_reloads() {
     let server = server().await;
     for verb in ["PUT", "DELETE"] {
-        on(verb, format!("/api/v4/users/{ME}/status/custom"))
-            .respond_with(ok(json!({"status": "OK"})))
-            .mount(&server)
+        on(&server, verb, format!("users/{ME}/status/custom"))
+            .answer(json!({"status": "OK"}))
             .await;
     }
-    on("GET", "/api/v4/users/me")
-        .respond_with(ok(json!({
+    on(&server, "GET", "users/me")
+        .instead(json!({
             "id": ME, "username": "me",
             "props": {"customStatus": "{\"emoji\":\"calendar\",\"text\":\"In a meeting\"}"}
-        })))
-        .with_priority(1)
-        .mount(&server)
+        }))
         .await;
     let (sync, changes) = connected(&server).await;
 
@@ -638,47 +500,29 @@ async fn a_custom_status_is_set_then_cleared_and_the_user_reloads() {
     })
     .await;
     sync.send(Request::SetCustomStatus { status: None });
-    for _ in 0..100 {
-        let requests = server.received_requests().await.unwrap_or_default();
-        if requests
-            .iter()
-            .any(|r| r.method.as_str() == "DELETE" && r.url.path().ends_with("/status/custom"))
-        {
-            let put = requests
-                .iter()
-                .find(|r| r.method.as_str() == "PUT" && r.url.path().ends_with("/status/custom"))
-                .unwrap();
-            let body: Value = serde_json::from_slice(&put.body).unwrap();
-            assert_eq!(body["emoji"], "calendar");
-            assert_eq!(body["duration"], "dont_clear");
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    panic!("the status was never cleared");
+    let requests = async |verb| sent(&server, verb, "/status/custom").await;
+    let cleared = until(async || !requests("DELETE").await.is_empty()).await;
+    assert!(cleared, "the status was never cleared");
+    let status = &requests("PUT").await[0];
+    assert_eq!(status["emoji"], "calendar");
+    assert_eq!(status["duration"], "dont_clear");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_category_sorts_as_its_sort_menu_picks() {
     let server = server().await;
-    on("GET", "/api/v4/users/me/teams/t1/channels/categories")
-        .respond_with(ok(json!({
+    on(&server, "GET", "users/me/teams/t1/channels/categories")
+        .instead(json!({
             "categories": [
                 {"id": "dms", "team_id": "t1", "type": "direct_messages", "display_name": "DMs",
                  "sorting": "recent", "channel_ids": ["d1", "d2"]}
             ],
             "order": ["dms"]
-        })))
-        .with_priority(1)
-        .mount(&server)
+        }))
         .await;
-    serve(
-        &server,
-        "PUT",
-        "/api/v4/users/me/teams/t1/channels/categories",
-        json!([]),
-    )
-    .await;
+    on(&server, "PUT", "users/me/teams/t1/channels/categories")
+        .answer(json!([]))
+        .await;
     let (sync, _changes) = connected(&server).await;
 
     // Already sorted that way: nothing is sent.
@@ -690,14 +534,7 @@ async fn a_category_sorts_as_its_sort_menu_picks() {
         category_id: "dms".into(),
         sorting: "alpha".into(),
     });
-    let mut sent = Vec::new();
-    for _ in 0..100 {
-        sent = category_requests(&server).await;
-        if !sent.is_empty() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    let sent = category_requests(&server, 1).await;
     assert_eq!(sent.len(), 1, "{sent:?}");
     let sorted = &sent[0].2[0];
     assert_eq!(sorted["id"], "dms");

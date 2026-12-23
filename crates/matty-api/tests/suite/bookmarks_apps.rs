@@ -2,7 +2,7 @@
 //! follow Mattermost's `ChannelBookmarkWithFileInfo` and the Apps plugin's
 //! `CallResponse`.
 
-use crate::common::{ok, on, serve};
+use crate::common::{made, on, refused};
 use matty_api::{
     ApiError, Client,
     models::{
@@ -11,7 +11,7 @@ use matty_api::{
     },
 };
 use serde_json::json;
-use wiremock::matchers::{body_json, query_param};
+use wiremock::matchers::body_json;
 use wiremock::{MockServer, ResponseTemplate};
 
 fn bookmark(id: &str, order: i64) -> serde_json::Value {
@@ -36,42 +36,32 @@ async fn bookmarks_round_trip() {
         "file": {"id": "f1", "name": "spec.pdf", "extension": "pdf", "size": 10,
                  "mime_type": "application/pdf"}
     });
-    serve(
-        &server,
-        "GET",
-        "/api/v4/channels/c1/bookmarks",
-        json!([bookmark("b1", 0), file]),
-    )
-    .await;
-    on("POST", "/api/v4/channels/c1/bookmarks")
+    on(&server, "GET", "channels/c1/bookmarks")
+        .answer(json!([bookmark("b1", 0), file]))
+        .await;
+    on(&server, "POST", "channels/c1/bookmarks")
         .and(body_json(json!({
             "channel_id": "c1", "display_name": "Docs", "type": "link",
             "link_url": "https://example.com/docs", "emoji": "book"
         })))
-        .respond_with(ResponseTemplate::new(201).set_body_json(bookmark("b3", 2)))
-        .expect(1)
-        .mount(&server)
+        .once(made(bookmark("b3", 2)))
         .await;
-    on("PATCH", "/api/v4/channels/c1/bookmarks/b1")
+    on(&server, "PATCH", "channels/c1/bookmarks/b1")
         .and(body_json(json!({"display_name": "Renamed"})))
-        .respond_with(ok(json!({
+        .once(json!({
             "updated": bookmark("b1", 0), "deleted": null
-        })))
-        .expect(1)
-        .mount(&server)
+        }))
         .await;
-    on("POST", "/api/v4/channels/c1/bookmarks/b1/sort_order")
+    on(&server, "POST", "channels/c1/bookmarks/b1/sort_order")
         .and(body_json(json!(1)))
-        .respond_with(ok(json!([bookmark("b2", 0), bookmark("b1", 1)])))
-        .expect(1)
-        .mount(&server)
+        .once(json!([bookmark("b2", 0), bookmark("b1", 1)]))
         .await;
-    on("DELETE", "/api/v4/channels/c1/bookmarks/b1")
-        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
-            "id": "api.context.permissions.app_error", "message": "You do not have the appropriate permissions.",
-            "status_code": 403
-        })))
-        .mount(&server)
+    on(&server, "DELETE", "channels/c1/bookmarks/b1")
+        .answer(refused(
+            403,
+            "api.context.permissions.app_error",
+            "You do not have the appropriate permissions.",
+        ))
         .await;
     let client = client(&server).await;
 
@@ -111,27 +101,26 @@ async fn bookmarks_round_trip() {
 #[tokio::test]
 async fn apps_bindings_and_calls_go_to_the_plugin() {
     let server = MockServer::start().await;
-    on("GET", "/plugins/com.mattermost.apps/api/v1/bindings")
-        .and(query_param("channel_id", "c1"))
-        .and(query_param("team_id", "t1"))
-        .and(query_param("user_agent", "desktop"))
-        .respond_with(ok(json!([{
-            "location": "/post_menu",
-            "bindings": [{"app_id": "hello", "location": "send", "label": "Send hello",
-                          "submit": {"path": "/send", "expand": {"post": "all"}}}]
-        }])))
-        .mount(&server)
-        .await;
-    on("POST", "/plugins/com.mattermost.apps/api/v1/call")
+    on(
+        &server,
+        "GET",
+        "/plugins/com.mattermost.apps/api/v1/bindings?channel_id=c1&team_id=t1&user_agent=desktop",
+    )
+    .answer(json!([{
+        "location": "/post_menu",
+        "bindings": [{"app_id": "hello", "location": "send", "label": "Send hello",
+                      "submit": {"path": "/send", "expand": {"post": "all"}}}]
+    }]))
+    .await;
+    on(&server, "POST", "/plugins/com.mattermost.apps/api/v1/call")
         .and(body_json(json!({
             "path": "/send", "expand": {"post": "all"},
             "context": {"app_id": "hello", "location": "/post_menu/send",
                         "user_agent": "desktop", "channel_id": "c1", "post_id": "p1"}
         })))
-        .respond_with(ok(json!({
+        .answer(json!({
             "type": "ok", "text": "Hello sent"
-        })))
-        .mount(&server)
+        }))
         .await;
     let client = client(&server).await;
     let bindings = client.app_bindings("c1", "t1").await.unwrap();
@@ -157,15 +146,15 @@ async fn apps_bindings_and_calls_go_to_the_plugin() {
 #[tokio::test]
 async fn a_server_without_apps_answers_not_found_and_errors_come_back_as_answers() {
     let server = MockServer::start().await;
-    on("GET", "/plugins/com.mattermost.apps/api/v1/bindings")
-        .respond_with(ResponseTemplate::new(404).set_body_string("404 page not found"))
-        .mount(&server)
-        .await;
-    on("POST", "/plugins/com.mattermost.apps/api/v1/call")
-        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
-            "id": "", "message": "The App is not reachable."
-        })))
-        .mount(&server)
+    on(
+        &server,
+        "GET",
+        "/plugins/com.mattermost.apps/api/v1/bindings",
+    )
+    .answer(ResponseTemplate::new(404).set_body_string("404 page not found"))
+    .await;
+    on(&server, "POST", "/plugins/com.mattermost.apps/api/v1/call")
+        .answer(refused(400, "", "The App is not reachable."))
         .await;
     let client = client(&server).await;
     let missing = client.app_bindings("c1", "t1").await.unwrap_err();

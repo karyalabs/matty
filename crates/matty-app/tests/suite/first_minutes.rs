@@ -4,7 +4,7 @@
 //! action passed. `docs/journeys/first-minutes.md` lists the same walk for a
 //! person.
 
-use crate::common::{self, Root, click_at, find, in_text_field, message, primary, settle};
+use crate::common::{self, Drive, primary};
 use std::time::Duration;
 
 use gpui_kit::{
@@ -15,36 +15,29 @@ use matty_app::actions::Platform;
 fn open(cx: &mut TestAppContext) -> VisualTestContext {
     let mut cx = common::main_window(cx, "1");
     cx.update(|window, _| window.activate_window());
-    settle(&mut cx);
+    cx.settle();
     cx
-}
-
-fn center(cx: &mut VisualTestContext, label: &str) -> Point<Pixels> {
-    find(cx, label)
-        .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
-        .bounds()
-        .center()
 }
 
 fn hover(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_move(at, None, Modifiers::none());
-    settle(cx);
+    cx.settle();
 }
 
 fn click(cx: &mut VisualTestContext, label: &str) {
-    let at = center(cx, label);
-    click_at(cx, at);
+    let at = cx.center(label);
+    cx.click_at(at);
 }
 
 /// The sidebar is in the window's layout (its resize handle is there), not
 /// hidden and not floating over the channel.
 fn pinned(cx: &mut VisualTestContext) -> bool {
-    find(cx, "Resize sidebar").is_some()
+    cx.find("Resize sidebar").is_some()
 }
 
 /// The sidebar's rows are on screen, pinned or peeking.
 fn listed(cx: &mut VisualTestContext) -> bool {
-    find(cx, "general, current destination").is_some()
+    cx.find("general, current destination").is_some()
 }
 
 /// The pointer far from the sidebar, its edge and the header.
@@ -56,7 +49,7 @@ const AWAY: Point<Pixels> = point(px(1200.), px(600.));
 fn navigation_stays_at_both_edges_when_the_sidebar_moves(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     let positions = |cx: &mut VisualTestContext| {
-        ["Toggle sidebar", "Back", "Forward"].map(|label| center(cx, label))
+        ["Toggle sidebar", "Back", "Forward"].map(|label| cx.center(label))
     };
     let pinned_positions = positions(&mut cx);
     let [toggle, back, forward] = pinned_positions;
@@ -65,19 +58,19 @@ fn navigation_stays_at_both_edges_when_the_sidebar_moves(cx: &mut TestAppContext
     assert_eq!(forward.x - back.x, px(30.));
     // macOS reserves space for the traffic lights only on the left.
     let right = px(matty_app::settings::SIDEBAR_DEFAULT);
-    let arrow = find(&mut cx, "Forward").unwrap();
+    let arrow = cx.find("Forward").unwrap();
     assert_eq!(right - arrow.bounds().right(), px(8.));
     click(&mut cx, "random");
-    click_at(&mut cx, back);
+    cx.click_at(back);
     assert!(listed(&mut cx));
-    click_at(&mut cx, toggle);
+    cx.click_at(toggle);
     hover(&mut cx, AWAY);
     assert_eq!(positions(&mut cx), pinned_positions);
-    click_at(&mut cx, forward);
+    cx.click_at(forward);
     hover(&mut cx, toggle);
     assert_eq!(positions(&mut cx), pinned_positions);
-    assert!(find(&mut cx, "random, current destination").is_some());
-    click_at(&mut cx, toggle);
+    assert!(cx.find("random, current destination").is_some());
+    cx.click_at(toggle);
     assert!(pinned(&mut cx));
     assert_eq!(positions(&mut cx), pinned_positions);
 }
@@ -97,12 +90,12 @@ fn the_button_that_hides_the_sidebar_brings_it_back(cx: &mut TestAppContext) {
 
     // Resting on the button peeks the sidebar, and the button stays
     // clear of it.
-    let toggle = center(&mut cx, "Toggle sidebar");
+    let toggle = cx.center("Toggle sidebar");
     hover(&mut cx, toggle);
     assert!(listed(&mut cx), "resting on the button peeks the sidebar");
     assert!(!pinned(&mut cx), "a peek floats; it does not pin");
-    let row = find(&mut cx, "general, current destination").unwrap();
-    let button = find(&mut cx, "Toggle sidebar").unwrap();
+    let row = cx.find("general, current destination").unwrap();
+    let button = cx.find("Toggle sidebar").unwrap();
     assert_eq!(
         button.bounds().center(),
         toggle,
@@ -114,26 +107,26 @@ fn the_button_that_hides_the_sidebar_brings_it_back(cx: &mut TestAppContext) {
     );
 
     // The click it was always meant to take.
-    click_at(&mut cx, toggle);
+    cx.click_at(toggle);
     assert!(pinned(&mut cx), "a click on the button pins the sidebar");
     assert!(listed(&mut cx));
 
     // Pinned, the button is still under the pointer (#906): a second click
     // hides the sidebar again instead of opening the server menu.
-    let docked = find(&mut cx, "Toggle sidebar").unwrap();
+    let docked = cx.find("Toggle sidebar").unwrap();
     assert!(
         docked.bounds().contains(&toggle),
         "the docked sidebar's toggle is where the pointer pinned it"
     );
     // On one line with Back and Forward, docked or hidden: on macOS the
     // docked toggle once sat 8 px above them in the traffic-light strip.
-    let back = center(&mut cx, "Back");
+    let back = cx.center("Back");
     let docked = docked.bounds().center();
     assert!(
         (docked.y - back.y).abs() <= px(1.) && (toggle.y - back.y).abs() <= px(1.),
         "Toggle sidebar ({docked:?} docked, {toggle:?} hidden) and Back ({back:?}) share a line"
     );
-    click_at(&mut cx, toggle);
+    cx.click_at(toggle);
     hover(&mut cx, AWAY);
     assert!(!pinned(&mut cx), "the second click hides the sidebar");
 }
@@ -145,16 +138,16 @@ fn a_peeked_sidebar_leaves_with_the_pointer_and_opens_what_is_clicked(cx: &mut T
     click(&mut cx, "Toggle sidebar");
     hover(&mut cx, AWAY);
 
-    let toggle = center(&mut cx, "Toggle sidebar");
+    let toggle = cx.center("Toggle sidebar");
     hover(&mut cx, toggle);
     // From the button down onto the sidebar: it stays.
-    let row = center(&mut cx, "random");
+    let row = cx.center("random");
     hover(&mut cx, row);
     assert!(listed(&mut cx), "the peek holds while the pointer is on it");
 
-    click_at(&mut cx, row);
+    cx.click_at(row);
     assert!(
-        find(&mut cx, "random, current destination").is_some() || !listed(&mut cx),
+        cx.find("random, current destination").is_some() || !listed(&mut cx),
         "the clicked channel opened"
     );
     hover(&mut cx, AWAY);
@@ -170,28 +163,23 @@ fn the_sidebar_keys_hide_and_show_it(cx: &mut TestAppContext) {
     let (b, shift_d) = (primary("b"), primary("shift-d"));
 
     cx.update(|window, cx| window.blur(cx));
-    settle(&mut cx);
-    cx.simulate_keystrokes(&b);
-    settle(&mut cx);
+    cx.settle();
+    cx.press_and_settle(&b);
     assert!(!pinned(&mut cx), "{b} hides the sidebar");
-    cx.simulate_keystrokes(&b);
-    settle(&mut cx);
+    cx.press_and_settle(&b);
     assert!(pinned(&mut cx), "{b} shows it again");
 
     // With the caret in the composer the key is Bold.
     cx.dispatch_action(matty_app::actions::FocusComposer);
-    settle(&mut cx);
-    assert!(in_text_field(&mut cx));
-    cx.simulate_keystrokes(&b);
-    settle(&mut cx);
+    cx.settle();
+    assert!(cx.in_text_field());
+    cx.press_and_settle(&b);
     assert!(pinned(&mut cx), "{b} is Bold while typing");
-    assert_eq!(message(&mut cx), "****");
+    assert_eq!(cx.message(), "****");
 
-    cx.simulate_keystrokes(&shift_d);
-    settle(&mut cx);
+    cx.press_and_settle(&shift_d);
     assert!(!pinned(&mut cx), "{shift_d} hides the sidebar while typing");
-    cx.simulate_keystrokes(&shift_d);
-    settle(&mut cx);
+    cx.press_and_settle(&shift_d);
     assert!(pinned(&mut cx), "{shift_d} shows it again");
 }
 
@@ -201,12 +189,11 @@ fn the_sidebar_keys_hide_and_show_it(cx: &mut TestAppContext) {
 fn typing_after_a_click_on_a_button_goes_to_the_composer(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     click(&mut cx, "Channel info");
-    assert!(!in_text_field(&mut cx), "the click left the composer");
+    assert!(!cx.in_text_field(), "the click left the composer");
 
-    cx.simulate_input("hi");
-    settle(&mut cx);
-    assert_eq!(message(&mut cx), "hi");
-    assert!(in_text_field(&mut cx), "and the caret is in the composer");
+    cx.write_and_settle("hi");
+    assert_eq!(cx.message(), "hi");
+    assert!(cx.in_text_field(), "and the caret is in the composer");
 }
 
 /// A click on the right pane leaves focus resting on the pane. Typing then
@@ -224,33 +211,30 @@ fn typing_after_a_click_on_the_right_pane_goes_to_the_composer_in_reach(cx: &mut
     };
     // An empty stretch of the pane's header, left of its Expand button.
     let header = |cx: &mut VisualTestContext| {
-        let expand = center(cx, "Expand");
+        let expand = cx.center("Expand");
         point(expand.x - px(120.), expand.y)
     };
 
     let mut cx = open(cx);
     click(&mut cx, "Channel info");
     let at = header(&mut cx);
-    click_at(&mut cx, at);
-    assert!(in_pane(&mut cx) && !in_text_field(&mut cx));
-    cx.simulate_input("hi");
-    settle(&mut cx);
-    assert_eq!(message(&mut cx), "hi", "beside a listing: the channel");
-    assert!(!in_pane(&mut cx) && in_text_field(&mut cx));
+    cx.click_at(at);
+    assert!(in_pane(&mut cx) && !cx.in_text_field());
+    cx.write_and_settle("hi");
+    assert_eq!(cx.message(), "hi", "beside a listing: the channel");
+    assert!(!in_pane(&mut cx) && cx.in_text_field());
 
     cx.simulate_keystrokes(&primary("a"));
-    cx.simulate_keystrokes("backspace shift-up");
-    settle(&mut cx);
+    cx.press_and_settle("backspace shift-up");
     let at = header(&mut cx);
-    click_at(&mut cx, at);
-    assert!(in_pane(&mut cx) && !in_text_field(&mut cx));
-    cx.simulate_input("ok");
-    settle(&mut cx);
+    cx.click_at(at);
+    assert!(in_pane(&mut cx) && !cx.in_text_field());
+    cx.write_and_settle("ok");
     assert!(
-        in_pane(&mut cx) && in_text_field(&mut cx),
+        in_pane(&mut cx) && cx.in_text_field(),
         "in a thread: its reply box"
     );
-    assert_eq!(message(&mut cx), "", "and not the channel's composer");
+    assert_eq!(cx.message(), "", "and not the channel's composer");
 }
 
 /// The right pane's Expand button and its shortcut did nothing.
@@ -258,40 +242,35 @@ fn typing_after_a_click_on_the_right_pane_goes_to_the_composer_in_reach(cx: &mut
 fn the_right_pane_expands_over_the_channel_and_back(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     let destinations = |cx: &mut VisualTestContext| {
-        ["Recent mentions", "Saved messages"].map(|label| center(cx, label))
+        ["Recent mentions", "Saved messages"].map(|label| cx.center(label))
     };
     let original = destinations(&mut cx);
     click(&mut cx, "Channel info");
-    assert!(find(&mut cx, "Message").is_some());
+    assert!(cx.find("Message").is_some());
     assert_eq!(destinations(&mut cx), original);
 
-    let expand = center(&mut cx, "Expand");
-    click_at(&mut cx, expand);
+    let expand = cx.center("Expand");
+    cx.click_at(expand);
     assert!(
-        find(&mut cx, "Message").is_none(),
+        cx.find("Message").is_none(),
         "the pane takes the channel's place"
     );
     assert_eq!(
-        center(&mut cx, "Collapse"),
+        cx.center("Collapse"),
         expand,
         "Collapse is where Expand was, so a second click undoes the first"
     );
     assert_eq!(destinations(&mut cx), original);
     click(&mut cx, "Collapse");
-    assert!(find(&mut cx, "Message").is_some(), "and gives it back");
+    assert!(cx.find("Message").is_some(), "and gives it back");
 
     // Shift with the period key arrives as ">" without Shift on macOS and
     // Linux, and as ">" with Shift in a browser.
     for keys in [primary(">"), primary("shift->")] {
-        cx.simulate_keystrokes(&keys);
-        settle(&mut cx);
-        assert!(
-            find(&mut cx, "Message").is_none(),
-            "{keys} expands the pane"
-        );
-        cx.simulate_keystrokes(&keys);
-        settle(&mut cx);
-        assert!(find(&mut cx, "Message").is_some(), "{keys} collapses it");
+        cx.press_and_settle(&keys);
+        assert!(cx.find("Message").is_none(), "{keys} expands the pane");
+        cx.press_and_settle(&keys);
+        assert!(cx.find("Message").is_some(), "{keys} collapses it");
     }
 }
 
@@ -300,22 +279,19 @@ fn the_right_pane_expands_over_the_channel_and_back(cx: &mut TestAppContext) {
 fn opening_a_thread_to_reply_focuses_the_reply_box(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     cx.dispatch_action(matty_app::actions::FocusComposer);
-    settle(&mut cx);
+    cx.settle();
     // A post added after startup is absent from the original fixtures.
     cx.simulate_input("A new conversation");
-    cx.simulate_keystrokes("enter");
-    settle(&mut cx);
-    cx.simulate_keystrokes("shift-up");
-    settle(&mut cx);
+    cx.press_and_settle("enter");
+    cx.press_and_settle("shift-up");
     let stack = cx.update(|window, _| window.context_stack());
     let has = |name: &str| stack.iter().any(|context| context.contains(name));
     assert!(
         has(matty_app::actions::RIGHT_PANE) && has("Input"),
         "focus is not in the reply box: {stack:?}"
     );
-    cx.simulate_input("on it");
-    settle(&mut cx);
-    assert_eq!(message(&mut cx), "", "the channel's composer is untouched");
+    cx.write_and_settle("on it");
+    assert_eq!(cx.message(), "", "the channel's composer is untouched");
 }
 
 /// The text of every message box with text in it: an edit shows its
@@ -343,32 +319,25 @@ fn up_in_an_empty_reply_box_edits_my_latest_reply(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     click(&mut cx, "Message");
     cx.simulate_input("A thread to reply in");
-    cx.simulate_keystrokes("enter");
-    settle(&mut cx);
+    cx.press_and_settle("enter");
     // Shift+Up opens the thread of the latest message, caret in its reply box.
-    cx.simulate_keystrokes("shift-up");
-    settle(&mut cx);
-    cx.simulate_keystrokes("up");
-    settle(&mut cx);
+    cx.press_and_settle("shift-up");
+    cx.press_and_settle("up");
     assert!(message_texts(&mut cx).is_empty(), "only the root is mine");
     for reply in ["First reply", "Second reply"] {
         cx.simulate_input(reply);
-        cx.simulate_keystrokes("enter");
-        settle(&mut cx);
+        cx.press_and_settle("enter");
     }
-    cx.simulate_keystrokes("up");
-    settle(&mut cx);
+    cx.press_and_settle("up");
     assert_eq!(
         message_texts(&mut cx),
         ["Second reply"],
         "Up edits the latest reply"
     );
-    cx.simulate_keystrokes("escape");
-    settle(&mut cx);
+    cx.press_and_settle("escape");
     assert!(message_texts(&mut cx).is_empty(), "Escape leaves the edit");
     cx.simulate_input("not yet");
-    cx.simulate_keystrokes("up");
-    settle(&mut cx);
+    cx.press_and_settle("up");
     assert!(
         !message_texts(&mut cx).contains(&"Second reply".to_owned()),
         "with text typed, Up stays in it"
@@ -384,7 +353,7 @@ fn up_in_a_threads_reply_box_edits_my_latest_reply(cx: &mut TestAppContext) {
     use gpui_kit::test::TestQueryExt as _;
     let mut cx = open(cx);
     click(&mut cx, "Threads");
-    settle(&mut cx);
+    cx.settle();
     let rows = cx.update(|window, _| window.find_all_by_label("Thread options").len());
     assert!(rows >= 2, "threads are listed");
     let mut edited = None;
@@ -396,18 +365,17 @@ fn up_in_a_threads_reply_box_edits_my_latest_reply(cx: &mut TestAppContext) {
                 .center()
                 - point(px(160.), px(0.))
         });
-        click_at(&mut cx, at);
-        settle(&mut cx);
+        cx.click_at(at);
+        cx.settle();
         // The first is the header's options, which opens no thread.
-        if find(&mut cx, "Message").is_none() {
+        if cx.find("Message").is_none() {
             continue;
         }
         click(&mut cx, "Message");
         if !message_texts(&mut cx).is_empty() {
             continue; // a draft: Up is the text's
         }
-        cx.simulate_keystrokes("up");
-        settle(&mut cx);
+        cx.press_and_settle("up");
         let texts = message_texts(&mut cx);
         if !texts.is_empty() {
             edited = Some(texts);
@@ -422,37 +390,23 @@ fn up_in_a_threads_reply_box_edits_my_latest_reply(cx: &mut TestAppContext) {
 /// by its shortcut and by its toolbar button (#906).
 #[gpui_kit::test]
 fn a_reply_previews_like_a_message(cx: &mut TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let mut main = None;
-    let window = cx.add_window(|window, cx| {
-        let view = matty_app::test_support::main_window(window, cx);
-        main = Some(view.clone());
-        Root(view)
-    });
-    let main = main.unwrap();
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let (view, mut cx) = common::main_view(cx, "1");
+    let main = view;
     cx.update(|window, _| window.activate_window());
-    settle(&mut cx);
+    cx.settle();
     let shown = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| matty_app::test_support::reply_previewed(&main, cx))
     };
 
     cx.dispatch_action(matty_app::actions::FocusComposer);
-    settle(&mut cx);
-    cx.simulate_keystrokes("shift-up");
-    settle(&mut cx);
-    cx.simulate_input("**hi**");
-    settle(&mut cx);
+    cx.settle();
+    cx.press_and_settle("shift-up");
+    cx.write_and_settle("**hi**");
     assert!(!shown(&mut cx));
 
-    cx.simulate_keystrokes(&primary("alt-p"));
-    settle(&mut cx);
+    cx.press_and_settle(&primary("alt-p"));
     assert!(shown(&mut cx), "the shortcut previews the reply");
-    assert!(
-        in_text_field(&mut cx),
-        "with the caret still in the reply box"
-    );
+    assert!(cx.in_text_field(), "with the caret still in the reply box");
 
     // The reply box's own Preview button, right of the channel's.
     let button = cx.update(|window, _| {
@@ -465,7 +419,7 @@ fn a_reply_previews_like_a_message(cx: &mut TestAppContext) {
             .max_by(|a, b| f32::from(a.x).total_cmp(&f32::from(b.x)))
             .expect("a Preview button")
     });
-    click_at(&mut cx, button);
+    cx.click_at(button);
     assert!(!shown(&mut cx), "the button turns it off");
 }
 
@@ -475,34 +429,25 @@ fn a_reply_previews_like_a_message(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_command_palette_runs_a_command_and_returns_to_the_composer(cx: &mut TestAppContext) {
     let mut cx = open(cx);
-    cx.simulate_input("hi");
-    settle(&mut cx);
+    cx.write_and_settle("hi");
     assert!(pinned(&mut cx));
 
     let palette = primary("shift-p");
-    cx.simulate_keystrokes(&palette);
-    settle(&mut cx);
-    cx.simulate_keystrokes(&palette);
-    settle(&mut cx);
+    cx.press_and_settle(&palette);
+    cx.press_and_settle(&palette);
     // The field takes focus on a frame a test window never asks for.
     click(&mut cx, "Search commands");
     assert!(
-        find(&mut cx, "Mark channel read").is_none(),
+        cx.find("Mark channel read").is_none(),
         "Escape's rows stay out"
     );
-    cx.simulate_input("toggle side");
-    settle(&mut cx);
-    cx.simulate_keystrokes("enter");
-    settle(&mut cx);
+    cx.write_and_settle("toggle side");
+    cx.press_and_settle("enter");
     assert!(!pinned(&mut cx), "the sidebar is hidden");
-    assert!(
-        find(&mut cx, "Search commands").is_none(),
-        "the palette closed"
-    );
+    assert!(cx.find("Search commands").is_none(), "the palette closed");
 
-    cx.simulate_input("!");
-    settle(&mut cx);
-    assert_eq!(message(&mut cx), "hi!");
+    cx.write_and_settle("!");
+    assert_eq!(cx.message(), "hi!");
 }
 
 /// Cmd/Ctrl+Alt+F opens find in channel; typing finds, Enter steps to the
@@ -515,33 +460,22 @@ fn find_in_channel_opens_finds_and_closes_with_the_keyboard(cx: &mut TestAppCont
         Platform::MacOs => "cmd-alt-f",
         Platform::Other => "ctrl-alt-f",
     };
-    cx.simulate_keystrokes(keys);
-    settle(&mut cx);
+    cx.press_and_settle(keys);
     assert!(find_open(&mut cx), "the find bar opened");
     // The field takes focus on a frame a test window never asks for.
     click(&mut cx, "Find in this channel");
-    cx.simulate_input("design");
-    settle(&mut cx);
-    assert!(
-        find(&mut cx, "1 of 2").is_some(),
-        "two matches, the newest shown"
-    );
-    cx.simulate_keystrokes("enter");
-    settle(&mut cx);
-    assert!(
-        find(&mut cx, "2 of 2").is_some(),
-        "Enter went to the older one"
-    );
-    cx.simulate_keystrokes("escape");
-    settle(&mut cx);
+    cx.write_and_settle("design");
+    assert!(cx.find("1 of 2").is_some(), "two matches, the newest shown");
+    cx.press_and_settle("enter");
+    assert!(cx.find("2 of 2").is_some(), "Enter went to the older one");
+    cx.press_and_settle("escape");
     assert!(!find_open(&mut cx), "Escape closed it");
-    cx.simulate_input("hi");
-    settle(&mut cx);
-    assert_eq!(message(&mut cx), "hi");
+    cx.write_and_settle("hi");
+    assert_eq!(cx.message(), "hi");
 }
 
 fn find_open(cx: &mut VisualTestContext) -> bool {
-    find(cx, "Find in this channel").is_some()
+    cx.find("Find in this channel").is_some()
 }
 
 /// The composer's saved replies menu puts a reply at the cursor, and
@@ -555,15 +489,14 @@ fn a_saved_reply_goes_into_the_composer_and_a_draft_can_be_saved(cx: &mut TestAp
     };
     replies(&mut cx);
     click(&mut cx, "Thanks, I'm on it!");
-    assert_eq!(message(&mut cx), "Thanks, I'm on it!");
+    assert_eq!(cx.message(), "Thanks, I'm on it!");
 
-    cx.simulate_input(" Back at 3.");
-    settle(&mut cx);
+    cx.write_and_settle(" Back at 3.");
     replies(&mut cx);
     click(&mut cx, "Save message as a reply");
     replies(&mut cx);
     assert!(
-        find(&mut cx, "Thanks, I'm on it! Back at 3.").is_some(),
+        cx.find("Thanks, I'm on it! Back at 3.").is_some(),
         "the draft is a saved reply now"
     );
 }
@@ -572,50 +505,45 @@ fn a_saved_reply_goes_into_the_composer_and_a_draft_can_be_saved(cx: &mut TestAp
 fn a_sent_preview_message_survives_a_channel_switch(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     click(&mut cx, "Message");
-    cx.simulate_input("Review the mockups today");
-    settle(&mut cx);
+    cx.write_and_settle("Review the mockups today");
     click(&mut cx, "Send");
-    assert!(message(&mut cx).is_empty());
+    assert!(cx.message().is_empty());
     click(&mut cx, "random");
     click(&mut cx, "general");
-    cx.simulate_keystrokes(match Platform::current() {
+    cx.press_and_settle(match Platform::current() {
         Platform::MacOs => "cmd-alt-f",
         Platform::Other => "ctrl-alt-f",
     });
-    settle(&mut cx);
     click(&mut cx, "Find in this channel");
-    cx.simulate_input("Review the mockups today");
-    settle(&mut cx);
-    assert!(find(&mut cx, "1 of 1").is_some());
+    cx.write_and_settle("Review the mockups today");
+    assert!(cx.find("1 of 1").is_some());
 }
 
 #[gpui_kit::test]
 fn preview_drafts_include_new_messages_and_remove_deleted_ones(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     click(&mut cx, "Message");
-    cx.simulate_input("An unsent message");
-    settle(&mut cx);
+    cx.write_and_settle("An unsent message");
     click(&mut cx, "Drafts");
-    assert!(find(&mut cx, "Drafts (3)").is_some());
+    assert!(cx.find("Drafts (3)").is_some());
     click(&mut cx, "Draft options");
     click(&mut cx, "Delete");
     click(&mut cx, "Yes, delete");
     click(&mut cx, "general");
-    assert!(message(&mut cx).is_empty());
+    assert!(cx.message().is_empty());
 }
 
 #[gpui_kit::test]
 fn send_stays_clickable_beside_saved_in_a_narrow_window(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     cx.simulate_resize(gpui_kit::size(px(960.), px(680.)));
-    settle(&mut cx);
+    cx.settle();
     click(&mut cx, "Message");
-    cx.simulate_input("Check the layout");
-    settle(&mut cx);
+    cx.write_and_settle("Check the layout");
     click(&mut cx, "Saved messages");
-    assert_eq!(message(&mut cx), "Check the layout");
+    assert_eq!(cx.message(), "Check the layout");
     click(&mut cx, "Send");
-    assert_eq!(message(&mut cx), "");
+    assert_eq!(cx.message(), "");
 }
 
 #[gpui_kit::test]
@@ -623,34 +551,32 @@ fn hovering_my_message_keeps_the_transcript_still(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     // Arya's saved post sits immediately above Priya's message.
     let positions =
-        |cx: &mut VisualTestContext| ["Arya, online", "Priya Nair"].map(|label| center(cx, label));
+        |cx: &mut VisualTestContext| ["Arya, online", "Priya Nair"].map(|label| cx.center(label));
     let before = positions(&mut cx);
     hover(&mut cx, before[0] + point(px(180.), px(0.)));
-    assert!(find(&mut cx, "Unsave").is_some());
+    assert!(cx.find("Unsave").is_some());
     assert_eq!(positions(&mut cx), before);
     hover(&mut cx, AWAY);
-    assert!(find(&mut cx, "Unsave").is_none());
+    assert!(cx.find("Unsave").is_none());
     assert_eq!(positions(&mut cx), before);
 }
 
 #[gpui_kit::test]
 fn my_messages_runs_a_search_and_clear_returns_to_the_field(cx: &mut TestAppContext) {
     let mut cx = open(cx);
-    cx.simulate_keystrokes(&primary("shift-f"));
-    settle(&mut cx);
+    cx.press_and_settle(&primary("shift-f"));
     click(&mut cx, "My messages");
     assert_eq!(
-        find(&mut cx, "Search messages")
+        cx.find("Search messages")
             .and_then(|field| field.value().map(str::to_owned))
             .as_deref(),
         Some("from:arya")
     );
     click(&mut cx, "Clear search");
-    assert!(find(&mut cx, "My messages").is_some());
-    cx.simulate_input("design");
-    settle(&mut cx);
+    assert!(cx.find("My messages").is_some());
+    cx.write_and_settle("design");
     assert_eq!(
-        find(&mut cx, "Search messages")
+        cx.find("Search messages")
             .and_then(|field| field.value().map(str::to_owned))
             .as_deref(),
         Some("design")
@@ -700,7 +626,7 @@ fn click_editing(cx: &mut VisualTestContext) {
                 .map(|element| element.bounds().center())
         })
         .expect("a message is being edited");
-    click_at(cx, at);
+    cx.click_at(at);
 }
 
 /// The post Undo is offered beside, after an edit.
@@ -718,54 +644,46 @@ fn undo_offered(cx: &mut VisualTestContext) -> Option<gpui_kit::SharedString> {
 fn an_edit_offers_undo_beside_the_message(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     click(&mut cx, "Message");
-    cx.simulate_keystrokes("up");
-    settle(&mut cx);
+    cx.press_and_settle("up");
     let original = editing(&mut cx).expect("Up edits the last message");
     click_editing(&mut cx);
     cx.simulate_keystrokes(&primary("a"));
     cx.simulate_input("Moved to Thursday");
-    cx.simulate_keystrokes("enter");
-    settle(&mut cx);
+    cx.press_and_settle("enter");
     assert!(editing(&mut cx).is_none(), "Enter saved the edit");
-    assert!(find(&mut cx, "Message edited").is_none(), "no toast");
+    assert!(cx.find("Message edited").is_none(), "no toast");
     assert!(undo_offered(&mut cx).is_some(), "Undo is offered");
     let keys = matty_app::actions::shortcut_for("Undo edit").unwrap();
     let notice = format!("Message edited. {keys} in the empty message box undoes it.");
-    assert!(find(&mut cx, &notice).is_some(), "a screen reader hears it");
+    assert!(cx.find(&notice).is_some(), "a screen reader hears it");
     click(&mut cx, "Message");
-    cx.simulate_keystrokes(&primary("z"));
-    settle(&mut cx);
+    cx.press_and_settle(&primary("z"));
     assert!(undo_offered(&mut cx).is_none(), "Undo is used once");
-    assert!(find(&mut cx, &notice).is_none());
+    assert!(cx.find(&notice).is_none());
     click(&mut cx, "Message");
-    cx.simulate_keystrokes("up");
-    settle(&mut cx);
+    cx.press_and_settle("up");
     assert_eq!(editing(&mut cx), Some(original), "the old text is back");
 
     click_editing(&mut cx);
     cx.simulate_keystrokes(&primary("a"));
     cx.simulate_input("Moved to Friday");
-    cx.simulate_keystrokes("enter");
-    settle(&mut cx);
+    cx.press_and_settle("enter");
     assert!(undo_offered(&mut cx).is_some());
     cx.executor()
         .advance_clock(matty_app::edit_undo::SHOWN_FOR + Duration::from_secs(1));
-    settle(&mut cx);
+    cx.settle();
     assert!(undo_offered(&mut cx).is_none(), "Undo goes by itself");
 
     // Sending a message is moving on.
-    cx.simulate_keystrokes("up");
-    settle(&mut cx);
+    cx.press_and_settle("up");
     click_editing(&mut cx);
     cx.simulate_keystrokes(&primary("a"));
     cx.simulate_input("Moved to Monday");
-    cx.simulate_keystrokes("enter");
-    settle(&mut cx);
+    cx.press_and_settle("enter");
     assert!(undo_offered(&mut cx).is_some());
     click(&mut cx, "Message");
     cx.simulate_input("See you then");
-    cx.simulate_keystrokes("enter");
-    settle(&mut cx);
+    cx.press_and_settle("enter");
     assert!(undo_offered(&mut cx).is_none(), "sending takes Undo away");
 }
 
@@ -776,19 +694,16 @@ fn an_edit_offers_undo_beside_the_message(cx: &mut TestAppContext) {
 fn an_edit_in_a_pop_out_takes_the_main_windows_undo_away(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     click(&mut cx, "Message");
-    cx.simulate_keystrokes("up");
-    settle(&mut cx);
+    cx.press_and_settle("up");
     click_editing(&mut cx);
     cx.simulate_keystrokes(&primary("a"));
     cx.simulate_input("Moved to Thursday");
-    cx.simulate_keystrokes("enter");
-    settle(&mut cx);
+    cx.press_and_settle("enter");
     assert!(undo_offered(&mut cx).is_some(), "A to B offers Undo");
 
     let before = cx.update(|_, cx| cx.windows());
     click(&mut cx, "Message");
-    cx.simulate_keystrokes(&primary("shift-o"));
-    settle(&mut cx);
+    cx.press_and_settle(&primary("shift-o"));
     let popped = cx
         .update(|_, cx| cx.windows())
         .into_iter()
@@ -796,15 +711,15 @@ fn an_edit_in_a_pop_out_takes_the_main_windows_undo_away(cx: &mut TestAppContext
         .expect("the channel popped out");
     let mut pop = VisualTestContext::from_window(popped, &cx.cx);
     pop.update(|window, _| window.activate_window());
-    settle(&mut pop);
+    pop.settle();
     click(&mut pop, "Message");
     pop.simulate_keystrokes("up");
-    settle(&mut pop);
+    pop.settle();
     click_editing(&mut pop);
     pop.simulate_keystrokes(&primary("a"));
     pop.simulate_input("Moved to Friday");
     pop.simulate_keystrokes("enter");
-    settle(&mut pop);
+    pop.settle();
     assert!(
         undo_offered(&mut cx).is_none(),
         "B to C in the pop-out takes Undo away"
@@ -812,30 +727,13 @@ fn an_edit_in_a_pop_out_takes_the_main_windows_undo_away(cx: &mut TestAppContext
 
     cx.update(|window, _| window.activate_window());
     click(&mut cx, "Message");
-    cx.simulate_keystrokes(&primary("z"));
-    settle(&mut cx);
-    cx.simulate_keystrokes("up");
-    settle(&mut cx);
+    cx.press_and_settle(&primary("z"));
+    cx.press_and_settle("up");
     assert_eq!(
         editing(&mut cx).as_deref(),
         Some("Moved to Thursday"),
         "Ctrl/Cmd+Z put nothing back"
     );
-}
-
-/// The last control labelled `label`: a dialog draws over the window, after
-/// it.
-fn last(cx: &mut VisualTestContext, label: &str) -> Point<Pixels> {
-    use gpui_kit::test::TestQueryExt as _;
-    cx.update(|window, _| {
-        window
-            .elements()
-            .into_iter()
-            .rev()
-            .find(|element| element.label() == Some(label))
-            .map(|element| element.bounds().center())
-    })
-    .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
 }
 
 /// Settings is a panel over the window, not a window of its own: Ctrl+,
@@ -846,44 +744,40 @@ fn last(cx: &mut VisualTestContext, label: &str) -> Point<Pixels> {
 fn settings_opens_over_the_window_and_closes_like_a_dialog(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     cx.simulate_resize(gpui_kit::size(px(1200.), px(800.)));
-    settle(&mut cx);
+    cx.settle();
     let windows = cx.update(|_, cx| cx.windows().len());
     let open_settings = |cx: &mut VisualTestContext| {
         click(cx, "Message");
-        cx.simulate_keystrokes(&primary(","));
-        settle(cx);
-        assert!(find(cx, "Search settings").is_some(), "Settings opened");
+        cx.press_and_settle(&primary(","));
+        assert!(cx.find("Search settings").is_some(), "Settings opened");
     };
-    let shown = |cx: &mut VisualTestContext| find(cx, "Search settings").is_some();
+    let shown = |cx: &mut VisualTestContext| cx.find("Search settings").is_some();
 
     open_settings(&mut cx);
     assert_eq!(cx.update(|_, cx| cx.windows().len()), windows);
     // The sections sit beside the page at this size, not behind a menu.
-    assert!(find(&mut cx, "Appearance").is_some());
+    assert!(cx.find("Appearance").is_some());
     cx.simulate_keystrokes(&primary("f"));
-    cx.simulate_input("theme");
-    settle(&mut cx);
+    cx.write_and_settle("theme");
     assert_eq!(
-        find(&mut cx, "Search settings")
+        cx.find("Search settings")
             .and_then(|field| field.value().map(str::to_owned))
             .as_deref(),
         Some("theme")
     );
-    cx.simulate_keystrokes("escape");
-    settle(&mut cx);
+    cx.press_and_settle("escape");
     assert!(shown(&mut cx), "the first Esc clears the search");
-    cx.simulate_keystrokes("escape");
-    settle(&mut cx);
+    cx.press_and_settle("escape");
     assert!(!shown(&mut cx), "the second closes Settings");
-    assert!(in_text_field(&mut cx), "the caret is back in the composer");
+    assert!(cx.in_text_field(), "the caret is back in the composer");
 
     open_settings(&mut cx);
-    click_at(&mut cx, point(px(30.), px(400.)));
+    cx.click_at(point(px(30.), px(400.)));
     assert!(!shown(&mut cx), "a click beside the panel closes it");
 
     open_settings(&mut cx);
-    let close = last(&mut cx, "Close");
-    click_at(&mut cx, close);
+    let close = cx.last("Close");
+    cx.click_at(close);
     assert!(!shown(&mut cx), "its close button closes it");
 }
 
@@ -904,19 +798,19 @@ fn dismissing_emoji_over_a_reply_footer_only_closes_the_picker(cx: &mut TestAppC
             .center()
     });
     click(&mut cx, "Emoji");
-    assert!(find(&mut cx, ":grinning:").is_some());
-    click_at(&mut cx, footer);
-    assert!(find(&mut cx, ":grinning:").is_none());
-    assert!(find(&mut cx, "Expand").is_none());
-    click_at(&mut cx, footer);
-    assert!(find(&mut cx, "Expand").is_some());
+    assert!(cx.find(":grinning:").is_some());
+    cx.click_at(footer);
+    assert!(cx.find(":grinning:").is_none());
+    assert!(cx.find("Expand").is_none());
+    cx.click_at(footer);
+    assert!(cx.find("Expand").is_some());
 }
 
 fn right_click_at(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_move(at, None, Modifiers::none());
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
-    settle(cx);
+    cx.settle();
 }
 
 fn copied_image(cx: &mut VisualTestContext) -> bool {
@@ -935,18 +829,17 @@ fn a_right_click_in_the_image_viewer_copies_the_image(cx: &mut TestAppContext) {
     // The newest message, Lena's, has the pictures: select it from the
     // composer and open its images.
     click(&mut cx, "Message");
-    cx.simulate_keystrokes("shift-tab enter");
-    settle(&mut cx);
-    assert!(find(&mut cx, "Close").is_some(), "the viewer opened");
+    cx.press_and_settle("shift-tab enter");
+    assert!(cx.find("Close").is_some(), "the viewer opened");
     let viewport = cx.update(|window, _| window.viewport_size());
     right_click_at(&mut cx, point(viewport.width / 2., viewport.height / 2.));
-    let copy = last(&mut cx, "Copy image");
-    click_at(&mut cx, copy);
+    let copy = cx.last("Copy image");
+    cx.click_at(copy);
     assert!(
         copied_image(&mut cx),
         "Copy image put the picture on the clipboard"
     );
-    assert!(find(&mut cx, "Close").is_some(), "the viewer stays open");
+    assert!(cx.find("Close").is_some(), "the viewer stays open");
 }
 
 /// The viewer opened from the keyboard has the picture focused: Shift+F10
@@ -956,34 +849,22 @@ fn a_right_click_in_the_image_viewer_copies_the_image(cx: &mut TestAppContext) {
 fn the_image_viewers_menu_opens_from_the_keyboard(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     click(&mut cx, "Message");
-    cx.simulate_keystrokes("shift-tab enter");
-    settle(&mut cx);
-    assert!(find(&mut cx, "Close").is_some(), "the viewer opened");
-    cx.simulate_keystrokes("shift-f10");
-    settle(&mut cx);
+    cx.press_and_settle("shift-tab enter");
+    assert!(cx.find("Close").is_some(), "the viewer opened");
+    cx.press_and_settle("shift-f10");
     assert!(
-        find(&mut cx, "Copy image").is_some(),
+        cx.find("Copy image").is_some(),
         "Shift+F10 offers Copy image"
     );
-    cx.simulate_keystrokes("escape");
-    settle(&mut cx);
-    assert!(
-        find(&mut cx, "Copy image").is_none(),
-        "Escape closes the menu"
-    );
-    assert!(
-        find(&mut cx, "Close").is_some(),
-        "and leaves the viewer open"
-    );
-    cx.simulate_keystrokes("shift-f10");
-    settle(&mut cx);
-    cx.simulate_keystrokes("enter");
-    settle(&mut cx);
+    cx.press_and_settle("escape");
+    assert!(cx.find("Copy image").is_none(), "Escape closes the menu");
+    assert!(cx.find("Close").is_some(), "and leaves the viewer open");
+    cx.press_and_settle("shift-f10");
+    cx.press_and_settle("enter");
     assert!(
         copied_image(&mut cx),
         "Copy image put the picture on the clipboard"
     );
-    cx.simulate_keystrokes("escape");
-    settle(&mut cx);
-    assert!(find(&mut cx, "Close").is_none(), "Escape closes the viewer");
+    cx.press_and_settle("escape");
+    assert!(cx.find("Close").is_none(), "Escape closes the viewer");
 }

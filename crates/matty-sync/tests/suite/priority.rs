@@ -6,27 +6,28 @@ use std::time::Duration;
 use matty_api::models::{PostPriority, ScheduledPost};
 use matty_sync::{ChangeSet, Command, CommandError};
 use serde_json::json;
+use wiremock::MockServer;
 use wiremock::matchers::body_partial_json;
-use wiremock::{MockServer, ResponseTemplate};
 
-use crate::common::{self, ME, connected, next, ok, on, requested, server};
+use crate::common::{
+    self, ME, asked, connected, made, next, on, refused, request, server, until, wait_for,
+};
 
 /// Mounts `p1` in c1, from someone else, asking for acknowledgements.
 async fn with_urgent_post(server: &MockServer) {
     on(
+        server,
         "GET",
-        format!("/api/v4/users/{ME}/channels/c1/posts/unread"),
+        format!("users/{ME}/channels/c1/posts/unread"),
     )
-    .respond_with(ok(json!({
+    .instead(json!({
         "order": ["p1"],
         "posts": {"p1": {
             "id": "p1", "channel_id": "c1", "user_id": "u2", "create_at": 10,
             "message": "@me the deploy is broken",
             "metadata": {"priority": {"priority": "urgent", "requested_ack": true}}
         }}
-    })))
-    .with_priority(1)
-    .mount(server)
+    }))
     .await;
 }
 
@@ -46,18 +47,16 @@ fn acks(change: &ChangeSet) -> Option<Vec<String>> {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_urgent_post_asking_for_acknowledgement_is_sent_with_its_priority() {
     let server = server().await;
-    on("POST", "/api/v4/posts")
+    on(&server, "POST", "posts")
         .and(body_partial_json(json!({
             "message": "all hands",
             "metadata": {"priority": {"priority": "urgent", "requested_ack": true}}
         })))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+        .once(made(json!({
             "id": "server1", "channel_id": "c1", "user_id": ME, "create_at": 100,
             "message": "all hands", "pending_post_id": "me:1",
             "metadata": {"priority": {"priority": "urgent", "requested_ack": true}}
         })))
-        .expect(1)
-        .mount(&server)
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(Command::SendPost {
@@ -76,36 +75,26 @@ async fn an_urgent_post_asking_for_acknowledgement_is_sent_with_its_priority() {
         })),
     });
     // The optimistic row shows the label at once, before the server answers.
-    let ChangeSet::Posts { posts, .. } = next(
-        &changes,
-        |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.iter().any(|p| p.id == "me:1")),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let posts = wait_for!(
+        changes, ChangeSet::Posts { posts, .. }
+            if posts.iter().any(|p| p.id == "me:1") => posts
+    );
     let optimistic = posts.iter().find(|p| p.id == "me:1").unwrap();
     assert!(optimistic.metadata.priority.as_ref().unwrap().is_urgent());
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.iter().any(|p| p.id == "server1")),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.iter().any(|p| p.id == "server1"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_burn_on_read_message_is_sent_with_its_type() {
     let server = server().await;
-    on("POST", "/api/v4/posts")
+    on(&server, "POST", "posts")
         .and(body_partial_json(
             json!({"message": "the code is 4417", "type": "burn_on_read"}),
         ))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+        .once(made(json!({
             "id": "server1", "channel_id": "c1", "user_id": ME, "create_at": 100,
             "message": "the code is 4417", "pending_post_id": "me:1", "type": "burn_on_read"
         })))
-        .expect(1)
-        .mount(&server)
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(Command::SendPost {
@@ -120,35 +109,25 @@ async fn a_burn_on_read_message_is_sent_with_its_type() {
         priority: None,
     });
     // The optimistic row is burn-on-read from the start.
-    let ChangeSet::Posts { posts, .. } = next(
-        &changes,
-        |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.iter().any(|p| p.id == "me:1")),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let posts = wait_for!(
+        changes, ChangeSet::Posts { posts, .. }
+            if posts.iter().any(|p| p.id == "me:1") => posts
+    );
     assert_eq!(
         posts.iter().find(|p| p.id == "me:1").unwrap().kind,
         "burn_on_read"
     );
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.iter().any(|p| p.id == "server1")),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.iter().any(|p| p.id == "server1"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn acknowledging_shows_at_once_and_reaches_the_server() {
     let server = server().await;
     with_urgent_post(&server).await;
-    on("POST", format!("/api/v4/users/{ME}/posts/p1/ack"))
-        .respond_with(ok(json!({
+    on(&server, "POST", format!("users/{ME}/posts/p1/ack"))
+        .once(json!({
             "user_id": ME, "post_id": "p1", "acknowledged_at": 500
-        })))
-        .expect(1)
-        .mount(&server)
+        }))
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(Command::Acknowledge {
@@ -156,31 +135,24 @@ async fn acknowledging_shows_at_once_and_reaches_the_server() {
         acknowledged: true,
     });
     next(&changes, |c| acks(c) == Some(vec![ME.to_owned()])).await;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !requested(&server).await.iter().any(|p| p.ends_with("/ack")) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
+    assert!(until(async || asked(&server, "/ack").await).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_acknowledgement_is_undone() {
     let server = server().await;
     with_urgent_post(&server).await;
-    on("DELETE", format!("/api/v4/users/{ME}/posts/p1/ack"))
-        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
-            "id": "api.post.acknowledge_post.expired", "message": "Too late.",
-            "status_code": 403
-        })))
-        .mount(&server)
+    on(&server, "DELETE", format!("users/{ME}/posts/p1/ack"))
+        .answer(refused(
+            403,
+            "api.post.acknowledge_post.expired",
+            "Too late.",
+        ))
         .await;
-    on("POST", format!("/api/v4/users/{ME}/posts/p1/ack"))
-        .respond_with(ok(json!({
+    on(&server, "POST", format!("users/{ME}/posts/p1/ack"))
+        .answer(json!({
             "user_id": ME, "post_id": "p1", "acknowledged_at": 500
-        })))
-        .mount(&server)
+        }))
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(Command::Acknowledge {
@@ -193,11 +165,9 @@ async fn a_refused_acknowledgement_is_undone() {
         acknowledged: false,
     });
     next(&changes, |c| acks(c) == Some(Vec::new())).await;
-    let ChangeSet::Failed(CommandError::Server { action, .. }) =
-        next(&changes, |c| matches!(c, ChangeSet::Failed(_))).await
-    else {
-        unreachable!()
-    };
+    let action = wait_for!(
+        changes, ChangeSet::Failed(CommandError::Server { action, .. }) => action
+    );
     assert_eq!(action, "remove acknowledgement");
     // Back as the server has it.
     next(&changes, |c| acks(c) == Some(vec![ME.to_owned()])).await;
@@ -222,39 +192,25 @@ fn listed(change: &ChangeSet) -> Option<Vec<String>> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_is_scheduled_then_cancelled() {
     let server = server().await;
-    on("POST", "/api/v4/posts/schedule")
+    on(&server, "POST", "posts/schedule")
         .and(body_partial_json(json!({
             "channel_id": "c1", "message": "standup notes", "user_id": ME,
             "scheduled_at": 1_800_000_000_000_i64
         })))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+        .once(made(json!({
             "id": "s1", "channel_id": "c1", "user_id": ME, "message": "standup notes",
             "scheduled_at": 1_800_000_000_000_i64
         })))
-        .expect(1)
-        .mount(&server)
         .await;
-    on("DELETE", "/api/v4/posts/schedule/s1")
-        .respond_with(ok(json!({"id": "s1"})))
-        .expect(1)
-        .mount(&server)
+    on(&server, "DELETE", "posts/schedule/s1")
+        .once(json!({"id": "s1"}))
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(Command::Schedule(Box::new(scheduled())));
     next(&changes, |c| listed(c) == Some(vec!["s1".to_owned()])).await;
     sync.send(Command::DeleteScheduled { id: "s1".into() });
     next(&changes, |c| listed(c) == Some(Vec::new())).await;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !requested(&server)
-            .await
-            .iter()
-            .any(|p| p == "/api/v4/posts/schedule/s1")
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
+    assert!(until(async || asked(&server, "/api/v4/posts/schedule/s1").await).await);
 }
 
 /// A row stays visible until cancellation succeeds. It must not send while
@@ -262,16 +218,10 @@ async fn a_message_is_scheduled_then_cancelled() {
 #[tokio::test(flavor = "multi_thread")]
 async fn send_now_cannot_overtake_a_pending_cancellation() {
     let server = server().await;
-    on("DELETE", "/api/v4/posts/schedule/s1")
-        .respond_with(
-            ResponseTemplate::new(403)
-                .set_body_json(json!({"id": "rejected", "message": "Denied", "status_code": 403}))
-                .set_delay(Duration::from_millis(150)),
-        )
-        .expect(1)
-        .mount(&server)
+    on(&server, "DELETE", "posts/schedule/s1")
+        .once(refused(403, "rejected", "Denied").set_delay(Duration::from_millis(150)))
         .await;
-    on("POST", "/api/v4/posts")
+    request("POST", "posts")
         .respond_with(common::created())
         .expect(0)
         .mount(&server)
@@ -301,8 +251,8 @@ async fn send_now_cannot_overtake_a_pending_cancellation() {
     })
     .await;
 
-    on("DELETE", "/api/v4/posts/schedule/s1")
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": "s1"})))
+    request("DELETE", "posts/schedule/s1")
+        .respond_with(made(json!({"id": "s1"})))
         .with_priority(1)
         .expect(1)
         .mount(&server)
@@ -352,52 +302,33 @@ async fn offline_send_now_keeps_the_schedule_and_does_not_queue_a_duplicate() {
 #[tokio::test(flavor = "multi_thread")]
 async fn send_now_posts_the_scheduled_message_with_its_priority() {
     let server = server().await;
-    on("POST", "/api/v4/posts/schedule")
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+    on(&server, "POST", "posts/schedule")
+        .answer(made(json!({
             "id": "s1", "channel_id": "c1", "user_id": ME, "message": "standup notes",
             "scheduled_at": 1_800_000_000_000_i64,
             "metadata": {"priority": {"priority": "important"}}
         })))
-        .mount(&server)
         .await;
-    on("POST", "/api/v4/posts")
+    on(&server, "POST", "posts")
         .and(body_partial_json(json!({
             "message": "standup notes",
             "metadata": {"priority": {"priority": "important"}}
         })))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+        .once(made(json!({
             "id": "server1", "channel_id": "c1", "user_id": ME, "create_at": 100,
             "message": "standup notes"
         })))
-        .expect(1)
-        .mount(&server)
         .await;
-    on("DELETE", "/api/v4/posts/schedule/s1")
-        .respond_with(ok(json!({"id": "s1"})))
-        .expect(1)
-        .mount(&server)
+    on(&server, "DELETE", "posts/schedule/s1")
+        .once(json!({"id": "s1"}))
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(Command::Schedule(Box::new(scheduled())));
     next(&changes, |c| listed(c) == Some(vec!["s1".to_owned()])).await;
     sync.send(Command::SendScheduledNow { id: "s1".into() });
     next(&changes, |c| listed(c) == Some(Vec::new())).await;
-    next(
-        &changes,
-        |c| matches!(c, ChangeSet::Posts { posts, .. } if posts.iter().any(|p| p.id == "server1")),
-    )
-    .await;
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.iter().any(|p| p.id == "server1"));
     // The scheduled copy is deleted after the post is sent; wait for that
     // request, or the test can end first and fail the DELETE mock.
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !requested(&server)
-            .await
-            .iter()
-            .any(|p| p == "/api/v4/posts/schedule/s1")
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
+    assert!(until(async || asked(&server, "/api/v4/posts/schedule/s1").await).await);
 }

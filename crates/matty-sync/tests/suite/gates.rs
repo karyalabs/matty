@@ -3,10 +3,12 @@
 
 use std::time::Duration;
 
-use crate::common::{ME, connect, connected, next, ok, on, requested, server_with_config, spawned};
+use crate::common::{
+    ME, asked, connect, connected, made, next, on, requested, server_with_config, spawned, until,
+    wait_for,
+};
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
-use wiremock::ResponseTemplate;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn custom_emoji_are_not_listed_when_the_server_has_them_off() {
@@ -49,11 +51,7 @@ async fn drafts_stay_on_this_device_when_the_server_does_not_sync_them() {
     let server = server_with_config(json!({"AllowSyncedDrafts": "false"})).await;
     let (sync, changes) = connected(&server).await;
     sync.send(save_draft());
-    let ChangeSet::Draft { draft, .. } =
-        next(&changes, |c| matches!(c, ChangeSet::Draft { .. })).await
-    else {
-        unreachable!()
-    };
+    let draft = wait_for!(changes, ChangeSet::Draft { draft, .. } => draft);
     assert_eq!(draft.unwrap().message, "half a thought");
     tokio::time::sleep(Duration::from_millis(300)).await;
     let paths = requested(&server).await;
@@ -66,52 +64,32 @@ async fn drafts_stay_on_this_device_when_the_server_does_not_sync_them() {
 #[tokio::test(flavor = "multi_thread")]
 async fn drafts_are_saved_to_the_server_when_it_syncs_them() {
     let server = server_with_config(json!({"AllowSyncedDrafts": "true"})).await;
-    on("POST", "/api/v4/drafts")
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+    on(&server, "POST", "drafts")
+        .once(made(json!({
             "user_id": ME, "channel_id": "c1", "root_id": "",
             "message": "half a thought", "create_at": 1, "update_at": 1
         })))
-        .expect(1)
-        .mount(&server)
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(save_draft());
     next(&changes, |c| matches!(c, ChangeSet::Draft { .. })).await;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !requested(&server)
-            .await
-            .iter()
-            .any(|p| p == "/api/v4/drafts")
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
+    assert!(until(async || asked(&server, "/api/v4/drafts").await).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn drafts_on_the_server_load_on_connect_when_it_syncs_them() {
     let server = server_with_config(json!({"AllowSyncedDrafts": "true"})).await;
-    on("GET", format!("/api/v4/users/{ME}/teams/t1/drafts"))
-        .respond_with(ok(json!([{
+    on(&server, "GET", format!("users/{ME}/teams/t1/drafts"))
+        .once(json!([{
             "user_id": ME, "channel_id": "c1", "root_id": "r1",
             "message": "from the web app", "file_ids": ["f1"],
             "create_at": 1, "update_at": 2
-        }])))
-        .expect(1)
-        .mount(&server)
+        }]))
         .await;
     let (_sync, changes) = spawned(&server);
-    let ChangeSet::Draft {
-        channel_id,
-        root_id,
-        draft,
-        ..
-    } = next(&changes, |c| matches!(c, ChangeSet::Draft { .. })).await
-    else {
-        unreachable!()
-    };
+    let (channel_id, root_id, draft) = wait_for!(
+        changes, ChangeSet::Draft { channel_id, root_id, draft, .. } => (channel_id, root_id, draft)
+    );
     assert_eq!((channel_id.as_str(), root_id.as_str()), ("c1", "r1"));
     let draft = draft.unwrap();
     assert_eq!(draft.message, "from the web app");
@@ -123,13 +101,12 @@ async fn drafts_on_the_server_load_on_connect_when_it_syncs_them() {
 #[tokio::test(flavor = "multi_thread")]
 async fn typing_wins_over_a_draft_from_a_faster_clock() {
     let server = server_with_config(json!({"AllowSyncedDrafts": "true"})).await;
-    on("GET", format!("/api/v4/users/{ME}/teams/t1/drafts"))
-        .respond_with(ok(json!([{
+    on(&server, "GET", format!("users/{ME}/teams/t1/drafts"))
+        .answer(json!([{
             "user_id": ME, "channel_id": "c1", "root_id": "",
             "message": "from the web app",
             "create_at": 1, "update_at": 9_000_000_000_000_i64
-        }])))
-        .mount(&server)
+        }]))
         .await;
     let (sync, changes) = connected(&server).await;
     // The first save may come before the server's copy, the second after.
@@ -184,11 +161,7 @@ async fn a_saved_draft_and_its_files_come_back_after_a_relaunch() {
     let sync = matty_sync::spawn(matty_store::Store::open(&on_disk).unwrap()).unwrap();
     let changes = sync.subscribe();
     connect(&sync);
-    let ChangeSet::Draft { draft, .. } =
-        next(&changes, |c| matches!(c, ChangeSet::Draft { .. })).await
-    else {
-        unreachable!()
-    };
+    let draft = wait_for!(changes, ChangeSet::Draft { draft, .. } => draft);
     let draft = draft.unwrap();
     assert_eq!(draft.message, "half a thought");
     assert_eq!(draft.file_ids, ["f1"]);
@@ -212,12 +185,10 @@ async fn a_saved_draft_and_its_files_come_back_after_a_relaunch() {
 
 /// A Professional license, laid over the unlicensed fixture.
 async fn licensed(server: &wiremock::MockServer) {
-    on("GET", "/api/v4/license/client")
-        .respond_with(ok(json!({
+    on(server, "GET", "license/client")
+        .instead(json!({
             "IsLicensed": "true", "SkuShortName": "professional"
-        })))
-        .with_priority(1)
-        .mount(server)
+        }))
         .await;
 }
 
@@ -242,20 +213,14 @@ async fn scheduled_messages_are_not_listed_when_the_server_has_them_off() {
 async fn scheduled_messages_load_on_connect_when_the_server_has_them() {
     let server = server_with_config(json!({"ScheduledPosts": "true"})).await;
     licensed(&server).await;
-    on("GET", "/api/v4/posts/scheduled/team/t1")
-        .respond_with(ok(json!({
+    on(&server, "GET", "posts/scheduled/team/t1")
+        .once(json!({
             "t1": [{"id": "s1", "channel_id": "c1", "message": "later",
                     "scheduled_at": 1_800_000_000_000_i64}],
             "directChannels": []
-        })))
-        .expect(1)
-        .mount(&server)
+        }))
         .await;
     let (_sync, changes) = spawned(&server);
-    let ChangeSet::Scheduled(posts) =
-        next(&changes, |c| matches!(c, ChangeSet::Scheduled(_))).await
-    else {
-        unreachable!()
-    };
+    let posts = wait_for!(changes, ChangeSet::Scheduled(posts) => posts);
     assert_eq!(posts[0].message, "later");
 }
