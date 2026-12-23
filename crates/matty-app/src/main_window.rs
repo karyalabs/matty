@@ -6414,7 +6414,11 @@ impl MainWindow {
     /// Names the window after what it shows, as the desktop app's title
     /// follows the channel: "#town-square - Matty", with "(2) " in front
     /// for two mentions or "* " for other unreads.
+    /// A browser's tab is named by `set_page_title`.
     fn sync_title(&mut self, window: &mut Window, cx: &App) {
+        if cfg!(target_family = "wasm") {
+            return;
+        }
         let place: Option<SharedString> = if self.login.is_some() {
             None
         } else if self.threads_open {
