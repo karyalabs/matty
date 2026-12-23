@@ -4270,8 +4270,9 @@ impl MainWindow {
     /// unless they picked one by hand, as the official clients do (#1016):
     /// others see the user's local time from it.
     fn send_device_zone(&mut self) {
-        // The demo has no server to tell, and the refusal would toast.
-        if self.zone_checked || crate::demo() {
+        // The demo has no server to tell, and one that waits for the user to
+        // set up multi-factor authentication refuses. Either would toast.
+        if self.zone_checked || self.mfa_setup || crate::demo() {
             return;
         }
         let Some(live) = &self.live else {

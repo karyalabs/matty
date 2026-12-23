@@ -3677,8 +3677,9 @@ impl Engine {
                     session.mfa_blocked = true;
                 }
                 sidebar::upsert_users(self.store.conn(), std::slice::from_ref(&me))?;
-                dirty.direct.push(ChangeSet::Users(Arc::from(vec![me])));
+                // First, so the app saves nothing for the user until then.
                 dirty.connection(Connection::MfaRequired);
+                dirty.direct.push(ChangeSet::Users(Arc::from(vec![me])));
             }
             Loaded::Ready { channel, member } => {
                 let channel_id = channel.id.clone();

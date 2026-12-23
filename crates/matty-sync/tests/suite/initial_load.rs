@@ -433,3 +433,23 @@ async fn a_team_that_did_not_load_is_asked_for_again() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_required_mfa_setup_comes_before_the_user_it_is_for() {
+    // The app saves the user's time zone as soon as it knows them, which
+    // this server refuses until multi-factor authentication is set up.
+    let blocked = request("GET", "users/me/preferences").respond_with(refused(
+        403,
+        "api.context.mfa_required.app_error",
+        "Multi-factor authentication is required on this server.",
+    ));
+    let server = server_with(Duration::ZERO, Some(blocked)).await;
+    let (_sync, changes) = spawned(&server);
+    let seen = until(
+        &changes,
+        |c| matches!(c, ChangeSet::Users(users) if users.iter().any(|user| user.id == ME)),
+    )
+    .await;
+    let required = |c: &ChangeSet| matches!(c, ChangeSet::Connection(Connection::MfaRequired));
+    assert!(seen.iter().any(required), "{seen:#?}");
+}
