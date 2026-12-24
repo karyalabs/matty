@@ -17,6 +17,11 @@ class MattyCore extends ChangeNotifier {
   /// Direct and group messages, newest first.
   List<ChannelRow> messages = const [];
 
+  /// Mentions and followed threads, newest first, and how many mentions are
+  /// unread.
+  List<ActivityRow> activity = const [];
+  int unreadMentions = 0;
+
   /// Messages of the open channels, by channel id.
   final channels = <String, List<PostRow>>{};
 
@@ -46,6 +51,9 @@ class MattyCore extends ChangeNotifier {
         channels[event.id] = event.posts;
       case CoreEvent_Thread():
         threads[event.rootId] = event.posts;
+      case CoreEvent_Activity():
+        activity = event.rows;
+        unreadMentions = event.mentions;
       case CoreEvent_Avatar():
         avatars[event.userId] = event.bytes;
       case CoreEvent_CustomEmoji():

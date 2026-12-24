@@ -33,6 +33,13 @@ pub enum CoreEvent {
         /// The messages.
         posts: Vec<PostRow>,
     },
+    /// The open team's Activity.
+    Activity {
+        /// Mentions of the user and threads they follow, newest first.
+        rows: Vec<ActivityRow>,
+        /// How many unread messages in them mention the user.
+        mentions: i32,
+    },
     /// Someone's profile picture, as an encoded image.
     Avatar {
         /// Whose it is.
@@ -123,6 +130,50 @@ pub struct ChannelRow {
     pub last_post_at: i64,
     /// The other person in a direct message, for their picture.
     pub user_id: Option<String>,
+}
+
+/// Why something is in Activity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityKind {
+    /// A message mentions the user.
+    Mention,
+    /// The newest reply in a thread the user started.
+    ReplyToMe,
+    /// The newest reply in another thread the user follows.
+    Reply,
+    /// A followed thread whose newest reply is not on the phone: the row
+    /// shows the message that started it.
+    Thread,
+}
+
+/// One line in Activity.
+#[derive(Clone, Debug)]
+pub struct ActivityRow {
+    /// Why it is there.
+    pub kind: ActivityKind,
+    /// The message shown.
+    pub post_id: String,
+    /// The first message of its thread, or empty for one in the channel.
+    pub root_id: String,
+    /// Where it is.
+    pub channel: ChannelRow,
+    /// Who wrote it, for their picture.
+    pub user_id: String,
+    /// Their name.
+    pub author: String,
+    /// Their first name, or what `author` says without one.
+    pub first_name: String,
+    /// The signed-in user wrote it.
+    pub mine: bool,
+    /// When it happened, in milliseconds since 1970.
+    pub at: i64,
+    /// The user has not read it.
+    pub unread: bool,
+    /// It is in a thread the user follows.
+    pub in_thread: bool,
+    /// Its text on one line, without links. Empty when it is only files or
+    /// an integration's cards.
+    pub spans: Vec<Span>,
 }
 
 /// One message.

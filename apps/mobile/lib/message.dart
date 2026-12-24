@@ -335,7 +335,8 @@ List<TextSpan> emojiSized(String text, TextStyle style, {GestureRecognizer? reco
 const _mono = TextStyle(fontFamily: 'Menlo', fontFamilyFallback: ['Roboto Mono', 'monospace']);
 
 /// Runs of styled text, with links to tap and custom emoji in line.
-class const SpanText(final List<Span> spans, {super.key}) extends StatefulWidget {
+class const SpanText(final List<Span> spans, {super.key, final int? maxLines})
+    extends StatefulWidget {
   @override
   State<SpanText> createState() => _SpanTextState();
 }
@@ -367,6 +368,8 @@ class _SpanTextState extends State<SpanText> {
     return Text.rich(
       // Every line the same height, with emoji or without.
       strutStyle: .fromTextStyle(base, forceStrutHeight: true),
+      maxLines: widget.maxLines,
+      overflow: widget.maxLines == null ? null : .ellipsis,
       TextSpan(
         children: [
           for (final span in widget.spans)

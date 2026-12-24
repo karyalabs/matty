@@ -1,0 +1,158 @@
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoSlidingSegmentedControl;
+import 'package:material_ui/material_ui.dart';
+
+import 'conversation.dart';
+import 'core.dart';
+import 'dates.dart';
+import 'message.dart';
+import 'parts.dart';
+import 'src/rust/api/rows.dart';
+
+enum const _Filter(final String label, final String none) {
+  all('All', 'Mentions and replies will be listed here.'),
+  mentions('Mentions', 'Nobody has mentioned you yet.'),
+  threads('Threads', 'Threads you follow will be listed here.');
+
+  bool shows(ActivityRow row) => switch (this) {
+    all => true,
+    mentions => row.kind == .mention,
+    threads => row.inThread,
+  };
+}
+
+/// Mentions of the user, and the threads they follow.
+class const ActivityTab({super.key}) extends StatefulWidget {
+  @override
+  State<ActivityTab> createState() => _ActivityTabState();
+}
+
+class _ActivityTabState extends State<ActivityTab> {
+  _Filter _filter = .all;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    final text = TextTheme.of(context);
+    final rows = Core.of(context).activity.where(_filter.shows).toList();
+    return Scaffold(
+      appBar: AppBar(title: Text('Activity', style: text.headlineMedium)),
+      body: Column(
+        children: [
+          Padding(
+            padding: const .fromLTRB(16, 4, 16, 12),
+            child: SizedBox(
+              width: .infinity,
+              child: CupertinoSlidingSegmentedControl<_Filter>(
+                groupValue: _filter,
+                backgroundColor: colors.surfaceContainer,
+                thumbColor: colors.surface,
+                onValueChanged: (filter) => setState(() => _filter = filter!),
+                children: {
+                  for (final filter in _Filter.values)
+                    filter: Container(
+                      constraints: const BoxConstraints(minHeight: 44),
+                      alignment: .center,
+                      child: Text(
+                        filter.label,
+                        maxLines: 1,
+                        overflow: .ellipsis,
+                        style: text.bodyMedium!.copyWith(
+                          fontWeight: filter == _filter ? .w600 : .w500,
+                        ),
+                      ),
+                    ),
+                },
+              ),
+            ),
+          ),
+          const Divider(),
+          Expanded(
+            child: rows.isEmpty
+                ? EmptyNote(_filter.none)
+                : ListView.separated(
+                    // Each filter starts at its own top.
+                    key: ValueKey(_filter),
+                    itemCount: rows.length,
+                    separatorBuilder: (_, _) => const Divider(),
+                    itemBuilder: (context, index) => ActivityTile(rows[index]),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class const ActivityTile(final ActivityRow row, {super.key}) extends StatelessWidget {
+  String get _what {
+    final who = row.mine ? 'You' : row.firstName;
+    final where = switch (row.channel.kind) {
+      .direct => 'a direct message',
+      .group => 'a group message',
+      _ => row.channel.name,
+    };
+    return switch (row.kind) {
+      .mention => '$who mentioned you in $where',
+      .replyToMe when !row.mine => '$who replied to you in $where',
+      .replyToMe || .reply => '$who replied in $where',
+      .thread => '$who started a thread in $where',
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    final text = TextTheme.of(context);
+    final quiet = text.bodySmall!.copyWith(color: colors.onSurfaceVariant);
+    return Semantics(
+      button: true,
+      hint: row.unread ? 'Unread' : null,
+      child: InkWell(
+        onTap: () => openConversation(context, row.channel, rootId: row.rootId),
+        child: Padding(
+          padding: const .symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            crossAxisAlignment: .start,
+            spacing: 12,
+            children: [
+              Avatar(userId: row.userId, name: row.author, size: 40),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: .start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: .baseline,
+                      textBaseline: .alphabetic,
+                      spacing: 8,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _what,
+                            maxLines: 2,
+                            overflow: .ellipsis,
+                            style: text.labelLarge!.copyWith(
+                              fontWeight: row.unread ? .w600 : .w400,
+                              color: row.unread ? null : colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        Text(Moment(row.at).short(context), style: quiet),
+                      ],
+                    ),
+                    if (row.spans.isEmpty)
+                      Text('Attachment', style: text.bodyLarge)
+                    else
+                      DefaultTextStyle.merge(
+                        style: text.bodyLarge,
+                        child: SpanText(row.spans, maxLines: 3),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

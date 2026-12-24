@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:matty/activity.dart';
 import 'package:matty/conversation.dart';
 import 'package:matty/core.dart';
 import 'package:matty/home.dart';
@@ -105,6 +106,21 @@ void main() {
     expect(find.widgetWithText(AppBar, 'Thread'), findsOneWidget);
     await waitFor(tester, () => core.threads[id]?.isNotEmpty ?? false);
     expect(find.byType(Conversation), findsOneWidget);
+  });
+
+  testWidgets('Activity lists mentions and replies, and opens them', (tester) async {
+    await open(tester);
+    await waitFor(tester, () => core.unreadMentions > 0 && core.activity.any((r) => r.inThread));
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Activity'));
+    await tester.pumpAndSettle();
+    expect(find.text('Aiko mentioned you in Launch v2'), findsOneWidget);
+
+    await tester.tap(find.text('Threads'));
+    await tester.pumpAndSettle();
+    expect(find.text('Aiko mentioned you in Launch v2'), findsNothing);
+    await tester.tap(find.byType(ActivityTile).first);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Thread'), findsOneWidget);
   });
 
   testWidgets('everything to tap is 44 points or more', (tester) async {

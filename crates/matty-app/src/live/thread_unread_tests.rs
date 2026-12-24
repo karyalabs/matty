@@ -53,6 +53,7 @@ fn list(threads: &[(&str, i64, i64, i64)]) -> ChangeSet {
             .iter()
             .map(|(id, ..)| post(id, "ada", 1, ""))
             .collect(),
+        newest: Arc::from(vec![]),
         more: false,
         failed: false,
     }

@@ -30,7 +30,7 @@ Future<void> closeChannel({required String channelId}) =>
 Future<void> loadOlder({required String channelId}) =>
     RustLib.instance.api.crateApiActionsLoadOlder(channelId: channelId);
 
-/// Starts sending a thread's messages.
+/// Starts sending a thread's messages, and marks it read.
 Future<void> openThread({required String rootId}) =>
     RustLib.instance.api.crateApiActionsOpenThread(rootId: rootId);
 

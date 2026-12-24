@@ -41,6 +41,41 @@ pub fn blocks(message: &str, username: &str, is_custom: &dyn Fn(&str) -> bool) -
     blocks
 }
 
+/// `blocks` as one run of text, for a line that shows a whole message.
+pub fn one_line(blocks: Vec<RichBlock>) -> Vec<Span> {
+    let mut line: Vec<Span> = Vec::new();
+    for block in blocks {
+        let spans = match block {
+            RichBlock::Paragraph { spans }
+            | RichBlock::Heading { spans, .. }
+            | RichBlock::ListItem { spans, .. } => spans,
+            RichBlock::Quote { blocks } => one_line(blocks),
+            RichBlock::Code { code, .. } => vec![Span {
+                text: code,
+                code: true,
+                ..Span::default()
+            }],
+            RichBlock::Table { rows } => vec![Span {
+                text: rows.concat().join(" "),
+                ..Span::default()
+            }],
+            RichBlock::Rule => continue,
+        };
+        if !line.is_empty() && !spans.is_empty() {
+            line.push(Span {
+                text: " ".into(),
+                ..Span::default()
+            });
+        }
+        line.extend(spans.into_iter().map(|span| Span {
+            text: span.text.replace('\n', " "),
+            url: None,
+            ..span
+        }));
+    }
+    line
+}
+
 struct Reader<'a> {
     username: &'a str,
 }

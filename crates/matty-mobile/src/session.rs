@@ -9,12 +9,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use matty_api::models::{Post, User};
+use matty_store::posts::ThreadSummary;
 use matty_store::sidebar::{SidebarChannel, SidebarSection};
-use matty_sync::{ChangeSet, Command, Picture, SyncHandle};
+use matty_sync::{ChangeSet, Command, Listing, Picture, SyncHandle};
 
 use crate::api::rows::{
-    ChannelKind, ChannelRow, ChannelSection, CoreEvent, ImageTile, Person, PostRow, ReactionChip,
-    TeamTab,
+    ActivityKind, ActivityRow, ChannelKind, ChannelRow, ChannelSection, CoreEvent, ImageTile,
+    Person, PostRow, ReactionChip, TeamTab,
 };
 use crate::text;
 
@@ -71,6 +72,8 @@ fn open(
             posts: HashMap::new(),
             threads: HashMap::new(),
             read_until: HashMap::new(),
+            mentions: Arc::default(),
+            followed: Followed::default(),
             custom_emoji: HashMap::new(),
             saved: HashSet::new(),
             avatars_asked: HashSet::new(),
@@ -120,7 +123,7 @@ impl Session {
     }
 
     pub fn show_team(&self, team_id: String) {
-        lock(&self.state).team = team_id;
+        lock(&self.state).show_team(team_id);
         self.send(Command::ShowCache);
     }
 
@@ -149,10 +152,33 @@ impl Session {
         self.send(Command::CloseChannel { channel_id });
     }
 
+    pub fn open_thread(&self, root_id: String) {
+        self.send(Command::OpenThread {
+            root_id: root_id.clone(),
+        });
+        let state = lock(&self.state);
+        let summary = state.followed.threads.iter().find(|t| t.id == root_id);
+        if summary.is_some_and(|thread| thread.unread_replies > 0) {
+            self.send(Command::ReadThread {
+                team_id: state.team.clone(),
+                root_id,
+            });
+        }
+    }
+
     pub fn close_thread(&self, root_id: String) {
         lock(&self.state).threads.remove(&root_id);
         self.send(Command::CloseThread { root_id });
     }
+}
+
+/// The open team's followed threads, latest reply first.
+#[derive(Default)]
+struct Followed {
+    threads: Arc<[ThreadSummary]>,
+    /// Their first messages and newest replies, where the phone has them.
+    roots: Arc<[Post]>,
+    newest: Arc<[Post]>,
 }
 
 struct State {
@@ -169,6 +195,9 @@ struct State {
     threads: HashMap<String, Arc<[Post]>>,
     /// Where each open channel's "New messages" line goes.
     read_until: HashMap<String, i64>,
+    /// The open team's messages that mention the user, newest first.
+    mentions: Arc<[Post]>,
+    followed: Followed,
     /// Custom emoji names by id.
     custom_emoji: HashMap<String, String>,
     /// Ids of the messages the user saved.
@@ -185,11 +214,35 @@ impl State {
             .find(|channel| channel.id == id)
     }
 
+    /// Makes `team_id` the open team and asks for its Activity.
+    fn show_team(&mut self, team_id: String) {
+        if !self.team.is_empty() {
+            self.sync.send(Command::CloseThreadList {
+                team_id: std::mem::take(&mut self.team),
+            });
+        }
+        self.mentions = Arc::default();
+        self.followed = Followed::default();
+        self.team = team_id;
+        self.sync.send(Command::OpenThreadList {
+            team_id: self.team.clone(),
+        });
+        self.ask_mentions();
+    }
+
+    fn ask_mentions(&self) {
+        self.sync.send(Command::LoadListing(Listing::Mentions {
+            team_id: self.team.clone(),
+            terms: format!("@{}", self.me.username),
+        }));
+    }
+
     /// Takes in what the engine reported and returns what to draw again.
     /// To show something new, handle its `ChangeSet` here.
     fn apply(&mut self, burst: Vec<ChangeSet>) -> Vec<CoreEvent> {
         let mut events = Vec::new();
         let mut home = false;
+        let mut activity = false;
         let mut names = false;
         let mut saved = false;
         let mut channels = HashSet::new();
@@ -201,8 +254,8 @@ impl State {
                     home = true;
                 }
                 ChangeSet::Unreads { teams } => {
-                    if self.team.is_empty() {
-                        self.team = teams.first().map(|t| t.id.clone()).unwrap_or_default();
+                    if let Some(first) = teams.first().filter(|_| self.team.is_empty()) {
+                        self.show_team(first.id.clone());
                     }
                     self.teams = teams
                         .iter()
@@ -236,6 +289,32 @@ impl State {
                 ChangeSet::Saved(ids) => {
                     self.saved = ids.iter().cloned().collect();
                     saved = true;
+                }
+                ChangeSet::Listing {
+                    listing: Listing::Mentions { team_id, .. },
+                    posts,
+                } if team_id == self.team => {
+                    self.mentions = posts;
+                    activity = true;
+                }
+                ChangeSet::ThreadList {
+                    team_id,
+                    threads,
+                    roots,
+                    newest,
+                    ..
+                } if team_id == self.team => {
+                    self.followed = Followed {
+                        threads,
+                        roots,
+                        newest,
+                    };
+                    activity = true;
+                }
+                ChangeSet::Arrived(arrived)
+                    if arrived.mentioned && arrived.post.user_id != self.me.id =>
+                {
+                    self.ask_mentions();
                 }
                 ChangeSet::Posts { channel_id, posts } => {
                     self.posts.insert(channel_id.clone(), posts);
@@ -279,6 +358,10 @@ impl State {
         }
         if home {
             events.push(self.home());
+        }
+        // Reading a channel or learning a name changes these rows too.
+        if home || activity {
+            events.push(self.activity());
         }
         for id in channels {
             if let Some(posts) = self.posts.get(&id).cloned() {
@@ -348,6 +431,90 @@ impl State {
             team_id: self.team.clone(),
             sections,
             messages,
+        }
+    }
+
+    fn activity(&mut self) -> CoreEvent {
+        let mut rows = Vec::new();
+        let mut mentions = 0;
+        let mut mentioned = HashSet::new();
+        let followed = self.followed.threads.clone();
+        for post in self.mentions.clone().iter() {
+            if post.user_id == self.me.id || post.delete_at != 0 {
+                continue;
+            }
+            let thread = followed.iter().find(|thread| thread.id == post.root_id);
+            let Some(channel) = self.channel(&post.channel_id).cloned() else {
+                continue;
+            };
+            let read_until = thread.map_or(channel.last_viewed_at, |t| t.last_viewed_at);
+            let unread = post.create_at > read_until;
+            mentions += i32::from(unread);
+            mentioned.insert(post.id.clone());
+            rows.push(self.activity_row(ActivityKind::Mention, post, &channel, unread));
+        }
+        let find = |posts: &Arc<[Post]>, is: &dyn Fn(&Post) -> bool| {
+            posts.iter().find(|post| is(post)).cloned()
+        };
+        for thread in followed.iter() {
+            let Some(channel) = self.channel(&thread.channel_id).cloned() else {
+                continue;
+            };
+            let root = find(&self.followed.roots, &|post| post.id == thread.id);
+            let newest = find(&self.followed.newest, &|post| {
+                post.root_id == thread.id && post.create_at >= thread.last_reply_at
+            });
+            let started = root.as_ref().is_some_and(|r| r.user_id == self.me.id);
+            let (kind, post) = match (newest, root) {
+                (Some(reply), _) if started => (ActivityKind::ReplyToMe, reply),
+                (Some(reply), _) => (ActivityKind::Reply, reply),
+                (None, Some(root)) => (ActivityKind::Thread, root),
+                (None, None) => continue,
+            };
+            // A reply that mentions the user is listed once, as a mention.
+            if mentioned.contains(&post.id) {
+                continue;
+            }
+            let mut row = self.activity_row(kind, &post, &channel, thread.unread_replies > 0);
+            row.root_id = thread.id.clone();
+            row.in_thread = true;
+            row.at = thread.last_reply_at;
+            rows.push(row);
+        }
+        rows.sort_by_key(|row| std::cmp::Reverse(row.at));
+        CoreEvent::Activity { rows, mentions }
+    }
+
+    fn activity_row(
+        &mut self,
+        kind: ActivityKind,
+        post: &Post,
+        channel: &SidebarChannel,
+        unread: bool,
+    ) -> ActivityRow {
+        self.ask_avatar(&post.user_id);
+        let blocks = text::blocks(&post.message, &self.me.username, &|name| {
+            self.is_custom_emoji(name)
+        });
+        let author = self.users.get(&post.user_id).cloned();
+        let author = author.as_ref();
+        let name = author.map_or_else(String::new, display_name);
+        ActivityRow {
+            kind,
+            post_id: post.id.clone(),
+            root_id: post.root_id.clone(),
+            channel: self.channel_row(channel),
+            user_id: post.user_id.clone(),
+            first_name: match author.map(|user| user.first_name.trim()) {
+                Some("") | None => name.clone(),
+                Some(first) => first.to_owned(),
+            },
+            author: name,
+            mine: post.user_id == self.me.id,
+            at: post.create_at,
+            unread,
+            in_thread: !post.root_id.is_empty(),
+            spans: text::one_line(blocks),
         }
     }
 

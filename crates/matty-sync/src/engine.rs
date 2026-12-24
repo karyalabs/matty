@@ -4314,10 +4314,11 @@ impl Engine {
                     .iter()
                     .filter_map(|thread| by_id.remove(&thread.id))
                     .collect();
-                Ok((threads, roots))
+                let newest = posts::newest_replies(conn, &ids)?;
+                Ok((threads, roots, newest))
             });
             match list {
-                Ok((threads, roots)) => {
+                Ok((threads, roots, newest)) => {
                     let more = pages.is_some_and(|pages| {
                         !pages.complete
                             && pages
@@ -4328,6 +4329,7 @@ impl Engine {
                         team_id,
                         threads: Arc::from(threads),
                         roots: Arc::from(roots),
+                        newest: Arc::from(newest),
                         more,
                         failed: pages.is_some_and(|pages| pages.failed),
                     });
@@ -4449,8 +4451,14 @@ impl Engine {
                     ids.extend(files.iter().map(|file| file.user_id.clone()));
                 }
                 // The Threads view names each root's author and who replied.
-                ChangeSet::ThreadList { threads, roots, .. } => {
-                    ids.extend(roots.iter().map(|post| post.user_id.clone()));
+                ChangeSet::ThreadList {
+                    threads,
+                    roots,
+                    newest,
+                    ..
+                } => {
+                    let posts = roots.iter().chain(newest.iter());
+                    ids.extend(posts.map(|post| post.user_id.clone()));
                     ids.extend(threads.iter().flat_map(|t| t.participants.iter().cloned()));
                 }
                 _ => {}

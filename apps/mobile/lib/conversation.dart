@@ -7,6 +7,15 @@ import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
 
+/// Opens a channel, or the thread [rootId] starts.
+void openConversation(BuildContext context, ChannelRow channel, {String rootId = ''}) =>
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => Conversation(channel: channel, rootId: rootId),
+      ),
+    );
+
 /// A channel's messages, or one thread's when [rootId] names its first
 /// message, with the box to write another.
 class const Conversation({super.key, required final ChannelRow channel, final String rootId = ''})
@@ -36,13 +45,6 @@ class _ConversationState extends State<Conversation> {
         : rust.closeChannel(channelId: widget.channel.id);
     super.dispose();
   }
-
-  void _openThread(PostRow post) => Navigator.push(
-    context,
-    MaterialPageRoute<void>(
-      builder: (_) => Conversation(channel: widget.channel, rootId: post.id),
-    ),
-  );
 
   void _loadOlder(PostRow oldest) {
     if (_isThread || _askedBefore == oldest.id) return;
@@ -127,7 +129,9 @@ class _ConversationState extends State<Conversation> {
         Message(
           post,
           showsAuthor: !post.continues || newDay || (_isThread && at == 1),
-          onOpenThread: _isThread ? null : () => _openThread(post),
+          onOpenThread: _isThread
+              ? null
+              : () => openConversation(context, widget.channel, rootId: post.id),
         ),
       ],
     );

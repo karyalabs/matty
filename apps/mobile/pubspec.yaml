@@ -11,6 +11,7 @@ dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^1.0.8
+  cupertino_ui: ^1.1.8
   # The bridge to Rust (docs/mobile.md). The three versions of
   # flutter_rust_bridge move together with Cargo.toml and scripts/mobile.
   flutter_rust_bridge: 2.13.0

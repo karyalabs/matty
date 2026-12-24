@@ -87,3 +87,17 @@ class const LabeledLine(final String label, {super.key, final Color? color})
     );
   }
 }
+
+/// What an empty screen says.
+class const EmptyNote(final String text, {super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const .all(32),
+    child: Text(
+      text,
+      textAlign: .center,
+      style: TextTheme.of(context).bodyMedium!
+          .copyWith(color: ColorScheme.of(context).onSurfaceVariant),
+    ),
+  );
+}

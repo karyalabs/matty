@@ -5488,6 +5488,7 @@ impl Live {
                 roots,
                 more,
                 failed,
+                ..
             } if self.team.as_ref() == Some(team_id) => {
                 self.view.thread_list = Some((threads.clone(), roots.clone(), *more, *failed));
                 let seen = self.view.seen_thread.take();
@@ -8731,6 +8732,7 @@ pub(crate) mod tests {
             // "gone" has no cached root yet, so it waits.
             threads: Arc::from(vec![summary("root", 2), summary("gone", 1)]),
             roots: Arc::from(vec![root.clone()]),
+            newest: Arc::from(vec![]),
             more: true,
             failed: false,
         };

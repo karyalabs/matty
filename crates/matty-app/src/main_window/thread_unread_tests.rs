@@ -32,6 +32,7 @@ fn threads(unread: i64) -> ChangeSet {
         team_id: "t1".into(),
         threads: Arc::from(vec![summary("root", unread), summary("other", 0)]),
         roots: Arc::from(vec![root("root"), root("other")]),
+        newest: Arc::from(vec![]),
         more: false,
         failed: false,
     }

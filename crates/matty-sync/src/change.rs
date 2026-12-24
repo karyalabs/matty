@@ -70,6 +70,9 @@ pub enum ChangeSet {
         threads: Arc<[ThreadSummary]>,
         /// The threads' root posts, where cached, for their excerpts.
         roots: Arc<[Post]>,
+        /// The newest reply in each, where cached. A newer one may only be
+        /// on the server: compare with the thread's `last_reply_at`.
+        newest: Arc<[Post]>,
         /// The server follows more threads than `threads` lists;
         /// [`Command::LoadMoreThreads`](crate::Command::LoadMoreThreads)
         /// pages them in (#122).

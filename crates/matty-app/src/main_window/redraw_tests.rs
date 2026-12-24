@@ -112,6 +112,7 @@ fn thread_list(replies: i64) -> ChangeSet {
             participants: vec!["bob".into()],
         }]),
         roots: Arc::from(vec![post(3, "bob")]),
+        newest: Arc::from(vec![]),
         more: false,
         failed: false,
     }

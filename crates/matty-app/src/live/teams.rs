@@ -304,6 +304,7 @@ mod tests {
             team_id: team.into(),
             threads: Arc::from(vec![]),
             roots: Arc::from(vec![]),
+            newest: Arc::from(vec![]),
             more: false,
             failed: false,
         };

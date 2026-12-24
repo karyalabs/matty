@@ -43,9 +43,9 @@ pub fn load_older(channel_id: String) {
     session().send(Command::LoadOlder { channel_id });
 }
 
-/// Starts sending a thread's messages.
+/// Starts sending a thread's messages, and marks it read.
 pub fn open_thread(root_id: String) {
-    session().send(Command::OpenThread { root_id });
+    session().open_thread(root_id);
 }
 
 /// Stops sending a thread's messages.

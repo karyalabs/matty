@@ -448,6 +448,19 @@ pub fn posts_by_ids(conn: &Connection, ids: &[&str]) -> Result<Vec<Post>> {
     posts_where(conn, "id IN (SELECT value FROM json_each(?1))", &json(&ids))
 }
 
+/// The newest live cached reply in each of the threads `root_ids`, in no
+/// particular order.
+pub fn newest_replies(conn: &Connection, root_ids: &[&str]) -> Result<Vec<Post>> {
+    if root_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let newest = "id IN (SELECT (SELECT id FROM posts
+                                 WHERE root_id = value AND delete_at = 0
+                                 ORDER BY create_at DESC, id DESC LIMIT 1)
+                         FROM json_each(?1))";
+    posts_where(conn, newest, &json(&root_ids))
+}
+
 /// Cached posts that meet `condition`, SQL that `?1` belongs to, with
 /// reactions and files.
 fn posts_where(conn: &Connection, condition: &str, arg: &str) -> Result<Vec<Post>> {

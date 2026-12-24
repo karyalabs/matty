@@ -4,7 +4,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
 use crate::api::actions;
-use crate::api::rows::{ChannelKind, ChannelRow, CoreEvent, PostRow, RichBlock};
+use crate::api::rows::{
+    ActivityKind, ActivityRow, ChannelKind, ChannelRow, CoreEvent, PostRow, RichBlock,
+};
 use crate::session;
 
 /// There is one open workspace per process, so these tests take turns.
@@ -246,4 +248,50 @@ fn only_web_and_email_links_can_be_tapped() {
         .map(|span| span.text.as_str())
         .collect();
     assert_eq!(tappable, ["web", "mail"]);
+}
+
+#[test]
+fn activity_has_mentions_and_the_newest_replies() {
+    let app = App::open();
+    let (rows, mentions) = app.until(|event| match event {
+        CoreEvent::Activity { rows, mentions }
+            if rows.iter().any(|r| r.kind == ActivityKind::Mention)
+                && rows.iter().any(|r| r.in_thread)
+                && rows.iter().all(|r| !r.author.is_empty()) =>
+        {
+            Some((rows, mentions))
+        }
+        _ => None,
+    });
+    assert!(rows.is_sorted_by_key(|row| std::cmp::Reverse(row.at)));
+    let text = |row: &ActivityRow| {
+        row.spans
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect::<String>()
+    };
+
+    let first = &rows[0];
+    assert_eq!(first.kind, ActivityKind::Mention);
+    assert_eq!((first.channel.name.as_str(), mentions), ("Launch v2", 1));
+    assert!(first.unread && text(first).starts_with("@maya are the final"));
+
+    let reply = rows
+        .iter()
+        .find(|r| r.channel.name == "Design Crit")
+        .unwrap();
+    assert!(text(reply).starts_with("Data says 30% drop"), "{reply:?}");
+    assert!(matches!(
+        reply.kind,
+        ActivityKind::Reply | ActivityKind::ReplyToMe
+    ));
+    // Without its replies on the phone, a thread shows how it started.
+    assert!(rows.iter().any(|r| r.kind == ActivityKind::Thread));
+
+    // Reading the channel reads the mention.
+    actions::open_channel(first.channel.id.clone());
+    app.until(|event| match event {
+        CoreEvent::Activity { mentions: 0, .. } => Some(()),
+        _ => None,
+    });
 }

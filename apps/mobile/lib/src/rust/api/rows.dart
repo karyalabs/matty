@@ -9,7 +9,111 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+
+/// Why something is in Activity.
+enum ActivityKind {
+  /// A message mentions the user.
+  mention,
+
+  /// The newest reply in a thread the user started.
+  replyToMe,
+
+  /// The newest reply in another thread the user follows.
+  reply,
+
+  /// A followed thread whose newest reply is not on the phone: the row
+  /// shows the message that started it.
+  thread,
+}
+
+/// One line in Activity.
+class ActivityRow {
+  /// Why it is there.
+  final ActivityKind kind;
+
+  /// The message shown.
+  final String postId;
+
+  /// The first message of its thread, or empty for one in the channel.
+  final String rootId;
+
+  /// Where it is.
+  final ChannelRow channel;
+
+  /// Who wrote it, for their picture.
+  final String userId;
+
+  /// Their name.
+  final String author;
+
+  /// Their first name, or what `author` says without one.
+  final String firstName;
+
+  /// The signed-in user wrote it.
+  final bool mine;
+
+  /// When it happened, in milliseconds since 1970.
+  final PlatformInt64 at;
+
+  /// The user has not read it.
+  final bool unread;
+
+  /// It is in a thread the user follows.
+  final bool inThread;
+
+  /// Its text on one line, without links. Empty when it is only files or
+  /// an integration's cards.
+  final List<Span> spans;
+
+  const ActivityRow({
+    required this.kind,
+    required this.postId,
+    required this.rootId,
+    required this.channel,
+    required this.userId,
+    required this.author,
+    required this.firstName,
+    required this.mine,
+    required this.at,
+    required this.unread,
+    required this.inThread,
+    required this.spans,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      postId.hashCode ^
+      rootId.hashCode ^
+      channel.hashCode ^
+      userId.hashCode ^
+      author.hashCode ^
+      firstName.hashCode ^
+      mine.hashCode ^
+      at.hashCode ^
+      unread.hashCode ^
+      inThread.hashCode ^
+      spans.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ActivityRow &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          postId == other.postId &&
+          rootId == other.rootId &&
+          channel == other.channel &&
+          userId == other.userId &&
+          author == other.author &&
+          firstName == other.firstName &&
+          mine == other.mine &&
+          at == other.at &&
+          unread == other.unread &&
+          inThread == other.inThread &&
+          spans == other.spans;
+}
 
 /// What a channel is.
 enum ChannelKind {
@@ -159,6 +263,15 @@ sealed class CoreEvent with _$CoreEvent {
     /// The messages.
     required List<PostRow> posts,
   }) = CoreEvent_Thread;
+
+  /// The open team's Activity.
+  const factory CoreEvent.activity({
+    /// Mentions of the user and threads they follow, newest first.
+    required List<ActivityRow> rows,
+
+    /// How many unread messages in them mention the user.
+    required int mentions,
+  }) = CoreEvent_Activity;
 
   /// Someone's profile picture, as an encoded image.
   const factory CoreEvent.avatar({

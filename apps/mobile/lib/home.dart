@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'activity.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
@@ -18,7 +19,8 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
-    final waiting = Core.of(context).messages.fold(0, (sum, row) => sum + row.mentions);
+    final core = Core.of(context);
+    final waiting = core.messages.fold(0, (sum, row) => sum + row.mentions);
     return Scaffold(
       body: IndexedStack(
         index: _tab,
@@ -39,21 +41,13 @@ class _ShellState extends State<Shell> {
               label: 'Home',
             ),
             NavigationDestination(
-              icon: Badge.count(
-                count: waiting,
-                isLabelVisible: waiting > 0,
-                child: const Icon(Icons.chat_bubble_outline),
-              ),
-              selectedIcon: Badge.count(
-                count: waiting,
-                isLabelVisible: waiting > 0,
-                child: const Icon(Icons.chat_bubble),
-              ),
+              icon: _counted(Icons.chat_bubble_outline, waiting),
+              selectedIcon: _counted(Icons.chat_bubble, waiting),
               label: 'Messages',
             ),
-            const NavigationDestination(
-              icon: Icon(Icons.notifications_none),
-              selectedIcon: Icon(Icons.notifications),
+            NavigationDestination(
+              icon: _counted(Icons.notifications_none, core.unreadMentions),
+              selectedIcon: _counted(Icons.notifications, core.unreadMentions),
               label: 'Activity',
             ),
             const NavigationDestination(
@@ -67,6 +61,9 @@ class _ShellState extends State<Shell> {
     );
   }
 }
+
+Widget _counted(IconData icon, int count) =>
+    Badge.count(count: count, isLabelVisible: count > 0, child: Icon(icon));
 
 /// The team's channels under the user's own categories.
 class const ChannelsTab({super.key}) extends StatefulWidget {
@@ -246,9 +243,6 @@ class const SectionHeader(
   }
 }
 
-void _open(BuildContext context, ChannelRow row) =>
-    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => Conversation(channel: row)));
-
 class const ChannelTile(final ChannelRow row, {super.key}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -259,7 +253,7 @@ class const ChannelTile(final ChannelRow row, {super.key}) extends StatelessWidg
       button: true,
       hint: strong ? 'Unread' : null,
       child: InkWell(
-        onTap: () => _open(context, row),
+        onTap: () => openConversation(context, row),
         child: Opacity(
           opacity: row.muted ? .6 : 1,
           child: Container(
@@ -319,7 +313,7 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
       button: true,
       hint: strong ? 'Unread' : null,
       child: InkWell(
-        onTap: () => _open(context, row),
+        onTap: () => openConversation(context, row),
         child: Padding(
           padding: const .symmetric(horizontal: 16, vertical: 10),
           child: Row(
@@ -358,15 +352,6 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
   }
 }
 
-/// Mentions and replies. The bridge does not send them yet.
-class const ActivityTab({super.key}) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text('Activity', style: TextTheme.of(context).headlineMedium)),
-    body: const EmptyNote('Mentions and replies will be listed here.'),
-  );
-}
-
 class const YouTab({super.key}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -382,17 +367,4 @@ class const YouTab({super.key}) extends StatelessWidget {
             ),
     );
   }
-}
-
-class const EmptyNote(final String text, {super.key}) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const .all(32),
-    child: Text(
-      text,
-      textAlign: .center,
-      style: TextTheme.of(context).bodyMedium!
-          .copyWith(color: ColorScheme.of(context).onSurfaceVariant),
-    ),
-  );
 }
