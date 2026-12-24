@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'activity.dart';
+import 'channels.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
@@ -211,9 +212,7 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final people = Core.of(context).people
-        .where((p) => p.name.toLowerCase().contains(_filter) || p.username.contains(_filter))
-        .toList();
+    final people = Core.of(context).people.where((person) => person.matches(_filter)).toList();
     return Scaffold(
       appBar: AppBar(titleSpacing: 0, title: const Text('New message')),
       body: Column(
@@ -230,17 +229,9 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
                     keyboardDismissBehavior: .onDrag,
                     itemCount: people.length,
                     itemBuilder: (context, index) {
-                      final PersonRow(:id, :name, :username, :presence) = people[index];
-                      return ListTile(
-                        minTileHeight: 60,
-                        leading: PresenceAvatar(
-                          userId: id,
-                          name: name,
-                          presence: presence,
-                          size: 40,
-                        ),
-                        title: Text(name, style: TextTheme.of(context).bodyLarge),
-                        subtitle: Text('@$username'),
+                      final id = people[index].id;
+                      return PersonTile(
+                        people[index],
                         onTap: () {
                           if (rust.messagePerson(userId: id) case final channel?) _open(channel);
                         },
@@ -248,49 +239,6 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
                     },
                   ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-/// What a channel is for and who is in it.
-class const ChannelDetails(final ChannelRow channel, {super.key}) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    final row = Core.of(context).latest(channel);
-    final text = TextTheme.of(context);
-    final quiet = text.bodySmall!.copyWith(color: ColorScheme.of(context).onSurfaceVariant);
-    final facts = [
-      ('Name', row.name),
-      if (row.purpose.isNotEmpty) ('Purpose', row.purpose),
-      if (row.members > 0) ('Members', '${row.members}'),
-      (
-        'Who can join',
-        switch (row.kind) {
-          .public => 'Anyone in the team',
-          .private => 'Only people who are invited',
-          .direct || .group => 'Only the people in it',
-        },
-      ),
-      if (row.muted) ('Notifications', 'Muted'),
-    ];
-    return Scaffold(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Details'), bottom: const BarLine()),
-      body: ListView(
-        padding: const .all(16),
-        children: [
-          for (final (label, value) in facts)
-            Padding(
-              padding: const .only(bottom: 16),
-              child: Column(
-                crossAxisAlignment: .start,
-                children: [
-                  Text(label, style: quiet),
-                  Text(value, style: text.bodyLarge),
-                ],
-              ),
-            ),
         ],
       ),
     );

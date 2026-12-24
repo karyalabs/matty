@@ -73,6 +73,14 @@ class MattyCore extends ChangeNotifier {
   CoreEvent_Found? found;
   List<ActivityRow>? saved;
 
+  /// The team's public channels and the private ones the user is in, once
+  /// asked for.
+  List<OpenChannel>? directory;
+
+  /// Who is in a channel, and who can be added to it, by channel id.
+  final members = <String, List<PersonRow>>{};
+  final addable = <String, List<PersonRow>>{};
+
   /// Open channels whose messages stop short of the newest.
   final away = <String>{};
 
@@ -219,7 +227,10 @@ class MattyCore extends ChangeNotifier {
     people = const [];
     found = null;
     saved = null;
+    directory = null;
     away.clear();
+    members.clear();
+    addable.clear();
     for (final kept in [channels, threads, avatars, customEmoji, _images]) {
       kept.clear();
     }
@@ -290,6 +301,12 @@ class MattyCore extends ChangeNotifier {
         drafts = event.rows;
       case CoreEvent_People():
         people = event.rows;
+      case CoreEvent_Directory():
+        directory = event.rows;
+      case CoreEvent_Members():
+        members[event.channelId] = event.rows;
+      case CoreEvent_Addable():
+        addable[event.channelId] = event.rows;
       case CoreEvent_Opened():
         opened.add(event.channel);
       case CoreEvent_Failed():

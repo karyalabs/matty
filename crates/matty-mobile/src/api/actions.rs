@@ -76,6 +76,42 @@ pub fn load_saved() {
     session::send(Command::LoadListing(Listing::Saved));
 }
 
+/// Loads the open team's channels, which arrive as `CoreEvent::Directory`.
+pub fn browse_channels() {
+    session().browse_channels();
+}
+
+/// Joins a channel. `CoreEvent::Opened` says when it can be opened.
+pub fn join_channel(channel_id: String) {
+    session::send(Request::JoinChannel { channel_id });
+}
+
+/// Creates a channel in the open team with the user in it.
+/// `CoreEvent::Opened` says when it can be opened.
+pub fn create_channel(name: String, purpose: String, private: bool) {
+    session().create_channel(&name, &purpose, private);
+}
+
+/// Leaves a channel.
+pub fn leave_channel(channel_id: String) {
+    session::send(Request::LeaveChannel { channel_id });
+}
+
+/// Loads who is in a channel, which arrives as `CoreEvent::Members`.
+pub fn load_members(channel_id: String) {
+    session().load_members(channel_id);
+}
+
+/// Loads who can be added to a channel, which arrives as `CoreEvent::Addable`.
+pub fn find_addable(channel_id: String) {
+    session().find_addable(channel_id);
+}
+
+/// Adds people to a channel. Its members are sent again after that.
+pub fn add_members(channel_id: String, user_ids: Vec<String>) {
+    session().add_members(channel_id, user_ids);
+}
+
 /// Starts sending a thread's messages, and marks it read.
 pub fn open_thread(root_id: String) {
     session().open_thread(root_id);

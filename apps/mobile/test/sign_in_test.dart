@@ -277,6 +277,57 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('channels are joined, created, filled and left', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    await tester.tap(find.text('Browse channels'));
+    await waitFor(tester, () => shows('Lunch'));
+    expect(find.text('Joined'), findsNWidgets(3));
+    expect(find.text('Join'), findsNWidgets(2));
+    expect(shows('2 members · Who is eating where'), isTrue);
+    await tester.tap(find.text('Lunch'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    expect(shows('Lunch'), isTrue);
+    await tester.pageBack();
+    await waitFor(tester, () => find.text('Joined').evaluate().length == 4);
+
+    // A name that is taken stays, to change it.
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'Design');
+    await tester.pump();
+    await tester.tap(find.text('Create'));
+    await waitFor(tester, () => find.textContaining('already exists').evaluate().isNotEmpty);
+    await tester.enterText(find.byType(TextField).first, 'Design reviews');
+    await tester.tap(find.byType(Switch));
+    await tester.pump();
+    expect(shows('Only people who are invited can join.'), isTrue);
+    await tester.tap(find.text('Create'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+
+    await tester.tap(find.byTooltip('Channel details'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Members'));
+    await waitFor(tester, () => shows('Ada Lovelace'));
+    await tester.tap(find.byTooltip('Add people'));
+    await waitFor(tester, () => shows('Bea Ortiz'));
+    await tester.tap(find.text('Bea Ortiz'));
+    await tester.pump();
+    await tester.tap(find.text('Add 1'));
+    await waitFor(tester, () => shows('Bea Ortiz') && shows('Ada Lovelace'));
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Leave channel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Leave'));
+    await waitFor(tester, () => shows('Browse channels') && !shows('Design reviews'));
+    expect(shows('Lunch'), isTrue);
+    core.dispose();
+  });
+
   testWidgets('a code is asked for and checked', (tester) async {
     await begin(tester);
     await findServer(tester);

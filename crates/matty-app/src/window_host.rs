@@ -1039,7 +1039,7 @@ pub(crate) trait WindowHost: Sized + 'static {
                 self.send_for(&here, |channel_id| Request::ConvertGroup {
                     channel_id,
                     team_id: team_id.to_string(),
-                    name: crate::directory::channel_handle(name),
+                    name: matty_api::channel_handle(name),
                     display_name: name.to_string(),
                 })
             }

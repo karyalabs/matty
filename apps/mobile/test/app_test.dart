@@ -4,12 +4,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matty/activity.dart';
+import 'package:matty/channels.dart';
 import 'package:matty/conversation.dart';
 import 'package:matty/core.dart';
 import 'package:matty/files.dart';
 import 'package:matty/home.dart';
 import 'package:matty/main.dart';
 import 'package:matty/message.dart';
+import 'package:matty/parts.dart';
 import 'package:matty/src/rust/api/rows.dart';
 
 import 'rust.dart';
@@ -57,6 +59,13 @@ void main() {
     await tester.pump();
     await tester.tap(find.widgetWithText(ChannelTile, name));
     await opened(tester);
+  }
+
+  Future<void> scrollHome(WidgetTester tester, Finder to, double by) async {
+    final home = find.descendant(of: find.byType(ChannelsTab), matching: find.byType(Scrollable));
+    await tester.scrollUntilVisible(to, by, scrollable: home.first);
+    await tester.ensureVisible(to);
+    await tester.pumpAndSettle();
   }
 
   /// Searches the messages from Home.
@@ -312,8 +321,32 @@ void main() {
     await check();
     await tester.pageBack();
     await tester.pumpAndSettle();
+    await scrollHome(tester, find.text('Browse channels'), 300);
+    await tester.tap(find.text('Browse channels'));
+    await waitFor(tester, () => find.byType(BrowseScreen).evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+    await check();
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    await check();
+    for (var back = 0; back < 2; back++) {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+    await scrollHome(tester, find.byType(SearchBox), -300);
     await openChannel(tester, 'Launch v2');
     await check();
+    await tester.tap(find.byTooltip('Channel details'));
+    await tester.pumpAndSettle();
+    await check();
+    await tester.tap(find.text('Members'));
+    await waitFor(tester, () => find.byType(MembersScreen).evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+    await check();
+    for (var back = 0; back < 2; back++) {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
     await tester.longPress(find.byType(Message).first);
     await tester.pumpAndSettle();
     await check();
@@ -390,8 +423,35 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Clear'));
       await tester.pumpAndSettle();
+      await scrollHome(tester, find.text('Browse channels'), 300);
+      await tester.tap(find.text('Browse channels'));
+      await waitFor(tester, () => find.byType(BrowseScreen).evaluate().isNotEmpty);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create'));
+      await tester.pumpAndSettle();
+      for (var back = 0; back < 2; back++) {
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+      await scrollHome(tester, find.byType(SearchBox), -300);
       for (final name in ['Formatting Tour', 'Launch v2']) {
         await openChannel(tester, name);
+        await tester.tap(find.byTooltip('Channel details'));
+        await tester.pumpAndSettle();
+        await tester.dragUntilVisible(
+          find.text('Members'),
+          find.byType(ListView).last,
+          const Offset(0, -200),
+        );
+        await tester.ensureVisible(find.text('Members'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Members'));
+        await waitFor(tester, () => find.byType(MembersScreen).evaluate().isNotEmpty);
+        await tester.pumpAndSettle();
+        for (var back = 0; back < 2; back++) {
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+        }
         core.attach(channel(name).id, '', path: 'gone', name: 'A long name for a file.pdf');
         await waitFor(tester, () => find.textContaining('could not read').evaluate().isNotEmpty);
         await tester.fling(find.byType(ListView).last, const Offset(0, 3000), 3000);

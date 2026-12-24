@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'activity.dart';
 import 'conversation.dart';
+import 'channels.dart';
 import 'core.dart';
 import 'dates.dart';
 import 'lists.dart';
@@ -184,6 +185,14 @@ class _ChannelsTabState extends State<ChannelsTab> {
               people.isEmpty &&
               sections.every((section) => section.$2.isEmpty))
             const SliverToBoxAdapter(child: EmptyNote('No channel or person has that name.')),
+          if (_filter.isEmpty && core.teams.isNotEmpty)
+            SliverToBoxAdapter(
+              child: HomeRow(
+                icon: LucideIcons.plus,
+                label: 'Browse channels',
+                onTap: () => openBrowse(context),
+              ),
+            ),
           const SliverPadding(padding: .only(bottom: 16)),
         ],
       ),

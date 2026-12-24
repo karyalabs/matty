@@ -4,10 +4,10 @@ import 'package:flutter/rendering.dart' show RenderSliver;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'channels.dart';
 import 'core.dart';
 import 'dates.dart';
 import 'files.dart';
-import 'lists.dart';
 import 'message.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;

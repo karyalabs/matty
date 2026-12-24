@@ -13,6 +13,26 @@ use crate::{
     },
 };
 
+/// Mattermost's channel name rules: 2 to 64 lowercase letters, digits,
+/// dashes or underscores, derived from the display name.
+pub fn channel_handle(name: &str) -> String {
+    let mut handle = String::new();
+    for c in name.trim().chars() {
+        let c = c.to_ascii_lowercase();
+        if c.is_ascii_alphanumeric() || c == '_' {
+            handle.push(c);
+        } else if (c == ' ' || c == '-') && !handle.ends_with('-') && !handle.is_empty() {
+            handle.push('-');
+        }
+    }
+    while handle.contains("__") {
+        handle = handle.replace("__", "_");
+    }
+    let mut handle = handle.trim_matches(['-', '_']).to_owned();
+    handle.truncate(64);
+    handle.trim_end_matches(['-', '_']).to_owned()
+}
+
 /// A channel to create, as `POST channels` takes it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct NewChannel {

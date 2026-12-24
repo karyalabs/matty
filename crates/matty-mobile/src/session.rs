@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use matty_api::models::{CustomStatus, Draft, FileInfo, MessageAttachment, Post, User};
+use matty_api::models::{Channel, CustomStatus, Draft, FileInfo, MessageAttachment, Post, User};
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
 use matty_store::posts::ThreadSummary;
@@ -23,8 +23,8 @@ use matty_sync::{
 use crate::account::{self, Account};
 use crate::api::rows::{
     ActivityKind, ActivityRow, Card, CardField, ChannelKind, ChannelRow, ChannelSection,
-    ClearAfter, CoreEvent, DraftRow, EmojiChoice, FileRow, ImageTile, Me, PersonRow, PostRow,
-    Presence, Profile, ReactionChip, StatusLine, TeamTab, Transfer,
+    ClearAfter, CoreEvent, DraftRow, EmojiChoice, FileRow, ImageTile, Me, OpenChannel, PersonRow,
+    PostRow, Presence, Profile, ReactionChip, StatusLine, TeamTab, Transfer,
 };
 use crate::text;
 
@@ -162,6 +162,9 @@ fn open(
             followed: Followed::default(),
             custom_emoji: HashMap::new(),
             saved: HashSet::new(),
+            demo_members: None,
+            ready: Vec::new(),
+            adding: None,
             found: Found::default(),
             saved_posts: None,
             away: HashSet::new(),
@@ -463,6 +466,56 @@ impl Session {
         });
     }
 
+    pub fn browse_channels(&self) {
+        self.send(Command::Browse {
+            team_id: lock(&self.state).team.clone(),
+        });
+    }
+
+    pub fn create_channel(&self, name: &str, purpose: &str, private: bool) {
+        let mut handle = matty_api::channel_handle(name);
+        if handle.len() < 2 {
+            // Nothing of a name such as "日本" can be in an address.
+            handle = format!("channel-{}", jiff::Timestamp::now().as_millisecond());
+        }
+        self.send(Request::CreateChannel {
+            team_id: lock(&self.state).team.clone(),
+            name: handle,
+            display_name: name.trim().to_owned(),
+            purpose: purpose.trim().to_owned(),
+            private,
+        });
+    }
+
+    pub fn load_members(&self, channel_id: String) {
+        let mut state = lock(&self.state);
+        if state.demo {
+            // Everyone in the made-up workspace is in its channels.
+            state.demo_members = Some(channel_id);
+            self.send(Command::FindPeople {
+                team_id: state.team.clone(),
+            });
+        } else {
+            self.send(Request::ChannelMembers { channel_id });
+        }
+    }
+
+    pub fn find_addable(&self, channel_id: String) {
+        self.send(Request::NonMembers {
+            team_id: lock(&self.state).team.clone(),
+            channel_id,
+            group_constrained: false,
+        });
+    }
+
+    pub fn add_members(&self, channel_id: String, user_ids: Vec<String>) {
+        lock(&self.state).adding = Some(channel_id.clone());
+        self.send(Request::AddMembers {
+            channel_id,
+            user_ids,
+        });
+    }
+
     pub fn load_people(&self) {
         self.send(Command::FindPeople {
             team_id: lock(&self.state).team.clone(),
@@ -519,6 +572,12 @@ struct Found {
 }
 
 struct State {
+    /// The channel of the demo whose members were asked for.
+    demo_members: Option<String>,
+    /// Channels to open once the sidebar has them.
+    ready: Vec<String>,
+    /// The channel people are being added to.
+    adding: Option<String>,
     found: Found,
     /// The messages the user saved, once asked for.
     saved_posts: Option<Arc<[Post]>>,
@@ -740,14 +799,38 @@ impl State {
                     self.members
                         .insert(stats.channel_id.clone(), stats.member_count);
                     home = true;
-                }
-                ChangeSet::People { users, .. } => events.push(self.people(&users)),
-                ChangeSet::ChannelReady { channel_id } => {
-                    if let Some(channel) = self.channel(&channel_id).cloned() {
-                        let channel = self.channel_row(&channel);
-                        events.push(CoreEvent::Opened { channel });
+                    if let Some(channel_id) = self.adding.take_if(|id| *id == stats.channel_id) {
+                        self.sync.send(Request::ChannelMembers { channel_id });
                     }
                 }
+                ChangeSet::People { users, .. } => {
+                    if let Some(channel_id) = self.demo_members.take() {
+                        let rows = self.people(&users, true);
+                        events.push(CoreEvent::Members { channel_id, rows });
+                    } else {
+                        let rows = self.people(&users, false);
+                        events.push(CoreEvent::People { rows });
+                    }
+                }
+                ChangeSet::ChannelMembers {
+                    channel_id, users, ..
+                } => {
+                    let rows = self.people(&users, true);
+                    events.push(CoreEvent::Members { channel_id, rows });
+                }
+                ChangeSet::NonMembers { channel_id, users } => {
+                    let rows = self.people(&users, false);
+                    events.push(CoreEvent::Addable { channel_id, rows });
+                }
+                ChangeSet::Directory {
+                    team_id,
+                    channels,
+                    members,
+                } if team_id == self.team => {
+                    let rows = self.directory(&channels, &members);
+                    events.push(CoreEvent::Directory { rows });
+                }
+                ChangeSet::ChannelReady { channel_id } => self.ready.push(channel_id),
                 ChangeSet::Failed(error) if error.action() == Some("search") => {
                     self.found.problem = Some(failure(&error));
                     found = true;
@@ -930,6 +1013,15 @@ impl State {
         if home || activity {
             events.push(self.activity());
         }
+        // The sidebar that has the channel can come after it is ready.
+        for channel_id in std::mem::take(&mut self.ready) {
+            if let Some(channel) = self.channel(&channel_id).cloned() {
+                let channel = self.channel_row(&channel);
+                events.push(CoreEvent::Opened { channel });
+            } else {
+                self.ready.push(channel_id);
+            }
+        }
         if found || (names && !self.found.posts.is_empty()) {
             events.push(CoreEvent::Found {
                 terms: self.found.terms.clone(),
@@ -1105,10 +1197,43 @@ impl State {
         CoreEvent::Drafts { rows }
     }
 
-    fn people(&mut self, users: &[User]) -> CoreEvent {
+    fn directory(
+        &mut self,
+        channels: &[Channel],
+        members: &HashMap<String, i64>,
+    ) -> Vec<OpenChannel> {
+        let mut rows: Vec<OpenChannel> = channels
+            .iter()
+            .filter(|channel| channel.delete_at == 0)
+            .map(|channel| match self.channel(&channel.id).cloned() {
+                Some(joined) => OpenChannel {
+                    channel: self.channel_row(&joined),
+                    joined: true,
+                },
+                None => OpenChannel {
+                    channel: ChannelRow {
+                        id: channel.id.clone(),
+                        name: channel.display_name.clone(),
+                        purpose: channel.purpose.clone(),
+                        ..ChannelRow::default()
+                    },
+                    joined: false,
+                },
+            })
+            .collect();
+        for row in &mut rows {
+            if let Some(count) = members.get(&row.channel.id) {
+                row.channel.members = *count as i32;
+            }
+        }
+        rows.sort_by_key(|row| row.channel.name.to_lowercase());
+        rows
+    }
+
+    fn people(&mut self, users: &[User], with_me: bool) -> Vec<PersonRow> {
         let mut rows: Vec<PersonRow> = users
             .iter()
-            .filter(|user| user.delete_at == 0 && user.id != self.me.id)
+            .filter(|user| user.delete_at == 0 && (with_me || user.id != self.me.id))
             .map(|user| PersonRow {
                 id: user.id.clone(),
                 username: user.username.clone(),
@@ -1120,7 +1245,7 @@ impl State {
         for row in &rows {
             self.ask_avatar(&row.id);
         }
-        CoreEvent::People { rows }
+        rows
     }
 
     fn presence(&self, user_id: &str, username: &str) -> Option<Presence> {
@@ -1200,6 +1325,7 @@ impl State {
         match error.action() {
             Some("view" | "mark thread read" | "save draft" | "delete draft") => true,
             Some("follow thread" | "unfollow thread") => self.demo,
+            Some("load channel members") => false,
             Some(action) => action.starts_with("load "),
             None => false,
         }
@@ -1288,6 +1414,7 @@ impl State {
                 None => 0,
             },
             purpose: channel.purpose.clone(),
+            can_leave: matches!(channel.kind.as_str(), "O" | "P") && channel.name != "town-square",
         }
     }
 

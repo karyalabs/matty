@@ -88,7 +88,28 @@ pub enum CoreEvent {
         /// Everyone but the signed-in user.
         rows: Vec<PersonRow>,
     },
-    /// The conversation `message_person` asked for is ready to open.
+    /// The team's public channels and the private ones the user is in, by
+    /// name, after `browse_channels`.
+    Directory {
+        /// The channels. None of them is archived.
+        rows: Vec<OpenChannel>,
+    },
+    /// Who is in a channel, after `load_members`.
+    Members {
+        /// The channel.
+        channel_id: String,
+        /// Everyone in it, by name.
+        rows: Vec<PersonRow>,
+    },
+    /// The people of the team who are not in a channel, after `find_addable`.
+    Addable {
+        /// The channel.
+        channel_id: String,
+        /// The people, by name.
+        rows: Vec<PersonRow>,
+    },
+    /// The conversation `message_person` asked for is ready to open, or the
+    /// channel the user joined or created.
     Opened {
         /// The conversation.
         channel: ChannelRow,
@@ -222,6 +243,15 @@ pub enum ClearAfter {
     Week,
 }
 
+/// A channel of the team, which the user may not be in.
+#[derive(Clone, Debug)]
+pub struct OpenChannel {
+    /// The channel.
+    pub channel: ChannelRow,
+    /// The user is in it.
+    pub joined: bool,
+}
+
 /// Someone to write to.
 #[derive(Clone, Debug)]
 pub struct PersonRow {
@@ -275,9 +305,10 @@ pub struct TeamTab {
 }
 
 /// What a channel is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ChannelKind {
     /// Anyone in the team can join.
+    #[default]
     Public,
     /// By invitation.
     Private,
@@ -299,7 +330,7 @@ pub struct ChannelSection {
 }
 
 /// A channel or a direct message.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ChannelRow {
     /// Channel id.
     pub id: String,
@@ -329,6 +360,8 @@ pub struct ChannelRow {
     pub members: i32,
     /// What the channel is for, or empty.
     pub purpose: String,
+    /// The user can leave it. Everyone stays in the team's first channel.
+    pub can_leave: bool,
 }
 
 /// Why something is in Activity.

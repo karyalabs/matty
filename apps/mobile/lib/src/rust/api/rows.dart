@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Why something is in Activity.
 enum ActivityKind {
@@ -215,7 +215,10 @@ enum ChannelKind {
   direct,
 
   /// A conversation with a few people.
-  group,
+  group;
+
+  static Future<ChannelKind> default_() =>
+      RustLib.instance.api.crateApiRowsChannelKindDefault();
 }
 
 /// A channel or a direct message.
@@ -261,6 +264,9 @@ class ChannelRow {
   /// What the channel is for, or empty.
   final String purpose;
 
+  /// The user can leave it. Everyone stays in the team's first channel.
+  final bool canLeave;
+
   const ChannelRow({
     required this.id,
     required this.kind,
@@ -275,7 +281,11 @@ class ChannelRow {
     required this.preview,
     required this.members,
     required this.purpose,
+    required this.canLeave,
   });
+
+  static Future<ChannelRow> default_() =>
+      RustLib.instance.api.crateApiRowsChannelRowDefault();
 
   @override
   int get hashCode =>
@@ -291,7 +301,8 @@ class ChannelRow {
       isMe.hashCode ^
       preview.hashCode ^
       members.hashCode ^
-      purpose.hashCode;
+      purpose.hashCode ^
+      canLeave.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -310,7 +321,8 @@ class ChannelRow {
           isMe == other.isMe &&
           preview == other.preview &&
           members == other.members &&
-          purpose == other.purpose;
+          purpose == other.purpose &&
+          canLeave == other.canLeave;
 }
 
 /// One of the user's categories, such as Favorites.
@@ -476,7 +488,33 @@ sealed class CoreEvent with _$CoreEvent {
     required List<PersonRow> rows,
   }) = CoreEvent_People;
 
-  /// The conversation `message_person` asked for is ready to open.
+  /// The team's public channels and the private ones the user is in, by
+  /// name, after `browse_channels`.
+  const factory CoreEvent.directory({
+    /// The channels. None of them is archived.
+    required List<OpenChannel> rows,
+  }) = CoreEvent_Directory;
+
+  /// Who is in a channel, after `load_members`.
+  const factory CoreEvent.members({
+    /// The channel.
+    required String channelId,
+
+    /// Everyone in it, by name.
+    required List<PersonRow> rows,
+  }) = CoreEvent_Members;
+
+  /// The people of the team who are not in a channel, after `find_addable`.
+  const factory CoreEvent.addable({
+    /// The channel.
+    required String channelId,
+
+    /// The people, by name.
+    required List<PersonRow> rows,
+  }) = CoreEvent_Addable;
+
+  /// The conversation `message_person` asked for is ready to open, or the
+  /// channel the user joined or created.
   const factory CoreEvent.opened({
     /// The conversation.
     required ChannelRow channel,
@@ -735,6 +773,28 @@ class Me {
           status == other.status &&
           hasStatuses == other.hasStatuses &&
           server == other.server;
+}
+
+/// A channel of the team, which the user may not be in.
+class OpenChannel {
+  /// The channel.
+  final ChannelRow channel;
+
+  /// The user is in it.
+  final bool joined;
+
+  const OpenChannel({required this.channel, required this.joined});
+
+  @override
+  int get hashCode => channel.hashCode ^ joined.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OpenChannel &&
+          runtimeType == other.runtimeType &&
+          channel == other.channel &&
+          joined == other.joined;
 }
 
 /// Someone to write to.

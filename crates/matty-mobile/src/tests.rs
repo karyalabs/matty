@@ -265,6 +265,31 @@ fn messages_are_searched_and_saved() {
 }
 
 #[test]
+fn the_teams_channels_and_their_members_are_listed() {
+    let app = App::open();
+    let channels = app.channels();
+    actions::browse_channels();
+    let open = app.until(|event| match event {
+        CoreEvent::Directory { rows } => Some(rows),
+        _ => None,
+    });
+    assert!(
+        open.iter()
+            .all(|row| row.channel.kind == ChannelKind::Public)
+    );
+    assert!(open.iter().any(|row| row.joined));
+    let leaves = |name: &str| channels.iter().find(|c| c.name == name).unwrap().can_leave;
+    assert!(leaves("Off-Topic") && !leaves("Town Square"));
+
+    actions::load_members(channels[0].id.clone());
+    let members = app.until(|event| match event {
+        CoreEvent::Members { channel_id, rows } if channel_id == channels[0].id => Some(rows),
+        _ => None,
+    });
+    assert!(members.len() > 2);
+}
+
+#[test]
 fn files_and_an_integrations_cards_are_carried() {
     let app = App::open();
     let mut files = Vec::new();

@@ -263,6 +263,48 @@ async fn a_real_server_takes_a_message() {
         _ => None,
     });
 
+    let name = format!("Phone {}", jiff::Timestamp::now().as_millisecond());
+    actions::create_channel(name.clone(), "From a phone".into(), false);
+    let made = first(&events, |event| match event {
+        CoreEvent::Opened { channel } if channel.name == name => Some(channel),
+        _ => None,
+    });
+    assert!(made.can_leave && made.purpose == "From a phone");
+    actions::find_addable(made.id.clone());
+    let person = first(&events, |event| match event {
+        CoreEvent::Addable { rows, .. } => rows.into_iter().next(),
+        _ => None,
+    });
+    actions::add_members(made.id.clone(), vec![person.id.clone()]);
+    first(&events, |event| match event {
+        CoreEvent::Members { rows, .. } => rows.iter().any(|r| r.id == person.id).then_some(()),
+        _ => None,
+    });
+    let listed = |joined: bool| {
+        actions::browse_channels();
+        first(&events, |event| match event {
+            CoreEvent::Directory { rows } => rows.into_iter().find(|r| r.channel.id == made.id),
+            _ => None,
+        })
+        .joined
+            == joined
+    };
+    assert!(listed(true));
+    actions::leave_channel(made.id.clone());
+    first(&events, |event| match event {
+        CoreEvent::Home { sections, .. } => sections
+            .iter()
+            .all(|section| section.channels.iter().all(|c| c.id != made.id))
+            .then_some(()),
+        _ => None,
+    });
+    assert!(listed(false));
+    actions::join_channel(made.id.clone());
+    first(&events, |event| match event {
+        CoreEvent::Opened { channel } => (channel.id == made.id).then_some(()),
+        _ => None,
+    });
+
     let notes = folder.path().join("notes.txt");
     std::fs::write(&notes, "Bring the plans.").unwrap();
     let notes = notes.to_string_lossy().into_owned();

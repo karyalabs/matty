@@ -157,6 +157,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<List<String>> dco_decode_list_list_String(dynamic raw);
 
   @protected
+  List<OpenChannel> dco_decode_list_open_channel(dynamic raw);
+
+  @protected
   List<PersonRow> dco_decode_list_person_row(dynamic raw);
 
   @protected
@@ -179,6 +182,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Me dco_decode_me(dynamic raw);
+
+  @protected
+  OpenChannel dco_decode_open_channel(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -387,6 +393,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<List<String>> sse_decode_list_list_String(SseDeserializer deserializer);
 
   @protected
+  List<OpenChannel> sse_decode_list_open_channel(SseDeserializer deserializer);
+
+  @protected
   List<PersonRow> sse_decode_list_person_row(SseDeserializer deserializer);
 
   @protected
@@ -411,6 +420,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Me sse_decode_me(SseDeserializer deserializer);
+
+  @protected
+  OpenChannel sse_decode_open_channel(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -663,6 +675,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_open_channel(
+    List<OpenChannel> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_person_row(
     List<PersonRow> self,
     SseSerializer serializer,
@@ -697,6 +715,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_me(Me self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_open_channel(OpenChannel self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);

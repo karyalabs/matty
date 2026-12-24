@@ -122,22 +122,51 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'delete_at': 0,
   };
 
-  static const _channels = {
+  /// The channels Ada is in.
+  final _channels = {
     'town': ('O', 'Town Square'),
     'design': ('O', 'Design'),
     'hiring': ('P', 'Hiring'),
     'dm': ('D', ''),
   };
 
+  /// The ones she can join.
+  final _others = {'lunch': ('O', 'Lunch'), 'support': ('O', 'Support')};
+  final _purposes = {'lunch': 'Who is eating where', 'support': 'Questions from customers'};
+
+  /// Who is in each channel with Ada, other than everyone.
+  final _members = <String, Set<String>>{};
+
+  Set<String> _in(String channel) => {
+    ...?_members[channel],
+    if (!_members.containsKey(channel)) ...const {'bea', 'cyd'},
+    if (_channels.containsKey(channel)) 'ada',
+  };
+
+  static Map<String, Object?> _member(String channel, String user) => {
+    'channel_id': channel,
+    'user_id': user,
+    'roles': 'channel_user',
+    'msg_count': 1 << 20,
+    'msg_count_root': 1 << 20,
+    'last_viewed_at': DateTime.now().millisecondsSinceEpoch,
+    'notify_props': {'mark_unread': 'all'},
+  };
+
   Map<String, Object?> _channel(String id) {
-    final (kind, name) = _channels[id]!;
+    final (kind, name) = (_channels[id] ?? _others[id])!;
     final posts = _posts.where((post) => post['channel_id'] == id);
     return {
       'id': id,
       'team_id': kind == 'D' ? '' : 'team',
       'type': kind,
-      'name': kind == 'D' ? 'ada__cyd' : id,
+      'name': switch (id) {
+        'dm' => 'ada__cyd',
+        'town' => 'town-square',
+        _ => id,
+      },
       'display_name': name,
+      'purpose': _purposes[id] ?? '',
       'last_post_at': posts.isEmpty ? 0 : posts.last['create_at'],
       'total_msg_count': posts.length,
       'total_msg_count_root': posts.length,
@@ -351,7 +380,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
               'user_id': 'ada',
               'type': 'channels',
               'display_name': 'Channels',
-              'channel_ids': ['town', 'design', 'hiring'],
+              'channel_ids': [
+                for (final id in _channels.keys)
+                  if (id != 'dm') id,
+              ],
             },
             {
               'id': 'direct',
@@ -366,7 +398,18 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         },
       ),
       ('GET', ['emoji']) => (200, const <Object>[]),
-      ('GET', ['users']) => (200, [for (final id in _users.keys) _user(id)]),
+      ('GET', ['users']) => (
+        200,
+        [
+          for (final id in _users.keys)
+            if (switch (request.uri.queryParameters) {
+              {'in_channel': final channel} => _in(channel).contains(id),
+              {'not_in_channel': final channel} => !_in(channel).contains(id),
+              _ => true,
+            })
+              _user(id),
+        ],
+      ),
       ('POST', ['users', 'ids']) => (
         200,
         [
@@ -418,8 +461,54 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ),
       ('GET', ['channels', final id, 'stats']) => (
         200,
-        {'channel_id': id, 'member_count': 3, 'pinnedpost_count': 0},
+        {'channel_id': id, 'member_count': _in(id).length, 'pinnedpost_count': 0},
       ),
+      ('GET', ['teams', 'team', 'channels']) => (
+        200,
+        [
+          for (final MapEntry(:key, :value) in {..._channels, ..._others}.entries)
+            if (value.$1 == 'O') _channel(key),
+        ],
+      ),
+      ('GET', ['teams', 'team', 'channels', 'deleted']) => (200, const <Object>[]),
+      ('POST', ['channels', 'stats', 'member_count']) => (
+        200,
+        {for (final id in (body! as List).cast<String>()) id: _in(id).length},
+      ),
+      ('POST', ['channels']) => () {
+        final made = body! as Map<String, Object?>;
+        final id = made['name']! as String;
+        if ({..._channels, ..._others}.containsKey(id)) {
+          return refused(
+            400,
+            'store.sql_channel.save_channel.exists.app_error',
+            'A channel with that name already exists on the same team.',
+          );
+        }
+        _channels[id] = (made['type']! as String, made['display_name']! as String);
+        _purposes[id] = made['purpose'] as String? ?? '';
+        _members[id] = {};
+        return (201, _channel(id));
+      }(),
+      ('GET', ['channels', final id]) => (200, _channel(id)),
+      ('GET', ['channels', final id, 'members', 'me']) => (200, _member(id, 'ada')),
+      ('GET', ['channels', final id, 'members']) => (
+        200,
+        [for (final user in _in(id)) _member(id, user)],
+      ),
+      ('POST', ['channels', final id, 'members']) => () {
+        final user = (body! as Map<String, Object?>)['user_id']! as String;
+        if (user == 'ada') {
+          _channels[id] = _others.remove(id) ?? _channels[id]!;
+        } else {
+          _members[id] = {..._in(id), user}..remove('ada');
+        }
+        return (201, _member(id, user));
+      }(),
+      ('DELETE', ['channels', final id, 'members', 'ada' || 'me']) => () {
+        _others[id] = _channels.remove(id)!;
+        return (200, done);
+      }(),
       ('GET', ['users', 'me', 'teams', 'team', 'threads']) => (
         200,
         {'total': 0, 'total_unread_threads': 0, 'total_unread_mentions': 0, 'threads': <Object?>[]},

@@ -25,7 +25,7 @@ pub use client::{
     Client, ClientBuilder, Fetched, MAX_OUTSIDE_IMAGE, RateLimit, Sleeper, TokioSleeper, USER_AGENT,
 };
 pub use endpoints::apps::USER_AGENT as APPS_USER_AGENT;
-pub use endpoints::browse::{ChannelPatch, NewChannel, ProfilePatch, SearchQuery};
+pub use endpoints::browse::{ChannelPatch, NewChannel, ProfilePatch, SearchQuery, channel_handle};
 pub use endpoints::files::{Progress, Upload, Uploaded};
 pub use endpoints::posts::{Direction, NewPost, PostPatch, PostsQuery, ThreadQuery, ThreadsQuery};
 pub use endpoints::system::ProbeError;

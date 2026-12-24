@@ -62,6 +62,47 @@ Future<void> search({
 /// Loads the messages the user saved, which arrive as `CoreEvent::Saved`.
 Future<void> loadSaved() => RustLib.instance.api.crateApiActionsLoadSaved();
 
+/// Loads the open team's channels, which arrive as `CoreEvent::Directory`.
+Future<void> browseChannels() =>
+    RustLib.instance.api.crateApiActionsBrowseChannels();
+
+/// Joins a channel. `CoreEvent::Opened` says when it can be opened.
+Future<void> joinChannel({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsJoinChannel(channelId: channelId);
+
+/// Creates a channel in the open team with the user in it.
+/// `CoreEvent::Opened` says when it can be opened.
+Future<void> createChannel({
+  required String name,
+  required String purpose,
+  required bool private,
+}) => RustLib.instance.api.crateApiActionsCreateChannel(
+  name: name,
+  purpose: purpose,
+  private: private,
+);
+
+/// Leaves a channel.
+Future<void> leaveChannel({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsLeaveChannel(channelId: channelId);
+
+/// Loads who is in a channel, which arrives as `CoreEvent::Members`.
+Future<void> loadMembers({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsLoadMembers(channelId: channelId);
+
+/// Loads who can be added to a channel, which arrives as `CoreEvent::Addable`.
+Future<void> findAddable({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsFindAddable(channelId: channelId);
+
+/// Adds people to a channel. Its members are sent again after that.
+Future<void> addMembers({
+  required String channelId,
+  required List<String> userIds,
+}) => RustLib.instance.api.crateApiActionsAddMembers(
+  channelId: channelId,
+  userIds: userIds,
+);
+
 /// Starts sending a thread's messages, and marks it read.
 Future<void> openThread({required String rootId}) =>
     RustLib.instance.api.crateApiActionsOpenThread(rootId: rootId);
