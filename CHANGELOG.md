@@ -9,18 +9,27 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-24
+
+You can drag text into the message box, and move or copy it out of messages. The picture viewer zooms smoothly, and 100% is now a picture's actual size.
+
 ### Added
 
 - You can drag text or a link from another app into the message box, a reply or a message you're editing. It goes in where you drop it, or at the caret if you drop it elsewhere on the conversation.
 - You can drag selected text: from a message into the message box, and within the box to move it. Hold Ctrl, or Option on macOS, as you start, to copy it instead. On Wayland you can also drag it into other apps.
+- In the picture viewer, click the percentage to switch between actual size and fitting the window. Drag the viewer's top bar to move the window, and double-click it to zoom the window.
 
 ### Changed
 
+- The picture viewer's percentage is now measured against the picture itself, so 100% is its actual size. A large photo still opens fitted to the window and shows its real percentage, such as 23%. Press 0 for 100%.
 - Bot and integration posts show one by one again. To fold four or more in a row into one line, as before, turn on Settings › Messages › Group runs of bot posts.
 
 ### Fixed
 
 - Zooming a large picture no longer stutters. Matty shrank it again at each size before it drew the next frame.
+- Lists and menus opened from a dialog show above it. Some opened underneath, where you couldn't see them.
+- Clicking an open list's button closes the list. It opened again at once.
+- On Linux, in a floating window, the picture viewer and notices stay inside the window's frame. The frame cut off the viewer's title.
 - The System, Light and Dark buttons in Settings › Appearance show their icons, with the words centered. The arrow on "Replying to" lines, the tick on the chosen search date and the moon by a member's late local time show again too.
 
 ## [1.2.0] - 2026-12-23
@@ -1416,7 +1425,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/karyalabs/matty/releases/tag/v1.3.0
 [1.2.0]: https://github.com/karyalabs/matty/releases/tag/v1.2.0
 [1.1.0]: https://github.com/karyalabs/matty/releases/tag/v1.1.0
 [1.0.3]: https://github.com/karyalabs/matty/releases/tag/v1.0.3
