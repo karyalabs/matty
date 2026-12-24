@@ -57,11 +57,15 @@ fn start() -> mpsc::Receiver<CoreEvent> {
 
 #[track_caller]
 fn first<T>(events: &mpsc::Receiver<CoreEvent>, mut pick: impl FnMut(CoreEvent) -> Option<T>) -> T {
+    let mut problems = Vec::new();
     loop {
         // The engine tries for 15 seconds when a server has trouble.
         let Ok(event) = events.recv_timeout(Duration::from_secs(40)) else {
-            panic!("waited 40 seconds for something that did not come");
+            panic!("waited 40 seconds for something that did not come, after {problems:?}");
         };
+        if let CoreEvent::Failed { message } = &event {
+            problems.push(message.clone());
+        }
         if let Some(found) = pick(event) {
             return found;
         }

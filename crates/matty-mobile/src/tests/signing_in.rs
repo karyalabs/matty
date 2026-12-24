@@ -270,6 +270,7 @@ async fn a_real_server_takes_a_message() {
         _ => None,
     });
     assert!(made.can_leave && made.purpose == "From a phone");
+    actions::open_channel(made.id.clone());
     actions::find_addable(made.id.clone());
     let person = first(&events, |event| match event {
         CoreEvent::Addable { rows, .. } => rows.into_iter().next(),
