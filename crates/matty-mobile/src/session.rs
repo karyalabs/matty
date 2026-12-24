@@ -6,13 +6,19 @@
 //! `docs/mobile.md`.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use matty_api::Client;
 use matty_api::models::{Draft, Post, User};
+use matty_api::ws::ConnectionState;
 use matty_store::posts::ThreadSummary;
 use matty_store::sidebar::{SidebarChannel, SidebarSection};
-use matty_sync::{ChangeSet, Command, CommandError, Listing, Picture, Request, SyncHandle};
+use matty_sync::{
+    ChangeSet, Command, CommandError, Connection, Listing, Picture, Request, SyncHandle,
+};
 
+use crate::account::Account;
 use crate::api::rows::{
     ActivityKind, ActivityRow, ChannelKind, ChannelRow, ChannelSection, CoreEvent, DraftRow,
     EmojiChoice, ImageTile, Person, PersonRow, PostRow, Presence, ReactionChip, TeamTab,
@@ -31,6 +37,10 @@ const SAME_GROUP_MS: i64 = 5 * 60_000;
 /// "Everything is read": no message is newer.
 const ALL_READ: i64 = i64::MAX;
 
+/// Attempts to connect again that pass for a blip. The last comes about seven
+/// seconds after the connection went.
+const OFFLINE_AFTER: u32 = 3;
+
 static SESSION: Mutex<Option<Arc<Session>>> = Mutex::new(None);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -40,7 +50,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The open workspace. Panics when there is none, which Dart sees as an
 /// exception.
 pub fn session() -> Arc<Session> {
-    lock(&SESSION).clone().expect("open a workspace first")
+    current().expect("open a workspace first")
 }
 
 /// Opens the demo workspace and calls `emit` with every change, until it
@@ -54,13 +64,63 @@ pub fn open_demo(emit: impl FnMut(CoreEvent) -> bool + Send + 'static) -> Result
         username: account.username,
         name: account.display_name,
     };
-    open(sync, me, account.server, emit)
+    open(sync, me, account.server, None, emit)
+}
+
+/// Opens an account over what the phone has of it and connects to its server.
+pub fn open_account(
+    account: &str,
+    files: &str,
+    cache: &str,
+    emit: impl FnMut(CoreEvent) -> bool + Send + 'static,
+) -> Result<(), String> {
+    let account: Account = serde_json::from_str(account).map_err(|error| error.to_string())?;
+    let client = Client::new(&account.server).map_err(|error| error.to_string())?;
+    let key = matty_sync::account_key(client.base_url(), &account.user_id);
+    let files = Files {
+        database: Path::new(files)
+            .join("accounts")
+            .join(format!("{key}.sqlite")),
+        media: Path::new(cache).join("media").join(key),
+    };
+    let sync = matty_sync::spawn_at(files.database.clone(), Some(files.media.clone()))
+        .map_err(|error| error.to_string())?;
+    let me = Person {
+        id: account.user_id,
+        username: account.username,
+        name: account.name,
+    };
+    open(sync, me, account.server, Some(files), emit)?;
+    send(Command::Connect {
+        client: client.with_token(account.token),
+    });
+    Ok(())
+}
+
+/// Hands the engine something to do, unless nothing is open: a screen may still
+/// be closing after signing out.
+pub fn send(command: impl Into<Command>) {
+    if let Some(session) = current() {
+        session.send(command);
+    }
+}
+
+/// The open workspace, if there is one.
+pub fn current() -> Option<Arc<Session>> {
+    lock(&SESSION).clone()
+}
+
+/// Where an account is kept on the phone.
+struct Files {
+    database: PathBuf,
+    media: PathBuf,
 }
 
 fn open(
     sync: SyncHandle,
     me: Person,
     server: String,
+    files: Option<Files>,
     mut emit: impl FnMut(CoreEvent) -> bool + Send + 'static,
 ) -> Result<(), String> {
     let changes = sync.subscribe();
@@ -70,7 +130,9 @@ fn open(
             sync: sync.clone(),
             me,
             server,
-            demo: true,
+            demo: files.is_none(),
+            online: true,
+            loaded: files.is_none(),
             team: String::new(),
             teams: Vec::new(),
             team_names: HashMap::new(),
@@ -103,6 +165,21 @@ fn open(
                     while let Ok(more) = changes.try_recv() {
                         burst.push(more);
                     }
+                    let ended = burst.iter().find_map(|change| match change {
+                        ChangeSet::Connection(Connection::SignedOut) => Some(false),
+                        ChangeSet::Connection(Connection::Expired) => Some(true),
+                        _ => None,
+                    });
+                    if let Some(expired) = ended {
+                        end(&session);
+                        // What an expired session leaves is there again after
+                        // signing in, with the messages that were not sent.
+                        if let Some(files) = files.as_ref().filter(|_| !expired) {
+                            let _ = matty_sync::forget_account(&files.database, Some(&files.media));
+                        }
+                        emit(CoreEvent::SignedOut { expired });
+                        return;
+                    }
                     let events = lock(&session.state).apply(burst);
                     for event in events {
                         if !emit(event) {
@@ -120,6 +197,14 @@ fn open(
         old.changes.close();
     }
     Ok(())
+}
+
+/// Closes `session` if it is still the open one.
+fn end(session: &Arc<Session>) {
+    let mut open = lock(&SESSION);
+    if open.as_ref().is_some_and(|open| Arc::ptr_eq(open, session)) {
+        *open = None;
+    }
 }
 
 /// An open workspace.
@@ -263,6 +348,10 @@ struct State {
     server: String,
     /// The made-up workspace, with no server behind it.
     demo: bool,
+    /// The server can be reached, as far as the user needs to know.
+    online: bool,
+    /// Everything has come from the server once.
+    loaded: bool,
     team: String,
     teams: Vec<TeamTab>,
     /// Each team's name in web addresses, by team id.
@@ -336,6 +425,7 @@ impl State {
     fn apply(&mut self, burst: Vec<ChangeSet>) -> Vec<CoreEvent> {
         let mut events = Vec::new();
         let mut home = false;
+        let mut connection = false;
         let mut activity = false;
         let mut names = false;
         let mut saved = false;
@@ -369,9 +459,36 @@ impl State {
                 }
                 ChangeSet::Users(users) => {
                     for user in users.iter() {
+                        if user.id == self.me.id {
+                            self.me = person(user);
+                        }
                         self.users.insert(user.id.clone(), user.clone());
                     }
                     names = true;
+                }
+                ChangeSet::Me(user) => {
+                    self.me = person(&user);
+                    names = true;
+                }
+                ChangeSet::Connection(change) => {
+                    match change {
+                        Connection::Socket(ConnectionState::Connected { .. }) => self.online = true,
+                        Connection::Socket(ConnectionState::Reconnecting { attempt, .. })
+                            if attempt > OFFLINE_AFTER =>
+                        {
+                            self.online = false;
+                        }
+                        Connection::Loaded => {
+                            self.online = true;
+                            self.loaded = true;
+                        }
+                        Connection::Failed { .. } => self.online = false,
+                        Connection::MfaRequired => events.push(CoreEvent::Failed {
+                            message: "Your server requires multi-factor authentication. Set it up in a browser, then open Matty again.".into(),
+                        }),
+                        _ => {}
+                    }
+                    connection = true;
                 }
                 ChangeSet::CustomEmoji(emoji) => {
                     for emoji in emoji.iter() {
@@ -493,6 +610,12 @@ impl State {
                 }),
                 _ => {}
             }
+        }
+        if connection {
+            events.push(CoreEvent::Connection {
+                online: self.online,
+                loaded: self.loaded,
+            });
         }
         if names {
             // A name or an emoji can be anywhere.
@@ -916,6 +1039,14 @@ fn failure(error: &CommandError) -> String {
     }
 }
 
+fn person(user: &User) -> Person {
+    Person {
+        id: user.id.clone(),
+        username: user.username.clone(),
+        name: display_name(user),
+    }
+}
+
 /// What to call someone in a sentence.
 fn first_name(user: &User) -> String {
     match user.first_name.trim() {
@@ -925,7 +1056,7 @@ fn first_name(user: &User) -> String {
 }
 
 /// Full name, or the username of someone without one.
-fn display_name(user: &User) -> String {
+pub fn display_name(user: &User) -> String {
     let full = format!("{} {}", user.first_name, user.last_name);
     match full.trim() {
         "" => user.username.clone(),

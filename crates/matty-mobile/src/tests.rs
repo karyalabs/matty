@@ -397,3 +397,5 @@ fn emoji_and_links() {
         "{link}"
     );
 }
+
+mod signing_in;

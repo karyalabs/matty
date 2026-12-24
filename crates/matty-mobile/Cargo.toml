@@ -19,7 +19,16 @@ workspace = true
 [dependencies]
 async-channel.workspace = true
 flutter_rust_bridge.workspace = true
+getrandom.workspace = true
 matty-api.workspace = true
 matty-markdown.workspace = true
 matty-store.workspace = true
 matty-sync.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+wiremock.workspace = true

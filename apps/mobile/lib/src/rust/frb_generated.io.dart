@@ -3,6 +3,7 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/account.dart';
 import 'api/actions.dart';
 import 'api/rows.dart';
 
@@ -41,6 +42,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  BrowserStart dco_decode_box_autoadd_browser_start(dynamic raw);
+
+  @protected
   ChannelRow dco_decode_box_autoadd_channel_row(dynamic raw);
 
   @protected
@@ -48,6 +52,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Presence dco_decode_box_autoadd_presence(dynamic raw);
+
+  @protected
+  ServerInfo dco_decode_box_autoadd_server_info(dynamic raw);
+
+  @protected
+  BrowserChoice dco_decode_browser_choice(dynamic raw);
+
+  @protected
+  BrowserStart dco_decode_browser_start(dynamic raw);
 
   @protected
   ChannelKind dco_decode_channel_kind(dynamic raw);
@@ -81,6 +94,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ActivityRow> dco_decode_list_activity_row(dynamic raw);
+
+  @protected
+  List<BrowserChoice> dco_decode_list_browser_choice(dynamic raw);
 
   @protected
   List<ChannelRow> dco_decode_list_channel_row(dynamic raw);
@@ -149,6 +165,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RichBlock dco_decode_rich_block(dynamic raw);
 
   @protected
+  ServerAnswer dco_decode_server_answer(dynamic raw);
+
+  @protected
+  ServerInfo dco_decode_server_info(dynamic raw);
+
+  @protected
+  SignInAnswer dco_decode_sign_in_answer(dynamic raw);
+
+  @protected
   Span dco_decode_span(dynamic raw);
 
   @protected
@@ -181,6 +206,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  BrowserStart sse_decode_box_autoadd_browser_start(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ChannelRow sse_decode_box_autoadd_channel_row(SseDeserializer deserializer);
 
   @protected
@@ -188,6 +218,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Presence sse_decode_box_autoadd_presence(SseDeserializer deserializer);
+
+  @protected
+  ServerInfo sse_decode_box_autoadd_server_info(SseDeserializer deserializer);
+
+  @protected
+  BrowserChoice sse_decode_browser_choice(SseDeserializer deserializer);
+
+  @protected
+  BrowserStart sse_decode_browser_start(SseDeserializer deserializer);
 
   @protected
   ChannelKind sse_decode_channel_kind(SseDeserializer deserializer);
@@ -221,6 +260,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ActivityRow> sse_decode_list_activity_row(SseDeserializer deserializer);
+
+  @protected
+  List<BrowserChoice> sse_decode_list_browser_choice(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<ChannelRow> sse_decode_list_channel_row(SseDeserializer deserializer);
@@ -295,6 +339,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RichBlock sse_decode_rich_block(SseDeserializer deserializer);
 
   @protected
+  ServerAnswer sse_decode_server_answer(SseDeserializer deserializer);
+
+  @protected
+  ServerInfo sse_decode_server_info(SseDeserializer deserializer);
+
+  @protected
+  SignInAnswer sse_decode_sign_in_answer(SseDeserializer deserializer);
+
+  @protected
   Span sse_decode_span(SseDeserializer deserializer);
 
   @protected
@@ -331,6 +384,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_browser_start(
+    BrowserStart self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_channel_row(
     ChannelRow self,
     SseSerializer serializer,
@@ -341,6 +400,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_presence(Presence self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_server_info(
+    ServerInfo self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_browser_choice(BrowserChoice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_browser_start(BrowserStart self, SseSerializer serializer);
 
   @protected
   void sse_encode_channel_kind(ChannelKind self, SseSerializer serializer);
@@ -378,6 +449,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_activity_row(
     List<ActivityRow> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_browser_choice(
+    List<BrowserChoice> self,
     SseSerializer serializer,
   );
 
@@ -479,6 +556,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_rich_block(RichBlock self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_server_answer(ServerAnswer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_server_info(ServerInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sign_in_answer(SignInAnswer self, SseSerializer serializer);
 
   @protected
   void sse_encode_span(Span self, SseSerializer serializer);

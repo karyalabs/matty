@@ -160,12 +160,6 @@ class _ConversationState extends State<Conversation> {
             TextButton(
               onPressed: () =>
                   rust.followThread(rootId: widget.rootId, follow: !posts.first.following),
-              style: TextButton.styleFrom(
-                minimumSize: const .new(44, 44),
-                padding: const .symmetric(horizontal: 10),
-                tapTargetSize: .shrinkWrap,
-                textStyle: text.bodyLarge!.copyWith(fontWeight: .w500),
-              ),
               child: Text(posts.first.following ? 'Following' : 'Follow'),
             ),
         ],
@@ -191,6 +185,7 @@ class _ConversationState extends State<Conversation> {
               ),
             ),
           ),
+          const OfflineNote(),
           Composer(
             draft: core.drafts
                 .where((d) => d.channel.id == channel.id && d.rootId == widget.rootId)

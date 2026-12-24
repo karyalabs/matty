@@ -278,6 +278,21 @@ sealed class CoreEvent with _$CoreEvent {
     required List<ChannelRow> messages,
   }) = CoreEvent_Home;
 
+  /// Whether the server can be reached.
+  const factory CoreEvent.connection({
+    /// It answers, or has only just stopped.
+    required bool online,
+
+    /// Everything has come from it once, so a list that is empty is empty.
+    required bool loaded,
+  }) = CoreEvent_Connection;
+
+  /// The account was signed out. Nothing follows.
+  const factory CoreEvent.signedOut({
+    /// The server ended the session, and the user has to sign in again.
+    required bool expired,
+  }) = CoreEvent_SignedOut;
+
   /// An open channel's messages, oldest first, without replies.
   const factory CoreEvent.channel({
     /// Channel id.

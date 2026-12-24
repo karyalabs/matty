@@ -1,0 +1,183 @@
+import 'dart:io';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_web_auth_2_platform_interface/flutter_web_auth_2_platform_interface.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:matty/core.dart';
+import 'package:matty/home.dart';
+import 'package:matty/main.dart';
+import 'package:matty/sign_in.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:plugin_platform_interface/plugin_platform_interface.dart';
+
+import 'rust.dart';
+import 'server.dart';
+
+/// Signing in to a stand-in server, over the real Rust library.
+void main() {
+  setUpAll(loadRust);
+
+  late Directory folder;
+  late FakeServer server;
+  late MattyCore core;
+
+  /// Rust and the server answer on their own time.
+  Future<void> waitFor(WidgetTester tester, bool Function() ready) async {
+    for (var tries = 0; !ready() && tries < 200; tries++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    expect(ready(), isTrue);
+    await tester.pumpAndSettle();
+  }
+
+  bool shows(String text) => find.text(text).evaluate().isNotEmpty;
+
+  Future<void> start(WidgetTester tester) async {
+    core = MattyCore();
+    await tester.pumpWidget(Core(key: UniqueKey(), core: core, child: const MattyApp()));
+    await tester.runAsync(core.start);
+    await tester.pump();
+  }
+
+  Future<void> begin(WidgetTester tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await tester.runAsync(() async {
+      folder = await Directory.systemTemp.createTemp('matty');
+      server = await FakeServer.start();
+    });
+    PathProviderPlatform.instance = _Folders(folder.path);
+    addTearDown(() => server.stop());
+    await start(tester);
+    expect(find.byType(ServerScreen), findsOneWidget);
+  }
+
+  Future<void> findServer(WidgetTester tester) async {
+    await tester.enterText(find.byType(TextField), server.address);
+    await tester.tap(find.text('Continue'));
+    await waitFor(tester, () => find.byType(SignInScreen).evaluate().isNotEmpty);
+  }
+
+  Future<void> signIn(WidgetTester tester, String name, String password) async {
+    await tester.enterText(find.byType(TextField).first, name);
+    await tester.enterText(find.byType(TextField).last, password);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+  }
+
+  testWidgets('someone signs in, comes back and signs out', (tester) async {
+    await begin(tester);
+    await tester.enterText(find.byType(TextField), 'nowhere');
+    await tester.tap(find.text('Continue'));
+    await waitFor(tester, () => shows('That does not look like a server address.'));
+
+    await findServer(tester);
+    expect(find.text('Continue with GitLab'), findsOneWidget);
+    await signIn(tester, 'ada', 'wrong');
+    await waitFor(tester, () => shows('Wrong email, username or password.'));
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => find.byType(Shell).evaluate().isNotEmpty && shows('Town Square'));
+    expect(find.byType(SignInScreen), findsNothing);
+
+    // Closing the app and opening it again.
+    core.dispose();
+    await start(tester);
+    await waitFor(tester, () => shows('Town Square'));
+
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ada Lovelace'), findsOneWidget);
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign out').last);
+    await waitFor(tester, () => find.byType(ServerScreen).evaluate().isNotEmpty);
+    expect(Directory('${folder.path}/accounts').listSync(), isEmpty);
+    core.dispose();
+    await start(tester);
+    expect(find.byType(ServerScreen), findsOneWidget);
+    core.dispose();
+  }, variant: const TargetPlatformVariant({.iOS, .android}));
+
+  testWidgets('a code is asked for and checked', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'mfa', 'right');
+    await waitFor(tester, () => find.byType(CodeScreen).evaluate().isNotEmpty);
+    await tester.enterText(find.byType(TextField), '000000');
+    await tester.tap(find.text('Verify'));
+    await waitFor(tester, () => shows('That code is not right. Enter the one your app shows now.'));
+    await tester.enterText(find.byType(TextField), '123456');
+    await tester.tap(find.text('Verify'));
+    await waitFor(tester, () => shows('Town Square'));
+    core.dispose();
+  });
+
+  testWidgets('the server\'s own page signs someone in', (tester) async {
+    final browser = _Browser();
+    FlutterWebAuth2Platform.instance = browser;
+    await begin(tester);
+    await findServer(tester);
+
+    // Closing the page is not a problem to report.
+    browser.answer = (_) => throw PlatformException(code: 'CANCELED');
+    await tester.tap(find.text('Continue with GitLab'));
+    await tester.pumpAndSettle();
+    expect(find.text('Continue with GitLab'), findsOneWidget);
+    expect(find.textContaining('did not'), findsNothing);
+
+    // An answer to something this app did not ask is not taken.
+    browser.answer = (_) =>
+        'mattermost://localhost/login/desktop?client_token=x&server_token=handed';
+    await tester.tap(find.text('Continue with GitLab'));
+    await waitFor(tester, () => shows("The server didn't accept the browser sign-in. Try again."));
+    expect(find.byType(Shell), findsNothing);
+
+    browser.answer = (asked) {
+      final token = asked.queryParameters['desktop_token'];
+      return 'mattermost://localhost/login/desktop?client_token=$token&server_token=handed';
+    };
+    await tester.tap(find.text('Continue with GitLab'));
+    await waitFor(tester, () => shows('Town Square'));
+    core.dispose();
+  });
+
+  testWidgets('the sign-in screens fit large text', (tester) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await begin(tester);
+    expect(tester.takeException(), isNull);
+    await tester.enterText(find.byType(TextField), server.address);
+    await tester.ensureVisible(find.text('Continue'));
+    await tester.pump();
+    await tester.tap(find.text('Continue'));
+    await waitFor(tester, () => find.byType(SignInScreen).evaluate().isNotEmpty);
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    expect(tester.takeException(), isNull);
+    core.dispose();
+  });
+}
+
+class _Folders(final String path) extends PathProviderPlatform with MockPlatformInterfaceMixin {
+  @override
+  Future<String?> getApplicationSupportPath() async => path;
+
+  @override
+  Future<String?> getApplicationCachePath() async => '$path/cache';
+}
+
+/// Stands in for the phone's browser sheet.
+class _Browser() extends FlutterWebAuth2Platform with MockPlatformInterfaceMixin {
+  late String Function(Uri asked) answer;
+
+  @override
+  Future<String> authenticate({
+    required String url,
+    required String callbackUrlScheme,
+    required Map<String, dynamic> options,
+  }) async => answer(Uri.parse(url));
+}

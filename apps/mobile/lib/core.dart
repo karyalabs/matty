@@ -1,14 +1,49 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path_provider/path_provider.dart';
 
+import 'src/rust/api/account.dart' as rust;
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
+
+/// What the app is showing.
+enum Stage {
+  /// Looking for the account that was open last.
+  starting,
+
+  /// Nobody is signed in.
+  signedOut,
+
+  /// An account, or the demo workspace.
+  open,
+}
+
+/// Where the session is kept. It is not in backups of the phone.
+const _keychain = FlutterSecureStorage(
+  iOptions: IOSOptions(accessibility: .first_unlock_this_device),
+);
+
+/// The saved account's name in the keychain, and what stands for the demo.
+const _accountKey = 'account';
+const _demo = 'demo';
 
 /// The latest of everything Rust sent. It decides nothing: rows arrive ready
 /// to draw, and any screen that reads this is drawn again when they change.
 class MattyCore extends ChangeNotifier {
+  Stage stage = .starting;
+
+  /// The server ended the session, so the user has to sign in again.
+  bool expired = false;
+
+  /// Whether the server can be reached, and whether everything has come from
+  /// it once.
+  bool online = true;
+  bool loaded = false;
+
   Person? me;
   List<TeamTab> teams = const [];
   String teamId = '';
@@ -47,8 +82,81 @@ class MattyCore extends ChangeNotifier {
 
   StreamSubscription<CoreEvent>? _events;
 
+  /// Opens what was open last.
+  Future<void> start() async {
+    final account = await _keychain.read(key: _accountKey);
+    if (account == _demo) return openDemo();
+    // iPhone keeps the keychain when an app is deleted. Whoever installs it
+    // again expects to start over.
+    final files = await getApplicationSupportDirectory();
+    if (account != null && Directory('${files.path}/accounts').existsSync()) {
+      return _open(account);
+    }
+    await _keychain.delete(key: _accountKey);
+    _show(.signedOut);
+  }
+
   /// Opens the made-up demo workspace.
-  void openDemo() => _events = rust.openDemo().listen(_take);
+  void openDemo() {
+    unawaited(_keychain.write(key: _accountKey, value: _demo));
+    _listen(rust.openDemo());
+  }
+
+  /// Opens an account someone just signed in to. Done once there is something
+  /// to show.
+  Future<void> openAccount(String account) async {
+    await _keychain.write(key: _accountKey, value: account);
+    await _open(account);
+    await until(() => sections.isNotEmpty || loaded, const Duration(seconds: 15));
+  }
+
+  Future<void> _open(String account) async {
+    final (files, cache) = await (
+      getApplicationSupportDirectory(),
+      getApplicationCacheDirectory(),
+    ).wait;
+    _listen(rust.openAccount(account: account, files: files.path, cache: cache.path));
+  }
+
+  void _listen(Stream<CoreEvent> events) {
+    _events?.cancel();
+    _forget();
+    _events = events.listen(_take);
+    _show(.open);
+  }
+
+  void _show(Stage next) {
+    stage = next;
+    notifyListeners();
+  }
+
+  /// Ends the session and deletes what the phone has of the account.
+  Future<void> signOut() async {
+    rust.signOut();
+    await until(() => stage == .signedOut, const Duration(minutes: 1));
+  }
+
+  /// Drops everything about the workspace that was open.
+  void _forget() {
+    expired = false;
+    online = true;
+    loaded = false;
+    me = null;
+    teams = const [];
+    teamId = '';
+    sections = const [];
+    messages = const [];
+    activity = const [];
+    unreadMentions = 0;
+    unreadThreads = 0;
+    drafts = const [];
+    people = const [];
+    for (final kept in [channels, threads, avatars, customEmoji, _images]) {
+      kept.clear();
+    }
+    _imagesAsked.clear();
+    _held.clear();
+  }
 
   /// What arrived while a screen was sliding, for when it has stopped.
   final _held = <CoreEvent>[];
@@ -60,13 +168,15 @@ class MattyCore extends ChangeNotifier {
 
   void release() {
     if (--_holds > 0 || _held.isEmpty) return;
-    _held.forEach(_apply);
+    final held = [..._held];
     _held.clear();
+    held.forEach(_apply);
     notifyListeners();
   }
 
   void _take(CoreEvent event) {
-    if (_holds > 0) {
+    // Signing out does not wait: the screens it closes have nothing to show.
+    if (_holds > 0 && event is! CoreEvent_SignedOut) {
       _held.add(event);
       return;
     }
@@ -76,6 +186,14 @@ class MattyCore extends ChangeNotifier {
 
   void _apply(CoreEvent event) {
     switch (event) {
+      case CoreEvent_SignedOut():
+        _forget();
+        expired = event.expired;
+        stage = .signedOut;
+        unawaited(_keychain.delete(key: _accountKey));
+      case CoreEvent_Connection():
+        online = event.online;
+        loaded = event.loaded;
       case CoreEvent_Home():
         me = event.me;
         teams = event.teams;

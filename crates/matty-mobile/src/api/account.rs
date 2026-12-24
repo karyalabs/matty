@@ -1,0 +1,148 @@
+//! Signing in to a server, and opening the account again later.
+
+use super::rows::CoreEvent;
+use crate::frb_generated::StreamSink;
+use crate::{account, session};
+
+/// What a server's address led to.
+#[derive(Clone, Debug)]
+pub enum ServerAnswer {
+    /// A Mattermost server, and how it lets people sign in.
+    Found {
+        /// The server.
+        server: ServerInfo,
+    },
+    /// Nobody can sign in there.
+    Failed {
+        /// Why, in a sentence.
+        message: String,
+    },
+}
+
+/// A server someone can sign in to.
+#[derive(Clone, Debug)]
+pub struct ServerInfo {
+    /// Its full address, which signing in takes.
+    pub url: String,
+    /// The address as people write it, without `https://`.
+    pub host: String,
+    /// Whether it takes a name and a password.
+    pub password: bool,
+    /// What to call the name: `Email or username` or `AD/LDAP username`.
+    pub login_label: String,
+    /// The pages to sign in on instead, such as GitLab's.
+    pub browser: Vec<BrowserChoice>,
+    /// Where to reset a password, if the server offers it.
+    pub forgot_password: Option<String>,
+    /// Where to make an account, if anyone may.
+    pub sign_up: Option<String>,
+}
+
+/// A way to sign in on a web page.
+#[derive(Clone, Debug)]
+pub struct BrowserChoice {
+    /// What `start_browser` takes.
+    pub id: String,
+    /// The name on its button.
+    pub name: String,
+}
+
+/// A sign-in that goes on in a browser.
+#[derive(Clone, Debug)]
+pub struct BrowserStart {
+    /// The page to open.
+    pub url: String,
+    /// The page ends by opening an address with this scheme.
+    pub scheme: String,
+    /// What `finish_browser` checks that address against.
+    pub token: String,
+}
+
+/// How signing in went.
+#[derive(Clone, Debug)]
+pub enum SignInAnswer {
+    /// Signed in.
+    Done {
+        /// What `open_account` takes. It holds the session: keep it in the
+        /// phone's keychain and nowhere else.
+        account: String,
+    },
+    /// The account has multi-factor authentication: ask for the code and sign
+    /// in again with it.
+    NeedsCode,
+    /// The name or the password is wrong.
+    WrongPassword {
+        /// What to say under the password.
+        message: String,
+    },
+    /// Something else is wrong.
+    Failed {
+        /// Why, in a sentence.
+        message: String,
+    },
+}
+
+/// Finds the server at an address as someone typed it.
+pub async fn check_server(address: String) -> ServerAnswer {
+    match account::check_server(&address).await {
+        Ok(server) => ServerAnswer::Found { server },
+        Err(message) => ServerAnswer::Failed { message },
+    }
+}
+
+/// Signs in with a password. `code` is the one from an authenticator app, once
+/// the answer was `NeedsCode`, or empty.
+pub async fn sign_in(
+    server: ServerInfo,
+    login: String,
+    password: String,
+    code: String,
+) -> SignInAnswer {
+    account::sign_in(server, login, password, code).await
+}
+
+/// Signs in with a personal access token.
+pub async fn sign_in_with_token(server: ServerInfo, token: String) -> SignInAnswer {
+    account::sign_in_with_token(server, token).await
+}
+
+/// Where a sign-in on a web page starts.
+#[flutter_rust_bridge::frb(sync)]
+pub fn start_browser(server: ServerInfo, id: String) -> BrowserStart {
+    account::start_browser(&server, &id)
+}
+
+/// Finishes it with the address the page opened at the end.
+pub async fn finish_browser(
+    server: ServerInfo,
+    started: BrowserStart,
+    opened: String,
+) -> SignInAnswer {
+    account::finish_browser(server, &started, &opened).await
+}
+
+/// Opens an account someone signed in to. What the phone has of it shows at
+/// once, then what the server says. `files` and `cache` are the app's folders
+/// for its data and for what it can load again. The stream ends when the
+/// account is signed out or another workspace opens.
+pub fn open_account(
+    events: StreamSink<CoreEvent>,
+    account: String,
+    files: String,
+    cache: String,
+) -> Result<(), String> {
+    session::open_account(&account, &files, &cache, move |event| {
+        events.add(event).is_ok()
+    })
+}
+
+/// Ends the session here and on the server, and deletes what the phone has of
+/// the account. `CoreEvent::SignedOut` follows.
+pub fn sign_out() {
+    session::send(matty_sync::Command::SignOut);
+}
+
+/// The app is on screen again after a while: connects at once.
+pub fn resumed() {
+    session::send(matty_sync::Command::Reconnect);
+}

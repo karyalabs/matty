@@ -35,12 +35,14 @@ pub fn open_channel(channel_id: String) {
 
 /// Stops sending a channel's messages.
 pub fn close_channel(channel_id: String) {
-    session().close_channel(channel_id);
+    if let Some(session) = session::current() {
+        session.close_channel(channel_id);
+    }
 }
 
 /// Loads messages from before the oldest one of an open channel.
 pub fn load_older(channel_id: String) {
-    session().send(Command::LoadOlder { channel_id });
+    session::send(Command::LoadOlder { channel_id });
 }
 
 /// Starts sending a thread's messages, and marks it read.
@@ -50,13 +52,15 @@ pub fn open_thread(root_id: String) {
 
 /// Stops sending a thread's messages.
 pub fn close_thread(root_id: String) {
-    session().close_thread(root_id);
+    if let Some(session) = session::current() {
+        session.close_thread(root_id);
+    }
 }
 
 /// Sends a message, written in Markdown. `root_id` is the thread it replies
 /// to, or empty.
 pub fn send_message(channel_id: String, root_id: String, message: String) {
-    session().send(Command::SendPost {
+    session::send(Command::SendPost {
         pending_post_id: String::new(),
         channel_id,
         root_id,
@@ -72,7 +76,7 @@ pub fn send_message(channel_id: String, root_id: String, message: String) {
 /// Adds the user's reaction to a message, or takes it back. `name` is the
 /// emoji's Mattermost name, such as `heart`.
 pub fn toggle_reaction(post_id: String, name: String) {
-    session().send(Command::ToggleReaction {
+    session::send(Command::ToggleReaction {
         post_id,
         emoji_name: name,
     });
@@ -80,12 +84,12 @@ pub fn toggle_reaction(post_id: String, name: String) {
 
 /// Saves a message for later, or takes it off the saved ones.
 pub fn set_saved(post_id: String, saved: bool) {
-    session().send(Command::SetSaved { post_id, saved });
+    session::send(Command::SetSaved { post_id, saved });
 }
 
 /// Pins a message to its channel, or takes it off.
 pub fn set_pinned(post_id: String, pinned: bool) {
-    session().send(Request::SetPinned { post_id, pinned });
+    session::send(Request::SetPinned { post_id, pinned });
 }
 
 /// Marks a channel, or a reply's thread, unread from this message on.
@@ -100,7 +104,7 @@ pub fn follow_thread(root_id: String, follow: bool) {
 
 /// Keeps what the user has written so far. Empty text drops the draft.
 pub fn save_draft(channel_id: String, root_id: String, text: String) {
-    session().send(Command::SaveDraft {
+    session::send(Command::SaveDraft {
         channel_id,
         root_id,
         message: text,
@@ -135,7 +139,7 @@ pub fn emoji_choices() -> Vec<EmojiChoice> {
 
 /// Loads an attached image, which arrives as `CoreEvent::Image`.
 pub fn load_image(file_id: String) {
-    session().send(Command::LoadImage {
+    session::send(Command::LoadImage {
         file_id,
         size: ImageSize::Preview,
     });

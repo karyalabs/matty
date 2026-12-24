@@ -4,8 +4,8 @@ Matty's iPhone and Android apps are one **Flutter** app over the same Rust core
 as the desktop app (Arya's decision, 23 December 2026). Flutter only draws.
 Everything that knows Mattermost stays in Rust, and has its tests there.
 
-It opens the demo workspace: Home, direct messages, channels, threads and the
-menu a held message opens. It cannot sign in to a server yet.
+It signs in to a Mattermost server, or opens a demo workspace: Home, direct
+messages, channels, threads and the menu a held message opens.
 
 ## Design
 
@@ -47,12 +47,15 @@ The first run compiles the Rust side and takes a few minutes. After that:
 | Rust in `crates/matty-mobile/src/api` | `scripts/mobile bridge`, then run again |
 
 Hot reload never picks up Rust. Pressing `R` (hot restart) starts the Dart side
-over and opens the demo workspace again.
+over and opens the account that was open.
+
+To try signing in without a server, run `dart test/server.dart` in
+`apps/mobile`. It is a small stand-in with one team; the app's tests use it too.
 
 ## How the pieces fit
 
 ```
-apps/mobile/lib            Flutter screens: home, activity, conversation, message, lists
+apps/mobile/lib            Flutter screens: sign in, home, activity, conversation, message, lists
 apps/mobile/lib/transitions.dart  how one screen slides over another
 apps/mobile/lib/core.dart  the latest of everything Rust sent
 apps/mobile/lib/src/rust   generated Dart: never edit it
@@ -91,7 +94,8 @@ rust.openChannel(channelId: channel.id);
 It runs on a Rust thread, so it never holds up a frame. It returns no messages:
 they come back the other way.
 
-**Rust tells Dart what changed** through one stream, which `open_demo` returns.
+**Rust tells Dart what changed** through one stream, which `open_account` and
+`open_demo` return.
 Each event is a whole list of rows, ready to draw, that replaces the last one:
 
 1. The sync engine reports a change.
@@ -116,6 +120,24 @@ exception.
 **You never build Rust yourself.** Flutter runs `apps/mobile/hook/build.dart`
 before each build. It compiles `crates/matty-mobile` for the phone and puts the
 library in the app. There is no CocoaPods or Gradle setup for it.
+
+## Signing in
+
+`api/account.rs` finds the server, signs in, and answers with an account: a
+string that holds the session. Dart keeps it in the phone's keychain and
+nowhere else (`MattyCore` in `lib/core.dart`), and gives it back to
+`open_account` the next time. One account is open at a time.
+
+- What the account has loaded is in `accounts/` in the app's own folder, and
+  pictures are in its cache. Signing out deletes both. When the server ends a
+  session they stay, so signing in again is quick and drafts are kept.
+- GitLab, Google, SAML and the like sign in on the server's own page, in the
+  phone's browser sheet. It uses the desktop app's way: the page opens
+  `mattermost://…/login/desktop` with a token for this sign-in only. The sheet
+  catches that address on the iPhone. On Android the official app may ask to
+  open it too.
+- After three failed tries to connect, a line above the tabs says so. What the
+  phone has stays readable.
 
 ## Add something to the bridge
 
@@ -147,7 +169,8 @@ Rules:
 
 | Works | Not there yet |
 | --- | --- |
-| Teams, sections, channels, direct messages, with unread and mention counts | Signing in to a real server: only the demo workspace opens |
+| Signing in with a password, a code, the server's own page or a token; staying signed in; signing out | More than one account; choosing AD/LDAP next to email. HTTPS on Android: `rustls-platform-verifier` needs its Android setup first |
+| Teams, sections, channels, direct messages, with unread and mention counts | Remembering the team that was open |
 | Direct messages' last message and who is online, starting a new one | Last messages the phone has never loaded, typing |
 | Messages as formatted blocks, the "New messages" line, older messages | Searching messages: Search finds channels and people |
 | Threads and following them, sending, drafts, any emoji as a reaction, saving, pinning, marking unread | Editing and deleting, attaching files |
@@ -160,7 +183,9 @@ Rules:
 `Check` runs the Rust side's lints and tests with every other crate's. The
 `Mobile` workflow runs `scripts/mobile check` when a pull request touches the
 app or its bridge: the generated code is up to date, formatting, `flutter
-analyze`, and `flutter test` over the real Rust library.
+analyze`, and `flutter test` over the real Rust library. It also signs in to a
+real Mattermost server, reads a channel and writes in it (`a_real_server` in
+`src/tests/signing_in.rs`).
 
 ## Later
 
@@ -171,9 +196,5 @@ analyze`, and `flutter test` over the real Rust library.
   apps. Matty needs its own `mattermost-push-proxy` with Apple and Google
   credentials, and each server's admin has to point `PushNotificationServer`
   at it.
-- **SSO.** The `mattermost://` address belongs to the official app. Matty needs
-  one of its own, which each server lists in
-  `NativeAppSettings.AppCustomURLSchemes`, or the desktop-token flow in
-  [PLAN.md](PLAN.md).
 - **The GPUI phone layout** (`scripts/ios-sim`, `packaging/ios`) goes away once
   this app replaces it.

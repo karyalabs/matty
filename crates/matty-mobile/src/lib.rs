@@ -4,10 +4,12 @@
 //! - [`api`] is everything Dart sees. `scripts/mobile bridge` reads it and
 //!   writes the Dart code in `apps/mobile/lib/src/rust` and `frb_generated`
 //!   here. Only public types and functions belong there.
+//! - `account` finds a server and signs in to it.
 //! - `session` keeps the open workspace and turns what the sync engine
 //!   reports into rows.
 //! - `text` turns message Markdown into blocks and spans.
 
+mod account;
 pub mod api;
 mod session;
 mod text;

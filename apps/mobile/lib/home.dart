@@ -8,6 +8,7 @@ import 'core.dart';
 import 'dates.dart';
 import 'lists.dart';
 import 'parts.dart';
+import 'sign_in.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
 
@@ -30,25 +31,31 @@ class _ShellState extends State<Shell> {
         index: _tab,
         children: const [ChannelsTab(), MessagesTab(), ActivityTab(), YouTab()],
       ),
-      // The bar has a fixed height, so its labels only grow a little.
-      bottomNavigationBar: MediaQuery.withClampedTextScaling(
-        maxScaleFactor: 1.3,
-        child: CupertinoTabBar(
-          currentIndex: _tab,
-          onTap: (tab) => setState(() => _tab = tab),
-          iconSize: 24,
-          backgroundColor: colors.surface,
-          activeColor: colors.primary,
-          inactiveColor: colors.onSurfaceVariant,
-          border: Border(top: BorderSide(color: colors.outlineVariant)),
-          height: 54,
-          items: [
-            _tabItem('Home', LucideIcons.house),
-            _tabItem('Messages', LucideIcons.messageCircle, waiting),
-            _tabItem('Activity', LucideIcons.bell, core.unreadMentions),
-            _tabItem('You', LucideIcons.userRound),
-          ],
-        ),
+      bottomNavigationBar: Column(
+        mainAxisSize: .min,
+        children: [
+          const OfflineNote(),
+          // The bar has a fixed height, so its labels only grow a little.
+          MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.3,
+            child: CupertinoTabBar(
+              currentIndex: _tab,
+              onTap: (tab) => setState(() => _tab = tab),
+              iconSize: 24,
+              backgroundColor: colors.surface,
+              activeColor: colors.primary,
+              inactiveColor: colors.onSurfaceVariant,
+              border: Border(top: BorderSide(color: colors.outlineVariant)),
+              height: 54,
+              items: [
+                _tabItem('Home', LucideIcons.house),
+                _tabItem('Messages', LucideIcons.messageCircle, waiting),
+                _tabItem('Activity', LucideIcons.bell, core.unreadMentions),
+                _tabItem('You', LucideIcons.userRound),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -102,7 +109,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
           SliverToBoxAdapter(
             child: SearchBox('Search', onChanged: (text) => setState(() => _filter = text)),
           ),
-          if (_filter.isEmpty)
+          if (_filter.isEmpty && core.teams.isNotEmpty)
             SliverList.list(
               children: [
                 HomeRow(
@@ -119,6 +126,13 @@ class _ChannelsTabState extends State<ChannelsTab> {
                   onTap: () => _push(context, const DraftsScreen()),
                 ),
               ],
+            ),
+          if (core.teams.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: core.loaded
+                  ? const EmptyNote('You are not in a team yet. Ask someone at work to invite you.')
+                  : const Center(child: CircularProgressIndicator.adaptive()),
             ),
           for (final (section, rows) in sections)
             if (_filter.isEmpty || rows.isNotEmpty)
@@ -470,10 +484,15 @@ class const YouTab({super.key}) extends StatelessWidget {
       appBar: AppBar(title: Text('You', style: TextTheme.of(context).headlineMedium)),
       body: me == null
           ? null
-          : ListTile(
-              leading: Avatar(userId: me.id, name: me.name, size: 44),
-              title: Text(me.name),
-              subtitle: Text('@${me.username}'),
+          : ListView(
+              children: [
+                ListTile(
+                  leading: Avatar(userId: me.id, name: me.name, size: 44),
+                  title: Text(me.name),
+                  subtitle: Text('@${me.username}'),
+                ),
+                const SignOutRow(),
+              ],
             ),
     );
   }

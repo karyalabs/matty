@@ -19,6 +19,18 @@ pub enum CoreEvent {
         /// Every direct and group message, newest first.
         messages: Vec<ChannelRow>,
     },
+    /// Whether the server can be reached.
+    Connection {
+        /// It answers, or has only just stopped.
+        online: bool,
+        /// Everything has come from it once, so a list that is empty is empty.
+        loaded: bool,
+    },
+    /// The account was signed out. Nothing follows.
+    SignedOut {
+        /// The server ended the session, and the user has to sign in again.
+        expired: bool,
+    },
     /// An open channel's messages, oldest first, without replies.
     Channel {
         /// Channel id.

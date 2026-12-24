@@ -90,6 +90,34 @@ ThemeData mattyTheme(ColorScheme colors) {
         tapTargetSize: .shrinkWrap,
       ),
     ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        minimumSize: const .new(44, 44),
+        padding: const .symmetric(horizontal: 16, vertical: 8),
+        shape: const RoundedSuperellipseBorder(borderRadius: .all(.circular(10))),
+        tapTargetSize: .shrinkWrap,
+        textStyle: size(16, .w600),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: colors.onSurface,
+        minimumSize: const .new(44, 44),
+        padding: const .symmetric(horizontal: 16, vertical: 8),
+        tapTargetSize: .shrinkWrap,
+        side: BorderSide(color: colors.outlineVariant),
+        shape: const RoundedSuperellipseBorder(borderRadius: .all(.circular(10))),
+        textStyle: size(16, .w500),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        minimumSize: const .new(44, 44),
+        padding: const .symmetric(horizontal: 10, vertical: 8),
+        tapTargetSize: .shrinkWrap,
+        textStyle: size(16, .w500),
+      ),
+    ),
     // Above the box a message is written in.
     snackBarTheme: const SnackBarThemeData(
       behavior: .floating,

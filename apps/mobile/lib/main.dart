@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'home.dart';
+import 'sign_in.dart';
+import 'src/rust/api/account.dart' as rust;
 import 'src/rust/frb_generated.dart';
 import 'theme.dart';
 import 'transitions.dart';
@@ -11,7 +13,7 @@ import 'transitions.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
-  runApp(Core(core: MattyCore()..openDemo(), child: const MattyApp()));
+  runApp(Core(core: MattyCore()..start(), child: const MattyApp()));
 }
 
 class const MattyApp({super.key}) extends StatefulWidget {
@@ -21,33 +23,62 @@ class const MattyApp({super.key}) extends StatefulWidget {
 
 class _MattyAppState extends State<MattyApp> {
   final _messenger = GlobalKey<ScaffoldMessengerState>();
-  late final _transitions = Transitions(Core.read(context));
-  StreamSubscription<String>? _failures;
+  final _navigator = GlobalKey<NavigatorState>();
+  late final _transitions = Transitions(_core);
+  late final MattyCore _core;
+  late final StreamSubscription<String> _failures;
+  late final AppLifecycleListener _lifecycle;
+  Stage? _stage;
 
   @override
   void initState() {
     super.initState();
-    _failures = Core.read(context).failures.stream.listen(
+    _core = Core.read(context)..addListener(_followStage);
+    // The phone closes connections while the app is away.
+    _lifecycle = AppLifecycleListener(onShow: rust.resumed);
+    _failures = _core.failures.stream.listen(
       (message) => _messenger.currentState!
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(message))),
     );
   }
 
+  /// Signing out closes every screen that was open.
+  void _followStage() {
+    if (_stage == .open && _core.stage == .signedOut) {
+      _navigator.currentState!.popUntil((route) => route.isFirst);
+      _messenger.currentState!.clearSnackBars();
+    }
+    _stage = _core.stage;
+  }
+
   @override
   void dispose() {
-    _failures?.cancel();
+    _core.removeListener(_followStage);
+    _lifecycle.dispose();
+    _failures.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+    navigatorKey: _navigator,
     scaffoldMessengerKey: _messenger,
     navigatorObservers: [_transitions],
     title: 'Matty',
     debugShowCheckedModeBanner: false,
     theme: mattyTheme(lightColors),
     darkTheme: mattyTheme(darkColors),
-    home: const Shell(),
+    home: const _Home(),
   );
+}
+
+/// The first screen: the account that is open, or signing in to one.
+class const _Home() extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => switch (Core.of(context).stage) {
+    .starting => const Scaffold(),
+    .signedOut => const ServerScreen(),
+    .open => const Shell(),
+  };
 }

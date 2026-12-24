@@ -228,3 +228,25 @@ class const BarLine({super.key}) extends StatelessWidget implements PreferredSiz
   @override
   Widget build(BuildContext context) => const Divider();
 }
+
+/// Says that the server cannot be reached, while it cannot.
+class const OfflineNote({super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    if (Core.of(context).online) return const SizedBox.shrink();
+    final colors = ColorScheme.of(context);
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        width: .infinity,
+        color: colors.surfaceContainer,
+        padding: const .symmetric(horizontal: 16, vertical: 6),
+        child: Text(
+          'No connection. Trying again…',
+          textAlign: .center,
+          style: TextTheme.of(context).bodySmall!.copyWith(color: colors.onSurfaceVariant),
+        ),
+      ),
+    );
+  }
+}

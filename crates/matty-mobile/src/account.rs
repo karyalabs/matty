@@ -1,0 +1,400 @@
+//! Finding a server and signing in to it. The rules and sentences are the
+//! desktop app's (`matty-app/src/login.rs` and `live.rs`), without its AD/LDAP
+//! choice: where a server has both kinds of account, it tries both.
+
+use matty_api::models::User;
+use matty_api::{ApiError, Client, Credentials, ProbeError, ServerCapabilities, SignedIn};
+use serde::{Deserialize, Serialize};
+
+use crate::api::account::{BrowserChoice, BrowserStart, ServerInfo, SignInAnswer};
+use crate::session::display_name;
+
+/// The scheme the server's page hands a browser sign-in back with.
+const SCHEME: &str = "mattermost";
+
+/// What to call the name of an account that is the server's own.
+const OWN_LOGIN: &str = "Email or username";
+
+const STOPPED: &str = "Matty could not start its network thread. Close it and open it again.";
+
+/// An account to open again, with its session. Kept in the phone's keychain.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Account {
+    pub server: String,
+    pub user_id: String,
+    pub username: String,
+    pub name: String,
+    pub token: String,
+}
+
+/// Runs a request on the network thread.
+async fn run<T: Send + 'static>(request: impl Future<Output = T> + Send + 'static) -> Option<T> {
+    matty_sync::io::run(request).recv().await.ok()
+}
+
+pub async fn check_server(address: &str) -> Result<ServerInfo, String> {
+    let url = server_url(address)?;
+    let asked = url.clone();
+    let answer = run(async move {
+        let client = Client::new(&asked).map_err(ProbeError::Ping)?;
+        client.probe().await
+    })
+    .await
+    .ok_or(STOPPED)?;
+    let found = answer.map_err(|error| probe_error(&url, &error))?;
+    found.minimum_supported().map_err(|old| old.to_string())?;
+    Ok(server_info(url, &found))
+}
+
+fn server_info(url: String, found: &ServerCapabilities) -> ServerInfo {
+    let own = found.email_login || found.username_login;
+    let page = |path: &str| format!("{url}/{path}");
+    let sso = &found.sso;
+    let named = |name: &Option<String>, usual: &str| name.clone().unwrap_or_else(|| usual.into());
+    let browser = [
+        (sso.gitlab, "gitlab", named(&sso.gitlab_name, "GitLab")),
+        (sso.google, "google", "Google".into()),
+        (sso.office365, "office365", "Office 365".into()),
+        (
+            sso.openid,
+            "openid",
+            named(&sso.openid_name, "OpenID Connect"),
+        ),
+        (sso.saml, "saml", named(&sso.saml_name, "SAML")),
+    ]
+    .into_iter()
+    .filter(|(on, ..)| *on)
+    .map(|(_, id, name)| BrowserChoice {
+        id: id.into(),
+        name,
+    })
+    .collect();
+    ServerInfo {
+        host: host(&url).to_owned(),
+        password: own || found.ldap,
+        login_label: if own { OWN_LOGIN } else { "AD/LDAP username" }.into(),
+        browser,
+        forgot_password: found.forgot_password.as_ref().filter(|_| own).map(|link| {
+            match link.as_str() {
+                "" => page("reset_password"),
+                link => link.to_owned(),
+            }
+        }),
+        sign_up: found.open_sign_up.then(|| page("signup_user_complete")),
+        url,
+    }
+}
+
+/// The address to ask from what someone typed: `https://` unless they said
+/// otherwise, and nothing after a team's name in a pasted link.
+fn server_url(typed: &str) -> Result<String, String> {
+    const INVALID: &str = "That does not look like a server address.";
+    let typed = typed.split(['?', '#']).next().unwrap_or_default().trim();
+    if typed.is_empty() {
+        return Err("Enter your server's address, like chat.example.com.".into());
+    }
+    let full = match typed.split_once("://") {
+        Some(_) => typed.to_owned(),
+        None => format!("https://{typed}"),
+    };
+    let url = url::Url::parse(&full).map_err(|_| INVALID)?;
+    if !matches!(url.scheme(), "https" | "http") {
+        return Err("The address has to start with https://.".into());
+    }
+    let named = match url.host() {
+        Some(url::Host::Domain(name)) => name.contains('.') || name == "localhost",
+        Some(_) => true,
+        None => false,
+    };
+    if !named || !url.username().is_empty() || url.password().is_some() {
+        return Err(INVALID.into());
+    }
+    // `/team/channels/name` and the like are pages; what is before the team is
+    // the server's own path.
+    let mut path: Vec<&str> = url
+        .path()
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    if let [.., _team, "channels" | "messages" | "pl", _] = path[..] {
+        path.truncate(path.len() - 3);
+    }
+    let port = url.port().map_or(String::new(), |port| format!(":{port}"));
+    let place = path.iter().map(|part| format!("/{part}"));
+    Ok(format!(
+        "{}://{}{port}{}",
+        url.scheme(),
+        url.host_str().unwrap_or_default(),
+        place.collect::<String>()
+    ))
+}
+
+/// `chat.example.com` from `https://chat.example.com/sub`.
+fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split('/').next().unwrap_or(rest)
+}
+
+pub async fn sign_in(
+    server: ServerInfo,
+    login: String,
+    password: String,
+    code: String,
+) -> SignInAnswer {
+    let url = server.url.clone();
+    let answer = run(async move {
+        let credentials = Credentials {
+            login_id: login.trim().to_owned(),
+            password,
+            mfa_token: Some(code.trim().to_owned()).filter(|code| !code.is_empty()),
+            ..Default::default()
+        };
+        Client::new(&url)?.login(&credentials).await
+    });
+    signed_in(&server, true, answer.await)
+}
+
+pub async fn sign_in_with_token(server: ServerInfo, token: String) -> SignInAnswer {
+    let url = server.url.clone();
+    let answer = run(async move {
+        let client = Client::new(&url)?;
+        client.login_personal_access_token(token.trim()).await
+    })
+    .await;
+    if let Some(Err(ApiError::Server { status: 401, .. })) = answer {
+        return SignInAnswer::Failed {
+            message: "The server didn't accept that token. Check that you copied all of it and that it is still active.".into(),
+        };
+    }
+    signed_in(&server, false, answer)
+}
+
+pub fn start_browser(server: &ServerInfo, id: &str) -> BrowserStart {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("the phone has random numbers");
+    let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let path = match id {
+        "saml" => "login/sso/saml".to_owned(),
+        id => format!("oauth/{id}/login"),
+    };
+    BrowserStart {
+        url: format!("{}/{path}?desktop_token={token}", server.url),
+        scheme: SCHEME.into(),
+        token,
+    }
+}
+
+pub async fn finish_browser(
+    server: ServerInfo,
+    started: &BrowserStart,
+    opened: &str,
+) -> SignInAnswer {
+    let refused = || SignInAnswer::Failed {
+        message: "The server didn't accept the browser sign-in. Try again.".into(),
+    };
+    let Some(token) = handed_back(started, opened) else {
+        return refused();
+    };
+    let url = server.url.clone();
+    let answer = run(async move { Client::new(&url)?.login_desktop_token(&token, "").await }).await;
+    match answer {
+        Some(Err(ApiError::Server { status: 401, .. })) => refused(),
+        answer => signed_in(&server, false, answer),
+    }
+}
+
+/// The server's token in the address its page opened, if that page belongs to
+/// the sign-in that was started.
+fn handed_back(started: &BrowserStart, opened: &str) -> Option<String> {
+    let url = url::Url::parse(opened).ok()?;
+    let value = |key: &str| {
+        let found = url.query_pairs().find(|(name, _)| name == key);
+        found
+            .map(|(_, value)| value.into_owned())
+            .filter(|value| !value.is_empty())
+    };
+    let ours = url.scheme() == started.scheme
+        && url.path().trim_end_matches('/').ends_with("/login/desktop")
+        && value("client_token")? == started.token;
+    ours.then(|| value("server_token")).flatten()
+}
+
+fn signed_in(
+    server: &ServerInfo,
+    with_password: bool,
+    answer: Option<Result<SignedIn, ApiError>>,
+) -> SignInAnswer {
+    let failed = |message: String| SignInAnswer::Failed { message };
+    match answer {
+        None => failed(STOPPED.into()),
+        Some(Ok(SignedIn { client, user })) => match client.token_value() {
+            Some(token) => SignInAnswer::Done {
+                account: saved(server, &user, token),
+            },
+            None => failed("The server did not start a session. Try again.".into()),
+        },
+        Some(Err(error)) => sign_in_error(server, with_password, &error),
+    }
+}
+
+fn saved(server: &ServerInfo, user: &User, token: &str) -> String {
+    let account = Account {
+        server: server.url.clone(),
+        user_id: user.id.clone(),
+        username: user.username.clone(),
+        name: display_name(user),
+        token: token.to_owned(),
+    };
+    serde_json::to_string(&account).expect("text always becomes JSON")
+}
+
+fn sign_in_error(server: &ServerInfo, with_password: bool, error: &ApiError) -> SignInAnswer {
+    let host = &server.host;
+    let message = match (error, error.id()) {
+        (ApiError::MfaRequired, _) => return SignInAnswer::NeedsCode,
+        (
+            _,
+            Some(
+                "api.user.check_user_login_attempts.too_many.app_error"
+                | "api.user.check_user_login_attempts.too_many_ldap.app_error",
+            ),
+        ) => "This account is locked after too many failed attempts. Reset your password or ask your server's administrator to unlock it.".into(),
+        (_, Some("api.user.login.inactive.app_error")) => {
+            "This account is deactivated. Ask your server's administrator to reactivate it.".into()
+        }
+        (_, Some("api.user.login.not_verified.app_error")) => {
+            "Verify your email address first, with the link the server sent you.".into()
+        }
+        (ApiError::Server { status: 401, .. }, id)
+            if with_password && id.is_none_or(wrong_credentials) =>
+        {
+            return SignInAnswer::WrongPassword {
+                message: match server.login_label.as_str() {
+                    OWN_LOGIN => "Wrong email, username or password.".into(),
+                    label => format!("Wrong {label} or password."),
+                },
+            };
+        }
+        (ApiError::Server { status, .. }, _) if having_trouble(*status) => trouble(host),
+        // A Mattermost error says it in its own words.
+        (ApiError::Server { message, .. }, Some(_)) if !message.is_empty() => message.clone(),
+        (ApiError::Server { .. }, _) => {
+            format!("{host} didn't accept the sign-in. Check the address and try again.")
+        }
+        (ApiError::RateLimited, _) => {
+            "Too many tries in a row. Wait a moment and try again.".into()
+        }
+        (error, _) => server_error(&server.url, error),
+    };
+    SignInAnswer::Failed { message }
+}
+
+fn wrong_credentials(id: &str) -> bool {
+    [
+        "invalid_credentials",
+        "check_user_password",
+        "invalid_password",
+        "do_login",
+    ]
+    .iter()
+    .any(|known| id.contains(known))
+}
+
+fn having_trouble(status: u16) -> bool {
+    status >= 500 && status != 501
+}
+
+fn trouble(host: &str) -> String {
+    format!("{host} is having trouble right now. Try again in a minute.")
+}
+
+fn probe_error(url: &str, error: &ProbeError) -> String {
+    let host = host(url);
+    match error {
+        ProbeError::Ping(ApiError::Server { status, .. })
+        | ProbeError::Config(ApiError::Server { status, .. })
+            if having_trouble(*status) =>
+        {
+            trouble(host)
+        }
+        ProbeError::Ping(ApiError::Server { .. } | ApiError::Decode(_)) => {
+            format!("{host} answered, but it is not a Mattermost server. Check the address.")
+        }
+        ProbeError::Unhealthy(_) => format!(
+            "The Mattermost server at {host} says it is not working right now. Try again later or ask its administrator."
+        ),
+        ProbeError::Config(ApiError::Server { .. } | ApiError::Decode(_)) => format!(
+            "The Mattermost server at {host} did not share its sign-in settings. Try again or ask its administrator."
+        ),
+        ProbeError::Ping(error) | ProbeError::Config(error) => server_error(url, error),
+    }
+}
+
+/// The sentence for a request that never got a Mattermost answer.
+fn server_error(url: &str, error: &ApiError) -> String {
+    let host = host(url);
+    match error {
+        // Already a sentence that names what is wrong with the certificate.
+        ApiError::Tls(text) => text.clone(),
+        ApiError::Timeout => {
+            format!("{host} did not answer in time. Check the address and try again.")
+        }
+        ApiError::Redirected { location } if location.contains("://") => {
+            let end = location.find("/api/v4").unwrap_or(location.len());
+            let other = location[..end].trim_end_matches('/');
+            format!("That address sends Matty to {other}. Enter that address instead.")
+        }
+        ApiError::InvalidUrl(_) => "That does not look like a server address.".into(),
+        _ => format!("Can't reach {host}. Check the address and your connection."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_is_read_as_people_type_it() {
+        for (typed, url) in [
+            ("chat.example.com", "https://chat.example.com"),
+            (" https://chat.example.com/ ", "https://chat.example.com"),
+            ("http://localhost:8065", "http://localhost:8065"),
+            ("192.168.1.4:8065", "https://192.168.1.4:8065"),
+            ("example.com/chat", "https://example.com/chat"),
+            (
+                "https://chat.example.com/team/channels/town-square",
+                "https://chat.example.com",
+            ),
+            (
+                "https://example.com/chat/team/pl/abc?x=1",
+                "https://example.com/chat",
+            ),
+        ] {
+            assert_eq!(server_url(typed).as_deref(), Ok(url), "{typed}");
+        }
+        for typed in [
+            "",
+            "chat",
+            "ftp://chat.example.com",
+            "a b.com",
+            "me:pw@chat.example.com",
+        ] {
+            assert!(server_url(typed).is_err(), "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_browser_sign_in_only_takes_back_its_own_answer() {
+        let started = BrowserStart {
+            url: String::new(),
+            scheme: SCHEME.into(),
+            token: "abc".into(),
+        };
+        let answer = |link: &str| handed_back(&started, link);
+        let link = "mattermost://chat.example.com/login/desktop?client_token=abc&server_token=xyz";
+        assert_eq!(answer(link).as_deref(), Some("xyz"));
+        assert_eq!(answer(&link.replace("=abc", "=other")), None);
+        assert_eq!(answer(&link.replace("mattermost:", "https:")), None);
+        assert_eq!(answer(&link.replace("=xyz", "=")), None);
+    }
+}

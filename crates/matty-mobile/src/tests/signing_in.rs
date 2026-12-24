@@ -1,0 +1,231 @@
+//! Signing in, against a mock server with one team and one channel, and
+//! against a real one where CI has it (docs/dev-server.md).
+
+#[path = "../../../matty-api/tests/common/mod.rs"]
+mod api;
+
+use std::path::Path;
+use std::sync::{MutexGuard, PoisonError, mpsc};
+
+use api::{on, recorded, refused};
+use serde_json::{Value, json};
+use wiremock::{MockServer, Request, ResponseTemplate};
+
+use super::{TURN, first};
+use crate::api::account::{self, ServerAnswer, ServerInfo, SignInAnswer};
+use crate::api::rows::{ChannelRow, CoreEvent, Person};
+use crate::session;
+
+fn turn() -> MutexGuard<'static, ()> {
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Takes `ada` with the password `right` and, after it, the code `123456`.
+async fn server() -> MockServer {
+    let server = MockServer::start().await;
+    let me = json!({"id": "me", "username": "ada", "first_name": "Ada", "last_name": "Lovelace"});
+    for (route, answer) in [
+        ("system/ping", json!({"status": "OK"})),
+        ("config/client", recorded("config_client")),
+        ("license/client", recorded("license_client")),
+        ("users/me", me.clone()),
+        ("users/me/preferences", json!([])),
+        (
+            "users/me/teams",
+            json!([{"id": "t1", "name": "one", "display_name": "One", "type": "O"}]),
+        ),
+        (
+            "users/me/teams/t1/channels",
+            json!([{"id": "c1", "team_id": "t1", "type": "O", "name": "c1", "display_name": "C1"}]),
+        ),
+        (
+            "users/me/teams/t1/channels/members",
+            json!([{"channel_id": "c1", "user_id": "me", "notify_props": {"mark_unread": "all"}}]),
+        ),
+        (
+            "users/me/teams/t1/channels/categories",
+            json!({"categories": [{"id": "cat", "team_id": "t1", "type": "channels",
+                "display_name": "Channels", "channel_ids": ["c1"]}], "order": ["cat"]}),
+        ),
+        ("emoji", json!([])),
+    ] {
+        on(&server, "GET", route).answer(answer).await;
+    }
+    on(&server, "POST", "users/logout")
+        .answer(json!({"status": "OK"}))
+        .await;
+    on(&server, "POST", "users/login")
+        .answer(move |request: &Request| {
+            let sent: Value = request.body_json().unwrap();
+            if sent["password"] != "right" {
+                let id = "api.user.login.invalid_credentials_email_username";
+                return refused(401, id, "Enter a valid email or username and/or password.");
+            }
+            match sent["token"].as_str() {
+                Some("123456") => ResponseTemplate::new(200)
+                    .insert_header("Token", "secret")
+                    .set_body_json(me.clone()),
+                _ => refused(401, matty_api::MFA_REQUIRED_ID, "Invalid MFA token."),
+            }
+        })
+        .await;
+    server
+}
+
+async fn found(address: String) -> ServerInfo {
+    match account::check_server(address).await {
+        ServerAnswer::Found { server } => server,
+        ServerAnswer::Failed { message } => panic!("{message}"),
+    }
+}
+
+async fn sign_in(server: &ServerInfo, login: &str, password: &str, code: &str) -> SignInAnswer {
+    account::sign_in(server.clone(), login.into(), password.into(), code.into()).await
+}
+
+fn open(account: &str, folder: &Path) -> mpsc::Receiver<CoreEvent> {
+    let (sender, events) = mpsc::channel();
+    let files = folder.join("files");
+    let cache = folder.join("cache");
+    session::open_account(
+        account,
+        files.to_str().unwrap(),
+        cache.to_str().unwrap(),
+        move |event| sender.send(event).is_ok(),
+    )
+    .unwrap();
+    events
+}
+
+fn home(events: &mpsc::Receiver<CoreEvent>) -> (Person, Vec<ChannelRow>) {
+    first(events, |event| match event {
+        CoreEvent::Home { me, sections, .. } if !sections.is_empty() => {
+            Some((me, sections.into_iter().flat_map(|s| s.channels).collect()))
+        }
+        _ => None,
+    })
+}
+
+fn signed_out(events: &mpsc::Receiver<CoreEvent>) -> bool {
+    first(events, |event| match event {
+        CoreEvent::SignedOut { expired } => Some(expired),
+        _ => None,
+    })
+}
+
+fn databases(folder: &Path) -> usize {
+    std::fs::read_dir(folder.join("files/accounts")).map_or(0, |files| files.count())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[expect(clippy::await_holding_lock, reason = "one workspace is open at a time")]
+async fn an_account_opens_and_is_gone_after_signing_out() {
+    let _turn = turn();
+    let mock = server().await;
+    let folder = tempfile::tempdir().unwrap();
+    let server = found(mock.uri()).await;
+    assert!(server.password);
+    assert_eq!(server.login_label, "Email or username");
+
+    let SignInAnswer::WrongPassword { message } = sign_in(&server, "ada", "wrong", "").await else {
+        panic!("a wrong password was taken");
+    };
+    assert_eq!(message, "Wrong email, username or password.");
+    let SignInAnswer::NeedsCode = sign_in(&server, "ada", "right", "").await else {
+        panic!("the code was not asked for");
+    };
+    let SignInAnswer::Done { account } = sign_in(&server, " ada ", "right", "123456").await else {
+        panic!("not signed in");
+    };
+
+    let events = open(&account, folder.path());
+    let (me, channels) = home(&events);
+    assert_eq!((me.id.as_str(), me.name.as_str()), ("me", "Ada Lovelace"));
+    assert_eq!(channels[0].name, "C1");
+
+    // What it had shows again with no server at all.
+    drop(mock);
+    let events = open(&account, folder.path());
+    assert_eq!(home(&events).1[0].name, "C1");
+    assert!(databases(folder.path()) > 0);
+
+    account::sign_out();
+    assert!(!signed_out(&events));
+    assert_eq!(databases(folder.path()), 0);
+    // A screen that is still closing asks for nothing.
+    crate::api::actions::close_channel("c1".into());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[expect(clippy::await_holding_lock, reason = "one workspace is open at a time")]
+async fn an_expired_session_keeps_what_the_phone_has() {
+    let _turn = turn();
+    let mock = server().await;
+    let folder = tempfile::tempdir().unwrap();
+    let server = found(mock.uri()).await;
+    let SignInAnswer::Done { account } = sign_in(&server, "ada", "right", "123456").await else {
+        panic!("not signed in");
+    };
+    on(&mock, "GET", "users/me")
+        .instead(refused(401, "api.context.session_expired.app_error", ""))
+        .await;
+    let events = open(&account, folder.path());
+    assert!(signed_out(&events));
+    assert!(databases(folder.path()) > 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_not_a_mattermost_server_says_so() {
+    let mock = MockServer::start().await;
+    let host = mock.address().to_string();
+    let ServerAnswer::Failed { message } = account::check_server(mock.uri()).await else {
+        panic!("found a server");
+    };
+    assert_eq!(
+        message,
+        format!("{host} answered, but it is not a Mattermost server. Check the address.")
+    );
+}
+
+/// Against the seeded dev server: signs in, reads a channel, writes in it and
+/// signs out.
+#[tokio::test(flavor = "multi_thread")]
+#[expect(clippy::await_holding_lock, reason = "one workspace is open at a time")]
+async fn a_real_server_takes_a_message() {
+    let Ok(url) = std::env::var("MATTY_TEST_SERVER") else {
+        eprintln!("MATTY_TEST_SERVER not set; skipping");
+        return;
+    };
+    let password = std::env::var("MATTY_TEST_PASSWORD").unwrap();
+    let _turn = turn();
+    let folder = tempfile::tempdir().unwrap();
+    let server = found(url).await;
+    let SignInAnswer::WrongPassword { .. } = sign_in(&server, "tester", "wrong", "").await else {
+        panic!("a wrong password was taken");
+    };
+    let SignInAnswer::Done { account } = sign_in(&server, "tester", &password, "").await else {
+        panic!("not signed in");
+    };
+    let events = open(&account, folder.path());
+    let (me, channels) = home(&events);
+    assert_eq!(me.username, "tester");
+    first(&events, |event| match event {
+        CoreEvent::Connection { online, loaded } => (online && loaded).then_some(()),
+        _ => None,
+    });
+
+    let channel = channels.iter().find(|c| c.name == "Town Square").unwrap();
+    let text = format!("Hello from the phone {}", me.id);
+    crate::api::actions::open_channel(channel.id.clone());
+    crate::api::actions::send_message(channel.id.clone(), String::new(), text.clone());
+    first(&events, |event| match event {
+        CoreEvent::Channel { posts, .. } => {
+            let sent = posts.iter().find(|post| post.source == text)?;
+            (!sent.sending && sent.mine).then_some(())
+        }
+        _ => None,
+    });
+
+    account::sign_out();
+    assert!(!signed_out(&events));
+}

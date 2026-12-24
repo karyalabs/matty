@@ -1,0 +1,315 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+/// A small stand-in for a Mattermost server: one team, a few channels, and
+/// `ada`, whose password is `right`. It keeps what it is sent until it stops.
+///
+/// Run it with `dart test/server.dart` to sign in to it from a simulator
+/// at `http://localhost:8066`. It asks `mfa` for the code 123456 as well.
+Future<void> main() async {
+  final server = await FakeServer.start(port: 8066, log: true);
+  stdout.writeln('Sign in at ${server.address} as ada or mfa, password right');
+}
+
+class FakeServer._(final HttpServer _http, final bool _log) {
+  static Future<FakeServer> start({int port = 0, bool log = false}) async {
+    final server = FakeServer._(await HttpServer.bind(InternetAddress.loopbackIPv4, port), log);
+    server._http.listen(server._answer);
+    return server;
+  }
+
+  String get address => 'http://localhost:${_http.port}';
+
+  final _sockets = <WebSocket>[];
+  final _posts = <Map<String, Object?>>[
+    for (final (index, (user, channel, text)) in const [
+      ('bea', 'town', 'Welcome to the **new** workspace.'),
+      ('cyd', 'town', 'Lunch is at one today.'),
+      ('ada', 'town', 'See you there.'),
+      ('bea', 'design', 'The new icons are ready for a look.'),
+      ('cyd', 'dm', 'Do you have a minute?'),
+    ].indexed)
+      _post('post$index', user, channel, text, DateTime(2026, 12, 1, 9, index)),
+  ];
+  int _made = 0;
+
+  static Map<String, Object?> _post(
+    String id,
+    String user,
+    String channel,
+    String text,
+    DateTime at, {
+    String root = '',
+    Object? files,
+  }) => {
+    'id': id,
+    'user_id': user,
+    'channel_id': channel,
+    'root_id': root,
+    'message': text,
+    'create_at': at.millisecondsSinceEpoch,
+    'update_at': at.millisecondsSinceEpoch,
+    'delete_at': 0,
+    'type': '',
+    'file_ids': ?files,
+    'metadata': <String, Object?>{},
+  };
+
+  static const _users = {
+    'ada': ('Ada', 'Lovelace'),
+    'bea': ('Bea', 'Ortiz'),
+    'cyd': ('Cyd', 'Moreau'),
+  };
+
+  static Map<String, Object?> _user(String id) => {
+    'id': id,
+    'username': id,
+    'first_name': _users[id]!.$1,
+    'last_name': _users[id]!.$2,
+    'email': '$id@example.com',
+    'roles': 'system_user',
+    'locale': 'en',
+    'create_at': 1,
+    'update_at': 1,
+    'delete_at': 0,
+  };
+
+  static const _channels = {
+    'town': ('O', 'Town Square'),
+    'design': ('O', 'Design'),
+    'hiring': ('P', 'Hiring'),
+    'dm': ('D', ''),
+  };
+
+  Map<String, Object?> _channel(String id) {
+    final (kind, name) = _channels[id]!;
+    final posts = _posts.where((post) => post['channel_id'] == id);
+    return {
+      'id': id,
+      'team_id': kind == 'D' ? '' : 'team',
+      'type': kind,
+      'name': kind == 'D' ? 'ada__cyd' : id,
+      'display_name': name,
+      'last_post_at': posts.isEmpty ? 0 : posts.last['create_at'],
+      'total_msg_count': posts.length,
+      'total_msg_count_root': posts.length,
+      'create_at': 1,
+      'update_at': 1,
+      'delete_at': 0,
+    };
+  }
+
+  Map<String, Object?> _list(Iterable<Map<String, Object?>> posts) => {
+    'order': [for (final post in posts.toList().reversed) post['id']],
+    'posts': {for (final post in posts) post['id']: post},
+    'next_post_id': '',
+    'prev_post_id': '',
+  };
+
+  /// Tells everyone connected, as a server does.
+  void _tell(String event, Map<String, Object?> data, String channel) {
+    for (final (index, socket) in _sockets.indexed) {
+      socket.add(
+        jsonEncode({
+          'event': event,
+          'data': data,
+          'broadcast': {'channel_id': channel, 'team_id': '', 'user_id': ''},
+          'seq': ++_seqs[index],
+        }),
+      );
+    }
+  }
+
+  final _seqs = <int>[];
+
+  Future<void> _answer(HttpRequest request) async {
+    final path = request.uri.path.replaceFirst('/api/v4/', '');
+    if (path == 'websocket') {
+      final socket = await WebSocketTransformer.upgrade(request);
+      _sockets.add(socket);
+      _seqs.add(0);
+      socket
+        ..add(
+          jsonEncode({
+            'event': 'hello',
+            'data': {'connection_id': 'one', 'server_version': '10.5.0'},
+            'broadcast': <String, Object?>{},
+            'seq': 0,
+          }),
+        )
+        ..listen((message) {
+          final asked = jsonDecode(message as String) as Map<String, Object?>;
+          socket.add(jsonEncode({'status': 'OK', 'seq_reply': asked['seq']}));
+        });
+      return;
+    }
+    if (request.uri.path == '/oauth/gitlab/login') {
+      // As the real page does once someone has signed in.
+      final token = request.uri.queryParameters['desktop_token'];
+      final link =
+          'mattermost://localhost:${_http.port}/login/desktop'
+          '?client_token=$token&server_token=handed';
+      request.response
+        ..headers.contentType = ContentType.html
+        ..write('<p>Signed in.</p><script>window.location.href = "$link"</script>');
+      return request.response.close().ignore();
+    }
+    final sent = await utf8.decodeStream(request);
+    final body = sent.startsWith('{') || sent.startsWith('[') ? jsonDecode(sent) : null;
+    final (status, answer) = _route(request, path, body);
+    if (_log) stdout.writeln('$status ${request.method} ${request.uri}');
+    request.response
+      ..statusCode = status
+      ..headers.contentType = ContentType.json
+      ..write(jsonEncode(answer));
+    await request.response.close();
+  }
+
+  (int, Object?) _route(HttpRequest request, String path, Object? body) {
+    const done = {'status': 'OK'};
+    (int, Object?) refused(int status, String id, String message) =>
+        (status, {'id': id, 'message': message, 'status_code': status});
+
+    if (body case {'login_id': final String login, 'password': final String password}) {
+      if (password != 'right' || !const ['ada', 'mfa'].contains(login)) {
+        return refused(401, 'api.user.login.invalid_credentials_email_username', 'Wrong.');
+      }
+      if (login == 'mfa' && body['token'] != '123456') {
+        return refused(401, 'mfa.validate_token.authenticate.app_error', 'Invalid MFA token.');
+      }
+      request.response.headers.set('Token', 'secret');
+      return (200, _user('ada'));
+    }
+    if (path == 'users/login/desktop_token') {
+      if (body case {'token': 'handed'}) {
+        request.response.headers.set('Token', 'secret');
+        return (200, _user('ada'));
+      }
+      return refused(401, 'api.user.login_with_desktop_token.validate.app_error', 'No.');
+    }
+    final open = path == 'system/ping' || path == 'config/client' || path == 'license/client';
+    if (!open && request.headers.value('Authorization') != 'Bearer secret') {
+      return refused(401, 'api.context.session_expired.app_error', 'Sign in again.');
+    }
+    final parts = path.replaceFirst('users/ada/', 'users/me/').split('/');
+    return switch ((request.method, parts)) {
+      ('GET', ['system', 'ping']) => (200, done),
+      ('GET', ['config', 'client']) => (
+        200,
+        {
+          'Version': '10.5.0',
+          'EnableSignInWithEmail': 'true',
+          'EnableSignInWithUsername': 'true',
+          'EnableSignUpWithGitLab': 'true',
+          'CollapsedThreads': 'default_on',
+          'SiteName': 'Example',
+        },
+      ),
+      ('GET', ['license', 'client']) => (200, {'IsLicensed': 'false'}),
+      ('GET', ['users', 'me']) => (200, _user('ada')),
+      ('GET', ['users', 'me', 'preferences']) => (
+        200,
+        [
+          {'user_id': 'ada', 'category': 'direct_channel_show', 'name': 'cyd', 'value': 'true'},
+        ],
+      ),
+      ('GET', ['users', 'me', 'teams']) => (
+        200,
+        [
+          {'id': 'team', 'name': 'example', 'display_name': 'Example', 'type': 'O'},
+        ],
+      ),
+      ('GET', ['users', 'me', 'teams', 'team', 'channels']) => (
+        200,
+        [for (final id in _channels.keys) _channel(id)],
+      ),
+      ('GET', ['users', 'me', 'teams', 'team', 'channels', 'members']) => (
+        200,
+        [
+          for (final id in _channels.keys)
+            {
+              'channel_id': id,
+              'user_id': 'ada',
+              'msg_count': id == 'design' ? 0 : 1 << 20,
+              'msg_count_root': id == 'design' ? 0 : 1 << 20,
+              'last_viewed_at': id == 'design' ? 1 : DateTime.now().millisecondsSinceEpoch,
+              'notify_props': {'mark_unread': 'all'},
+            },
+        ],
+      ),
+      ('GET', ['users', 'me', 'teams', 'team', 'channels', 'categories']) => (
+        200,
+        {
+          'categories': [
+            {
+              'id': 'channels',
+              'team_id': 'team',
+              'user_id': 'ada',
+              'type': 'channels',
+              'display_name': 'Channels',
+              'channel_ids': ['town', 'design', 'hiring'],
+            },
+            {
+              'id': 'direct',
+              'team_id': 'team',
+              'user_id': 'ada',
+              'type': 'direct_messages',
+              'display_name': 'Direct Messages',
+              'channel_ids': ['dm'],
+            },
+          ],
+          'order': ['channels', 'direct'],
+        },
+      ),
+      ('GET', ['emoji']) => (200, const <Object>[]),
+      ('GET', ['users']) => (200, [for (final id in _users.keys) _user(id)]),
+      ('POST', ['users', 'ids']) => (
+        200,
+        [
+          for (final id in body! as List)
+            if (_users.containsKey(id)) _user(id as String),
+        ],
+      ),
+      ('POST', ['users', 'status', 'ids']) => (
+        200,
+        [
+          for (final id in body! as List)
+            {'user_id': id, 'status': id == 'bea' ? 'online' : 'away'},
+        ],
+      ),
+      ('GET', ['users', 'me', 'channels', final id, 'posts', 'unread']) ||
+      (
+        'GET',
+        ['channels', final id, 'posts'],
+      ) => (200, _list(_posts.where((post) => post['channel_id'] == id))),
+      ('GET', ['channels', final id, 'stats']) => (
+        200,
+        {'channel_id': id, 'member_count': 3, 'pinnedpost_count': 0},
+      ),
+      ('POST', ['posts']) => (201, _write(body! as Map<String, Object?>)),
+      ('POST' || 'PUT' || 'DELETE', _) => (200, done),
+      _ => refused(404, 'none', 'Nothing here.'),
+    };
+  }
+
+  Map<String, Object?> _write(Map<String, Object?> sent) {
+    final post = {
+      ..._post(
+        'made${++_made}',
+        'ada',
+        sent['channel_id']! as String,
+        sent['message']! as String,
+        DateTime.now(),
+        root: sent['root_id'] as String? ?? '',
+        files: sent['file_ids'],
+      ),
+      'pending_post_id': sent['pending_post_id'],
+    };
+    _posts.add(post);
+    _tell('posted', {'post': jsonEncode(post)}, post['channel_id']! as String);
+    return post;
+  }
+
+  Future<void> stop() => _http.close(force: true);
+}
