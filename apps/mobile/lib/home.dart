@@ -468,9 +468,13 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
                           ),
                         ),
                         if (row.lastPostAt > 0)
-                          Text(
-                            Moment(row.lastPostAt).short(context),
-                            style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 120),
+                            child: Text(
+                              Moment(row.lastPostAt).short(context),
+                              textAlign: .end,
+                              style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
+                            ),
                           ),
                       ],
                     ),
