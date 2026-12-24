@@ -24,6 +24,7 @@ look like the chat apps people already know, and need no learning.
   for messages and rows, 14 for headers and counts, and 13 for times. Boxes to
   type in are 44 high, bars 52 and icons 20 or 24. Use these before adding a
   new size.
+- Icons come from Lucide (`LucideIcons`), not Material's `Icons`.
 
 ## Run it
 

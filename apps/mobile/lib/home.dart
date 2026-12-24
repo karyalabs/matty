@@ -1,3 +1,5 @@
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoTabBar;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'activity.dart';
@@ -19,6 +21,7 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
     final core = Core.of(context);
     final waiting = core.messages.fold(0, (sum, row) => sum + row.mentions);
     return Scaffold(
@@ -26,35 +29,28 @@ class _ShellState extends State<Shell> {
         index: _tab,
         children: const [ChannelsTab(), MessagesTab(), ActivityTab(), YouTab()],
       ),
-      bottomNavigationBar: DecoratedBox(
-        position: .foreground,
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: ColorScheme.of(context).outlineVariant)),
-        ),
-        child: NavigationBar(
-          selectedIndex: _tab,
-          onDestinationSelected: (tab) => setState(() => _tab = tab),
-          destinations: [
-            const NavigationDestination(
-              icon: Icon(Icons.home_outlined),
-              selectedIcon: Icon(Icons.home),
-              label: 'Home',
-            ),
-            NavigationDestination(
-              icon: _counted(Icons.chat_bubble_outline, waiting),
-              selectedIcon: _counted(Icons.chat_bubble, waiting),
+      // The bar has a fixed height, so its labels only grow a little.
+      bottomNavigationBar: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1.3,
+        child: CupertinoTabBar(
+          currentIndex: _tab,
+          onTap: (tab) => setState(() => _tab = tab),
+          iconSize: 24,
+          backgroundColor: colors.surface,
+          activeColor: colors.primary,
+          inactiveColor: colors.onSurfaceVariant,
+          border: Border(top: BorderSide(color: colors.outlineVariant)),
+          items: [
+            const BottomNavigationBarItem(icon: Icon(LucideIcons.house), label: 'Home'),
+            BottomNavigationBarItem(
+              icon: _counted(LucideIcons.messageCircle, waiting),
               label: 'Messages',
             ),
-            NavigationDestination(
-              icon: _counted(Icons.notifications_none, core.unreadMentions),
-              selectedIcon: _counted(Icons.notifications, core.unreadMentions),
+            BottomNavigationBarItem(
+              icon: _counted(LucideIcons.bell, core.unreadMentions),
               label: 'Activity',
             ),
-            const NavigationDestination(
-              icon: Icon(Icons.person_outline),
-              selectedIcon: Icon(Icons.person),
-              label: 'You',
-            ),
+            const BottomNavigationBarItem(icon: Icon(LucideIcons.userRound), label: 'You'),
           ],
         ),
       ),
@@ -62,8 +58,12 @@ class _ShellState extends State<Shell> {
   }
 }
 
-Widget _counted(IconData icon, int count) =>
-    Badge.count(count: count, isLabelVisible: count > 0, child: Icon(icon));
+Widget _counted(IconData icon, int count) => Badge.count(
+  count: count,
+  isLabelVisible: count > 0,
+  offset: const Offset(8, -2),
+  child: Icon(icon),
+);
 
 /// The team's channels under the user's own categories.
 class const ChannelsTab({super.key}) extends StatefulWidget {
@@ -102,7 +102,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
                   hintText: 'Find a channel',
                   prefixIcon: Padding(
                     padding: .only(left: 12, right: 4),
-                    child: Icon(Icons.search, size: 20),
+                    child: Icon(LucideIcons.search, size: 20),
                   ),
                   prefixIconConstraints: BoxConstraints(),
                   contentPadding: .symmetric(vertical: 11),
@@ -171,7 +171,7 @@ class const TeamTitle({super.key}) extends StatelessWidget {
         Flexible(
           child: Text(team.name, overflow: .ellipsis, style: TextTheme.of(context).titleLarge),
         ),
-        if (core.teams.length > 1) Icon(Icons.expand_more, color: colors.onSurfaceVariant),
+        if (core.teams.length > 1) Icon(LucideIcons.chevronDown, color: colors.onSurfaceVariant),
       ],
     );
     if (core.teams.length < 2) return title;
@@ -180,7 +180,7 @@ class const TeamTitle({super.key}) extends StatelessWidget {
         for (final other in core.teams)
           MenuItemButton(
             onPressed: () => rust.showTeam(teamId: other.id),
-            leadingIcon: Icon(other.id == team.id ? Icons.check : null),
+            leadingIcon: Icon(other.id == team.id ? LucideIcons.check : null),
             trailingIcon: other.mentions > 0 ? MentionBadge(other.mentions) : null,
             child: Text(other.name, style: TextStyle(fontWeight: other.unread ? .w600 : .w400)),
           ),
@@ -232,7 +232,7 @@ class const SectionHeader(
                   duration: MediaQuery.reduceMotionOf(context)
                       ? .zero
                       : const Duration(milliseconds: 150),
-                  child: Icon(Icons.expand_more, size: 18, color: colors.onSurfaceVariant),
+                  child: Icon(LucideIcons.chevronDown, size: 18, color: colors.onSurfaceVariant),
                 ),
               ],
             ),
@@ -263,9 +263,9 @@ class const ChannelTile(final ChannelRow row, {super.key}) extends StatelessWidg
               spacing: 12,
               children: [
                 switch (row.kind) {
-                  .public => Icon(Icons.tag, size: 20, color: color),
-                  .private => Icon(Icons.lock_outline, size: 20, color: color),
-                  .group => Icon(Icons.group_outlined, size: 20, color: color),
+                  .public => Icon(LucideIcons.hash, size: 20, color: color),
+                  .private => Icon(LucideIcons.lock, size: 20, color: color),
+                  .group => Icon(LucideIcons.users, size: 20, color: color),
                   .direct => Avatar(userId: row.userId ?? '', name: row.name, size: 20),
                 },
                 Expanded(
@@ -325,7 +325,7 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
                 CircleAvatar(
                   radius: 22,
                   backgroundColor: colors.surfaceContainer,
-                  child: Icon(Icons.group_outlined, color: colors.onSurfaceVariant),
+                  child: Icon(LucideIcons.users, color: colors.onSurfaceVariant),
                 ),
               Expanded(
                 child: Text(

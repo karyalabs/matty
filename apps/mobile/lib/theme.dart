@@ -75,22 +75,6 @@ ThemeData mattyTheme(ColorScheme colors) {
       leadingWidth: 48,
     ),
     dividerTheme: DividerThemeData(color: colors.outlineVariant, thickness: 1, space: 1),
-    navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: colors.surface,
-      elevation: 0,
-      height: 56,
-      indicatorColor: Colors.transparent,
-      overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-      iconTheme: .resolveWith((states) => IconThemeData(size: 24, color: _tab(colors, states))),
-      labelTextStyle: .resolveWith(
-        (states) => TextStyle(
-          fontSize: 11,
-          letterSpacing: 0,
-          fontWeight: states.contains(WidgetState.selected) ? .w600 : .w500,
-          color: _tab(colors, states),
-        ),
-      ),
-    ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: colors.surface,
       shape: const RoundedSuperellipseBorder(borderRadius: .vertical(top: .circular(20))),
@@ -106,6 +90,3 @@ ThemeData mattyTheme(ColorScheme colors) {
     ),
   );
 }
-
-Color _tab(ColorScheme colors, Set<WidgetState> states) =>
-    states.contains(WidgetState.selected) ? colors.primary : colors.onSurfaceVariant;

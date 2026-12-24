@@ -1,5 +1,7 @@
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoTabBar;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matty/activity.dart';
 import 'package:matty/conversation.dart';
@@ -14,6 +16,9 @@ import 'rust.dart';
 const _phones = TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android});
 
 /// The whole app over the real Rust library and the demo workspace.
+Finder tabNamed(String name) =>
+    find.descendant(of: find.byType(CupertinoTabBar), matching: find.text(name));
+
 void main() {
   setUpAll(loadRust);
 
@@ -52,7 +57,7 @@ void main() {
   testWidgets('a channel opens and takes a message', (tester) async {
     await open(tester);
     await openChannel(tester, 'Launch v2');
-    final send = find.widgetWithIcon(IconButton, Icons.arrow_upward);
+    final send = find.widgetWithIcon(IconButton, LucideIcons.arrowUp);
     expect(tester.widget<IconButton>(send).onPressed, isNull);
 
     await tester.enterText(find.byType(TextField), 'Hello from Dart :tada:');
@@ -111,7 +116,7 @@ void main() {
   testWidgets('Activity lists mentions and replies, and opens them', (tester) async {
     await open(tester);
     await waitFor(tester, () => core.unreadMentions > 0 && core.activity.any((r) => r.inThread));
-    await tester.tap(find.widgetWithText(NavigationDestination, 'Activity'));
+    await tester.tap(tabNamed('Activity'));
     await tester.pumpAndSettle();
     expect(find.text('Aiko mentioned you in Launch v2'), findsOneWidget);
 
@@ -128,7 +133,7 @@ void main() {
     await open(tester);
     Future<void> check() => expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
     for (final tab in ['Messages', 'Activity', 'You', 'Home']) {
-      await tester.tap(find.widgetWithText(NavigationDestination, tab));
+      await tester.tap(tabNamed(tab));
       await tester.pumpAndSettle();
       await check();
     }
@@ -151,7 +156,7 @@ void main() {
       tester.platformDispatcher.platformBrightnessTestValue = brightness;
       await open(tester);
       for (final tab in ['Messages', 'Activity', 'You', 'Home']) {
-        await tester.tap(find.widgetWithText(NavigationDestination, tab));
+        await tester.tap(tabNamed(tab));
         await tester.pumpAndSettle();
       }
       for (final name in ['Formatting Tour', 'Launch v2']) {

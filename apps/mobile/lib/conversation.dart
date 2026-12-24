@@ -1,3 +1,4 @@
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
@@ -194,7 +195,7 @@ class _ComposerState extends State<Composer> {
                   tapTargetSize: .shrinkWrap,
                 ),
                 onPressed: value.text.trim().isEmpty ? null : _send,
-                icon: const Icon(Icons.arrow_upward),
+                icon: const Icon(LucideIcons.arrowUp),
               ),
             ),
           ],
