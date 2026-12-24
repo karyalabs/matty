@@ -25,6 +25,11 @@ pub enum ChangeSet {
         /// The sidebar as it now stands.
         sections: Arc<[SidebarSection]>,
     },
+    /// The newest cached message of each direct and group channel in a
+    /// sidebar just sent, after
+    /// [`Command::ShowPreviews`](crate::Command::ShowPreviews). Channels
+    /// with nothing cached are left out.
+    Previews(Arc<[Post]>),
     /// A post in `channel_id` was pinned (`delta` 1) or unpinned or
     /// deleted while pinned (-1), for the header's pinned count (#1904).
     PinCount {

@@ -51,7 +51,7 @@ over and opens the demo workspace again.
 ## How the pieces fit
 
 ```
-apps/mobile/lib            Flutter screens: home, activity, conversation, message
+apps/mobile/lib            Flutter screens: home, activity, conversation, message, lists
 apps/mobile/lib/core.dart  the latest of everything Rust sent
 apps/mobile/lib/src/rust   generated Dart: never edit it
         |
@@ -141,11 +141,12 @@ Rules:
 | Works | Not there yet |
 | --- | --- |
 | Teams, sections, channels, direct messages, with unread and mention counts | Signing in to a real server: only the demo workspace opens |
-| Messages as formatted blocks, the "New messages" line, older messages | Message previews in the channel list, presence, typing |
-| Threads, sending, reactions, saving a message | Editing and deleting, drafts, uploads |
+| Direct messages' last message and who is online, starting a new one | Last messages the phone has never loaded, typing |
+| Messages as formatted blocks, the "New messages" line, older messages | Searching messages: Search finds channels and people |
+| Threads and following them, sending, drafts, any emoji as a reaction, saving, pinning, marking unread | Editing and deleting, attaching files |
 | Activity: mentions of the user and followed threads with their newest reply | Older ones than the first page, mentions by keyword or group, opening a channel at the message |
 | Profile pictures, custom emoji, attached images | Other files, link previews, cards from integrations |
-| | Search, notifications, settings, translations |
+| | Notifications, settings, translations |
 
 ## Checks
 

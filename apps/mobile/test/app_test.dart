@@ -128,6 +128,56 @@ void main() {
     expect(find.widgetWithText(AppBar, 'Thread'), findsOneWidget);
   });
 
+  testWidgets('a direct message starts from the list of people', (tester) async {
+    await open(tester);
+    await waitFor(tester, () => core.messages.any((row) => row.preview.isNotEmpty));
+    await tester.tap(find.byTooltip('New message').first);
+    await tester.pumpAndSettle();
+    await waitFor(tester, () => core.people.isNotEmpty);
+    await tester.enterText(find.byType(TextField), 'theo');
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Theo Brandt'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Theo Brandt'), findsOneWidget);
+  });
+
+  testWidgets('what is written and not sent is a draft', (tester) async {
+    await open(tester);
+    await openChannel(tester, 'Launch v2');
+    await tester.enterText(find.byType(TextField), 'Half a thou');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await waitFor(tester, () => core.drafts.isNotEmpty);
+    await tester.tap(find.byTooltip('Clear'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Drafts'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Half a thou'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Half a thou'), findsOneWidget);
+  });
+
+  testWidgets('any emoji can be a reaction', (tester) async {
+    await open(tester);
+    await openChannel(tester, 'Launch v2');
+    final id = tester.widget<Message>(find.byType(Message).first).post.id;
+    await tester.longPress(find.byType(Message).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('More emoji'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Search emoji'), 'pizza');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('🍕'));
+    await tester.pumpAndSettle();
+    await waitFor(
+      tester,
+      () => core.channels[channel('Launch v2').id]!
+          .firstWhere((p) => p.id == id)
+          .reactions
+          .any((r) => r.emoji == '🍕'),
+    );
+  });
+
   testWidgets('everything to tap is 44 points or more', (tester) async {
     final handle = tester.ensureSemantics();
     await open(tester);
@@ -137,6 +187,18 @@ void main() {
       await tester.pumpAndSettle();
       await check();
     }
+    for (final list in ['Threads', 'Drafts']) {
+      await tester.tap(find.text(list).first);
+      await tester.pumpAndSettle();
+      await check();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.byTooltip('New message').first);
+    await tester.pumpAndSettle();
+    await check();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await openChannel(tester, 'Launch v2');
     await check();
     await tester.longPress(find.byType(Message).first);
@@ -159,6 +221,10 @@ void main() {
         await tester.tap(tabNamed(tab));
         await tester.pumpAndSettle();
       }
+      await tester.tap(find.byTooltip('New message').first);
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       for (final name in ['Formatting Tour', 'Launch v2']) {
         await openChannel(tester, name);
         await tester.fling(find.byType(ListView).last, const Offset(0, 3000), 3000);

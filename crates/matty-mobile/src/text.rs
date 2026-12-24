@@ -5,18 +5,34 @@ use std::sync::OnceLock;
 
 use matty_markdown::{Block, Inline};
 
-use crate::api::rows::{RichBlock, Span};
+use crate::api::rows::{EmojiChoice, RichBlock, Span};
+
+/// The desktop app's own list. `E` lines are emoji: group, character, names,
+/// words. `T` lines are their skin tones.
+const EMOJI: &str = include_str!("../../matty-app/src/emoji.tsv");
+
+/// Every standard emoji, in the order Mattermost shows them.
+pub fn emoji_choices() -> impl Iterator<Item = EmojiChoice> {
+    EMOJI.lines().filter_map(|line| {
+        let ["E", _, character, names, ref words @ ..] = line.split('\t').collect::<Vec<_>>()[..]
+        else {
+            return None;
+        };
+        Some(EmojiChoice {
+            name: names.split(' ').next()?.to_owned(),
+            emoji: character.to_owned(),
+            words: format!("{names} {}", words.join(" ")),
+        })
+    })
+}
 
 /// The character for a standard emoji's Mattermost name.
 pub fn emoji(name: &str) -> Option<&'static str> {
     static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
     TABLE
         .get_or_init(|| {
-            // The desktop app's own list. `E` lines are emoji, `T` lines their
-            // skin tones.
-            let list = include_str!("../../matty-app/src/emoji.tsv");
             let mut table = HashMap::new();
-            for line in list.lines() {
+            for line in EMOJI.lines() {
                 let (character, names) = match line.split('\t').collect::<Vec<_>>()[..] {
                     ["E", _, character, names, ..] | ["T", character, names] => (character, names),
                     _ => continue,

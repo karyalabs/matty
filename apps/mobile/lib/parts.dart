@@ -1,6 +1,8 @@
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'src/rust/api/rows.dart';
 
 /// Someone's picture, or their initials until it arrives.
 class const Avatar({
@@ -33,6 +35,122 @@ class const Avatar({
                     ),
                   ),
                 ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Someone's picture with a dot that says whether they are here.
+class const PresenceAvatar({
+  super.key,
+  required final String userId,
+  required final String name,
+  required final Presence? presence,
+  final double size = 46,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    final dark = colors.brightness == .dark;
+    final color = switch (presence) {
+      .online => dark ? const Color(0xff4cc26b) : const Color(0xff1f8a3b),
+      .away => dark ? const Color(0xfff0b13c) : const Color(0xffb87400),
+      .busy => colors.error,
+      .offline || null => colors.outline,
+    };
+    return Stack(
+      clipBehavior: .none,
+      children: [
+        Avatar(userId: userId, name: name, size: size),
+        if (presence != null)
+          Positioned(
+            right: -2,
+            bottom: -2,
+            child: Container(
+              width: 14,
+              height: 14,
+              padding: const .all(2),
+              decoration: ShapeDecoration(color: colors.surface, shape: const CircleBorder()),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: .circle,
+                  color: presence == .offline ? null : color,
+                  border: .all(color: color, width: 2),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// The word for a [PresenceAvatar]'s dot, for a screen reader.
+String? presenceWord(Presence? presence) => switch (presence) {
+  .online => 'Online',
+  .away => 'Away',
+  .busy => 'Do not disturb',
+  .offline => 'Offline',
+  null => null,
+};
+
+/// The box at the top of a list that narrows it.
+class const SearchBox(
+  final String hint, {
+  super.key,
+  required final ValueChanged<String> onChanged,
+  final bool autofocus = false,
+}) extends StatefulWidget {
+  @override
+  State<SearchBox> createState() => _SearchBoxState();
+}
+
+class _SearchBoxState extends State<SearchBox> {
+  final _text = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _text.addListener(() => widget.onChanged(_text.text.trim().toLowerCase()));
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final quiet = ColorScheme.of(context).onSurfaceVariant;
+    return Padding(
+      padding: const .fromLTRB(16, 4, 16, 8),
+      child: TextField(
+        controller: _text,
+        autofocus: widget.autofocus,
+        textInputAction: .search,
+        autocorrect: false,
+        decoration: InputDecoration(
+          hintText: widget.hint,
+          prefixIcon: Padding(
+            padding: const .only(left: 12, right: 8),
+            child: Icon(LucideIcons.search, size: 18, color: quiet),
+          ),
+          prefixIconConstraints: const BoxConstraints(),
+          suffixIcon: ValueListenableBuilder(
+            valueListenable: _text,
+            builder: (context, value, _) => value.text.isEmpty
+                ? const SizedBox.shrink()
+                : IconButton(
+                    tooltip: 'Clear',
+                    onPressed: _text.clear,
+                    icon: Icon(LucideIcons.x, size: 18, color: quiet),
+                  ),
+          ),
+          suffixIconConstraints: const BoxConstraints(),
+          contentPadding: const .symmetric(vertical: 11),
+          border: const OutlineInputBorder(borderRadius: .all(.circular(10)), borderSide: .none),
         ),
       ),
     );
@@ -100,4 +218,13 @@ class const EmptyNote(final String text, {super.key}) extends StatelessWidget {
           .copyWith(color: ColorScheme.of(context).onSurfaceVariant),
     ),
   );
+}
+
+/// The line under a screen's title.
+class const BarLine({super.key}) extends StatelessWidget implements PreferredSizeWidget {
+  @override
+  Size get preferredSize => const .fromHeight(1);
+
+  @override
+  Widget build(BuildContext context) => const Divider();
 }

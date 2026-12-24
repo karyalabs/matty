@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Why something is in Activity.
 enum ActivityKind {
@@ -156,6 +156,23 @@ class ChannelRow {
   /// The other person in a direct message, for their picture.
   final String? userId;
 
+  /// Whether they are here, when known.
+  final Presence? presence;
+
+  /// The user's direct message with themselves.
+  final bool isMe;
+
+  /// The last message of a direct or group message on one line, starting
+  /// with who wrote it where that is not clear. Empty when the phone does
+  /// not have it.
+  final String preview;
+
+  /// How many people are in the channel, or 0 when not known.
+  final int members;
+
+  /// What the channel is for, or empty.
+  final String purpose;
+
   const ChannelRow({
     required this.id,
     required this.kind,
@@ -165,6 +182,11 @@ class ChannelRow {
     required this.muted,
     required this.lastPostAt,
     this.userId,
+    this.presence,
+    required this.isMe,
+    required this.preview,
+    required this.members,
+    required this.purpose,
   });
 
   @override
@@ -176,7 +198,12 @@ class ChannelRow {
       mentions.hashCode ^
       muted.hashCode ^
       lastPostAt.hashCode ^
-      userId.hashCode;
+      userId.hashCode ^
+      presence.hashCode ^
+      isMe.hashCode ^
+      preview.hashCode ^
+      members.hashCode ^
+      purpose.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -190,7 +217,12 @@ class ChannelRow {
           mentions == other.mentions &&
           muted == other.muted &&
           lastPostAt == other.lastPostAt &&
-          userId == other.userId;
+          userId == other.userId &&
+          presence == other.presence &&
+          isMe == other.isMe &&
+          preview == other.preview &&
+          members == other.members &&
+          purpose == other.purpose;
 }
 
 /// One of the user's categories, such as Favorites.
@@ -271,7 +303,34 @@ sealed class CoreEvent with _$CoreEvent {
 
     /// How many unread messages in them mention the user.
     required int mentions,
+
+    /// How many followed threads have unread replies.
+    required int threads,
   }) = CoreEvent_Activity;
+
+  /// Every message the user began and has not sent, newest first.
+  const factory CoreEvent.drafts({
+    /// The drafts.
+    required List<DraftRow> rows,
+  }) = CoreEvent_Drafts;
+
+  /// The people `load_people` asked for, by name.
+  const factory CoreEvent.people({
+    /// Everyone but the signed-in user.
+    required List<PersonRow> rows,
+  }) = CoreEvent_People;
+
+  /// The conversation `message_person` asked for is ready to open.
+  const factory CoreEvent.opened({
+    /// The conversation.
+    required ChannelRow channel,
+  }) = CoreEvent_Opened;
+
+  /// Something the user asked for did not happen.
+  const factory CoreEvent.failed({
+    /// Why, in a sentence.
+    required String message,
+  }) = CoreEvent_Failed;
 
   /// Someone's profile picture, as an encoded image.
   const factory CoreEvent.avatar({
@@ -299,6 +358,73 @@ sealed class CoreEvent with _$CoreEvent {
     /// The image file.
     required Uint8List bytes,
   }) = CoreEvent_Image;
+}
+
+/// A message the user began and has not sent.
+class DraftRow {
+  /// Where it goes.
+  final ChannelRow channel;
+
+  /// The thread it replies to, or empty.
+  final String rootId;
+
+  /// What the user wrote so far.
+  final String text;
+
+  /// When they last changed it, in milliseconds since 1970.
+  final PlatformInt64 at;
+
+  const DraftRow({
+    required this.channel,
+    required this.rootId,
+    required this.text,
+    required this.at,
+  });
+
+  @override
+  int get hashCode =>
+      channel.hashCode ^ rootId.hashCode ^ text.hashCode ^ at.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DraftRow &&
+          runtimeType == other.runtimeType &&
+          channel == other.channel &&
+          rootId == other.rootId &&
+          text == other.text &&
+          at == other.at;
+}
+
+/// An emoji to pick.
+class EmojiChoice {
+  /// Its Mattermost name, which `toggle_reaction` takes.
+  final String name;
+
+  /// The character, or empty for a custom emoji: `CoreEvent::CustomEmoji`
+  /// has its picture.
+  final String emoji;
+
+  /// Words to find it by.
+  final String words;
+
+  const EmojiChoice({
+    required this.name,
+    required this.emoji,
+    required this.words,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ emoji.hashCode ^ words.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EmojiChoice &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          emoji == other.emoji &&
+          words == other.words;
 }
 
 /// An attached image, before its picture is loaded.
@@ -366,6 +492,42 @@ class Person {
           name == other.name;
 }
 
+/// Someone to write to.
+class PersonRow {
+  /// User id, for their picture.
+  final String id;
+
+  /// Without the `@`.
+  final String username;
+
+  /// The name to show.
+  final String name;
+
+  /// Whether they are here, when known.
+  final Presence? presence;
+
+  const PersonRow({
+    required this.id,
+    required this.username,
+    required this.name,
+    this.presence,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ username.hashCode ^ name.hashCode ^ presence.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PersonRow &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          username == other.username &&
+          name == other.name &&
+          presence == other.presence;
+}
+
 /// One message.
 class PostRow {
   /// Message id.
@@ -402,6 +564,12 @@ class PostRow {
   /// The user saved it.
   final bool saved;
 
+  /// It is pinned to the channel.
+  final bool pinned;
+
+  /// The user follows the thread it starts.
+  final bool following;
+
   /// The text.
   final List<RichBlock> blocks;
 
@@ -436,6 +604,8 @@ class PostRow {
     required this.sending,
     required this.system,
     required this.saved,
+    required this.pinned,
+    required this.following,
     required this.blocks,
     required this.source,
     required this.reactions,
@@ -458,6 +628,8 @@ class PostRow {
       sending.hashCode ^
       system.hashCode ^
       saved.hashCode ^
+      pinned.hashCode ^
+      following.hashCode ^
       blocks.hashCode ^
       source.hashCode ^
       reactions.hashCode ^
@@ -482,6 +654,8 @@ class PostRow {
           sending == other.sending &&
           system == other.system &&
           saved == other.saved &&
+          pinned == other.pinned &&
+          following == other.following &&
           blocks == other.blocks &&
           source == other.source &&
           reactions == other.reactions &&
@@ -489,6 +663,21 @@ class PostRow {
           hasMore == other.hasMore &&
           replies == other.replies &&
           lastReplyAt == other.lastReplyAt;
+}
+
+/// Whether someone is here.
+enum Presence {
+  /// Here now.
+  online,
+
+  /// Here, but idle.
+  away,
+
+  /// Not to be disturbed.
+  busy,
+
+  /// Not here.
+  offline,
 }
 
 /// One emoji under a message and how many people used it.

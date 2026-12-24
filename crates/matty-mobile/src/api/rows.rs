@@ -39,6 +39,28 @@ pub enum CoreEvent {
         rows: Vec<ActivityRow>,
         /// How many unread messages in them mention the user.
         mentions: i32,
+        /// How many followed threads have unread replies.
+        threads: i32,
+    },
+    /// Every message the user began and has not sent, newest first.
+    Drafts {
+        /// The drafts.
+        rows: Vec<DraftRow>,
+    },
+    /// The people `load_people` asked for, by name.
+    People {
+        /// Everyone but the signed-in user.
+        rows: Vec<PersonRow>,
+    },
+    /// The conversation `message_person` asked for is ready to open.
+    Opened {
+        /// The conversation.
+        channel: ChannelRow,
+    },
+    /// Something the user asked for did not happen.
+    Failed {
+        /// Why, in a sentence.
+        message: String,
     },
     /// Someone's profile picture, as an encoded image.
     Avatar {
@@ -72,6 +94,45 @@ pub struct Person {
     pub username: String,
     /// The name to show.
     pub name: String,
+}
+
+/// Someone to write to.
+#[derive(Clone, Debug)]
+pub struct PersonRow {
+    /// User id, for their picture.
+    pub id: String,
+    /// Without the `@`.
+    pub username: String,
+    /// The name to show.
+    pub name: String,
+    /// Whether they are here, when known.
+    pub presence: Option<Presence>,
+}
+
+/// Whether someone is here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presence {
+    /// Here now.
+    Online,
+    /// Here, but idle.
+    Away,
+    /// Not to be disturbed.
+    Busy,
+    /// Not here.
+    Offline,
+}
+
+/// A message the user began and has not sent.
+#[derive(Clone, Debug)]
+pub struct DraftRow {
+    /// Where it goes.
+    pub channel: ChannelRow,
+    /// The thread it replies to, or empty.
+    pub root_id: String,
+    /// What the user wrote so far.
+    pub text: String,
+    /// When they last changed it, in milliseconds since 1970.
+    pub at: i64,
 }
 
 /// A team the user can switch to.
@@ -130,6 +191,18 @@ pub struct ChannelRow {
     pub last_post_at: i64,
     /// The other person in a direct message, for their picture.
     pub user_id: Option<String>,
+    /// Whether they are here, when known.
+    pub presence: Option<Presence>,
+    /// The user's direct message with themselves.
+    pub is_me: bool,
+    /// The last message of a direct or group message on one line, starting
+    /// with who wrote it where that is not clear. Empty when the phone does
+    /// not have it.
+    pub preview: String,
+    /// How many people are in the channel, or 0 when not known.
+    pub members: i32,
+    /// What the channel is for, or empty.
+    pub purpose: String,
 }
 
 /// Why something is in Activity.
@@ -202,6 +275,10 @@ pub struct PostRow {
     pub system: bool,
     /// The user saved it.
     pub saved: bool,
+    /// It is pinned to the channel.
+    pub pinned: bool,
+    /// The user follows the thread it starts.
+    pub following: bool,
     /// The text.
     pub blocks: Vec<RichBlock>,
     /// The text as it was written, in Markdown, to copy.
@@ -315,4 +392,16 @@ pub struct ImageTile {
     pub width: i32,
     /// In pixels, 0 when unknown.
     pub height: i32,
+}
+
+/// An emoji to pick.
+#[derive(Clone, Debug)]
+pub struct EmojiChoice {
+    /// Its Mattermost name, which `toggle_reaction` takes.
+    pub name: String,
+    /// The character, or empty for a custom emoji: `CoreEvent::CustomEmoji`
+    /// has its picture.
+    pub emoji: String,
+    /// Words to find it by.
+    pub words: String,
 }

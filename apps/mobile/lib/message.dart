@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'core.dart';
 import 'dates.dart';
+import 'emoji.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
@@ -419,14 +420,14 @@ const _quick = [
 
 /// What can be done with a message.
 Future<void> showMessageMenu(
-  BuildContext context,
+  BuildContext screen,
   PostRow post, {
   required VoidCallback? onOpenThread,
 }) => showModalBottomSheet<void>(
-  context: context,
+  context: screen,
   isScrollControlled: true,
   useSafeArea: true,
-  sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+  sheetAnimationStyle: MediaQuery.reduceMotionOf(screen) ? .noAnimation : null,
   builder: (context) {
     final colors = ColorScheme.of(context);
     void close(VoidCallback then) {
@@ -434,23 +435,23 @@ Future<void> showMessageMenu(
       then();
     }
 
+    void copy(String text, String done) {
+      Clipboard.setData(ClipboardData(text: text));
+      ScaffoldMessenger.of(screen).showSnackBar(SnackBar(content: Text(done)));
+    }
+
     return SafeArea(
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: .min,
           children: [
-            Semantics(
-              button: true,
-              label: 'Close',
-              onTap: () => Navigator.pop(context),
-              child: Container(
-                width: 36,
-                height: 4,
-                margin: const .symmetric(vertical: 10),
-                decoration: ShapeDecoration(
-                  color: colors.outlineVariant,
-                  shape: const StadiumBorder(),
-                ),
+            Container(
+              width: 36,
+              height: 4,
+              margin: const .symmetric(vertical: 10),
+              decoration: ShapeDecoration(
+                color: colors.outlineVariant,
+                shape: const StadiumBorder(),
               ),
             ),
             Padding(
@@ -473,29 +474,50 @@ Future<void> showMessageMenu(
                         style: const TextStyle(fontSize: 24),
                       ),
                     ),
+                  IconButton.filled(
+                    tooltip: 'More emoji',
+                    style: IconButton.styleFrom(
+                      backgroundColor: colors.surfaceContainer,
+                      foregroundColor: colors.onSurfaceVariant,
+                      fixedSize: const .square(48),
+                    ),
+                    onPressed: () => close(() async {
+                      final name = await pickEmoji(screen);
+                      if (name != null) await rust.toggleReaction(postId: post.id, name: name);
+                    }),
+                    icon: const Icon(LucideIcons.smile),
+                  ),
                 ],
               ),
             ),
             const Divider(),
-            if (onOpenThread != null)
-              ListTile(
-                minTileHeight: 52,
-                leading: const Icon(LucideIcons.reply),
-                title: const Text('Reply in thread'),
-                onTap: () => close(onOpenThread),
+            for (final (icon, label, act) in [
+              if (onOpenThread != null) (LucideIcons.reply, 'Reply in thread', onOpenThread),
+              (
+                post.saved ? LucideIcons.bookmarkMinus : LucideIcons.bookmark,
+                post.saved ? 'Remove from saved' : 'Save message',
+                () => rust.setSaved(postId: post.id, saved: !post.saved),
               ),
-            ListTile(
-              minTileHeight: 52,
-              leading: Icon(post.saved ? LucideIcons.bookmarkMinus : LucideIcons.bookmark),
-              title: Text(post.saved ? 'Remove from saved' : 'Save message'),
-              onTap: () => close(() => rust.setSaved(postId: post.id, saved: !post.saved)),
-            ),
-            if (post.source.isNotEmpty)
+              (LucideIcons.mail, 'Mark as unread', () => rust.markUnread(postId: post.id)),
+              if (post.source.isNotEmpty)
+                (LucideIcons.copy, 'Copy text', () => copy(post.source, 'Text copied')),
+              (
+                LucideIcons.link,
+                'Copy link',
+                () => copy(rust.linkTo(postId: post.id), 'Link copied'),
+              ),
+              (
+                post.pinned ? LucideIcons.pinOff : LucideIcons.pin,
+                post.pinned ? 'Unpin from channel' : 'Pin to channel',
+                () => rust.setPinned(postId: post.id, pinned: !post.pinned),
+              ),
+            ])
               ListTile(
                 minTileHeight: 52,
-                leading: const Icon(LucideIcons.copy),
-                title: const Text('Copy text'),
-                onTap: () => close(() => Clipboard.setData(ClipboardData(text: post.source))),
+                contentPadding: const .symmetric(horizontal: 20),
+                leading: Icon(icon, size: 22, color: colors.onSurfaceVariant),
+                title: Text(label, style: TextTheme.of(context).bodyLarge),
+                onTap: () => close(act),
               ),
           ],
         ),

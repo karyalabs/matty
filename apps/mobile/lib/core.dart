@@ -17,10 +17,21 @@ class MattyCore extends ChangeNotifier {
   /// Direct and group messages, newest first.
   List<ChannelRow> messages = const [];
 
-  /// Mentions and followed threads, newest first, and how many mentions are
-  /// unread.
+  /// Mentions and followed threads, newest first, how many mentions are
+  /// unread, and how many threads are.
   List<ActivityRow> activity = const [];
   int unreadMentions = 0;
+  int unreadThreads = 0;
+
+  /// Messages begun and not sent, newest first.
+  List<DraftRow> drafts = const [];
+
+  /// Everyone to write to, once `loadPeople` has them.
+  List<PersonRow> people = const [];
+
+  /// Conversations ready to open, and what to say about what went wrong.
+  final opened = StreamController<ChannelRow>.broadcast();
+  final failures = StreamController<String>.broadcast();
 
   /// Messages of the open channels, by channel id.
   final channels = <String, List<PostRow>>{};
@@ -54,6 +65,15 @@ class MattyCore extends ChangeNotifier {
       case CoreEvent_Activity():
         activity = event.rows;
         unreadMentions = event.mentions;
+        unreadThreads = event.threads;
+      case CoreEvent_Drafts():
+        drafts = event.rows;
+      case CoreEvent_People():
+        people = event.rows;
+      case CoreEvent_Opened():
+        opened.add(event.channel);
+      case CoreEvent_Failed():
+        failures.add(event.message);
       case CoreEvent_Avatar():
         avatars[event.userId] = event.bytes;
       case CoreEvent_CustomEmoji():
@@ -63,6 +83,11 @@ class MattyCore extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  /// A channel as it stands now, or [row] when it is no longer listed.
+  ChannelRow latest(ChannelRow row) => messages
+      .followedBy(sections.expand((section) => section.channels))
+      .firstWhere((other) => other.id == row.id, orElse: () => row);
 
   /// An attached image, or null until it has loaded. The first call asks for
   /// it.
@@ -74,6 +99,8 @@ class MattyCore extends ChangeNotifier {
   @override
   void dispose() {
     _events?.cancel();
+    opened.close();
+    failures.close();
     super.dispose();
   }
 }

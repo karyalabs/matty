@@ -61,6 +61,10 @@ pub enum Command {
     /// Publishes what the cache has without touching the network, as
     /// `matty --offline` and the launch before a session is restored do.
     ShowCache,
+    /// Sends [`ChangeSet::Previews`](crate::ChangeSet::Previews) with every
+    /// sidebar from now on, for an app that shows the last message under
+    /// each direct message.
+    ShowPreviews,
     /// The channel the app will likely open once the sidebar is in: its
     /// posts are fetched as soon as the account has loaded, side by side
     /// with the teams, instead of a round trip after them. Send it after
@@ -817,6 +821,8 @@ pub(crate) struct Engine {
     /// reactions, saves and acknowledgements stay on this page and read as
     /// done, instead of "You're offline".
     demo: bool,
+    /// Sidebars go out with their direct messages' newest posts.
+    previews: bool,
     loaded: mpsc::UnboundedSender<Loaded>,
     loaded_inbox: Option<mpsc::UnboundedReceiver<Loaded>>,
     typing: TypingThrottle,
@@ -903,6 +909,7 @@ impl Engine {
             peeking: None,
             session: None,
             demo: false,
+            previews: false,
             loaded,
             loaded_inbox: Some(loaded_inbox),
             typing: TypingThrottle::default(),
@@ -1159,6 +1166,7 @@ impl Engine {
                     dirty.channels.extend(self.open_channels.iter().cloned());
                     publish_drafts(&tx, dirty)?;
                 }
+                Command::ShowPreviews => self.previews = true,
                 Command::SignOut => {
                     // Nothing queued in this session may go out under the
                     // next, even if the cache outlives the sign out (#194).
@@ -1530,6 +1538,13 @@ impl Engine {
                             thread_id: root_id,
                             at,
                         });
+                        continue;
+                    }
+                    if self.demo && !connected(self.session.as_ref()) {
+                        let me = self.me.as_deref().unwrap_or_default();
+                        if let Some(unread) = demo_unread(&tx, &post_id, me)? {
+                            let _ = self.loaded.send(Loaded::Unread(Box::new(unread)));
+                        }
                         continue;
                     }
                     writes.push(Write::Unread {
@@ -2092,6 +2107,19 @@ impl Engine {
                     self.cancelling.insert(id.clone());
                     dirty.scheduled.push(ScheduledChange::Remove(id.clone()));
                     writes.push(Write::DeleteScheduled { id });
+                }
+                Command::Request(Request::SetPinned { post_id, pinned })
+                    if self.demo && !connected(self.session.as_ref()) =>
+                {
+                    if let Some(post) = posts::post(&tx, &post_id)? {
+                        let post = Box::new(Post {
+                            is_pinned: pinned,
+                            update_at: posts::now_ms(),
+                            ..post
+                        });
+                        let me = self.me.as_deref();
+                        events::apply(&tx, WsEvent::PostEdited(post), me, dirty, &mut fetches)?;
+                    }
                 }
                 Command::Request(request) => writes.push(Write::Asked(request)),
             }
@@ -4214,6 +4242,19 @@ impl Engine {
                         for channel in sections.iter_mut().flat_map(|s| s.channels.iter_mut()) {
                             channel.unreads.wide_mentions = split.wide_in(&channel.id);
                         }
+                        if self.previews {
+                            let ids: Vec<&str> = sections
+                                .iter()
+                                .flat_map(|section| &section.channels)
+                                .filter(|channel| matches!(channel.kind.as_str(), "D" | "G"))
+                                .map(|channel| channel.id.as_str())
+                                .collect();
+                            let roots_only = mode == UnreadMode::CollapsedThreads;
+                            match posts::newest_in_channels(conn, &ids, roots_only) {
+                                Ok(newest) => changes.push(ChangeSet::Previews(newest.into())),
+                                Err(error) => tracing::error!(%error, "could not read previews"),
+                            }
+                        }
                         changes.push(ChangeSet::Sidebar {
                             team_id,
                             sections: Arc::from(sections),
@@ -4430,6 +4471,7 @@ impl Engine {
                 | ChangeSet::Peeked { posts, .. }
                 | ChangeSet::ReplyRoots { roots: posts, .. }
                 | ChangeSet::Thread { posts, .. }
+                | ChangeSet::Previews(posts)
                 | ChangeSet::Listing { posts, .. } => {
                     ids.extend(posts.iter().map(|post| post.user_id.clone()));
                     // Forwards quote another post, named by its author.
@@ -4674,6 +4716,35 @@ fn reactors(post: &Post) -> impl Iterator<Item = String> + '_ {
         .reactions
         .iter()
         .map(|reaction| reaction.user_id.clone())
+}
+
+/// What the server would say of a channel marked unread from `post_id` on,
+/// for the web demo, which has no server.
+fn demo_unread(
+    conn: &Db,
+    post_id: &str,
+    me: &str,
+) -> Result<Option<matty_api::models::ChannelUnreadAt>, StoreError> {
+    let Some(post) = posts::post(conn, post_id)? else {
+        return Ok(None);
+    };
+    let Some(channel) = sidebar::channel(conn, &post.channel_id)? else {
+        return Ok(None);
+    };
+    let last_viewed_at = post.create_at - 1;
+    let after = |roots_only| {
+        posts::count_after(conn, &post.channel_id, last_viewed_at, roots_only)
+            .map(|count| i64::try_from(count).unwrap_or(i64::MAX))
+    };
+    Ok(Some(matty_api::models::ChannelUnreadAt {
+        team_id: channel.team_id,
+        msg_count: channel.total_msg_count - after(false)?,
+        msg_count_root: channel.total_msg_count_root - after(true)?,
+        channel_id: post.channel_id,
+        user_id: me.to_owned(),
+        last_viewed_at,
+        ..Default::default()
+    }))
 }
 
 /// A 26-character id, as the server gives, for a post sent in the web

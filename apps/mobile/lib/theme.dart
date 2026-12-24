@@ -1,3 +1,4 @@
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Plain on purpose: the phone's own font, neutral greys, and one blue for
@@ -9,6 +10,7 @@ const lightColors = ColorScheme.light(
   onSurface: Color(0xff17181a),
   onSurfaceVariant: Color(0xff64666c),
   surfaceContainer: Color(0xfff1f1f4),
+  outline: Color(0xff64666c),
   outlineVariant: Color(0xffdedee3),
   error: Color(0xffd3281e),
   onError: Color(0xffffffff),
@@ -23,6 +25,7 @@ const darkColors = ColorScheme.dark(
   onSurface: Color(0xffececef),
   onSurfaceVariant: Color(0xffa3a5ac),
   surfaceContainer: Color(0xff222327),
+  outline: Color(0xffa3a5ac),
   outlineVariant: Color(0xff2e3035),
   error: Color(0xffff8279),
   onError: Color(0xff000000),
@@ -69,12 +72,29 @@ ThemeData mattyTheme(ColorScheme colors) {
       backgroundColor: colors.surface,
       foregroundColor: colors.onSurface,
       iconTheme: IconThemeData(color: colors.primary),
+      actionsPadding: const .only(right: 6),
       scrolledUnderElevation: 0,
       centerTitle: false,
       toolbarHeight: 52,
       leadingWidth: 48,
     ),
     dividerTheme: DividerThemeData(color: colors.outlineVariant, thickness: 1, space: 1),
+    actionIconTheme: ActionIconThemeData(
+      backButtonIconBuilder: (_) =>
+          Icon(iOS ? LucideIcons.chevronLeft : LucideIcons.arrowLeft, size: iOS ? 28 : 24),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(
+        foregroundColor: colors.primary,
+        fixedSize: const .square(44),
+        tapTargetSize: .shrinkWrap,
+      ),
+    ),
+    // Above the box a message is written in.
+    snackBarTheme: const SnackBarThemeData(
+      behavior: .floating,
+      insetPadding: .fromLTRB(16, 0, 16, 72),
+    ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: colors.surface,
       shape: const RoundedSuperellipseBorder(borderRadius: .vertical(top: .circular(20))),

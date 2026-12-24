@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::api::actions;
 use crate::api::rows::{
-    ActivityKind, ActivityRow, ChannelKind, ChannelRow, CoreEvent, PostRow, RichBlock,
+    ActivityKind, ActivityRow, ChannelKind, ChannelRow, CoreEvent, PostRow, Presence, RichBlock,
 };
 use crate::session;
 
@@ -254,7 +254,7 @@ fn only_web_and_email_links_can_be_tapped() {
 fn activity_has_mentions_and_the_newest_replies() {
     let app = App::open();
     let (rows, mentions) = app.until(|event| match event {
-        CoreEvent::Activity { rows, mentions }
+        CoreEvent::Activity { rows, mentions, .. }
             if rows.iter().any(|r| r.kind == ActivityKind::Mention)
                 && rows.iter().any(|r| r.in_thread)
                 && rows.iter().all(|r| !r.author.is_empty()) =>
@@ -294,4 +294,106 @@ fn activity_has_mentions_and_the_newest_replies() {
         CoreEvent::Activity { mentions: 0, .. } => Some(()),
         _ => None,
     });
+}
+
+#[test]
+fn direct_messages_show_who_is_here_and_what_was_said_last() {
+    let app = App::open();
+    let rows = app.until(|event| match event {
+        CoreEvent::Home { messages, .. } => {
+            let ready = messages.iter().any(|row| row.name == "Lena, Sam")
+                && messages.iter().any(|row| row.preview.starts_with("You: "));
+            ready.then_some(messages)
+        }
+        _ => None,
+    });
+    let with = |name: &str| rows.iter().find(|row| row.name == name).unwrap();
+    assert_eq!(with("Lena Fischer").presence, Some(Presence::Online));
+    assert_eq!(with("Theo Brandt").presence, Some(Presence::Offline));
+    assert!(rows.iter().all(|row| !row.preview.is_empty()), "{rows:?}");
+    assert_eq!(with("Lena, Sam").kind, ChannelKind::Group);
+    let mine = rows.iter().find(|row| row.is_me).unwrap();
+    assert!(!mine.preview.starts_with("You: "));
+
+    let theo = with("Theo Brandt").user_id.clone().unwrap();
+    assert_eq!(actions::message_person(theo).unwrap().name, "Theo Brandt");
+}
+
+#[test]
+fn a_message_is_pinned_and_marked_unread() {
+    let app = App::open();
+    let channels = app.channels();
+    let channel = channels.iter().find(|c| c.name == "Off-Topic").unwrap();
+    actions::open_channel(channel.id.clone());
+    let posts = app.posts(&channel.id, |posts| posts.len() > 2);
+    let post = posts.iter().rev().find(|post| !post.mine).unwrap();
+    actions::set_pinned(post.id.clone(), true);
+    app.posts(&channel.id, |posts| {
+        posts.iter().any(|p| p.id == post.id && p.pinned)
+    });
+    actions::mark_unread(post.id.clone());
+    app.posts(&channel.id, |posts| {
+        posts.iter().any(|p| p.id == post.id && p.first_unread)
+    });
+}
+
+#[test]
+fn a_draft_is_kept_until_it_is_emptied() {
+    let app = App::open();
+    let channel = app.channels().remove(0);
+    let drafts = |count: usize| {
+        app.until(|event| match event {
+            CoreEvent::Drafts { rows } if rows.len() == count => Some(rows),
+            _ => None,
+        })
+    };
+    actions::save_draft(channel.id.clone(), String::new(), "Half a thou".into());
+    let rows = drafts(1);
+    assert_eq!(
+        (&rows[0].text[..], &rows[0].channel.id),
+        ("Half a thou", &channel.id)
+    );
+    actions::save_draft(channel.id, String::new(), String::new());
+    drafts(0);
+}
+
+#[test]
+fn a_thread_is_unfollowed() {
+    let app = App::open();
+    let root = app.until(|event| match event {
+        CoreEvent::Activity { rows, .. } => rows.into_iter().find(|row| row.in_thread),
+        _ => None,
+    });
+    let following = |yes: bool| {
+        app.until(|event| match event {
+            CoreEvent::Thread { root_id, posts }
+                if root_id == root.root_id && posts.first().is_some_and(|p| p.following == yes) =>
+            {
+                Some(())
+            }
+            _ => None,
+        })
+    };
+    actions::open_thread(root.root_id.clone());
+    following(true);
+    actions::follow_thread(root.root_id.clone(), false);
+    following(false);
+    // Only what the user asked for and did not get is worth a message.
+    while let Ok(event) = app.events.recv_timeout(Duration::from_millis(300)) {
+        assert!(!matches!(event, CoreEvent::Failed { .. }), "{event:?}");
+    }
+}
+
+#[test]
+fn emoji_and_links() {
+    let app = App::open();
+    app.channels();
+    let choices = actions::emoji_choices();
+    assert!(choices.iter().any(|c| c.name == "tada" && c.emoji == "🎉"));
+    assert!(choices[0].emoji.is_empty(), "the server's own come first");
+    let link = actions::link_to("abc".into());
+    assert!(
+        link.starts_with("http") && link.ends_with("/pl/abc"),
+        "{link}"
+    );
 }

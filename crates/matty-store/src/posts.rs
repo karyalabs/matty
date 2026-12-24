@@ -461,6 +461,26 @@ pub fn newest_replies(conn: &Connection, root_ids: &[&str]) -> Result<Vec<Post>>
     posts_where(conn, newest, &json(&root_ids))
 }
 
+/// The newest live cached message in each of `channel_ids`, in no
+/// particular order; with `roots_only`, replies do not count.
+pub fn newest_in_channels(
+    conn: &Connection,
+    channel_ids: &[&str],
+    roots_only: bool,
+) -> Result<Vec<Post>> {
+    if channel_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let roots = if roots_only { "AND root_id = ''" } else { "" };
+    let newest = format!(
+        "id IN (SELECT (SELECT id FROM posts
+                        WHERE channel_id = value AND delete_at = 0 {roots}
+                        ORDER BY create_at DESC, id DESC LIMIT 1)
+                FROM json_each(?1))"
+    );
+    posts_where(conn, &newest, &json(&channel_ids))
+}
+
 /// Cached posts that meet `condition`, SQL that `?1` belongs to, with
 /// reactions and files.
 fn posts_where(conn: &Connection, condition: &str, arg: &str) -> Result<Vec<Post>> {

@@ -6,6 +6,7 @@ import 'activity.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
+import 'lists.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
@@ -82,35 +83,40 @@ class _ChannelsTabState extends State<ChannelsTab> {
 
   @override
   Widget build(BuildContext context) {
+    final core = Core.of(context);
     final sections = [
-      for (final section in Core.of(context).sections)
+      for (final section in core.sections)
         (section, section.channels.where((row) => _shows(section, row)).toList()),
     ];
+    final people = _filter.isEmpty
+        ? const <ChannelRow>[]
+        : core.messages.where((row) => row.name.toLowerCase().contains(_filter)).toList();
     return Scaffold(
-      appBar: AppBar(title: const TeamTitle()),
+      appBar: AppBar(title: const TeamTitle(), actions: const [NewMessageButton()]),
       body: CustomScrollView(
         keyboardDismissBehavior: .onDrag,
         slivers: [
-          SliverPadding(
-            padding: const .fromLTRB(16, 4, 16, 8),
-            sliver: SliverToBoxAdapter(
-              child: TextField(
-                onChanged: (text) => setState(() => _filter = text.trim().toLowerCase()),
-                textInputAction: .search,
-                autocorrect: false,
-                decoration: const InputDecoration(
-                  hintText: 'Find a channel',
-                  prefixIcon: Padding(
-                    padding: .only(left: 12, right: 4),
-                    child: Icon(LucideIcons.search, size: 20),
-                  ),
-                  prefixIconConstraints: BoxConstraints(),
-                  contentPadding: .symmetric(vertical: 11),
-                  border: OutlineInputBorder(borderRadius: .all(.circular(10)), borderSide: .none),
-                ),
-              ),
-            ),
+          SliverToBoxAdapter(
+            child: SearchBox('Search', onChanged: (text) => setState(() => _filter = text)),
           ),
+          if (_filter.isEmpty)
+            SliverList.list(
+              children: [
+                HomeRow(
+                  icon: LucideIcons.messageSquareText,
+                  label: 'Threads',
+                  note: core.unreadThreads > 0 ? '${core.unreadThreads} new' : null,
+                  strong: core.unreadThreads > 0,
+                  onTap: () => _push(context, const ThreadsScreen()),
+                ),
+                HomeRow(
+                  icon: LucideIcons.pencilLine,
+                  label: 'Drafts',
+                  note: core.drafts.isEmpty ? null : '${core.drafts.length}',
+                  onTap: () => _push(context, const DraftsScreen()),
+                ),
+              ],
+            ),
           for (final (section, rows) in sections)
             if (_filter.isEmpty || rows.isNotEmpty)
               SliverMainAxisGroup(
@@ -131,10 +137,78 @@ class _ChannelsTabState extends State<ChannelsTab> {
                   ),
                 ],
               ),
-          if (_filter.isNotEmpty && sections.every((section) => section.$2.isEmpty))
-            const SliverToBoxAdapter(child: EmptyNote('No channel has that name.')),
+          SliverList.builder(
+            itemCount: people.length,
+            itemBuilder: (context, index) => MessageTile(people[index]),
+          ),
+          if (_filter.isNotEmpty &&
+              people.isEmpty &&
+              sections.every((section) => section.$2.isEmpty))
+            const SliverToBoxAdapter(child: EmptyNote('No channel or person has that name.')),
           const SliverPadding(padding: .only(bottom: 16)),
         ],
+      ),
+    );
+  }
+}
+
+void _push(BuildContext context, Widget screen) =>
+    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
+
+/// Starts a message to someone.
+class const NewMessageButton({super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: 'New message',
+    onPressed: () => _push(context, const NewMessageScreen()),
+    icon: const Icon(LucideIcons.squarePen, size: 22),
+  );
+}
+
+/// One line of Home: a channel, or a list such as Drafts.
+class const HomeRow({
+  super.key,
+  required final IconData icon,
+  required final String label,
+  required final VoidCallback onTap,
+  final String? note,
+  final bool strong = false,
+  final Widget? badge,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    final text = TextTheme.of(context);
+    final color = strong ? colors.onSurface : colors.onSurfaceVariant;
+    final weight = strong ? FontWeight.w600 : FontWeight.w400;
+    return Semantics(
+      button: true,
+      hint: strong ? 'Unread' : null,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44),
+          padding: const .symmetric(horizontal: 16, vertical: 4),
+          child: Row(
+            spacing: 12,
+            children: [
+              Icon(icon, size: 20, color: color),
+              Expanded(
+                child: Text(
+                  label,
+                  overflow: .ellipsis,
+                  style: text.bodyLarge!.copyWith(color: color, fontWeight: weight),
+                ),
+              ),
+              if (note case final note?)
+                Text(
+                  note,
+                  style: text.labelLarge!.copyWith(color: color, fontWeight: weight),
+                ),
+              ?badge,
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -171,7 +245,8 @@ class const TeamTitle({super.key}) extends StatelessWidget {
         Flexible(
           child: Text(team.name, overflow: .ellipsis, style: TextTheme.of(context).titleLarge),
         ),
-        if (core.teams.length > 1) Icon(LucideIcons.chevronDown, color: colors.onSurfaceVariant),
+        if (core.teams.length > 1)
+          Icon(LucideIcons.chevronDown, size: 18, color: colors.onSurfaceVariant),
       ],
     );
     if (core.teams.length < 2) return title;
@@ -216,8 +291,7 @@ class const SectionHeader(
           onTap: onTap,
           child: Container(
             constraints: const BoxConstraints(minHeight: 44),
-            // The arrow's own margin makes up the rest on the right.
-            padding: const .fromLTRB(16, 8, 12, 0),
+            padding: const .fromLTRB(16, 8, 16, 0),
             child: Row(
               children: [
                 Expanded(
@@ -232,7 +306,7 @@ class const SectionHeader(
                   duration: MediaQuery.reduceMotionOf(context)
                       ? .zero
                       : const Duration(milliseconds: 150),
-                  child: Icon(LucideIcons.chevronDown, size: 18, color: colors.onSurfaceVariant),
+                  child: Icon(LucideIcons.chevronDown, size: 16, color: colors.onSurfaceVariant),
                 ),
               ],
             ),
@@ -245,64 +319,61 @@ class const SectionHeader(
 
 class const ChannelTile(final ChannelRow row, {super.key}) extends StatelessWidget {
   @override
+  Widget build(BuildContext context) => Opacity(
+    opacity: row.muted ? .6 : 1,
+    child: HomeRow(
+      icon: switch (row.kind) {
+        .public => LucideIcons.hash,
+        .private => LucideIcons.lock,
+        .group => LucideIcons.users,
+        .direct => LucideIcons.userRound,
+      },
+      label: row.name,
+      strong: row.unread || row.mentions > 0,
+      badge: row.mentions > 0 ? MentionBadge(row.mentions) : null,
+      onTap: () => openConversation(context, row),
+    ),
+  );
+}
+
+/// Direct and group messages, newest first.
+class const MessagesTab({super.key}) extends StatefulWidget {
+  @override
+  State<MessagesTab> createState() => _MessagesTabState();
+}
+
+class _MessagesTabState extends State<MessagesTab> {
+  String _filter = '';
+
+  @override
   Widget build(BuildContext context) {
-    final colors = ColorScheme.of(context);
-    final strong = row.unread || row.mentions > 0;
-    final color = strong ? colors.onSurface : colors.onSurfaceVariant;
-    return Semantics(
-      button: true,
-      hint: strong ? 'Unread' : null,
-      child: InkWell(
-        onTap: () => openConversation(context, row),
-        child: Opacity(
-          opacity: row.muted ? .6 : 1,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 44),
-            padding: const .symmetric(horizontal: 16, vertical: 4),
-            child: Row(
-              spacing: 12,
-              children: [
-                switch (row.kind) {
-                  .public => Icon(LucideIcons.hash, size: 20, color: color),
-                  .private => Icon(LucideIcons.lock, size: 20, color: color),
-                  .group => Icon(LucideIcons.users, size: 20, color: color),
-                  .direct => Avatar(userId: row.userId ?? '', name: row.name, size: 20),
-                },
-                Expanded(
-                  child: Text(
-                    row.name,
-                    overflow: .ellipsis,
-                    style: TextTheme.of(context).bodyLarge!
-                        .copyWith(color: color, fontWeight: strong ? .w600 : .w400),
+    final rows = Core.of(context).messages
+        .where((row) => row.name.toLowerCase().contains(_filter))
+        .toList();
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('Messages', style: TextTheme.of(context).headlineMedium),
+        actions: const [NewMessageButton()],
+      ),
+      body: Column(
+        children: [
+          SearchBox('Search people', onChanged: (text) => setState(() => _filter = text)),
+          Expanded(
+            child: rows.isEmpty
+                ? EmptyNote(_filter.isEmpty ? 'No messages yet.' : 'Nobody here has that name.')
+                : ListView.builder(
+                    keyboardDismissBehavior: .onDrag,
+                    itemCount: rows.length,
+                    itemBuilder: (context, index) => MessageTile(rows[index]),
                   ),
-                ),
-                if (row.mentions > 0) MentionBadge(row.mentions),
-              ],
-            ),
           ),
-        ),
+        ],
       ),
     );
   }
 }
 
-/// Direct and group messages, newest first.
-class const MessagesTab({super.key}) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    final rows = Core.of(context).messages;
-    return Scaffold(
-      appBar: AppBar(title: Text('Messages', style: TextTheme.of(context).headlineMedium)),
-      body: rows.isEmpty
-          ? const EmptyNote('No messages yet.')
-          : ListView.builder(
-              itemCount: rows.length,
-              itemBuilder: (context, index) => MessageTile(rows[index]),
-            ),
-    );
-  }
-}
-
+/// A direct or group message, with the last thing said in it.
 class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -311,39 +382,75 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
     final strong = row.unread || row.mentions > 0;
     return Semantics(
       button: true,
+      value: presenceWord(row.presence),
       hint: strong ? 'Unread' : null,
       child: InkWell(
         onTap: () => openConversation(context, row),
-        child: Padding(
-          padding: const .symmetric(horizontal: 16, vertical: 10),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 72),
+          padding: const .symmetric(horizontal: 16, vertical: 8),
           child: Row(
             spacing: 12,
             children: [
               if (row.userId case final userId?)
-                Avatar(userId: userId, name: row.name, size: 44)
+                PresenceAvatar(userId: userId, name: row.name, presence: row.presence)
               else
                 CircleAvatar(
-                  radius: 22,
+                  radius: 23,
                   backgroundColor: colors.surfaceContainer,
-                  child: Icon(LucideIcons.users, color: colors.onSurfaceVariant),
+                  child: Icon(LucideIcons.users, size: 20, color: colors.onSurfaceVariant),
                 ),
               Expanded(
-                child: Text(
-                  row.name,
-                  overflow: .ellipsis,
-                  style: text.bodyLarge!.copyWith(fontWeight: strong ? .w600 : .w400),
+                child: Column(
+                  crossAxisAlignment: .start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: .baseline,
+                      textBaseline: .alphabetic,
+                      spacing: 8,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            row.isMe ? '${row.name} (you)' : row.name,
+                            overflow: .ellipsis,
+                            style: text.bodyLarge!.copyWith(fontWeight: strong ? .w600 : .w400),
+                          ),
+                        ),
+                        if (row.lastPostAt > 0)
+                          Text(
+                            Moment(row.lastPostAt).short(context),
+                            style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
+                          ),
+                      ],
+                    ),
+                    if (row.preview.isNotEmpty || strong)
+                      Row(
+                        spacing: 8,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              row.preview,
+                              maxLines: 1,
+                              overflow: .ellipsis,
+                              style: text.bodyMedium!.copyWith(
+                                color: strong ? null : colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                          if (strong)
+                            Container(
+                              width: 10,
+                              height: 10,
+                              decoration: ShapeDecoration(
+                                color: colors.primary,
+                                shape: const CircleBorder(),
+                              ),
+                            ),
+                        ],
+                      ),
+                  ],
                 ),
               ),
-              if (row.lastPostAt > 0)
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 140),
-                  child: Text(
-                    Moment(row.lastPostAt).short(context),
-                    overflow: .ellipsis,
-                    style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
-                  ),
-                ),
-              if (row.mentions > 0) MentionBadge(row.mentions),
             ],
           ),
         ),

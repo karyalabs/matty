@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'dates.dart';
+import 'lists.dart';
 import 'message.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
@@ -57,6 +58,14 @@ class _ConversationState extends State<Conversation> {
   Widget build(BuildContext context) {
     final core = Core.of(context);
     final text = TextTheme.of(context);
+    final channel = core.latest(widget.channel);
+    final sub = _isThread
+        ? channel.name
+        : switch (channel.members) {
+            0 => presenceWord(channel.presence),
+            1 => '1 member',
+            final members => '$members members',
+          };
     final posts =
         (_isThread ? core.threads[widget.rootId] : core.channels[widget.channel.id]) ?? const [];
     return Scaffold(
@@ -70,15 +79,38 @@ class _ConversationState extends State<Conversation> {
               overflow: .ellipsis,
               style: text.titleMedium,
             ),
-            if (_isThread)
+            if (sub != null)
               Text(
-                widget.channel.name,
+                sub,
                 overflow: .ellipsis,
                 style: text.bodySmall!.copyWith(color: ColorScheme.of(context).onSurfaceVariant),
               ),
           ],
         ),
-        bottom: const PreferredSize(preferredSize: .fromHeight(1), child: Divider()),
+        actions: [
+          if (!_isThread)
+            IconButton(
+              tooltip: 'Channel details',
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(builder: (_) => ChannelDetails(channel)),
+              ),
+              icon: const Icon(LucideIcons.info, size: 22),
+            )
+          else if (posts.length > 1)
+            TextButton(
+              onPressed: () =>
+                  rust.followThread(rootId: widget.rootId, follow: !posts.first.following),
+              style: TextButton.styleFrom(
+                minimumSize: const .new(44, 44),
+                padding: const .symmetric(horizontal: 10),
+                tapTargetSize: .shrinkWrap,
+                textStyle: text.bodyLarge!.copyWith(fontWeight: .w500),
+              ),
+              child: Text(posts.first.following ? 'Following' : 'Follow'),
+            ),
+        ],
+        bottom: const BarLine(),
       ),
       body: Column(
         children: [
@@ -101,6 +133,12 @@ class _ConversationState extends State<Conversation> {
             ),
           ),
           Composer(
+            draft: core.drafts
+                .where((d) => d.channel.id == channel.id && d.rootId == widget.rootId)
+                .firstOrNull
+                ?.text,
+            onLeave: (text) =>
+                rust.saveDraft(channelId: widget.channel.id, rootId: widget.rootId, text: text),
             hint: _isThread ? 'Reply' : 'Message ${widget.channel.name}',
             onSend: (message) => rust.sendMessage(
               channelId: widget.channel.id,
@@ -143,6 +181,12 @@ class _ConversationState extends State<Conversation> {
 class const Composer({
   super.key,
   required final String hint,
+
+  /// What was written here before and not sent.
+  required final String? draft,
+
+  /// Told what is written when the screen closes.
+  required final ValueChanged<String> onLeave,
   required final ValueChanged<String> onSend,
 }) extends StatefulWidget {
   @override
@@ -150,10 +194,11 @@ class const Composer({
 }
 
 class _ComposerState extends State<Composer> {
-  final _text = TextEditingController();
+  late final _text = TextEditingController(text: widget.draft);
 
   @override
   void dispose() {
+    if (_text.text != (widget.draft ?? '')) widget.onLeave(_text.text);
     _text.dispose();
     super.dispose();
   }
@@ -189,11 +234,6 @@ class _ComposerState extends State<Composer> {
               valueListenable: _text,
               builder: (context, value, _) => IconButton(
                 tooltip: 'Send',
-                color: ColorScheme.of(context).primary,
-                style: IconButton.styleFrom(
-                  fixedSize: const .square(44),
-                  tapTargetSize: .shrinkWrap,
-                ),
                 onPressed: value.text.trim().isEmpty ? null : _send,
                 icon: const Icon(LucideIcons.arrowUp),
               ),

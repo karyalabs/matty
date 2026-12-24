@@ -4,9 +4,9 @@
 use std::collections::HashMap;
 
 use flutter_rust_bridge::frb;
-use matty_sync::{Command, ImageSize};
+use matty_sync::{Command, ImageSize, Request};
 
-use super::rows::CoreEvent;
+use super::rows::{ChannelRow, CoreEvent, EmojiChoice};
 use crate::frb_generated::StreamSink;
 use crate::session::{self, session};
 
@@ -81,6 +81,56 @@ pub fn toggle_reaction(post_id: String, name: String) {
 /// Saves a message for later, or takes it off the saved ones.
 pub fn set_saved(post_id: String, saved: bool) {
     session().send(Command::SetSaved { post_id, saved });
+}
+
+/// Pins a message to its channel, or takes it off.
+pub fn set_pinned(post_id: String, pinned: bool) {
+    session().send(Request::SetPinned { post_id, pinned });
+}
+
+/// Marks a channel, or a reply's thread, unread from this message on.
+pub fn mark_unread(post_id: String) {
+    session().mark_unread(post_id);
+}
+
+/// Follows a thread, or stops following it.
+pub fn follow_thread(root_id: String, follow: bool) {
+    session().follow_thread(root_id, follow);
+}
+
+/// Keeps what the user has written so far. Empty text drops the draft.
+pub fn save_draft(channel_id: String, root_id: String, text: String) {
+    session().send(Command::SaveDraft {
+        channel_id,
+        root_id,
+        message: text,
+        file_ids: Vec::new(),
+    });
+}
+
+/// Asks for everyone the user can write to, who arrive as
+/// `CoreEvent::People`.
+pub fn load_people() {
+    session().load_people();
+}
+
+/// The user's direct message with someone. When there is none yet, it is
+/// made, and arrives as `CoreEvent::Opened`.
+#[frb(sync)]
+pub fn message_person(user_id: String) -> Option<ChannelRow> {
+    session().message_person(user_id)
+}
+
+/// The web address of a message.
+#[frb(sync)]
+pub fn link_to(post_id: String) -> String {
+    session().link_to(&post_id)
+}
+
+/// Every emoji, the server's own first.
+#[frb(sync)]
+pub fn emoji_choices() -> Vec<EmojiChoice> {
+    session().emoji_choices()
 }
 
 /// Loads an attached image, which arrives as `CoreEvent::Image`.

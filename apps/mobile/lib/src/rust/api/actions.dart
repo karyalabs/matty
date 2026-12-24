@@ -62,6 +62,52 @@ Future<void> toggleReaction({required String postId, required String name}) =>
 Future<void> setSaved({required String postId, required bool saved}) =>
     RustLib.instance.api.crateApiActionsSetSaved(postId: postId, saved: saved);
 
+/// Pins a message to its channel, or takes it off.
+Future<void> setPinned({required String postId, required bool pinned}) =>
+    RustLib.instance.api.crateApiActionsSetPinned(
+      postId: postId,
+      pinned: pinned,
+    );
+
+/// Marks a channel, or a reply's thread, unread from this message on.
+Future<void> markUnread({required String postId}) =>
+    RustLib.instance.api.crateApiActionsMarkUnread(postId: postId);
+
+/// Follows a thread, or stops following it.
+Future<void> followThread({required String rootId, required bool follow}) =>
+    RustLib.instance.api.crateApiActionsFollowThread(
+      rootId: rootId,
+      follow: follow,
+    );
+
+/// Keeps what the user has written so far. Empty text drops the draft.
+Future<void> saveDraft({
+  required String channelId,
+  required String rootId,
+  required String text,
+}) => RustLib.instance.api.crateApiActionsSaveDraft(
+  channelId: channelId,
+  rootId: rootId,
+  text: text,
+);
+
+/// Asks for everyone the user can write to, who arrive as
+/// `CoreEvent::People`.
+Future<void> loadPeople() => RustLib.instance.api.crateApiActionsLoadPeople();
+
+/// The user's direct message with someone. When there is none yet, it is
+/// made, and arrives as `CoreEvent::Opened`.
+ChannelRow? messagePerson({required String userId}) =>
+    RustLib.instance.api.crateApiActionsMessagePerson(userId: userId);
+
+/// The web address of a message.
+String linkTo({required String postId}) =>
+    RustLib.instance.api.crateApiActionsLinkTo(postId: postId);
+
+/// Every emoji, the server's own first.
+List<EmojiChoice> emojiChoices() =>
+    RustLib.instance.api.crateApiActionsEmojiChoices();
+
 /// Loads an attached image, which arrives as `CoreEvent::Image`.
 Future<void> loadImage({required String fileId}) =>
     RustLib.instance.api.crateApiActionsLoadImage(fileId: fileId);

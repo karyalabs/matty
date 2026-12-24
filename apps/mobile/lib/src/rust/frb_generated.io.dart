@@ -41,7 +41,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  ChannelRow dco_decode_box_autoadd_channel_row(dynamic raw);
+
+  @protected
   Person dco_decode_box_autoadd_person(dynamic raw);
+
+  @protected
+  Presence dco_decode_box_autoadd_presence(dynamic raw);
 
   @protected
   ChannelKind dco_decode_channel_kind(dynamic raw);
@@ -54,6 +60,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CoreEvent dco_decode_core_event(dynamic raw);
+
+  @protected
+  DraftRow dco_decode_draft_row(dynamic raw);
+
+  @protected
+  EmojiChoice dco_decode_emoji_choice(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -77,10 +89,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ChannelSection> dco_decode_list_channel_section(dynamic raw);
 
   @protected
+  List<DraftRow> dco_decode_list_draft_row(dynamic raw);
+
+  @protected
+  List<EmojiChoice> dco_decode_list_emoji_choice(dynamic raw);
+
+  @protected
   List<ImageTile> dco_decode_list_image_tile(dynamic raw);
 
   @protected
   List<List<String>> dco_decode_list_list_String(dynamic raw);
+
+  @protected
+  List<PersonRow> dco_decode_list_person_row(dynamic raw);
 
   @protected
   List<PostRow> dco_decode_list_post_row(dynamic raw);
@@ -104,10 +125,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  ChannelRow? dco_decode_opt_box_autoadd_channel_row(dynamic raw);
+
+  @protected
+  Presence? dco_decode_opt_box_autoadd_presence(dynamic raw);
+
+  @protected
   Person dco_decode_person(dynamic raw);
 
   @protected
+  PersonRow dco_decode_person_row(dynamic raw);
+
+  @protected
   PostRow dco_decode_post_row(dynamic raw);
+
+  @protected
+  Presence dco_decode_presence(dynamic raw);
 
   @protected
   ReactionChip dco_decode_reaction_chip(dynamic raw);
@@ -148,7 +181,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  ChannelRow sse_decode_box_autoadd_channel_row(SseDeserializer deserializer);
+
+  @protected
   Person sse_decode_box_autoadd_person(SseDeserializer deserializer);
+
+  @protected
+  Presence sse_decode_box_autoadd_presence(SseDeserializer deserializer);
 
   @protected
   ChannelKind sse_decode_channel_kind(SseDeserializer deserializer);
@@ -161,6 +200,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CoreEvent sse_decode_core_event(SseDeserializer deserializer);
+
+  @protected
+  DraftRow sse_decode_draft_row(SseDeserializer deserializer);
+
+  @protected
+  EmojiChoice sse_decode_emoji_choice(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -186,10 +231,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<DraftRow> sse_decode_list_draft_row(SseDeserializer deserializer);
+
+  @protected
+  List<EmojiChoice> sse_decode_list_emoji_choice(SseDeserializer deserializer);
+
+  @protected
   List<ImageTile> sse_decode_list_image_tile(SseDeserializer deserializer);
 
   @protected
   List<List<String>> sse_decode_list_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<PersonRow> sse_decode_list_person_row(SseDeserializer deserializer);
 
   @protected
   List<PostRow> sse_decode_list_post_row(SseDeserializer deserializer);
@@ -215,10 +269,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  ChannelRow? sse_decode_opt_box_autoadd_channel_row(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Presence? sse_decode_opt_box_autoadd_presence(SseDeserializer deserializer);
+
+  @protected
   Person sse_decode_person(SseDeserializer deserializer);
 
   @protected
+  PersonRow sse_decode_person_row(SseDeserializer deserializer);
+
+  @protected
   PostRow sse_decode_post_row(SseDeserializer deserializer);
+
+  @protected
+  Presence sse_decode_presence(SseDeserializer deserializer);
 
   @protected
   ReactionChip sse_decode_reaction_chip(SseDeserializer deserializer);
@@ -263,7 +331,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_channel_row(
+    ChannelRow self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_person(Person self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_presence(Presence self, SseSerializer serializer);
 
   @protected
   void sse_encode_channel_kind(ChannelKind self, SseSerializer serializer);
@@ -279,6 +356,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_core_event(CoreEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_draft_row(DraftRow self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_emoji_choice(EmojiChoice self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -311,6 +394,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_draft_row(List<DraftRow> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_emoji_choice(
+    List<EmojiChoice> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_image_tile(
     List<ImageTile> self,
     SseSerializer serializer,
@@ -319,6 +411,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_list_String(
     List<List<String>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_person_row(
+    List<PersonRow> self,
     SseSerializer serializer,
   );
 
@@ -353,10 +451,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_channel_row(
+    ChannelRow? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_presence(
+    Presence? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_person(Person self, SseSerializer serializer);
 
   @protected
+  void sse_encode_person_row(PersonRow self, SseSerializer serializer);
+
+  @protected
   void sse_encode_post_row(PostRow self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_presence(Presence self, SseSerializer serializer);
 
   @protected
   void sse_encode_reaction_chip(ReactionChip self, SseSerializer serializer);

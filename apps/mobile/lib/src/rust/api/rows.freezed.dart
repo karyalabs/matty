@@ -56,14 +56,18 @@ extension CoreEventPatterns on CoreEvent {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEvent_Home value)?  home,TResult Function( CoreEvent_Channel value)?  channel,TResult Function( CoreEvent_Thread value)?  thread,TResult Function( CoreEvent_Activity value)?  activity,TResult Function( CoreEvent_Avatar value)?  avatar,TResult Function( CoreEvent_CustomEmoji value)?  customEmoji,TResult Function( CoreEvent_Image value)?  image,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEvent_Home value)?  home,TResult Function( CoreEvent_Channel value)?  channel,TResult Function( CoreEvent_Thread value)?  thread,TResult Function( CoreEvent_Activity value)?  activity,TResult Function( CoreEvent_Drafts value)?  drafts,TResult Function( CoreEvent_People value)?  people,TResult Function( CoreEvent_Opened value)?  opened,TResult Function( CoreEvent_Failed value)?  failed,TResult Function( CoreEvent_Avatar value)?  avatar,TResult Function( CoreEvent_CustomEmoji value)?  customEmoji,TResult Function( CoreEvent_Image value)?  image,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case CoreEvent_Home() when home != null:
 return home(_that);case CoreEvent_Channel() when channel != null:
 return channel(_that);case CoreEvent_Thread() when thread != null:
 return thread(_that);case CoreEvent_Activity() when activity != null:
-return activity(_that);case CoreEvent_Avatar() when avatar != null:
+return activity(_that);case CoreEvent_Drafts() when drafts != null:
+return drafts(_that);case CoreEvent_People() when people != null:
+return people(_that);case CoreEvent_Opened() when opened != null:
+return opened(_that);case CoreEvent_Failed() when failed != null:
+return failed(_that);case CoreEvent_Avatar() when avatar != null:
 return avatar(_that);case CoreEvent_CustomEmoji() when customEmoji != null:
 return customEmoji(_that);case CoreEvent_Image() when image != null:
 return image(_that);case _:
@@ -84,14 +88,18 @@ return image(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEvent_Home value)  home,required TResult Function( CoreEvent_Channel value)  channel,required TResult Function( CoreEvent_Thread value)  thread,required TResult Function( CoreEvent_Activity value)  activity,required TResult Function( CoreEvent_Avatar value)  avatar,required TResult Function( CoreEvent_CustomEmoji value)  customEmoji,required TResult Function( CoreEvent_Image value)  image,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEvent_Home value)  home,required TResult Function( CoreEvent_Channel value)  channel,required TResult Function( CoreEvent_Thread value)  thread,required TResult Function( CoreEvent_Activity value)  activity,required TResult Function( CoreEvent_Drafts value)  drafts,required TResult Function( CoreEvent_People value)  people,required TResult Function( CoreEvent_Opened value)  opened,required TResult Function( CoreEvent_Failed value)  failed,required TResult Function( CoreEvent_Avatar value)  avatar,required TResult Function( CoreEvent_CustomEmoji value)  customEmoji,required TResult Function( CoreEvent_Image value)  image,}){
 final _that = this;
 switch (_that) {
 case CoreEvent_Home():
 return home(_that);case CoreEvent_Channel():
 return channel(_that);case CoreEvent_Thread():
 return thread(_that);case CoreEvent_Activity():
-return activity(_that);case CoreEvent_Avatar():
+return activity(_that);case CoreEvent_Drafts():
+return drafts(_that);case CoreEvent_People():
+return people(_that);case CoreEvent_Opened():
+return opened(_that);case CoreEvent_Failed():
+return failed(_that);case CoreEvent_Avatar():
 return avatar(_that);case CoreEvent_CustomEmoji():
 return customEmoji(_that);case CoreEvent_Image():
 return image(_that);}
@@ -108,14 +116,18 @@ return image(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEvent_Home value)?  home,TResult? Function( CoreEvent_Channel value)?  channel,TResult? Function( CoreEvent_Thread value)?  thread,TResult? Function( CoreEvent_Activity value)?  activity,TResult? Function( CoreEvent_Avatar value)?  avatar,TResult? Function( CoreEvent_CustomEmoji value)?  customEmoji,TResult? Function( CoreEvent_Image value)?  image,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEvent_Home value)?  home,TResult? Function( CoreEvent_Channel value)?  channel,TResult? Function( CoreEvent_Thread value)?  thread,TResult? Function( CoreEvent_Activity value)?  activity,TResult? Function( CoreEvent_Drafts value)?  drafts,TResult? Function( CoreEvent_People value)?  people,TResult? Function( CoreEvent_Opened value)?  opened,TResult? Function( CoreEvent_Failed value)?  failed,TResult? Function( CoreEvent_Avatar value)?  avatar,TResult? Function( CoreEvent_CustomEmoji value)?  customEmoji,TResult? Function( CoreEvent_Image value)?  image,}){
 final _that = this;
 switch (_that) {
 case CoreEvent_Home() when home != null:
 return home(_that);case CoreEvent_Channel() when channel != null:
 return channel(_that);case CoreEvent_Thread() when thread != null:
 return thread(_that);case CoreEvent_Activity() when activity != null:
-return activity(_that);case CoreEvent_Avatar() when avatar != null:
+return activity(_that);case CoreEvent_Drafts() when drafts != null:
+return drafts(_that);case CoreEvent_People() when people != null:
+return people(_that);case CoreEvent_Opened() when opened != null:
+return opened(_that);case CoreEvent_Failed() when failed != null:
+return failed(_that);case CoreEvent_Avatar() when avatar != null:
 return avatar(_that);case CoreEvent_CustomEmoji() when customEmoji != null:
 return customEmoji(_that);case CoreEvent_Image() when image != null:
 return image(_that);case _:
@@ -135,13 +147,17 @@ return image(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( Person me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)?  home,TResult Function( String id,  List<PostRow> posts)?  channel,TResult Function( String rootId,  List<PostRow> posts)?  thread,TResult Function( List<ActivityRow> rows,  int mentions)?  activity,TResult Function( String userId,  Uint8List bytes)?  avatar,TResult Function( String name,  Uint8List bytes)?  customEmoji,TResult Function( String fileId,  Uint8List bytes)?  image,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( Person me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)?  home,TResult Function( String id,  List<PostRow> posts)?  channel,TResult Function( String rootId,  List<PostRow> posts)?  thread,TResult Function( List<ActivityRow> rows,  int mentions,  int threads)?  activity,TResult Function( List<DraftRow> rows)?  drafts,TResult Function( List<PersonRow> rows)?  people,TResult Function( ChannelRow channel)?  opened,TResult Function( String message)?  failed,TResult Function( String userId,  Uint8List bytes)?  avatar,TResult Function( String name,  Uint8List bytes)?  customEmoji,TResult Function( String fileId,  Uint8List bytes)?  image,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case CoreEvent_Home() when home != null:
 return home(_that.me,_that.teams,_that.teamId,_that.sections,_that.messages);case CoreEvent_Channel() when channel != null:
 return channel(_that.id,_that.posts);case CoreEvent_Thread() when thread != null:
 return thread(_that.rootId,_that.posts);case CoreEvent_Activity() when activity != null:
-return activity(_that.rows,_that.mentions);case CoreEvent_Avatar() when avatar != null:
+return activity(_that.rows,_that.mentions,_that.threads);case CoreEvent_Drafts() when drafts != null:
+return drafts(_that.rows);case CoreEvent_People() when people != null:
+return people(_that.rows);case CoreEvent_Opened() when opened != null:
+return opened(_that.channel);case CoreEvent_Failed() when failed != null:
+return failed(_that.message);case CoreEvent_Avatar() when avatar != null:
 return avatar(_that.userId,_that.bytes);case CoreEvent_CustomEmoji() when customEmoji != null:
 return customEmoji(_that.name,_that.bytes);case CoreEvent_Image() when image != null:
 return image(_that.fileId,_that.bytes);case _:
@@ -162,13 +178,17 @@ return image(_that.fileId,_that.bytes);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( Person me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)  home,required TResult Function( String id,  List<PostRow> posts)  channel,required TResult Function( String rootId,  List<PostRow> posts)  thread,required TResult Function( List<ActivityRow> rows,  int mentions)  activity,required TResult Function( String userId,  Uint8List bytes)  avatar,required TResult Function( String name,  Uint8List bytes)  customEmoji,required TResult Function( String fileId,  Uint8List bytes)  image,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( Person me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)  home,required TResult Function( String id,  List<PostRow> posts)  channel,required TResult Function( String rootId,  List<PostRow> posts)  thread,required TResult Function( List<ActivityRow> rows,  int mentions,  int threads)  activity,required TResult Function( List<DraftRow> rows)  drafts,required TResult Function( List<PersonRow> rows)  people,required TResult Function( ChannelRow channel)  opened,required TResult Function( String message)  failed,required TResult Function( String userId,  Uint8List bytes)  avatar,required TResult Function( String name,  Uint8List bytes)  customEmoji,required TResult Function( String fileId,  Uint8List bytes)  image,}) {final _that = this;
 switch (_that) {
 case CoreEvent_Home():
 return home(_that.me,_that.teams,_that.teamId,_that.sections,_that.messages);case CoreEvent_Channel():
 return channel(_that.id,_that.posts);case CoreEvent_Thread():
 return thread(_that.rootId,_that.posts);case CoreEvent_Activity():
-return activity(_that.rows,_that.mentions);case CoreEvent_Avatar():
+return activity(_that.rows,_that.mentions,_that.threads);case CoreEvent_Drafts():
+return drafts(_that.rows);case CoreEvent_People():
+return people(_that.rows);case CoreEvent_Opened():
+return opened(_that.channel);case CoreEvent_Failed():
+return failed(_that.message);case CoreEvent_Avatar():
 return avatar(_that.userId,_that.bytes);case CoreEvent_CustomEmoji():
 return customEmoji(_that.name,_that.bytes);case CoreEvent_Image():
 return image(_that.fileId,_that.bytes);}
@@ -185,13 +205,17 @@ return image(_that.fileId,_that.bytes);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( Person me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)?  home,TResult? Function( String id,  List<PostRow> posts)?  channel,TResult? Function( String rootId,  List<PostRow> posts)?  thread,TResult? Function( List<ActivityRow> rows,  int mentions)?  activity,TResult? Function( String userId,  Uint8List bytes)?  avatar,TResult? Function( String name,  Uint8List bytes)?  customEmoji,TResult? Function( String fileId,  Uint8List bytes)?  image,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( Person me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)?  home,TResult? Function( String id,  List<PostRow> posts)?  channel,TResult? Function( String rootId,  List<PostRow> posts)?  thread,TResult? Function( List<ActivityRow> rows,  int mentions,  int threads)?  activity,TResult? Function( List<DraftRow> rows)?  drafts,TResult? Function( List<PersonRow> rows)?  people,TResult? Function( ChannelRow channel)?  opened,TResult? Function( String message)?  failed,TResult? Function( String userId,  Uint8List bytes)?  avatar,TResult? Function( String name,  Uint8List bytes)?  customEmoji,TResult? Function( String fileId,  Uint8List bytes)?  image,}) {final _that = this;
 switch (_that) {
 case CoreEvent_Home() when home != null:
 return home(_that.me,_that.teams,_that.teamId,_that.sections,_that.messages);case CoreEvent_Channel() when channel != null:
 return channel(_that.id,_that.posts);case CoreEvent_Thread() when thread != null:
 return thread(_that.rootId,_that.posts);case CoreEvent_Activity() when activity != null:
-return activity(_that.rows,_that.mentions);case CoreEvent_Avatar() when avatar != null:
+return activity(_that.rows,_that.mentions,_that.threads);case CoreEvent_Drafts() when drafts != null:
+return drafts(_that.rows);case CoreEvent_People() when people != null:
+return people(_that.rows);case CoreEvent_Opened() when opened != null:
+return opened(_that.channel);case CoreEvent_Failed() when failed != null:
+return failed(_that.message);case CoreEvent_Avatar() when avatar != null:
 return avatar(_that.userId,_that.bytes);case CoreEvent_CustomEmoji() when customEmoji != null:
 return customEmoji(_that.name,_that.bytes);case CoreEvent_Image() when image != null:
 return image(_that.fileId,_that.bytes);case _:
@@ -468,7 +492,7 @@ as List<PostRow>,
 
 
 class CoreEvent_Activity extends CoreEvent {
-  const CoreEvent_Activity({required  List<ActivityRow> rows, required this.mentions}): _rows = rows,super._();
+  const CoreEvent_Activity({required  List<ActivityRow> rows, required this.mentions, required this.threads}): _rows = rows,super._();
   
 
 /// Mentions of the user and threads they follow, newest first.
@@ -482,6 +506,8 @@ class CoreEvent_Activity extends CoreEvent {
 
 /// How many unread messages in them mention the user.
  final  int mentions;
+/// How many followed threads have unread replies.
+ final  int threads;
 
 /// Create a copy of CoreEvent
 /// with the given fields replaced by the non-null parameter values.
@@ -493,18 +519,18 @@ $CoreEvent_ActivityCopyWith<CoreEvent_Activity> get copyWith => _$CoreEvent_Acti
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Activity&&const DeepCollectionEquality().equals(other.rows, _rows)&&(identical(other.mentions, mentions) || other.mentions == mentions));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Activity&&const DeepCollectionEquality().equals(other.rows, _rows)&&(identical(other.mentions, mentions) || other.mentions == mentions)&&(identical(other.threads, threads) || other.threads == threads));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_rows),mentions);
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_rows),mentions,threads);
 }
 
 @override
 String toString() {
-    return 'CoreEvent.activity(rows: $rows, mentions: $mentions)';
+    return 'CoreEvent.activity(rows: $rows, mentions: $mentions, threads: $threads)';
 }
 
 
@@ -515,7 +541,7 @@ abstract mixin class $CoreEvent_ActivityCopyWith<$Res> implements $CoreEventCopy
   factory $CoreEvent_ActivityCopyWith(CoreEvent_Activity value, $Res Function(CoreEvent_Activity) _then) = _$CoreEvent_ActivityCopyWithImpl;
 @useResult
 $Res call({
- List<ActivityRow> rows, int mentions
+ List<ActivityRow> rows, int mentions, int threads
 });
 
 
@@ -532,11 +558,302 @@ class _$CoreEvent_ActivityCopyWithImpl<$Res>
 
 /// Create a copy of CoreEvent
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? rows = null,Object? mentions = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? rows = null,Object? mentions = null,Object? threads = null,}) {
   return _then(CoreEvent_Activity(
 rows: null == rows ? _self._rows : rows // ignore: cast_nullable_to_non_nullable
 as List<ActivityRow>,mentions: null == mentions ? _self.mentions : mentions // ignore: cast_nullable_to_non_nullable
+as int,threads: null == threads ? _self.threads : threads // ignore: cast_nullable_to_non_nullable
 as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_Drafts extends CoreEvent {
+  const CoreEvent_Drafts({required  List<DraftRow> rows}): _rows = rows,super._();
+  
+
+/// The drafts.
+ final  List<DraftRow> _rows;
+/// The drafts.
+ List<DraftRow> get rows {
+  if (_rows is EqualUnmodifiableListView) return _rows;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_rows);
+}
+
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_DraftsCopyWith<CoreEvent_Drafts> get copyWith => _$CoreEvent_DraftsCopyWithImpl<CoreEvent_Drafts>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Drafts&&const DeepCollectionEquality().equals(other.rows, _rows));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_rows));
+}
+
+@override
+String toString() {
+    return 'CoreEvent.drafts(rows: $rows)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_DraftsCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_DraftsCopyWith(CoreEvent_Drafts value, $Res Function(CoreEvent_Drafts) _then) = _$CoreEvent_DraftsCopyWithImpl;
+@useResult
+$Res call({
+ List<DraftRow> rows
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_DraftsCopyWithImpl<$Res>
+    implements $CoreEvent_DraftsCopyWith<$Res> {
+  _$CoreEvent_DraftsCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_Drafts _self;
+  final $Res Function(CoreEvent_Drafts) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? rows = null,}) {
+  return _then(CoreEvent_Drafts(
+rows: null == rows ? _self._rows : rows // ignore: cast_nullable_to_non_nullable
+as List<DraftRow>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_People extends CoreEvent {
+  const CoreEvent_People({required  List<PersonRow> rows}): _rows = rows,super._();
+  
+
+/// Everyone but the signed-in user.
+ final  List<PersonRow> _rows;
+/// Everyone but the signed-in user.
+ List<PersonRow> get rows {
+  if (_rows is EqualUnmodifiableListView) return _rows;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_rows);
+}
+
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_PeopleCopyWith<CoreEvent_People> get copyWith => _$CoreEvent_PeopleCopyWithImpl<CoreEvent_People>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_People&&const DeepCollectionEquality().equals(other.rows, _rows));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_rows));
+}
+
+@override
+String toString() {
+    return 'CoreEvent.people(rows: $rows)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_PeopleCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_PeopleCopyWith(CoreEvent_People value, $Res Function(CoreEvent_People) _then) = _$CoreEvent_PeopleCopyWithImpl;
+@useResult
+$Res call({
+ List<PersonRow> rows
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_PeopleCopyWithImpl<$Res>
+    implements $CoreEvent_PeopleCopyWith<$Res> {
+  _$CoreEvent_PeopleCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_People _self;
+  final $Res Function(CoreEvent_People) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? rows = null,}) {
+  return _then(CoreEvent_People(
+rows: null == rows ? _self._rows : rows // ignore: cast_nullable_to_non_nullable
+as List<PersonRow>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_Opened extends CoreEvent {
+  const CoreEvent_Opened({required this.channel}): super._();
+  
+
+/// The conversation.
+ final  ChannelRow channel;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_OpenedCopyWith<CoreEvent_Opened> get copyWith => _$CoreEvent_OpenedCopyWithImpl<CoreEvent_Opened>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Opened&&(identical(other.channel, channel) || other.channel == channel));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,channel);
+}
+
+@override
+String toString() {
+    return 'CoreEvent.opened(channel: $channel)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_OpenedCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_OpenedCopyWith(CoreEvent_Opened value, $Res Function(CoreEvent_Opened) _then) = _$CoreEvent_OpenedCopyWithImpl;
+@useResult
+$Res call({
+ ChannelRow channel
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_OpenedCopyWithImpl<$Res>
+    implements $CoreEvent_OpenedCopyWith<$Res> {
+  _$CoreEvent_OpenedCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_Opened _self;
+  final $Res Function(CoreEvent_Opened) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? channel = null,}) {
+  return _then(CoreEvent_Opened(
+channel: null == channel ? _self.channel : channel // ignore: cast_nullable_to_non_nullable
+as ChannelRow,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_Failed extends CoreEvent {
+  const CoreEvent_Failed({required this.message}): super._();
+  
+
+/// Why, in a sentence.
+ final  String message;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_FailedCopyWith<CoreEvent_Failed> get copyWith => _$CoreEvent_FailedCopyWithImpl<CoreEvent_Failed>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Failed&&(identical(other.message, message) || other.message == message));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,message);
+}
+
+@override
+String toString() {
+    return 'CoreEvent.failed(message: $message)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_FailedCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_FailedCopyWith(CoreEvent_Failed value, $Res Function(CoreEvent_Failed) _then) = _$CoreEvent_FailedCopyWithImpl;
+@useResult
+$Res call({
+ String message
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_FailedCopyWithImpl<$Res>
+    implements $CoreEvent_FailedCopyWith<$Res> {
+  _$CoreEvent_FailedCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_Failed _self;
+  final $Res Function(CoreEvent_Failed) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? message = null,}) {
+  return _then(CoreEvent_Failed(
+message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
+as String,
   ));
 }
 
