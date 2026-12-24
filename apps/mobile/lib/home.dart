@@ -103,9 +103,12 @@ class _ChannelsTabState extends State<ChannelsTab> {
                 autocorrect: false,
                 decoration: const InputDecoration(
                   hintText: 'Find a channel',
-                  prefixIcon: Icon(Icons.search, size: 20),
-                  prefixIconConstraints: BoxConstraints(minWidth: 40),
-                  contentPadding: .symmetric(vertical: 10),
+                  prefixIcon: Padding(
+                    padding: .only(left: 12, right: 4),
+                    child: Icon(Icons.search, size: 20),
+                  ),
+                  prefixIconConstraints: BoxConstraints(),
+                  contentPadding: .symmetric(vertical: 11),
                   border: OutlineInputBorder(borderRadius: .all(.circular(10)), borderSide: .none),
                 ),
               ),
@@ -216,7 +219,8 @@ class const SectionHeader(
           onTap: onTap,
           child: Container(
             constraints: const BoxConstraints(minHeight: 44),
-            padding: const .fromLTRB(16, 8, 16, 0),
+            // The arrow's own margin makes up the rest on the right.
+            padding: const .fromLTRB(16, 8, 12, 0),
             child: Row(
               children: [
                 Expanded(
@@ -294,7 +298,7 @@ class const MessagesTab({super.key}) extends StatelessWidget {
   Widget build(BuildContext context) {
     final rows = Core.of(context).messages;
     return Scaffold(
-      appBar: AppBar(title: Text('Messages', style: TextTheme.of(context).titleLarge)),
+      appBar: AppBar(title: Text('Messages', style: TextTheme.of(context).headlineMedium)),
       body: rows.isEmpty
           ? const EmptyNote('No messages yet.')
           : ListView.builder(
@@ -358,7 +362,7 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
 class const ActivityTab({super.key}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text('Activity', style: TextTheme.of(context).titleLarge)),
+    appBar: AppBar(title: Text('Activity', style: TextTheme.of(context).headlineMedium)),
     body: const EmptyNote('Mentions and replies will be listed here.'),
   );
 }
@@ -368,7 +372,7 @@ class const YouTab({super.key}) extends StatelessWidget {
   Widget build(BuildContext context) {
     final me = Core.of(context).me;
     return Scaffold(
-      appBar: AppBar(title: Text('You', style: TextTheme.of(context).titleLarge)),
+      appBar: AppBar(title: Text('You', style: TextTheme.of(context).headlineMedium)),
       body: me == null
           ? null
           : ListTile(

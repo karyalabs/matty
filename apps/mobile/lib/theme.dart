@@ -41,6 +41,7 @@ ThemeData mattyTheme(ColorScheme colors) {
     // iPhone's font is set tighter as it grows, which Flutter leaves to us.
     letterSpacing: iOS
         ? switch (size) {
+            >= 28 => -.6,
             >= 17 => -.43,
             16 => -.31,
             15 => -.23,
@@ -55,8 +56,9 @@ ThemeData mattyTheme(ColorScheme colors) {
     splashFactory: iOS ? NoSplash.splashFactory : null,
     textTheme: base.textTheme
         .copyWith(
+          headlineMedium: size(28, .w700).copyWith(height: 1.2),
           titleLarge: size(20, .w700),
-          titleMedium: size(17, .w600),
+          titleMedium: size(17, .w600).copyWith(height: 1.25),
           bodyLarge: size(16),
           bodyMedium: size(15),
           bodySmall: size(13),
@@ -69,6 +71,8 @@ ThemeData mattyTheme(ColorScheme colors) {
       iconTheme: IconThemeData(color: colors.primary),
       scrolledUnderElevation: 0,
       centerTitle: false,
+      toolbarHeight: 52,
+      leadingWidth: 48,
     ),
     dividerTheme: DividerThemeData(color: colors.outlineVariant, thickness: 1, space: 1),
     navigationBarTheme: NavigationBarThemeData(
@@ -95,7 +99,9 @@ ThemeData mattyTheme(ColorScheme colors) {
       filled: true,
       fillColor: colors.surfaceContainer,
       hintStyle: size(16).copyWith(color: colors.onSurfaceVariant),
-      contentPadding: const .symmetric(horizontal: 16, vertical: 10),
+      // 44 high with one line in it.
+      isDense: true,
+      contentPadding: const .symmetric(horizontal: 16, vertical: 11),
       border: const OutlineInputBorder(borderRadius: .all(.circular(22)), borderSide: .none),
     ),
   );

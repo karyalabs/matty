@@ -166,7 +166,7 @@ class _ComposerState extends State<Composer> {
     child: SafeArea(
       top: false,
       child: Padding(
-        padding: const .fromLTRB(12, 8, 4, 8),
+        padding: const .fromLTRB(16, 8, 6, 8),
         child: Row(
           crossAxisAlignment: .end,
           children: [
@@ -185,6 +185,10 @@ class _ComposerState extends State<Composer> {
               builder: (context, value, _) => IconButton(
                 tooltip: 'Send',
                 color: ColorScheme.of(context).primary,
+                style: IconButton.styleFrom(
+                  fixedSize: const .square(44),
+                  tapTargetSize: .shrinkWrap,
+                ),
                 onPressed: value.text.trim().isEmpty ? null : _send,
                 icon: const Icon(Icons.arrow_upward),
               ),

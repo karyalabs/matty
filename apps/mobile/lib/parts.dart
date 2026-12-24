@@ -64,7 +64,7 @@ class const LabeledLine(final String label, {super.key, final Color? color})
       container: true,
       header: true,
       child: Padding(
-        padding: const .symmetric(horizontal: 16, vertical: 8),
+        padding: const .fromLTRB(16, 12, 16, 2),
         child: Row(
           spacing: 12,
           children: [

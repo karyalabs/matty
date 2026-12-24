@@ -18,8 +18,12 @@ look like the chat apps people already know, and need no learning.
   tapped. Red is only for mentions and the "New messages" line.
 - Colors and text sizes are in `lib/theme.dart`. Screens take them from
   `ColorScheme.of(context)` and `TextTheme.of(context)`.
-- Everything that can be tapped is about 44 points high, and every screen has
-  to fit text at twice the size (`test/app_test.dart` checks).
+- Everything that can be tapped is 44 points or more, and every screen has to
+  fit text at twice the size (`test/app_test.dart` checks both).
+- Text is 28 for a tab's title, 20 for the team, 17 for a channel's title, 16
+  for messages and rows, 14 for headers and counts, and 13 for times. Boxes to
+  type in are 44 high, bars 52 and icons 20 or 24. Use these before adding a
+  new size.
 
 ## Run it
 

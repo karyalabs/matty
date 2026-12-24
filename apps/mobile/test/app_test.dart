@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matty/conversation.dart';
@@ -8,6 +9,8 @@ import 'package:matty/message.dart';
 import 'package:matty/src/rust/api/rows.dart';
 
 import 'rust.dart';
+
+const _phones = TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android});
 
 /// The whole app over the real Rust library and the demo workspace.
 void main() {
@@ -104,6 +107,23 @@ void main() {
     expect(find.byType(Conversation), findsOneWidget);
   });
 
+  testWidgets('everything to tap is 44 points or more', (tester) async {
+    final handle = tester.ensureSemantics();
+    await open(tester);
+    Future<void> check() => expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    for (final tab in ['Messages', 'Activity', 'You', 'Home']) {
+      await tester.tap(find.widgetWithText(NavigationDestination, tab));
+      await tester.pumpAndSettle();
+      await check();
+    }
+    await openChannel(tester, 'Launch v2');
+    await check();
+    await tester.longPress(find.byType(Message).first);
+    await tester.pumpAndSettle();
+    await check();
+    handle.dispose();
+  }, variant: _phones);
+
   testWidgets('every screen fits large text on a small phone, light and dark', (tester) async {
     tester.view
       ..physicalSize = const Size(320, 568)
@@ -127,5 +147,17 @@ void main() {
       }
       await tester.pumpWidget(const SizedBox());
     }
+  }, variant: _phones);
+
+  test('emoji are drawn larger on iPhone, and nothing else is', () {
+    debugDefaultTargetPlatformOverride = .iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    String large(String text) => emojiSized(
+      text,
+      const TextStyle(fontSize: 16),
+    ).where((span) => span.style?.fontSize == 20).map((span) => span.text).join('|');
+    expect(large('Closed ✅ and ❤️🎉!'), '✅|❤️🎉');
+    expect(large('👩‍❤️‍👨 🇮🇳 👍🏽 1️⃣'), '👩‍❤️‍👨|🇮🇳|👍🏽|1️⃣');
+    expect(large('12 #tag © 3.50'), isEmpty);
   });
 }

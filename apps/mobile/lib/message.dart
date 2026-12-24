@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -31,7 +32,7 @@ class const Message(
       child: Opacity(
         opacity: post.sending ? .5 : 1,
         child: Padding(
-          padding: .fromLTRB(16, showsAuthor ? 8 : 2, 16, 2),
+          padding: .fromLTRB(16, showsAuthor ? 14 : 2, 16, 2),
           child: Row(
             crossAxisAlignment: .start,
             spacing: 10,
@@ -127,6 +128,7 @@ class const Reaction(final ReactionChip chip, {super.key, required final String 
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
     final picture = chip.custom ? Core.of(context).customEmoji[chip.name] : null;
     return Semantics(
       container: true,
@@ -140,9 +142,10 @@ class const Reaction(final ReactionChip chip, {super.key, required final String 
           rust.toggleReaction(postId: postId, name: chip.name);
         },
         child: Padding(
-          padding: const .symmetric(vertical: 5),
+          padding: const .symmetric(vertical: 7),
           child: Container(
-            padding: const .symmetric(horizontal: 10, vertical: 5),
+            height: scaler.scale(30),
+            padding: const .symmetric(horizontal: 10),
             decoration: ShapeDecoration(
               color: colors.surfaceContainer,
               shape: StadiumBorder(
@@ -154,9 +157,16 @@ class const Reaction(final ReactionChip chip, {super.key, required final String 
               spacing: 6,
               children: [
                 if (picture != null)
-                  Image.memory(picture, width: 18, height: 18)
+                  Image.memory(picture, width: scaler.scale(18), height: scaler.scale(18))
                 else
-                  Text(chip.emoji.isEmpty ? ':${chip.name}:' : chip.emoji),
+                  Text.rich(
+                    TextSpan(
+                      children: emojiSized(
+                        chip.emoji.isEmpty ? ':${chip.name}:' : chip.emoji,
+                        TextTheme.of(context).labelLarge!,
+                      ),
+                    ),
+                  ),
                 Text(
                   '${chip.count}',
                   style: TextTheme.of(context).labelLarge!.copyWith(
@@ -183,7 +193,11 @@ class const AttachedImage(final ImageTile image, {super.key}) extends StatelessW
     return Padding(
       padding: const .only(top: 8, bottom: 4),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 320, maxHeight: 240),
+        // Small ones keep their own size; stretched, they blur.
+        constraints: BoxConstraints(
+          maxWidth: known ? image.width.clamp(44, 320).toDouble() : 320,
+          maxHeight: known ? image.height.clamp(44, 240).toDouble() : 240,
+        ),
         child: AspectRatio(
           aspectRatio: known ? (image.width / image.height).clamp(.5, 4) : 4 / 3,
           child: ClipRSuperellipse(
@@ -286,6 +300,38 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
   }
 }
 
+final _emoji = RegExp(
+  // The lint does not know Unicode properties; `test/app_test.dart` runs this.
+  // ignore: valid_regexps
+  r'(?:\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|\p{Emoji}(?=\ufe0f|\p{Emoji_Modifier}))'
+  r'(?:\p{Emoji_Modifier}|\ufe0f|\u20e3|\u200d\p{Emoji})*)+',
+  unicode: true,
+);
+
+/// [text] with its emoji as large as iPhone draws them. In small text it
+/// draws them a quarter larger than the letters; Flutter leaves the room for
+/// that and draws them small, with a hole after each.
+List<TextSpan> emojiSized(String text, TextStyle style, {GestureRecognizer? recognizer}) {
+  final size = style.fontSize!;
+  if (defaultTargetPlatform != .iOS || size > 17) {
+    return [TextSpan(text: text, recognizer: recognizer)];
+  }
+  final large = TextStyle(fontSize: size * 1.25, letterSpacing: -2);
+  final spans = <TextSpan>[];
+  text.splitMapJoin(
+    _emoji,
+    onMatch: (match) {
+      spans.add(TextSpan(text: match[0], style: large, recognizer: recognizer));
+      return '';
+    },
+    onNonMatch: (rest) {
+      if (rest.isNotEmpty) spans.add(TextSpan(text: rest, recognizer: recognizer));
+      return '';
+    },
+  );
+  return spans;
+}
+
 const _mono = TextStyle(fontFamily: 'Menlo', fontFamilyFallback: ['Roboto Mono', 'monospace']);
 
 /// Runs of styled text, with links to tap and custom emoji in line.
@@ -317,7 +363,10 @@ class _SpanTextState extends State<SpanText> {
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
     final emoji = Core.of(context).customEmoji;
+    final base = DefaultTextStyle.of(context).style;
     return Text.rich(
+      // Every line the same height, with emoji or without.
+      strutStyle: .fromTextStyle(base, forceStrutHeight: true),
       TextSpan(
         children: [
           for (final span in widget.spans)
@@ -328,11 +377,15 @@ class _SpanTextState extends State<SpanText> {
               )
             else
               TextSpan(
-                text: span.text,
-                recognizer: switch (span.url) {
-                  final url? => _link(url),
-                  null => null,
-                },
+                // On each piece: spans do not pass a tap down.
+                children: emojiSized(
+                  span.text,
+                  base,
+                  recognizer: switch (span.url) {
+                    final url? => _link(url),
+                    null => null,
+                  },
+                ),
                 style: (span.code ? _mono : const TextStyle()).copyWith(
                   fontSize: span.code ? 14 : null,
                   fontWeight: span.bold ? .w700 : (span.mention ? .w600 : null),
@@ -367,7 +420,6 @@ Future<void> showMessageMenu(
   required VoidCallback? onOpenThread,
 }) => showModalBottomSheet<void>(
   context: context,
-  showDragHandle: true,
   isScrollControlled: true,
   useSafeArea: true,
   sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
@@ -383,8 +435,22 @@ Future<void> showMessageMenu(
         child: Column(
           mainAxisSize: .min,
           children: [
+            Semantics(
+              button: true,
+              label: 'Close',
+              onTap: () => Navigator.pop(context),
+              child: Container(
+                width: 36,
+                height: 4,
+                margin: const .symmetric(vertical: 10),
+                decoration: ShapeDecoration(
+                  color: colors.outlineVariant,
+                  shape: const StadiumBorder(),
+                ),
+              ),
+            ),
             Padding(
-              padding: const .fromLTRB(16, 0, 16, 12),
+              padding: const .fromLTRB(16, 6, 16, 12),
               child: Row(
                 mainAxisAlignment: .spaceBetween,
                 children: [
@@ -393,7 +459,7 @@ Future<void> showMessageMenu(
                       tooltip: 'React with $emoji',
                       style: IconButton.styleFrom(
                         backgroundColor: colors.surfaceContainer,
-                        fixedSize: const .square(52),
+                        fixedSize: const .square(48),
                       ),
                       onPressed: () =>
                           close(() => rust.toggleReaction(postId: post.id, name: name)),
@@ -409,17 +475,20 @@ Future<void> showMessageMenu(
             const Divider(),
             if (onOpenThread != null)
               ListTile(
+                minTileHeight: 52,
                 leading: const Icon(Icons.reply),
                 title: const Text('Reply in thread'),
                 onTap: () => close(onOpenThread),
               ),
             ListTile(
+              minTileHeight: 52,
               leading: Icon(post.saved ? Icons.bookmark : Icons.bookmark_border),
               title: Text(post.saved ? 'Remove from saved' : 'Save message'),
               onTap: () => close(() => rust.setSaved(postId: post.id, saved: !post.saved)),
             ),
             if (post.source.isNotEmpty)
               ListTile(
+                minTileHeight: 52,
                 leading: const Icon(Icons.copy),
                 title: const Text('Copy text'),
                 onTap: () => close(() => Clipboard.setData(ClipboardData(text: post.source))),
