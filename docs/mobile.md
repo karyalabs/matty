@@ -22,7 +22,7 @@ look like the chat apps people already know, and need no learning.
   fit text at twice the size (`test/app_test.dart` checks both).
 - Text is 28 for a tab's title, 20 for the team, 17 for a channel's title, 16
   for messages and rows, 14 for headers and counts, and 13 for times. Boxes to
-  type in are 44 high, bars 52, a row of filters 32 as on the iPhone (with a
+  type in are 44 high, bars 52, the tab bar 54, a row of filters 32 as on the iPhone (with a
   44 high tap area) and icons 20 or 24. Use these before adding a new size.
 - Icons come from Lucide (`LucideIcons`), not Material's `Icons`.
 

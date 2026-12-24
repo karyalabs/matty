@@ -41,17 +41,12 @@ class _ShellState extends State<Shell> {
           activeColor: colors.primary,
           inactiveColor: colors.onSurfaceVariant,
           border: Border(top: BorderSide(color: colors.outlineVariant)),
+          height: 54,
           items: [
-            const BottomNavigationBarItem(icon: Icon(LucideIcons.house), label: 'Home'),
-            BottomNavigationBarItem(
-              icon: _counted(LucideIcons.messageCircle, waiting),
-              label: 'Messages',
-            ),
-            BottomNavigationBarItem(
-              icon: _counted(LucideIcons.bell, core.unreadMentions),
-              label: 'Activity',
-            ),
-            const BottomNavigationBarItem(icon: Icon(LucideIcons.userRound), label: 'You'),
+            _tabItem('Home', LucideIcons.house),
+            _tabItem('Messages', LucideIcons.messageCircle, waiting),
+            _tabItem('Activity', LucideIcons.bell, core.unreadMentions),
+            _tabItem('You', LucideIcons.userRound),
           ],
         ),
       ),
@@ -59,12 +54,20 @@ class _ShellState extends State<Shell> {
   }
 }
 
-Widget _counted(IconData icon, int count) => Badge.count(
-  count: count,
-  isLabelVisible: count > 0,
-  offset: const Offset(8, -2),
-  child: Icon(icon),
-);
+BottomNavigationBarItem _tabItem(String label, IconData icon, [int count = 0]) =>
+    BottomNavigationBarItem(
+      label: label,
+      // Keeps the icon and its badge clear of the line above the bar.
+      icon: Padding(
+        padding: const .only(top: 4),
+        child: Badge.count(
+          count: count,
+          isLabelVisible: count > 0,
+          offset: const Offset(8, -2),
+          child: Icon(icon),
+        ),
+      ),
+    );
 
 /// The team's channels under the user's own categories.
 class const ChannelsTab({super.key}) extends StatefulWidget {
