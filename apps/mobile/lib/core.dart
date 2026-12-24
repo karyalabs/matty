@@ -250,7 +250,7 @@ class MattyCore extends ChangeNotifier {
     saved = null;
     directory = null;
     away.clear();
-    _forgetTyping();
+    _stopTimers();
     members.clear();
     addable.clear();
     for (final kept in [channels, threads, avatars, customEmoji, _images]) {
@@ -284,8 +284,30 @@ class MattyCore extends ChangeNotifier {
       _held.add(event);
       return;
     }
+    if (_waitsForNames(event)) return;
     _apply(event);
     notifyListeners();
+  }
+
+  /// Lists that came before the names of those who wrote in them. They wait a
+  /// moment, so that no name comes in after its message.
+  final _nameless = <Type, Timer>{};
+
+  bool _waitsForNames(CoreEvent event) {
+    final rows = switch (event) {
+      CoreEvent_Found(:final rows) || CoreEvent_Saved(:final rows) => rows,
+      _ => null,
+    };
+    if (rows == null) return false;
+    final list = event.runtimeType;
+    _nameless.remove(list)?.cancel();
+    if (rows.every((row) => row.author.isNotEmpty)) return false;
+    _nameless[list] = Timer(const Duration(milliseconds: 400), () {
+      _nameless.remove(list);
+      _apply(event);
+      notifyListeners();
+    });
+    return true;
   }
 
   void _apply(CoreEvent event) {
@@ -361,7 +383,11 @@ class MattyCore extends ChangeNotifier {
     here[event.userId] = (event.name, over);
   }
 
-  void _forgetTyping() {
+  void _stopTimers() {
+    for (final wait in _nameless.values) {
+      wait.cancel();
+    }
+    _nameless.clear();
     for (final (_, over) in _typing.values.expand((here) => here.values)) {
       over.cancel();
     }
@@ -504,7 +530,7 @@ class MattyCore extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _events?.cancel();
-    _forgetTyping();
+    _stopTimers();
     opened.close();
     failures.close();
     notShown.close();
