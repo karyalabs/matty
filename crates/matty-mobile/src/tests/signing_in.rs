@@ -245,11 +245,11 @@ async fn a_real_server_takes_a_message() {
     actions::edit_message(sent.id.clone(), edited.clone());
     post(&events, |post| post.id == sent.id && post.source == edited);
     actions::delete_message(sent.id.clone());
-    // Longer than Mattermost takes.
+    // Longer than Mattermost takes, which is 262,144 characters since 12.0.
     actions::send_message(
         channel.id.clone(),
         String::new(),
-        "a".repeat(20_000),
+        "a".repeat(270_000),
         Vec::new(),
     );
     let failed = post(&events, |post| post.failed.is_some());
