@@ -25,6 +25,9 @@ enum ActivityKind {
   /// A followed thread whose newest reply is not on the phone: the row
   /// shows the message that started it.
   thread,
+
+  /// It was searched for, or saved.
+  message,
 }
 
 /// One line in Activity.
@@ -407,7 +410,38 @@ sealed class CoreEvent with _$CoreEvent {
 
     /// Its messages.
     required List<PostRow> posts,
+
+    /// They run to the newest one. After `show_message` they can stop
+    /// short of it, and `load_newer` brings the next.
+    required bool atEnd,
   }) = CoreEvent_Channel;
+
+  /// The message `show_message` asked for could not be had.
+  const factory CoreEvent.notShown({
+    /// Its channel.
+    required String channelId,
+  }) = CoreEvent_NotShown;
+
+  /// What `search` found.
+  const factory CoreEvent.found({
+    /// What was searched for.
+    required String terms,
+
+    /// The messages, newest first, with every page asked for so far.
+    required List<ActivityRow> rows,
+
+    /// There are more pages.
+    required bool more,
+
+    /// Why there is nothing, when the search did not work.
+    String? problem,
+  }) = CoreEvent_Found;
+
+  /// The messages the user saved, after `load_saved`.
+  const factory CoreEvent.saved({
+    /// The messages.
+    required List<ActivityRow> rows,
+  }) = CoreEvent_Saved;
 
   /// An open thread: its first message, then the replies.
   const factory CoreEvent.thread({

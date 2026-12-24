@@ -30,6 +30,38 @@ Future<void> closeChannel({required String channelId}) =>
 Future<void> loadOlder({required String channelId}) =>
     RustLib.instance.api.crateApiActionsLoadOlder(channelId: channelId);
 
+/// Loads messages from after the newest one shown, when there are any.
+Future<void> loadNewer({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsLoadNewer(channelId: channelId);
+
+/// Makes an open channel's messages those around one of them. When that cannot
+/// be, `CoreEvent::NotShown` says so.
+Future<void> showMessage({required String channelId, required String postId}) =>
+    RustLib.instance.api.crateApiActionsShowMessage(
+      channelId: channelId,
+      postId: postId,
+    );
+
+/// Makes an open channel's messages its newest ones again.
+Future<void> showNewest({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsShowNewest(channelId: channelId);
+
+/// Searches the open team's messages and the user's direct ones. The answer
+/// is `CoreEvent::Found`. `utc_offset` is the phone's, in seconds, for terms
+/// such as `on:2026-12-24`.
+Future<void> search({
+  required String terms,
+  required int page,
+  required int utcOffset,
+}) => RustLib.instance.api.crateApiActionsSearch(
+  terms: terms,
+  page: page,
+  utcOffset: utcOffset,
+);
+
+/// Loads the messages the user saved, which arrive as `CoreEvent::Saved`.
+Future<void> loadSaved() => RustLib.instance.api.crateApiActionsLoadSaved();
+
 /// Starts sending a thread's messages, and marks it read.
 Future<void> openThread({required String rootId}) =>
     RustLib.instance.api.crateApiActionsOpenThread(rootId: rootId);

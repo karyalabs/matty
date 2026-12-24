@@ -33,7 +33,10 @@ class _EmojiPickerState extends State<EmojiPicker> {
         padding: .only(bottom: MediaQuery.viewInsetsOf(context).bottom),
         child: Column(
           children: [
-            SearchBox('Search emoji', onChanged: (text) => setState(() => _filter = text)),
+            SearchBox(
+              'Search emoji',
+              onChanged: (text) => setState(() => _filter = text.toLowerCase()),
+            ),
             Expanded(
               child: found.isEmpty
                   ? const EmptyNote('No emoji has that name.')

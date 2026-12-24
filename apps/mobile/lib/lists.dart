@@ -28,6 +28,112 @@ class const ThreadsScreen({super.key}) extends StatelessWidget {
   }
 }
 
+/// Messages the user saved.
+class const SavedScreen({super.key}) extends StatefulWidget {
+  @override
+  State<SavedScreen> createState() => _SavedScreenState();
+}
+
+class _SavedScreenState extends State<SavedScreen> {
+  @override
+  void initState() {
+    super.initState();
+    rust.loadSaved();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(titleSpacing: 0, title: const Text('Saved'), bottom: const BarLine()),
+    body: switch (Core.of(context).saved) {
+      null => const Center(child: CircularProgressIndicator.adaptive()),
+      [] => const EmptyNote('Hold a message and choose Save to find it here later.'),
+      final rows => ListView.separated(
+        itemCount: rows.length,
+        separatorBuilder: (_, _) => const Divider(),
+        itemBuilder: (context, index) => ActivityTile(rows[index]),
+      ),
+    },
+  );
+}
+
+/// Finds messages in the team and the user's direct ones.
+class const SearchScreen(final String terms, {super.key}) extends StatefulWidget {
+  @override
+  State<SearchScreen> createState() => _SearchScreenState();
+}
+
+class _SearchScreenState extends State<SearchScreen> {
+  late String _terms = widget.terms;
+
+  /// The next page to ask for, and how many rows there were when it was.
+  int _page = 0;
+  int _askedAt = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    _search(_terms);
+  }
+
+  void _search(String terms) {
+    if (terms.isEmpty) return;
+    _terms = terms;
+    _page = 0;
+    _askedAt = -1;
+    _ask();
+  }
+
+  void _ask() =>
+      rust.search(terms: _terms, page: _page++, utcOffset: DateTime.now().timeZoneOffset.inSeconds);
+
+  void _more(int rows) {
+    if (_askedAt == rows) return;
+    _askedAt = rows;
+    _ask();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final found = Core.of(context).found;
+    return Scaffold(
+      appBar: AppBar(titleSpacing: 0, title: const Text('Search messages')),
+      body: Column(
+        children: [
+          SearchBox(
+            'Search messages',
+            initial: widget.terms,
+            onSearch: (terms) => setState(() => _search(terms)),
+          ),
+          const Divider(),
+          Expanded(
+            child: switch (found) {
+              CoreEvent_Found(:final problem?) => EmptyNote(problem),
+              CoreEvent_Found(:final terms, :final rows, :final more) when terms == _terms =>
+                rows.isEmpty
+                    ? EmptyNote('No message has “$terms” in it.')
+                    : ListView.separated(
+                        key: ValueKey(terms),
+                        keyboardDismissBehavior: .onDrag,
+                        itemCount: rows.length + (more ? 1 : 0),
+                        separatorBuilder: (_, _) => const Divider(),
+                        itemBuilder: (context, index) {
+                          if (index < rows.length) return ActivityTile(rows[index]);
+                          _more(rows.length);
+                          return const Padding(
+                            padding: .all(16),
+                            child: Center(child: CircularProgressIndicator.adaptive()),
+                          );
+                        },
+                      ),
+              _ => const Center(child: CircularProgressIndicator.adaptive()),
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Messages the user began and has not sent.
 class const DraftsScreen({super.key}) extends StatelessWidget {
   @override
@@ -117,7 +223,7 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
           SearchBox(
             'Search people',
             autofocus: true,
-            onChanged: (text) => setState(() => _filter = text),
+            onChanged: (text) => setState(() => _filter = text.toLowerCase()),
           ),
           Expanded(
             child: people.isEmpty && _filter.isNotEmpty

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_web_auth_2_platform_interface/flutter_web_auth_2_platform_interface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matty/conversation.dart';
+import 'package:matty/activity.dart';
 import 'package:matty/core.dart';
 import 'package:matty/files.dart';
 import 'package:matty/home.dart';
@@ -223,6 +224,56 @@ void main() {
     unawaited(core.download(file.id, file.name).then((there) => path = there));
     await waitFor(tester, () => path != null);
     expect(File(path!).readAsStringSync(), 'Bring the plans.');
+    core.dispose();
+  });
+
+  testWidgets('a message is searched for, shown in its channel and saved', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    await tester.enterText(find.byType(TextField), 'candidate');
+    await tester.pump();
+    await tester.tap(find.text('Search messages for “candidate”'));
+    await waitFor(tester, () => find.byType(ActivityTile).evaluate().isNotEmpty);
+    expect(shows('Cyd Moreau in Hiring') || shows('Bea Ortiz in Hiring'), isTrue);
+    await tester.tap(find.byType(ActivityTile));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+
+    // In its place, with what was said before and after it.
+    final message = find.textContaining('The candidate we all liked', findRichText: true);
+    final list = find.byType(CustomScrollView).last;
+    double place() => tester.getCenter(message).dy;
+    final before = place();
+    expect(before, inInclusiveRange(200, 450));
+    expect(find.textContaining('Note 59', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Note 61', findRichText: true), findsOneWidget);
+    expect(core.away, contains('hiring'));
+
+    // Pages on both sides come without moving it.
+    final had = core.channels['hiring']!.length;
+    await tester.fling(list, const Offset(0, -6000), 6000);
+    await waitFor(tester, () => core.channels['hiring']!.length > had);
+    expect(message, findsNothing);
+    await tester.tap(find.text('Newest messages'));
+    await waitFor(tester, () => core.away.isEmpty);
+    expect(find.text('Newest messages'), findsNothing);
+    final newest = find.textContaining('Note 200', findRichText: true);
+    expect(newest, findsOneWidget);
+
+    await tester.longPress(newest);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save message'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Clear'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Saved'));
+    await waitFor(tester, () => find.byType(ActivityTile).evaluate().isNotEmpty);
+    expect(newest, findsOneWidget);
     core.dispose();
   });
 

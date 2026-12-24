@@ -162,6 +162,9 @@ fn open(
             followed: Followed::default(),
             custom_emoji: HashMap::new(),
             saved: HashSet::new(),
+            found: Found::default(),
+            saved_posts: None,
+            away: HashSet::new(),
             uploads: HashMap::new(),
             uploaded: HashMap::new(),
             failed: HashMap::new(),
@@ -282,7 +285,10 @@ impl Session {
     }
 
     pub fn close_channel(&self, channel_id: String) {
-        lock(&self.state).posts.remove(&channel_id);
+        let mut state = lock(&self.state);
+        state.posts.remove(&channel_id);
+        state.away.remove(&channel_id);
+        drop(state);
         self.send(Command::CloseChannel { channel_id });
     }
 
@@ -440,6 +446,23 @@ impl Session {
         }
     }
 
+    pub fn search(&self, terms: String, page: u32, time_zone_offset: i32) {
+        let mut state = lock(&self.state);
+        if page == 0 {
+            state.found = Found {
+                terms: terms.clone(),
+                ..Found::default()
+            };
+        }
+        self.send(Command::Search {
+            team_id: state.team.clone(),
+            terms,
+            time_zone_offset,
+            page,
+            all_teams: false,
+        });
+    }
+
     pub fn load_people(&self) {
         self.send(Command::FindPeople {
             team_id: lock(&self.state).team.clone(),
@@ -486,7 +509,21 @@ struct Followed {
     newest: Arc<[Post]>,
 }
 
+/// What the user searches for and what came of it.
+#[derive(Default)]
+struct Found {
+    terms: String,
+    posts: Vec<Post>,
+    more: bool,
+    problem: Option<String>,
+}
+
 struct State {
+    found: Found,
+    /// The messages the user saved, once asked for.
+    saved_posts: Option<Arc<[Post]>>,
+    /// Open channels whose messages stop short of the newest.
+    away: HashSet<String>,
     /// Files on their way to the server by the app's id, and those there by
     /// the server's.
     uploads: HashMap<String, FileInfo>,
@@ -586,6 +623,8 @@ impl State {
         let mut saved = false;
         let mut rows = false;
         let mut drafts = false;
+        let mut found = false;
+        let mut saved_list = false;
         let mut channels = std::mem::take(&mut self.redraw);
         let mut threads = HashSet::new();
         for change in burst {
@@ -709,6 +748,51 @@ impl State {
                         events.push(CoreEvent::Opened { channel });
                     }
                 }
+                ChangeSet::Failed(error) if error.action() == Some("search") => {
+                    self.found.problem = Some(failure(&error));
+                    found = true;
+                }
+                ChangeSet::Search {
+                    terms,
+                    page,
+                    posts,
+                    more,
+                    ..
+                } if terms == self.found.terms => {
+                    if page == 0 {
+                        self.found.posts.clear();
+                    }
+                    self.found.posts.extend(posts.iter().cloned());
+                    self.found.more = more;
+                    found = true;
+                }
+                ChangeSet::Listing {
+                    listing: Listing::Saved,
+                    posts,
+                } => {
+                    self.saved_posts = Some(posts);
+                    saved_list = true;
+                }
+                ChangeSet::History {
+                    channel_id,
+                    at_end,
+                    failed,
+                    ..
+                } => {
+                    let moved = if at_end {
+                        self.away.remove(&channel_id)
+                    } else {
+                        self.away.insert(channel_id.clone())
+                    };
+                    if failed {
+                        events.push(CoreEvent::NotShown {
+                            channel_id: channel_id.clone(),
+                        });
+                    }
+                    if moved {
+                        channels.insert(channel_id);
+                    }
+                }
                 ChangeSet::Failed(error) if !self.is_quiet(&error) => {
                     events.push(CoreEvent::Failed {
                         message: failure(&error),
@@ -717,6 +801,9 @@ impl State {
                 ChangeSet::Saved(ids) => {
                     self.saved = ids.iter().cloned().collect();
                     saved = true;
+                    if self.saved_posts.is_some() {
+                        self.sync.send(Command::LoadListing(Listing::Saved));
+                    }
                 }
                 ChangeSet::Listing {
                     listing: Listing::Mentions { team_id, .. },
@@ -835,12 +922,29 @@ impl State {
         if home || activity {
             events.push(self.activity());
         }
+        if found || (names && !self.found.posts.is_empty()) {
+            events.push(CoreEvent::Found {
+                terms: self.found.terms.clone(),
+                rows: self.listed(&self.found.posts.clone()),
+                more: self.found.more,
+                problem: self.found.problem.clone(),
+            });
+        }
+        if (saved_list || saved || names)
+            && let Some(posts) = self.saved_posts.clone()
+        {
+            let mut rows = self.listed(&posts);
+            // One no longer saved goes before the server says so.
+            rows.retain(|row| self.saved.contains(&row.post_id));
+            events.push(CoreEvent::Saved { rows });
+        }
         for id in channels {
             if let Some(posts) = self.posts.get(&id).cloned() {
                 let read_until = self.read_until.get(&id).copied().unwrap_or(ALL_READ);
                 let roots = posts.iter().filter(|post| post.root_id.is_empty());
                 let posts = self.rows(roots, read_until);
-                events.push(CoreEvent::Channel { id, posts });
+                let at_end = !self.away.contains(&id);
+                events.push(CoreEvent::Channel { id, posts, at_end });
             }
         }
         for root_id in threads {
@@ -1097,6 +1201,18 @@ impl State {
         let team = self.team_names.get(&self.team);
         let team = team.map_or("_redirect", String::as_str);
         format!("{}/{team}/pl/{post_id}", self.server.trim_end_matches('/'))
+    }
+
+    /// Messages out of their channels, in the order given. Those in channels
+    /// the user is no longer in are left out, as they cannot be opened.
+    fn listed(&mut self, posts: &[Post]) -> Vec<ActivityRow> {
+        let mut rows = Vec::new();
+        for post in posts.iter().filter(|post| post.delete_at == 0) {
+            if let Some(channel) = self.channel(&post.channel_id).cloned() {
+                rows.push(self.activity_row(ActivityKind::Message, post, &channel, false));
+            }
+        }
+        rows
     }
 
     fn activity_row(

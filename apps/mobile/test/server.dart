@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 /// A small stand-in for a Mattermost server: one team, a few channels, and
@@ -32,6 +33,15 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('cyd', 'dm', 'Do you have a minute?'),
     ].indexed)
       _post('post$index', user, channel, text, DateTime(2026, 12, 1, 9, index)),
+    // Enough that they come in pages.
+    for (var note = 1; note <= 200; note++)
+      _post(
+        'note$note',
+        note.isEven ? 'bea' : 'cyd',
+        'hiring',
+        note == 60 ? 'The candidate we all liked can start in March.' : 'Note $note',
+        DateTime(2026, 11, 1, 9).add(Duration(hours: note)),
+      ),
     {
       ..._post('build', 'cyd', 'design', '', DateTime(2026, 12, 1, 10)),
       'props': {
@@ -372,7 +382,37 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       (
         'GET',
         ['channels', final id, 'posts'],
-      ) => (200, _list(_posts.where((post) => post['channel_id'] == id))),
+      ) => (200, _page(_posts.where((post) => post['channel_id'] == id), request.uri)),
+      ('GET', ['posts', final id]) when _posts.any((post) => post['id'] == id) => (
+        200,
+        _posts.firstWhere((post) => post['id'] == id),
+      ),
+      ('POST', ['teams', 'team', 'posts', 'search']) => (
+        200,
+        _list(
+          _posts.where(
+            (post) => (post['message']! as String).toLowerCase().contains(
+              ((body! as Map<String, Object?>)['terms']! as String).toLowerCase(),
+            ),
+          ),
+        ),
+      ),
+      ('PUT', ['users', 'me', 'preferences']) => () {
+        for (final preference in (body! as List).cast<Map<String, Object?>>()) {
+          if (preference['category'] == 'flagged_post') _saved.add(preference['name']! as String);
+        }
+        return (200, done);
+      }(),
+      ('POST', ['users', 'me', 'preferences', 'delete']) => () {
+        for (final preference in (body! as List).cast<Map<String, Object?>>()) {
+          _saved.remove(preference['name']);
+        }
+        return (200, done);
+      }(),
+      ('GET', ['users', 'me', 'posts', 'flagged']) => (
+        200,
+        _list(_posts.where((post) => _saved.contains(post['id']))),
+      ),
       ('GET', ['channels', final id, 'stats']) => (
         200,
         {'channel_id': id, 'member_count': 3, 'pinnedpost_count': 0},
@@ -407,6 +447,27 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   }
 
   bool _refused = false;
+  final _saved = <String>{};
+
+  /// The part of [posts] a request asks for: a page of those before or after
+  /// one, or of the newest.
+  Map<String, Object?> _page(Iterable<Map<String, Object?>> posts, Uri uri) {
+    final asked = uri.queryParameters;
+    final size = int.parse(asked['per_page'] ?? '60');
+    final all = posts.toList()
+      ..sort((a, b) => (a['create_at']! as int).compareTo(b['create_at']! as int));
+    int at(String? id) => all.indexWhere((post) => post['id'] == id);
+    final (from, to) = switch (asked) {
+      {'after': final id} => (at(id) + 1, at(id) + 1 + size),
+      {'before': final id} => (at(id) - size, at(id)),
+      _ => (all.length - size, all.length),
+    };
+    return {
+      ..._list(all.sublist(max(from, 0), min(to, all.length))),
+      'prev_post_id': from > 0 ? all[from - 1]['id'] : '',
+      'next_post_id': to < all.length ? all[to]['id'] : '',
+    };
+  }
 
   Map<String, Object?> _change(String id, String event, Map<String, Object?> changes) {
     final post = _posts.firstWhere((post) => post['id'] == id)

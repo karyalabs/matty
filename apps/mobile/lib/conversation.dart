@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show RenderSliver;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -19,10 +20,14 @@ bool _opening = false;
 /// phone in a few milliseconds, so it waits for them: the screen slides in
 /// whole and nothing on it moves afterwards. What the phone does not have
 /// shows up when it arrives.
+///
+/// With [showing] it opens at that message, which can take the server a
+/// moment.
 Future<void> openConversation(
   BuildContext context,
   ChannelRow channel, {
   String rootId = '',
+  String showing = '',
   bool replace = false,
 }) async {
   if (_opening) return;
@@ -33,8 +38,32 @@ Future<void> openConversation(
   try {
     unawaited(isThread ? rust.openThread(rootId: rootId) : rust.openChannel(channelId: channel.id));
     await core.until(() => posts() != null, const Duration(milliseconds: 250));
+    if (showing.isNotEmpty && !isThread) {
+      bool there() => posts()?.any((post) => post.id == showing) ?? false;
+      if (!there()) {
+        var gaveUp = false;
+        final notShown = core.notShown.stream.listen((id) {
+          gaveUp |= id == channel.id;
+          core.look();
+        });
+        rust.showMessage(channelId: channel.id, postId: showing);
+        await core.until(() => there() || gaveUp, const Duration(seconds: 5));
+        unawaited(notShown.cancel());
+      }
+      if (!there()) {
+        // Its thread is the one place that can still show it.
+        _close(core, channel, '');
+        _opening = false;
+        if (context.mounted) {
+          await openConversation(context, channel, rootId: showing, replace: replace);
+        }
+        return;
+      }
+    }
     // The pictures on its first screen, so none of them blinks.
-    final first = (posts() ?? const <PostRow>[]).reversed.take(12).toList();
+    final all = posts() ?? const <PostRow>[];
+    final at = all.indexWhere((post) => post.id == showing);
+    final first = (at < 0 ? all : all.take(at + 8)).toList().reversed.take(16).toList();
     final files = [for (final post in first) ...post.images];
     bool loaded() =>
         first.every((post) => core.avatars.containsKey(post.userId)) &&
@@ -54,7 +83,7 @@ Future<void> openConversation(
   }
   if (!context.mounted) return _close(core, channel, rootId);
   final route = BuiltFirstRoute(
-    builder: (_) => Conversation(channel: channel, rootId: rootId),
+    builder: (_) => Conversation(channel: channel, rootId: rootId, showing: showing),
   );
   unawaited(replace ? Navigator.pushReplacement(context, route) : Navigator.push(context, route));
 }
@@ -72,8 +101,14 @@ void _close(MattyCore core, ChannelRow channel, String rootId) {
 
 /// A channel's messages, or one thread's when [rootId] names its first
 /// message, with the box to write another. [openConversation] opens it.
-class const Conversation({super.key, required final ChannelRow channel, final String rootId = ''})
-    extends StatefulWidget {
+class const Conversation({
+  super.key,
+  required final ChannelRow channel,
+  final String rootId = '',
+
+  /// The message it opens at, when that is not the newest.
+  final String showing = '',
+}) extends StatefulWidget {
   @override
   State<Conversation> createState() => _ConversationState();
 }
@@ -83,6 +118,17 @@ class _ConversationState extends State<Conversation> {
   String? _askedBefore;
 
   bool get _isThread => widget.rootId.isNotEmpty;
+
+  /// The message the list keeps in its place while more come on both sides of
+  /// it. Without one the list keeps to the newest.
+  late String? _center = _isThread || widget.showing.isEmpty ? null : widget.showing;
+
+  /// How far up the screen that message is, from 0 to 1.
+  double _anchor = .5;
+  final _older = GlobalKey();
+  final _newer = GlobalKey();
+  String? _askedAfter;
+  late String _lit = widget.showing;
 
   /// The message whose text is being changed, as it was before.
   PostRow? _editing;
@@ -103,6 +149,7 @@ class _ConversationState extends State<Conversation> {
   void initState() {
     super.initState();
     _core = Core.read(context);
+    if (_center != null) WidgetsBinding.instance.addPostFrameCallback((_) => _settle());
     // Something asked of the server failed. The new text stays, to try again.
     _failures = _core.failures.stream.listen((_) {
       if (_saving) setState(() => _saving = false);
@@ -157,6 +204,39 @@ class _ConversationState extends State<Conversation> {
     super.dispose();
   }
 
+  /// Moves the message in the middle up or down when there is not enough on one
+  /// side of it to fill the screen. Runs before the screen slides in.
+  void _settle() {
+    if (!mounted) return;
+    final newer = _newer.currentContext?.findRenderObject() as RenderSliver?;
+    final older = _older.currentContext?.findRenderObject() as RenderSliver?;
+    if (newer?.geometry == null || older?.geometry == null) return;
+    final height = older!.constraints.viewportMainAxisExtent;
+    final below = newer!.geometry!.scrollExtent / height;
+    final above = older.geometry!.scrollExtent / height;
+    setState(() {
+      if (below < _anchor && !_core.away.contains(widget.channel.id)) {
+        _center = null;
+      } else if (above < 1 - _anchor) {
+        _anchor = 1 - above;
+      }
+    });
+  }
+
+  Future<void> _toNewest() async {
+    if (_core.away.contains(widget.channel.id)) {
+      rust.showNewest(channelId: widget.channel.id);
+      await _core.until(() => !_core.away.contains(widget.channel.id), const Duration(seconds: 1));
+    }
+    if (mounted) setState(() => _center = null);
+  }
+
+  void _loadNewer(PostRow newest) {
+    if (_askedAfter == newest.id || !_core.away.contains(widget.channel.id)) return;
+    _askedAfter = newest.id;
+    rust.loadNewer(channelId: widget.channel.id);
+  }
+
   void _loadOlder(PostRow oldest) {
     if (_isThread || _askedBefore == oldest.id) return;
     _askedBefore = oldest.id;
@@ -185,6 +265,7 @@ class _ConversationState extends State<Conversation> {
           };
     final posts = _posts ?? const <PostRow>[];
     final deleted = _isThread && _shown && posts.isEmpty;
+    final center = _center == null ? -1 : posts.indexWhere((post) => post.id == _center);
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
@@ -227,6 +308,8 @@ class _ConversationState extends State<Conversation> {
           Expanded(
             child: deleted
                 ? const EmptyNote('This thread was deleted.')
+                : center >= 0
+                ? _around(posts, center)
                 : Align(
                     alignment: _isThread ? .topCenter : .bottomCenter,
                     // Reversed, so it opens at the newest message and stays there.
@@ -269,23 +352,93 @@ class _ConversationState extends State<Conversation> {
                 onAttach: () => attachFiles(context, channel.id, widget.rootId),
                 onRetry: (file) => core.upload(channel.id, file),
                 onDetach: (file) => core.detach(channel.id, widget.rootId, file),
-                onSend: (message) => rust.sendMessage(
-                  channelId: channel.id,
-                  rootId: widget.rootId,
-                  message: message,
-                  fileIds: core.takeAttached(channel.id, widget.rootId),
-                ),
+                onSend: (message) {
+                  rust.sendMessage(
+                    channelId: channel.id,
+                    rootId: widget.rootId,
+                    message: message,
+                    fileIds: core.takeAttached(channel.id, widget.rootId),
+                  );
+                  if (_center != null) unawaited(_toNewest());
+                },
               ),
         ],
       ),
     );
   }
 
+  /// The messages on both sides of the one it opened at.
+  Widget _around(List<PostRow> posts, int center) => Stack(
+    alignment: .bottomCenter,
+    children: [
+      NotificationListener<ScrollEndNotification>(
+        onNotification: (end) {
+          // At the newest, so it keeps to them again. It looks the same.
+          if (end.metrics.extentBefore < 1 && !_core.away.contains(widget.channel.id)) {
+            setState(() => _center = null);
+          }
+          return false;
+        },
+        child: CustomScrollView(
+          reverse: true,
+          center: _older,
+          anchor: _anchor,
+          keyboardDismissBehavior: .onDrag,
+          slivers: [
+            SliverPadding(
+              key: _newer,
+              padding: const .only(bottom: 8),
+              sliver: SliverList.builder(
+                itemCount: posts.length - 1 - center,
+                itemBuilder: (context, index) {
+                  final at = center + 1 + index;
+                  if (at == posts.length - 1) _loadNewer(posts.last);
+                  return _row(posts, at);
+                },
+              ),
+            ),
+            SliverPadding(
+              key: _older,
+              padding: const .only(top: 8),
+              sliver: SliverList.builder(
+                itemCount: center + 1,
+                itemBuilder: (context, index) {
+                  if (index == center) _loadOlder(posts.first);
+                  return _row(posts, center - index);
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      Padding(
+        padding: const .all(8),
+        child: FilledButton.icon(
+          onPressed: _toNewest,
+          icon: const Icon(LucideIcons.arrowDown, size: 18),
+          label: const Text('Newest messages'),
+        ),
+      ),
+    ],
+  );
+
   /// A message under whatever line belongs above it.
   Widget _row(List<PostRow> posts, int at) {
     final post = posts[at];
     final moment = Moment(post.createdAt);
     final newDay = at == 0 || !moment.sameDay(Moment(posts[at - 1].createdAt));
+    final message = Message(
+      post,
+      showsAuthor: !post.continues || newDay || (_isThread && at == 1),
+      onOpenThread: _isThread
+          ? null
+          : () => openConversation(context, widget.channel, rootId: post.id),
+      onEdit: () => setState(() {
+        _stopEditing();
+        _editing = post;
+      }),
+      onDelete: () => _delete(post),
+    );
     return Column(
       key: ValueKey(post.id),
       crossAxisAlignment: .stretch,
@@ -295,18 +448,21 @@ class _ConversationState extends State<Conversation> {
         else if (newDay)
           LabeledLine(moment.day(context)),
         if (post.firstUnread) LabeledLine('New messages', color: ColorScheme.of(context).error),
-        Message(
-          post,
-          showsAuthor: !post.continues || newDay || (_isThread && at == 1),
-          onOpenThread: _isThread
-              ? null
-              : () => openConversation(context, widget.channel, rootId: post.id),
-          onEdit: () => setState(() {
-            _stopEditing();
-            _editing = post;
-          }),
-          onDelete: () => _delete(post),
-        ),
+        if (post.id == _lit)
+          // Points out the message it opened at, for a moment.
+          TweenAnimationBuilder(
+            tween: Tween<double>(begin: .14, end: 0),
+            duration: const Duration(seconds: 3),
+            curve: const Interval(.5, 1),
+            onEnd: () => setState(() => _lit = ''),
+            builder: (context, alpha, child) => ColoredBox(
+              color: ColorScheme.of(context).primary.withValues(alpha: alpha),
+              child: child,
+            ),
+            child: message,
+          )
+        else
+          message,
       ],
     );
   }

@@ -128,6 +128,7 @@ class const ActivityTile(final ActivityRow row, {super.key}) extends StatelessWi
       .replyToMe when !row.mine => '$who replied to you in $where',
       .replyToMe || .reply => '$who replied in $where',
       .thread => '$who started a thread in $where',
+      .message => '${row.mine ? 'You' : row.author} in $where',
     };
   }
 
@@ -140,7 +141,15 @@ class const ActivityTile(final ActivityRow row, {super.key}) extends StatelessWi
       button: true,
       hint: row.unread ? 'Unread' : null,
       child: InkWell(
-        onTap: () => openConversation(context, row.channel, rootId: row.rootId),
+        onTap: () => openConversation(
+          context,
+          row.channel,
+          rootId: row.rootId,
+          showing: switch (row.kind) {
+            .message || .mention => row.postId,
+            _ => '',
+          },
+        ),
         child: Padding(
           padding: const .symmetric(horizontal: 16, vertical: 12),
           child: Row(

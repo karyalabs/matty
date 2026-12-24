@@ -37,6 +37,30 @@ pub enum CoreEvent {
         id: String,
         /// Its messages.
         posts: Vec<PostRow>,
+        /// They run to the newest one. After `show_message` they can stop
+        /// short of it, and `load_newer` brings the next.
+        at_end: bool,
+    },
+    /// The message `show_message` asked for could not be had.
+    NotShown {
+        /// Its channel.
+        channel_id: String,
+    },
+    /// What `search` found.
+    Found {
+        /// What was searched for.
+        terms: String,
+        /// The messages, newest first, with every page asked for so far.
+        rows: Vec<ActivityRow>,
+        /// There are more pages.
+        more: bool,
+        /// Why there is nothing, when the search did not work.
+        problem: Option<String>,
+    },
+    /// The messages the user saved, after `load_saved`.
+    Saved {
+        /// The messages.
+        rows: Vec<ActivityRow>,
     },
     /// An open thread: its first message, then the replies.
     Thread {
@@ -319,6 +343,8 @@ pub enum ActivityKind {
     /// A followed thread whose newest reply is not on the phone: the row
     /// shows the message that started it.
     Thread,
+    /// It was searched for, or saved.
+    Message,
 }
 
 /// One line in Activity.

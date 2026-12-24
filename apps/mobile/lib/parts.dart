@@ -99,7 +99,11 @@ String? presenceWord(Presence? presence) => switch (presence) {
 class const SearchBox(
   final String hint, {
   super.key,
-  required final ValueChanged<String> onChanged,
+  final ValueChanged<String>? onChanged,
+
+  /// Told what is written when the user presses Search.
+  final ValueChanged<String>? onSearch,
+  final String initial = '',
   final bool autofocus = false,
 }) extends StatefulWidget {
   @override
@@ -107,12 +111,12 @@ class const SearchBox(
 }
 
 class _SearchBoxState extends State<SearchBox> {
-  final _text = TextEditingController();
+  late final _text = TextEditingController(text: widget.initial);
 
   @override
   void initState() {
     super.initState();
-    _text.addListener(() => widget.onChanged(_text.text.trim().toLowerCase()));
+    _text.addListener(() => widget.onChanged?.call(_text.text.trim()));
   }
 
   @override
@@ -130,6 +134,7 @@ class _SearchBoxState extends State<SearchBox> {
         controller: _text,
         autofocus: widget.autofocus,
         textInputAction: .search,
+        onSubmitted: (text) => widget.onSearch?.call(text.trim()),
         autocorrect: false,
         decoration: InputDecoration(
           hintText: widget.hint,

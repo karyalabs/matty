@@ -68,6 +68,17 @@ class MattyCore extends ChangeNotifier {
   /// Messages begun and not sent, newest first.
   List<DraftRow> drafts = const [];
 
+  /// What the last search found, and what the user saved. Null until it is
+  /// known.
+  CoreEvent_Found? found;
+  List<ActivityRow>? saved;
+
+  /// Open channels whose messages stop short of the newest.
+  final away = <String>{};
+
+  /// Channels that could not show the message asked for.
+  final notShown = StreamController<String>.broadcast();
+
   /// Everyone to write to, once `loadPeople` has them.
   List<PersonRow> people = const [];
 
@@ -206,6 +217,9 @@ class MattyCore extends ChangeNotifier {
     unreadThreads = 0;
     drafts = const [];
     people = const [];
+    found = null;
+    saved = null;
+    away.clear();
     for (final kept in [channels, threads, avatars, customEmoji, _images]) {
       kept.clear();
     }
@@ -259,6 +273,13 @@ class MattyCore extends ChangeNotifier {
         messages = event.messages;
       case CoreEvent_Channel():
         channels[event.id] = event.posts;
+        event.atEnd ? away.remove(event.id) : away.add(event.id);
+      case CoreEvent_NotShown():
+        notShown.add(event.channelId);
+      case CoreEvent_Found():
+        found = event;
+      case CoreEvent_Saved():
+        saved = event.rows;
       case CoreEvent_Thread():
         threads[event.rootId] = event.posts;
       case CoreEvent_Activity():
@@ -304,6 +325,9 @@ class MattyCore extends ChangeNotifier {
     timer.cancel();
     if (!_disposed) removeListener(check);
   }
+
+  /// Has [until] check again.
+  void look() => notifyListeners();
 
   bool _disposed = false;
 
@@ -411,6 +435,7 @@ class MattyCore extends ChangeNotifier {
     _events?.cancel();
     opened.close();
     failures.close();
+    notShown.close();
     super.dispose();
   }
 }

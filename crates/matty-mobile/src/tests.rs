@@ -43,7 +43,7 @@ impl App {
 
     fn posts(&self, channel: &str, ready: impl Fn(&[PostRow]) -> bool) -> Vec<PostRow> {
         self.until(|event| match event {
-            CoreEvent::Channel { id, posts } if id == channel && ready(&posts) => Some(posts),
+            CoreEvent::Channel { id, posts, .. } if id == channel && ready(&posts) => Some(posts),
             _ => None,
         })
     }
@@ -227,6 +227,39 @@ fn the_toolchain_is_the_repositorys() {
         channel(include_str!("../rust-toolchain.toml")),
         channel(include_str!("../../../rust-toolchain.toml"))
     );
+}
+
+#[test]
+fn messages_are_searched_and_saved() {
+    let app = App::open();
+    let search = |terms: &str| {
+        actions::search(terms.to_owned(), 0, 0);
+        app.until(|event| match event {
+            CoreEvent::Found {
+                terms: asked, rows, ..
+            } if asked == terms => Some(rows),
+            _ => None,
+        })
+    };
+    let found = search("auth gets slow every evening");
+    assert!(found.iter().any(|row| row.channel.name == "Off-Topic"));
+    assert!(!found[0].author.is_empty() && !found[0].spans.is_empty());
+    assert!(search("nobodywrotethis").is_empty());
+
+    let saved = |is: &dyn Fn(&[ActivityRow]) -> bool| {
+        app.until(|event| match event {
+            CoreEvent::Saved { rows } if is(&rows) => Some(()),
+            _ => None,
+        });
+    };
+    let post_id = found[0].post_id.clone();
+    let listed = |rows: &[ActivityRow]| rows.iter().any(|row| row.post_id == post_id);
+    actions::load_saved();
+    saved(&|_| true);
+    actions::set_saved(post_id.clone(), true);
+    saved(&|rows| listed(rows));
+    actions::set_saved(post_id.clone(), false);
+    saved(&|rows| !listed(rows));
 }
 
 #[test]

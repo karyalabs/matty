@@ -282,10 +282,11 @@ async fn a_real_server_takes_a_message() {
         } => Some(result),
         _ => None,
     });
+    let word = "Zebracrossing".to_owned();
     actions::send_message(
         channel.id.clone(),
         String::new(),
-        String::new(),
+        word.clone(),
         vec![file_id],
     );
     // Its files show from the start.
@@ -304,6 +305,19 @@ async fn a_real_server_takes_a_message() {
         _ => None,
     });
     assert_eq!(std::fs::read_to_string(path).unwrap(), "Bring the plans.");
+    actions::search(word, 0, 0);
+    first(&events, |event| match event {
+        CoreEvent::Found { rows, .. } => rows.iter().any(|r| r.post_id == sent.id).then_some(()),
+        _ => None,
+    });
+    actions::set_saved(sent.id.clone(), true);
+    actions::load_saved();
+    first(&events, |event| match event {
+        CoreEvent::Saved { rows } => rows.iter().any(|r| r.post_id == sent.id).then_some(()),
+        _ => None,
+    });
+    actions::show_message(channel.id.clone(), sent.id.clone());
+    post(&events, |post| post.id == sent.id);
     actions::delete_message(sent.id);
 
     you::set_presence(Presence::Busy, None);

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use flutter_rust_bridge::frb;
-use matty_sync::{Command, ImageSize, Request};
+use matty_sync::{Command, ImageSize, Listing, Request};
 
 use super::rows::{ChannelRow, CoreEvent, EmojiChoice};
 use crate::frb_generated::StreamSink;
@@ -43,6 +43,37 @@ pub fn close_channel(channel_id: String) {
 /// Loads messages from before the oldest one of an open channel.
 pub fn load_older(channel_id: String) {
     session::send(Command::LoadOlder { channel_id });
+}
+
+/// Loads messages from after the newest one shown, when there are any.
+pub fn load_newer(channel_id: String) {
+    session::send(Command::LoadNewer { channel_id });
+}
+
+/// Makes an open channel's messages those around one of them. When that cannot
+/// be, `CoreEvent::NotShown` says so.
+pub fn show_message(channel_id: String, post_id: String) {
+    session::send(Command::LoadAround {
+        channel_id,
+        post_id,
+    });
+}
+
+/// Makes an open channel's messages its newest ones again.
+pub fn show_newest(channel_id: String) {
+    session::send(Command::LoadLatest { channel_id });
+}
+
+/// Searches the open team's messages and the user's direct ones. The answer
+/// is `CoreEvent::Found`. `utc_offset` is the phone's, in seconds, for terms
+/// such as `on:2026-12-24`.
+pub fn search(terms: String, page: u32, utc_offset: i32) {
+    session().search(terms, page, utc_offset);
+}
+
+/// Loads the messages the user saved, which arrive as `CoreEvent::Saved`.
+pub fn load_saved() {
+    session::send(Command::LoadListing(Listing::Saved));
 }
 
 /// Starts sending a thread's messages, and marks it read.

@@ -84,7 +84,12 @@ class const ChannelsTab({super.key}) extends StatefulWidget {
 
 class _ChannelsTabState extends State<ChannelsTab> {
   final _collapsed = <String>{};
-  String _filter = '';
+  String _written = '';
+  String get _filter => _written.toLowerCase();
+
+  void _search(String terms) {
+    if (terms.isNotEmpty) _push(context, SearchScreen(terms));
+  }
 
   bool _shows(ChannelSection section, ChannelRow row) => _filter.isEmpty
       // A closed category still shows what is unread, as in Mattermost.
@@ -107,7 +112,11 @@ class _ChannelsTabState extends State<ChannelsTab> {
         keyboardDismissBehavior: .onDrag,
         slivers: [
           SliverToBoxAdapter(
-            child: SearchBox('Search', onChanged: (text) => setState(() => _filter = text)),
+            child: SearchBox(
+              'Search',
+              onChanged: (text) => setState(() => _written = text),
+              onSearch: _search,
+            ),
           ),
           if (_filter.isEmpty && core.teams.isNotEmpty)
             SliverList.list(
@@ -125,7 +134,20 @@ class _ChannelsTabState extends State<ChannelsTab> {
                   note: core.drafts.isEmpty ? null : '${core.drafts.length}',
                   onTap: () => _push(context, const DraftsScreen()),
                 ),
+                HomeRow(
+                  icon: LucideIcons.bookmark,
+                  label: 'Saved',
+                  onTap: () => _push(context, const SavedScreen()),
+                ),
               ],
+            ),
+          if (_filter.isNotEmpty && core.teams.isNotEmpty)
+            SliverToBoxAdapter(
+              child: HomeRow(
+                icon: LucideIcons.search,
+                label: 'Search messages for “$_written”',
+                onTap: () => _search(_written),
+              ),
             ),
           if (core.teams.isEmpty)
             SliverFillRemaining(
@@ -374,7 +396,10 @@ class _MessagesTabState extends State<MessagesTab> {
       ),
       body: Column(
         children: [
-          SearchBox('Search people', onChanged: (text) => setState(() => _filter = text)),
+          SearchBox(
+            'Search people',
+            onChanged: (text) => setState(() => _filter = text.toLowerCase()),
+          ),
           Expanded(
             child: rows.isEmpty
                 ? EmptyNote(_filter.isEmpty ? 'No messages yet.' : 'Nobody here has that name.')
