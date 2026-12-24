@@ -226,7 +226,8 @@ pub struct Span {
     pub strike: bool,
     /// Code.
     pub code: bool,
-    /// Where a link goes.
+    /// Where a link goes, when it is a web page or an email. Other links are
+    /// only text.
     pub url: Option<String>,
     /// It names a person, a group or a channel.
     pub mention: bool,

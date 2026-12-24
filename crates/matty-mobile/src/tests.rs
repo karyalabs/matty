@@ -220,3 +220,30 @@ fn custom_emoji_arrive_with_their_pictures() {
         _ => None,
     });
 }
+
+#[test]
+fn only_web_and_email_links_can_be_tapped() {
+    let app = App::open();
+    let channel = app.channels().remove(0).id;
+    actions::open_channel(channel.clone());
+    app.posts(&channel, |posts| !posts.is_empty());
+    actions::send_message(
+        channel.clone(),
+        String::new(),
+        "[web](HTTPS://example.com) [mail](mailto:a@example.com) \
+         [call](tel:123) [app](otherapp://do) [file](file:///etc/hosts) end"
+            .into(),
+    );
+    let posts = app.posts(&channel, |posts| {
+        posts.last().is_some_and(|p| plain(p).ends_with("end"))
+    });
+    let RichBlock::Paragraph { spans } = &posts.last().unwrap().blocks[0] else {
+        panic!("a paragraph");
+    };
+    let tappable: Vec<_> = spans
+        .iter()
+        .filter(|span| span.url.is_some())
+        .map(|span| span.text.as_str())
+        .collect();
+    assert_eq!(tappable, ["web", "mail"]);
+}

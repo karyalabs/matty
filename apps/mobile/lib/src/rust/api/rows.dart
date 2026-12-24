@@ -496,7 +496,8 @@ class Span {
   /// Code.
   final bool code;
 
-  /// Where a link goes.
+  /// Where a link goes, when it is a web page or an email. Other links are
+  /// only text.
   final String? url;
 
   /// It names a person, a group or a channel.

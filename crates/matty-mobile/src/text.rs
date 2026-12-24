@@ -154,7 +154,7 @@ impl Reader<'_> {
                         self.walk(children, &s, out);
                         continue;
                     } else {
-                        s.url = Some(url.clone());
+                        s.url = openable(url);
                         self.walk(children, &s, out);
                         continue;
                     }
@@ -165,11 +165,21 @@ impl Reader<'_> {
                     } else {
                         alt.clone()
                     };
-                    s.url = Some(url.clone());
+                    s.url = openable(url);
                 }
                 Inline::SoftBreak | Inline::HardBreak => s.text = "\n".into(),
             }
             out.push(s);
         }
     }
+}
+
+/// `url` when a tap may open it: a web page or an email. Anyone can write a
+/// link, and other schemes can act inside other apps on the phone.
+fn openable(url: &str) -> Option<String> {
+    let (scheme, _) = url.split_once(':')?;
+    ["http", "https", "mailto"]
+        .iter()
+        .any(|safe| scheme.eq_ignore_ascii_case(safe))
+        .then(|| url.to_owned())
 }
