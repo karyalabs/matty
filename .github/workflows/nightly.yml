@@ -12,6 +12,8 @@ name: Nightly
 #   interactive desktop; the installer, then a smoke test on a fresh machine.
 # - integration: the live suites against every supported Mattermost.
 # - deny: new advisories.
+# - fork check: check.yml on GitHub's machines, as pull requests from forks
+#   run it. It fills the build cache they start from.
 on:
   schedule:
     - cron: "23 2 * * *"
@@ -376,8 +378,17 @@ jobs:
         with:
           command: check advisories bans licenses sources
 
+  fork-check:
+    name: fork check
+    uses: ./.github/workflows/check.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      hosted: true
+
   report:
-    needs: [linux, macos, macos-universal, linux-package, windows, windows-tray, windows-package, windows-install, integration, deny]
+    needs: [fork-check, linux, macos, macos-universal, linux-package, windows, windows-tray, windows-package, windows-install, integration, deny]
     if: failure()
     runs-on: ubuntu-latest
     timeout-minutes: 5
