@@ -127,6 +127,11 @@ ThemeData mattyTheme(ColorScheme colors) {
       backgroundColor: colors.surface,
       shape: const RoundedSuperellipseBorder(borderRadius: .vertical(top: .circular(20))),
     ),
+    listTileTheme: const ListTileThemeData(
+      contentPadding: .symmetric(horizontal: 16),
+      horizontalTitleGap: 12,
+      minLeadingWidth: 0,
+    ),
     inputDecorationTheme: InputDecorationThemeData(
       filled: true,
       fillColor: colors.surfaceContainer,

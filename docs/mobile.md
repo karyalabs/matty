@@ -176,6 +176,7 @@ Rules:
 | Signing in with a password, a code, the server's own page or a token; staying signed in; signing out | More than one account; choosing AD/LDAP next to email. HTTPS on Android: `rustls-platform-verifier` needs its Android setup first |
 | The user's status, availability, name and job title; light or dark | Changing the profile picture or password |
 | Teams, sections, channels, direct messages, with unread and mention counts | Remembering the team that was open |
+| Browsing, joining, creating and leaving channels; who is in one, adding people | Changing a channel's name or purpose, removing people, archiving; hiding what a guest may not do (the server refuses it) |
 | Direct messages' last message and who is online, starting a new one | Last messages the phone has never loaded, typing |
 | Messages as formatted blocks, the "New messages" line, older messages | |
 | Searching channels, people and messages, and opening a message where it is; saved messages | Files among what a search finds, and help with terms such as `from:` |

@@ -308,6 +308,8 @@ class _ConversationState extends State<Conversation> {
           Expanded(
             child: deleted
                 ? const EmptyNote('This thread was deleted.')
+                : _posts?.isEmpty ?? false
+                ? const EmptyNote('No messages yet.')
                 : center >= 0
                 ? _around(posts, center)
                 : Align(
