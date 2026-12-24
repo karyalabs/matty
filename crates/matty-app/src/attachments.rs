@@ -303,18 +303,19 @@ impl Upload {
                     let Some(image) = images.get_mut(index) else {
                         return;
                     };
-                    *image = match size {
-                        Some((width, height)) => image.clone().dimensions(width, height),
-                        None => icon_card(icon, image.name.clone(), UiTheme::read(cx))
-                            .caption(image.caption.clone().unwrap_or_default()),
-                    };
-                    // set_images fits the picture again. Keep a zoom or pan
-                    // the user made while its dimensions were being read.
-                    let (zoom, pan) = (state.zoom(), state.pan());
-                    state.set_images(images, index, cx);
-                    if zoom > 1. {
-                        state.set_zoom(zoom, cx);
-                        state.pan_by(pan, cx);
+                    match size {
+                        // In place, so a zoom or pan the user made while
+                        // the size was being read stays.
+                        Some((width, height)) => {
+                            *image = image.clone().dimensions(width, height);
+                            state.replace_images(images, cx);
+                        }
+                        // The card opens fitted, whatever was zoomed before.
+                        None => {
+                            *image = icon_card(icon, image.name.clone(), UiTheme::read(cx))
+                                .caption(image.caption.clone().unwrap_or_default());
+                            state.set_images(images, index, cx);
+                        }
                     }
                 })
                 .ok();
@@ -1645,6 +1646,99 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("tooltip-label").is_some());
+    }
+
+    /// A composer's tray with its lightbox drawn over the whole window.
+    struct TrayView {
+        tray: UploadTray,
+        lightbox: Entity<LightboxState>,
+        _preview: Option<gpui_kit::Subscription>,
+    }
+
+    impl gpui_kit::Render for TrayView {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            div().size_full().child(self.lightbox.clone())
+        }
+    }
+
+    /// A picture's size comes from its file after the lightbox has opened,
+    /// maybe after it is drawn and zoomed. What is on screen then stays:
+    /// the same zoom over the fitted size, and the same place. A large
+    /// photo zoomed in is often still below 100% of its own size.
+    #[gpui_kit::test]
+    fn a_size_that_arrives_late_keeps_the_zoom_and_place(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{AppContext as _, point, px, size};
+        cx.update(crate::test_support::init);
+        let mut bytes = Vec::new();
+        image::DynamicImage::new_luma8(2000, 1500)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let photo = png(&bytes);
+        let mut tray = UploadTray::new("t");
+        tray.add([UploadSource::Image(photo.clone())]);
+        let window = cx.add_window(|_, cx| TrayView {
+            tray,
+            lightbox: cx.new(|_| LightboxState::new([])),
+            _preview: None,
+        });
+        let view = window.root(cx).unwrap();
+        let lightbox = view.read_with(cx, |view, _| view.lightbox.clone());
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        };
+        cx.simulate_resize(size(px(1200.), px(800.)));
+
+        // The photo is decoded already, so the lightbox draws it while its
+        // size is still being read.
+        lightbox.update(&mut cx, |state, cx| {
+            let source = crate::decoded_images::source(&photo, crate::decoded_images::Fit::Full);
+            state.set_images([LightboxImage::new(source, "photo.png")], 0, cx);
+        });
+        draw(&mut cx);
+        cx.run_until_parked();
+        view.update(&mut cx, |view, cx| {
+            let lightbox = view.lightbox.clone();
+            view._preview = Some(view.tray.preview(0, &lightbox, |view| &view.tray, cx));
+        });
+        draw(&mut cx);
+        let width =
+            |state: &LightboxState| f32::from(state.drawn_size(0).expect("the photo").width);
+        let (zoomed, pan) = lightbox.update(&mut cx, |state, cx| {
+            let fitted = width(state);
+            state.zoom_in(cx);
+            state.zoom_in(cx);
+            state.zoom_in(cx);
+            state.pan_by(point(px(40.), px(-30.)), cx);
+            (width(state) / fitted, state.pan())
+        });
+        assert!(zoomed > 1.2, "{zoomed}");
+        assert_ne!(pan, point(px(0.), px(0.)));
+
+        // Now the size lands.
+        cx.run_until_parked();
+        draw(&mut cx);
+        lightbox.update(&mut cx, |state, cx| {
+            assert_eq!(
+                state.current().and_then(|image| image.size),
+                Some(size(px(2000.), px(1500.)))
+            );
+            let (after, place) = (width(state), state.pan());
+            state.reset_zoom(cx);
+            let after = after / width(state);
+            assert!((after - zoomed).abs() < 0.01, "{zoomed} became {after}");
+            assert_eq!(place, pan);
+        });
     }
 
     #[test]
