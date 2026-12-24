@@ -39,6 +39,7 @@ const _left = 'signed out';
 /// to draw, and any screen that reads this is drawn again when they change.
 class MattyCore extends ChangeNotifier {
   Stage stage = .starting;
+  bool _isDemo = false;
 
   /// The server ended the session, so the user has to sign in again.
   bool expired = false;
@@ -112,6 +113,7 @@ class MattyCore extends ChangeNotifier {
 
   /// Opens the made-up demo workspace.
   void openDemo() {
+    _isDemo = true;
     unawaited(_keychain.write(key: _accountKey, value: _demo));
     _listen(rust.openDemo());
   }
@@ -131,6 +133,7 @@ class MattyCore extends ChangeNotifier {
   }
 
   Future<void> _open(String account) async {
+    _isDemo = false;
     final (files, cache) = await _folders();
     _listen(rust.openAccount(account: account, files: files.path, cache: cache.path));
   }
@@ -153,8 +156,11 @@ class MattyCore extends ChangeNotifier {
   /// Ends the session and deletes what the phone has of the account.
   Future<void> signOut() async {
     // First, so closing the app before the server answers does not undo it.
-    final demo = await _keychain.read(key: _accountKey) == _demo;
-    await _keychain.write(key: _accountKey, value: demo ? null : _left);
+    try {
+      await _keychain.write(key: _accountKey, value: _isDemo ? null : _left);
+    } on PlatformException {
+      // Signing out goes on; the server ends the session either way.
+    }
     rust.signOut();
     await until(() => stage == .signedOut, const Duration(minutes: 1));
   }
