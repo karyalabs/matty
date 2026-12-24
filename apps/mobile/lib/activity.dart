@@ -31,7 +31,6 @@ class _ActivityTabState extends State<ActivityTab> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ColorScheme.of(context);
     final text = TextTheme.of(context);
     final rows = Core.of(context).activity.where(_filter.shows).toList();
     return Scaffold(
@@ -39,31 +38,8 @@ class _ActivityTabState extends State<ActivityTab> {
       body: Column(
         children: [
           Padding(
-            padding: const .fromLTRB(16, 4, 16, 12),
-            child: SizedBox(
-              width: .infinity,
-              child: CupertinoSlidingSegmentedControl<_Filter>(
-                groupValue: _filter,
-                backgroundColor: colors.surfaceContainer,
-                thumbColor: colors.surface,
-                onValueChanged: (filter) => setState(() => _filter = filter!),
-                children: {
-                  for (final filter in _Filter.values)
-                    filter: Container(
-                      constraints: const BoxConstraints(minHeight: 44),
-                      alignment: .center,
-                      child: Text(
-                        filter.label,
-                        maxLines: 1,
-                        overflow: .ellipsis,
-                        style: text.bodyMedium!.copyWith(
-                          fontWeight: filter == _filter ? .w600 : .w500,
-                        ),
-                      ),
-                    ),
-                },
-              ),
-            ),
+            padding: const .fromLTRB(16, 0, 16, 6),
+            child: _FilterBar(_filter, onChanged: (filter) => setState(() => _filter = filter)),
           ),
           const Divider(),
           Expanded(
@@ -76,6 +52,62 @@ class _ActivityTabState extends State<ActivityTab> {
                     separatorBuilder: (_, _) => const Divider(),
                     itemBuilder: (context, index) => ActivityTile(rows[index]),
                   ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// iOS's own segmented control at its own size, 32 high. The space around it
+/// takes taps too, so each choice is still 44 high to a finger.
+class const _FilterBar(final _Filter chosen, {required final ValueChanged<_Filter> onChanged})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    final style = TextTheme.of(context).bodySmall!;
+    final dark = colors.brightness == .dark;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Stack(
+        alignment: .center,
+        children: [
+          Positioned.fill(
+            child: Row(
+              crossAxisAlignment: .stretch,
+              children: [
+                for (final filter in _Filter.values)
+                  Expanded(
+                    child: Semantics(
+                      button: true,
+                      selected: filter == chosen,
+                      label: filter.label,
+                      child: GestureDetector(behavior: .opaque, onTap: () => onChanged(filter)),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          ExcludeSemantics(
+            child: SizedBox(
+              width: .infinity,
+              child: CupertinoSlidingSegmentedControl<_Filter>(
+                groupValue: chosen,
+                backgroundColor: colors.surfaceContainer,
+                thumbColor: dark ? colors.outlineVariant : colors.surface,
+                onValueChanged: (filter) => onChanged(filter!),
+                children: {
+                  for (final filter in _Filter.values)
+                    filter: Text(
+                      filter.label,
+                      maxLines: 1,
+                      overflow: .ellipsis,
+                      style: style.copyWith(fontWeight: filter == chosen ? .w600 : .w500),
+                    ),
+                },
+              ),
+            ),
           ),
         ],
       ),
