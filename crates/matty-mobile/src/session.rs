@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use matty_api::Client;
@@ -152,6 +153,7 @@ fn open(
             members: HashMap::new(),
             redraw: HashSet::new(),
         }),
+        leaving: AtomicBool::new(false),
         sync,
     });
     std::thread::Builder::new()
@@ -171,9 +173,12 @@ fn open(
                         _ => None,
                     });
                     if let Some(expired) = ended {
+                        let expired = expired && !session.leaving.load(Ordering::Relaxed);
                         end(&session);
                         // What an expired session leaves is there again after
                         // signing in, with the messages that were not sent.
+                        // The app deletes what this could not the next time it
+                        // starts.
                         if let Some(files) = files.as_ref().filter(|_| !expired) {
                             let _ = matty_sync::forget_account(&files.database, Some(&files.media));
                         }
@@ -212,9 +217,16 @@ pub struct Session {
     sync: SyncHandle,
     changes: async_channel::Receiver<ChangeSet>,
     state: Mutex<State>,
+    /// The user asked to sign out, so nothing is kept however it ends.
+    leaving: AtomicBool,
 }
 
 impl Session {
+    pub fn sign_out(&self) {
+        self.leaving.store(true, Ordering::Relaxed);
+        self.send(Command::SignOut);
+    }
+
     /// Hands the sync engine something to do.
     pub fn send(&self, command: impl Into<Command>) {
         self.sync.send(command);

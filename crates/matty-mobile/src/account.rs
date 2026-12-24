@@ -75,9 +75,13 @@ fn server_info(url: String, found: &ServerCapabilities) -> ServerInfo {
         login_label: if own { OWN_LOGIN } else { "AD/LDAP username" }.into(),
         browser,
         forgot_password: found.forgot_password.as_ref().filter(|_| own).map(|link| {
-            match link.as_str() {
-                "" => page("reset_password"),
-                link => link.to_owned(),
+            // Only a web page: the phone would open any app's link.
+            let web = link.starts_with("https://")
+                || (url.starts_with("http://") && link.starts_with("http://"));
+            if web {
+                link.clone()
+            } else {
+                page("reset_password")
             }
         }),
         sign_up: found.open_sign_up.then(|| page("signup_user_complete")),
@@ -380,6 +384,27 @@ mod tests {
             "me:pw@chat.example.com",
         ] {
             assert!(server_url(typed).is_err(), "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_forgotten_password_opens_a_web_page() {
+        let opens = |link: &str| {
+            let config = [
+                ("EnableSignInWithEmail", "true"),
+                ("ForgotPasswordLink", link),
+            ]
+            .map(|(key, value)| (key.to_owned(), value.into()));
+            let found = ServerCapabilities::from_old_format(&config.into(), &[].into()).unwrap();
+            let url = "https://chat.example.com".to_owned();
+            server_info(url, &found).forgot_password.unwrap()
+        };
+        assert_eq!(
+            opens("https://id.example.com/x"),
+            "https://id.example.com/x"
+        );
+        for link in ["", "tel:123", "http://id.example.com", "other-app://x"] {
+            assert_eq!(opens(link), "https://chat.example.com/reset_password");
         }
     }
 

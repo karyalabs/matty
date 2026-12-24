@@ -139,7 +139,9 @@ pub fn open_account(
 /// Ends the session here and on the server, and deletes what the phone has of
 /// the account. `CoreEvent::SignedOut` follows.
 pub fn sign_out() {
-    session::send(matty_sync::Command::SignOut);
+    if let Some(session) = session::current() {
+        session.sign_out();
+    }
 }
 
 /// The app is on screen again after a while: connects at once.

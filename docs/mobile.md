@@ -129,13 +129,15 @@ nowhere else (`MattyCore` in `lib/core.dart`), and gives it back to
 `open_account` the next time. One account is open at a time.
 
 - What the account has loaded is in `accounts/` in the app's own folder, and
-  pictures are in its cache. Signing out deletes both. When the server ends a
+  pictures are in its cache. Signing out drops the session first and then
+  deletes both, or finishes it the next time the app starts. When the server ends a
   session they stay, so signing in again is quick and drafts are kept.
 - GitLab, Google, SAML and the like sign in on the server's own page, in the
   phone's browser sheet. It uses the desktop app's way: the page opens
   `mattermost://…/login/desktop` with a token for this sign-in only. The sheet
-  catches that address on the iPhone. On Android the official app may ask to
-  open it too.
+  catches that address itself, so no other app can take the token. On Android
+  that needs a browser with Auth Tab (Chrome 137 or newer); do not register
+  the address in the manifest, where any app can claim it too.
 - After three failed tries to connect, a line above the tabs says so. What the
   phone has stays readable.
 

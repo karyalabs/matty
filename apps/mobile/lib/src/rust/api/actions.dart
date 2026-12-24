@@ -53,10 +53,7 @@ Future<void> sendMessage({
 /// Adds the user's reaction to a message, or takes it back. `name` is the
 /// emoji's Mattermost name, such as `heart`.
 Future<void> toggleReaction({required String postId, required String name}) =>
-    RustLib.instance.api.crateApiActionsToggleReaction(
-      postId: postId,
-      name: name,
-    );
+    RustLib.instance.api.crateApiActionsToggleReaction(postId: postId, name: name);
 
 /// Saves a message for later, or takes it off the saved ones.
 Future<void> setSaved({required String postId, required bool saved}) =>
@@ -64,10 +61,7 @@ Future<void> setSaved({required String postId, required bool saved}) =>
 
 /// Pins a message to its channel, or takes it off.
 Future<void> setPinned({required String postId, required bool pinned}) =>
-    RustLib.instance.api.crateApiActionsSetPinned(
-      postId: postId,
-      pinned: pinned,
-    );
+    RustLib.instance.api.crateApiActionsSetPinned(postId: postId, pinned: pinned);
 
 /// Marks a channel, or a reply's thread, unread from this message on.
 Future<void> markUnread({required String postId}) =>
@@ -75,21 +69,11 @@ Future<void> markUnread({required String postId}) =>
 
 /// Follows a thread, or stops following it.
 Future<void> followThread({required String rootId, required bool follow}) =>
-    RustLib.instance.api.crateApiActionsFollowThread(
-      rootId: rootId,
-      follow: follow,
-    );
+    RustLib.instance.api.crateApiActionsFollowThread(rootId: rootId, follow: follow);
 
 /// Keeps what the user has written so far. Empty text drops the draft.
-Future<void> saveDraft({
-  required String channelId,
-  required String rootId,
-  required String text,
-}) => RustLib.instance.api.crateApiActionsSaveDraft(
-  channelId: channelId,
-  rootId: rootId,
-  text: text,
-);
+Future<void> saveDraft({required String channelId, required String rootId, required String text}) =>
+    RustLib.instance.api.crateApiActionsSaveDraft(channelId: channelId, rootId: rootId, text: text);
 
 /// Asks for everyone the user can write to, who arrive as
 /// `CoreEvent::People`.
@@ -105,8 +89,7 @@ String linkTo({required String postId}) =>
     RustLib.instance.api.crateApiActionsLinkTo(postId: postId);
 
 /// Every emoji, the server's own first.
-List<EmojiChoice> emojiChoices() =>
-    RustLib.instance.api.crateApiActionsEmojiChoices();
+List<EmojiChoice> emojiChoices() => RustLib.instance.api.crateApiActionsEmojiChoices();
 
 /// Loads an attached image, which arrives as `CoreEvent::Image`.
 Future<void> loadImage({required String fileId}) =>

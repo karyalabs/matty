@@ -96,6 +96,16 @@ void main() {
     core.dispose();
     await start(tester);
     expect(find.byType(ServerScreen), findsOneWidget);
+
+    // The app closed before signing out was done.
+    core.dispose();
+    await tester.runAsync(
+      () => File('${folder.path}/accounts/left.sqlite').create(recursive: true),
+    );
+    FlutterSecureStorage.setMockInitialValues({'account': 'signed out'});
+    await start(tester);
+    expect(find.byType(ServerScreen), findsOneWidget);
+    expect(Directory('${folder.path}/accounts').existsSync(), isFalse);
     core.dispose();
   }, variant: const TargetPlatformVariant({.iOS, .android}));
 

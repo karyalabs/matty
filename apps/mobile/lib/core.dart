@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
@@ -30,6 +30,10 @@ const _keychain = FlutterSecureStorage(
 /// The saved account's name in the keychain, and what stands for the demo.
 const _accountKey = 'account';
 const _demo = 'demo';
+
+/// What takes the account's place while signing out. It stays until the next
+/// start, which deletes whatever is left.
+const _left = 'signed out';
 
 /// The latest of everything Rust sent. It decides nothing: rows arrive ready
 /// to draw, and any screen that reads this is drawn again when they change.
@@ -84,12 +88,22 @@ class MattyCore extends ChangeNotifier {
 
   /// Opens what was open last.
   Future<void> start() async {
-    final account = await _keychain.read(key: _accountKey);
+    String? account;
+    try {
+      account = await _keychain.read(key: _accountKey);
+    } on PlatformException {
+      // Android cannot read what it kept after some restores and updates.
+    }
     if (account == _demo) return openDemo();
     // iPhone keeps the keychain when an app is deleted. Whoever installs it
     // again expects to start over.
-    final files = await getApplicationSupportDirectory();
-    if (account != null && Directory('${files.path}/accounts').existsSync()) {
+    final (files, cache) = await _folders();
+    final accounts = Directory('${files.path}/accounts');
+    if (account == _left) {
+      for (final folder in [accounts, Directory('${cache.path}/media')]) {
+        if (folder.existsSync()) await folder.delete(recursive: true);
+      }
+    } else if (account != null && accounts.existsSync()) {
       return _open(account);
     }
     await _keychain.delete(key: _accountKey);
@@ -105,18 +119,24 @@ class MattyCore extends ChangeNotifier {
   /// Opens an account someone just signed in to. Done once there is something
   /// to show.
   Future<void> openAccount(String account) async {
-    await _keychain.write(key: _accountKey, value: account);
+    try {
+      await _keychain.write(key: _accountKey, value: account);
+    } on PlatformException {
+      failures.add(
+        'Your phone did not save the session. You will have to sign in again next time.',
+      );
+    }
     await _open(account);
     await until(() => sections.isNotEmpty || loaded, const Duration(seconds: 15));
   }
 
   Future<void> _open(String account) async {
-    final (files, cache) = await (
-      getApplicationSupportDirectory(),
-      getApplicationCacheDirectory(),
-    ).wait;
+    final (files, cache) = await _folders();
     _listen(rust.openAccount(account: account, files: files.path, cache: cache.path));
   }
+
+  static Future<(Directory, Directory)> _folders() =>
+      (getApplicationSupportDirectory(), getApplicationCacheDirectory()).wait;
 
   void _listen(Stream<CoreEvent> events) {
     _events?.cancel();
@@ -132,6 +152,9 @@ class MattyCore extends ChangeNotifier {
 
   /// Ends the session and deletes what the phone has of the account.
   Future<void> signOut() async {
+    // First, so closing the app before the server answers does not undo it.
+    final demo = await _keychain.read(key: _accountKey) == _demo;
+    await _keychain.write(key: _accountKey, value: demo ? null : _left);
     rust.signOut();
     await until(() => stage == .signedOut, const Duration(minutes: 1));
   }
@@ -190,7 +213,7 @@ class MattyCore extends ChangeNotifier {
         _forget();
         expired = event.expired;
         stage = .signedOut;
-        unawaited(_keychain.delete(key: _accountKey));
+        if (expired) unawaited(_keychain.delete(key: _accountKey));
       case CoreEvent_Connection():
         online = event.online;
         loaded = event.loaded;

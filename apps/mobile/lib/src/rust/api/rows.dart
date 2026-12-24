@@ -236,11 +236,7 @@ class ChannelSection {
   /// Its channels, in order.
   final List<ChannelRow> channels;
 
-  const ChannelSection({
-    required this.id,
-    required this.title,
-    required this.channels,
-  });
+  const ChannelSection({required this.id, required this.title, required this.channels});
 
   @override
   int get hashCode => id.hashCode ^ title.hashCode ^ channels.hashCode;
@@ -397,8 +393,7 @@ class DraftRow {
   });
 
   @override
-  int get hashCode =>
-      channel.hashCode ^ rootId.hashCode ^ text.hashCode ^ at.hashCode;
+  int get hashCode => channel.hashCode ^ rootId.hashCode ^ text.hashCode ^ at.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -423,11 +418,7 @@ class EmojiChoice {
   /// Words to find it by.
   final String words;
 
-  const EmojiChoice({
-    required this.name,
-    required this.emoji,
-    required this.words,
-  });
+  const EmojiChoice({required this.name, required this.emoji, required this.words});
 
   @override
   int get hashCode => name.hashCode ^ emoji.hashCode ^ words.hashCode;
@@ -464,8 +455,7 @@ class ImageTile {
   });
 
   @override
-  int get hashCode =>
-      fileId.hashCode ^ name.hashCode ^ width.hashCode ^ height.hashCode;
+  int get hashCode => fileId.hashCode ^ name.hashCode ^ width.hashCode ^ height.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -491,8 +481,7 @@ class Person {
 
   const Person({required this.id, required this.username, required this.name});
 
-  static Future<Person> default_() =>
-      RustLib.instance.api.crateApiRowsPersonDefault();
+  static Future<Person> default_() => RustLib.instance.api.crateApiRowsPersonDefault();
 
   @override
   int get hashCode => id.hashCode ^ username.hashCode ^ name.hashCode;
@@ -521,16 +510,10 @@ class PersonRow {
   /// Whether they are here, when known.
   final Presence? presence;
 
-  const PersonRow({
-    required this.id,
-    required this.username,
-    required this.name,
-    this.presence,
-  });
+  const PersonRow({required this.id, required this.username, required this.name, this.presence});
 
   @override
-  int get hashCode =>
-      id.hashCode ^ username.hashCode ^ name.hashCode ^ presence.hashCode;
+  int get hashCode => id.hashCode ^ username.hashCode ^ name.hashCode ^ presence.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -722,11 +705,7 @@ class ReactionChip {
 
   @override
   int get hashCode =>
-      name.hashCode ^
-      emoji.hashCode ^
-      custom.hashCode ^
-      count.hashCode ^
-      mine.hashCode;
+      name.hashCode ^ emoji.hashCode ^ custom.hashCode ^ count.hashCode ^ mine.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -839,8 +818,7 @@ class Span {
     this.customEmoji,
   });
 
-  static Future<Span> default_() =>
-      RustLib.instance.api.crateApiRowsSpanDefault();
+  static Future<Span> default_() => RustLib.instance.api.crateApiRowsSpanDefault();
 
   @override
   int get hashCode =>
@@ -892,8 +870,7 @@ class TeamTab {
   });
 
   @override
-  int get hashCode =>
-      id.hashCode ^ name.hashCode ^ unread.hashCode ^ mentions.hashCode;
+  int get hashCode => id.hashCode ^ name.hashCode ^ unread.hashCode ^ mentions.hashCode;
 
   @override
   bool operator ==(Object other) =>

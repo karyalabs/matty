@@ -32,13 +32,8 @@ Future<SignInAnswer> signIn({
 );
 
 /// Signs in with a personal access token.
-Future<SignInAnswer> signInWithToken({
-  required ServerInfo server,
-  required String token,
-}) => RustLib.instance.api.crateApiAccountSignInWithToken(
-  server: server,
-  token: token,
-);
+Future<SignInAnswer> signInWithToken({required ServerInfo server, required String token}) =>
+    RustLib.instance.api.crateApiAccountSignInWithToken(server: server, token: token);
 
 /// Where a sign-in on a web page starts.
 BrowserStart startBrowser({required ServerInfo server, required String id}) =>
@@ -63,11 +58,7 @@ Stream<CoreEvent> openAccount({
   required String account,
   required String files,
   required String cache,
-}) => RustLib.instance.api.crateApiAccountOpenAccount(
-  account: account,
-  files: files,
-  cache: cache,
-);
+}) => RustLib.instance.api.crateApiAccountOpenAccount(account: account, files: files, cache: cache);
 
 /// Ends the session here and on the server, and deletes what the phone has of
 /// the account. `CoreEvent::SignedOut` follows.
@@ -109,11 +100,7 @@ class BrowserStart {
   /// What `finish_browser` checks that address against.
   final String token;
 
-  const BrowserStart({
-    required this.url,
-    required this.scheme,
-    required this.token,
-  });
+  const BrowserStart({required this.url, required this.scheme, required this.token});
 
   @override
   int get hashCode => url.hashCode ^ scheme.hashCode ^ token.hashCode;
