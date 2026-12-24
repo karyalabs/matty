@@ -1440,6 +1440,34 @@ impl Engine {
                         sends.extend(channel_id);
                     }
                 }
+                // No server takes these in the demo.
+                Command::EditPost {
+                    post_id, message, ..
+                } if self.demo && !connected(self.session.as_ref()) => {
+                    if let Some(post) = posts::post(&tx, &post_id)? {
+                        let now = posts::now_ms();
+                        let post = Box::new(Post {
+                            message,
+                            edit_at: now,
+                            update_at: now,
+                            ..post
+                        });
+                        let me = self.me.as_deref();
+                        events::apply(&tx, WsEvent::PostEdited(post), me, dirty, &mut fetches)?;
+                    }
+                }
+                Command::DeletePost { post_id }
+                    if self.demo && !connected(self.session.as_ref()) =>
+                {
+                    if let Some(post) = posts::post(&tx, &post_id)? {
+                        let post = Box::new(Post {
+                            delete_at: posts::now_ms(),
+                            ..post
+                        });
+                        let me = self.me.as_deref();
+                        events::apply(&tx, WsEvent::PostDeleted(post), me, dirty, &mut fetches)?;
+                    }
+                }
                 Command::EditPost {
                     post_id,
                     message,

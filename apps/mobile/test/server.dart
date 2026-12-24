@@ -287,10 +287,43 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         200,
         {'channel_id': id, 'member_count': 3, 'pinnedpost_count': 0},
       ),
+      ('GET', ['users', 'me', 'teams', 'team', 'threads']) => (
+        200,
+        {'total': 0, 'total_unread_threads': 0, 'total_unread_mentions': 0, 'threads': <Object?>[]},
+      ),
+      // Refused once, to try again.
+      ('POST', ['posts'])
+          when (body! as Map<String, Object?>)['message'] == 'Refused' && !_refused =>
+        () {
+          _refused = true;
+          return refused(400, 'none', 'The server does not take this.');
+        }(),
       ('POST', ['posts']) => (201, _write(body! as Map<String, Object?>)),
+      ('PUT', ['posts', final id, 'patch']) => (
+        200,
+        _change(id, 'post_edited', {
+          'message': (body! as Map<String, Object?>)['message'],
+          'edit_at': DateTime.now().millisecondsSinceEpoch,
+        }),
+      ),
+      ('DELETE', ['posts', final id]) => () {
+        _change(id, 'post_deleted', {'delete_at': DateTime.now().millisecondsSinceEpoch});
+        _posts.removeWhere((post) => post['id'] == id || post['root_id'] == id);
+        return (200, done);
+      }(),
       ('POST' || 'PUT' || 'DELETE', _) => (200, done),
       _ => refused(404, 'none', 'Nothing here.'),
     };
+  }
+
+  bool _refused = false;
+
+  Map<String, Object?> _change(String id, String event, Map<String, Object?> changes) {
+    final post = _posts.firstWhere((post) => post['id'] == id)
+      ..addAll(changes)
+      ..['update_at'] = DateTime.now().millisecondsSinceEpoch;
+    _tell(event, {'post': jsonEncode(post)}, post['channel_id']! as String);
+    return post;
   }
 
   Map<String, Object?> _write(Map<String, Object?> sent) {

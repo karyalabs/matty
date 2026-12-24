@@ -86,16 +86,75 @@ class _ConversationState extends State<Conversation> {
 
   bool get _isThread => widget.rootId.isNotEmpty;
 
+  /// The message whose text is being changed, as it was before.
+  PostRow? _editing;
+
+  /// The new text is on its way to the server.
+  bool _saving = false;
+
+  /// There were messages once. A thread that has none after that was deleted.
+  bool _shown = false;
+
   late final MattyCore _core;
+  late final StreamSubscription<String> _failures;
+
+  List<PostRow>? get _posts =>
+      _isThread ? _core.threads[widget.rootId] : _core.channels[widget.channel.id];
 
   @override
   void initState() {
     super.initState();
     _core = Core.read(context);
+    // Something asked of the server failed. The new text stays, to try again.
+    _failures = _core.failures.stream.listen((_) {
+      if (_saving) setState(() => _saving = false);
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    Core.of(context);
+    final posts = _posts ?? const [];
+    _shown |= posts.isNotEmpty;
+    if (_editing case final old?) {
+      final now = posts.where((post) => post.id == old.id).firstOrNull;
+      if (now == null || _saving && now.source != old.source) _stopEditing();
+    }
+  }
+
+  void _stopEditing() {
+    _editing = null;
+    _saving = false;
+  }
+
+  void _saveEdit(String text) {
+    final post = _editing!;
+    if (text.trim() == post.source.trim()) return setState(_stopEditing);
+    rust.editMessage(postId: post.id, message: text);
+    setState(() => _saving = true);
+  }
+
+  Future<void> _delete(PostRow post) async {
+    final sure = await confirm(
+      context,
+      title: 'Delete message?',
+      text: switch (post) {
+        PostRow(failed: _?) || PostRow(sending: true) => 'It was not sent.',
+        PostRow(:final replies) when replies > 0 => 'Its replies are deleted too, for everyone.',
+        _ => 'It is deleted for everyone.',
+      },
+      action: 'Delete',
+    );
+    if (!sure) return;
+    await rust.deleteMessage(postId: post.id);
+    // The whole thread goes with its first message.
+    if (mounted && post.id == widget.rootId) Navigator.pop(context);
   }
 
   @override
   void dispose() {
+    _failures.cancel();
     _close(_core, widget.channel, widget.rootId);
     super.dispose();
   }
@@ -126,8 +185,8 @@ class _ConversationState extends State<Conversation> {
             1 => '1 member',
             final members => '$members members',
           };
-    final posts =
-        (_isThread ? core.threads[widget.rootId] : core.channels[widget.channel.id]) ?? const [];
+    final posts = _posts ?? const <PostRow>[];
+    final deleted = _isThread && _shown && posts.isEmpty;
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
@@ -168,38 +227,52 @@ class _ConversationState extends State<Conversation> {
       body: Column(
         children: [
           Expanded(
-            child: Align(
-              alignment: _isThread ? .topCenter : .bottomCenter,
-              // Reversed, so it opens at the newest message and stays there.
-              child: ListView.builder(
-                reverse: true,
-                shrinkWrap: true,
-                keyboardDismissBehavior: .onDrag,
-                padding: const .symmetric(vertical: 8),
-                itemCount: posts.length,
-                itemBuilder: (context, index) {
-                  final at = posts.length - 1 - index;
-                  if (at == 0) _loadOlder(posts.first);
-                  return _row(posts, at);
-                },
-              ),
-            ),
+            child: deleted
+                ? const EmptyNote('This thread was deleted.')
+                : Align(
+                    alignment: _isThread ? .topCenter : .bottomCenter,
+                    // Reversed, so it opens at the newest message and stays there.
+                    child: ListView.builder(
+                      reverse: true,
+                      shrinkWrap: true,
+                      keyboardDismissBehavior: .onDrag,
+                      padding: const .symmetric(vertical: 8),
+                      itemCount: posts.length,
+                      itemBuilder: (context, index) {
+                        final at = posts.length - 1 - index;
+                        if (at == 0) _loadOlder(posts.first);
+                        return _row(posts, at);
+                      },
+                    ),
+                  ),
           ),
           const OfflineNote(),
-          Composer(
-            draft: core.drafts
-                .where((d) => d.channel.id == channel.id && d.rootId == widget.rootId)
-                .firstOrNull
-                ?.text,
-            onLeave: (text) =>
-                rust.saveDraft(channelId: widget.channel.id, rootId: widget.rootId, text: text),
-            hint: _isThread ? 'Reply' : 'Message ${widget.channel.name}',
-            onSend: (message) => rust.sendMessage(
-              channelId: widget.channel.id,
-              rootId: widget.rootId,
-              message: message,
-            ),
-          ),
+          if (!deleted)
+            if (_editing case final editing?)
+              Composer(
+                key: ValueKey(editing.id),
+                draft: editing.source,
+                hint: 'Message',
+                onLeave: (_) {},
+                onSend: _saveEdit,
+                onCancelEdit: () => setState(_stopEditing),
+                busy: _saving,
+              )
+            else
+              Composer(
+                draft: core.drafts
+                    .where((d) => d.channel.id == channel.id && d.rootId == widget.rootId)
+                    .firstOrNull
+                    ?.text,
+                onLeave: (text) =>
+                    rust.saveDraft(channelId: widget.channel.id, rootId: widget.rootId, text: text),
+                hint: _isThread ? 'Reply' : 'Message ${widget.channel.name}',
+                onSend: (message) => rust.sendMessage(
+                  channelId: widget.channel.id,
+                  rootId: widget.rootId,
+                  message: message,
+                ),
+              ),
         ],
       ),
     );
@@ -225,6 +298,11 @@ class _ConversationState extends State<Conversation> {
           onOpenThread: _isThread
               ? null
               : () => openConversation(context, widget.channel, rootId: post.id),
+          onEdit: () => setState(() {
+            _stopEditing();
+            _editing = post;
+          }),
+          onDelete: () => _delete(post),
         ),
       ],
     );
@@ -242,6 +320,12 @@ class const Composer({
   /// Told what is written when the screen closes.
   required final ValueChanged<String> onLeave,
   required final ValueChanged<String> onSend,
+
+  /// Set while it changes a message that was sent already.
+  final VoidCallback? onCancelEdit,
+
+  /// What was written is on its way.
+  final bool busy = false,
 }) extends StatefulWidget {
   @override
   State<Composer> createState() => _ComposerState();
@@ -259,7 +343,8 @@ class _ComposerState extends State<Composer> {
 
   void _send() {
     widget.onSend(_text.text);
-    _text.clear();
+    // The new text of a message stays until the server has it.
+    if (widget.onCancelEdit == null) _text.clear();
   }
 
   @override
@@ -271,26 +356,49 @@ class _ComposerState extends State<Composer> {
       top: false,
       child: Padding(
         padding: const .fromLTRB(16, 8, 6, 8),
-        child: Row(
-          crossAxisAlignment: .end,
+        child: Column(
           children: [
-            Expanded(
-              child: TextField(
-                controller: _text,
-                minLines: 1,
-                maxLines: 6,
-                textCapitalization: .sentences,
-                enableInlinePrediction: true,
-                decoration: InputDecoration(hintText: widget.hint),
+            if (widget.onCancelEdit case final cancel?)
+              Row(
+                children: [
+                  Expanded(child: Text('Edit message', style: TextTheme.of(context).labelLarge)),
+                  IconButton(
+                    tooltip: 'Cancel',
+                    onPressed: cancel,
+                    icon: Icon(
+                      LucideIcons.x,
+                      size: 20,
+                      color: ColorScheme.of(context).onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
-            ),
-            ValueListenableBuilder(
-              valueListenable: _text,
-              builder: (context, value, _) => IconButton(
-                tooltip: 'Send',
-                onPressed: value.text.trim().isEmpty ? null : _send,
-                icon: const Icon(LucideIcons.arrowUp),
-              ),
+            Row(
+              crossAxisAlignment: .end,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _text,
+                    minLines: 1,
+                    maxLines: 6,
+                    autofocus: widget.onCancelEdit != null,
+                    readOnly: widget.busy,
+                    textCapitalization: .sentences,
+                    enableInlinePrediction: true,
+                    decoration: InputDecoration(hintText: widget.hint),
+                  ),
+                ),
+                ValueListenableBuilder(
+                  valueListenable: _text,
+                  builder: (context, value, _) => IconButton(
+                    tooltip: widget.onCancelEdit == null ? 'Send' : 'Save',
+                    onPressed: widget.busy || value.text.trim().isEmpty ? null : _send,
+                    icon: Icon(
+                      widget.onCancelEdit == null ? LucideIcons.arrowUp : LucideIcons.check,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),

@@ -153,6 +153,9 @@ fn open(
             followed: Followed::default(),
             custom_emoji: HashMap::new(),
             saved: HashSet::new(),
+            failed: HashMap::new(),
+            edit_limit: None,
+            is_admin: false,
             avatars_asked: HashSet::new(),
             presence: HashMap::new(),
             previews: HashMap::new(),
@@ -467,6 +470,12 @@ struct State {
     drafts: HashMap<(String, String), Arc<Draft>>,
     /// How many people are in each channel that was opened.
     members: HashMap<String, i64>,
+    /// Why messages were not sent, by channel and the message's id.
+    failed: HashMap<String, HashMap<String, String>>,
+    /// How long after sending a message its text can change, in milliseconds.
+    edit_limit: Option<i64>,
+    /// The user may delete what others wrote.
+    is_admin: bool,
     /// Open channels to draw again though their messages did not change.
     redraw: HashSet<String>,
 }
@@ -515,6 +524,7 @@ impl State {
         let mut activity = false;
         let mut names = false;
         let mut saved = false;
+        let mut rows = false;
         let mut drafts = false;
         let mut channels = std::mem::take(&mut self.redraw);
         let mut threads = HashSet::new();
@@ -591,7 +601,11 @@ impl State {
                 }
                 ChangeSet::Config(server) => {
                     self.me.has_statuses = server.custom_statuses;
+                    self.edit_limit = server
+                        .post_edit_time_limit
+                        .and_then(|seconds| i64::try_from(seconds.saturating_mul(1000)).ok());
                     home = true;
+                    rows = true;
                 }
                 ChangeSet::Presence(statuses) => {
                     for status in statuses.iter() {
@@ -674,6 +688,13 @@ impl State {
                     self.posts.insert(channel_id.clone(), posts);
                     channels.insert(channel_id);
                 }
+                ChangeSet::Outbox { channel_id, sends } => {
+                    let failed = sends.iter().filter_map(|send| {
+                        Some((send.pending_post_id.clone(), send.last_error.clone()?))
+                    });
+                    self.failed.insert(channel_id, failed.collect());
+                    rows = true;
+                }
                 ChangeSet::Thread { root_id, posts, .. } => {
                     self.threads.insert(root_id.clone(), posts);
                     threads.insert(root_id);
@@ -712,7 +733,7 @@ impl State {
             // A name or an emoji can be anywhere.
             home = true;
         }
-        if names || saved {
+        if names || saved || rows {
             channels = self.posts.keys().cloned().collect();
             threads = self.threads.keys().cloned().collect();
         }
@@ -907,6 +928,7 @@ impl State {
 
     /// Takes what the server says about the user.
     fn know_me(&mut self, user: &User) {
+        self.is_admin = user.roles.split(' ').any(|role| role == "system_admin");
         self.me = Me {
             id: user.id.clone(),
             username: user.username.clone(),
@@ -1051,12 +1073,19 @@ impl State {
     fn rows<'a>(&mut self, posts: impl Iterator<Item = &'a Post>, read_until: i64) -> Vec<PostRow> {
         let mut rows: Vec<PostRow> = Vec::new();
         let mut line_placed = false;
+        let now = jiff::Timestamp::now().as_millisecond();
         for post in posts.filter(|post| post.delete_at == 0) {
             self.ask_avatar(&post.user_id);
             let mine = post.user_id == self.me.id;
             let first_unread = !line_placed && !mine && post.create_at > read_until;
             line_placed |= first_unread;
             let system = post.kind.starts_with("system_");
+            let unsent = post.id == post.pending_post_id;
+            let failed = self
+                .failed
+                .get(&post.channel_id)
+                .and_then(|failed| failed.get(&post.id))
+                .cloned();
             let continues = !first_unread
                 && !system
                 && rows.last().is_some_and(|above| {
@@ -1076,7 +1105,15 @@ impl State {
                 continues,
                 first_unread,
                 edited: post.edit_at != 0,
-                sending: post.id == post.pending_post_id,
+                sending: unsent && failed.is_none(),
+                can_edit: mine
+                    && !unsent
+                    && !system
+                    && self
+                        .edit_limit
+                        .is_none_or(|limit| now - post.create_at < limit),
+                can_delete: !system && (mine || self.is_admin),
+                failed,
                 system,
                 saved: self.saved.contains(&post.id),
                 pinned: post.is_pinned,

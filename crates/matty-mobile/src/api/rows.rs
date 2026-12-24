@@ -338,6 +338,13 @@ pub struct PostRow {
     pub edited: bool,
     /// The server has not confirmed it yet.
     pub sending: bool,
+    /// Why it could not be sent. It stays on the phone until the user tries
+    /// again or deletes it.
+    pub failed: Option<String>,
+    /// The user may still change its text.
+    pub can_edit: bool,
+    /// The user may delete it.
+    pub can_delete: bool,
     /// Mattermost wrote it, such as "Ada joined the channel".
     pub system: bool,
     /// The user saved it.

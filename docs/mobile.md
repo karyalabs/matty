@@ -177,7 +177,7 @@ Rules:
 | Teams, sections, channels, direct messages, with unread and mention counts | Remembering the team that was open |
 | Direct messages' last message and who is online, starting a new one | Last messages the phone has never loaded, typing |
 | Messages as formatted blocks, the "New messages" line, older messages | Searching messages: Search finds channels and people |
-| Threads and following them, sending, drafts, any emoji as a reaction, saving, pinning, marking unread | Editing and deleting, attaching files |
+| Threads and following them, sending, drafts, any emoji as a reaction, saving, pinning, marking unread, editing, deleting, trying again what was not sent | Attaching files |
 | Activity: mentions of the user and followed threads with their newest reply | Older ones than the first page, mentions by keyword or group, opening a channel at the message |
 | Profile pictures, custom emoji, attached images | Other files, link previews, cards from integrations |
 | | Notifications, settings, translations |

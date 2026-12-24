@@ -13,8 +13,8 @@ use wiremock::{MockServer, Request, ResponseTemplate};
 
 use super::{TURN, first};
 use crate::api::account::{self, ServerAnswer, ServerInfo, SignInAnswer};
-use crate::api::rows::{ChannelRow, ClearAfter, CoreEvent, Me, Presence, Profile};
-use crate::api::you;
+use crate::api::rows::{ChannelRow, ClearAfter, CoreEvent, Me, PostRow, Presence, Profile};
+use crate::api::{actions, you};
 use crate::session;
 
 fn turn() -> MutexGuard<'static, ()> {
@@ -217,13 +217,30 @@ async fn a_real_server_takes_a_message() {
 
     let channel = channels.iter().find(|c| c.name == "Town Square").unwrap();
     let text = format!("Hello from the phone {}", me.id);
-    crate::api::actions::open_channel(channel.id.clone());
-    crate::api::actions::send_message(channel.id.clone(), String::new(), text.clone());
+    actions::open_channel(channel.id.clone());
+    actions::send_message(channel.id.clone(), String::new(), text.clone());
+    let post = |pick: &dyn Fn(&PostRow) -> bool| {
+        first(&events, |event| match event {
+            CoreEvent::Channel { posts, .. } => posts.into_iter().find(pick),
+            _ => None,
+        })
+    };
+    let sent = post(&|post| post.source == text && !post.sending);
+    assert!(sent.mine && sent.can_edit);
+    let edited = format!("{text}, edited");
+    actions::edit_message(sent.id.clone(), edited.clone());
+    post(&|post| post.id == sent.id && post.source == edited);
+    actions::delete_message(sent.id.clone());
+    // Longer than Mattermost takes.
+    actions::send_message(channel.id.clone(), String::new(), "a".repeat(20_000));
+    let failed = post(&|post| post.failed.is_some());
+    assert!(failed.can_delete && !failed.can_edit && !failed.sending);
+    actions::delete_message(failed.id.clone());
     first(&events, |event| match event {
-        CoreEvent::Channel { posts, .. } => {
-            let sent = posts.iter().find(|post| post.source == text)?;
-            (!sent.sending && sent.mine).then_some(())
-        }
+        CoreEvent::Channel { posts, .. } => posts
+            .iter()
+            .all(|post| post.id != sent.id && post.id != failed.id)
+            .then_some(()),
         _ => None,
     });
 

@@ -50,6 +50,21 @@ Future<void> sendMessage({
   message: message,
 );
 
+/// Changes a message's text. The row changes once the server has it.
+Future<void> editMessage({required String postId, required String message}) =>
+    RustLib.instance.api.crateApiActionsEditMessage(
+      postId: postId,
+      message: message,
+    );
+
+/// Deletes a message and its replies, or drops one that was not sent.
+Future<void> deleteMessage({required String postId}) =>
+    RustLib.instance.api.crateApiActionsDeleteMessage(postId: postId);
+
+/// Sends a message that failed again.
+Future<void> retryMessage({required String postId}) =>
+    RustLib.instance.api.crateApiActionsRetryMessage(postId: postId);
+
 /// Adds the user's reaction to a message, or takes it back. `name` is the
 /// emoji's Mattermost name, such as `heart`.
 Future<void> toggleReaction({required String postId, required String name}) =>

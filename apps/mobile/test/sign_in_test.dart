@@ -5,9 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_web_auth_2_platform_interface/flutter_web_auth_2_platform_interface.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:matty/conversation.dart';
 import 'package:matty/core.dart';
 import 'package:matty/home.dart';
 import 'package:matty/main.dart';
+import 'package:matty/message.dart';
 import 'package:matty/sign_in.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
@@ -27,7 +29,7 @@ void main() {
   Future<void> waitFor(WidgetTester tester, bool Function() ready) async {
     for (var tries = 0; !ready() && tries < 200; tries++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
     }
     expect(ready(), isTrue);
     await tester.pumpAndSettle();
@@ -125,6 +127,60 @@ void main() {
     core.dispose();
     await start(tester);
     await waitFor(tester, () => shows('Town Square'));
+    core.dispose();
+  }, variant: const TargetPlatformVariant({.iOS, .android}));
+
+  testWidgets('a message is tried again, edited and deleted', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+
+    await tester.enterText(find.byType(TextField), 'Refused');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await waitFor(tester, () => shows('Try again'));
+    expect(find.textContaining('Not sent. '), findsOneWidget);
+    await tester.tap(find.text('Try again'));
+    await waitFor(tester, () => !shows('Try again') && core.channels['town']!.last.canEdit);
+
+    Future<void> choose(Finder message, String action) async {
+      await tester.longPress(message);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+    }
+
+    // Someone else's message is not the user's to change.
+    await tester.longPress(find.byType(Message).last);
+    await tester.pumpAndSettle();
+    expect(find.text('Copy text'), findsOneWidget);
+    expect(find.text('Edit message'), findsNothing);
+    expect(find.text('Delete message'), findsNothing);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    // The list is drawn from the newest up.
+    Finder newest() => find.byType(Message).first;
+    await choose(newest(), 'Edit message');
+    await tester.enterText(find.byType(TextField), 'Never mind');
+    await tester.tap(find.byTooltip('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Never mind'), findsNothing);
+    await choose(newest(), 'Edit message');
+    expect(find.widgetWithText(TextField, 'Refused'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Accepted');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Save'));
+    await waitFor(tester, () => shows('Edited') && find.byTooltip('Save').evaluate().isEmpty);
+    expect(find.textContaining('Accepted', findRichText: true), findsOneWidget);
+
+    await choose(newest(), 'Delete message');
+    await tester.tap(find.text('Delete'));
+    await waitFor(tester, () => !shows('Edited'));
+    expect(find.textContaining('Accepted', findRichText: true), findsNothing);
     core.dispose();
   }, variant: const TargetPlatformVariant({.iOS, .android}));
 

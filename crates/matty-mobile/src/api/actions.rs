@@ -73,6 +73,27 @@ pub fn send_message(channel_id: String, root_id: String, message: String) {
     });
 }
 
+/// Changes a message's text. The row changes once the server has it.
+pub fn edit_message(post_id: String, message: String) {
+    session::send(Command::EditPost {
+        post_id,
+        message,
+        file_ids: None,
+    });
+}
+
+/// Deletes a message and its replies, or drops one that was not sent.
+pub fn delete_message(post_id: String) {
+    session::send(Command::DeletePost { post_id });
+}
+
+/// Sends a message that failed again.
+pub fn retry_message(post_id: String) {
+    session::send(Command::Retry {
+        pending_post_id: post_id,
+    });
+}
+
 /// Adds the user's reaction to a message, or takes it back. `name` is the
 /// emoji's Mattermost name, such as `heart`.
 pub fn toggle_reaction(post_id: String, name: String) {

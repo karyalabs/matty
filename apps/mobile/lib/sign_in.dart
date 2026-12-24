@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'core.dart';
 import 'form.dart';
+import 'parts.dart';
 import 'src/rust/api/account.dart' as rust;
 
 void _push(BuildContext context, Widget screen) =>
@@ -319,18 +320,13 @@ class _SignOutRowState extends State<SignOutRow> {
 
   Future<void> _signOut() async {
     final core = Core.read(context);
-    final sure = await showAdaptiveDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog.adaptive(
-        title: const Text('Sign out?'),
-        content: const Text('Drafts and messages that were not sent are deleted from this phone.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sign out')),
-        ],
-      ),
+    final sure = await confirm(
+      context,
+      title: 'Sign out?',
+      text: 'Drafts and messages that were not sent are deleted from this phone.',
+      action: 'Sign out',
     );
-    if (sure != true || !mounted) return;
+    if (!sure || !mounted) return;
     setState(() => _busy = true);
     await core.signOut();
     if (mounted) setState(() => _busy = false);

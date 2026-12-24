@@ -631,6 +631,16 @@ class PostRow {
   /// The server has not confirmed it yet.
   final bool sending;
 
+  /// Why it could not be sent. It stays on the phone until the user tries
+  /// again or deletes it.
+  final String? failed;
+
+  /// The user may still change its text.
+  final bool canEdit;
+
+  /// The user may delete it.
+  final bool canDelete;
+
   /// Mattermost wrote it, such as "Ada joined the channel".
   final bool system;
 
@@ -675,6 +685,9 @@ class PostRow {
     required this.firstUnread,
     required this.edited,
     required this.sending,
+    this.failed,
+    required this.canEdit,
+    required this.canDelete,
     required this.system,
     required this.saved,
     required this.pinned,
@@ -699,6 +712,9 @@ class PostRow {
       firstUnread.hashCode ^
       edited.hashCode ^
       sending.hashCode ^
+      failed.hashCode ^
+      canEdit.hashCode ^
+      canDelete.hashCode ^
       system.hashCode ^
       saved.hashCode ^
       pinned.hashCode ^
@@ -725,6 +741,9 @@ class PostRow {
           firstUnread == other.firstUnread &&
           edited == other.edited &&
           sending == other.sending &&
+          failed == other.failed &&
+          canEdit == other.canEdit &&
+          canDelete == other.canDelete &&
           system == other.system &&
           saved == other.saved &&
           pinned == other.pinned &&

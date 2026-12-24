@@ -20,6 +20,8 @@ class const Message(
 
   /// Null inside a thread, where there is nothing further to open.
   required final VoidCallback? onOpenThread,
+  required final VoidCallback onEdit,
+  required final VoidCallback onDelete,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -29,7 +31,13 @@ class const Message(
     return InkWell(
       onLongPress: () {
         HapticFeedback.mediumImpact();
-        showMessageMenu(context, post, onOpenThread: onOpenThread);
+        showMessageMenu(
+          context,
+          post,
+          onOpenThread: onOpenThread,
+          onEdit: onEdit,
+          onDelete: onDelete,
+        );
       },
       child: Opacity(
         opacity: post.sending ? .5 : 1,
@@ -80,6 +88,22 @@ class const Message(
                     for (final image in post.images) AttachedImage(image),
                     if (post.hasMore)
                       Text('Has an attachment that Matty can’t show here yet', style: quiet),
+                    if (post.failed case final reason?)
+                      Row(
+                        spacing: 8,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Not sent. $reason',
+                              style: text.bodySmall!.copyWith(color: colors.error),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => rust.retryMessage(postId: post.id),
+                            child: const Text('Try again'),
+                          ),
+                        ],
+                      ),
                     if (post.reactions.isNotEmpty)
                       Wrap(
                         spacing: 6,
@@ -423,6 +447,8 @@ Future<void> showMessageMenu(
   BuildContext screen,
   PostRow post, {
   required VoidCallback? onOpenThread,
+  required VoidCallback onEdit,
+  required VoidCallback onDelete,
 }) => showModalBottomSheet<void>(
   context: screen,
   isScrollControlled: true,
@@ -430,6 +456,7 @@ Future<void> showMessageMenu(
   sheetAnimationStyle: MediaQuery.reduceMotionOf(screen) ? .noAnimation : null,
   builder: (context) {
     final colors = ColorScheme.of(context);
+    final sent = !post.sending && post.failed == null;
     void close(VoidCallback then) {
       Navigator.pop(context);
       then();
@@ -454,71 +481,89 @@ Future<void> showMessageMenu(
                 shape: const StadiumBorder(),
               ),
             ),
-            Padding(
-              padding: const .fromLTRB(16, 6, 16, 12),
-              child: Row(
-                mainAxisAlignment: .spaceBetween,
-                children: [
-                  for (final (emoji, name) in _quick)
+            if (sent)
+              Padding(
+                padding: const .fromLTRB(16, 6, 16, 12),
+                child: Row(
+                  mainAxisAlignment: .spaceBetween,
+                  children: [
+                    for (final (emoji, name) in _quick)
+                      IconButton.filled(
+                        tooltip: 'React with $emoji',
+                        style: IconButton.styleFrom(
+                          backgroundColor: colors.surfaceContainer,
+                          fixedSize: const .square(48),
+                        ),
+                        onPressed: () =>
+                            close(() => rust.toggleReaction(postId: post.id, name: name)),
+                        icon: Text(
+                          emoji,
+                          textScaler: .noScaling,
+                          style: const TextStyle(fontSize: 24),
+                        ),
+                      ),
                     IconButton.filled(
-                      tooltip: 'React with $emoji',
+                      tooltip: 'More emoji',
                       style: IconButton.styleFrom(
                         backgroundColor: colors.surfaceContainer,
+                        foregroundColor: colors.onSurfaceVariant,
                         fixedSize: const .square(48),
                       ),
-                      onPressed: () =>
-                          close(() => rust.toggleReaction(postId: post.id, name: name)),
-                      icon: Text(
-                        emoji,
-                        textScaler: .noScaling,
-                        style: const TextStyle(fontSize: 24),
-                      ),
+                      onPressed: () => close(() async {
+                        final choice = await pickEmoji(screen);
+                        if (choice != null) {
+                          await rust.toggleReaction(postId: post.id, name: choice.name);
+                        }
+                      }),
+                      icon: const Icon(LucideIcons.smile),
                     ),
-                  IconButton.filled(
-                    tooltip: 'More emoji',
-                    style: IconButton.styleFrom(
-                      backgroundColor: colors.surfaceContainer,
-                      foregroundColor: colors.onSurfaceVariant,
-                      fixedSize: const .square(48),
-                    ),
-                    onPressed: () => close(() async {
-                      final choice = await pickEmoji(screen);
-                      if (choice != null) {
-                        await rust.toggleReaction(postId: post.id, name: choice.name);
-                      }
-                    }),
-                    icon: const Icon(LucideIcons.smile),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            const Divider(),
+            if (sent) const Divider(),
             for (final (icon, label, act) in [
-              if (onOpenThread != null) (LucideIcons.reply, 'Reply in thread', onOpenThread),
-              (
-                post.saved ? LucideIcons.bookmarkMinus : LucideIcons.bookmark,
-                post.saved ? 'Remove from saved' : 'Save message',
-                () => rust.setSaved(postId: post.id, saved: !post.saved),
-              ),
-              (LucideIcons.mail, 'Mark as unread', () => rust.markUnread(postId: post.id)),
+              if (post.failed != null)
+                (LucideIcons.rotateCw, 'Try again', () => rust.retryMessage(postId: post.id)),
+              if (sent && onOpenThread != null)
+                (LucideIcons.reply, 'Reply in thread', onOpenThread),
+              if (post.canEdit) (LucideIcons.pencil, 'Edit message', onEdit),
+              if (sent)
+                (
+                  post.saved ? LucideIcons.bookmarkMinus : LucideIcons.bookmark,
+                  post.saved ? 'Remove from saved' : 'Save message',
+                  () => rust.setSaved(postId: post.id, saved: !post.saved),
+                ),
+              if (sent)
+                (LucideIcons.mail, 'Mark as unread', () => rust.markUnread(postId: post.id)),
               if (post.source.isNotEmpty)
                 (LucideIcons.copy, 'Copy text', () => copy(post.source, 'Text copied')),
-              (
-                LucideIcons.link,
-                'Copy link',
-                () => copy(rust.linkTo(postId: post.id), 'Link copied'),
-              ),
-              (
-                post.pinned ? LucideIcons.pinOff : LucideIcons.pin,
-                post.pinned ? 'Unpin from channel' : 'Pin to channel',
-                () => rust.setPinned(postId: post.id, pinned: !post.pinned),
-              ),
+              if (sent)
+                (
+                  LucideIcons.link,
+                  'Copy link',
+                  () => copy(rust.linkTo(postId: post.id), 'Link copied'),
+                ),
+              if (sent)
+                (
+                  post.pinned ? LucideIcons.pinOff : LucideIcons.pin,
+                  post.pinned ? 'Unpin from channel' : 'Pin to channel',
+                  () => rust.setPinned(postId: post.id, pinned: !post.pinned),
+                ),
+              if (post.canDelete) (LucideIcons.trash2, 'Delete message', onDelete),
             ])
               ListTile(
                 minTileHeight: 52,
                 contentPadding: const .symmetric(horizontal: 20),
-                leading: Icon(icon, size: 22, color: colors.onSurfaceVariant),
-                title: Text(label, style: TextTheme.of(context).bodyLarge),
+                leading: Icon(
+                  icon,
+                  size: 22,
+                  color: act == onDelete ? colors.error : colors.onSurfaceVariant,
+                ),
+                title: Text(
+                  label,
+                  style: TextTheme.of(context).bodyLarge!
+                      .copyWith(color: act == onDelete ? colors.error : null),
+                ),
                 onTap: () => close(act),
               ),
           ],
