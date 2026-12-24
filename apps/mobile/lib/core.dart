@@ -102,6 +102,12 @@ class MattyCore extends ChangeNotifier {
   /// The threads of replies that a channel was asked to show, by reply.
   final inThread = <String, String>{};
 
+  /// Where links into Matty lead.
+  final linked = StreamController<CoreEvent_Linked>.broadcast();
+
+  /// How many screens show each channel or thread, by its id.
+  final screens = <String, int>{};
+
   /// Channels that could not show the message asked for.
   final notShown = StreamController<String>.broadcast();
 
@@ -359,6 +365,8 @@ class MattyCore extends ChangeNotifier {
         about[event.channelId] = event.about;
       case CoreEvent_Pinned():
         pinned[event.channelId] = event.rows;
+      case CoreEvent_Linked():
+        linked.add(event);
       case CoreEvent_InThread():
         inThread[event.postId] = event.rootId;
       case CoreEvent_Files():
@@ -562,6 +570,7 @@ class MattyCore extends ChangeNotifier {
     opened.close();
     failures.close();
     notShown.close();
+    linked.close();
     super.dispose();
   }
 }
@@ -592,4 +601,9 @@ class const Core({super.key, required MattyCore core, required super.child})
   /// The same, for code that runs once and need not hear of changes.
   static MattyCore read(BuildContext context) =>
       context.getInheritedWidgetOfExactType<Core>()!.notifier!;
+}
+
+extension ImageTileParts on ImageTile {
+  /// It is not one of the server's files.
+  bool get isOnWeb => fileId.contains('://');
 }

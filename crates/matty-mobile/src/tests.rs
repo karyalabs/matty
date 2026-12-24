@@ -4,8 +4,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
 use crate::api::rows::{
-    ActivityKind, ActivityRow, ChannelKind, ChannelRow, ClearAfter, CoreEvent, Me, PostRow,
-    Presence, Profile, RichBlock, Transfer,
+    ActivityKind, ActivityRow, ChannelKind, ChannelRow, ClearAfter, CoreEvent, LinkPlace, LinkStep,
+    Me, PostRow, Presence, Profile, RichBlock, Transfer,
 };
 use crate::api::{actions, you};
 use crate::session;
@@ -518,6 +518,32 @@ fn emoji_and_links() {
         link.starts_with("http") && link.ends_with("/pl/abc"),
         "{link}"
     );
+}
+
+#[test]
+fn links_lead_to_people_channels_and_messages() {
+    let app = App::open();
+    let channel = app.channels().remove(0);
+    let (name, id) = (channel.name, channel.id);
+    actions::open_channel(id.clone());
+    let post = app.posts(&id, |posts| !posts.is_empty()).remove(0).id;
+    let follow = |url: &str| {
+        let step = actions::follow_link(url.into());
+        assert!(matches!(step, LinkStep::Wait), "{url}: {step:?}");
+        app.until(|event| match event {
+            CoreEvent::Linked { url: found, place } if found == url => Some(place),
+            _ => None,
+        })
+    };
+    assert!(matches!(follow("matty://user/maya"),
+        LinkPlace::Person { person } if person.username == "maya"));
+    assert!(matches!(follow(&actions::link_to(post.clone())),
+        LinkPlace::Channel { channel, post_id } if channel.name == name && post_id == post));
+    let step = |url: &str| actions::follow_link(url.into());
+    assert!(matches!(step("https://example.com"), LinkStep::Outside));
+    assert!(matches!(step("matty://hashtag/launch"),
+        LinkStep::Search { terms } if terms == "#launch"));
+    assert!(matches!(step("matty://special/here"), LinkStep::Nothing));
 }
 
 #[test]

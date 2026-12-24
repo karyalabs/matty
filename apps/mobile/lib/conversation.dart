@@ -34,9 +34,17 @@ Future<void> openConversation(
   _opening = true;
   final core = Core.read(context);
   final isThread = rootId.isNotEmpty;
-  List<PostRow>? posts() => isThread ? core.threads[rootId] : core.channels[channel.id];
+  final id = isThread ? rootId : channel.id;
+  List<PostRow>? posts() => isThread ? core.threads[id] : core.channels[id];
+  final open = core.screens.update(id, (screens) => screens + 1, ifAbsent: () => 1);
   try {
-    unawaited(isThread ? rust.openThread(rootId: rootId) : rust.openChannel(channelId: channel.id));
+    if (open == 1) {
+      unawaited(isThread ? rust.openThread(rootId: id) : rust.openChannel(channelId: id));
+    } else {
+      // The screen that has it open keeps what it shows.
+      core.look();
+      await WidgetsBinding.instance.endOfFrame;
+    }
     await core.until(() => posts() != null, const Duration(milliseconds: 250));
     if (showing.isNotEmpty && !isThread) {
       bool there() => posts()?.any((post) => post.id == showing) ?? false;
@@ -68,7 +76,16 @@ Future<void> openConversation(
     final all = posts() ?? const <PostRow>[];
     final at = all.indexWhere((post) => post.id == showing);
     final first = (at < 0 ? all : all.take(at + 8)).toList().reversed.take(16).toList();
-    final files = [for (final post in first) ...post.images];
+    final files = [
+      for (final post in first) ...[
+        ...post.images,
+        ?switch (post.preview) {
+          Preview_Page(:final image) => image,
+          Preview_Picture(:final image) => image,
+          _ => null,
+        },
+      ],
+    ];
     bool loaded() =>
         first.every((post) => core.avatars.containsKey(post.userId)) &&
         files.map(core.image).every((bytes) => bytes != null);
@@ -93,7 +110,14 @@ Future<void> openConversation(
 }
 
 /// Forgets the messages here too, so that it opens next on what it has then.
+/// With another screen below that shows the same, they stay.
 void _close(MattyCore core, ChannelRow channel, String rootId) {
+  final id = rootId.isEmpty ? channel.id : rootId;
+  if (core.screens.remove(id) case final screens? when screens > 1) {
+    core.screens[id] = screens - 1;
+    if (core.away.contains(id)) rust.showNewest(channelId: id);
+    return;
+  }
   if (rootId.isEmpty) {
     core.channels.remove(channel.id);
     rust.closeChannel(channelId: channel.id);
@@ -146,13 +170,27 @@ class _ConversationState extends State<Conversation> {
   late final MattyCore _core;
   late final StreamSubscription<String> _failures;
 
-  List<PostRow>? get _posts =>
-      _isThread ? _core.threads[widget.rootId] : _core.channels[widget.channel.id];
+  List<PostRow>? _posts;
+
+  /// How many screens showed this conversation with this one. A link can open
+  /// another over it, at an older message.
+  late final int _level;
+  bool _covered = false;
+
+  /// Takes what there is to show now, but not while a screen above this one
+  /// has the channel elsewhere, nor until its newest messages are back.
+  void _look() {
+    final id = _isThread ? widget.rootId : widget.channel.id;
+    final covered = (_core.screens[id] ?? _level) > _level;
+    _covered = covered || _covered && _core.away.contains(id);
+    if (!_covered) _posts = _isThread ? _core.threads[id] : _core.channels[id];
+  }
 
   @override
   void initState() {
     super.initState();
     _core = Core.read(context);
+    _level = _core.screens[_isThread ? widget.rootId : widget.channel.id] ?? 1;
     if (_center != null) WidgetsBinding.instance.addPostFrameCallback((_) => _settle());
     // Something asked of the server failed. The new text stays, to try again.
     _failures = _core.failures.stream.listen((_) {
@@ -164,6 +202,7 @@ class _ConversationState extends State<Conversation> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     Core.of(context);
+    _look();
     final posts = _posts ?? const [];
     _shown |= posts.isNotEmpty;
     if (_editing case final old?) {

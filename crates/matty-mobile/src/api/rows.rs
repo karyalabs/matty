@@ -75,6 +75,13 @@ pub enum CoreEvent {
         /// The thread's first message.
         root_id: String,
     },
+    /// What a link `follow_link` was given leads to.
+    Linked {
+        /// The link.
+        url: String,
+        /// Where it goes.
+        place: LinkPlace,
+    },
     /// What `search` found.
     Found {
         /// What was searched for.
@@ -526,6 +533,8 @@ pub struct PostRow {
     pub files: Vec<FileRow>,
     /// What an integration attached.
     pub cards: Vec<Card>,
+    /// What its first link leads to.
+    pub preview: Option<Preview>,
     /// How many replies its thread has.
     pub replies: i32,
     /// When the newest of them was written, in milliseconds since 1970, or 0.
@@ -590,8 +599,8 @@ pub struct Span {
     pub strike: bool,
     /// Code.
     pub code: bool,
-    /// Where a link goes, when it is a web page or an email. Other links are
-    /// only text.
+    /// What `follow_link` takes: a web page, an email, or the person, channel
+    /// or hashtag it names. Other links are only text.
     pub url: Option<String>,
     /// It names a person, a group or a channel.
     pub mention: bool,
@@ -617,10 +626,10 @@ pub struct ReactionChip {
     pub mine: bool,
 }
 
-/// An attached image, before its picture is loaded.
+/// An attached image, or one on the web, before its picture is loaded.
 #[derive(Clone, Debug)]
 pub struct ImageTile {
-    /// What `load_image` takes.
+    /// What `load_image` takes: a file's id, or the address of one on the web.
     pub file_id: String,
     /// The file's name.
     pub name: String,
@@ -683,6 +692,91 @@ pub struct Card {
     pub fields: Vec<CardField>,
     /// The small line at its end, or empty.
     pub footer: String,
+    /// Its picture.
+    pub image: Option<ImageTile>,
+}
+
+/// What a message's first link leads to, shown under its text.
+#[derive(Clone, Debug)]
+pub enum Preview {
+    /// A web page.
+    Page {
+        /// Its address.
+        url: String,
+        /// The site's name, or empty.
+        site: String,
+        /// Its title, or the address of a page without one.
+        title: String,
+        /// What it says about itself, or empty.
+        text: String,
+        /// Its picture.
+        image: Option<ImageTile>,
+    },
+    /// A picture on the web.
+    Picture {
+        /// The picture.
+        image: ImageTile,
+    },
+    /// Another message.
+    Quote {
+        /// Its link.
+        url: String,
+        /// Who wrote it. Empty until the phone knows their name.
+        author: String,
+        /// Its channel, or empty for a direct or group message.
+        channel: String,
+        /// When it was written, in milliseconds since 1970.
+        at: i64,
+        /// Its text, on one line.
+        spans: Vec<Span>,
+        /// How many files are with it.
+        files: i32,
+    },
+}
+
+/// What to do with a link someone tapped.
+#[derive(Clone, Debug)]
+pub enum LinkStep {
+    /// Open it outside Matty.
+    Outside,
+    /// Search for a hashtag.
+    Search {
+        /// What to search for.
+        terms: String,
+    },
+    /// Wait for `CoreEvent::Linked`.
+    Wait,
+    /// Nothing.
+    Nothing,
+}
+
+/// Where a link into Matty goes.
+#[derive(Clone, Debug)]
+pub enum LinkPlace {
+    /// A conversation.
+    Channel {
+        /// The channel.
+        channel: ChannelRow,
+        /// The message to show, or empty.
+        post_id: String,
+    },
+    /// A channel the user can join.
+    Join {
+        /// The channel.
+        channel: ChannelRow,
+        /// The message to show after that, or empty.
+        post_id: String,
+    },
+    /// Someone.
+    Person {
+        /// The person.
+        person: PersonRow,
+    },
+    /// Nowhere the user can go.
+    Nowhere {
+        /// Why.
+        reason: String,
+    },
 }
 
 /// A fact on a card, such as "Status" and "Done".

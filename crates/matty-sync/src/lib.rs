@@ -19,6 +19,7 @@ mod download;
 mod engine;
 mod events;
 pub mod io;
+pub mod links;
 mod load;
 mod muted;
 #[cfg(not(target_family = "wasm"))]

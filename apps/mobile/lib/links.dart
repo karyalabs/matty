@@ -1,0 +1,223 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'conversation.dart';
+import 'core.dart';
+import 'dates.dart';
+import 'files.dart';
+import 'lists.dart';
+import 'message.dart';
+import 'parts.dart';
+import 'src/rust/api/actions.dart' as rust;
+import 'src/rust/api/rows.dart';
+
+/// Goes where a link leads: to a message, a channel or a person here, or else
+/// to the browser.
+Future<void> followLink(BuildContext context, String url) async {
+  switch (rust.followLink(url: url)) {
+    case LinkStep_Nothing():
+      break;
+    case LinkStep_Outside():
+      if (Uri.tryParse(url) case final uri?) {
+        await launchUrl(uri, mode: .externalApplication);
+      }
+    case LinkStep_Search(:final terms):
+      await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SearchScreen(terms)));
+    case LinkStep_Wait():
+      final core = Core.read(context);
+      LinkPlace? place;
+      final linked = core.linked.stream.listen((event) {
+        if (event.url == url) place = event.place;
+        core.look();
+      });
+      await core.until(() => place != null, const Duration(seconds: 10));
+      await linked.cancel();
+      if (context.mounted) await _go(context, place);
+  }
+}
+
+Future<void> _go(BuildContext context, LinkPlace? place) async {
+  final core = Core.read(context);
+  switch (place) {
+    case null:
+      core.failures.add('The server did not answer. Try again.');
+    case LinkPlace_Nowhere(:final reason):
+      core.failures.add(reason);
+    case LinkPlace_Person(:final person):
+      await showPerson(context, person);
+    case LinkPlace_Channel(:final channel, :final postId):
+      await openConversation(context, channel, showing: postId);
+    case LinkPlace_Join(:final channel, :final postId):
+      final sure = await confirm(
+        context,
+        title: 'Join ${channel.name}?',
+        text: 'You are not in this channel yet.',
+        action: 'Join',
+        danger: false,
+      );
+      if (!sure) return;
+      ChannelRow? joined;
+      final opened = core.opened.stream.listen((row) {
+        if (row.id == channel.id) joined = row;
+        core.look();
+      });
+      await rust.joinChannel(channelId: channel.id);
+      await core.until(() => joined != null, const Duration(seconds: 10));
+      await opened.cancel();
+      if (joined case final joined? when context.mounted) {
+        await openConversation(context, joined, showing: postId);
+      }
+  }
+}
+
+/// What a message's first link leads to, under its text.
+class const LinkPreview(final Preview preview, {super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => switch (preview) {
+    Preview_Picture(:final image) => AttachedImage(
+      image,
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => ImageScreen([image], 0)),
+      ),
+    ),
+    final Preview_Page page => _page(context, page),
+    final Preview_Quote quote => _quote(context, quote),
+  };
+
+  Widget _page(BuildContext context, Preview_Page page) {
+    final colors = ColorScheme.of(context);
+    final text = TextTheme.of(context);
+    final image = page.image;
+    final picture = image == null
+        ? null
+        : switch (Core.of(context).image(image)) {
+            null => null,
+            final bytes => Image.memory(
+              bytes,
+              fit: .cover,
+              cacheWidth: 960,
+              excludeFromSemantics: true,
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            ),
+          };
+    // A logo stays small, beside the text.
+    final isWide = image != null && image.width >= 300 && image.width >= image.height * 1.3;
+    return _Box(
+      isLink: true,
+      onTap: () => followLink(context, page.url),
+      child: Column(
+        crossAxisAlignment: .stretch,
+        children: [
+          Padding(
+            padding: const .all(12),
+            child: Row(
+              crossAxisAlignment: .start,
+              spacing: 12,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: .start,
+                    spacing: 2,
+                    children: [
+                      if (page.site.isNotEmpty)
+                        Text(
+                          page.site,
+                          maxLines: 1,
+                          overflow: .ellipsis,
+                          style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
+                        ),
+                      Text(
+                        page.title,
+                        maxLines: 2,
+                        overflow: .ellipsis,
+                        style: text.labelLarge!.copyWith(color: colors.primary),
+                      ),
+                      if (page.text.isNotEmpty)
+                        Text(page.text, maxLines: 3, overflow: .ellipsis, style: text.bodyMedium),
+                    ],
+                  ),
+                ),
+                if (image != null && !isWide)
+                  ClipRSuperellipse(
+                    borderRadius: const .all(.circular(8)),
+                    child: ColoredBox(
+                      color: colors.surfaceContainer,
+                      child: SizedBox.square(dimension: 56, child: picture),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (isWide)
+            AspectRatio(
+              aspectRatio: (image.width / image.height).clamp(1.6, 4),
+              child: ColoredBox(color: colors.surfaceContainer, child: picture),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _quote(BuildContext context, Preview_Quote quote) {
+    final text = TextTheme.of(context);
+    final quiet = text.bodySmall!.copyWith(color: ColorScheme.of(context).onSurfaceVariant);
+    final time = Moment(quote.at).short(context);
+    return _Box(
+      isLink: false,
+      onTap: () => followLink(context, quote.url),
+      child: Padding(
+        padding: const .all(12),
+        child: Column(
+          crossAxisAlignment: .start,
+          spacing: 2,
+          children: [
+            Text(
+              quote.author.isEmpty ? 'Someone' : quote.author,
+              maxLines: 1,
+              overflow: .ellipsis,
+              style: text.labelLarge,
+            ),
+            if (quote.spans.isNotEmpty)
+              DefaultTextStyle.merge(
+                style: text.bodyMedium,
+                child: SpanText(quote.spans, maxLines: 5),
+              ),
+            if (quote.files > 0) Text(quote.files == 1 ? '1 file' : '${quote.files} files'),
+            Text(quote.channel.isEmpty ? time : '${quote.channel} · $time', style: quiet),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class const _Box({
+  required final bool isLink,
+  required final VoidCallback onTap,
+  required final Widget child,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const .only(top: 8, bottom: 4),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 420),
+      child: Semantics(
+        container: true,
+        link: isLink,
+        button: !isLink,
+        child: Material(
+          type: .transparency,
+          clipBehavior: .antiAlias,
+          shape: RoundedSuperellipseBorder(
+            side: BorderSide(color: ColorScheme.of(context).outlineVariant),
+            borderRadius: const .all(.circular(10)),
+          ),
+          child: InkWell(onTap: onTap, child: child),
+        ),
+      ),
+    ),
+  );
+}

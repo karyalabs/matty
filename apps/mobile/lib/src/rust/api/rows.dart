@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Why something is in Activity.
 enum ActivityKind {
@@ -144,6 +144,9 @@ class Card {
   /// The small line at its end, or empty.
   final String footer;
 
+  /// Its picture.
+  final ImageTile? image;
+
   const Card({
     this.color,
     required this.above,
@@ -153,6 +156,7 @@ class Card {
     required this.text,
     required this.fields,
     required this.footer,
+    this.image,
   });
 
   @override
@@ -164,7 +168,8 @@ class Card {
       link.hashCode ^
       text.hashCode ^
       fields.hashCode ^
-      footer.hashCode;
+      footer.hashCode ^
+      image.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -178,7 +183,8 @@ class Card {
           link == other.link &&
           text == other.text &&
           fields == other.fields &&
-          footer == other.footer;
+          footer == other.footer &&
+          image == other.image;
 }
 
 /// A fact on a card, such as "Status" and "Done".
@@ -543,6 +549,15 @@ sealed class CoreEvent with _$CoreEvent {
     required String rootId,
   }) = CoreEvent_InThread;
 
+  /// What a link `follow_link` was given leads to.
+  const factory CoreEvent.linked({
+    /// The link.
+    required String url,
+
+    /// Where it goes.
+    required LinkPlace place,
+  }) = CoreEvent_Linked;
+
   /// What `search` found.
   const factory CoreEvent.found({
     /// What was searched for.
@@ -858,9 +873,9 @@ class FoundFile {
           at == other.at;
 }
 
-/// An attached image, before its picture is loaded.
+/// An attached image, or one on the web, before its picture is loaded.
 class ImageTile {
-  /// What `load_image` takes.
+  /// What `load_image` takes: a file's id, or the address of one on the web.
   final String fileId;
 
   /// The file's name.
@@ -901,6 +916,61 @@ class ImageTile {
           width == other.width &&
           height == other.height &&
           animated == other.animated;
+}
+
+@freezed
+sealed class LinkPlace with _$LinkPlace {
+  const LinkPlace._();
+
+  /// A conversation.
+  const factory LinkPlace.channel({
+    /// The channel.
+    required ChannelRow channel,
+
+    /// The message to show, or empty.
+    required String postId,
+  }) = LinkPlace_Channel;
+
+  /// A channel the user can join.
+  const factory LinkPlace.join({
+    /// The channel.
+    required ChannelRow channel,
+
+    /// The message to show after that, or empty.
+    required String postId,
+  }) = LinkPlace_Join;
+
+  /// Someone.
+  const factory LinkPlace.person({
+    /// The person.
+    required PersonRow person,
+  }) = LinkPlace_Person;
+
+  /// Nowhere the user can go.
+  const factory LinkPlace.nowhere({
+    /// Why.
+    required String reason,
+  }) = LinkPlace_Nowhere;
+}
+
+@freezed
+sealed class LinkStep with _$LinkStep {
+  const LinkStep._();
+
+  /// Open it outside Matty.
+  const factory LinkStep.outside() = LinkStep_Outside;
+
+  /// Search for a hashtag.
+  const factory LinkStep.search({
+    /// What to search for.
+    required String terms,
+  }) = LinkStep_Search;
+
+  /// Wait for `CoreEvent::Linked`.
+  const factory LinkStep.wait() = LinkStep_Wait;
+
+  /// Nothing.
+  const factory LinkStep.nothing() = LinkStep_Nothing;
 }
 
 /// The signed-in user.
@@ -1096,6 +1166,9 @@ class PostRow {
   /// What an integration attached.
   final List<Card> cards;
 
+  /// What its first link leads to.
+  final Preview? preview;
+
   /// How many replies its thread has.
   final int replies;
 
@@ -1125,6 +1198,7 @@ class PostRow {
     required this.images,
     required this.files,
     required this.cards,
+    this.preview,
     required this.replies,
     required this.lastReplyAt,
   });
@@ -1153,6 +1227,7 @@ class PostRow {
       images.hashCode ^
       files.hashCode ^
       cards.hashCode ^
+      preview.hashCode ^
       replies.hashCode ^
       lastReplyAt.hashCode;
 
@@ -1183,6 +1258,7 @@ class PostRow {
           images == other.images &&
           files == other.files &&
           cards == other.cards &&
+          preview == other.preview &&
           replies == other.replies &&
           lastReplyAt == other.lastReplyAt;
 }
@@ -1200,6 +1276,56 @@ enum Presence {
 
   /// Not here.
   offline,
+}
+
+@freezed
+sealed class Preview with _$Preview {
+  const Preview._();
+
+  /// A web page.
+  const factory Preview.page({
+    /// Its address.
+    required String url,
+
+    /// The site's name, or empty.
+    required String site,
+
+    /// Its title, or the address of a page without one.
+    required String title,
+
+    /// What it says about itself, or empty.
+    required String text,
+
+    /// Its picture.
+    ImageTile? image,
+  }) = Preview_Page;
+
+  /// A picture on the web.
+  const factory Preview.picture({
+    /// The picture.
+    required ImageTile image,
+  }) = Preview_Picture;
+
+  /// Another message.
+  const factory Preview.quote({
+    /// Its link.
+    required String url,
+
+    /// Who wrote it. Empty until the phone knows their name.
+    required String author,
+
+    /// Its channel, or empty for a direct or group message.
+    required String channel,
+
+    /// When it was written, in milliseconds since 1970.
+    required PlatformInt64 at,
+
+    /// Its text, on one line.
+    required List<Span> spans,
+
+    /// How many files are with it.
+    required int files,
+  }) = Preview_Quote;
 }
 
 /// What users can change about themselves.
@@ -1362,8 +1488,8 @@ class Span {
   /// Code.
   final bool code;
 
-  /// Where a link goes, when it is a web page or an email. Other links are
-  /// only text.
+  /// What `follow_link` takes: a web page, an email, or the person, channel
+  /// or hashtag it names. Other links are only text.
   final String? url;
 
   /// It names a person, a group or a channel.

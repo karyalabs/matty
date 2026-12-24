@@ -647,44 +647,6 @@ class _MembersScreenState extends State<MembersScreen> with _Waits {
     );
   }
 
-  /// What can be done with someone in the channel.
-  Future<void> _show(PersonRow person) => showModalBottomSheet<void>(
-    context: context,
-    useSafeArea: true,
-    isScrollControlled: true,
-    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-    builder: (sheet) => SafeArea(
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: .min,
-          children: [
-            const SheetHandle(),
-            PersonTile(person),
-            const Divider(),
-            SheetAction(
-              LucideIcons.messageCircle,
-              'Message',
-              onTap: () {
-                Navigator.pop(sheet);
-                messagePerson(context, person.id);
-              },
-            ),
-            if (Core.read(context).about[widget.channel.id]?.canRemove ?? false)
-              SheetAction(
-                LucideIcons.userMinus,
-                'Remove from channel',
-                danger: true,
-                onTap: () {
-                  Navigator.pop(sheet);
-                  _remove(person);
-                },
-              ),
-          ],
-        ),
-      ),
-    ),
-  );
-
   Future<void> _remove(PersonRow person) async {
     final channel = Core.read(context).latest(widget.channel);
     final sure = await confirm(
@@ -719,7 +681,15 @@ class _MembersScreenState extends State<MembersScreen> with _Waits {
       onFilter: (text) => setState(() => _filter = text),
       row: (person) => PersonTile(
         person,
-        onTap: person.id == Core.read(context).me?.id ? null : () => _show(person),
+        onTap: person.id == Core.read(context).me?.id
+            ? null
+            : () => showPerson(
+                context,
+                person,
+                onRemove: (Core.read(context).about[widget.channel.id]?.canRemove ?? false)
+                    ? () => _remove(person)
+                    : null,
+              ),
       ),
     ),
   );

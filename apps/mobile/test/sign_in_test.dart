@@ -17,6 +17,8 @@ import 'package:matty/message.dart';
 import 'package:matty/sign_in.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
+import 'package:url_launcher_platform_interface/link.dart';
+import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 import 'rust.dart';
 import 'server.dart';
@@ -340,6 +342,94 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('links lead to pages, people, channels and messages', (tester) async {
+    final opened = <String>[];
+    UrlLauncherPlatform.instance = _Launcher(opened.add);
+    await begin(tester);
+    const page = 'https://example.com/launch';
+    server
+      ..say(
+        'bea',
+        'design',
+        'Read $page first.',
+        embeds: [
+          {
+            'type': 'opengraph',
+            'url': page,
+            'data': {'title': 'How we launch', 'site_name': 'Example', 'description': 'In steps.'},
+          },
+        ],
+      )
+      ..say('bea', 'design', 'Ask @cyd over in ~lunch, not @nobody.')
+      ..say(
+        'bea',
+        'design',
+        'As I [said before](${server.linkTo('note60')}).',
+        embeds: [server.quote('note60')],
+      )
+      ..say('cyd', 'hiring', 'See [this one](${server.linkTo('note60')}).');
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => shows('How we launch'));
+
+    await tester.tap(find.text('How we launch'));
+    await tester.tapOnText(find.textRange.ofSubstring(page));
+    await waitFor(tester, () => opened.length == 2);
+    expect(opened, [page, page]);
+
+    await tester.tapOnText(find.textRange.ofSubstring('@cyd'));
+    await waitFor(tester, () => shows('Message'));
+    expect(shows('Cyd Moreau'), isTrue);
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+
+    await tester.tapOnText(find.textRange.ofSubstring('@nobody'));
+    await waitFor(tester, () => shows('No one on this server has that username.'));
+
+    // The message it quotes opens where it was written.
+    expect(find.textContaining('Hiring · '), findsOneWidget);
+    await tester.tap(find.textContaining('The candidate we all liked', findRichText: true));
+    await waitFor(
+      tester,
+      () => shows('Hiring') && find.byType(Conversation).evaluate().length == 1,
+    );
+    expect(
+      find.textContaining('The candidate we all liked', findRichText: true).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    // A channel to join first.
+    await tester.tapOnText(find.textRange.ofSubstring('~lunch'));
+    await waitFor(tester, () => shows('Join Lunch?'));
+    await tester.tap(find.text('Join'));
+    await waitFor(tester, () => shows('No messages yet.'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    // A link to an older message of the same channel. The screen below keeps
+    // its place.
+    await tester.tap(find.text('Hiring'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    final link = find.textContaining('See this one', findRichText: true);
+    expect(link, findsOneWidget);
+    final place = tester.getTopLeft(link);
+    await tester.tapOnText(find.textRange.ofSubstring('this one'));
+    final old = find.textContaining('The candidate we all liked', findRichText: true);
+    await waitFor(tester, () => old.hitTestable().evaluate().isNotEmpty);
+    await tester.pageBack();
+    await tester.pump();
+    expect(tester.widgetList(link), hasLength(1));
+    await waitFor(tester, () => !core.away.contains('hiring'));
+    expect(tester.getTopLeft(link), place);
+    core.dispose();
+  });
+
   testWidgets('typing shows, a channel is changed, and the last team opens again', (tester) async {
     await begin(tester);
     server.hasLab = true;
@@ -583,4 +673,18 @@ class _Browser() extends FlutterWebAuth2Platform with MockPlatformInterfaceMixin
     required String callbackUrlScheme,
     required Map<String, dynamic> options,
   }) async => answer(Uri.parse(url));
+}
+
+/// Stands in for the phone's browser.
+class _Launcher(final ValueChanged<String> onOpen)
+    extends UrlLauncherPlatform
+    with MockPlatformInterfaceMixin {
+  @override
+  LinkDelegate? get linkDelegate => null;
+
+  @override
+  Future<bool> launchUrl(String url, LaunchOptions options) async {
+    onOpen(url);
+    return true;
+  }
 }

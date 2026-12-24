@@ -202,6 +202,10 @@ impl Reader<'_> {
                         s.mention = true;
                         s.mentions_me = entity.starts_with("special/")
                             || entity.strip_prefix("user/") == Some(self.username);
+                        s.url = ["user/", "channel/", "hashtag/"]
+                            .iter()
+                            .any(|named| entity.starts_with(named))
+                            .then(|| url.clone());
                         self.walk(children, &s, out);
                         continue;
                     } else {

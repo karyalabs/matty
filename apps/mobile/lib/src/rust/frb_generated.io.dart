@@ -58,7 +58,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ImageTile dco_decode_box_autoadd_image_tile(dynamic raw);
 
   @protected
+  LinkPlace dco_decode_box_autoadd_link_place(dynamic raw);
+
+  @protected
+  PersonRow dco_decode_box_autoadd_person_row(dynamic raw);
+
+  @protected
   Presence dco_decode_box_autoadd_presence(dynamic raw);
+
+  @protected
+  Preview dco_decode_box_autoadd_preview(dynamic raw);
 
   @protected
   Profile dco_decode_box_autoadd_profile(dynamic raw);
@@ -131,6 +140,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ImageTile dco_decode_image_tile(dynamic raw);
+
+  @protected
+  LinkPlace dco_decode_link_place(dynamic raw);
+
+  @protected
+  LinkStep dco_decode_link_step(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
@@ -217,6 +232,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Presence? dco_decode_opt_box_autoadd_presence(dynamic raw);
 
   @protected
+  Preview? dco_decode_opt_box_autoadd_preview(dynamic raw);
+
+  @protected
   StatusLine? dco_decode_opt_box_autoadd_status_line(dynamic raw);
 
   @protected
@@ -230,6 +248,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Presence dco_decode_presence(dynamic raw);
+
+  @protected
+  Preview dco_decode_preview(dynamic raw);
 
   @protected
   Profile dco_decode_profile(dynamic raw);
@@ -310,7 +331,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ImageTile sse_decode_box_autoadd_image_tile(SseDeserializer deserializer);
 
   @protected
+  LinkPlace sse_decode_box_autoadd_link_place(SseDeserializer deserializer);
+
+  @protected
+  PersonRow sse_decode_box_autoadd_person_row(SseDeserializer deserializer);
+
+  @protected
   Presence sse_decode_box_autoadd_presence(SseDeserializer deserializer);
+
+  @protected
+  Preview sse_decode_box_autoadd_preview(SseDeserializer deserializer);
 
   @protected
   Profile sse_decode_box_autoadd_profile(SseDeserializer deserializer);
@@ -383,6 +413,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ImageTile sse_decode_image_tile(SseDeserializer deserializer);
+
+  @protected
+  LinkPlace sse_decode_link_place(SseDeserializer deserializer);
+
+  @protected
+  LinkStep sse_decode_link_step(SseDeserializer deserializer);
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
@@ -479,6 +515,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Presence? sse_decode_opt_box_autoadd_presence(SseDeserializer deserializer);
 
   @protected
+  Preview? sse_decode_opt_box_autoadd_preview(SseDeserializer deserializer);
+
+  @protected
   StatusLine? sse_decode_opt_box_autoadd_status_line(
     SseDeserializer deserializer,
   );
@@ -494,6 +533,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Presence sse_decode_presence(SseDeserializer deserializer);
+
+  @protected
+  Preview sse_decode_preview(SseDeserializer deserializer);
 
   @protected
   Profile sse_decode_profile(SseDeserializer deserializer);
@@ -589,7 +631,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_link_place(
+    LinkPlace self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_person_row(
+    PersonRow self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_presence(Presence self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_preview(Preview self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_profile(Profile self, SseSerializer serializer);
@@ -671,6 +728,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_image_tile(ImageTile self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_link_place(LinkPlace self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_link_step(LinkStep self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
@@ -811,6 +874,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_preview(
+    Preview? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_status_line(
     StatusLine? self,
     SseSerializer serializer,
@@ -827,6 +896,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_presence(Presence self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_preview(Preview self, SseSerializer serializer);
 
   @protected
   void sse_encode_profile(Profile self, SseSerializer serializer);

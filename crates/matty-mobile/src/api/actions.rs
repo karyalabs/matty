@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use flutter_rust_bridge::frb;
 use matty_sync::{Command, ImageSize, Listing, Request};
 
-use super::rows::{ChannelRow, CoreEvent, EmojiChoice};
+use super::rows::{ChannelRow, CoreEvent, EmojiChoice, LinkStep};
 use crate::frb_generated::StreamSink;
 use crate::session::{self, session};
 
@@ -283,8 +283,19 @@ pub fn emoji_choices() -> Vec<EmojiChoice> {
     session().emoji_choices()
 }
 
-/// Loads an attached image, which arrives as `CoreEvent::Image`.
+/// What to do with a link someone tapped, which can be a `Span`'s.
+#[frb(sync)]
+pub fn follow_link(url: String) -> LinkStep {
+    session().follow_link(url)
+}
+
+/// Loads an attached image or one on the web, which arrives as
+/// `CoreEvent::Image`.
 pub fn load_image(file_id: String, animated: bool) {
+    if session::is_web_page(&file_id) {
+        session::send(Command::LoadRemoteImage { url: file_id });
+        return;
+    }
     session::send(Command::LoadImage {
         file_id,
         size: if animated {

@@ -1,12 +1,15 @@
 //! Where a link in a message goes (#85, #103): `~channel`, `@user` and
 //! `#hashtag` (rewritten to `matty://` links by `matty-markdown`), this
 //! server's permalinks and channel URLs, and everything else in the
-//! browser. [`route`] decides; the window acts on the answer.
+//! browser. [`route`], which the phone app shares, decides; the window acts
+//! on the answer.
 
 use gpui_kit::{
     App, ElementId, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
 };
 use std::sync::Arc;
+
+pub use matty_sync::links::{LinkTarget, Opening, opening, opens_on, route};
 
 use crate::confirm::Confirm;
 use crate::t;
@@ -19,117 +22,6 @@ use crate::ui::{
     },
     theme::UiTheme,
 };
-
-/// Where a clicked link goes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LinkTarget {
-    /// A channel by URL name: in `team` (a team name) from a channel URL,
-    /// or in the team on screen from `~name`.
-    Channel { team: Option<String>, name: String },
-    /// A person by username.
-    User(String),
-    /// A hashtag, without the `#`: a message search for it.
-    Hashtag(String),
-    /// A post on this server: its channel, at the post.
-    Permalink { team: String, post_id: String },
-    /// Add these people to the channel: the server's "did not get
-    /// notified" message offers it (#1018).
-    AddToChannel {
-        channel_id: String,
-        user_ids: Vec<String>,
-    },
-    /// Nothing to open: `@here`, an emoji, or a `matty://` link Matty
-    /// does not know.
-    Nothing,
-    /// Anywhere else: the system browser.
-    External(String),
-}
-
-/// Where `url` goes. `server` is the signed-in server's address, and
-/// `teams` the names of the user's teams: a channel URL in another team
-/// opens in the browser, since Matty cannot show it.
-pub fn route(url: &str, server: Option<&str>, teams: &[&str]) -> LinkTarget {
-    if let Some(entity) = url.strip_prefix("matty://") {
-        return entity_target(entity);
-    }
-    server
-        .and_then(|server| server_target(url, server, Some(teams)))
-        .unwrap_or_else(|| LinkTarget::External(url.to_owned()))
-}
-
-/// `matty://user/ana` and the rest of `matty-markdown`'s entity links.
-fn entity_target(entity: &str) -> LinkTarget {
-    let (kind, value) = entity.split_once('/').unwrap_or((entity, ""));
-    if value.is_empty() {
-        return LinkTarget::Nothing;
-    }
-    match kind {
-        "user" => LinkTarget::User(value.to_owned()),
-        "channel" => LinkTarget::Channel {
-            team: None,
-            name: value.to_owned(),
-        },
-        "hashtag" => LinkTarget::Hashtag(value.to_owned()),
-        "add-to-channel" => match value.split_once('/') {
-            Some((channel_id, ids)) if !channel_id.is_empty() && !ids.is_empty() => {
-                LinkTarget::AddToChannel {
-                    channel_id: channel_id.to_owned(),
-                    user_ids: ids.split(',').map(str::to_owned).collect(),
-                }
-            }
-            _ => LinkTarget::Nothing,
-        },
-        _ => LinkTarget::Nothing,
-    }
-}
-
-/// Whether `url` is a post, channel or direct message page of `server`,
-/// whichever team it names: a link Matty can open once it shows that
-/// server (#206), whose teams it does not know until then.
-pub fn opens_on(url: &str, server: &str) -> bool {
-    server_target(url, server, None).is_some()
-}
-
-/// A link into this server's web app: `{server}/{team}/pl/{post_id}`,
-/// `{server}/{team}/channels/{name}` or `{server}/{team}/messages/@{user}`.
-/// With `teams`, a channel or direct message link opens only through one
-/// of them; with `None`, through any.
-fn server_target(url: &str, server: &str, teams: Option<&[&str]>) -> Option<LinkTarget> {
-    let url = url::Url::parse(url).ok()?;
-    let server = url::Url::parse(server).ok()?;
-    if url.origin() != server.origin() {
-        return None;
-    }
-    let base: Vec<&str> = server.path_segments()?.filter(|s| !s.is_empty()).collect();
-    let segments: Vec<&str> = url.path_segments()?.filter(|s| !s.is_empty()).collect();
-    let rest = segments.strip_prefix(base.as_slice())?;
-    let [team, kind, value] = rest else {
-        return None;
-    };
-    let id_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
-    let id_like = |value: &str| !value.is_empty() && value.chars().all(id_char);
-    let known =
-        teams.is_none_or(|teams| teams.iter().any(|known| known.eq_ignore_ascii_case(team)));
-    match *kind {
-        // A post id names one post on the server, whichever team the link
-        // went through.
-        "pl" if id_like(value) => Some(LinkTarget::Permalink {
-            team: (*team).to_owned(),
-            post_id: (*value).to_owned(),
-        }),
-        "channels" if known && id_like(value) => Some(LinkTarget::Channel {
-            team: Some((*team).to_owned()),
-            name: (*value).to_owned(),
-        }),
-        "messages" if known => {
-            let user = value.strip_prefix('@')?;
-            // Usernames, unlike channel names and post IDs, can contain dots.
-            (!user.is_empty() && user.chars().all(|c| id_char(c) || c == '.'))
-                .then(|| LinkTarget::User(user.to_owned()))
-        }
-        _ => None,
-    }
-}
 
 /// The mentions in a body that are the viewer's: `@username`, and
 /// `@here`, `@channel` and `@all` when those notify them. Mattermost fills
@@ -1111,37 +1003,6 @@ fn plain_source(body: &str) -> String {
     out
 }
 
-/// What to do with the channel a link named, once found.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Opening {
-    /// The user is in it: open it.
-    Open,
-    /// A public channel the user is not in: offer to join.
-    Join,
-    /// A channel of a team the user is not on.
-    OtherTeam,
-    /// Private, archived, or otherwise not the user's to open.
-    Closed,
-}
-
-/// Whether the user can open `channel` from a link: `member` says it is
-/// in one of the user's teams' sidebars, `on_team` that the user is on its
-/// team. A channel of another of the user's teams opens there, its team
-/// shown first (#89).
-pub fn opening(channel: &matty_api::models::Channel, member: bool, on_team: bool) -> Opening {
-    if member {
-        return Opening::Open;
-    }
-    if !on_team {
-        return Opening::OtherTeam;
-    }
-    if channel.kind == "O" && channel.delete_at == 0 {
-        Opening::Join
-    } else {
-        Opening::Closed
-    }
-}
-
 /// A public channel a link named that the user is not in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinOffer {
@@ -1369,8 +1230,6 @@ mod tests {
         );
     }
 
-    const SERVER: &str = "https://chat.example.com";
-
     /// Only the viewer's own mentions get the filled chip (as in
     /// Mattermost); `@here` and friends only when they notify the viewer.
     #[test]
@@ -1409,125 +1268,6 @@ mod tests {
         let own = OwnMentions::of(&keys).with_marks(["staging*".to_owned()]);
         assert_eq!(&*own.marks, ["Ada", "deploy", "incident", "staging*"]);
     }
-    const TEAMS: &[&str] = &["matty", "design-guild"];
-
-    fn go(url: &str) -> LinkTarget {
-        route(url, Some(SERVER), TEAMS)
-    }
-
-    #[test]
-    fn entities_and_this_servers_links_open_inside() {
-        let post = "8xk4f1qjtbyzjm7ffwz3ipk3ya";
-        let permalink = |team: &str| LinkTarget::Permalink {
-            team: team.into(),
-            post_id: post.into(),
-        };
-        let channel = |team: Option<&str>, name: &str| LinkTarget::Channel {
-            team: team.map(Into::into),
-            name: name.into(),
-        };
-        let add = LinkTarget::AddToChannel {
-            channel_id: "c1".into(),
-            user_ids: vec!["u1".into(), "u2".into()],
-        };
-        let ana = || LinkTarget::User("ana".into());
-        // A team the user is not in: the browser shows it.
-        let other = format!("{SERVER}/other/channels/reviews");
-        for (url, target) in [
-            ("matty://channel/town-square", channel(None, "town-square")),
-            ("matty://user/ana", ana()),
-            (
-                "matty://hashtag/release",
-                LinkTarget::Hashtag("release".into()),
-            ),
-            ("matty://special/here", LinkTarget::Nothing),
-            ("matty://emoji/tada", LinkTarget::Nothing),
-            ("matty://user/", LinkTarget::Nothing),
-            ("matty://add-to-channel/c1/u1,u2", add),
-            ("matty://add-to-channel/c1/", LinkTarget::Nothing),
-            (
-                format!("{SERVER}/matty/pl/{post}").as_str(),
-                permalink("matty"),
-            ),
-            // Any team: the post id alone finds the post.
-            (
-                format!("{SERVER}/elsewhere/pl/{post}?x=1#y").as_str(),
-                permalink("elsewhere"),
-            ),
-            (
-                format!("{SERVER}/design-guild/channels/reviews").as_str(),
-                channel(Some("design-guild"), "reviews"),
-            ),
-            (format!("{SERVER}/matty/messages/@ana").as_str(), ana()),
-            (other.as_str(), LinkTarget::External(other.clone())),
-        ] {
-            assert_eq!(go(url), target, "{url}");
-        }
-    }
-
-    #[test]
-    fn a_server_under_a_path() {
-        let server = "https://example.com/mattermost/";
-        assert_eq!(
-            route(
-                "https://example.com/mattermost/matty/pl/abc123",
-                Some(server),
-                TEAMS
-            ),
-            LinkTarget::Permalink {
-                team: "matty".into(),
-                post_id: "abc123".into()
-            }
-        );
-        let outside = "https://example.com/matty/pl/abc123";
-        assert_eq!(
-            route(outside, Some(server), TEAMS),
-            LinkTarget::External(outside.into())
-        );
-    }
-
-    #[test]
-    fn everything_else_opens_in_the_browser() {
-        for url in [
-            "https://github.com/karyalabs/matty",
-            "http://chat.example.com/matty/pl/abc",
-            "https://chat.example.com:8443/matty/pl/abc",
-            "https://chat.example.com/matty/pl/abc/extra",
-            "https://chat.example.com/matty/pl/a%20b",
-            "https://chat.example.com/matty",
-            "mailto:ana@example.com",
-        ] {
-            assert_eq!(go(url), LinkTarget::External(url.into()), "{url}");
-        }
-        // Signed out: no server to compare with.
-        let link = "https://chat.example.com/matty/pl/abc";
-        assert_eq!(route(link, None, TEAMS), LinkTarget::External(link.into()));
-    }
-
-    #[test]
-    fn openings() {
-        let channel = |kind: &str, team: &str, delete_at: i64| matty_api::models::Channel {
-            kind: kind.into(),
-            team_id: team.into(),
-            delete_at,
-            ..Default::default()
-        };
-        for (kind, team, delete_at, member, shown, expected) in [
-            ("O", "t1", 0, true, true, Opening::Open),
-            ("O", "t1", 0, false, true, Opening::Join),
-            // Another of the user's teams: open or join there.
-            ("O", "t2", 0, true, true, Opening::Open),
-            ("O", "t2", 0, false, true, Opening::Join),
-            ("O", "t3", 0, false, false, Opening::OtherTeam),
-            ("P", "t1", 0, false, true, Opening::Closed),
-            ("O", "t1", 5, false, true, Opening::Closed),
-            ("D", "", 0, false, true, Opening::Closed),
-        ] {
-            let channel = channel(kind, team, delete_at);
-            assert_eq!(opening(&channel, member, shown), expected, "{channel:?}");
-        }
-    }
-
     #[test]
     fn plain_bodies_read_as_typed() {
         let parsed =

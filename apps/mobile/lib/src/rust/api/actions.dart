@@ -259,7 +259,12 @@ String linkTo({required String postId}) =>
 List<EmojiChoice> emojiChoices() =>
     RustLib.instance.api.crateApiActionsEmojiChoices();
 
-/// Loads an attached image, which arrives as `CoreEvent::Image`.
+/// What to do with a link someone tapped, which can be a `Span`'s.
+LinkStep followLink({required String url}) =>
+    RustLib.instance.api.crateApiActionsFollowLink(url: url);
+
+/// Loads an attached image or one on the web, which arrives as
+/// `CoreEvent::Image`.
 Future<void> loadImage({required String fileId, required bool animated}) =>
     RustLib.instance.api.crateApiActionsLoadImage(
       fileId: fileId,

@@ -402,6 +402,7 @@ Future<bool> confirm(
   required String title,
   required String text,
   required String action,
+  bool danger = true,
 }) async =>
     await showAdaptiveDialog<bool>(
       context: context,
@@ -411,7 +412,9 @@ Future<bool> confirm(
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
           TextButton(
-            style: TextButton.styleFrom(foregroundColor: ColorScheme.of(context).error),
+            style: danger
+                ? TextButton.styleFrom(foregroundColor: ColorScheme.of(context).error)
+                : null,
             onPressed: () => Navigator.pop(context, true),
             child: Text(action),
           ),

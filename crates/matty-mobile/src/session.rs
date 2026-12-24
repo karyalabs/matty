@@ -12,23 +12,25 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use matty_api::models::{
-    Channel, ChannelMember, CustomStatus, Draft, FileInfo, MessageAttachment, Post, User,
+    Channel, ChannelMember, CustomStatus, Draft, EmbedKind, FileInfo, MessageAttachment, Post,
+    PostEmbed, User,
 };
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
 use matty_store::posts::ThreadSummary;
 use matty_store::sidebar::{SidebarChannel, SidebarSection};
+use matty_sync::links::{self, LinkTarget, Opening};
 use matty_sync::{
-    ChangeSet, Command, CommandError, Connection, DownloadState, Listing, Picture, Request,
-    SyncHandle, UploadState,
+    ChangeSet, Command, CommandError, Connection, DownloadState, LinkAnswer, LinkQuery, Listing,
+    Picture, Request, SyncHandle, UploadState,
 };
 
 use crate::account::{self, Account};
 use crate::api::rows::{
     ActivityKind, ActivityRow, Card, CardField, ChannelAbout, ChannelKind, ChannelRow,
     ChannelSection, ClearAfter, CoreEvent, DraftRow, EmojiChoice, FileRow, FoundFile, ImageTile,
-    Me, OpenChannel, PersonRow, PostRow, Presence, Profile, ReactionChip, StatusLine, TeamTab,
-    Transfer,
+    LinkPlace, LinkStep, Me, OpenChannel, PersonRow, PostRow, Presence, Preview, Profile,
+    ReactionChip, StatusLine, TeamTab, Transfer,
 };
 use crate::rights::{DEFAULT_CHANNEL, Roles};
 use crate::text;
@@ -180,6 +182,8 @@ fn open(
             roles: Roles::default(),
             pinned: HashMap::new(),
             pinned_posts: None,
+            followed_link: None,
+            link_previews: true,
             channel_files: None,
             typing: Vec::new(),
             found: Found::default(),
@@ -590,6 +594,43 @@ impl Session {
         lock(&self.state).link_to(post_id)
     }
 
+    pub fn follow_link(&self, url: String) -> LinkStep {
+        let mut state = lock(&self.state);
+        let teams: Vec<&str> = state.team_names.values().map(String::as_str).collect();
+        let mut at = String::new();
+        let query = match links::route(&url, Some(&state.server), &teams) {
+            LinkTarget::External(_) => return LinkStep::Outside,
+            LinkTarget::Nothing | LinkTarget::AddToChannel { .. } => return LinkStep::Nothing,
+            LinkTarget::Hashtag(tag) => {
+                return LinkStep::Search {
+                    terms: format!("#{tag}"),
+                };
+            }
+            LinkTarget::User(username) => LinkQuery::User { username },
+            LinkTarget::Channel { team, name } => LinkQuery::Channel {
+                team_id: team
+                    .and_then(|team| {
+                        let named =
+                            |(_, name): &(&String, &String)| name.eq_ignore_ascii_case(&team);
+                        state.team_names.iter().find(named)
+                    })
+                    .map_or_else(|| state.team.clone(), |(id, _)| id.clone()),
+                name,
+            },
+            LinkTarget::Permalink { post_id, .. } => {
+                at.clone_from(&post_id);
+                LinkQuery::Post { post_id }
+            }
+        };
+        state.followed_link = Some(FollowedLink {
+            url,
+            query: query.clone(),
+            post_id: at,
+        });
+        self.send(Command::ResolveLink { query });
+        LinkStep::Wait
+    }
+
     pub fn emoji_choices(&self) -> Vec<EmojiChoice> {
         let state = lock(&self.state);
         let mut custom: Vec<&String> = state.custom_emoji.values().collect();
@@ -610,6 +651,14 @@ struct Followed {
     /// Their first messages and newest replies, where the phone has them.
     roots: Arc<[Post]>,
     newest: Arc<[Post]>,
+}
+
+/// The link the user tapped last, until it is known where it goes.
+struct FollowedLink {
+    url: String,
+    query: LinkQuery,
+    /// The message it names, or empty.
+    post_id: String,
 }
 
 /// What the user searches for and what came of it.
@@ -645,6 +694,10 @@ struct State {
     pinned: HashMap<String, i64>,
     /// The channel whose pinned messages were asked for last, with them.
     pinned_posts: Option<(String, Arc<[Post]>)>,
+    /// The link the user tapped, while the engine looks for what it names.
+    followed_link: Option<FollowedLink>,
+    /// The server and the user want to see what links lead to.
+    link_previews: bool,
     /// The files of the channel they were last asked for.
     channel_files: Option<(String, Arc<[FileInfo]>)>,
     /// Notices that someone types, by channel, thread and person, while their
@@ -983,6 +1036,28 @@ impl State {
                     self.saved_posts = Some(posts);
                     saved_list = true;
                 }
+                ChangeSet::LinkResolved { query, answer } => {
+                    if let Some(link) = self.followed_link.take_if(|link| link.query == query) {
+                        let place = self.link_place(&link, answer);
+                        let url = link.url;
+                        events.push(CoreEvent::Linked { url, place });
+                    }
+                }
+                ChangeSet::Failed(error) if error.action() == Some("open link") => {
+                    if let Some(FollowedLink { url, .. }) = self.followed_link.take() {
+                        let reason = failure(&error);
+                        let place = LinkPlace::Nowhere { reason };
+                        events.push(CoreEvent::Linked { url, place });
+                    }
+                }
+                ChangeSet::LinkPreviews(on) if on != self.link_previews => {
+                    self.link_previews = on;
+                    rows = true;
+                }
+                ChangeSet::RemoteImage { url, bytes, .. } => events.push(CoreEvent::Image {
+                    file_id: url,
+                    bytes: bytes.to_vec(),
+                }),
                 ChangeSet::InThread {
                     post_id, root_id, ..
                 } => events.push(CoreEvent::InThread { post_id, root_id }),
@@ -1398,12 +1473,7 @@ impl State {
                     joined: true,
                 },
                 None => OpenChannel {
-                    channel: ChannelRow {
-                        id: channel.id.clone(),
-                        name: channel.display_name.clone(),
-                        purpose: channel.purpose.clone(),
-                        ..ChannelRow::default()
-                    },
+                    channel: unjoined(channel),
                     joined: false,
                 },
             })
@@ -1415,6 +1485,48 @@ impl State {
         }
         rows.sort_by_key(|row| row.channel.name.to_lowercase());
         rows
+    }
+
+    /// Where a link goes that names `answer`, by the desktop app's rules.
+    fn link_place(&mut self, link: &FollowedLink, answer: Option<LinkAnswer>) -> LinkPlace {
+        let nowhere = |reason: &str| LinkPlace::Nowhere {
+            reason: reason.to_owned(),
+        };
+        let post_id = link.post_id.clone();
+        match answer {
+            None => nowhere(match link.query {
+                LinkQuery::Post { .. } => {
+                    "That message was deleted, or it’s in a channel you can’t see."
+                }
+                LinkQuery::Channel { .. } => "That channel doesn’t exist, or you can’t see it.",
+                LinkQuery::User { .. } => "No one on this server has that username.",
+            }),
+            Some(LinkAnswer::User(user)) => match self.people(&[(*user).clone()], true).pop() {
+                Some(person) => LinkPlace::Person { person },
+                None => nowhere("That account is no longer active."),
+            },
+            Some(LinkAnswer::Channel(channel)) => {
+                let member = self.channel(&channel.id).cloned();
+                let on_team =
+                    channel.team_id.is_empty() || self.team_names.contains_key(&channel.team_id);
+                match links::opening(&channel, member.is_some(), on_team) {
+                    Opening::OtherTeam => nowhere("That channel is in a team you’re not on."),
+                    Opening::Closed => {
+                        nowhere("You can’t open that channel. Ask a member to add you.")
+                    }
+                    Opening::Open | Opening::Join => match member {
+                        Some(member) => LinkPlace::Channel {
+                            channel: self.channel_row(&member),
+                            post_id,
+                        },
+                        None => LinkPlace::Join {
+                            channel: unjoined(&channel),
+                            post_id,
+                        },
+                    },
+                }
+            }
+        }
     }
 
     fn people(&mut self, users: &[User], with_me: bool) -> Vec<PersonRow> {
@@ -1789,8 +1901,9 @@ impl State {
                 cards: post
                     .attachments()
                     .iter()
-                    .map(|card| self.card(card))
+                    .map(|card| self.card(card, post))
                     .collect(),
+                preview: self.preview_under(post),
                 replies: post.reply_count as i32,
                 last_reply_at: post.last_reply_at,
             });
@@ -1816,7 +1929,82 @@ impl State {
             .collect()
     }
 
-    fn card(&self, card: &MessageAttachment) -> Card {
+    /// What goes under a message for its first link. As in the desktop app,
+    /// an integration's own box takes its place, and whoever wrote the message
+    /// or the user can have turned it off.
+    fn preview_under(&self, post: &Post) -> Option<Preview> {
+        if !post.attachments().is_empty() {
+            return None;
+        }
+        let embeds = &post.metadata.embeds;
+        if let Some(quote) = embeds.iter().find_map(|embed| self.quote(embed)) {
+            return Some(quote);
+        }
+        let removed = post.props.get("remove_link_preview");
+        if !self.link_previews || removed.and_then(|value| value.as_str()) == Some("true") {
+            return None;
+        }
+        embeds.iter().find_map(|embed| match embed.kind {
+            // Without its size there is no room to keep for it.
+            EmbedKind::Image => {
+                web_image(&embed.url, post, (0, 0)).map(|image| Preview::Picture { image })
+            }
+            EmbedKind::OpenGraph if is_web_page(&embed.url) => {
+                let page = embed.opengraph()?;
+                let image = page.images.first().and_then(|image| {
+                    let url = match image.secure_url.as_str() {
+                        "" => &image.url,
+                        secure => secure,
+                    };
+                    web_image(url, post, (image.width, image.height))
+                        .or_else(|| web_image(url, post, OPEN_GRAPH_SIZE))
+                });
+                Some(Preview::Page {
+                    url: embed.url.clone(),
+                    site: page.site_name,
+                    title: match page.title.trim() {
+                        "" => embed.url.clone(),
+                        title => title.to_owned(),
+                    },
+                    text: page.description,
+                    image,
+                })
+            }
+            _ => None,
+        })
+    }
+
+    /// The message a link to one names, when the server sent it along.
+    fn quote(&self, embed: &PostEmbed) -> Option<Preview> {
+        if embed.kind != EmbedKind::Permalink {
+            return None;
+        }
+        let data = embed.data.as_ref()?;
+        let text = |key: &str| data.get(key).and_then(|value| value.as_str()).unwrap_or("");
+        let post: Post = serde_json::from_value(data.get("post")?.clone()).ok()?;
+        let blocks = text::blocks(&post.message, &self.me.username, &|name| {
+            self.is_custom_emoji(name)
+        });
+        Some(Preview::Quote {
+            url: match embed.url.as_str() {
+                "" => self.link_to(text("post_id")),
+                url => url.to_owned(),
+            },
+            author: self
+                .users
+                .get(&post.user_id)
+                .map_or_else(String::new, display_name),
+            channel: match text("channel_type") {
+                "D" | "G" => String::new(),
+                _ => text("channel_display_name").to_owned(),
+            },
+            at: post.create_at,
+            spans: text::one_line(blocks),
+            files: post.metadata.files.len() as i32,
+        })
+    }
+
+    fn card(&self, card: &MessageAttachment, post: &Post) -> Card {
         let blocks =
             |text: &str| text::blocks(text, &self.me.username, &|name| self.is_custom_emoji(name));
         let empty = card.title.is_empty() && card.text.is_empty() && card.fields.is_empty();
@@ -1834,7 +2022,7 @@ impl State {
             author: card.author_name.clone(),
             title: card.title.clone(),
             link: Some(&card.title_link)
-                .filter(|link| link.starts_with("https://") || link.starts_with("http://"))
+                .filter(|link| is_web_page(link))
                 .cloned(),
             text: blocks(if empty { &card.fallback } else { &card.text }),
             fields: card
@@ -1846,6 +2034,7 @@ impl State {
                 })
                 .collect(),
             footer: card.footer.clone(),
+            image: web_image(&card.image_url, post, (0, 0)),
         }
     }
 
@@ -1902,6 +2091,47 @@ fn image_tile(file: &FileInfo) -> ImageTile {
         width: file.width as i32,
         height: file.height as i32,
         animated: file.mime_type == "image/gif",
+    }
+}
+
+/// The size pages are asked to make their picture, for one that does not say.
+const OPEN_GRAPH_SIZE: (i64, i64) = (1200, 630);
+
+/// Whether `url` is on the web.
+pub fn is_web_page(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// The picture at `url`, in the size the server measured or else `said`.
+/// `None` without either, as the message must keep room for it.
+fn web_image(url: &str, post: &Post, said: (i64, i64)) -> Option<ImageTile> {
+    let measured = post.metadata.images.get(url);
+    let (width, height) = measured.map_or(said, |image| (image.width, image.height));
+    (is_web_page(url) && width > 0 && height > 0).then(|| ImageTile {
+        file_id: url.to_owned(),
+        name: file_name(url),
+        width: i32::try_from(width).unwrap_or(i32::MAX),
+        height: i32::try_from(height).unwrap_or(i32::MAX),
+        animated: false,
+    })
+}
+
+/// The last part of an address, which for a picture is what it is called.
+fn file_name(url: &str) -> String {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    match path.rsplit('/').next() {
+        Some(name) if !name.is_empty() => name.to_owned(),
+        _ => "Picture".to_owned(),
+    }
+}
+
+/// A public channel the user is not in.
+fn unjoined(channel: &Channel) -> ChannelRow {
+    ChannelRow {
+        id: channel.id.clone(),
+        name: channel.display_name.clone(),
+        purpose: channel.purpose.clone(),
+        ..ChannelRow::default()
     }
 }
 

@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
+import 'links.dart';
 import 'message.dart';
 import 'parts.dart';
 import 'src/rust/api/rows.dart';
@@ -450,7 +451,12 @@ class const AttachedImage(final ImageTile image, {super.key, required final Void
                       label: image.name,
                       child: GestureDetector(
                         onTap: onTap,
-                        child: Image.memory(bytes, fit: .cover, excludeFromSemantics: true),
+                        child: Image.memory(
+                          bytes,
+                          fit: .cover,
+                          excludeFromSemantics: true,
+                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                        ),
                       ),
                     ),
             ),
@@ -514,16 +520,24 @@ class _ImageScreenState extends State<ImageScreen> {
             icon: const Icon(LucideIcons.x),
           ),
           actions: [
-            Builder(
-              builder: (context) => IconButton(
-                tooltip: 'Share or save',
+            if (image.isOnWeb)
+              IconButton(
+                tooltip: 'Open in browser',
                 color: Colors.white,
-                onPressed: () => _share(context, image.fileId, image.name),
-                icon: core.downloads[image.fileId] is Transfer_Moving
-                    ? const _Progress(0, label: 'Downloading')
-                    : const Icon(LucideIcons.share),
+                onPressed: () => launchUrl(.parse(image.fileId), mode: .externalApplication),
+                icon: const Icon(LucideIcons.externalLink),
+              )
+            else
+              Builder(
+                builder: (context) => IconButton(
+                  tooltip: 'Share or save',
+                  color: Colors.white,
+                  onPressed: () => _share(context, image.fileId, image.name),
+                  icon: core.downloads[image.fileId] is Transfer_Moving
+                      ? const _Progress(0, label: 'Downloading')
+                      : const Icon(LucideIcons.share),
+                ),
               ),
-            ),
           ],
         ),
         body: PageView.builder(
@@ -596,10 +610,7 @@ class const IntegrationCard(final Card card, {super.key}) extends StatelessWidge
                   Semantics(
                     container: true,
                     link: true,
-                    child: InkWell(
-                      onTap: () => launchUrl(.parse(link), mode: .externalApplication),
-                      child: title,
-                    ),
+                    child: InkWell(onTap: () => followLink(context, link), child: title),
                   )
                 else
                   title,
@@ -612,6 +623,7 @@ class const IntegrationCard(final Card card, {super.key}) extends StatelessWidge
                     Blocks(field.text),
                   ],
                 ),
+              if (card.image case final image?) LinkPreview(.picture(image: image)),
               if (card.footer.isNotEmpty) Text(card.footer, style: quiet),
             ],
           ),

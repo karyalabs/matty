@@ -209,7 +209,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   void type(String user, String channel, {String root = ''}) =>
       _tell('typing', {'user_id': user, 'parent_id': root}, channel);
 
-  /// Someone else sends a message, perhaps with a file, or in a thread.
+  /// Someone else sends a message, perhaps with a file, or in a thread, or
+  /// with what the server read from its link in [embeds] and [images].
   void say(
     String user,
     String channel,
@@ -217,9 +218,12 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     String root = '',
     (String, List<int>)? file,
     DateTime? at,
+    List<Map<String, Object?>> embeds = const [],
+    Map<String, Object?> images = const {},
   }) {
     final id = 'said${_posts.length}';
     final post = _post(id, user, channel, text, at ?? DateTime.now(), root: root);
+    post['metadata'] = {'embeds': embeds, 'images': images};
     if (file != null) {
       final fileId = 'file${_files.length}';
       _files[fileId] = file;
@@ -237,6 +241,25 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       'sender_name': '@$user',
       'team_id': 'team',
     }, channel);
+  }
+
+  /// A link to a message, and what the server adds to one that has it.
+  String linkTo(String post) => '$address/example/pl/$post';
+  Map<String, Object?> quote(String id) {
+    final post = _posts.firstWhere((post) => post['id'] == id);
+    final (kind, name) = _channels[post['channel_id']]!;
+    return {
+      'type': 'permalink',
+      'url': '',
+      'data': {
+        'post_id': id,
+        'post': post,
+        'team_name': 'example',
+        'channel_display_name': name,
+        'channel_type': kind,
+        'channel_id': post['channel_id'],
+      },
+    };
   }
 
   Map<String, Object?> _channel(String id) {
@@ -363,7 +386,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           }),
         );
     } else {
-      response.add(_files[path.split('/')[1]]!.$2);
+      final id = path.split('/')[1];
+      response
+        ..headers.contentType = .parse(_info(id)['mime_type']! as String)
+        ..add(_files[id]!.$2);
     }
     if (_log) stdout.writeln('${response.statusCode} ${request.method} ${request.uri}');
     await response.close();
@@ -423,6 +449,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'EnableSignInWithUsername': 'true',
           'EnableSignUpWithGitLab': 'true',
           'CollapsedThreads': 'default_on',
+          'EnableLinkPreviews': 'true',
           'SiteName': 'Example',
         },
       ),
@@ -505,6 +532,16 @@ class FakeServer._(final HttpServer _http, final bool _log) {
               _user(id),
         ],
       ),
+      ('POST', ['users', 'usernames']) => (
+        200,
+        [
+          for (final name in body! as List)
+            if (_users.containsKey(name)) _user(name as String),
+        ],
+      ),
+      ('GET', ['teams', 'team', 'channels', 'name', final name])
+          when _others.containsKey(name) || _channels.containsKey(name) =>
+        (200, _channel(name)),
       ('POST', ['users', 'ids']) => (
         200,
         [

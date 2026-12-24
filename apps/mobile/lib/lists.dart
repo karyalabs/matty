@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'activity.dart';
@@ -274,6 +275,45 @@ class const DraftsScreen({super.key}) extends StatelessWidget {
     );
   }
 }
+
+/// Who someone is and what can be done with them.
+Future<void> showPerson(BuildContext context, PersonRow person, {VoidCallback? onRemove}) =>
+    showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: .min,
+            children: [
+              const SheetHandle(),
+              PersonTile(person),
+              const Divider(),
+              SheetAction(
+                LucideIcons.messageCircle,
+                'Message',
+                onTap: () {
+                  Navigator.pop(sheet);
+                  messagePerson(context, person.id);
+                },
+              ),
+              if (onRemove != null)
+                SheetAction(
+                  LucideIcons.userMinus,
+                  'Remove from channel',
+                  danger: true,
+                  onTap: () {
+                    Navigator.pop(sheet);
+                    onRemove();
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
 
 /// Opens the direct message with someone, which the server may have to make.
 Future<void> messagePerson(BuildContext context, String userId, {bool replace = false}) async {
