@@ -97,6 +97,12 @@ void main() {
     await start(tester);
     expect(find.byType(ServerScreen), findsOneWidget);
 
+    // The keychain kept the session, but the account is gone from the phone.
+    core.dispose();
+    FlutterSecureStorage.setMockInitialValues({'account': '{}'});
+    await start(tester);
+    expect(find.byType(ServerScreen), findsOneWidget);
+
     // The app closed before signing out was done.
     core.dispose();
     await tester.runAsync(

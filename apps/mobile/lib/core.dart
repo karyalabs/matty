@@ -104,7 +104,7 @@ class MattyCore extends ChangeNotifier {
       for (final folder in [accounts, Directory('${cache.path}/media')]) {
         if (folder.existsSync()) await folder.delete(recursive: true);
       }
-    } else if (account != null && accounts.existsSync()) {
+    } else if (account != null && accounts.existsSync() && accounts.listSync().isNotEmpty) {
       return _open(account);
     }
     await _keychain.delete(key: _accountKey);
@@ -159,7 +159,8 @@ class MattyCore extends ChangeNotifier {
     try {
       await _keychain.write(key: _accountKey, value: _isDemo ? null : _left);
     } on PlatformException {
-      // Signing out goes on; the server ends the session either way.
+      // Signing out deletes the account's files, and `start` drops a session
+      // that has none.
     }
     rust.signOut();
     await until(() => stage == .signedOut, const Duration(minutes: 1));
