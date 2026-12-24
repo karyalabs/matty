@@ -265,6 +265,19 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save message'));
     await tester.pumpAndSettle();
+    await tester.longPress(newest);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pin to channel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Channel details'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pinned messages'));
+    await waitFor(tester, () => find.byType(ActivityTile).evaluate().isNotEmpty);
+    expect(newest, findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.pageBack();
@@ -325,12 +338,27 @@ void main() {
     await tester.tap(find.text('Save'));
     await waitFor(tester, () => find.textContaining('That name is taken').evaluate().isNotEmpty);
     await tester.enterText(find.byType(TextField).first, 'Plaza');
-    await tester.enterText(find.byType(TextField).last, 'Everything for everyone');
+    await tester.enterText(find.byType(TextField).at(1), 'Everything for everyone');
+    await tester.enterText(find.byType(TextField).last, '**Lunch** is at one');
     await tester.pump();
     await tester.tap(find.text('Save'));
     await waitFor(tester, () => find.text('Edit channel').evaluate().isEmpty);
     expect(shows('Plaza'), isTrue);
     expect(shows('Everything for everyone'), isTrue);
+    expect(find.text('Lunch is at one', findRichText: true), findsOneWidget);
+    // Nobody can leave a team's first channel, or be removed from it.
+    expect(shows('Leave channel'), isFalse);
+    expect(shows('Archive channel'), isFalse);
+    await tester.tap(find.text('Members'));
+    await waitFor(tester, () => shows('Bea Ortiz'));
+    await tester.tap(find.text('Bea Ortiz'));
+    await tester.pumpAndSettle();
+    expect(shows('Message'), isTrue);
+    expect(shows('Remove from channel'), isFalse);
+    await tester.tapAt(const Offset(200, 60));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.pageBack();
@@ -386,7 +414,13 @@ void main() {
     await tester.tap(find.text('Bea Ortiz'));
     await tester.pump();
     await tester.tap(find.text('Add 1'));
-    await waitFor(tester, () => shows('Bea Ortiz') && shows('Ada Lovelace'));
+    await waitFor(tester, () => shows('Bea Ortiz') && find.text('Add 1').evaluate().isEmpty);
+    await tester.tap(find.text('Bea Ortiz'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove from channel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove'));
+    await waitFor(tester, () => !shows('Bea Ortiz') && shows('Ada Lovelace'));
 
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -395,6 +429,22 @@ void main() {
     await tester.tap(find.text('Leave'));
     await waitFor(tester, () => shows('Browse channels') && !shows('Design reviews'));
     expect(shows('Lunch'), isTrue);
+
+    await tester.tap(find.text('Lunch'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    expect(find.byType(Composer), findsOneWidget);
+    await tester.tap(find.byTooltip('Channel details'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Archive channel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Archive'));
+    await waitFor(tester, () => shows('Browse channels') && !shows('Lunch'));
+
+    await tester.tap(find.text('Browse channels'));
+    await waitFor(tester, () => shows('Support'));
+    await tester.tap(find.text('Support'));
+    await waitFor(tester, () => find.byType(ReadOnlyNote).evaluate().isNotEmpty);
+    expect(find.byType(Composer), findsNothing);
     core.dispose();
   });
 

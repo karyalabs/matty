@@ -451,15 +451,7 @@ Future<void> showMessageMenu(
         child: Column(
           mainAxisSize: .min,
           children: [
-            Container(
-              width: 36,
-              height: 4,
-              margin: const .symmetric(vertical: 10),
-              decoration: ShapeDecoration(
-                color: colors.outlineVariant,
-                shape: const StadiumBorder(),
-              ),
-            ),
+            const SheetHandle(),
             if (sent)
               Padding(
                 padding: const .fromLTRB(16, 6, 16, 12),
@@ -530,21 +522,7 @@ Future<void> showMessageMenu(
                 ),
               if (post.canDelete) (LucideIcons.trash2, 'Delete message', onDelete),
             ])
-              ListTile(
-                minTileHeight: 52,
-                contentPadding: const .symmetric(horizontal: 20),
-                leading: Icon(
-                  icon,
-                  size: 22,
-                  color: act == onDelete ? colors.error : colors.onSurfaceVariant,
-                ),
-                title: Text(
-                  label,
-                  style: TextTheme.of(context).bodyLarge!
-                      .copyWith(color: act == onDelete ? colors.error : null),
-                ),
-                onTap: () => close(act),
-              ),
+              SheetAction(icon, label, danger: act == onDelete, onTap: () => close(act)),
           ],
         ),
       ),

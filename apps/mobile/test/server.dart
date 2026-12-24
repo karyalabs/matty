@@ -134,6 +134,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   final _others = {'lunch': ('O', 'Lunch'), 'support': ('O', 'Support')};
   final _purposes = {'lunch': 'Who is eating where', 'support': 'Questions from customers'};
 
+  final _headers = <String, String>{};
+  final _updated = <String, int>{};
+
   /// Who is in each channel with Ada, other than everyone.
   final _members = <String, Set<String>>{};
 
@@ -143,10 +146,14 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     if (_channels.containsKey(channel)) 'ada',
   };
 
+  Iterable<Map<String, Object?>> _pinned(String channel) =>
+      _posts.where((post) => post['channel_id'] == channel && post['is_pinned'] == true);
+
   Map<String, Object?> _member(String channel, String user) => {
     'channel_id': channel,
     'user_id': user,
-    'roles': 'channel_user',
+    // Only its own people write in Support.
+    'roles': channel == 'support' ? 'reader' : 'channel_user',
     'msg_count': 1 << 20,
     'msg_count_root': 1 << 20,
     'last_viewed_at': DateTime.now().millisecondsSinceEpoch,
@@ -230,11 +237,12 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       },
       'display_name': name,
       'purpose': _purposes[id] ?? '',
+      'header': _headers[id] ?? '',
       'last_post_at': posts.isEmpty ? 0 : posts.last['create_at'],
       'total_msg_count': posts.length,
       'total_msg_count_root': posts.length,
       'create_at': 1,
-      'update_at': 1,
+      'update_at': _updated[id] ?? 1,
       'delete_at': 0,
     };
   }
@@ -538,7 +546,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ),
       ('GET', ['channels', final id, 'stats']) => (
         200,
-        {'channel_id': id, 'member_count': _in(id).length, 'pinnedpost_count': 0},
+        {'channel_id': id, 'member_count': _in(id).length, 'pinnedpost_count': _pinned(id).length},
       ),
       ('GET', ['teams', 'team', 'channels']) => (
         200,
@@ -575,6 +583,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         }
         _channels[id] = (_channels[id]!.$1, patch['display_name']! as String);
         _purposes[id] = patch['purpose']! as String;
+        _headers[id] = patch['header']! as String;
+        _updated[id] = DateTime.now().millisecondsSinceEpoch;
+        _tell('channel_updated', {'channel': jsonEncode(_channel(id))}, id);
         return (200, _channel(id));
       }(),
       ('GET', ['channels', final id, 'members', 'me']) => (200, _member(id, 'ada')),
@@ -595,6 +606,45 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         _others[id] = _channels.remove(id)!;
         return (200, done);
       }(),
+      ('DELETE', ['channels', final id, 'members', final user]) => () {
+        _members[id] = _in(id).difference({user, 'ada'});
+        return (200, done);
+      }(),
+      ('DELETE', ['channels', final id]) => () {
+        _channels.remove(id);
+        return (200, done);
+      }(),
+      ('GET', ['channels', final id, 'pinned']) => (200, _list(_pinned(id))),
+      ('POST', ['posts', final id, 'pin']) => () {
+        _change(id, 'post_edited', {'is_pinned': true});
+        return (200, done);
+      }(),
+      ('GET', ['users', 'me', 'teams', 'members']) => (
+        200,
+        [
+          for (final team in ['team', if (hasLab) 'lab'])
+            {'team_id': team, 'user_id': 'ada', 'roles': 'team_user', 'delete_at': 0},
+        ],
+      ),
+      ('POST', ['roles', 'names']) => (
+        200,
+        [
+          for (final name in body! as List)
+            {
+              'name': name,
+              'permissions': [
+                if (name == 'channel_user') ...[
+                  'create_post',
+                  for (final kind in ['public', 'private']) ...[
+                    'manage_${kind}_channel_members',
+                    'manage_${kind}_channel_properties',
+                    'delete_${kind}_channel',
+                  ],
+                ],
+              ],
+            },
+        ],
+      ),
       ('GET', ['users', 'me', 'teams', 'team' || 'lab', 'threads']) => (
         200,
         {'total': 0, 'total_unread_threads': 0, 'total_unread_mentions': 0, 'threads': <Object?>[]},

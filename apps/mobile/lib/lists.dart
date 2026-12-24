@@ -55,6 +55,35 @@ class const SavedScreen({super.key}) extends StatelessWidget {
   );
 }
 
+/// Opens a channel's pinned messages, once they are there or it takes too long.
+Future<void> openPinned(BuildContext context, ChannelRow channel) async {
+  final core = Core.read(context);
+  core.pinned.remove(channel.id);
+  unawaited(rust.loadPinned(channelId: channel.id));
+  await core.until(() => core.pinned.containsKey(channel.id), const Duration(milliseconds: 400));
+  if (!context.mounted) return;
+  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => PinnedScreen(channel)));
+}
+
+/// Messages pinned in a channel. [openPinned] opens it.
+class const PinnedScreen(final ChannelRow channel, {super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(titleSpacing: 0, title: const Text('Pinned messages'), bottom: const BarLine()),
+    body: switch (Core.of(context).pinned[channel.id]) {
+      null => const Center(child: CircularProgressIndicator.adaptive()),
+      [] => const EmptyNote(
+        'Hold a message and choose Pin to channel to keep it here for everyone.',
+      ),
+      final rows => ListView.separated(
+        itemCount: rows.length,
+        separatorBuilder: (_, _) => const Divider(),
+        itemBuilder: (context, index) => ActivityTile(rows[index]),
+      ),
+    },
+  );
+}
+
 /// Finds messages in the team and the user's direct ones.
 class const SearchScreen(final String terms, {super.key}) extends StatefulWidget {
   @override
@@ -180,6 +209,23 @@ class const DraftsScreen({super.key}) extends StatelessWidget {
   }
 }
 
+/// Opens the direct message with someone, which the server may have to make.
+Future<void> messagePerson(BuildContext context, String userId, {bool replace = false}) async {
+  final core = Core.read(context);
+  var channel = rust.messagePerson(userId: userId);
+  if (channel == null) {
+    final opened = core.opened.stream.listen((row) {
+      if (row.userId == userId) channel = row;
+      core.look();
+    });
+    await core.until(() => channel != null, const Duration(seconds: 10));
+    await opened.cancel();
+  }
+  if (channel case final channel? when context.mounted) {
+    await openConversation(context, channel, replace: replace);
+  }
+}
+
 /// Picks who to write to.
 class const NewMessageScreen({super.key}) extends StatefulWidget {
   @override
@@ -188,27 +234,12 @@ class const NewMessageScreen({super.key}) extends StatefulWidget {
 
 class _NewMessageScreenState extends State<NewMessageScreen> {
   String _filter = '';
-  StreamSubscription<ChannelRow>? _opened;
 
   @override
   void initState() {
     super.initState();
     rust.loadPeople();
   }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _opened ??= Core.of(context).opened.stream.listen(_open);
-  }
-
-  @override
-  void dispose() {
-    _opened?.cancel();
-    super.dispose();
-  }
-
-  void _open(ChannelRow channel) => openConversation(context, channel, replace: true);
 
   @override
   Widget build(BuildContext context) {
@@ -232,9 +263,7 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
                       final id = people[index].id;
                       return PersonTile(
                         people[index],
-                        onTap: () {
-                          if (rust.messagePerson(userId: id) case final channel?) _open(channel);
-                        },
+                        onTap: () => messagePerson(context, id, replace: true),
                       );
                     },
                   ),

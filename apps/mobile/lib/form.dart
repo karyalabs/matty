@@ -17,6 +17,9 @@ class const LabeledField({
 
   /// Names and titles, where each word starts with a capital.
   final bool words = false,
+
+  /// More than one line can be written.
+  final bool long = false,
   final Widget? end,
   final VoidCallback? onSubmitted,
 }) extends StatelessWidget {
@@ -33,6 +36,8 @@ class const LabeledField({
           controller: controller,
           autofocus: autofocus,
           obscureText: hidden,
+          minLines: 1,
+          maxLines: long ? 6 : 1,
           autocorrect: false,
           textCapitalization: words ? .words : .none,
           enableSuggestions: false,
