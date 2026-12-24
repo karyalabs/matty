@@ -168,7 +168,11 @@ class const ActivityTile(final ActivityRow row, {super.key}) extends StatelessWi
                             ),
                           ),
                         ),
-                        Text(Moment(row.at).short(context), style: quiet),
+                        // A date with its year takes two lines when text is large.
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 120),
+                          child: Text(Moment(row.at).short(context), textAlign: .end, style: quiet),
+                        ),
                       ],
                     ),
                     if (row.spans.isEmpty)
