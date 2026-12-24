@@ -14,6 +14,14 @@ Fixed, Removed.
 - You can drag text or a link from another app into the message box, a reply or a message you're editing. It goes in where you drop it, or at the caret if you drop it elsewhere on the conversation.
 - You can drag selected text: from a message into the message box, and within the box to move it. Hold Ctrl, or Option on macOS, as you start, to copy it instead. On Wayland you can also drag it into other apps.
 
+### Changed
+
+- Bot and integration posts show one by one again. To fold four or more in a row into one line, as before, turn on Settings › Messages › Group runs of bot posts.
+
+### Fixed
+
+- The System, Light and Dark buttons in Settings › Appearance show their icons, with the words centered. The arrow on "Replying to" lines, the tick on the chosen search date and the moon by a member's late local time show again too.
+
 ## [1.2.0] - 2026-12-23
 
 You can now host Matty's web app yourself, next to your Mattermost server. Threads and notifications keep better track of what is unread, and Matty does less work in the background.
