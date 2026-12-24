@@ -32,6 +32,42 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('cyd', 'dm', 'Do you have a minute?'),
     ].indexed)
       _post('post$index', user, channel, text, DateTime(2026, 12, 1, 9, index)),
+    {
+      ..._post('build', 'cyd', 'design', '', DateTime(2026, 12, 1, 10)),
+      'props': {
+        'attachments': [
+          {
+            'color': 'good',
+            'pretext': 'Deploy to **staging** finished',
+            'author_name': 'Build',
+            'title': 'Build 1842',
+            'title_link': 'https://example.com/1842',
+            'text': 'All 1,284 tests passed.',
+            'fields': [
+              {'title': 'Branch', 'value': 'main'},
+              {'title': 'Minutes', 'value': 4},
+            ],
+            'footer': 'Example CI',
+          },
+        ],
+      },
+    },
+    {
+      ..._post('plan', 'bea', 'design', 'The plan, for Monday.', DateTime(2026, 12, 1, 10, 9)),
+      'file_ids': ['plan'],
+      'metadata': {
+        'files': [
+          {
+            'id': 'plan',
+            'post_id': 'plan',
+            'name': 'Launch plan.csv',
+            'extension': 'csv',
+            'size': 64,
+            'mime_type': 'text/csv',
+          },
+        ],
+      },
+    },
   ];
   int _made = 0;
 
@@ -169,7 +205,12 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   }
 
   /// Each file's name and contents, by id.
-  final _files = <String, (String, List<int>)>{};
+  final _files = <String, (String, List<int>)>{
+    'plan': (
+      'Launch plan.csv',
+      utf8.encode('Step,Owner,Day\nIcons,Bea,Monday\nPage,Cyd,Tuesday\nLaunch,Ada,Friday\n'),
+    ),
+  };
 
   Future<void> _file(HttpRequest request, String path) async {
     final response = request.response;

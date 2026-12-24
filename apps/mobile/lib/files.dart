@@ -441,6 +441,7 @@ class const IntegrationCard(final Card card, {super.key}) extends StatelessWidge
               if (card.title.isNotEmpty)
                 if (card.link case final link?)
                   Semantics(
+                    container: true,
                     link: true,
                     child: InkWell(
                       onTap: () => launchUrl(.parse(link), mode: .externalApplication),
