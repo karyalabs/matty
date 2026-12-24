@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,18 +10,70 @@ import 'message.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
+import 'transitions.dart';
 
-/// Opens a channel, or the thread [rootId] starts.
-void openConversation(BuildContext context, ChannelRow channel, {String rootId = ''}) =>
-    Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => Conversation(channel: channel, rootId: rootId),
-      ),
-    );
+bool _opening = false;
+
+/// Opens a channel, or the thread [rootId] starts. Its messages come from the
+/// phone in a few milliseconds, so it waits for them: the screen slides in
+/// whole and nothing on it moves afterwards. What the phone does not have
+/// shows up when it arrives.
+Future<void> openConversation(
+  BuildContext context,
+  ChannelRow channel, {
+  String rootId = '',
+  bool replace = false,
+}) async {
+  if (_opening) return;
+  _opening = true;
+  final core = Core.read(context);
+  final isThread = rootId.isNotEmpty;
+  List<PostRow>? posts() => isThread ? core.threads[rootId] : core.channels[channel.id];
+  try {
+    unawaited(isThread ? rust.openThread(rootId: rootId) : rust.openChannel(channelId: channel.id));
+    await core.until(() => posts() != null, const Duration(milliseconds: 250));
+    // The pictures on its first screen, so none of them blinks.
+    final first = (posts() ?? const <PostRow>[]).reversed.take(12).toList();
+    final files = {
+      for (final post in first)
+        for (final image in post.images) image.fileId,
+    };
+    bool loaded() =>
+        first.every((post) => core.avatars.containsKey(post.userId)) &&
+        files.map(core.image).every((bytes) => bytes != null);
+    await core.until(loaded, const Duration(milliseconds: 100));
+    if (context.mounted) {
+      await Future.wait([
+        for (final bytes in [
+          ...{for (final post in first) core.avatars[post.userId]},
+          ...files.map(core.image),
+        ])
+          if (bytes != null) precacheImage(MemoryImage(bytes), context, onError: (_, _) {}),
+      ]).timeout(const Duration(milliseconds: 100), onTimeout: () => const []);
+    }
+  } finally {
+    _opening = false;
+  }
+  if (!context.mounted) return _close(core, channel, rootId);
+  final route = BuiltFirstRoute(
+    builder: (_) => Conversation(channel: channel, rootId: rootId),
+  );
+  unawaited(replace ? Navigator.pushReplacement(context, route) : Navigator.push(context, route));
+}
+
+/// Forgets the messages here too, so that it opens next on what it has then.
+void _close(MattyCore core, ChannelRow channel, String rootId) {
+  if (rootId.isEmpty) {
+    core.channels.remove(channel.id);
+    rust.closeChannel(channelId: channel.id);
+  } else {
+    core.threads.remove(rootId);
+    rust.closeThread(rootId: rootId);
+  }
+}
 
 /// A channel's messages, or one thread's when [rootId] names its first
-/// message, with the box to write another.
+/// message, with the box to write another. [openConversation] opens it.
 class const Conversation({super.key, required final ChannelRow channel, final String rootId = ''})
     extends StatefulWidget {
   @override
@@ -32,19 +86,17 @@ class _ConversationState extends State<Conversation> {
 
   bool get _isThread => widget.rootId.isNotEmpty;
 
+  late final MattyCore _core;
+
   @override
   void initState() {
     super.initState();
-    _isThread
-        ? rust.openThread(rootId: widget.rootId)
-        : rust.openChannel(channelId: widget.channel.id);
+    _core = Core.read(context);
   }
 
   @override
   void dispose() {
-    _isThread
-        ? rust.closeThread(rootId: widget.rootId)
-        : rust.closeChannel(channelId: widget.channel.id);
+    _close(_core, widget.channel, widget.rootId);
     super.dispose();
   }
 
@@ -62,7 +114,15 @@ class _ConversationState extends State<Conversation> {
     final sub = _isThread
         ? channel.name
         : switch (channel.members) {
-            0 => presenceWord(channel.presence),
+            // Always a line, so the name above stays put when the count comes.
+            0 =>
+              presenceWord(channel.presence) ??
+                  switch (channel.kind) {
+                    .public => 'Public channel',
+                    .private => 'Private channel',
+                    .group => 'Group message',
+                    .direct => 'Direct message',
+                  },
             1 => '1 member',
             final members => '$members members',
           };
@@ -79,12 +139,11 @@ class _ConversationState extends State<Conversation> {
               overflow: .ellipsis,
               style: text.titleMedium,
             ),
-            if (sub != null)
-              Text(
-                sub,
-                overflow: .ellipsis,
-                style: text.bodySmall!.copyWith(color: ColorScheme.of(context).onSurfaceVariant),
-              ),
+            Text(
+              sub,
+              overflow: .ellipsis,
+              style: text.bodySmall!.copyWith(color: ColorScheme.of(context).onSurfaceVariant),
+            ),
           ],
         ),
         actions: [

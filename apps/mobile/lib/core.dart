@@ -50,7 +50,31 @@ class MattyCore extends ChangeNotifier {
   /// Opens the made-up demo workspace.
   void openDemo() => _events = rust.openDemo().listen(_take);
 
+  /// What arrived while a screen was sliding, for when it has stopped.
+  final _held = <CoreEvent>[];
+  int _holds = 0;
+
+  /// Keeps every screen as it is until [release], so nothing moves or is drawn
+  /// again while one slides over another.
+  void hold() => _holds++;
+
+  void release() {
+    if (--_holds > 0 || _held.isEmpty) return;
+    _held.forEach(_apply);
+    _held.clear();
+    notifyListeners();
+  }
+
   void _take(CoreEvent event) {
+    if (_holds > 0) {
+      _held.add(event);
+      return;
+    }
+    _apply(event);
+    notifyListeners();
+  }
+
+  void _apply(CoreEvent event) {
     switch (event) {
       case CoreEvent_Home():
         me = event.me;
@@ -81,8 +105,26 @@ class MattyCore extends ChangeNotifier {
       case CoreEvent_Image():
         _images[event.fileId] = event.bytes;
     }
-    notifyListeners();
   }
+
+  /// Waits until [ready], but no longer than [limit].
+  Future<void> until(bool Function() ready, Duration limit) async {
+    final done = Completer<void>();
+    void check() {
+      if (!done.isCompleted && ready()) done.complete();
+    }
+
+    addListener(check);
+    check();
+    final timer = Timer(limit, () {
+      if (!done.isCompleted) done.complete();
+    });
+    await done.future;
+    timer.cancel();
+    if (!_disposed) removeListener(check);
+  }
+
+  bool _disposed = false;
 
   /// A channel as it stands now, or [row] when it is no longer listed.
   ChannelRow latest(ChannelRow row) => messages
@@ -98,6 +140,7 @@ class MattyCore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _events?.cancel();
     opened.close();
     failures.close();
@@ -112,4 +155,8 @@ class const Core({super.key, required MattyCore core, required super.child})
 
   static MattyCore of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<Core>()!.notifier!;
+
+  /// The same, for code that runs once and need not hear of changes.
+  static MattyCore read(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<Core>()!.notifier!;
 }

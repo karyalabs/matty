@@ -103,10 +103,7 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
     super.dispose();
   }
 
-  void _open(ChannelRow channel) => Navigator.pushReplacement(
-    context,
-    MaterialPageRoute<void>(builder: (_) => Conversation(channel: channel)),
-  );
+  void _open(ChannelRow channel) => openConversation(context, channel, replace: true);
 
   @override
   Widget build(BuildContext context) {

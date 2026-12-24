@@ -6,6 +6,7 @@ import 'core.dart';
 import 'home.dart';
 import 'src/rust/frb_generated.dart';
 import 'theme.dart';
+import 'transitions.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,12 +21,13 @@ class const MattyApp({super.key}) extends StatefulWidget {
 
 class _MattyAppState extends State<MattyApp> {
   final _messenger = GlobalKey<ScaffoldMessengerState>();
+  late final _transitions = Transitions(Core.read(context));
   StreamSubscription<String>? _failures;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _failures ??= Core.of(context).failures.stream.listen(
+  void initState() {
+    super.initState();
+    _failures = Core.read(context).failures.stream.listen(
       (message) => _messenger.currentState!
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(message))),
@@ -41,6 +43,7 @@ class _MattyAppState extends State<MattyApp> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     scaffoldMessengerKey: _messenger,
+    navigatorObservers: [_transitions],
     title: 'Matty',
     debugShowCheckedModeBanner: false,
     theme: mattyTheme(lightColors),

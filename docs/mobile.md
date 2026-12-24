@@ -22,8 +22,9 @@ look like the chat apps people already know, and need no learning.
   fit text at twice the size (`test/app_test.dart` checks both).
 - Text is 28 for a tab's title, 20 for the team, 17 for a channel's title, 16
   for messages and rows, 14 for headers and counts, and 13 for times. Boxes to
-  type in are 44 high, bars 52, the tab bar 54, a row of filters 32 as on the iPhone (with a
-  44 high tap area) and icons 20 or 24. Use these before adding a new size.
+  type in are 44 high, bars 52, the tab bar 54, a row
+  of filters 32 as on the iPhone (with a 44 high tap area) and icons 20 or 24.
+  Use these before adding a new size.
 - Icons come from Lucide (`LucideIcons`), not Material's `Icons`.
 
 ## Run it
@@ -52,6 +53,7 @@ over and opens the demo workspace again.
 
 ```
 apps/mobile/lib            Flutter screens: home, activity, conversation, message, lists
+apps/mobile/lib/transitions.dart  how one screen slides over another
 apps/mobile/lib/core.dart  the latest of everything Rust sent
 apps/mobile/lib/src/rust   generated Dart: never edit it
         |
@@ -100,6 +102,11 @@ Each event is a whole list of rows, ready to draw, that replaces the last one:
 So a screen asks for what it needs when it opens, reads the rows from `Core`,
 and asks Rust to stop when it closes. `Conversation` in
 `lib/conversation.dart` is a complete example.
+
+**Nothing may move after a screen opens.** `openConversation` waits for the
+messages and pictures before it slides the screen in, at most half a second.
+While a screen slides, `Core` holds back what Rust sends (`Transitions`) and
+shows it when the slide ends. A test compares every frame.
 
 **A Rust `struct` becomes a Dart class, and an `enum` with data becomes a
 sealed class,** so Dart's `switch` tells you when you missed a case. `Vec<u8>`
