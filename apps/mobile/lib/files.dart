@@ -421,6 +421,11 @@ class const _FileTile(
   }
 }
 
+/// A picture as large as a message shows it, which takes less memory than all
+/// of it.
+ImageProvider inMessage(Uint8List bytes) =>
+    ResizeImage(MemoryImage(bytes), width: 1200, height: 1200, policy: .fit);
+
 /// An image, in a box of its final shape from the start so nothing moves when
 /// it loads.
 class const AttachedImage(final ImageTile image, {super.key, required final VoidCallback onTap})
@@ -451,8 +456,8 @@ class const AttachedImage(final ImageTile image, {super.key, required final Void
                       label: image.name,
                       child: GestureDetector(
                         onTap: onTap,
-                        child: Image.memory(
-                          bytes,
+                        child: Image(
+                          image: inMessage(bytes),
                           fit: .cover,
                           excludeFromSemantics: true,
                           errorBuilder: (_, _, _) => const SizedBox.shrink(),

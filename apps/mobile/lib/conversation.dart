@@ -92,11 +92,13 @@ Future<void> openConversation(
     await core.until(loaded, const Duration(milliseconds: 100));
     if (context.mounted) {
       await Future.wait([
-        for (final bytes in [
-          ...{for (final post in first) core.avatars[post.userId]},
-          ...files.map(core.image),
+        for (final picture in [
+          for (final bytes in {for (final post in first) core.avatars[post.userId]})
+            if (bytes != null) MemoryImage(bytes),
+          for (final file in files)
+            if (core.image(file) case final bytes?) inMessage(bytes),
         ])
-          if (bytes != null) precacheImage(MemoryImage(bytes), context, onError: (_, _) {}),
+          precacheImage(picture, context, onError: (_, _) {}),
       ]).timeout(const Duration(milliseconds: 100), onTimeout: () => const []);
     }
   } finally {

@@ -95,10 +95,9 @@ class const LinkPreview(final Preview preview, {super.key}) extends StatelessWid
         ? null
         : switch (Core.of(context).image(image)) {
             null => null,
-            final bytes => Image.memory(
-              bytes,
+            final bytes => Image(
+              image: inMessage(bytes),
               fit: .cover,
-              cacheWidth: 960,
               excludeFromSemantics: true,
               errorBuilder: (_, _, _) => const SizedBox.shrink(),
             ),

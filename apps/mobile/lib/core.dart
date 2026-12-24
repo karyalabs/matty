@@ -397,6 +397,8 @@ class MattyCore extends ChangeNotifier {
         avatars[event.userId] = event.bytes;
       case CoreEvent_CustomEmoji():
         customEmoji[event.name] = event.bytes;
+      case CoreEvent_Image(:final fileId, :final bytes) when fileId.contains('://'):
+        unawaited(_takeFromWeb(fileId, bytes));
       case CoreEvent_Image():
         _images[event.fileId] = event.bytes;
       case CoreEvent_Upload():
@@ -405,6 +407,27 @@ class MattyCore extends ChangeNotifier {
         }
       case CoreEvent_Download():
         downloads[event.fileId] = event.state;
+    }
+  }
+
+  /// Keeps a picture from the web, unless opening it would take too much of the
+  /// phone's memory. The server checks the pictures people upload.
+  Future<void> _takeFromWeb(String url, Uint8List bytes) async {
+    if (!await fitsInMemory(bytes) || _disposed) return;
+    _images[url] = bytes;
+    notifyListeners();
+  }
+
+  /// Whether a picture has at most 24 million pixels, the desktop app's limit.
+  /// Reads only its header: a small file can say it is of any size.
+  static Future<bool> fitsInMemory(Uint8List bytes) async {
+    try {
+      final picture = await ImageDescriptor.encoded(await ImmutableBuffer.fromUint8List(bytes));
+      final pixels = picture.width * picture.height;
+      picture.dispose();
+      return pixels <= 24_000_000;
+    } on Exception {
+      return false;
     }
   }
 

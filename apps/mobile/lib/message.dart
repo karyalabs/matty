@@ -347,8 +347,7 @@ List<TextSpan> emojiSized(String text, TextStyle style, {GestureRecognizer? reco
 
 const _mono = TextStyle(fontFamily: 'Menlo', fontFamilyFallback: ['Roboto Mono', 'monospace']);
 
-/// Runs of styled text, with links to tap and custom emoji in line. With
-/// [maxLines] it is part of something that opens as a whole, without links.
+/// Runs of styled text, with links to tap and custom emoji in line.
 class const SpanText(final List<Span> spans, {super.key, final int? maxLines})
     extends StatefulWidget {
   @override
@@ -394,8 +393,8 @@ class _SpanTextState extends State<SpanText> {
                   span.text,
                   base,
                   recognizer: switch (span.url) {
-                    final url? when widget.maxLines == null => _link(url),
-                    _ => null,
+                    final url? => _link(url),
+                    null => null,
                   },
                 ),
                 style: (span.code ? _mono : const TextStyle()).copyWith(

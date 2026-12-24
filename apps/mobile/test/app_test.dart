@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoTabBar;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -462,6 +464,37 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     }
   }, variant: _phones);
+
+  test('a small file that says it is a huge picture is not opened', () async {
+    Uint8List png(int side) {
+      List<int> number(int value) => [
+        for (final shift in const [24, 16, 8, 0]) value >> shift & 255,
+      ];
+      List<int> part(String name, List<int> bytes) {
+        final body = [...name.codeUnits, ...bytes];
+        var sum = 0xffffffff;
+        for (final byte in body) {
+          sum ^= byte;
+          for (var bit = 0; bit < 8; bit++) {
+            sum = sum & 1 == 1 ? sum >> 1 ^ 0xedb88320 : sum >> 1;
+          }
+        }
+        return [...number(bytes.length), ...body, ...number(sum ^ 0xffffffff)];
+      }
+
+      return .fromList([
+        ...const [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+        ...part('IHDR', [...number(side), ...number(side), 1, 0, 0, 0, 0]),
+        ...part('IDAT', zlib.encode(List.filled(100, 0))),
+        ...part('IEND', const []),
+      ]);
+    }
+
+    expect(await MattyCore.fitsInMemory(png(4000)), isTrue);
+    expect(await MattyCore.fitsInMemory(png(5000)), isFalse);
+    expect(await MattyCore.fitsInMemory(png(30000)), isFalse);
+    expect(await MattyCore.fitsInMemory(.fromList('no picture'.codeUnits)), isFalse);
+  });
 
   test('emoji are drawn larger on iPhone, and nothing else is', () {
     debugDefaultTargetPlatformOverride = .iOS;
