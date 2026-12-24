@@ -251,6 +251,43 @@ void main() {
     handle.dispose();
   }, variant: _phones);
 
+  testWidgets('the user says how they are, and how the app looks', (tester) async {
+    await open(tester);
+    await tester.tap(tabNamed('You'));
+    await tester.pumpAndSettle();
+    Future<void> pick(String row, List<String> choices) async {
+      await tester.tap(find.text(row));
+      await tester.pumpAndSettle();
+      for (final choice in choices) {
+        await tester.tap(find.text(choice).last);
+        await tester.pumpAndSettle();
+      }
+    }
+
+    await pick('Availability', ['Do not disturb', 'For 1 hour']);
+    await waitFor(tester, () => find.text('Do not disturb').evaluate().isNotEmpty);
+
+    await pick('Set a status', ['Out for lunch', 'Save']);
+    await waitFor(tester, () => find.text('Out for lunch').evaluate().isNotEmpty);
+    expect(find.textContaining('Until '), findsOneWidget);
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await tester.tap(find.byTooltip('Clear status'));
+    await waitFor(tester, () => find.text('Set a status').evaluate().isNotEmpty);
+
+    await tester.tap(find.text('Edit profile'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), 'Grace');
+    await tester.enterText(find.byType(TextField).at(1), 'Hopper');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    await waitFor(tester, () => find.text('Grace Hopper').evaluate().isNotEmpty);
+
+    Brightness shown() => Theme.of(tester.element(find.text('Appearance'))).brightness;
+    expect(shown(), Brightness.light);
+    await pick('Appearance', ['Dark']);
+    expect(shown(), Brightness.dark);
+  });
+
   testWidgets('every screen fits large text on a small phone, light and dark', (tester) async {
     tester.view
       ..physicalSize = const Size(320, 568)
@@ -261,10 +298,20 @@ void main() {
     for (final brightness in Brightness.values) {
       tester.platformDispatcher.platformBrightnessTestValue = brightness;
       await open(tester);
-      for (final tab in ['Messages', 'Activity', 'You', 'Home']) {
+      for (final tab in ['Messages', 'Activity', 'You']) {
         await tester.tap(tabNamed(tab));
         await tester.pumpAndSettle();
       }
+      for (final row in ['Set a status', 'Edit profile']) {
+        await tester.ensureVisible(find.text(row));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(row));
+        await tester.pumpAndSettle();
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(tabNamed('Home'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('New message').first);
       await tester.pumpAndSettle();
       await tester.pageBack();

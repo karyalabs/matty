@@ -13,7 +13,8 @@ use wiremock::{MockServer, Request, ResponseTemplate};
 
 use super::{TURN, first};
 use crate::api::account::{self, ServerAnswer, ServerInfo, SignInAnswer};
-use crate::api::rows::{ChannelRow, CoreEvent, Person};
+use crate::api::rows::{ChannelRow, ClearAfter, CoreEvent, Me, Presence, Profile};
+use crate::api::you;
 use crate::session;
 
 fn turn() -> MutexGuard<'static, ()> {
@@ -97,10 +98,10 @@ fn open(account: &str, folder: &Path) -> mpsc::Receiver<CoreEvent> {
     events
 }
 
-fn home(events: &mpsc::Receiver<CoreEvent>) -> (Person, Vec<ChannelRow>) {
+fn home(events: &mpsc::Receiver<CoreEvent>) -> (Me, Vec<ChannelRow>) {
     first(events, |event| match event {
         CoreEvent::Home { me, sections, .. } if !sections.is_empty() => {
-            Some((me, sections.into_iter().flat_map(|s| s.channels).collect()))
+            Some((*me, sections.into_iter().flat_map(|s| s.channels).collect()))
         }
         _ => None,
     })
@@ -225,6 +226,34 @@ async fn a_real_server_takes_a_message() {
         }
         _ => None,
     });
+
+    let changed = |ready: &dyn Fn(&Me) -> bool| {
+        first(&events, |event| match event {
+            CoreEvent::Home { me, .. } if ready(&me) => Some(()),
+            _ => None,
+        });
+    };
+    you::set_presence(Presence::Busy, None);
+    changed(&|me| me.presence == Some(Presence::Busy));
+    let end = (jiff::Timestamp::now().as_second() + 3600) * 1000;
+    you::set_status(
+        "house".into(),
+        "At home".into(),
+        ClearAfter::Hour,
+        Some(end),
+    );
+    changed(&|me| {
+        let status = me.status.as_ref();
+        status.is_some_and(|status| status.text == "At home" && status.until == end)
+    });
+    you::clear_status();
+    changed(&|me| me.status.is_none());
+    you::set_profile(Profile {
+        first_name: "Grace".into(),
+        last_name: "Hopper".into(),
+        ..Profile::default()
+    });
+    changed(&|me| me.name == "Grace Hopper");
 
     account::sign_out();
     assert!(!signed_out(&events));

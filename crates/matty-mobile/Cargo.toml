@@ -20,6 +20,7 @@ workspace = true
 async-channel.workspace = true
 flutter_rust_bridge.workspace = true
 getrandom.workspace = true
+jiff.workspace = true
 matty-api.workspace = true
 matty-markdown.workspace = true
 matty-store.workspace = true

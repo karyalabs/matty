@@ -55,7 +55,7 @@ To try signing in without a server, run `dart test/server.dart` in
 ## How the pieces fit
 
 ```
-apps/mobile/lib            Flutter screens: sign in, home, activity, conversation, message, lists
+apps/mobile/lib            Flutter screens: sign in, home, activity, you, conversation, message, lists
 apps/mobile/lib/transitions.dart  how one screen slides over another
 apps/mobile/lib/core.dart  the latest of everything Rust sent
 apps/mobile/lib/src/rust   generated Dart: never edit it
@@ -173,6 +173,7 @@ Rules:
 | Works | Not there yet |
 | --- | --- |
 | Signing in with a password, a code, the server's own page or a token; staying signed in; signing out | More than one account; choosing AD/LDAP next to email. HTTPS on Android: `rustls-platform-verifier` needs its Android setup first |
+| The user's status, availability, name and job title; light or dark | Changing the profile picture or password |
 | Teams, sections, channels, direct messages, with unread and mention counts | Remembering the team that was open |
 | Direct messages' last message and who is online, starting a new one | Last messages the phone has never loaded, typing |
 | Messages as formatted blocks, the "New messages" line, older messages | Searching messages: Search finds channels and people |
@@ -187,8 +188,8 @@ Rules:
 `Mobile` workflow runs `scripts/mobile check` when a pull request touches the
 app or its bridge: the generated code is up to date, formatting, `flutter
 analyze`, and `flutter test` over the real Rust library. It also signs in to a
-real Mattermost server, reads a channel and writes in it (`a_real_server` in
-`src/tests/signing_in.rs`).
+real Mattermost server, reads a channel, writes in it and changes the user's
+status and name (`a_real_server` in `src/tests/signing_in.rs`).
 
 ## Later
 

@@ -3,9 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import 'core.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
+import 'src/rust/api/rows.dart';
 
-/// Asks for an emoji and answers with its Mattermost name.
-Future<String?> pickEmoji(BuildContext context) => showModalBottomSheet<String>(
+/// Asks for an emoji.
+Future<EmojiChoice?> pickEmoji(BuildContext context) => showModalBottomSheet<EmojiChoice>(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
@@ -25,7 +26,6 @@ class _EmojiPickerState extends State<EmojiPicker> {
 
   @override
   Widget build(BuildContext context) {
-    final pictures = Core.of(context).customEmoji;
     final found = _all.where((choice) => choice.words.contains(_filter)).toList();
     return FractionallySizedBox(
       heightFactor: .7,
@@ -47,22 +47,15 @@ class _EmojiPickerState extends State<EmojiPicker> {
                       itemCount: found.length,
                       itemBuilder: (context, index) {
                         final choice = found[index];
-                        final picture = pictures[choice.name];
                         return Semantics(
                           button: true,
                           label: choice.name.replaceAll('_', ' '),
                           excludeSemantics: true,
-                          onTap: () => Navigator.pop(context, choice.name),
+                          onTap: () => Navigator.pop(context, choice),
                           child: InkResponse(
-                            onTap: () => Navigator.pop(context, choice.name),
+                            onTap: () => Navigator.pop(context, choice),
                             child: Center(
-                              child: picture != null
-                                  ? Image.memory(picture, width: 28, height: 28)
-                                  : Text(
-                                      choice.emoji,
-                                      textScaler: .noScaling,
-                                      style: const TextStyle(fontSize: 28, height: 1.2),
-                                    ),
+                              child: EmojiGlyph(name: choice.name, emoji: choice.emoji, size: 28),
                             ),
                           ),
                         );
@@ -74,4 +67,27 @@ class _EmojiPickerState extends State<EmojiPicker> {
       ),
     );
   }
+}
+
+/// One emoji: a character, or the picture of a server's own.
+class const EmojiGlyph({
+  super.key,
+  required final String name,
+  required final String emoji,
+  required final double size,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => switch (Core.of(context).customEmoji[name]) {
+    final picture? when emoji.isEmpty => Image.memory(
+      picture,
+      width: size,
+      height: size,
+      semanticLabel: name.replaceAll('_', ' '),
+    ),
+    _ => Text(
+      emoji.isEmpty ? ':$name:' : emoji,
+      textScaler: .noScaling,
+      style: TextStyle(fontSize: size, height: 1.2),
+    ),
+  };
 }

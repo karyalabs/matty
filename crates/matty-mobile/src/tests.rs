@@ -3,10 +3,11 @@
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
-use crate::api::actions;
 use crate::api::rows::{
-    ActivityKind, ActivityRow, ChannelKind, ChannelRow, CoreEvent, PostRow, Presence, RichBlock,
+    ActivityKind, ActivityRow, ChannelKind, ChannelRow, ClearAfter, CoreEvent, Me, PostRow,
+    Presence, Profile, RichBlock,
 };
+use crate::api::{actions, you};
 use crate::session;
 
 /// There is one open workspace per process, so these tests take turns.
@@ -395,6 +396,48 @@ fn emoji_and_links() {
     assert!(
         link.starts_with("http") && link.ends_with("/pl/abc"),
         "{link}"
+    );
+}
+
+#[test]
+fn the_user_changes_their_status_and_name() {
+    let app = App::open();
+    let me = |ready: &dyn Fn(&Me) -> bool| {
+        app.until(|event| match event {
+            CoreEvent::Home { me, .. } if ready(&me) => Some(me),
+            _ => None,
+        })
+    };
+    assert_eq!(me(&|_| true).presence, Some(Presence::Online));
+
+    you::set_presence(Presence::Busy, None);
+    me(&|me| me.presence == Some(Presence::Busy));
+
+    let end = 4_000_000_000_000;
+    you::set_status(
+        "house".into(),
+        " At home ".into(),
+        ClearAfter::Today,
+        Some(end),
+    );
+    let status = me(&|me| me.status.is_some()).status.unwrap();
+    assert_eq!(
+        (status.emoji.as_str(), status.text.as_str()),
+        ("🏠", "At home")
+    );
+    assert_eq!(status.until, end);
+    // One that has ended is not shown.
+    you::set_status("house".into(), "At home".into(), ClearAfter::Today, Some(1));
+    me(&|me| me.status.is_none());
+
+    you::set_profile(Profile {
+        first_name: "Grace".into(),
+        last_name: "Hopper".into(),
+        ..Profile::default()
+    });
+    assert_eq!(
+        me(&|me| me.profile.first_name == "Grace").name,
+        "Grace Hopper"
     );
 }
 

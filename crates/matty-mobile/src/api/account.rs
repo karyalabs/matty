@@ -126,12 +126,7 @@ pub async fn finish_browser(
 /// for its data and for what it can load again. The stream ends when the
 /// account is signed out or another workspace opens. When `account` or what
 /// the phone has of it cannot be read, the user has to sign in again.
-pub fn open_account(
-    events: StreamSink<CoreEvent>,
-    account: String,
-    files: String,
-    cache: String,
-) {
+pub fn open_account(events: StreamSink<CoreEvent>, account: String, files: String, cache: String) {
     let changes = events.clone();
     let opened = session::open_account(&account, &files, &cache, move |event| {
         changes.add(event).is_ok()

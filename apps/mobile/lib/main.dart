@@ -61,15 +61,19 @@ class _MattyAppState extends State<MattyApp> {
   }
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    navigatorKey: _navigator,
-    scaffoldMessengerKey: _messenger,
-    navigatorObservers: [_transitions],
-    title: 'Matty',
-    debugShowCheckedModeBanner: false,
-    theme: mattyTheme(lightColors),
-    darkTheme: mattyTheme(darkColors),
-    home: const _Home(),
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: _core.appearance,
+    builder: (context, appearance, _) => MaterialApp(
+      navigatorKey: _navigator,
+      scaffoldMessengerKey: _messenger,
+      navigatorObservers: [_transitions],
+      title: 'Matty',
+      debugShowCheckedModeBanner: false,
+      theme: mattyTheme(lightColors),
+      darkTheme: mattyTheme(darkColors),
+      themeMode: appearance,
+      home: const _Home(),
+    ),
   );
 }
 

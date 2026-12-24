@@ -482,8 +482,10 @@ Future<void> showMessageMenu(
                       fixedSize: const .square(48),
                     ),
                     onPressed: () => close(() async {
-                      final name = await pickEmoji(screen);
-                      if (name != null) await rust.toggleReaction(postId: post.id, name: name);
+                      final choice = await pickEmoji(screen);
+                      if (choice != null) {
+                        await rust.toggleReaction(postId: post.id, name: choice.name);
+                      }
                     }),
                     icon: const Icon(LucideIcons.smile),
                   ),

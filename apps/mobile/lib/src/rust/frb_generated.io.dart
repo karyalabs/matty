@@ -6,6 +6,7 @@
 import 'api/account.dart';
 import 'api/actions.dart';
 import 'api/rows.dart';
+import 'api/you.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -48,13 +49,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChannelRow dco_decode_box_autoadd_channel_row(dynamic raw);
 
   @protected
-  Person dco_decode_box_autoadd_person(dynamic raw);
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
   Presence dco_decode_box_autoadd_presence(dynamic raw);
 
   @protected
+  Profile dco_decode_box_autoadd_profile(dynamic raw);
+
+  @protected
   ServerInfo dco_decode_box_autoadd_server_info(dynamic raw);
+
+  @protected
+  StatusLine dco_decode_box_autoadd_status_line(dynamic raw);
+
+  @protected
+  Me dco_decode_box_me(dynamic raw);
 
   @protected
   BrowserChoice dco_decode_browser_choice(dynamic raw);
@@ -70,6 +80,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChannelSection dco_decode_channel_section(dynamic raw);
+
+  @protected
+  ClearAfter dco_decode_clear_after(dynamic raw);
 
   @protected
   CoreEvent dco_decode_core_event(dynamic raw);
@@ -138,16 +151,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TeamTab> dco_decode_list_team_tab(dynamic raw);
 
   @protected
+  Me dco_decode_me(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
   ChannelRow? dco_decode_opt_box_autoadd_channel_row(dynamic raw);
 
   @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
   Presence? dco_decode_opt_box_autoadd_presence(dynamic raw);
 
   @protected
-  Person dco_decode_person(dynamic raw);
+  StatusLine? dco_decode_opt_box_autoadd_status_line(dynamic raw);
 
   @protected
   PersonRow dco_decode_person_row(dynamic raw);
@@ -157,6 +176,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Presence dco_decode_presence(dynamic raw);
+
+  @protected
+  Profile dco_decode_profile(dynamic raw);
 
   @protected
   ReactionChip dco_decode_reaction_chip(dynamic raw);
@@ -175,6 +197,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Span dco_decode_span(dynamic raw);
+
+  @protected
+  StatusLine dco_decode_status_line(dynamic raw);
 
   @protected
   TeamTab dco_decode_team_tab(dynamic raw);
@@ -214,13 +239,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChannelRow sse_decode_box_autoadd_channel_row(SseDeserializer deserializer);
 
   @protected
-  Person sse_decode_box_autoadd_person(SseDeserializer deserializer);
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
   Presence sse_decode_box_autoadd_presence(SseDeserializer deserializer);
 
   @protected
+  Profile sse_decode_box_autoadd_profile(SseDeserializer deserializer);
+
+  @protected
   ServerInfo sse_decode_box_autoadd_server_info(SseDeserializer deserializer);
+
+  @protected
+  StatusLine sse_decode_box_autoadd_status_line(SseDeserializer deserializer);
+
+  @protected
+  Me sse_decode_box_me(SseDeserializer deserializer);
 
   @protected
   BrowserChoice sse_decode_browser_choice(SseDeserializer deserializer);
@@ -236,6 +270,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChannelSection sse_decode_channel_section(SseDeserializer deserializer);
+
+  @protected
+  ClearAfter sse_decode_clear_after(SseDeserializer deserializer);
 
   @protected
   CoreEvent sse_decode_core_event(SseDeserializer deserializer);
@@ -310,6 +347,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TeamTab> sse_decode_list_team_tab(SseDeserializer deserializer);
 
   @protected
+  Me sse_decode_me(SseDeserializer deserializer);
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
@@ -318,10 +358,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
   Presence? sse_decode_opt_box_autoadd_presence(SseDeserializer deserializer);
 
   @protected
-  Person sse_decode_person(SseDeserializer deserializer);
+  StatusLine? sse_decode_opt_box_autoadd_status_line(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PersonRow sse_decode_person_row(SseDeserializer deserializer);
@@ -331,6 +376,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Presence sse_decode_presence(SseDeserializer deserializer);
+
+  @protected
+  Profile sse_decode_profile(SseDeserializer deserializer);
 
   @protected
   ReactionChip sse_decode_reaction_chip(SseDeserializer deserializer);
@@ -349,6 +397,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Span sse_decode_span(SseDeserializer deserializer);
+
+  @protected
+  StatusLine sse_decode_status_line(SseDeserializer deserializer);
 
   @protected
   TeamTab sse_decode_team_tab(SseDeserializer deserializer);
@@ -396,16 +447,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_box_autoadd_person(Person self, SseSerializer serializer);
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_presence(Presence self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_profile(Profile self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_server_info(
     ServerInfo self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_status_line(
+    StatusLine self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_me(Me self, SseSerializer serializer);
 
   @protected
   void sse_encode_browser_choice(BrowserChoice self, SseSerializer serializer);
@@ -424,6 +490,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     ChannelSection self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_clear_after(ClearAfter self, SseSerializer serializer);
 
   @protected
   void sse_encode_core_event(CoreEvent self, SseSerializer serializer);
@@ -525,11 +594,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_team_tab(List<TeamTab> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_me(Me self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_channel_row(
     ChannelRow? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
     SseSerializer serializer,
   );
 
@@ -540,7 +618,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_person(Person self, SseSerializer serializer);
+  void sse_encode_opt_box_autoadd_status_line(
+    StatusLine? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_person_row(PersonRow self, SseSerializer serializer);
@@ -550,6 +631,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_presence(Presence self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_profile(Profile self, SseSerializer serializer);
 
   @protected
   void sse_encode_reaction_chip(ReactionChip self, SseSerializer serializer);
@@ -568,6 +652,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_span(Span self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_status_line(StatusLine self, SseSerializer serializer);
 
   @protected
   void sse_encode_team_tab(TeamTab self, SseSerializer serializer);

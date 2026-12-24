@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Why something is in Activity.
 enum ActivityKind {
@@ -255,6 +255,28 @@ class ChannelSection {
           channels == other.channels;
 }
 
+/// When a custom status clears. The app works out the moment in the phone's
+/// own time zone.
+enum ClearAfter {
+  /// It stays.
+  never,
+
+  /// In 30 minutes.
+  halfHour,
+
+  /// In an hour.
+  hour,
+
+  /// In four hours.
+  fourHours,
+
+  /// At the end of the day.
+  today,
+
+  /// At the end of Sunday.
+  week,
+}
+
 @freezed
 sealed class CoreEvent with _$CoreEvent {
   const CoreEvent._();
@@ -262,7 +284,7 @@ sealed class CoreEvent with _$CoreEvent {
   /// The signed-in user, their teams, and the channels of the open team.
   const factory CoreEvent.home({
     /// The signed-in user.
-    required Person me,
+    required Me me,
 
     /// Every team.
     required List<TeamTab> teams,
@@ -479,7 +501,7 @@ class ImageTile {
 }
 
 /// The signed-in user.
-class Person {
+class Me {
   /// User id, which `CoreEvent::Avatar` uses.
   final String id;
 
@@ -489,22 +511,58 @@ class Person {
   /// The name to show.
   final String name;
 
-  const Person({required this.id, required this.username, required this.name});
+  /// What they can change about themselves.
+  final Profile profile;
 
-  static Future<Person> default_() =>
-      RustLib.instance.api.crateApiRowsPersonDefault();
+  /// Whether others see them as here, when known.
+  final Presence? presence;
+
+  /// Their custom status, if they set one.
+  final StatusLine? status;
+
+  /// The server lets people set custom statuses.
+  final bool hasStatuses;
+
+  /// The server's address without `https://`.
+  final String server;
+
+  const Me({
+    required this.id,
+    required this.username,
+    required this.name,
+    required this.profile,
+    this.presence,
+    this.status,
+    required this.hasStatuses,
+    required this.server,
+  });
+
+  static Future<Me> default_() => RustLib.instance.api.crateApiRowsMeDefault();
 
   @override
-  int get hashCode => id.hashCode ^ username.hashCode ^ name.hashCode;
+  int get hashCode =>
+      id.hashCode ^
+      username.hashCode ^
+      name.hashCode ^
+      profile.hashCode ^
+      presence.hashCode ^
+      status.hashCode ^
+      hasStatuses.hashCode ^
+      server.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is Person &&
+      other is Me &&
           runtimeType == other.runtimeType &&
           id == other.id &&
           username == other.username &&
-          name == other.name;
+          name == other.name &&
+          profile == other.profile &&
+          presence == other.presence &&
+          status == other.status &&
+          hasStatuses == other.hasStatuses &&
+          server == other.server;
 }
 
 /// Someone to write to.
@@ -695,6 +753,48 @@ enum Presence {
   offline,
 }
 
+/// What users can change about themselves.
+class Profile {
+  /// Given name.
+  final String firstName;
+
+  /// Family name.
+  final String lastName;
+
+  /// Nickname.
+  final String nickname;
+
+  /// Job title.
+  final String position;
+
+  const Profile({
+    required this.firstName,
+    required this.lastName,
+    required this.nickname,
+    required this.position,
+  });
+
+  static Future<Profile> default_() =>
+      RustLib.instance.api.crateApiRowsProfileDefault();
+
+  @override
+  int get hashCode =>
+      firstName.hashCode ^
+      lastName.hashCode ^
+      nickname.hashCode ^
+      position.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Profile &&
+          runtimeType == other.runtimeType &&
+          firstName == other.firstName &&
+          lastName == other.lastName &&
+          nickname == other.nickname &&
+          position == other.position;
+}
+
 /// One emoji under a message and how many people used it.
 class ReactionChip {
   /// Its name, which `toggle_reaction` takes.
@@ -868,6 +968,43 @@ class Span {
           mention == other.mention &&
           mentionsMe == other.mentionsMe &&
           customEmoji == other.customEmoji;
+}
+
+/// A custom status: an emoji and a line of text.
+class StatusLine {
+  /// The emoji's Mattermost name.
+  final String name;
+
+  /// The character, or empty for a custom emoji, whose picture
+  /// `CoreEvent::CustomEmoji` has.
+  final String emoji;
+
+  /// The text, which can be empty.
+  final String text;
+
+  /// When it clears, in milliseconds since 1970, or 0 when it does not.
+  final PlatformInt64 until;
+
+  const StatusLine({
+    required this.name,
+    required this.emoji,
+    required this.text,
+    required this.until,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^ emoji.hashCode ^ text.hashCode ^ until.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StatusLine &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          emoji == other.emoji &&
+          text == other.text &&
+          until == other.until;
 }
 
 /// A team the user can switch to.

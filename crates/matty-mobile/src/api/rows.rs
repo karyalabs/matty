@@ -8,7 +8,7 @@ pub enum CoreEvent {
     /// The signed-in user, their teams, and the channels of the open team.
     Home {
         /// The signed-in user.
-        me: Person,
+        me: Box<Me>,
         /// Every team.
         teams: Vec<TeamTab>,
         /// The open team.
@@ -99,13 +99,68 @@ pub enum CoreEvent {
 
 /// The signed-in user.
 #[derive(Clone, Debug, Default)]
-pub struct Person {
+pub struct Me {
     /// User id, which `CoreEvent::Avatar` uses.
     pub id: String,
     /// Without the `@`.
     pub username: String,
     /// The name to show.
     pub name: String,
+    /// What they can change about themselves.
+    pub profile: Profile,
+    /// Whether others see them as here, when known.
+    pub presence: Option<Presence>,
+    /// Their custom status, if they set one.
+    pub status: Option<StatusLine>,
+    /// The server lets people set custom statuses.
+    pub has_statuses: bool,
+    /// The server's address without `https://`.
+    pub server: String,
+}
+
+/// What users can change about themselves.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Profile {
+    /// Given name.
+    pub first_name: String,
+    /// Family name.
+    pub last_name: String,
+    /// Nickname.
+    pub nickname: String,
+    /// Job title.
+    pub position: String,
+}
+
+/// A custom status: an emoji and a line of text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusLine {
+    /// The emoji's Mattermost name.
+    pub name: String,
+    /// The character, or empty for a custom emoji, whose picture
+    /// `CoreEvent::CustomEmoji` has.
+    pub emoji: String,
+    /// The text, which can be empty.
+    pub text: String,
+    /// When it clears, in milliseconds since 1970, or 0 when it does not.
+    pub until: i64,
+}
+
+/// When a custom status clears. The app works out the moment in the phone's
+/// own time zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClearAfter {
+    /// It stays.
+    Never,
+    /// In 30 minutes.
+    HalfHour,
+    /// In an hour.
+    Hour,
+    /// In four hours.
+    FourHours,
+    /// At the end of the day.
+    Today,
+    /// At the end of Sunday.
+    Week,
 }
 
 /// Someone to write to.

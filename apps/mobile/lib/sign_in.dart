@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'core.dart';
+import 'form.dart';
 import 'src/rust/api/account.dart' as rust;
 
 void _push(BuildContext context, Widget screen) =>
@@ -45,7 +46,7 @@ class _ServerScreenState extends State<ServerScreen> with _Asks {
         ? 'Your session ended. Sign in again to go on.'
         : 'Enter the address your team uses in a browser.',
     children: [
-      _Field(
+      LabeledField(
         label: 'Server address',
         hint: 'chat.example.com',
         controller: _address,
@@ -55,7 +56,7 @@ class _ServerScreenState extends State<ServerScreen> with _Asks {
         action: .go,
         onSubmitted: _continue,
       ),
-      _MainButton('Continue', busy: busy, onPressed: _continue),
+      MainButton('Continue', busy: busy, onPressed: _continue),
       TextButton(
         onPressed: busy ? null : Core.read(context).openDemo,
         child: const Text('Try the demo'),
@@ -136,14 +137,14 @@ class _SignInScreenState extends State<SignInScreen> with _Asks {
     note: _server.host,
     children: [
       if (_server.password) ...[
-        _Field(
+        LabeledField(
           label: _server.loginLabel,
           controller: _login,
           keyboard: .emailAddress,
           autofill: const [AutofillHints.username],
           action: .next,
         ),
-        _Field(
+        LabeledField(
           label: 'Password',
           controller: _password,
           problem: _wrong ? problem : null,
@@ -157,10 +158,10 @@ class _SignInScreenState extends State<SignInScreen> with _Asks {
             icon: Icon(_shown ? LucideIcons.eyeOff : LucideIcons.eye, size: 20),
           ),
         ),
-        if (problem case final problem? when !_wrong) _Problem(problem),
-        _MainButton('Sign in', busy: busy, onPressed: _withPassword),
+        if (problem case final problem? when !_wrong) Problem(problem),
+        MainButton('Sign in', busy: busy, onPressed: _withPassword),
       ] else if (problem case final problem?)
-        _Problem(problem),
+        Problem(problem),
       for (final choice in _server.browser)
         OutlinedButton(
           onPressed: busy ? null : () => _inBrowser(choice.id),
@@ -231,7 +232,7 @@ class _CodeScreenState extends State<CodeScreen> with _Asks {
     title: 'Enter your code',
     note: 'Open your authenticator app and enter the code it shows for ${widget.server.host}.',
     children: [
-      _Field(
+      LabeledField(
         label: 'Authentication code',
         controller: _code,
         problem: problem,
@@ -242,7 +243,7 @@ class _CodeScreenState extends State<CodeScreen> with _Asks {
         action: .go,
         onSubmitted: _verify,
       ),
-      _MainButton('Verify', busy: busy, onPressed: _verify),
+      MainButton('Verify', busy: busy, onPressed: _verify),
     ],
   );
 }
@@ -285,7 +286,7 @@ class _TokenScreenState extends State<TokenScreen> with _Asks {
     title: 'Use an access token',
     note: 'In Mattermost, it is under Profile, Security, Personal Access Tokens.',
     children: [
-      _Field(
+      LabeledField(
         label: 'Personal access token',
         controller: _token,
         problem: problem,
@@ -294,7 +295,7 @@ class _TokenScreenState extends State<TokenScreen> with _Asks {
         action: .go,
         onSubmitted: _signIn,
       ),
-      _MainButton('Sign in', busy: busy, onPressed: _signIn),
+      MainButton('Sign in', busy: busy, onPressed: _signIn),
     ],
   );
 }
@@ -336,12 +337,18 @@ class _SignOutRowState extends State<SignOutRow> {
   }
 
   @override
-  Widget build(BuildContext context) => ListTile(
-    enabled: !_busy,
-    onTap: _signOut,
-    title: Text(_busy ? 'Signing out…' : 'Sign out'),
-    textColor: ColorScheme.of(context).error,
-  );
+  Widget build(BuildContext context) {
+    final color = ColorScheme.of(context).error;
+    return ListTile(
+      enabled: !_busy,
+      onTap: _signOut,
+      minLeadingWidth: 20,
+      horizontalTitleGap: 12,
+      leading: Icon(LucideIcons.logOut, size: 20, color: color),
+      title: Text(_busy ? 'Signing out…' : 'Sign out'),
+      textColor: color,
+    );
+  }
 }
 
 /// Something asked of the server: whether it is still answering, and what was
@@ -412,88 +419,4 @@ class const _Form({
       ),
     );
   }
-}
-
-/// A labeled box to type in, with what is wrong below it.
-class const _Field({
-  required final String label,
-  required final TextEditingController controller,
-  final String? hint,
-  final String? problem,
-  final TextInputType? keyboard,
-  final TextInputAction? action,
-  final List<String>? autofill,
-  final int? digits,
-  final bool hidden = false,
-  final bool autofocus = false,
-  final Widget? end,
-  final VoidCallback? onSubmitted,
-}) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: .stretch,
-    spacing: 6,
-    children: [
-      ExcludeSemantics(child: Text(label, style: TextTheme.of(context).labelLarge)),
-      Semantics(
-        container: true,
-        label: label,
-        child: TextField(
-          controller: controller,
-          autofocus: autofocus,
-          obscureText: hidden,
-          autocorrect: false,
-          enableSuggestions: false,
-          keyboardType: keyboard,
-          textInputAction: action,
-          autofillHints: autofill,
-          inputFormatters: [
-            if (digits case final digits?) ...[
-              FilteringTextInputFormatter.digitsOnly,
-              LengthLimitingTextInputFormatter(digits),
-            ],
-          ],
-          onSubmitted: (_) => onSubmitted?.call(),
-          decoration: InputDecoration(
-            hintText: hint,
-            suffixIcon: end,
-            suffixIconConstraints: const BoxConstraints(),
-            contentPadding: const .symmetric(horizontal: 12, vertical: 11),
-            border: const OutlineInputBorder(borderRadius: .all(.circular(10)), borderSide: .none),
-          ),
-        ),
-      ),
-      if (problem case final problem?) _Problem(problem),
-    ],
-  );
-}
-
-class const _Problem(final String message) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    liveRegion: true,
-    child: Text(
-      message,
-      style: TextTheme.of(context).bodySmall!.copyWith(color: ColorScheme.of(context).error),
-    ),
-  );
-}
-
-/// The screen's one filled button, which shows that it is working.
-class const _MainButton(
-  final String label, {
-  required final bool busy,
-  required final VoidCallback onPressed,
-}) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) => FilledButton(
-    onPressed: busy ? null : onPressed,
-    child: busy
-        ? SizedBox.square(
-            dimension: 20,
-            child: CircularProgressIndicator.adaptive(semanticsLabel: label),
-          )
-        : Text(label),
-  );
 }

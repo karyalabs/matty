@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'src/rust/api/account.dart' as rust;
@@ -31,6 +31,9 @@ const _keychain = FlutterSecureStorage(
 const _accountKey = 'account';
 const _demo = 'demo';
 
+/// Light, dark, or as the phone is.
+const _appearanceKey = 'appearance';
+
 /// The latest of everything Rust sent. It decides nothing: rows arrive ready
 /// to draw, and any screen that reads this is drawn again when they change.
 class MattyCore extends ChangeNotifier {
@@ -40,12 +43,14 @@ class MattyCore extends ChangeNotifier {
   /// The server ended the session, so the user has to sign in again.
   bool expired = false;
 
+  final appearance = ValueNotifier(ThemeMode.system);
+
   /// Whether the server can be reached, and whether everything has come from
   /// it once.
   bool online = true;
   bool loaded = false;
 
-  Person? me;
+  Me? me;
   List<TeamTab> teams = const [];
   String teamId = '';
   List<ChannelSection> sections = const [];
@@ -87,6 +92,8 @@ class MattyCore extends ChangeNotifier {
   Future<void> start() async {
     String? account;
     try {
+      final chosen = await _keychain.read(key: _appearanceKey);
+      appearance.value = .values.asNameMap()[chosen] ?? .system;
       account = await _keychain.read(key: _accountKey);
     } on PlatformException {
       // Android cannot read what it kept after some restores and updates.
@@ -106,6 +113,12 @@ class MattyCore extends ChangeNotifier {
     }
     await _forgetSession();
     _show(.signedOut);
+  }
+
+  /// Shows the app in light or dark from now on.
+  void setAppearance(ThemeMode mode) {
+    appearance.value = mode;
+    unawaited(_keychain.write(key: _appearanceKey, value: mode.name));
   }
 
   /// Opens the made-up demo workspace.

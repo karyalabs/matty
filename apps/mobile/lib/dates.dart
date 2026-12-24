@@ -27,6 +27,10 @@ extension type const Moment(int ms) {
     _ => MaterialLocalizations.of(context).formatShortMonthDay(_local),
   };
 
+  /// For something that ends then: the time today, otherwise the day.
+  String end(BuildContext context) =>
+      _daysAgo == 0 ? time(context) : MaterialLocalizations.of(context).formatMediumDate(_local);
+
   // In UTC, where every day has 24 hours.
   int get _daysAgo {
     final now = DateTime.now();

@@ -250,3 +250,43 @@ class const OfflineNote({super.key}) extends StatelessWidget {
     );
   }
 }
+
+/// Asks for one of a few things, on a sheet from the bottom.
+Future<T?> pickOne<T>(
+  BuildContext context, {
+  required String title,
+  required List<(T, String)> choices,
+  T? chosen,
+}) => showModalBottomSheet<T>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+  builder: (context) {
+    final text = TextTheme.of(context);
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const .only(top: 20),
+        child: Column(
+          mainAxisSize: .min,
+          crossAxisAlignment: .stretch,
+          children: [
+            Padding(
+              padding: const .fromLTRB(20, 0, 20, 8),
+              child: Semantics(header: true, child: Text(title, style: text.titleMedium)),
+            ),
+            for (final (choice, label) in choices)
+              ListTile(
+                minTileHeight: 52,
+                contentPadding: const .symmetric(horizontal: 20),
+                selected: choice == chosen,
+                title: Text(label, style: text.bodyLarge),
+                trailing: choice == chosen ? const Icon(LucideIcons.check, size: 20) : null,
+                onTap: () => Navigator.pop(context, choice),
+              ),
+          ],
+        ),
+      ),
+    );
+  },
+);

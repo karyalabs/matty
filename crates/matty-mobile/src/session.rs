@@ -10,19 +10,20 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use matty_api::Client;
-use matty_api::models::{Draft, Post, User};
+use matty_api::models::{CustomStatus, Draft, Post, User};
 use matty_api::ws::ConnectionState;
+use matty_api::{Client, ProfilePatch};
 use matty_store::posts::ThreadSummary;
 use matty_store::sidebar::{SidebarChannel, SidebarSection};
 use matty_sync::{
     ChangeSet, Command, CommandError, Connection, Listing, Picture, Request, SyncHandle,
 };
 
-use crate::account::Account;
+use crate::account::{self, Account};
 use crate::api::rows::{
-    ActivityKind, ActivityRow, ChannelKind, ChannelRow, ChannelSection, CoreEvent, DraftRow,
-    EmojiChoice, ImageTile, Person, PersonRow, PostRow, Presence, ReactionChip, TeamTab,
+    ActivityKind, ActivityRow, ChannelKind, ChannelRow, ChannelSection, ClearAfter, CoreEvent,
+    DraftRow, EmojiChoice, ImageTile, Me, PersonRow, PostRow, Presence, Profile, ReactionChip,
+    StatusLine, TeamTab,
 };
 use crate::text;
 
@@ -60,10 +61,11 @@ pub fn open_demo(emit: impl FnMut(CoreEvent) -> bool + Send + 'static) -> Result
     let (sync, account) = matty_sync::spawn_demo(DEMO)
         .map_err(|error| error.to_string())?
         .ok_or("the demo workspace is not a demo snapshot")?;
-    let me = Person {
+    let me = Me {
         id: account.user_id,
         username: account.username,
         name: account.display_name,
+        ..Me::default()
     };
     open(sync, me, account.server, None, emit)
 }
@@ -86,10 +88,11 @@ pub fn open_account(
     };
     let sync = matty_sync::spawn_at(files.database.clone(), Some(files.media.clone()))
         .map_err(|error| error.to_string())?;
-    let me = Person {
+    let me = Me {
         id: account.user_id,
         username: account.username,
         name: account.name,
+        ..Me::default()
     };
     open(sync, me, account.server, Some(files), emit)?;
     send(Command::Connect {
@@ -119,7 +122,7 @@ struct Files {
 
 fn open(
     sync: SyncHandle,
-    me: Person,
+    me: Me,
     server: String,
     files: Option<Files>,
     mut emit: impl FnMut(CoreEvent) -> bool + Send + 'static,
@@ -129,7 +132,11 @@ fn open(
         changes: changes.clone(),
         state: Mutex::new(State {
             sync: sync.clone(),
-            me,
+            me: Me {
+                has_statuses: true,
+                server: account::host(&server).to_owned(),
+                ..me
+            },
             server,
             demo: files.is_none(),
             online: true,
@@ -307,6 +314,73 @@ impl Session {
         self.send(Command::MarkUnread { post_id });
     }
 
+    pub fn set_presence(&self, presence: Presence, busy_until: Option<i64>) {
+        let request = Request::SetStatus {
+            status: match presence {
+                Presence::Online => "online",
+                Presence::Away => "away",
+                Presence::Busy => "dnd",
+                Presence::Offline => "offline",
+            }
+            .into(),
+            dnd_end_time: busy_until.map(|end| end / 1000),
+        };
+        self.change_me(request, |state| {
+            state.presence.insert(state.me.id.clone(), presence);
+        });
+    }
+
+    pub fn set_status(&self, status: Option<(String, String, ClearAfter, Option<i64>)>) {
+        let status = status.map(|(emoji, text, clear, until)| CustomStatus {
+            emoji,
+            text: text.trim().to_owned(),
+            duration: match clear {
+                ClearAfter::Never => "dont_clear",
+                ClearAfter::HalfHour => "thirty_minutes",
+                ClearAfter::Hour => "one_hour",
+                ClearAfter::FourHours => "four_hours",
+                ClearAfter::Today => "today",
+                ClearAfter::Week => "this_week",
+            }
+            .into(),
+            expires_at: until
+                .and_then(|end| jiff::Timestamp::from_millisecond(end).ok())
+                .map(|end| end.to_string())
+                .unwrap_or_default(),
+        });
+        let line = status.as_ref().and_then(status_line);
+        self.change_me(Request::SetCustomStatus { status }, |state| {
+            state.me.status = line;
+        });
+    }
+
+    pub fn set_profile(&self, profile: Profile) {
+        let field = |text: &str| Some(text.trim().to_owned());
+        let patch = ProfilePatch {
+            first_name: field(&profile.first_name),
+            last_name: field(&profile.last_name),
+            nickname: field(&profile.nickname),
+            position: field(&profile.position),
+            ..ProfilePatch::default()
+        };
+        self.change_me(Request::UpdateProfile { patch }, |state| {
+            state.me.name = format!("{} {}", profile.first_name, profile.last_name);
+            state.me.profile = profile;
+        });
+    }
+
+    /// Asks the server to change something about the user, which it answers
+    /// with what they are now. The demo has no server, so it runs `demo`.
+    fn change_me(&self, request: Request, demo: impl FnOnce(&mut State)) {
+        let mut state = lock(&self.state);
+        if state.demo {
+            demo(&mut state);
+            self.send(Command::ShowCache);
+        } else {
+            self.send(request);
+        }
+    }
+
     pub fn load_people(&self) {
         self.send(Command::FindPeople {
             team_id: lock(&self.state).team.clone(),
@@ -355,7 +429,7 @@ struct Followed {
 
 struct State {
     sync: SyncHandle,
-    me: Person,
+    me: Me,
     /// The server's address, for links to its messages.
     server: String,
     /// The made-up workspace, with no server behind it.
@@ -472,14 +546,15 @@ impl State {
                 ChangeSet::Users(users) => {
                     for user in users.iter() {
                         if user.id == self.me.id {
-                            self.me = person(user);
+                            self.know_me(user);
                         }
                         self.users.insert(user.id.clone(), user.clone());
                     }
                     names = true;
                 }
                 ChangeSet::Me(user) => {
-                    self.me = person(&user);
+                    self.know_me(&user);
+                    self.users.insert(user.id.clone(), (*user).clone());
                     names = true;
                 }
                 ChangeSet::Connection(change) => {
@@ -513,6 +588,10 @@ impl State {
                         });
                     }
                     names = true;
+                }
+                ChangeSet::Config(server) => {
+                    self.me.has_statuses = server.custom_statuses;
+                    home = true;
                 }
                 ChangeSet::Presence(statuses) => {
                     for status in statuses.iter() {
@@ -710,7 +789,10 @@ impl State {
             })
             .collect();
         CoreEvent::Home {
-            me: self.me.clone(),
+            me: Box::new(Me {
+                presence: self.presence(&self.me.id, &self.me.username),
+                ..self.me.clone()
+            }),
             teams: self.teams.clone(),
             team_id: self.team.clone(),
             sections,
@@ -801,7 +883,7 @@ impl State {
                 id: user.id.clone(),
                 username: user.username.clone(),
                 name: display_name(user),
-                presence: self.presence(user),
+                presence: self.presence(&user.id, &user.username),
             })
             .collect();
         rows.sort_by_key(|row| row.name.to_lowercase());
@@ -811,16 +893,35 @@ impl State {
         CoreEvent::People { rows }
     }
 
-    fn presence(&self, user: &User) -> Option<Presence> {
-        if self.demo {
-            let online = DEMO_ONLINE.contains(&user.username.as_str());
-            return Some(if online {
+    fn presence(&self, user_id: &str, username: &str) -> Option<Presence> {
+        let made_up = || {
+            let online = user_id == self.me.id || DEMO_ONLINE.contains(&username);
+            self.demo.then_some(if online {
                 Presence::Online
             } else {
                 Presence::Offline
-            });
-        }
-        self.presence.get(&user.id).copied()
+            })
+        };
+        self.presence.get(user_id).copied().or_else(made_up)
+    }
+
+    /// Takes what the server says about the user.
+    fn know_me(&mut self, user: &User) {
+        self.me = Me {
+            id: user.id.clone(),
+            username: user.username.clone(),
+            name: display_name(user),
+            profile: Profile {
+                first_name: user.first_name.clone(),
+                last_name: user.last_name.clone(),
+                nickname: user.nickname.clone(),
+                position: user.position.clone(),
+            },
+            presence: None,
+            status: user.custom_status().as_ref().and_then(status_line),
+            has_statuses: self.me.has_statuses,
+            server: self.me.server.clone(),
+        };
     }
 
     /// The first names of the others in a group message, which Mattermost
@@ -931,7 +1032,10 @@ impl State {
             muted: channel.muted,
             last_post_at: channel.last_post_at,
             user_id: channel.dm_user_id.clone(),
-            presence: channel.dm_user.as_ref().and_then(|u| self.presence(u)),
+            presence: channel
+                .dm_user
+                .as_ref()
+                .and_then(|user| self.presence(&user.id, &user.username)),
             is_me: channel.dm_user_id.as_deref() == Some(self.me.id.as_str()),
             preview: self.preview(channel),
             members: match self.members.get(&channel.id) {
@@ -1051,12 +1155,26 @@ fn failure(error: &CommandError) -> String {
     }
 }
 
-fn person(user: &User) -> Person {
-    Person {
-        id: user.id.clone(),
-        username: user.username.clone(),
-        name: display_name(user),
+/// A custom status to show, unless it has ended.
+fn status_line(status: &CustomStatus) -> Option<StatusLine> {
+    let until = match status.expires_at.parse::<jiff::Timestamp>() {
+        // Mattermost's "never" is the year 1.
+        Ok(end) => end.as_millisecond().max(0),
+        Err(_) => 0,
+    };
+    if until != 0 && until <= jiff::Timestamp::now().as_millisecond() {
+        return None;
     }
+    let name = match status.emoji.as_str() {
+        "" => "speech_balloon",
+        name => name,
+    };
+    Some(StatusLine {
+        name: name.to_owned(),
+        emoji: text::emoji(name).unwrap_or_default().to_owned(),
+        text: status.text.clone(),
+        until,
+    })
 }
 
 /// What to call someone in a sentence.

@@ -8,9 +8,9 @@ import 'core.dart';
 import 'dates.dart';
 import 'lists.dart';
 import 'parts.dart';
-import 'sign_in.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
+import 'you.dart';
 
 /// The four tabs. Each keeps its place while another is open.
 class const Shell({super.key}) extends StatefulWidget {
@@ -472,28 +472,6 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
           ),
         ),
       ),
-    );
-  }
-}
-
-class const YouTab({super.key}) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    final me = Core.of(context).me;
-    return Scaffold(
-      appBar: AppBar(title: Text('You', style: TextTheme.of(context).headlineMedium)),
-      body: me == null
-          ? null
-          : ListView(
-              children: [
-                ListTile(
-                  leading: Avatar(userId: me.id, name: me.name, size: 44),
-                  title: Text(me.name),
-                  subtitle: Text('@${me.username}'),
-                ),
-                const SignOutRow(),
-              ],
-            ),
     );
   }
 }

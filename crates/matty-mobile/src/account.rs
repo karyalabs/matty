@@ -134,7 +134,7 @@ fn server_url(typed: &str) -> Result<String, String> {
 }
 
 /// `chat.example.com` from `https://chat.example.com/sub`.
-fn host(url: &str) -> &str {
+pub fn host(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     rest.split('/').next().unwrap_or(rest)
 }
