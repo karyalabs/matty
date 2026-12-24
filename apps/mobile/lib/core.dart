@@ -167,7 +167,11 @@ class MattyCore extends ChangeNotifier {
   /// Ends the session and deletes what the phone has of the account.
   Future<void> signOut() async {
     // First, so closing the app before the server answers does not undo it.
-    if (!_isDemo) await _leftMark((await _folders()).$1).create();
+    try {
+      if (!_isDemo) await _leftMark((await _folders()).$1).create();
+    } on FileSystemException {
+      // A full phone does not keep anyone signed in.
+    }
     await _forgetSession();
     rust.signOut();
     await until(() => stage == .signedOut, const Duration(minutes: 1));
