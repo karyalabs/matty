@@ -268,7 +268,7 @@ void main() {
     await tester.longPress(newest);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Pin to channel'));
-    await tester.pumpAndSettle();
+    await waitFor(tester, () => core.channels['hiring']!.last.pinned);
     await tester.tap(find.byTooltip('Channel details'));
     await tester.pumpAndSettle();
     expect(find.descendant(of: find.byType(ListTile), matching: find.text('1')), findsOneWidget);
