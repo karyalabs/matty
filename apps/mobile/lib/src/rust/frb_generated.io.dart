@@ -189,7 +189,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
-  RustStreamSink<CoreEvent> sse_decode_StreamSink_core_event_Sse(SseDeserializer deserializer);
+  RustStreamSink<CoreEvent> sse_decode_StreamSink_core_event_Sse(
+    SseDeserializer deserializer,
+  );
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
@@ -204,7 +206,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
-  BrowserStart sse_decode_box_autoadd_browser_start(SseDeserializer deserializer);
+  BrowserStart sse_decode_box_autoadd_browser_start(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ChannelRow sse_decode_box_autoadd_channel_row(SseDeserializer deserializer);
@@ -258,13 +262,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ActivityRow> sse_decode_list_activity_row(SseDeserializer deserializer);
 
   @protected
-  List<BrowserChoice> sse_decode_list_browser_choice(SseDeserializer deserializer);
+  List<BrowserChoice> sse_decode_list_browser_choice(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<ChannelRow> sse_decode_list_channel_row(SseDeserializer deserializer);
 
   @protected
-  List<ChannelSection> sse_decode_list_channel_section(SseDeserializer deserializer);
+  List<ChannelSection> sse_decode_list_channel_section(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<DraftRow> sse_decode_list_draft_row(SseDeserializer deserializer);
@@ -288,7 +296,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
-  List<ReactionChip> sse_decode_list_reaction_chip(SseDeserializer deserializer);
+  List<ReactionChip> sse_decode_list_reaction_chip(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<RichBlock> sse_decode_list_rich_block(SseDeserializer deserializer);
@@ -303,7 +313,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
-  ChannelRow? sse_decode_opt_box_autoadd_channel_row(SseDeserializer deserializer);
+  ChannelRow? sse_decode_opt_box_autoadd_channel_row(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Presence? sse_decode_opt_box_autoadd_presence(SseDeserializer deserializer);
@@ -348,7 +360,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
-  void sse_encode_AnyhowException(AnyhowException self, SseSerializer serializer);
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_StreamSink_core_event_Sse(
@@ -369,10 +384,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
-  void sse_encode_box_autoadd_browser_start(BrowserStart self, SseSerializer serializer);
+  void sse_encode_box_autoadd_browser_start(
+    BrowserStart self,
+    SseSerializer serializer,
+  );
 
   @protected
-  void sse_encode_box_autoadd_channel_row(ChannelRow self, SseSerializer serializer);
+  void sse_encode_box_autoadd_channel_row(
+    ChannelRow self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_person(Person self, SseSerializer serializer);
@@ -381,7 +402,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_presence(Presence self, SseSerializer serializer);
 
   @protected
-  void sse_encode_box_autoadd_server_info(ServerInfo self, SseSerializer serializer);
+  void sse_encode_box_autoadd_server_info(
+    ServerInfo self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_browser_choice(BrowserChoice self, SseSerializer serializer);
@@ -396,7 +420,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_channel_row(ChannelRow self, SseSerializer serializer);
 
   @protected
-  void sse_encode_channel_section(ChannelSection self, SseSerializer serializer);
+  void sse_encode_channel_section(
+    ChannelSection self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_core_event(CoreEvent self, SseSerializer serializer);
@@ -420,43 +447,76 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_activity_row(List<ActivityRow> self, SseSerializer serializer);
+  void sse_encode_list_activity_row(
+    List<ActivityRow> self,
+    SseSerializer serializer,
+  );
 
   @protected
-  void sse_encode_list_browser_choice(List<BrowserChoice> self, SseSerializer serializer);
+  void sse_encode_list_browser_choice(
+    List<BrowserChoice> self,
+    SseSerializer serializer,
+  );
 
   @protected
-  void sse_encode_list_channel_row(List<ChannelRow> self, SseSerializer serializer);
+  void sse_encode_list_channel_row(
+    List<ChannelRow> self,
+    SseSerializer serializer,
+  );
 
   @protected
-  void sse_encode_list_channel_section(List<ChannelSection> self, SseSerializer serializer);
+  void sse_encode_list_channel_section(
+    List<ChannelSection> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_draft_row(List<DraftRow> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_emoji_choice(List<EmojiChoice> self, SseSerializer serializer);
+  void sse_encode_list_emoji_choice(
+    List<EmojiChoice> self,
+    SseSerializer serializer,
+  );
 
   @protected
-  void sse_encode_list_image_tile(List<ImageTile> self, SseSerializer serializer);
+  void sse_encode_list_image_tile(
+    List<ImageTile> self,
+    SseSerializer serializer,
+  );
 
   @protected
-  void sse_encode_list_list_String(List<List<String>> self, SseSerializer serializer);
+  void sse_encode_list_list_String(
+    List<List<String>> self,
+    SseSerializer serializer,
+  );
 
   @protected
-  void sse_encode_list_person_row(List<PersonRow> self, SseSerializer serializer);
+  void sse_encode_list_person_row(
+    List<PersonRow> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_post_row(List<PostRow> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_prim_u_8_strict(Uint8List self, SseSerializer serializer);
+  void sse_encode_list_prim_u_8_strict(
+    Uint8List self,
+    SseSerializer serializer,
+  );
 
   @protected
-  void sse_encode_list_reaction_chip(List<ReactionChip> self, SseSerializer serializer);
+  void sse_encode_list_reaction_chip(
+    List<ReactionChip> self,
+    SseSerializer serializer,
+  );
 
   @protected
-  void sse_encode_list_rich_block(List<RichBlock> self, SseSerializer serializer);
+  void sse_encode_list_rich_block(
+    List<RichBlock> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_span(List<Span> self, SseSerializer serializer);
@@ -468,10 +528,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
-  void sse_encode_opt_box_autoadd_channel_row(ChannelRow? self, SseSerializer serializer);
+  void sse_encode_opt_box_autoadd_channel_row(
+    ChannelRow? self,
+    SseSerializer serializer,
+  );
 
   @protected
-  void sse_encode_opt_box_autoadd_presence(Presence? self, SseSerializer serializer);
+  void sse_encode_opt_box_autoadd_presence(
+    Presence? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_person(Person self, SseSerializer serializer);
@@ -520,8 +586,10 @@ class RustLibWire implements BaseWire {
       RustLibWire(lib.ffiDynamicLibrary);
 
   /// Holds the symbol lookup function.
-  final ffi.Pointer<T> Function<T extends ffi.NativeType>(String symbolName) _lookup;
+  final ffi.Pointer<T> Function<T extends ffi.NativeType>(String symbolName)
+  _lookup;
 
   /// The symbols are looked up in [dynamicLibrary].
-  RustLibWire(ffi.DynamicLibrary dynamicLibrary) : _lookup = dynamicLibrary.lookup;
+  RustLibWire(ffi.DynamicLibrary dynamicLibrary)
+    : _lookup = dynamicLibrary.lookup;
 }

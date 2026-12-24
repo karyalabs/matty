@@ -391,6 +391,7 @@ mod tests {
     fn a_forgotten_password_opens_a_web_page() {
         let opens = |link: &str| {
             let config = [
+                ("Version", "10.5.0"),
                 ("EnableSignInWithEmail", "true"),
                 ("ForgotPasswordLink", link),
             ]
