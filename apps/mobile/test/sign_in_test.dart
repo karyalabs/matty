@@ -255,9 +255,9 @@ void main() {
     await tester.fling(list, const Offset(0, -6000), 6000);
     await waitFor(tester, () => core.channels['hiring']!.length > had);
     expect(message, findsNothing);
-    await tester.tap(find.text('Newest messages'));
+    await tester.tap(find.byTooltip('Newest messages'));
     await waitFor(tester, () => core.away.isEmpty);
-    expect(find.text('Newest messages'), findsNothing);
+    expect(find.byTooltip('Newest messages'), findsNothing);
     final newest = find.textContaining('Note 200', findRichText: true);
     expect(newest, findsOneWidget);
 

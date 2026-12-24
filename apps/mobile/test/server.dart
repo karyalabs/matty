@@ -147,8 +147,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     };
   }
 
+  static List<Map<String, Object?>> _byTime(Iterable<Map<String, Object?>> posts) =>
+      posts.toList()..sort((a, b) => (a['create_at']! as int).compareTo(b['create_at']! as int));
+
   Map<String, Object?> _list(Iterable<Map<String, Object?>> posts) => {
-    'order': [for (final post in posts.toList().reversed) post['id']],
+    'order': [for (final post in _byTime(posts).reversed) post['id']],
     'posts': {for (final post in posts) post['id']: post},
     'next_post_id': '',
     'prev_post_id': '',
@@ -454,8 +457,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   Map<String, Object?> _page(Iterable<Map<String, Object?>> posts, Uri uri) {
     final asked = uri.queryParameters;
     final size = int.parse(asked['per_page'] ?? '60');
-    final all = posts.toList()
-      ..sort((a, b) => (a['create_at']! as int).compareTo(b['create_at']! as int));
+    final all = _byTime(posts);
     int at(String? id) => all.indexWhere((post) => post['id'] == id);
     final (from, to) = switch (asked) {
       {'after': final id} => (at(id) + 1, at(id) + 1 + size),

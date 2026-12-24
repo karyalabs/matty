@@ -177,9 +177,10 @@ Rules:
 | The user's status, availability, name and job title; light or dark | Changing the profile picture or password |
 | Teams, sections, channels, direct messages, with unread and mention counts | Remembering the team that was open |
 | Direct messages' last message and who is online, starting a new one | Last messages the phone has never loaded, typing |
-| Messages as formatted blocks, the "New messages" line, older messages | Searching messages: Search finds channels and people |
+| Messages as formatted blocks, the "New messages" line, older messages | |
+| Searching channels, people and messages, and opening a message where it is; saved messages | Files among what a search finds, and help with terms such as `from:` |
 | Threads and following them, sending, drafts, any emoji as a reaction, saving, pinning, marking unread, editing, deleting, trying again what was not sent | |
-| Activity: mentions of the user and followed threads with their newest reply | Older ones than the first page, mentions by keyword or group, opening a channel at the message |
+| Activity: mentions of the user and followed threads with their newest reply | Older ones than the first page, mentions by keyword or group |
 | Profile pictures, custom emoji; attaching photos and files, opening, sharing and saving them; cards from integrations | Keeping files with a draft after Matty closes; link previews; buttons on cards |
 | | Notifications, settings, translations |
 

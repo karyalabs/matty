@@ -369,7 +369,7 @@ class _ConversationState extends State<Conversation> {
 
   /// The messages on both sides of the one it opened at.
   Widget _around(List<PostRow> posts, int center) => Stack(
-    alignment: .bottomCenter,
+    alignment: .bottomRight,
     children: [
       NotificationListener<ScrollEndNotification>(
         onNotification: (end) {
@@ -413,10 +413,16 @@ class _ConversationState extends State<Conversation> {
       ),
       Padding(
         padding: const .all(8),
-        child: FilledButton.icon(
+        child: IconButton.outlined(
+          tooltip: 'Newest messages',
           onPressed: _toNewest,
-          icon: const Icon(LucideIcons.arrowDown, size: 18),
-          label: const Text('Newest messages'),
+          style: IconButton.styleFrom(
+            backgroundColor: ColorScheme.of(context).surface,
+            foregroundColor: ColorScheme.of(context).primary,
+            side: BorderSide(color: ColorScheme.of(context).outlineVariant),
+            fixedSize: const Size.square(44),
+          ),
+          icon: const Icon(LucideIcons.arrowDown, size: 20),
         ),
       ),
     ],
