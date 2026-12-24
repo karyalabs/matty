@@ -271,12 +271,16 @@ jobs:
         run: |
           mkdir -p "$HOME/.rustup-matty/$RUNNER_NAME"
           echo "RUSTUP_HOME=$HOME/.rustup-matty/$RUNNER_NAME" >> "$GITHUB_ENV"
-      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/prepare-gpui.py
-        if: steps.probe.outputs.retry != 'true'
       - uses: karyalabs/.github/actions/rust-toolchain@v1
         if: steps.probe.outputs.retry != 'true'
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: ./.github/actions/build-cache
+        if: steps.probe.outputs.retry != 'true'
+        with:
+          name: release-macos
+      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/prepare-gpui.py
+        if: steps.probe.outputs.retry != 'true'
 
       - name: Build target/dist/Matty.app
         if: steps.probe.outputs.retry != 'true'
