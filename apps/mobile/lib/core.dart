@@ -421,6 +421,7 @@ class MattyCore extends ChangeNotifier {
   /// Whether a picture has at most 24 million pixels, the desktop app's limit.
   /// Reads only its header: a small file can say it is of any size.
   static Future<bool> fitsInMemory(Uint8List bytes) async {
+    if (!sizeInHeader(bytes)) return false;
     try {
       final picture = await ImageDescriptor.encoded(await ImmutableBuffer.fromUint8List(bytes));
       final pixels = picture.width * picture.height;
@@ -597,6 +598,17 @@ class MattyCore extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// Whether a picture is of a kind that says its size at the start. Phones open
+/// others whole to learn it, such as HEIC and AVIF.
+bool sizeInHeader(Uint8List bytes) => switch (bytes) {
+  [0x89, 0x50, 0x4e, 0x47, ...] => true, // PNG
+  [0xff, 0xd8, 0xff, ...] => true, // JPEG
+  [0x47, 0x49, 0x46, 0x38, ...] => true, // GIF
+  [0x52, 0x49, 0x46, 0x46, _, _, _, _, 0x57, 0x45, 0x42, 0x50, ...] => true, // WebP
+  [0x42, 0x4d, ...] => true, // BMP
+  _ => false,
+};
 
 /// A file on the phone that goes with the message being written.
 class Attachment({

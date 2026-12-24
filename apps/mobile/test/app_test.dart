@@ -494,6 +494,10 @@ void main() {
     expect(await MattyCore.fitsInMemory(png(5000)), isFalse);
     expect(await MattyCore.fitsInMemory(png(30000)), isFalse);
     expect(await MattyCore.fitsInMemory(.fromList('no picture'.codeUnits)), isFalse);
+    // Phones open these kinds whole, so what they start with is enough.
+    for (final kind in const ['avif', 'heic', 'mif1']) {
+      expect(sizeInHeader(.fromList([0, 0, 0, 32, ...'ftyp$kind'.codeUnits])), isFalse);
+    }
   });
 
   test('emoji are drawn larger on iPhone, and nothing else is', () {
