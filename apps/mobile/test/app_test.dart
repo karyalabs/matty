@@ -59,6 +59,15 @@ void main() {
     await opened(tester);
   }
 
+  /// Searches the messages from Home.
+  Future<void> search(WidgetTester tester, String terms) async {
+    await tester.enterText(find.byType(TextField).first, terms);
+    await tester.testTextInput.receiveAction(.search);
+    await tester.pump();
+    await waitFor(tester, () => core.found?.terms == terms);
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('a channel opens and takes a message', (tester) async {
     await open(tester);
     await openChannel(tester, 'Launch v2');
@@ -202,6 +211,24 @@ void main() {
     expect(find.widgetWithText(TextField, 'Half a thou'), findsOneWidget);
   });
 
+  testWidgets('a message found opens where it is', (tester) async {
+    await open(tester);
+    await search(tester, 'nobodywrotethis');
+    expect(find.text('No message has “nobodywrotethis” in it.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'release');
+    await tester.testTextInput.receiveAction(.search);
+    await tester.pump();
+    await waitFor(tester, () => find.byType(ActivityTile).evaluate().isNotEmpty);
+    final id = tester.widget<ActivityTile>(find.byType(ActivityTile).first).row.postId;
+    await tester.tap(find.byType(ActivityTile).first);
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+    final shown = tester
+        .widgetList<Message>(find.byType(Message))
+        .map((message) => message.post.id);
+    expect(shown, contains(id));
+  }, variant: _phones);
+
   testWidgets('any emoji can be a reaction', (tester) async {
     await open(tester);
     await openChannel(tester, 'Launch v2');
@@ -266,13 +293,20 @@ void main() {
       await tester.pumpAndSettle();
       await check();
     }
-    for (final list in ['Threads', 'Drafts']) {
+    for (final list in ['Threads', 'Drafts', 'Saved']) {
       await tester.tap(find.text(list).first);
+      if (list == 'Saved') await waitFor(tester, () => core.saved != null);
       await tester.pumpAndSettle();
       await check();
       await tester.pageBack();
       await tester.pumpAndSettle();
     }
+    await search(tester, 'release');
+    await check();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Clear'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('New message').first);
     await tester.pumpAndSettle();
     await check();
@@ -350,6 +384,11 @@ void main() {
       await tester.tap(find.byTooltip('New message').first);
       await tester.pumpAndSettle();
       await tester.pageBack();
+      await tester.pumpAndSettle();
+      await search(tester, 'release');
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Clear'));
       await tester.pumpAndSettle();
       for (final name in ['Formatting Tour', 'Launch v2']) {
         await openChannel(tester, name);

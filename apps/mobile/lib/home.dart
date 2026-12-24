@@ -137,7 +137,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
                 HomeRow(
                   icon: LucideIcons.bookmark,
                   label: 'Saved',
-                  onTap: () => _push(context, const SavedScreen()),
+                  onTap: () => openSaved(context),
                 ),
               ],
             ),

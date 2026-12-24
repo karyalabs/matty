@@ -793,6 +793,14 @@ impl State {
                         channels.insert(channel_id);
                     }
                 }
+                ChangeSet::Failed(error) if error.action() == Some("load saved messages") => {
+                    // What was listed before stays.
+                    self.saved_posts.get_or_insert_default();
+                    saved_list = true;
+                    events.push(CoreEvent::Failed {
+                        message: failure(&error),
+                    });
+                }
                 ChangeSet::Failed(error) if !self.is_quiet(&error) => {
                     events.push(CoreEvent::Failed {
                         message: failure(&error),

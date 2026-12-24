@@ -24,7 +24,10 @@ extension type const Moment(int ms) {
   String short(BuildContext context) => switch (_daysAgo) {
     0 => time(context),
     1 => 'Yesterday',
-    _ => MaterialLocalizations.of(context).formatShortMonthDay(_local),
+    _ when _local.year == DateTime.now().year => MaterialLocalizations.of(
+      context,
+    ).formatShortMonthDay(_local),
+    _ => MaterialLocalizations.of(context).formatShortDate(_local),
   };
 
   /// For something that ends then: the time today, otherwise the day.

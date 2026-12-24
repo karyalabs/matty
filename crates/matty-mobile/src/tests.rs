@@ -232,6 +232,8 @@ fn the_toolchain_is_the_repositorys() {
 #[test]
 fn messages_are_searched_and_saved() {
     let app = App::open();
+    // Once the team is known.
+    app.channels();
     let search = |terms: &str| {
         actions::search(terms.to_owned(), 0, 0);
         app.until(|event| match event {

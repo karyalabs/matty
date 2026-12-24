@@ -28,19 +28,17 @@ class const ThreadsScreen({super.key}) extends StatelessWidget {
   }
 }
 
-/// Messages the user saved.
-class const SavedScreen({super.key}) extends StatefulWidget {
-  @override
-  State<SavedScreen> createState() => _SavedScreenState();
+/// Opens the messages the user saved, once they are there or it takes too long.
+Future<void> openSaved(BuildContext context) async {
+  final core = Core.read(context);
+  unawaited(rust.loadSaved());
+  await core.until(() => core.saved != null, const Duration(milliseconds: 400));
+  if (!context.mounted) return;
+  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const SavedScreen()));
 }
 
-class _SavedScreenState extends State<SavedScreen> {
-  @override
-  void initState() {
-    super.initState();
-    rust.loadSaved();
-  }
-
+/// Messages the user saved. [openSaved] opens it.
+class const SavedScreen({super.key}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(titleSpacing: 0, title: const Text('Saved'), bottom: const BarLine()),
