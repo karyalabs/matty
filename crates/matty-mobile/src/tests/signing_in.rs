@@ -215,6 +215,8 @@ async fn a_real_server_takes_a_message() {
         eprintln!("MATTY_TEST_SERVER not set; skipping");
         return;
     };
+    // What the server refuses shows in the job's log.
+    let _ = tracing_subscriber::fmt().with_test_writer().try_init();
     let password = std::env::var("MATTY_TEST_PASSWORD").unwrap();
     let _turn = turn();
     let folder = tempfile::tempdir().unwrap();
