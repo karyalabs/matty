@@ -509,7 +509,7 @@ impl Session {
     }
 
     pub fn add_members(&self, channel_id: String, user_ids: Vec<String>) {
-        lock(&self.state).adding = Some(channel_id.clone());
+        lock(&self.state).adding = Some((channel_id.clone(), user_ids.clone()));
         self.send(Request::AddMembers {
             channel_id,
             user_ids,
@@ -576,8 +576,10 @@ struct State {
     demo_members: Option<String>,
     /// Channels to open once the sidebar has them.
     ready: Vec<String>,
-    /// The channel people are being added to.
-    adding: Option<String>,
+    /// The channel people are being added to, and those people. A count from
+    /// before they were added can still arrive, so its members are loaded
+    /// again with each count until they are among them.
+    adding: Option<(String, Vec<String>)>,
     found: Found,
     /// The messages the user saved, once asked for.
     saved_posts: Option<Arc<[Post]>>,
@@ -799,7 +801,10 @@ impl State {
                     self.members
                         .insert(stats.channel_id.clone(), stats.member_count);
                     home = true;
-                    if let Some(channel_id) = self.adding.take_if(|id| *id == stats.channel_id) {
+                    if let Some((channel_id, _)) = &self.adding
+                        && *channel_id == stats.channel_id
+                    {
+                        let channel_id = channel_id.clone();
                         self.sync.send(Request::ChannelMembers { channel_id });
                     }
                 }
@@ -815,6 +820,10 @@ impl State {
                 ChangeSet::ChannelMembers {
                     channel_id, users, ..
                 } => {
+                    self.adding.take_if(|(id, added)| {
+                        *id == channel_id
+                            && added.iter().all(|id| users.iter().any(|u| u.id == *id))
+                    });
                     let rows = self.people(&users, true);
                     events.push(CoreEvent::Members { channel_id, rows });
                 }
@@ -885,6 +894,12 @@ impl State {
                     });
                 }
                 ChangeSet::Failed(error) if !self.is_quiet(&error) => {
+                    // Those before the one who was refused are in.
+                    if error.action() == Some("add members")
+                        && let Some((channel_id, _)) = self.adding.take()
+                    {
+                        self.sync.send(Request::ChannelMembers { channel_id });
+                    }
                     events.push(CoreEvent::Failed {
                         message: failure(&error),
                     });
