@@ -1,0 +1,468 @@
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart' hide Card;
+import 'package:open_filex/open_filex.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'core.dart';
+import 'message.dart';
+import 'parts.dart';
+import 'src/rust/api/rows.dart';
+
+enum _Source { photos, camera, files }
+
+/// Asks where from, and adds what the user picks to the message being written.
+Future<void> attachFiles(BuildContext context, String channelId, String rootId) async {
+  final core = Core.read(context);
+  final source = await pickOne(
+    context,
+    title: 'Attach',
+    choices: const [
+      (_Source.photos, 'Photos and videos'),
+      (_Source.camera, 'Take a photo'),
+      (_Source.files, 'Files'),
+    ],
+  );
+  if (source == null) return;
+  try {
+    final picked = switch (source) {
+      .photos => await ImagePicker().pickMultipleMedia(requestFullMetadata: false),
+      .camera => [?await ImagePicker().pickImage(source: .camera, requestFullMetadata: false)],
+      // An iPhone has to be told that any file will do.
+      .files => await openFiles(
+        acceptedTypeGroups: const [
+          XTypeGroup(uniformTypeIdentifiers: ['public.item']),
+        ],
+      ),
+    };
+    for (final file in picked) {
+      // An iPhone does not say what a photo is called.
+      final name = file.name.startsWith('image_picker')
+          ? _nameFor(file.name, core.attached(channelId, rootId))
+          : file.name;
+      core.attach(channelId, rootId, path: file.path, name: name);
+    }
+  } on PlatformException catch (error) {
+    core.failures.add(
+      error.code == 'camera_access_denied'
+          ? 'Matty may not use the camera. You can change that in your phone’s settings.'
+          : 'Your phone could not open that.',
+    );
+  }
+}
+
+/// `Photo.jpg`, or `Photo 2.jpg` beside another.
+String _nameFor(String name, List<Attachment> others) {
+  final kind = name.split('.').last.toLowerCase();
+  final what = const ['mov', 'mp4', 'm4v'].contains(kind) ? 'Video' : 'Photo';
+  final taken = others.where((other) => other.name.startsWith(what)).length;
+  return taken == 0 ? '$what.$kind' : '$what ${taken + 1}.$kind';
+}
+
+/// Opens a file in the phone's own viewer, after fetching it.
+Future<void> _openFile(BuildContext context, String id, String name) async {
+  final core = Core.read(context);
+  final path = await core.download(id, name);
+  // Whoever left the screen while it came does not want it anymore.
+  if (path == null || !context.mounted) return;
+  final opened = await OpenFilex.open(path);
+  if (opened.type != .done) core.failures.add('Your phone has no app that opens this file.');
+}
+
+/// Brings up the phone's share sheet for a picture, which can also save it.
+Future<void> _share(BuildContext context, ImageTile image) async {
+  final path = await Core.read(context).download(image.fileId, image.name);
+  if (path == null || !context.mounted) return;
+  // An iPad points the sheet at what was tapped.
+  final button = context.findRenderObject()! as RenderBox;
+  await SharePlus.instance.share(
+    ShareParams(
+      files: [XFile(path)],
+      sharePositionOrigin: button.localToGlobal(.zero) & button.size,
+    ),
+  );
+}
+
+/// `2.4 MB`.
+String _size(int bytes) => switch (bytes) {
+  < 1000 => '$bytes bytes',
+  < 1000 * 1000 => '${(bytes / 1000).round()} KB',
+  < 1000 * 1000 * 1000 => '${(bytes / (1000 * 1000)).toStringAsFixed(1)} MB',
+  _ => '${(bytes / (1000 * 1000 * 1000)).toStringAsFixed(1)} GB',
+};
+
+IconData _icon(String name) => switch (name.split('.').last.toLowerCase()) {
+  'jpg' || 'jpeg' || 'png' || 'gif' || 'webp' || 'heic' || 'svg' => LucideIcons.fileImage,
+  'mp4' || 'mov' || 'webm' || 'mkv' => LucideIcons.fileVideoCamera,
+  'mp3' || 'm4a' || 'wav' || 'ogg' || 'flac' => LucideIcons.fileHeadphone,
+  'csv' || 'xls' || 'xlsx' || 'numbers' => LucideIcons.fileSpreadsheet,
+  'zip' || 'gz' || 'tar' || '7z' || 'rar' => LucideIcons.fileArchive,
+  _ => LucideIcons.fileText,
+};
+
+const _box = RoundedSuperellipseBorder(borderRadius: .all(.circular(10)));
+
+/// Turns while there is nothing to measure yet.
+class const _Progress(final double value, {final String? label}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 20,
+    child: CircularProgressIndicator(
+      value: value > 0 ? value : null,
+      strokeWidth: 2.5,
+      semanticsLabel: label,
+    ),
+  );
+}
+
+/// The files that go with the message being written.
+class const AttachedFiles(
+  final List<Attachment> files, {
+  super.key,
+  required final ValueChanged<Attachment> onRetry,
+  required final ValueChanged<Attachment> onDetach,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    scrollDirection: .horizontal,
+    padding: const .fromLTRB(10, 0, 10, 8),
+    child: Row(
+      crossAxisAlignment: .start,
+      spacing: 8,
+      children: [for (final file in files) _file(context, file)],
+    ),
+  );
+
+  Widget _file(BuildContext context, Attachment file) {
+    final colors = ColorScheme.of(context);
+    final text = TextTheme.of(context);
+    final failed = switch (file.state) {
+      Transfer_Failed(:final reason) => reason,
+      _ => null,
+    };
+    return Semantics(
+      container: true,
+      child: InkWell(
+        customBorder: _box,
+        onTap: failed == null ? null : () => onRetry(file),
+        child: Ink(
+          width: 240,
+          decoration: ShapeDecoration(color: colors.surfaceContainer, shape: _box),
+          child: Row(
+            children: [
+              Padding(
+                padding: const .all(8),
+                child: SizedBox.square(
+                  dimension: 40,
+                  child: file.isPicture
+                      ? ClipRSuperellipse(
+                          borderRadius: const .all(.circular(6)),
+                          child: Image.file(
+                            File(file.path),
+                            fit: .cover,
+                            cacheWidth: 160,
+                            excludeFromSemantics: true,
+                            errorBuilder: (_, _, _) => const Icon(LucideIcons.fileImage),
+                          ),
+                        )
+                      : Icon(_icon(file.name), color: colors.onSurfaceVariant),
+                ),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const .symmetric(vertical: 8),
+                  child: Column(
+                    crossAxisAlignment: .start,
+                    children: [
+                      Text(file.name, maxLines: 1, overflow: .ellipsis, style: text.labelLarge),
+                      if (failed != null)
+                        Text(
+                          failed,
+                          maxLines: 2,
+                          overflow: .ellipsis,
+                          style: text.bodySmall!.copyWith(color: colors.error),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              if (file.state case Transfer_Moving(:final progress))
+                Padding(
+                  padding: const .only(left: 8),
+                  child: _Progress(progress, label: 'Uploading'),
+                )
+              else if (failed != null)
+                Padding(
+                  padding: const .only(left: 8),
+                  child: Icon(
+                    LucideIcons.rotateCw,
+                    size: 20,
+                    color: colors.primary,
+                    semanticLabel: 'Try again',
+                  ),
+                ),
+              IconButton(
+                tooltip: 'Remove ${file.name}',
+                onPressed: () => onDetach(file),
+                icon: Icon(LucideIcons.x, size: 18, color: colors.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A file under a message. A tap opens it.
+class const AttachedFile(final FileRow file, {super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    final text = TextTheme.of(context);
+    final state = Core.of(context).downloads[file.id];
+    return Padding(
+      padding: const .only(top: 6, bottom: 4),
+      child: Semantics(
+        container: true,
+        button: true,
+        child: InkWell(
+          customBorder: _box,
+          onTap: () => _openFile(context, file.id, file.name),
+          child: Ink(
+            decoration: ShapeDecoration(
+              shape: _box.copyWith(side: BorderSide(color: colors.outlineVariant)),
+            ),
+            padding: const .symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              spacing: 12,
+              children: [
+                Icon(_icon(file.name), color: colors.onSurfaceVariant),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: .start,
+                    children: [
+                      Text(file.name, maxLines: 2, overflow: .ellipsis, style: text.labelLarge),
+                      if (file.size > 0)
+                        Text(
+                          _size(file.size),
+                          style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
+                        ),
+                    ],
+                  ),
+                ),
+                if (state case Transfer_Moving(:final progress))
+                  _Progress(progress, label: 'Downloading'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// An image, in a box of its final shape from the start so nothing moves when
+/// it loads.
+class const AttachedImage(final ImageTile image, {super.key, required final VoidCallback onTap})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final bytes = Core.of(context).image(image);
+    final known = image.width > 0 && image.height > 0;
+    return Padding(
+      padding: const .only(top: 8, bottom: 4),
+      child: ConstrainedBox(
+        // Small ones keep their own size; stretched, they blur.
+        constraints: BoxConstraints(
+          maxWidth: known ? image.width.clamp(44, 320).toDouble() : 320,
+          maxHeight: known ? image.height.clamp(44, 240).toDouble() : 240,
+        ),
+        child: AspectRatio(
+          aspectRatio: known ? (image.width / image.height).clamp(.5, 4) : 4 / 3,
+          child: ClipRSuperellipse(
+            borderRadius: const .all(.circular(12)),
+            child: ColoredBox(
+              color: ColorScheme.of(context).surfaceContainer,
+              child: bytes == null
+                  ? null
+                  : Semantics(
+                      button: true,
+                      image: true,
+                      label: image.name,
+                      child: GestureDetector(
+                        onTap: onTap,
+                        child: Image.memory(bytes, fit: .cover, excludeFromSemantics: true),
+                      ),
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A message's pictures over the whole screen, one at a time.
+class const ImageScreen(final List<ImageTile> images, final int first, {super.key})
+    extends StatefulWidget {
+  @override
+  State<ImageScreen> createState() => _ImageScreenState();
+}
+
+class _ImageScreenState extends State<ImageScreen> {
+  late final _pages = PageController(initialPage: widget.first);
+  late final _zooms = [for (final _ in widget.images) TransformationController()];
+  late int _at = widget.first;
+
+  /// A finger then moves the picture, not to the next one.
+  bool _zoomed = false;
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    for (final zoom in _zooms) {
+      zoom.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final core = Core.of(context);
+    final image = widget.images[_at];
+    return Theme(
+      data: Theme.of(context).copyWith(
+        appBarTheme: AppBarTheme.of(context).copyWith(
+          backgroundColor: Colors.black,
+          foregroundColor: Colors.white,
+          iconTheme: const IconThemeData(color: Colors.white),
+          systemOverlayStyle: SystemUiOverlayStyle.light,
+        ),
+      ),
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
+          titleSpacing: 0,
+          title: Text(
+            image.name,
+            overflow: .ellipsis,
+            style: TextTheme.of(context).titleMedium!.copyWith(color: Colors.white),
+          ),
+          leading: IconButton(
+            tooltip: 'Close',
+            color: Colors.white,
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(LucideIcons.x),
+          ),
+          actions: [
+            Builder(
+              builder: (context) => IconButton(
+                tooltip: 'Share or save',
+                color: Colors.white,
+                onPressed: () => _share(context, image),
+                icon: core.downloads[image.fileId] is Transfer_Moving
+                    ? const _Progress(0, label: 'Downloading')
+                    : const Icon(LucideIcons.share),
+              ),
+            ),
+          ],
+        ),
+        body: PageView.builder(
+          controller: _pages,
+          physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
+          onPageChanged: (page) => setState(() => _at = page),
+          itemCount: widget.images.length,
+          itemBuilder: (context, page) => InteractiveViewer(
+            transformationController: _zooms[page],
+            maxScale: 6,
+            onInteractionEnd: (_) =>
+                setState(() => _zoomed = _zooms[page].value.getMaxScaleOnAxis() > 1.01),
+            child: Center(
+              child: switch (core.image(widget.images[page])) {
+                null => const _Progress(0, label: 'Loading'),
+                final bytes => Image.memory(
+                  bytes,
+                  width: .infinity,
+                  fit: .contain,
+                  semanticLabel: widget.images[page].name,
+                ),
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// What an integration put under a message, such as a finished build.
+class const IntegrationCard(final Card card, {super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    final text = TextTheme.of(context);
+    final quiet = text.bodySmall!.copyWith(color: colors.onSurfaceVariant);
+    final title = Text(
+      card.title,
+      style: text.bodyLarge!.copyWith(
+        fontWeight: .w600,
+        color: card.link == null ? null : colors.primary,
+      ),
+    );
+    return Column(
+      crossAxisAlignment: .start,
+      children: [
+        Blocks(card.above),
+        Container(
+          margin: const .only(top: 6, bottom: 4),
+          padding: const .only(left: 12),
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(
+                color: switch (card.color) {
+                  final color? => Color(0xff000000 | color),
+                  null => colors.outlineVariant,
+                },
+                width: 3,
+              ),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: .start,
+            spacing: 6,
+            children: [
+              if (card.author.isNotEmpty) Text(card.author, style: quiet),
+              if (card.title.isNotEmpty)
+                if (card.link case final link?)
+                  Semantics(
+                    link: true,
+                    child: InkWell(
+                      onTap: () => launchUrl(.parse(link), mode: .externalApplication),
+                      child: title,
+                    ),
+                  )
+                else
+                  title,
+              if (card.text.isNotEmpty) Blocks(card.text),
+              for (final field in card.fields)
+                Column(
+                  crossAxisAlignment: .start,
+                  children: [
+                    if (field.title.isNotEmpty) Text(field.title, style: text.labelLarge),
+                    Blocks(field.text),
+                  ],
+                ),
+              if (card.footer.isNotEmpty) Text(card.footer, style: quiet),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}

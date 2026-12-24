@@ -39,15 +39,17 @@ Future<void> closeThread({required String rootId}) =>
     RustLib.instance.api.crateApiActionsCloseThread(rootId: rootId);
 
 /// Sends a message, written in Markdown. `root_id` is the thread it replies
-/// to, or empty.
+/// to, or empty. `file_ids` are what `upload` answered with.
 Future<void> sendMessage({
   required String channelId,
   required String rootId,
   required String message,
+  required List<String> fileIds,
 }) => RustLib.instance.api.crateApiActionsSendMessage(
   channelId: channelId,
   rootId: rootId,
   message: message,
+  fileIds: fileIds,
 );
 
 /// Changes a message's text. The row changes once the server has it.
@@ -124,5 +126,37 @@ List<EmojiChoice> emojiChoices() =>
     RustLib.instance.api.crateApiActionsEmojiChoices();
 
 /// Loads an attached image, which arrives as `CoreEvent::Image`.
-Future<void> loadImage({required String fileId}) =>
-    RustLib.instance.api.crateApiActionsLoadImage(fileId: fileId);
+Future<void> loadImage({required String fileId, required bool animated}) =>
+    RustLib.instance.api.crateApiActionsLoadImage(
+      fileId: fileId,
+      animated: animated,
+    );
+
+/// Uploads the file at `path` for a message in a channel. How it goes arrives
+/// as `CoreEvent::Upload` with this `id`, which the app makes up. False when
+/// the phone cannot read it. `width` and `height` are a picture's, and 0 for
+/// anything else.
+Future<bool> upload({
+  required String id,
+  required String channelId,
+  required String path,
+  required String name,
+  required int width,
+  required int height,
+}) => RustLib.instance.api.crateApiActionsUpload(
+  id: id,
+  channelId: channelId,
+  path: path,
+  name: name,
+  width: width,
+  height: height,
+);
+
+/// Stops an upload.
+Future<void> cancelUpload({required String id}) =>
+    RustLib.instance.api.crateApiActionsCancelUpload(id: id);
+
+/// Fetches an attached file, to open in another app. How it goes arrives as
+/// `CoreEvent::Download`. The phone keeps it until Matty starts again.
+Future<void> download({required String fileId, required String name}) =>
+    RustLib.instance.api.crateApiActionsDownload(fileId: fileId, name: name);

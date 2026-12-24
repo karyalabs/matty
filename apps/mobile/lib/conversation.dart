@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'dates.dart';
+import 'files.dart';
 import 'lists.dart';
 import 'message.dart';
 import 'parts.dart';
@@ -34,10 +35,7 @@ Future<void> openConversation(
     await core.until(() => posts() != null, const Duration(milliseconds: 250));
     // The pictures on its first screen, so none of them blinks.
     final first = (posts() ?? const <PostRow>[]).reversed.take(12).toList();
-    final files = {
-      for (final post in first)
-        for (final image in post.images) image.fileId,
-    };
+    final files = [for (final post in first) ...post.images];
     bool loaded() =>
         first.every((post) => core.avatars.containsKey(post.userId)) &&
         files.map(core.image).every((bytes) => bytes != null);
@@ -267,10 +265,15 @@ class _ConversationState extends State<Conversation> {
                 onLeave: (text) =>
                     rust.saveDraft(channelId: widget.channel.id, rootId: widget.rootId, text: text),
                 hint: _isThread ? 'Reply' : 'Message ${widget.channel.name}',
+                files: core.attached(channel.id, widget.rootId),
+                onAttach: () => attachFiles(context, channel.id, widget.rootId),
+                onRetry: (file) => core.upload(channel.id, file),
+                onDetach: (file) => core.detach(channel.id, widget.rootId, file),
                 onSend: (message) => rust.sendMessage(
-                  channelId: widget.channel.id,
+                  channelId: channel.id,
                   rootId: widget.rootId,
                   message: message,
+                  fileIds: core.takeAttached(channel.id, widget.rootId),
                 ),
               ),
         ],
@@ -321,6 +324,12 @@ class const Composer({
   required final ValueChanged<String> onLeave,
   required final ValueChanged<String> onSend,
 
+  /// What goes with it, and what to do with each.
+  final List<Attachment> files = const [],
+  final VoidCallback? onAttach,
+  final ValueChanged<Attachment>? onRetry,
+  final ValueChanged<Attachment>? onDetach,
+
   /// Set while it changes a message that was sent already.
   final VoidCallback? onCancelEdit,
 
@@ -347,6 +356,11 @@ class _ComposerState extends State<Composer> {
     if (widget.onCancelEdit == null) _text.clear();
   }
 
+  /// Something is written or attached, and all that is attached is there.
+  bool _ready(String text) =>
+      (text.trim().isNotEmpty || widget.files.isNotEmpty) &&
+      widget.files.every((file) => file.state is Transfer_Done);
+
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
@@ -355,9 +369,11 @@ class _ComposerState extends State<Composer> {
     child: SafeArea(
       top: false,
       child: Padding(
-        padding: const .fromLTRB(16, 8, 6, 8),
+        padding: .fromLTRB(widget.onAttach == null ? 16 : 6, 8, 6, 8),
         child: Column(
           children: [
+            if (widget.files.isNotEmpty)
+              AttachedFiles(widget.files, onRetry: widget.onRetry!, onDetach: widget.onDetach!),
             if (widget.onCancelEdit case final cancel?)
               Row(
                 children: [
@@ -376,6 +392,12 @@ class _ComposerState extends State<Composer> {
             Row(
               crossAxisAlignment: .end,
               children: [
+                if (widget.onAttach case final attach?)
+                  IconButton(
+                    tooltip: 'Attach',
+                    onPressed: attach,
+                    icon: const Icon(LucideIcons.plus),
+                  ),
                 Expanded(
                   child: TextField(
                     controller: _text,
@@ -392,7 +414,7 @@ class _ComposerState extends State<Composer> {
                   valueListenable: _text,
                   builder: (context, value, _) => IconButton(
                     tooltip: widget.onCancelEdit == null ? 'Send' : 'Save',
-                    onPressed: widget.busy || value.text.trim().isEmpty ? null : _send,
+                    onPressed: widget.busy || !_ready(value.text) ? null : _send,
                     icon: Icon(
                       widget.onCancelEdit == null ? LucideIcons.arrowUp : LucideIcons.check,
                     ),

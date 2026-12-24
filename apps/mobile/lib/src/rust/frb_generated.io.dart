@@ -64,6 +64,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatusLine dco_decode_box_autoadd_status_line(dynamic raw);
 
   @protected
+  Transfer dco_decode_box_autoadd_transfer(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
   Me dco_decode_box_me(dynamic raw);
 
   @protected
@@ -71,6 +77,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BrowserStart dco_decode_browser_start(dynamic raw);
+
+  @protected
+  Card dco_decode_card(dynamic raw);
+
+  @protected
+  CardField dco_decode_card_field(dynamic raw);
 
   @protected
   ChannelKind dco_decode_channel_kind(dynamic raw);
@@ -94,6 +106,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EmojiChoice dco_decode_emoji_choice(dynamic raw);
 
   @protected
+  double dco_decode_f_32(dynamic raw);
+
+  @protected
+  FileRow dco_decode_file_row(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
@@ -112,6 +130,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<BrowserChoice> dco_decode_list_browser_choice(dynamic raw);
 
   @protected
+  List<Card> dco_decode_list_card(dynamic raw);
+
+  @protected
+  List<CardField> dco_decode_list_card_field(dynamic raw);
+
+  @protected
   List<ChannelRow> dco_decode_list_channel_row(dynamic raw);
 
   @protected
@@ -122,6 +146,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EmojiChoice> dco_decode_list_emoji_choice(dynamic raw);
+
+  @protected
+  List<FileRow> dco_decode_list_file_row(dynamic raw);
 
   @protected
   List<ImageTile> dco_decode_list_image_tile(dynamic raw);
@@ -169,6 +196,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatusLine? dco_decode_opt_box_autoadd_status_line(dynamic raw);
 
   @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
   PersonRow dco_decode_person_row(dynamic raw);
 
   @protected
@@ -203,6 +233,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TeamTab dco_decode_team_tab(dynamic raw);
+
+  @protected
+  Transfer dco_decode_transfer(dynamic raw);
+
+  @protected
+  int dco_decode_u_32(dynamic raw);
 
   @protected
   int dco_decode_u_8(dynamic raw);
@@ -254,6 +290,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatusLine sse_decode_box_autoadd_status_line(SseDeserializer deserializer);
 
   @protected
+  Transfer sse_decode_box_autoadd_transfer(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
   Me sse_decode_box_me(SseDeserializer deserializer);
 
   @protected
@@ -261,6 +303,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BrowserStart sse_decode_browser_start(SseDeserializer deserializer);
+
+  @protected
+  Card sse_decode_card(SseDeserializer deserializer);
+
+  @protected
+  CardField sse_decode_card_field(SseDeserializer deserializer);
 
   @protected
   ChannelKind sse_decode_channel_kind(SseDeserializer deserializer);
@@ -284,6 +332,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EmojiChoice sse_decode_emoji_choice(SseDeserializer deserializer);
 
   @protected
+  double sse_decode_f_32(SseDeserializer deserializer);
+
+  @protected
+  FileRow sse_decode_file_row(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
@@ -304,6 +358,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<Card> sse_decode_list_card(SseDeserializer deserializer);
+
+  @protected
+  List<CardField> sse_decode_list_card_field(SseDeserializer deserializer);
+
+  @protected
   List<ChannelRow> sse_decode_list_channel_row(SseDeserializer deserializer);
 
   @protected
@@ -316,6 +376,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EmojiChoice> sse_decode_list_emoji_choice(SseDeserializer deserializer);
+
+  @protected
+  List<FileRow> sse_decode_list_file_row(SseDeserializer deserializer);
 
   @protected
   List<ImageTile> sse_decode_list_image_tile(SseDeserializer deserializer);
@@ -369,6 +432,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
   PersonRow sse_decode_person_row(SseDeserializer deserializer);
 
   @protected
@@ -403,6 +469,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TeamTab sse_decode_team_tab(SseDeserializer deserializer);
+
+  @protected
+  Transfer sse_decode_transfer(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_8(SseDeserializer deserializer);
@@ -471,6 +543,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_transfer(Transfer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_me(Me self, SseSerializer serializer);
 
   @protected
@@ -478,6 +556,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_browser_start(BrowserStart self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_card(Card self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_card_field(CardField self, SseSerializer serializer);
 
   @protected
   void sse_encode_channel_kind(ChannelKind self, SseSerializer serializer);
@@ -504,6 +588,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_emoji_choice(EmojiChoice self, SseSerializer serializer);
 
   @protected
+  void sse_encode_f_32(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_file_row(FileRow self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
@@ -528,6 +618,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_card(List<Card> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_card_field(
+    List<CardField> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_channel_row(
     List<ChannelRow> self,
     SseSerializer serializer,
@@ -547,6 +646,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<EmojiChoice> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_file_row(List<FileRow> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_image_tile(
@@ -624,6 +726,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_person_row(PersonRow self, SseSerializer serializer);
 
   @protected
@@ -658,6 +763,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_team_tab(TeamTab self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_transfer(Transfer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_8(int self, SseSerializer serializer);

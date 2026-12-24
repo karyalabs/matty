@@ -58,14 +58,14 @@ pub fn close_thread(root_id: String) {
 }
 
 /// Sends a message, written in Markdown. `root_id` is the thread it replies
-/// to, or empty.
-pub fn send_message(channel_id: String, root_id: String, message: String) {
+/// to, or empty. `file_ids` are what `upload` answered with.
+pub fn send_message(channel_id: String, root_id: String, message: String, file_ids: Vec<String>) {
     session::send(Command::SendPost {
         pending_post_id: String::new(),
         channel_id,
         root_id,
         message,
-        file_ids: Vec::new(),
+        file_ids,
         local_files: Vec::new(),
         props: HashMap::new(),
         priority: None,
@@ -159,9 +159,43 @@ pub fn emoji_choices() -> Vec<EmojiChoice> {
 }
 
 /// Loads an attached image, which arrives as `CoreEvent::Image`.
-pub fn load_image(file_id: String) {
+pub fn load_image(file_id: String, animated: bool) {
     session::send(Command::LoadImage {
         file_id,
-        size: ImageSize::Preview,
+        size: if animated {
+            ImageSize::Original
+        } else {
+            ImageSize::Preview
+        },
     });
+}
+
+/// Uploads the file at `path` for a message in a channel. How it goes arrives
+/// as `CoreEvent::Upload` with this `id`, which the app makes up. False when
+/// the phone cannot read it. `width` and `height` are a picture's, and 0 for
+/// anything else.
+pub fn upload(
+    id: String,
+    channel_id: String,
+    path: String,
+    name: String,
+    width: i32,
+    height: i32,
+) -> bool {
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    session().upload(id, channel_id, name, bytes, (width, height));
+    true
+}
+
+/// Stops an upload.
+pub fn cancel_upload(id: String) {
+    session::send(Command::CancelUpload { upload_id: id });
+}
+
+/// Fetches an attached file, to open in another app. How it goes arrives as
+/// `CoreEvent::Download`. The phone keeps it until Matty starts again.
+pub fn download(file_id: String, name: String) {
+    session().download(file_id, name);
 }

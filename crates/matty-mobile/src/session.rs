@@ -10,20 +10,21 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use matty_api::models::{CustomStatus, Draft, Post, User};
+use matty_api::models::{CustomStatus, Draft, FileInfo, MessageAttachment, Post, User};
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
 use matty_store::posts::ThreadSummary;
 use matty_store::sidebar::{SidebarChannel, SidebarSection};
 use matty_sync::{
-    ChangeSet, Command, CommandError, Connection, Listing, Picture, Request, SyncHandle,
+    ChangeSet, Command, CommandError, Connection, DownloadState, Listing, Picture, Request,
+    SyncHandle, UploadState,
 };
 
 use crate::account::{self, Account};
 use crate::api::rows::{
-    ActivityKind, ActivityRow, ChannelKind, ChannelRow, ChannelSection, ClearAfter, CoreEvent,
-    DraftRow, EmojiChoice, ImageTile, Me, PersonRow, PostRow, Presence, Profile, ReactionChip,
-    StatusLine, TeamTab,
+    ActivityKind, ActivityRow, Card, CardField, ChannelKind, ChannelRow, ChannelSection,
+    ClearAfter, CoreEvent, DraftRow, EmojiChoice, FileRow, ImageTile, Me, PersonRow, PostRow,
+    Presence, Profile, ReactionChip, StatusLine, TeamTab, Transfer,
 };
 use crate::text;
 
@@ -128,6 +129,14 @@ fn open(
     mut emit: impl FnMut(CoreEvent) -> bool + Send + 'static,
 ) -> Result<(), String> {
     let changes = sync.subscribe();
+    let opened = files
+        .as_ref()
+        .map(|files| files.media.join("opened"))
+        .unwrap_or_default();
+    // Those from last time, and any that was only half there.
+    if files.is_some() {
+        let _ = std::fs::remove_dir_all(&opened);
+    }
     let session = Arc::new(Session {
         changes: changes.clone(),
         state: Mutex::new(State {
@@ -153,6 +162,8 @@ fn open(
             followed: Followed::default(),
             custom_emoji: HashMap::new(),
             saved: HashSet::new(),
+            uploads: HashMap::new(),
+            uploaded: HashMap::new(),
             failed: HashMap::new(),
             edit_limit: None,
             is_admin: false,
@@ -164,6 +175,7 @@ fn open(
             redraw: HashSet::new(),
         }),
         leaving: AtomicBool::new(false),
+        opened,
         sync,
     });
     std::thread::Builder::new()
@@ -229,6 +241,8 @@ pub struct Session {
     state: Mutex<State>,
     /// The user asked to sign out, so nothing is kept however it ends.
     leaving: AtomicBool,
+    /// Where files the user opens are kept.
+    opened: PathBuf,
 }
 
 impl Session {
@@ -289,6 +303,48 @@ impl Session {
     pub fn close_thread(&self, root_id: String) {
         lock(&self.state).threads.remove(&root_id);
         self.send(Command::CloseThread { root_id });
+    }
+
+    pub fn upload(
+        &self,
+        id: String,
+        channel_id: String,
+        name: String,
+        bytes: Vec<u8>,
+        (width, height): (i32, i32),
+    ) {
+        let kind = name.rsplit('.').next().unwrap_or_default().to_lowercase();
+        let info = FileInfo {
+            name: name.clone(),
+            size: bytes.len() as i64,
+            mime_type: if width > 0 {
+                format!("image/{kind}")
+            } else {
+                String::new()
+            },
+            width: width.into(),
+            height: height.into(),
+            ..FileInfo::default()
+        };
+        lock(&self.state).uploads.insert(id.clone(), info);
+        self.send(Command::Upload {
+            upload_id: id,
+            channel_id,
+            file_name: name,
+            bytes,
+        });
+    }
+
+    pub fn download(&self, file_id: String, name: String) {
+        // A folder for each, so that two with the same name keep it.
+        let folder = self
+            .opened
+            .join(file_id.replace(|c: char| !c.is_alphanumeric(), "_"));
+        self.send(Command::Download {
+            file_id,
+            folder,
+            name,
+        });
     }
 
     pub fn follow_thread(&self, root_id: String, follow: bool) {
@@ -431,6 +487,10 @@ struct Followed {
 }
 
 struct State {
+    /// Files on their way to the server by the app's id, and those there by
+    /// the server's.
+    uploads: HashMap<String, FileInfo>,
+    uploaded: HashMap<String, FileInfo>,
     sync: SyncHandle,
     me: Me,
     /// The server's address, for links to its messages.
@@ -716,6 +776,34 @@ impl State {
                         _ => {}
                     }
                 }
+                ChangeSet::Upload { upload_id, state } => events.push(CoreEvent::Upload {
+                    state: match state {
+                        UploadState::Sending(progress) => Transfer::Moving { progress },
+                        UploadState::Done { file_id } => {
+                            if let Some(mut info) = self.uploads.remove(&upload_id) {
+                                info.id = file_id.clone();
+                                self.uploaded.insert(file_id.clone(), info);
+                            }
+                            Transfer::Done { result: file_id }
+                        }
+                        UploadState::Failed(error) => self.not_moved(error),
+                    },
+                    id: upload_id,
+                }),
+                ChangeSet::Download { file_id, state } => events.push(CoreEvent::Download {
+                    file_id,
+                    state: match state {
+                        DownloadState::Progress { received, total } => Transfer::Moving {
+                            progress: total
+                                .filter(|total| *total > 0)
+                                .map_or(0., |total| received as f32 / total as f32),
+                        },
+                        DownloadState::Done(path) => Transfer::Done {
+                            result: path.to_string_lossy().into_owned(),
+                        },
+                        DownloadState::Failed(error) => self.not_moved(error),
+                    },
+                }),
                 ChangeSet::Image { file_id, bytes, .. } => events.push(CoreEvent::Image {
                     file_id,
                     bytes: bytes.to_vec(),
@@ -762,6 +850,15 @@ impl State {
             }
         }
         events
+    }
+
+    fn not_moved(&self, error: String) -> Transfer {
+        let reason = match error.as_str() {
+            _ if self.demo => "The demo has no server to keep files on.".to_owned(),
+            "not connected" => "You need to be connected to do that.".to_owned(),
+            _ => error,
+        };
+        Transfer::Failed { reason }
     }
 
     fn ask_avatar(&mut self, user_id: &str) {
@@ -1093,6 +1190,7 @@ impl State {
                         && above.user_id == post.user_id
                         && post.create_at - above.created_at < SAME_GROUP_MS
                 });
+            let files = self.files(post);
             rows.push(PostRow {
                 id: post.id.clone(),
                 user_id: post.user_id.clone(),
@@ -1123,33 +1221,87 @@ impl State {
                     self.is_custom_emoji(name)
                 }),
                 reactions: self.reactions(post),
-                images: post
-                    .metadata
-                    .files
+                images: files
                     .iter()
-                    .filter(|file| file.mime_type.starts_with("image/"))
+                    .filter(|file| is_picture(file))
                     .map(|file| ImageTile {
                         file_id: file.id.clone(),
                         name: file.name.clone(),
                         width: file.width as i32,
                         height: file.height as i32,
+                        animated: file.mime_type == "image/gif",
                     })
                     .collect(),
-                has_more: post
-                    .metadata
-                    .files
+                files: files
                     .iter()
-                    .any(|file| !file.mime_type.starts_with("image/"))
-                    || post
-                        .props
-                        .get("attachments")
-                        .and_then(|cards| cards.as_array())
-                        .is_some_and(|cards| !cards.is_empty()),
+                    .filter(|file| !is_picture(file))
+                    .map(|file| FileRow {
+                        id: file.id.clone(),
+                        name: file.name.clone(),
+                        size: file.size,
+                    })
+                    .collect(),
+                cards: post
+                    .attachments()
+                    .iter()
+                    .map(|card| self.card(card))
+                    .collect(),
                 replies: post.reply_count as i32,
                 last_reply_at: post.last_reply_at,
             });
         }
         rows
+    }
+
+    /// A message's files. Until the server has the message it has only their
+    /// ids, so those come from what was uploaded.
+    fn files(&self, post: &Post) -> Vec<FileInfo> {
+        if !post.metadata.files.is_empty() {
+            return post.metadata.files.clone();
+        }
+        post.file_ids
+            .iter()
+            .map(|id| {
+                self.uploaded.get(id).cloned().unwrap_or_else(|| FileInfo {
+                    id: id.clone(),
+                    name: "Attached file".to_owned(),
+                    ..FileInfo::default()
+                })
+            })
+            .collect()
+    }
+
+    fn card(&self, card: &MessageAttachment) -> Card {
+        let blocks =
+            |text: &str| text::blocks(text, &self.me.username, &|name| self.is_custom_emoji(name));
+        let empty = card.title.is_empty() && card.text.is_empty() && card.fields.is_empty();
+        Card {
+            color: match card.color.as_str() {
+                "good" => Some(0x2e_a4_4f),
+                "warning" => Some(0xd9_9a_00),
+                "danger" => Some(0xd2_4b_4e),
+                hex => hex
+                    .strip_prefix('#')
+                    .filter(|hex| hex.len() == 6)
+                    .and_then(|hex| u32::from_str_radix(hex, 16).ok()),
+            },
+            above: blocks(&card.pretext),
+            author: card.author_name.clone(),
+            title: card.title.clone(),
+            link: Some(&card.title_link)
+                .filter(|link| link.starts_with("https://") || link.starts_with("http://"))
+                .cloned(),
+            text: blocks(if empty { &card.fallback } else { &card.text }),
+            fields: card
+                .fields
+                .iter()
+                .map(|field| CardField {
+                    title: field.title.clone(),
+                    text: blocks(&field_text(&field.value)),
+                })
+                .collect(),
+            footer: card.footer.clone(),
+        }
     }
 
     fn reactions(&self, post: &Post) -> Vec<ReactionChip> {
@@ -1189,6 +1341,21 @@ fn failure(error: &CommandError) -> String {
         CommandError::NotSentYet { .. } => "That message is still being sent.".to_owned(),
         CommandError::Offline { .. } => "You need to be connected to do that.".to_owned(),
         CommandError::Server { error, .. } => error.clone(),
+    }
+}
+
+/// Whether the server can show it as a picture. It has no sizes for others,
+/// such as drawings and photos in some phones' own format.
+fn is_picture(file: &FileInfo) -> bool {
+    file.mime_type.starts_with("image/") && file.width > 0 && file.height > 0
+}
+
+/// Integrations send numbers and yes or no too.
+fn field_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Null => String::new(),
+        other => other.to_string(),
     }
 }
 

@@ -95,6 +95,41 @@ pub enum CoreEvent {
         /// The image file.
         bytes: Vec<u8>,
     },
+    /// Where a file `upload` was given is.
+    Upload {
+        /// The id it was given.
+        id: String,
+        /// How far it is.
+        state: Transfer,
+    },
+    /// Where a file `download` was asked for is.
+    Download {
+        /// The file's id.
+        file_id: String,
+        /// How far it is.
+        state: Transfer,
+    },
+}
+
+/// A file on its way to or from the server.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Transfer {
+    /// From 0 to 1.
+    Moving {
+        /// How much of it is there.
+        progress: f32,
+    },
+    /// All of it is there.
+    Done {
+        /// An upload's id on the server, for `send_message`, or where a
+        /// download is on the phone.
+        result: String,
+    },
+    /// It did not get there.
+    Failed {
+        /// Why, in a sentence.
+        reason: String,
+    },
 }
 
 /// The signed-in user.
@@ -361,9 +396,10 @@ pub struct PostRow {
     pub reactions: Vec<ReactionChip>,
     /// Attached images. `load_image` fetches one.
     pub images: Vec<ImageTile>,
-    /// It also has other files or an integration's cards, which the rows do
-    /// not carry yet.
-    pub has_more: bool,
+    /// Other attached files. `download` fetches one.
+    pub files: Vec<FileRow>,
+    /// What an integration attached.
+    pub cards: Vec<Card>,
     /// How many replies its thread has.
     pub replies: i32,
     /// When the newest of them was written, in milliseconds since 1970, or 0.
@@ -466,6 +502,49 @@ pub struct ImageTile {
     pub width: i32,
     /// In pixels, 0 when unknown.
     pub height: i32,
+    /// It moves, which only the file itself shows.
+    pub animated: bool,
+}
+
+/// An attached file that is not a picture.
+#[derive(Clone, Debug)]
+pub struct FileRow {
+    /// What `download` takes.
+    pub id: String,
+    /// The file's name.
+    pub name: String,
+    /// In bytes.
+    pub size: i64,
+}
+
+/// A box an integration puts under a message.
+#[derive(Clone, Debug)]
+pub struct Card {
+    /// The line at its side, as `0xRRGGBB`.
+    pub color: Option<u32>,
+    /// What goes above the box.
+    pub above: Vec<RichBlock>,
+    /// Who it is from, or empty.
+    pub author: String,
+    /// Its title, or empty.
+    pub title: String,
+    /// The web page its title opens.
+    pub link: Option<String>,
+    /// Its text.
+    pub text: Vec<RichBlock>,
+    /// Its facts.
+    pub fields: Vec<CardField>,
+    /// The small line at its end, or empty.
+    pub footer: String,
+}
+
+/// A fact on a card, such as "Status" and "Done".
+#[derive(Clone, Debug)]
+pub struct CardField {
+    /// What it is about.
+    pub title: String,
+    /// What it says.
+    pub text: Vec<RichBlock>,
 }
 
 /// An emoji to pick.

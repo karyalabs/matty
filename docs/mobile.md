@@ -133,6 +133,7 @@ nowhere else (`MattyCore` in `lib/core.dart`), and gives it back to
   session and then deletes both. While that file is there nothing opens, and
   the next start deletes what is left. When the server ends a
   session they stay, so signing in again is quick and drafts are kept.
+- A file the user opens is in that cache too, in `opened/`, until the next start.
 - GitLab, Google, SAML and the like sign in on the server's own page, in the
   phone's browser sheet. It uses the desktop app's way: the page opens
   `mattermost://…/login/desktop` with a token for this sign-in only. The sheet
@@ -177,9 +178,9 @@ Rules:
 | Teams, sections, channels, direct messages, with unread and mention counts | Remembering the team that was open |
 | Direct messages' last message and who is online, starting a new one | Last messages the phone has never loaded, typing |
 | Messages as formatted blocks, the "New messages" line, older messages | Searching messages: Search finds channels and people |
-| Threads and following them, sending, drafts, any emoji as a reaction, saving, pinning, marking unread, editing, deleting, trying again what was not sent | Attaching files |
+| Threads and following them, sending, drafts, any emoji as a reaction, saving, pinning, marking unread, editing, deleting, trying again what was not sent | |
 | Activity: mentions of the user and followed threads with their newest reply | Older ones than the first page, mentions by keyword or group, opening a channel at the message |
-| Profile pictures, custom emoji, attached images | Other files, link previews, cards from integrations |
+| Profile pictures, custom emoji; attaching photos and files, opening, sharing and saving them; cards from integrations | Keeping files with a draft after Matty closes; link previews; buttons on cards |
 | | Notifications, settings, translations |
 
 ## Checks

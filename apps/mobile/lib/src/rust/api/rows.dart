@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Why something is in Activity.
 enum ActivityKind {
@@ -113,6 +113,91 @@ class ActivityRow {
           unread == other.unread &&
           inThread == other.inThread &&
           spans == other.spans;
+}
+
+/// A box an integration puts under a message.
+class Card {
+  /// The line at its side, as `0xRRGGBB`.
+  final int? color;
+
+  /// What goes above the box.
+  final List<RichBlock> above;
+
+  /// Who it is from, or empty.
+  final String author;
+
+  /// Its title, or empty.
+  final String title;
+
+  /// The web page its title opens.
+  final String? link;
+
+  /// Its text.
+  final List<RichBlock> text;
+
+  /// Its facts.
+  final List<CardField> fields;
+
+  /// The small line at its end, or empty.
+  final String footer;
+
+  const Card({
+    this.color,
+    required this.above,
+    required this.author,
+    required this.title,
+    this.link,
+    required this.text,
+    required this.fields,
+    required this.footer,
+  });
+
+  @override
+  int get hashCode =>
+      color.hashCode ^
+      above.hashCode ^
+      author.hashCode ^
+      title.hashCode ^
+      link.hashCode ^
+      text.hashCode ^
+      fields.hashCode ^
+      footer.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Card &&
+          runtimeType == other.runtimeType &&
+          color == other.color &&
+          above == other.above &&
+          author == other.author &&
+          title == other.title &&
+          link == other.link &&
+          text == other.text &&
+          fields == other.fields &&
+          footer == other.footer;
+}
+
+/// A fact on a card, such as "Status" and "Done".
+class CardField {
+  /// What it is about.
+  final String title;
+
+  /// What it says.
+  final List<RichBlock> text;
+
+  const CardField({required this.title, required this.text});
+
+  @override
+  int get hashCode => title.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CardField &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
+          text == other.text;
 }
 
 /// What a channel is.
@@ -395,6 +480,24 @@ sealed class CoreEvent with _$CoreEvent {
     /// The image file.
     required Uint8List bytes,
   }) = CoreEvent_Image;
+
+  /// Where a file `upload` was given is.
+  const factory CoreEvent.upload({
+    /// The id it was given.
+    required String id,
+
+    /// How far it is.
+    required Transfer state,
+  }) = CoreEvent_Upload;
+
+  /// Where a file `download` was asked for is.
+  const factory CoreEvent.download({
+    /// The file's id.
+    required String fileId,
+
+    /// How far it is.
+    required Transfer state,
+  }) = CoreEvent_Download;
 }
 
 /// A message the user began and has not sent.
@@ -464,6 +567,32 @@ class EmojiChoice {
           words == other.words;
 }
 
+/// An attached file that is not a picture.
+class FileRow {
+  /// What `download` takes.
+  final String id;
+
+  /// The file's name.
+  final String name;
+
+  /// In bytes.
+  final PlatformInt64 size;
+
+  const FileRow({required this.id, required this.name, required this.size});
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode ^ size.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileRow &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          size == other.size;
+}
+
 /// An attached image, before its picture is loaded.
 class ImageTile {
   /// What `load_image` takes.
@@ -478,16 +607,24 @@ class ImageTile {
   /// In pixels, 0 when unknown.
   final int height;
 
+  /// It moves, which only the file itself shows.
+  final bool animated;
+
   const ImageTile({
     required this.fileId,
     required this.name,
     required this.width,
     required this.height,
+    required this.animated,
   });
 
   @override
   int get hashCode =>
-      fileId.hashCode ^ name.hashCode ^ width.hashCode ^ height.hashCode;
+      fileId.hashCode ^
+      name.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      animated.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -497,7 +634,8 @@ class ImageTile {
           fileId == other.fileId &&
           name == other.name &&
           width == other.width &&
-          height == other.height;
+          height == other.height &&
+          animated == other.animated;
 }
 
 /// The signed-in user.
@@ -665,9 +803,11 @@ class PostRow {
   /// Attached images. `load_image` fetches one.
   final List<ImageTile> images;
 
-  /// It also has other files or an integration's cards, which the rows do
-  /// not carry yet.
-  final bool hasMore;
+  /// Other attached files. `download` fetches one.
+  final List<FileRow> files;
+
+  /// What an integration attached.
+  final List<Card> cards;
 
   /// How many replies its thread has.
   final int replies;
@@ -696,7 +836,8 @@ class PostRow {
     required this.source,
     required this.reactions,
     required this.images,
-    required this.hasMore,
+    required this.files,
+    required this.cards,
     required this.replies,
     required this.lastReplyAt,
   });
@@ -723,7 +864,8 @@ class PostRow {
       source.hashCode ^
       reactions.hashCode ^
       images.hashCode ^
-      hasMore.hashCode ^
+      files.hashCode ^
+      cards.hashCode ^
       replies.hashCode ^
       lastReplyAt.hashCode;
 
@@ -752,7 +894,8 @@ class PostRow {
           source == other.source &&
           reactions == other.reactions &&
           images == other.images &&
-          hasMore == other.hasMore &&
+          files == other.files &&
+          cards == other.cards &&
           replies == other.replies &&
           lastReplyAt == other.lastReplyAt;
 }
@@ -1060,4 +1203,28 @@ class TeamTab {
           name == other.name &&
           unread == other.unread &&
           mentions == other.mentions;
+}
+
+@freezed
+sealed class Transfer with _$Transfer {
+  const Transfer._();
+
+  /// From 0 to 1.
+  const factory Transfer.moving({
+    /// How much of it is there.
+    required double progress,
+  }) = Transfer_Moving;
+
+  /// All of it is there.
+  const factory Transfer.done({
+    /// An upload's id on the server, for `send_message`, or where a
+    /// download is on the phone.
+    required String result,
+  }) = Transfer_Done;
+
+  /// It did not get there.
+  const factory Transfer.failed({
+    /// Why, in a sentence.
+    required String reason,
+  }) = Transfer_Failed;
 }

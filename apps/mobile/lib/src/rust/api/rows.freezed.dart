@@ -56,7 +56,7 @@ extension CoreEventPatterns on CoreEvent {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEvent_Home value)?  home,TResult Function( CoreEvent_Connection value)?  connection,TResult Function( CoreEvent_SignedOut value)?  signedOut,TResult Function( CoreEvent_Channel value)?  channel,TResult Function( CoreEvent_Thread value)?  thread,TResult Function( CoreEvent_Activity value)?  activity,TResult Function( CoreEvent_Drafts value)?  drafts,TResult Function( CoreEvent_People value)?  people,TResult Function( CoreEvent_Opened value)?  opened,TResult Function( CoreEvent_Failed value)?  failed,TResult Function( CoreEvent_Avatar value)?  avatar,TResult Function( CoreEvent_CustomEmoji value)?  customEmoji,TResult Function( CoreEvent_Image value)?  image,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEvent_Home value)?  home,TResult Function( CoreEvent_Connection value)?  connection,TResult Function( CoreEvent_SignedOut value)?  signedOut,TResult Function( CoreEvent_Channel value)?  channel,TResult Function( CoreEvent_Thread value)?  thread,TResult Function( CoreEvent_Activity value)?  activity,TResult Function( CoreEvent_Drafts value)?  drafts,TResult Function( CoreEvent_People value)?  people,TResult Function( CoreEvent_Opened value)?  opened,TResult Function( CoreEvent_Failed value)?  failed,TResult Function( CoreEvent_Avatar value)?  avatar,TResult Function( CoreEvent_CustomEmoji value)?  customEmoji,TResult Function( CoreEvent_Image value)?  image,TResult Function( CoreEvent_Upload value)?  upload,TResult Function( CoreEvent_Download value)?  download,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case CoreEvent_Home() when home != null:
@@ -72,7 +72,9 @@ return opened(_that);case CoreEvent_Failed() when failed != null:
 return failed(_that);case CoreEvent_Avatar() when avatar != null:
 return avatar(_that);case CoreEvent_CustomEmoji() when customEmoji != null:
 return customEmoji(_that);case CoreEvent_Image() when image != null:
-return image(_that);case _:
+return image(_that);case CoreEvent_Upload() when upload != null:
+return upload(_that);case CoreEvent_Download() when download != null:
+return download(_that);case _:
   return orElse();
 
 }
@@ -90,7 +92,7 @@ return image(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEvent_Home value)  home,required TResult Function( CoreEvent_Connection value)  connection,required TResult Function( CoreEvent_SignedOut value)  signedOut,required TResult Function( CoreEvent_Channel value)  channel,required TResult Function( CoreEvent_Thread value)  thread,required TResult Function( CoreEvent_Activity value)  activity,required TResult Function( CoreEvent_Drafts value)  drafts,required TResult Function( CoreEvent_People value)  people,required TResult Function( CoreEvent_Opened value)  opened,required TResult Function( CoreEvent_Failed value)  failed,required TResult Function( CoreEvent_Avatar value)  avatar,required TResult Function( CoreEvent_CustomEmoji value)  customEmoji,required TResult Function( CoreEvent_Image value)  image,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEvent_Home value)  home,required TResult Function( CoreEvent_Connection value)  connection,required TResult Function( CoreEvent_SignedOut value)  signedOut,required TResult Function( CoreEvent_Channel value)  channel,required TResult Function( CoreEvent_Thread value)  thread,required TResult Function( CoreEvent_Activity value)  activity,required TResult Function( CoreEvent_Drafts value)  drafts,required TResult Function( CoreEvent_People value)  people,required TResult Function( CoreEvent_Opened value)  opened,required TResult Function( CoreEvent_Failed value)  failed,required TResult Function( CoreEvent_Avatar value)  avatar,required TResult Function( CoreEvent_CustomEmoji value)  customEmoji,required TResult Function( CoreEvent_Image value)  image,required TResult Function( CoreEvent_Upload value)  upload,required TResult Function( CoreEvent_Download value)  download,}){
 final _that = this;
 switch (_that) {
 case CoreEvent_Home():
@@ -106,7 +108,9 @@ return opened(_that);case CoreEvent_Failed():
 return failed(_that);case CoreEvent_Avatar():
 return avatar(_that);case CoreEvent_CustomEmoji():
 return customEmoji(_that);case CoreEvent_Image():
-return image(_that);}
+return image(_that);case CoreEvent_Upload():
+return upload(_that);case CoreEvent_Download():
+return download(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -120,7 +124,7 @@ return image(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEvent_Home value)?  home,TResult? Function( CoreEvent_Connection value)?  connection,TResult? Function( CoreEvent_SignedOut value)?  signedOut,TResult? Function( CoreEvent_Channel value)?  channel,TResult? Function( CoreEvent_Thread value)?  thread,TResult? Function( CoreEvent_Activity value)?  activity,TResult? Function( CoreEvent_Drafts value)?  drafts,TResult? Function( CoreEvent_People value)?  people,TResult? Function( CoreEvent_Opened value)?  opened,TResult? Function( CoreEvent_Failed value)?  failed,TResult? Function( CoreEvent_Avatar value)?  avatar,TResult? Function( CoreEvent_CustomEmoji value)?  customEmoji,TResult? Function( CoreEvent_Image value)?  image,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEvent_Home value)?  home,TResult? Function( CoreEvent_Connection value)?  connection,TResult? Function( CoreEvent_SignedOut value)?  signedOut,TResult? Function( CoreEvent_Channel value)?  channel,TResult? Function( CoreEvent_Thread value)?  thread,TResult? Function( CoreEvent_Activity value)?  activity,TResult? Function( CoreEvent_Drafts value)?  drafts,TResult? Function( CoreEvent_People value)?  people,TResult? Function( CoreEvent_Opened value)?  opened,TResult? Function( CoreEvent_Failed value)?  failed,TResult? Function( CoreEvent_Avatar value)?  avatar,TResult? Function( CoreEvent_CustomEmoji value)?  customEmoji,TResult? Function( CoreEvent_Image value)?  image,TResult? Function( CoreEvent_Upload value)?  upload,TResult? Function( CoreEvent_Download value)?  download,}){
 final _that = this;
 switch (_that) {
 case CoreEvent_Home() when home != null:
@@ -136,7 +140,9 @@ return opened(_that);case CoreEvent_Failed() when failed != null:
 return failed(_that);case CoreEvent_Avatar() when avatar != null:
 return avatar(_that);case CoreEvent_CustomEmoji() when customEmoji != null:
 return customEmoji(_that);case CoreEvent_Image() when image != null:
-return image(_that);case _:
+return image(_that);case CoreEvent_Upload() when upload != null:
+return upload(_that);case CoreEvent_Download() when download != null:
+return download(_that);case _:
   return null;
 
 }
@@ -153,7 +159,7 @@ return image(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)?  home,TResult Function( bool online,  bool loaded)?  connection,TResult Function( bool expired)?  signedOut,TResult Function( String id,  List<PostRow> posts)?  channel,TResult Function( String rootId,  List<PostRow> posts)?  thread,TResult Function( List<ActivityRow> rows,  int mentions,  int threads)?  activity,TResult Function( List<DraftRow> rows)?  drafts,TResult Function( List<PersonRow> rows)?  people,TResult Function( ChannelRow channel)?  opened,TResult Function( String message)?  failed,TResult Function( String userId,  Uint8List bytes)?  avatar,TResult Function( String name,  Uint8List bytes)?  customEmoji,TResult Function( String fileId,  Uint8List bytes)?  image,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)?  home,TResult Function( bool online,  bool loaded)?  connection,TResult Function( bool expired)?  signedOut,TResult Function( String id,  List<PostRow> posts)?  channel,TResult Function( String rootId,  List<PostRow> posts)?  thread,TResult Function( List<ActivityRow> rows,  int mentions,  int threads)?  activity,TResult Function( List<DraftRow> rows)?  drafts,TResult Function( List<PersonRow> rows)?  people,TResult Function( ChannelRow channel)?  opened,TResult Function( String message)?  failed,TResult Function( String userId,  Uint8List bytes)?  avatar,TResult Function( String name,  Uint8List bytes)?  customEmoji,TResult Function( String fileId,  Uint8List bytes)?  image,TResult Function( String id,  Transfer state)?  upload,TResult Function( String fileId,  Transfer state)?  download,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case CoreEvent_Home() when home != null:
 return home(_that.me,_that.teams,_that.teamId,_that.sections,_that.messages);case CoreEvent_Connection() when connection != null:
@@ -168,7 +174,9 @@ return opened(_that.channel);case CoreEvent_Failed() when failed != null:
 return failed(_that.message);case CoreEvent_Avatar() when avatar != null:
 return avatar(_that.userId,_that.bytes);case CoreEvent_CustomEmoji() when customEmoji != null:
 return customEmoji(_that.name,_that.bytes);case CoreEvent_Image() when image != null:
-return image(_that.fileId,_that.bytes);case _:
+return image(_that.fileId,_that.bytes);case CoreEvent_Upload() when upload != null:
+return upload(_that.id,_that.state);case CoreEvent_Download() when download != null:
+return download(_that.fileId,_that.state);case _:
   return orElse();
 
 }
@@ -186,7 +194,7 @@ return image(_that.fileId,_that.bytes);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)  home,required TResult Function( bool online,  bool loaded)  connection,required TResult Function( bool expired)  signedOut,required TResult Function( String id,  List<PostRow> posts)  channel,required TResult Function( String rootId,  List<PostRow> posts)  thread,required TResult Function( List<ActivityRow> rows,  int mentions,  int threads)  activity,required TResult Function( List<DraftRow> rows)  drafts,required TResult Function( List<PersonRow> rows)  people,required TResult Function( ChannelRow channel)  opened,required TResult Function( String message)  failed,required TResult Function( String userId,  Uint8List bytes)  avatar,required TResult Function( String name,  Uint8List bytes)  customEmoji,required TResult Function( String fileId,  Uint8List bytes)  image,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)  home,required TResult Function( bool online,  bool loaded)  connection,required TResult Function( bool expired)  signedOut,required TResult Function( String id,  List<PostRow> posts)  channel,required TResult Function( String rootId,  List<PostRow> posts)  thread,required TResult Function( List<ActivityRow> rows,  int mentions,  int threads)  activity,required TResult Function( List<DraftRow> rows)  drafts,required TResult Function( List<PersonRow> rows)  people,required TResult Function( ChannelRow channel)  opened,required TResult Function( String message)  failed,required TResult Function( String userId,  Uint8List bytes)  avatar,required TResult Function( String name,  Uint8List bytes)  customEmoji,required TResult Function( String fileId,  Uint8List bytes)  image,required TResult Function( String id,  Transfer state)  upload,required TResult Function( String fileId,  Transfer state)  download,}) {final _that = this;
 switch (_that) {
 case CoreEvent_Home():
 return home(_that.me,_that.teams,_that.teamId,_that.sections,_that.messages);case CoreEvent_Connection():
@@ -201,7 +209,9 @@ return opened(_that.channel);case CoreEvent_Failed():
 return failed(_that.message);case CoreEvent_Avatar():
 return avatar(_that.userId,_that.bytes);case CoreEvent_CustomEmoji():
 return customEmoji(_that.name,_that.bytes);case CoreEvent_Image():
-return image(_that.fileId,_that.bytes);}
+return image(_that.fileId,_that.bytes);case CoreEvent_Upload():
+return upload(_that.id,_that.state);case CoreEvent_Download():
+return download(_that.fileId,_that.state);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -215,7 +225,7 @@ return image(_that.fileId,_that.bytes);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)?  home,TResult? Function( bool online,  bool loaded)?  connection,TResult? Function( bool expired)?  signedOut,TResult? Function( String id,  List<PostRow> posts)?  channel,TResult? Function( String rootId,  List<PostRow> posts)?  thread,TResult? Function( List<ActivityRow> rows,  int mentions,  int threads)?  activity,TResult? Function( List<DraftRow> rows)?  drafts,TResult? Function( List<PersonRow> rows)?  people,TResult? Function( ChannelRow channel)?  opened,TResult? Function( String message)?  failed,TResult? Function( String userId,  Uint8List bytes)?  avatar,TResult? Function( String name,  Uint8List bytes)?  customEmoji,TResult? Function( String fileId,  Uint8List bytes)?  image,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)?  home,TResult? Function( bool online,  bool loaded)?  connection,TResult? Function( bool expired)?  signedOut,TResult? Function( String id,  List<PostRow> posts)?  channel,TResult? Function( String rootId,  List<PostRow> posts)?  thread,TResult? Function( List<ActivityRow> rows,  int mentions,  int threads)?  activity,TResult? Function( List<DraftRow> rows)?  drafts,TResult? Function( List<PersonRow> rows)?  people,TResult? Function( ChannelRow channel)?  opened,TResult? Function( String message)?  failed,TResult? Function( String userId,  Uint8List bytes)?  avatar,TResult? Function( String name,  Uint8List bytes)?  customEmoji,TResult? Function( String fileId,  Uint8List bytes)?  image,TResult? Function( String id,  Transfer state)?  upload,TResult? Function( String fileId,  Transfer state)?  download,}) {final _that = this;
 switch (_that) {
 case CoreEvent_Home() when home != null:
 return home(_that.me,_that.teams,_that.teamId,_that.sections,_that.messages);case CoreEvent_Connection() when connection != null:
@@ -230,7 +240,9 @@ return opened(_that.channel);case CoreEvent_Failed() when failed != null:
 return failed(_that.message);case CoreEvent_Avatar() when avatar != null:
 return avatar(_that.userId,_that.bytes);case CoreEvent_CustomEmoji() when customEmoji != null:
 return customEmoji(_that.name,_that.bytes);case CoreEvent_Image() when image != null:
-return image(_that.fileId,_that.bytes);case _:
+return image(_that.fileId,_that.bytes);case CoreEvent_Upload() when upload != null:
+return upload(_that.id,_that.state);case CoreEvent_Download() when download != null:
+return download(_that.fileId,_that.state);case _:
   return null;
 
 }
@@ -1230,6 +1242,168 @@ as Uint8List,
 }
 
 /// @nodoc
+
+
+class CoreEvent_Upload extends CoreEvent {
+  const CoreEvent_Upload({required this.id, required this.state}): super._();
+  
+
+/// The id it was given.
+ final  String id;
+/// How far it is.
+ final  Transfer state;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_UploadCopyWith<CoreEvent_Upload> get copyWith => _$CoreEvent_UploadCopyWithImpl<CoreEvent_Upload>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Upload&&(identical(other.id, id) || other.id == id)&&(identical(other.state, state) || other.state == state));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,id,state);
+}
+
+@override
+String toString() {
+    return 'CoreEvent.upload(id: $id, state: $state)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_UploadCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_UploadCopyWith(CoreEvent_Upload value, $Res Function(CoreEvent_Upload) _then) = _$CoreEvent_UploadCopyWithImpl;
+@useResult
+$Res call({
+ String id, Transfer state
+});
+
+
+$TransferCopyWith<$Res> get state;
+
+}
+/// @nodoc
+class _$CoreEvent_UploadCopyWithImpl<$Res>
+    implements $CoreEvent_UploadCopyWith<$Res> {
+  _$CoreEvent_UploadCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_Upload _self;
+  final $Res Function(CoreEvent_Upload) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? id = null,Object? state = null,}) {
+  return _then(CoreEvent_Upload(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String,state: null == state ? _self.state : state // ignore: cast_nullable_to_non_nullable
+as Transfer,
+  ));
+}
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$TransferCopyWith<$Res> get state {
+  
+  return $TransferCopyWith<$Res>(_self.state, (value) {
+    return _then(_self.copyWith(state: value));
+  });
+}
+}
+
+/// @nodoc
+
+
+class CoreEvent_Download extends CoreEvent {
+  const CoreEvent_Download({required this.fileId, required this.state}): super._();
+  
+
+/// The file's id.
+ final  String fileId;
+/// How far it is.
+ final  Transfer state;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_DownloadCopyWith<CoreEvent_Download> get copyWith => _$CoreEvent_DownloadCopyWithImpl<CoreEvent_Download>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Download&&(identical(other.fileId, fileId) || other.fileId == fileId)&&(identical(other.state, state) || other.state == state));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,fileId,state);
+}
+
+@override
+String toString() {
+    return 'CoreEvent.download(fileId: $fileId, state: $state)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_DownloadCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_DownloadCopyWith(CoreEvent_Download value, $Res Function(CoreEvent_Download) _then) = _$CoreEvent_DownloadCopyWithImpl;
+@useResult
+$Res call({
+ String fileId, Transfer state
+});
+
+
+$TransferCopyWith<$Res> get state;
+
+}
+/// @nodoc
+class _$CoreEvent_DownloadCopyWithImpl<$Res>
+    implements $CoreEvent_DownloadCopyWith<$Res> {
+  _$CoreEvent_DownloadCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_Download _self;
+  final $Res Function(CoreEvent_Download) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? fileId = null,Object? state = null,}) {
+  return _then(CoreEvent_Download(
+fileId: null == fileId ? _self.fileId : fileId // ignore: cast_nullable_to_non_nullable
+as String,state: null == state ? _self.state : state // ignore: cast_nullable_to_non_nullable
+as Transfer,
+  ));
+}
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$TransferCopyWith<$Res> get state {
+  
+  return $TransferCopyWith<$Res>(_self.state, (value) {
+    return _then(_self.copyWith(state: value));
+  });
+}
+}
+
+/// @nodoc
 mixin _$RichBlock {
 
 
@@ -1911,5 +2085,379 @@ String toString() {
 
 
 
+
+/// @nodoc
+mixin _$Transfer {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is Transfer);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'Transfer()';
+}
+
+
+}
+
+/// @nodoc
+class $TransferCopyWith<$Res>  {
+$TransferCopyWith(Transfer _, $Res Function(Transfer) __);
+}
+
+
+/// Adds pattern-matching-related methods to [Transfer].
+extension TransferPatterns on Transfer {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( Transfer_Moving value)?  moving,TResult Function( Transfer_Done value)?  done,TResult Function( Transfer_Failed value)?  failed,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case Transfer_Moving() when moving != null:
+return moving(_that);case Transfer_Done() when done != null:
+return done(_that);case Transfer_Failed() when failed != null:
+return failed(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( Transfer_Moving value)  moving,required TResult Function( Transfer_Done value)  done,required TResult Function( Transfer_Failed value)  failed,}){
+final _that = this;
+switch (_that) {
+case Transfer_Moving():
+return moving(_that);case Transfer_Done():
+return done(_that);case Transfer_Failed():
+return failed(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( Transfer_Moving value)?  moving,TResult? Function( Transfer_Done value)?  done,TResult? Function( Transfer_Failed value)?  failed,}){
+final _that = this;
+switch (_that) {
+case Transfer_Moving() when moving != null:
+return moving(_that);case Transfer_Done() when done != null:
+return done(_that);case Transfer_Failed() when failed != null:
+return failed(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( double progress)?  moving,TResult Function( String result)?  done,TResult Function( String reason)?  failed,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case Transfer_Moving() when moving != null:
+return moving(_that.progress);case Transfer_Done() when done != null:
+return done(_that.result);case Transfer_Failed() when failed != null:
+return failed(_that.reason);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( double progress)  moving,required TResult Function( String result)  done,required TResult Function( String reason)  failed,}) {final _that = this;
+switch (_that) {
+case Transfer_Moving():
+return moving(_that.progress);case Transfer_Done():
+return done(_that.result);case Transfer_Failed():
+return failed(_that.reason);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( double progress)?  moving,TResult? Function( String result)?  done,TResult? Function( String reason)?  failed,}) {final _that = this;
+switch (_that) {
+case Transfer_Moving() when moving != null:
+return moving(_that.progress);case Transfer_Done() when done != null:
+return done(_that.result);case Transfer_Failed() when failed != null:
+return failed(_that.reason);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class Transfer_Moving extends Transfer {
+  const Transfer_Moving({required this.progress}): super._();
+  
+
+/// How much of it is there.
+ final  double progress;
+
+/// Create a copy of Transfer
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$Transfer_MovingCopyWith<Transfer_Moving> get copyWith => _$Transfer_MovingCopyWithImpl<Transfer_Moving>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is Transfer_Moving&&(identical(other.progress, progress) || other.progress == progress));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,progress);
+}
+
+@override
+String toString() {
+    return 'Transfer.moving(progress: $progress)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $Transfer_MovingCopyWith<$Res> implements $TransferCopyWith<$Res> {
+  factory $Transfer_MovingCopyWith(Transfer_Moving value, $Res Function(Transfer_Moving) _then) = _$Transfer_MovingCopyWithImpl;
+@useResult
+$Res call({
+ double progress
+});
+
+
+
+
+}
+/// @nodoc
+class _$Transfer_MovingCopyWithImpl<$Res>
+    implements $Transfer_MovingCopyWith<$Res> {
+  _$Transfer_MovingCopyWithImpl(this._self, this._then);
+
+  final Transfer_Moving _self;
+  final $Res Function(Transfer_Moving) _then;
+
+/// Create a copy of Transfer
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? progress = null,}) {
+  return _then(Transfer_Moving(
+progress: null == progress ? _self.progress : progress // ignore: cast_nullable_to_non_nullable
+as double,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class Transfer_Done extends Transfer {
+  const Transfer_Done({required this.result}): super._();
+  
+
+/// An upload's id on the server, for `send_message`, or where a
+/// download is on the phone.
+ final  String result;
+
+/// Create a copy of Transfer
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$Transfer_DoneCopyWith<Transfer_Done> get copyWith => _$Transfer_DoneCopyWithImpl<Transfer_Done>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is Transfer_Done&&(identical(other.result, result) || other.result == result));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,result);
+}
+
+@override
+String toString() {
+    return 'Transfer.done(result: $result)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $Transfer_DoneCopyWith<$Res> implements $TransferCopyWith<$Res> {
+  factory $Transfer_DoneCopyWith(Transfer_Done value, $Res Function(Transfer_Done) _then) = _$Transfer_DoneCopyWithImpl;
+@useResult
+$Res call({
+ String result
+});
+
+
+
+
+}
+/// @nodoc
+class _$Transfer_DoneCopyWithImpl<$Res>
+    implements $Transfer_DoneCopyWith<$Res> {
+  _$Transfer_DoneCopyWithImpl(this._self, this._then);
+
+  final Transfer_Done _self;
+  final $Res Function(Transfer_Done) _then;
+
+/// Create a copy of Transfer
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? result = null,}) {
+  return _then(Transfer_Done(
+result: null == result ? _self.result : result // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class Transfer_Failed extends Transfer {
+  const Transfer_Failed({required this.reason}): super._();
+  
+
+/// Why, in a sentence.
+ final  String reason;
+
+/// Create a copy of Transfer
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$Transfer_FailedCopyWith<Transfer_Failed> get copyWith => _$Transfer_FailedCopyWithImpl<Transfer_Failed>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is Transfer_Failed&&(identical(other.reason, reason) || other.reason == reason));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,reason);
+}
+
+@override
+String toString() {
+    return 'Transfer.failed(reason: $reason)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $Transfer_FailedCopyWith<$Res> implements $TransferCopyWith<$Res> {
+  factory $Transfer_FailedCopyWith(Transfer_Failed value, $Res Function(Transfer_Failed) _then) = _$Transfer_FailedCopyWithImpl;
+@useResult
+$Res call({
+ String reason
+});
+
+
+
+
+}
+/// @nodoc
+class _$Transfer_FailedCopyWithImpl<$Res>
+    implements $Transfer_FailedCopyWith<$Res> {
+  _$Transfer_FailedCopyWithImpl(this._self, this._then);
+
+  final Transfer_Failed _self;
+  final $Res Function(Transfer_Failed) _then;
+
+/// Create a copy of Transfer
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? reason = null,}) {
+  return _then(Transfer_Failed(
+reason: null == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
 
 // dart format on

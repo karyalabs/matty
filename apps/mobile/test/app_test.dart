@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:matty/activity.dart';
 import 'package:matty/conversation.dart';
 import 'package:matty/core.dart';
+import 'package:matty/files.dart';
 import 'package:matty/home.dart';
 import 'package:matty/main.dart';
 import 'package:matty/message.dart';
@@ -222,6 +223,40 @@ void main() {
     );
   });
 
+  testWidgets('files, cards and pictures open', (tester) async {
+    await open(tester);
+    await openChannel(tester, 'Formatting Tour');
+    final list = find.byType(ListView).last;
+    await tester.dragUntilVisible(
+      find.text('Build #1842 · main · 4m 12s'),
+      list,
+      const Offset(0, 200),
+    );
+    expect(find.text('Lumen CI'), findsWidgets);
+    await tester.dragUntilVisible(find.text('launch-plan.pdf'), list, const Offset(0, 200));
+    expect(find.text('879 bytes'), findsOneWidget);
+    await tester.tap(find.text('launch-plan.pdf'));
+    await waitFor(tester, () => find.textContaining('no server').evaluate().isNotEmpty);
+
+    final gallery = find.byWidgetPredicate(
+      (widget) => widget is AttachedImage && widget.image.name == 'mockup-home.png',
+    );
+    await tester.dragUntilVisible(gallery, list, const Offset(0, 200));
+    await waitFor(tester, () => find.bySemanticsLabel('mockup-home.png').evaluate().isNotEmpty);
+    await tester.ensureVisible(gallery);
+    await tester.pumpAndSettle();
+    await tester.tap(gallery);
+    await tester.pumpAndSettle();
+    expect(find.text('mockup-home.png'), findsOneWidget);
+    await tester.fling(find.byType(PageView), const Offset(-300, 0), 1000);
+    await tester.pumpAndSettle();
+    expect(find.text('mockup-settings.png'), findsOneWidget);
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageScreen), findsNothing);
+  }, variant: _phones);
+
   testWidgets('everything to tap is 44 points or more', (tester) async {
     final handle = tester.ensureSemantics();
     await open(tester);
@@ -318,6 +353,8 @@ void main() {
       await tester.pumpAndSettle();
       for (final name in ['Formatting Tour', 'Launch v2']) {
         await openChannel(tester, name);
+        core.attach(channel(name).id, '', path: 'gone', name: 'A long name for a file.pdf');
+        await waitFor(tester, () => find.textContaining('could not read').evaluate().isNotEmpty);
         await tester.fling(find.byType(ListView).last, const Offset(0, 3000), 3000);
         await tester.pumpAndSettle();
         await tester.pageBack();

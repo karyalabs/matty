@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show ImageDescriptor, ImmutableBuffer;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -209,6 +210,8 @@ class MattyCore extends ChangeNotifier {
       kept.clear();
     }
     _imagesAsked.clear();
+    _attached.clear();
+    downloads.clear();
     _held.clear();
   }
 
@@ -276,6 +279,12 @@ class MattyCore extends ChangeNotifier {
         customEmoji[event.name] = event.bytes;
       case CoreEvent_Image():
         _images[event.fileId] = event.bytes;
+      case CoreEvent_Upload():
+        for (final file in _attached.values.expand((files) => files)) {
+          if (file.id == event.id) file.state = event.state;
+        }
+      case CoreEvent_Download():
+        downloads[event.fileId] = event.state;
     }
   }
 
@@ -305,9 +314,95 @@ class MattyCore extends ChangeNotifier {
 
   /// An attached image, or null until it has loaded. The first call asks for
   /// it.
-  Uint8List? image(String fileId) {
-    if (_imagesAsked.add(fileId)) rust.loadImage(fileId: fileId);
-    return _images[fileId];
+  Uint8List? image(ImageTile image) {
+    if (_imagesAsked.add(image.fileId)) {
+      rust.loadImage(fileId: image.fileId, animated: image.animated);
+    }
+    return _images[image.fileId];
+  }
+
+  /// What is attached to the message being written in a channel, or to the
+  /// thread [rootId] starts there.
+  List<Attachment> attached(String channelId, String rootId) =>
+      _attached[(channelId, rootId)] ?? const [];
+  final _attached = <(String, String), List<Attachment>>{};
+  int _uploads = 0;
+
+  void attach(String channelId, String rootId, {required String path, required String name}) {
+    final file = Attachment(id: 'upload-${_uploads++}', path: path, name: name);
+    (_attached[(channelId, rootId)] ??= []).add(file);
+    notifyListeners();
+    unawaited(upload(channelId, file));
+  }
+
+  /// Sends a file to the server, also one that did not get there before.
+  Future<void> upload(String channelId, Attachment file) async {
+    file.state = const .moving(progress: 0);
+    notifyListeners();
+    // A server shows an iPhone's own photo format as a plain file.
+    final (width, height) = file.isPicture && !file.name.toLowerCase().endsWith('.heic')
+        ? await _shape(file.path)
+        : (0, 0);
+    final read = await rust.upload(
+      id: file.id,
+      channelId: channelId,
+      path: file.path,
+      name: file.name,
+      width: width,
+      height: height,
+    );
+    if (read) return;
+    file.state = const .failed(reason: 'Your phone could not read this file.');
+    notifyListeners();
+  }
+
+  /// How wide and high a picture is, the way it is held. The message shows it
+  /// in that shape before the server says so.
+  static Future<(int, int)> _shape(String path) async {
+    try {
+      final picture = await ImageDescriptor.encoded(await ImmutableBuffer.fromFilePath(path));
+      final shape = (picture.width, picture.height);
+      picture.dispose();
+      return shape;
+    } on Exception {
+      return (0, 0);
+    }
+  }
+
+  /// Takes a file off the message.
+  void detach(String channelId, String rootId, Attachment file) {
+    _attached[(channelId, rootId)]?.remove(file);
+    if (file.state is Transfer_Moving) rust.cancelUpload(id: file.id);
+    notifyListeners();
+  }
+
+  /// Takes the files off a message that is being sent, and gives their ids.
+  List<String> takeAttached(String channelId, String rootId) => [
+    for (final file in _attached.remove((channelId, rootId)) ?? const <Attachment>[])
+      if (file.state case Transfer_Done(:final result)) result,
+  ];
+
+  /// Where files the user opened are, by file id.
+  final downloads = <String, Transfer>{};
+
+  /// Fetches a file unless the phone has it, and gives its place. Null when it
+  /// could not be had.
+  Future<String?> download(String fileId, String name) async {
+    if (downloads[fileId] is! Transfer_Done && downloads[fileId] is! Transfer_Moving) {
+      downloads[fileId] = const .moving(progress: 0);
+      notifyListeners();
+      await rust.download(fileId: fileId, name: name);
+    }
+    await until(() => downloads[fileId] is! Transfer_Moving, const Duration(hours: 1));
+    switch (downloads[fileId]) {
+      case Transfer_Done(:final result):
+        return result;
+      case Transfer_Failed(:final reason):
+        if (!_disposed) failures.add(reason);
+      case _:
+        break;
+    }
+    return null;
   }
 
   @override
@@ -318,6 +413,21 @@ class MattyCore extends ChangeNotifier {
     failures.close();
     super.dispose();
   }
+}
+
+/// A file on the phone that goes with the message being written.
+class Attachment({
+  required final String id,
+  required final String path,
+  required final String name,
+}) {
+  /// How far its upload is.
+  Transfer state = const .moving(progress: 0);
+
+  bool get isPicture => switch (name.split('.').last.toLowerCase()) {
+    'jpg' || 'jpeg' || 'png' || 'gif' || 'webp' || 'heic' => true,
+    _ => false,
+  };
 }
 
 /// Hands [MattyCore] to every screen below it: `Core.of(context)`.

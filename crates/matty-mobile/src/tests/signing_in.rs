@@ -13,7 +13,9 @@ use wiremock::{MockServer, Request, ResponseTemplate};
 
 use super::{TURN, first};
 use crate::api::account::{self, ServerAnswer, ServerInfo, SignInAnswer};
-use crate::api::rows::{ChannelRow, ClearAfter, CoreEvent, Me, PostRow, Presence, Profile};
+use crate::api::rows::{
+    ChannelRow, ClearAfter, CoreEvent, Me, PostRow, Presence, Profile, Transfer,
+};
 use crate::api::{actions, you};
 use crate::session;
 
@@ -105,6 +107,22 @@ fn home(events: &mpsc::Receiver<CoreEvent>) -> (Me, Vec<ChannelRow>) {
         }
         _ => None,
     })
+}
+
+#[track_caller]
+fn post(events: &mpsc::Receiver<CoreEvent>, pick: impl Fn(&PostRow) -> bool) -> PostRow {
+    first(events, |event| match event {
+        CoreEvent::Channel { posts, .. } => posts.into_iter().find(&pick),
+        _ => None,
+    })
+}
+
+#[track_caller]
+fn changed(events: &mpsc::Receiver<CoreEvent>, ready: impl Fn(&Me) -> bool) {
+    first(events, |event| match event {
+        CoreEvent::Home { me, .. } if ready(&me) => Some(()),
+        _ => None,
+    });
 }
 
 fn signed_out(events: &mpsc::Receiver<CoreEvent>) -> bool {
@@ -218,22 +236,21 @@ async fn a_real_server_takes_a_message() {
     let channel = channels.iter().find(|c| c.name == "Town Square").unwrap();
     let text = format!("Hello from the phone {}", me.id);
     actions::open_channel(channel.id.clone());
-    actions::send_message(channel.id.clone(), String::new(), text.clone());
-    let post = |pick: &dyn Fn(&PostRow) -> bool| {
-        first(&events, |event| match event {
-            CoreEvent::Channel { posts, .. } => posts.into_iter().find(pick),
-            _ => None,
-        })
-    };
-    let sent = post(&|post| post.source == text && !post.sending);
+    actions::send_message(channel.id.clone(), String::new(), text.clone(), Vec::new());
+    let sent = post(&events, |post| post.source == text && !post.sending);
     assert!(sent.mine && sent.can_edit);
     let edited = format!("{text}, edited");
     actions::edit_message(sent.id.clone(), edited.clone());
-    post(&|post| post.id == sent.id && post.source == edited);
+    post(&events, |post| post.id == sent.id && post.source == edited);
     actions::delete_message(sent.id.clone());
     // Longer than Mattermost takes.
-    actions::send_message(channel.id.clone(), String::new(), "a".repeat(20_000));
-    let failed = post(&|post| post.failed.is_some());
+    actions::send_message(
+        channel.id.clone(),
+        String::new(),
+        "a".repeat(20_000),
+        Vec::new(),
+    );
+    let failed = post(&events, |post| post.failed.is_some());
     assert!(failed.can_delete && !failed.can_edit && !failed.sending);
     actions::delete_message(failed.id.clone());
     first(&events, |event| match event {
@@ -244,14 +261,51 @@ async fn a_real_server_takes_a_message() {
         _ => None,
     });
 
-    let changed = |ready: &dyn Fn(&Me) -> bool| {
-        first(&events, |event| match event {
-            CoreEvent::Home { me, .. } if ready(&me) => Some(()),
-            _ => None,
-        });
-    };
+    let notes = folder.path().join("notes.txt");
+    std::fs::write(&notes, "Bring the plans.").unwrap();
+    let notes = notes.to_string_lossy().into_owned();
+    let (id, name) = ("upload".to_owned(), "notes.txt".to_owned());
+    assert!(actions::upload(
+        id,
+        channel.id.clone(),
+        notes,
+        name.clone(),
+        0,
+        0
+    ));
+    let file_id = first(&events, |event| match event {
+        CoreEvent::Upload {
+            state: Transfer::Done { result },
+            ..
+        } => Some(result),
+        _ => None,
+    });
+    actions::send_message(
+        channel.id.clone(),
+        String::new(),
+        String::new(),
+        vec![file_id],
+    );
+    // Its files show from the start.
+    let waiting = post(&events, |post| !post.files.is_empty());
+    assert_eq!(
+        (waiting.files[0].name.as_str(), waiting.files[0].size),
+        ("notes.txt", 16)
+    );
+    let sent = post(&events, |post| !post.files.is_empty() && !post.sending);
+    actions::download(sent.files[0].id.clone(), name);
+    let path = first(&events, |event| match event {
+        CoreEvent::Download {
+            state: Transfer::Done { result },
+            ..
+        } => Some(result),
+        _ => None,
+    });
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "Bring the plans.");
+    actions::delete_message(sent.id);
+
     you::set_presence(Presence::Busy, None);
-    changed(&|me| me.presence == Some(Presence::Busy));
+    changed(&events, |me| me.presence == Some(Presence::Busy));
     let end = (jiff::Timestamp::now().as_second() + 3600) * 1000;
     you::set_status(
         "house".into(),
@@ -259,18 +313,18 @@ async fn a_real_server_takes_a_message() {
         ClearAfter::Hour,
         Some(end),
     );
-    changed(&|me| {
+    changed(&events, |me| {
         let status = me.status.as_ref();
         status.is_some_and(|status| status.text == "At home" && status.until == end)
     });
     you::clear_status();
-    changed(&|me| me.status.is_none());
+    changed(&events, |me| me.status.is_none());
     you::set_profile(Profile {
         first_name: "Grace".into(),
         last_name: "Hopper".into(),
         ..Profile::default()
     });
-    changed(&|me| me.name == "Grace Hopper");
+    changed(&events, |me| me.name == "Grace Hopper");
 
     account::sign_out();
     assert!(!signed_out(&events));

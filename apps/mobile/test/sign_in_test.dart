@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_web_auth_2_platform_interface/flutter_web_auth_2_platfor
 import 'package:material_ui/material_ui.dart';
 import 'package:matty/conversation.dart';
 import 'package:matty/core.dart';
+import 'package:matty/files.dart';
 import 'package:matty/home.dart';
 import 'package:matty/main.dart';
 import 'package:matty/message.dart';
@@ -183,6 +185,46 @@ void main() {
     expect(find.textContaining('Accepted', findRichText: true), findsNothing);
     core.dispose();
   }, variant: const TargetPlatformVariant({.iOS, .android}));
+
+  testWidgets('a file is attached, sent and fetched again', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+
+    // The pickers are the phone's own, so this starts from what they answer.
+    final notes = File('${folder.path}/notes.txt');
+    await tester.runAsync(() => notes.writeAsString('Bring the plans.'));
+    core
+      ..attach('town', '', path: notes.path, name: 'notes.txt')
+      ..attach('town', '', path: '${folder.path}/gone.txt', name: 'gone.txt');
+    await waitFor(tester, () => find.textContaining('could not read').evaluate().isNotEmpty);
+    VoidCallback? send() => tester
+        .widget<IconButton>(
+          find.ancestor(of: find.byTooltip('Send'), matching: find.byType(IconButton)),
+        )
+        .onPressed;
+    // Not without a file the user meant to send.
+    expect(send(), isNull);
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await tester.drag(find.text('notes.txt'), const Offset(-300, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Remove gone.txt'));
+    await waitFor(tester, () => send() != null);
+    await tester.tap(find.byTooltip('Send'));
+    await waitFor(tester, () => find.byType(AttachedFile).evaluate().isNotEmpty);
+    expect(find.byType(AttachedFiles), findsNothing);
+    expect(find.text('16 bytes'), findsOneWidget);
+
+    final file = core.channels['town']!.last.files.single;
+    String? path;
+    unawaited(core.download(file.id, file.name).then((there) => path = there));
+    await waitFor(tester, () => path != null);
+    expect(File(path!).readAsStringSync(), 'Bring the plans.');
+    core.dispose();
+  });
 
   testWidgets('a code is asked for and checked', (tester) async {
     await begin(tester);

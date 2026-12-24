@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'core.dart';
 import 'dates.dart';
 import 'emoji.dart';
+import 'files.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
@@ -85,9 +86,19 @@ class const Message(
                       child: Blocks(post.blocks),
                     ),
                     if (post.edited) Text('Edited', style: quiet),
-                    for (final image in post.images) AttachedImage(image),
-                    if (post.hasMore)
-                      Text('Has an attachment that Matty can’t show here yet', style: quiet),
+                    for (final (index, image) in post.images.indexed)
+                      AttachedImage(
+                        image,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            fullscreenDialog: true,
+                            builder: (_) => ImageScreen(post.images, index),
+                          ),
+                        ),
+                      ),
+                    for (final file in post.files) AttachedFile(file),
+                    for (final card in post.cards) IntegrationCard(card),
                     if (post.failed case final reason?)
                       Row(
                         spacing: 8,
@@ -201,38 +212,6 @@ class const Reaction(final ReactionChip chip, {super.key, required final String 
                   ),
                 ),
               ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// An image, in a box of its final shape from the start so nothing moves when
-/// it loads.
-class const AttachedImage(final ImageTile image, {super.key}) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    final bytes = Core.of(context).image(image.fileId);
-    final known = image.width > 0 && image.height > 0;
-    return Padding(
-      padding: const .only(top: 8, bottom: 4),
-      child: ConstrainedBox(
-        // Small ones keep their own size; stretched, they blur.
-        constraints: BoxConstraints(
-          maxWidth: known ? image.width.clamp(44, 320).toDouble() : 320,
-          maxHeight: known ? image.height.clamp(44, 240).toDouble() : 240,
-        ),
-        child: AspectRatio(
-          aspectRatio: known ? (image.width / image.height).clamp(.5, 4) : 4 / 3,
-          child: ClipRSuperellipse(
-            borderRadius: const .all(.circular(12)),
-            child: ColoredBox(
-              color: ColorScheme.of(context).surfaceContainer,
-              child: bytes == null
-                  ? null
-                  : Image.memory(bytes, fit: .cover, semanticLabel: image.name),
             ),
           ),
         ),

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::api::rows::{
     ActivityKind, ActivityRow, ChannelKind, ChannelRow, ClearAfter, CoreEvent, Me, PostRow,
-    Presence, Profile, RichBlock,
+    Presence, Profile, RichBlock, Transfer,
 };
 use crate::api::{actions, you};
 use crate::session;
@@ -55,9 +55,12 @@ fn start() -> mpsc::Receiver<CoreEvent> {
     events
 }
 
+#[track_caller]
 fn first<T>(events: &mpsc::Receiver<CoreEvent>, mut pick: impl FnMut(CoreEvent) -> Option<T>) -> T {
     loop {
-        let event = events.recv_timeout(Duration::from_secs(20)).unwrap();
+        let Ok(event) = events.recv_timeout(Duration::from_secs(20)) else {
+            panic!("waited 20 seconds for something that did not come");
+        };
         if let Some(found) = pick(event) {
             return found;
         }
@@ -93,6 +96,7 @@ fn a_channel_opens_and_takes_a_message() {
         channel.clone(),
         String::new(),
         "Hello **there** :tada:".into(),
+        Vec::new(),
     );
     let after = app.posts(&channel, |posts| {
         posts.last().is_some_and(|p| plain(p) == "Hello there 🎉")
@@ -151,7 +155,7 @@ fn the_users_own_message_is_edited_and_deleted() {
             .filter(|post| !post.mine)
             .all(|p| !p.can_edit && !p.can_delete)
     );
-    actions::send_message(channel.clone(), String::new(), "Frist".into());
+    actions::send_message(channel.clone(), String::new(), "Frist".into(), Vec::new());
     let sent = |posts: &[PostRow]| {
         posts
             .last()
@@ -225,23 +229,45 @@ fn the_toolchain_is_the_repositorys() {
 }
 
 #[test]
-fn a_message_says_when_it_has_more_than_the_rows_carry() {
+fn files_and_an_integrations_cards_are_carried() {
     let app = App::open();
-    let tour = app
-        .channels()
-        .into_iter()
-        .find(|c| c.name == "Formatting Tour")
-        .unwrap()
-        .id;
-    actions::open_channel(tour.clone());
-    let posts = app.posts(&tour, |posts| !posts.is_empty());
-    assert!(posts.iter().any(|p| p.has_more));
-    // Nothing is drawn as an empty message.
+    let mut files = Vec::new();
+    let mut cards = Vec::new();
+    for channel in app.channels() {
+        actions::open_channel(channel.id.clone());
+        for post in app.posts(&channel.id, |posts| !posts.is_empty()) {
+            // Nothing is drawn as an empty message.
+            assert!(
+                !post.blocks.is_empty()
+                    || !post.images.is_empty()
+                    || !post.files.is_empty()
+                    || !post.cards.is_empty()
+            );
+            files.extend(post.files);
+            cards.extend(post.cards);
+        }
+    }
     assert!(
-        posts
+        files
             .iter()
-            .all(|p| p.has_more || !p.blocks.is_empty() || !p.images.is_empty())
+            .all(|file| !file.name.is_empty() && file.size > 0)
     );
+    assert!(!files.is_empty() && !cards.is_empty());
+    assert!(
+        cards
+            .iter()
+            .all(|card| !card.text.is_empty() || !card.title.is_empty())
+    );
+
+    // There is no server to fetch it from.
+    actions::download(files[0].id.clone(), files[0].name.clone());
+    app.until(|event| match event {
+        CoreEvent::Download {
+            state: Transfer::Failed { reason },
+            ..
+        } => Some(reason),
+        _ => None,
+    });
 }
 
 #[test]
@@ -265,6 +291,7 @@ fn only_web_and_email_links_can_be_tapped() {
         "[web](HTTPS://example.com) [mail](mailto:a@example.com) \
          [call](tel:123) [app](otherapp://do) [file](file:///etc/hosts) end"
             .into(),
+        Vec::new(),
     );
     let posts = app.posts(&channel, |posts| {
         posts.last().is_some_and(|p| plain(p).ends_with("end"))
