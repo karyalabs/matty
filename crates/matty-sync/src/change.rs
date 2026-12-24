@@ -277,6 +277,17 @@ pub enum ChangeSet {
         /// The page failed; asking again retries it.
         failed: bool,
     },
+    /// The post a [`Command::LoadAround`](crate::Command::LoadAround) asked
+    /// for is a reply, so it is in its thread. Comes ahead of the channel's
+    /// posts.
+    InThread {
+        /// The channel.
+        channel_id: String,
+        /// The post asked for.
+        post_id: String,
+        /// The thread's first post.
+        root_id: String,
+    },
     /// An upload moved on.
     Upload {
         /// The caller's id for it.

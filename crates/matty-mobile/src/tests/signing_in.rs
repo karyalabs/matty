@@ -406,6 +406,14 @@ async fn a_real_server_takes_a_message() {
         _ => None,
     });
     assert_eq!(std::fs::read_to_string(path).unwrap(), "Bring the plans.");
+    actions::load_files(channel.id.clone());
+    first(&events, |event| match event {
+        CoreEvent::Files { rows, .. } => rows
+            .iter()
+            .any(|file| file.post_id == sent.id && file.name == "notes.txt" && file.size == 16)
+            .then_some(()),
+        _ => None,
+    });
     actions::search(word, 0, 0);
     first(&events, |event| match event {
         CoreEvent::Found { rows, .. } => rows.iter().any(|r| r.post_id == sent.id).then_some(()),
@@ -419,6 +427,27 @@ async fn a_real_server_takes_a_message() {
     });
     actions::show_message(channel.id.clone(), sent.id.clone());
     post(&events, |post| post.id == sent.id);
+    // A reply is only in its thread, so that is what a jump to it names.
+    actions::open_thread(sent.id.clone());
+    actions::send_message(
+        channel.id.clone(),
+        sent.id.clone(),
+        "A reply".into(),
+        Vec::new(),
+    );
+    let reply = first(&events, |event| match event {
+        CoreEvent::Thread { posts, .. } => posts
+            .into_iter()
+            .find(|post| post.source == "A reply" && !post.sending),
+        _ => None,
+    });
+    actions::show_message(channel.id.clone(), reply.id.clone());
+    first(&events, |event| match event {
+        CoreEvent::InThread { post_id, root_id } => {
+            (post_id == reply.id && root_id == sent.id).then_some(())
+        }
+        _ => None,
+    });
     actions::delete_message(sent.id);
 
     you::set_presence(Presence::Busy, None);

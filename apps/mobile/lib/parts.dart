@@ -1,3 +1,4 @@
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoSlidingSegmentedControl;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -157,6 +158,66 @@ class _SearchBoxState extends State<SearchBox> {
           contentPadding: const .symmetric(vertical: 11),
           border: const OutlineInputBorder(borderRadius: .all(.circular(10)), borderSide: .none),
         ),
+      ),
+    );
+  }
+}
+
+/// iOS's own segmented control at its own size, 32 high. The space around it
+/// takes taps too, so each choice is still 44 high to a finger.
+class const ChoiceBar<T extends Object>(
+  final T chosen, {
+  super.key,
+  required final Map<T, String> choices,
+  required final ValueChanged<T> onChanged,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    final style = TextTheme.of(context).bodySmall!;
+    final dark = colors.brightness == .dark;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Stack(
+        alignment: .center,
+        children: [
+          Positioned.fill(
+            child: Row(
+              crossAxisAlignment: .stretch,
+              children: [
+                for (final MapEntry(key: choice, value: label) in choices.entries)
+                  Expanded(
+                    child: Semantics(
+                      button: true,
+                      selected: choice == chosen,
+                      label: label,
+                      child: GestureDetector(behavior: .opaque, onTap: () => onChanged(choice)),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          ExcludeSemantics(
+            child: SizedBox(
+              width: .infinity,
+              child: CupertinoSlidingSegmentedControl<T>(
+                groupValue: chosen,
+                backgroundColor: colors.surfaceContainer,
+                thumbColor: dark ? colors.outlineVariant : colors.surface,
+                onValueChanged: (choice) => onChanged(choice!),
+                children: {
+                  for (final MapEntry(key: choice, value: label) in choices.entries)
+                    choice: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: .ellipsis,
+                      style: style.copyWith(fontWeight: choice == chosen ? .w600 : .w500),
+                    ),
+                },
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -9,7 +9,9 @@ import 'package:open_filex/open_filex.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'conversation.dart';
 import 'core.dart';
+import 'dates.dart';
 import 'message.dart';
 import 'parts.dart';
 import 'src/rust/api/rows.dart';
@@ -74,9 +76,9 @@ Future<void> _openFile(BuildContext context, String id, String name) async {
   if (opened.type != .done) core.failures.add('Your phone has no app that opens this file.');
 }
 
-/// Brings up the phone's share sheet for a picture, which can also save it.
-Future<void> _share(BuildContext context, ImageTile image) async {
-  final path = await Core.read(context).download(image.fileId, image.name);
+/// Brings up the phone's share sheet for a file, which can also save it.
+Future<void> _share(BuildContext context, String id, String name) async {
+  final path = await Core.read(context).download(id, name);
   if (path == null || !context.mounted) return;
   // An iPad points the sheet at what was tapped.
   final button = context.findRenderObject()! as RenderBox;
@@ -267,6 +269,157 @@ class const AttachedFile(final FileRow file, {super.key}) extends StatelessWidge
   }
 }
 
+/// Files out of their messages. A tap opens one: a picture here, with the
+/// others beside it, and anything else in the phone's own viewer.
+class const FileList(
+  final List<FoundFile> files, {
+  super.key,
+
+  /// Says which channel each is in.
+  final bool withChannel = false,
+}) extends StatelessWidget {
+  void _open(BuildContext context, FoundFile file) {
+    if (file.image == null) {
+      _openFile(context, file.id, file.name);
+      return;
+    }
+    final pictures = files.where((file) => file.image != null).toList();
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) =>
+            ImageScreen([for (final picture in pictures) picture.image!], pictures.indexOf(file)),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ListView.builder(
+    keyboardDismissBehavior: .onDrag,
+    itemCount: files.length,
+    itemBuilder: (context, index) => _FileTile(
+      files[index],
+      withChannel: withChannel,
+      onTap: () => _open(context, files[index]),
+    ),
+  );
+}
+
+class const _FileTile(
+  final FoundFile file, {
+  required final bool withChannel,
+  required final VoidCallback onTap,
+}) extends StatelessWidget {
+  /// What else can be done with it.
+  Future<void> _more(BuildContext context) async {
+    final chosen = await showModalBottomSheet<VoidCallback>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: .min,
+            children: [
+              const SheetHandle(),
+              SheetAction(
+                LucideIcons.messageSquareText,
+                'Go to message',
+                onTap: () => Navigator.pop(
+                  sheet,
+                  () => openConversation(context, file.channel, showing: file.postId),
+                ),
+              ),
+              SheetAction(
+                LucideIcons.share,
+                'Share or save',
+                onTap: () => Navigator.pop(sheet, () => _share(context, file.id, file.name)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (context.mounted) chosen?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final core = Core.of(context);
+    final colors = ColorScheme.of(context);
+    final text = TextTheme.of(context);
+    final where = switch (file.channel.kind) {
+      _ when !withChannel => '',
+      .direct || .group => ' in a message',
+      _ => ' in ${file.channel.name}',
+    };
+    final picture = switch (file.image) {
+      final image? => core.image(image),
+      null => null,
+    };
+    return Semantics(
+      container: true,
+      button: true,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const .fromLTRB(16, 10, 4, 10),
+          child: Row(
+            children: [
+              ClipRSuperellipse(
+                borderRadius: const .all(.circular(8)),
+                child: ColoredBox(
+                  color: colors.surfaceContainer,
+                  child: SizedBox.square(
+                    dimension: 40,
+                    child: switch (picture) {
+                      final bytes? => Image.memory(
+                        bytes,
+                        fit: .cover,
+                        cacheWidth: 160,
+                        excludeFromSemantics: true,
+                      ),
+                      null => Icon(_icon(file.name), size: 20, color: colors.onSurfaceVariant),
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: .start,
+                  children: [
+                    Text(file.name, maxLines: 1, overflow: .ellipsis, style: text.bodyLarge),
+                    Text(
+                      '${file.author}$where · ${Moment(file.at).short(context)} · ${_size(file.size)}',
+                      maxLines: 2,
+                      overflow: .ellipsis,
+                      style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              if (core.downloads[file.id] case Transfer_Moving(:final progress))
+                SizedBox.square(
+                  dimension: 44,
+                  child: Center(child: _Progress(progress, label: 'Downloading')),
+                )
+              else
+                IconButton(
+                  tooltip: 'More for ${file.name}',
+                  onPressed: () => _more(context),
+                  icon: Icon(LucideIcons.ellipsis, size: 20, color: colors.onSurfaceVariant),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// An image, in a box of its final shape from the start so nothing moves when
 /// it loads.
 class const AttachedImage(final ImageTile image, {super.key, required final VoidCallback onTap})
@@ -365,7 +518,7 @@ class _ImageScreenState extends State<ImageScreen> {
               builder: (context) => IconButton(
                 tooltip: 'Share or save',
                 color: Colors.white,
-                onPressed: () => _share(context, image),
+                onPressed: () => _share(context, image.fileId, image.name),
                 icon: core.downloads[image.fileId] is Transfer_Moving
                     ? const _Progress(0, label: 'Downloading')
                     : const Icon(LucideIcons.share),

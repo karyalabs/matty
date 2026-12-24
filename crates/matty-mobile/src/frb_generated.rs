@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1140644995;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -43081815;
 
 // Section: executor
 
@@ -923,6 +923,41 @@ fn wire__crate__api__actions__link_to_impl(
                 let output_ok = Ok::<_, ()>(crate::api::actions::link_to(api_post_id))?;
                 std::result::Result::Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__actions__load_files_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "load_files",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_channel_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::actions::load_files(api_channel_id);
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
         },
     )
 }
@@ -2579,6 +2614,14 @@ impl SseDecode for crate::api::rows::CoreEvent {
                 };
             }
             2 => {
+                let mut var_channelId = <String>::sse_decode(deserializer);
+                let mut var_rows = <Vec<crate::api::rows::FoundFile>>::sse_decode(deserializer);
+                return crate::api::rows::CoreEvent::Files {
+                    channel_id: var_channelId,
+                    rows: var_rows,
+                };
+            }
+            3 => {
                 let mut var_me = <Box<crate::api::rows::Me>>::sse_decode(deserializer);
                 let mut var_teams = <Vec<crate::api::rows::TeamTab>>::sse_decode(deserializer);
                 let mut var_teamId = <String>::sse_decode(deserializer);
@@ -2594,7 +2637,7 @@ impl SseDecode for crate::api::rows::CoreEvent {
                     messages: var_messages,
                 };
             }
-            3 => {
+            4 => {
                 let mut var_online = <bool>::sse_decode(deserializer);
                 let mut var_loaded = <bool>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Connection {
@@ -2602,13 +2645,13 @@ impl SseDecode for crate::api::rows::CoreEvent {
                     loaded: var_loaded,
                 };
             }
-            4 => {
+            5 => {
                 let mut var_expired = <bool>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::SignedOut {
                     expired: var_expired,
                 };
             }
-            5 => {
+            6 => {
                 let mut var_id = <String>::sse_decode(deserializer);
                 let mut var_posts = <Vec<crate::api::rows::PostRow>>::sse_decode(deserializer);
                 let mut var_atEnd = <bool>::sse_decode(deserializer);
@@ -2618,29 +2661,39 @@ impl SseDecode for crate::api::rows::CoreEvent {
                     at_end: var_atEnd,
                 };
             }
-            6 => {
+            7 => {
                 let mut var_channelId = <String>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::NotShown {
                     channel_id: var_channelId,
                 };
             }
-            7 => {
+            8 => {
+                let mut var_postId = <String>::sse_decode(deserializer);
+                let mut var_rootId = <String>::sse_decode(deserializer);
+                return crate::api::rows::CoreEvent::InThread {
+                    post_id: var_postId,
+                    root_id: var_rootId,
+                };
+            }
+            9 => {
                 let mut var_terms = <String>::sse_decode(deserializer);
                 let mut var_rows = <Vec<crate::api::rows::ActivityRow>>::sse_decode(deserializer);
+                let mut var_files = <Vec<crate::api::rows::FoundFile>>::sse_decode(deserializer);
                 let mut var_more = <bool>::sse_decode(deserializer);
                 let mut var_problem = <Option<String>>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Found {
                     terms: var_terms,
                     rows: var_rows,
+                    files: var_files,
                     more: var_more,
                     problem: var_problem,
                 };
             }
-            8 => {
+            10 => {
                 let mut var_rows = <Vec<crate::api::rows::ActivityRow>>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Saved { rows: var_rows };
             }
-            9 => {
+            11 => {
                 let mut var_rootId = <String>::sse_decode(deserializer);
                 let mut var_posts = <Vec<crate::api::rows::PostRow>>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Thread {
@@ -2648,7 +2701,7 @@ impl SseDecode for crate::api::rows::CoreEvent {
                     posts: var_posts,
                 };
             }
-            10 => {
+            12 => {
                 let mut var_rows = <Vec<crate::api::rows::ActivityRow>>::sse_decode(deserializer);
                 let mut var_mentions = <i32>::sse_decode(deserializer);
                 let mut var_threads = <i32>::sse_decode(deserializer);
@@ -2658,19 +2711,19 @@ impl SseDecode for crate::api::rows::CoreEvent {
                     threads: var_threads,
                 };
             }
-            11 => {
+            13 => {
                 let mut var_rows = <Vec<crate::api::rows::DraftRow>>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Drafts { rows: var_rows };
             }
-            12 => {
+            14 => {
                 let mut var_rows = <Vec<crate::api::rows::PersonRow>>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::People { rows: var_rows };
             }
-            13 => {
+            15 => {
                 let mut var_rows = <Vec<crate::api::rows::OpenChannel>>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Directory { rows: var_rows };
             }
-            14 => {
+            16 => {
                 let mut var_channelId = <String>::sse_decode(deserializer);
                 let mut var_rows = <Vec<crate::api::rows::PersonRow>>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Members {
@@ -2678,7 +2731,7 @@ impl SseDecode for crate::api::rows::CoreEvent {
                     rows: var_rows,
                 };
             }
-            15 => {
+            17 => {
                 let mut var_channelId = <String>::sse_decode(deserializer);
                 let mut var_rows = <Vec<crate::api::rows::PersonRow>>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Addable {
@@ -2686,13 +2739,13 @@ impl SseDecode for crate::api::rows::CoreEvent {
                     rows: var_rows,
                 };
             }
-            16 => {
+            18 => {
                 let mut var_channel = <crate::api::rows::ChannelRow>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Opened {
                     channel: var_channel,
                 };
             }
-            17 => {
+            19 => {
                 let mut var_channelId = <String>::sse_decode(deserializer);
                 let mut var_rootId = <String>::sse_decode(deserializer);
                 let mut var_userId = <String>::sse_decode(deserializer);
@@ -2706,13 +2759,13 @@ impl SseDecode for crate::api::rows::CoreEvent {
                     typing: var_typing,
                 };
             }
-            18 => {
+            20 => {
                 let mut var_message = <String>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Failed {
                     message: var_message,
                 };
             }
-            19 => {
+            21 => {
                 let mut var_userId = <String>::sse_decode(deserializer);
                 let mut var_bytes = <Vec<u8>>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Avatar {
@@ -2720,7 +2773,7 @@ impl SseDecode for crate::api::rows::CoreEvent {
                     bytes: var_bytes,
                 };
             }
-            20 => {
+            22 => {
                 let mut var_name = <String>::sse_decode(deserializer);
                 let mut var_bytes = <Vec<u8>>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::CustomEmoji {
@@ -2728,7 +2781,7 @@ impl SseDecode for crate::api::rows::CoreEvent {
                     bytes: var_bytes,
                 };
             }
-            21 => {
+            23 => {
                 let mut var_fileId = <String>::sse_decode(deserializer);
                 let mut var_bytes = <Vec<u8>>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Image {
@@ -2736,7 +2789,7 @@ impl SseDecode for crate::api::rows::CoreEvent {
                     bytes: var_bytes,
                 };
             }
-            22 => {
+            24 => {
                 let mut var_id = <String>::sse_decode(deserializer);
                 let mut var_state = <crate::api::rows::Transfer>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Upload {
@@ -2744,7 +2797,7 @@ impl SseDecode for crate::api::rows::CoreEvent {
                     state: var_state,
                 };
             }
-            23 => {
+            25 => {
                 let mut var_fileId = <String>::sse_decode(deserializer);
                 let mut var_state = <crate::api::rows::Transfer>::sse_decode(deserializer);
                 return crate::api::rows::CoreEvent::Download {
@@ -2806,6 +2859,30 @@ impl SseDecode for crate::api::rows::FileRow {
             id: var_id,
             name: var_name,
             size: var_size,
+        };
+    }
+}
+
+impl SseDecode for crate::api::rows::FoundFile {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_size = <i64>::sse_decode(deserializer);
+        let mut var_image = <Option<crate::api::rows::ImageTile>>::sse_decode(deserializer);
+        let mut var_postId = <String>::sse_decode(deserializer);
+        let mut var_channel = <crate::api::rows::ChannelRow>::sse_decode(deserializer);
+        let mut var_author = <String>::sse_decode(deserializer);
+        let mut var_at = <i64>::sse_decode(deserializer);
+        return crate::api::rows::FoundFile {
+            id: var_id,
+            name: var_name,
+            size: var_size,
+            image: var_image,
+            post_id: var_postId,
+            channel: var_channel,
+            author: var_author,
+            at: var_at,
         };
     }
 }
@@ -2959,6 +3036,18 @@ impl SseDecode for Vec<crate::api::rows::FileRow> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::rows::FileRow>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::rows::FoundFile> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::rows::FoundFile>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -3147,6 +3236,17 @@ impl SseDecode for Option<i64> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<i64>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::rows::ImageTile> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::rows::ImageTile>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -3571,42 +3671,43 @@ fn pde_ffi_dispatcher_primary_impl(
         22 => wire__crate__api__actions__init_app_impl(port, ptr, rust_vec_len, data_len),
         23 => wire__crate__api__actions__join_channel_impl(port, ptr, rust_vec_len, data_len),
         24 => wire__crate__api__actions__leave_channel_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__actions__load_image_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__actions__load_members_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__actions__load_newer_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__actions__load_older_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__actions__load_people_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__actions__load_pinned_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__actions__load_saved_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__actions__mark_unread_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__rows__me_default_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__actions__mute_channel_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__account__open_account_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__actions__open_channel_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__actions__open_demo_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__actions__open_thread_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__rows__profile_default_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__actions__remove_member_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__account__resumed_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__actions__retry_message_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__actions__save_draft_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__actions__search_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__actions__send_message_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__actions__set_pinned_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__you__set_presence_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__you__set_profile_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__actions__set_saved_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__you__set_status_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__actions__show_message_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__actions__show_newest_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__actions__show_team_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__account__sign_in_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__account__sign_in_with_token_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__account__sign_out_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__rows__span_default_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__actions__toggle_reaction_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__actions__typing_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__actions__upload_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__actions__load_files_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__actions__load_image_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__actions__load_members_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__actions__load_newer_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__actions__load_older_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__actions__load_people_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__actions__load_pinned_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__actions__load_saved_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__actions__mark_unread_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__rows__me_default_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__actions__mute_channel_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__account__open_account_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__actions__open_channel_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__actions__open_demo_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__actions__open_thread_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__rows__profile_default_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__actions__remove_member_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__account__resumed_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__actions__retry_message_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__actions__save_draft_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__actions__search_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__actions__send_message_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__actions__set_pinned_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__you__set_presence_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__you__set_profile_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__actions__set_saved_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__you__set_status_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__actions__show_message_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__actions__show_newest_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__actions__show_team_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__account__sign_in_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__account__sign_in_with_token_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__account__sign_out_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__rows__span_default_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__actions__toggle_reaction_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__actions__typing_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__actions__upload_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3621,8 +3722,8 @@ fn pde_ffi_dispatcher_sync_impl(
     match func_id {
         17 => wire__crate__api__actions__emoji_choices_impl(ptr, rust_vec_len, data_len),
         25 => wire__crate__api__actions__link_to_impl(ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__actions__message_person_impl(ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__account__start_browser_impl(ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__actions__message_person_impl(ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__account__start_browser_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3902,6 +4003,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::CoreEvent {
                 rows.into_into_dart().into_dart(),
             ]
             .into_dart(),
+            crate::api::rows::CoreEvent::Files { channel_id, rows } => [
+                2.into_dart(),
+                channel_id.into_into_dart().into_dart(),
+                rows.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
             crate::api::rows::CoreEvent::Home {
                 me,
                 teams,
@@ -3909,7 +4016,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::CoreEvent {
                 sections,
                 messages,
             } => [
-                2.into_dart(),
+                3.into_dart(),
                 me.into_into_dart().into_dart(),
                 teams.into_into_dart().into_dart(),
                 team_id.into_into_dart().into_dart(),
@@ -3918,42 +4025,50 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::CoreEvent {
             ]
             .into_dart(),
             crate::api::rows::CoreEvent::Connection { online, loaded } => [
-                3.into_dart(),
+                4.into_dart(),
                 online.into_into_dart().into_dart(),
                 loaded.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::rows::CoreEvent::SignedOut { expired } => {
-                [4.into_dart(), expired.into_into_dart().into_dart()].into_dart()
+                [5.into_dart(), expired.into_into_dart().into_dart()].into_dart()
             }
             crate::api::rows::CoreEvent::Channel { id, posts, at_end } => [
-                5.into_dart(),
+                6.into_dart(),
                 id.into_into_dart().into_dart(),
                 posts.into_into_dart().into_dart(),
                 at_end.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::rows::CoreEvent::NotShown { channel_id } => {
-                [6.into_dart(), channel_id.into_into_dart().into_dart()].into_dart()
+                [7.into_dart(), channel_id.into_into_dart().into_dart()].into_dart()
             }
+            crate::api::rows::CoreEvent::InThread { post_id, root_id } => [
+                8.into_dart(),
+                post_id.into_into_dart().into_dart(),
+                root_id.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
             crate::api::rows::CoreEvent::Found {
                 terms,
                 rows,
+                files,
                 more,
                 problem,
             } => [
-                7.into_dart(),
+                9.into_dart(),
                 terms.into_into_dart().into_dart(),
                 rows.into_into_dart().into_dart(),
+                files.into_into_dart().into_dart(),
                 more.into_into_dart().into_dart(),
                 problem.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::rows::CoreEvent::Saved { rows } => {
-                [8.into_dart(), rows.into_into_dart().into_dart()].into_dart()
+                [10.into_dart(), rows.into_into_dart().into_dart()].into_dart()
             }
             crate::api::rows::CoreEvent::Thread { root_id, posts } => [
-                9.into_dart(),
+                11.into_dart(),
                 root_id.into_into_dart().into_dart(),
                 posts.into_into_dart().into_dart(),
             ]
@@ -3963,35 +4078,35 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::CoreEvent {
                 mentions,
                 threads,
             } => [
-                10.into_dart(),
+                12.into_dart(),
                 rows.into_into_dart().into_dart(),
                 mentions.into_into_dart().into_dart(),
                 threads.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::rows::CoreEvent::Drafts { rows } => {
-                [11.into_dart(), rows.into_into_dart().into_dart()].into_dart()
-            }
-            crate::api::rows::CoreEvent::People { rows } => {
-                [12.into_dart(), rows.into_into_dart().into_dart()].into_dart()
-            }
-            crate::api::rows::CoreEvent::Directory { rows } => {
                 [13.into_dart(), rows.into_into_dart().into_dart()].into_dart()
             }
+            crate::api::rows::CoreEvent::People { rows } => {
+                [14.into_dart(), rows.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::rows::CoreEvent::Directory { rows } => {
+                [15.into_dart(), rows.into_into_dart().into_dart()].into_dart()
+            }
             crate::api::rows::CoreEvent::Members { channel_id, rows } => [
-                14.into_dart(),
+                16.into_dart(),
                 channel_id.into_into_dart().into_dart(),
                 rows.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::rows::CoreEvent::Addable { channel_id, rows } => [
-                15.into_dart(),
+                17.into_dart(),
                 channel_id.into_into_dart().into_dart(),
                 rows.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::rows::CoreEvent::Opened { channel } => {
-                [16.into_dart(), channel.into_into_dart().into_dart()].into_dart()
+                [18.into_dart(), channel.into_into_dart().into_dart()].into_dart()
             }
             crate::api::rows::CoreEvent::Typing {
                 channel_id,
@@ -4000,7 +4115,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::CoreEvent {
                 name,
                 typing,
             } => [
-                17.into_dart(),
+                19.into_dart(),
                 channel_id.into_into_dart().into_dart(),
                 root_id.into_into_dart().into_dart(),
                 user_id.into_into_dart().into_dart(),
@@ -4009,34 +4124,34 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::CoreEvent {
             ]
             .into_dart(),
             crate::api::rows::CoreEvent::Failed { message } => {
-                [18.into_dart(), message.into_into_dart().into_dart()].into_dart()
+                [20.into_dart(), message.into_into_dart().into_dart()].into_dart()
             }
             crate::api::rows::CoreEvent::Avatar { user_id, bytes } => [
-                19.into_dart(),
+                21.into_dart(),
                 user_id.into_into_dart().into_dart(),
                 bytes.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::rows::CoreEvent::CustomEmoji { name, bytes } => [
-                20.into_dart(),
+                22.into_dart(),
                 name.into_into_dart().into_dart(),
                 bytes.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::rows::CoreEvent::Image { file_id, bytes } => [
-                21.into_dart(),
+                23.into_dart(),
                 file_id.into_into_dart().into_dart(),
                 bytes.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::rows::CoreEvent::Upload { id, state } => [
-                22.into_dart(),
+                24.into_dart(),
                 id.into_into_dart().into_dart(),
                 state.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::rows::CoreEvent::Download { file_id, state } => [
-                23.into_dart(),
+                25.into_dart(),
                 file_id.into_into_dart().into_dart(),
                 state.into_into_dart().into_dart(),
             ]
@@ -4106,6 +4221,30 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::FileRow {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::rows::FileRow {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::FileRow> for crate::api::rows::FileRow {
     fn into_into_dart(self) -> crate::api::rows::FileRow {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::rows::FoundFile {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.size.into_into_dart().into_dart(),
+            self.image.into_into_dart().into_dart(),
+            self.post_id.into_into_dart().into_dart(),
+            self.channel.into_into_dart().into_dart(),
+            self.author.into_into_dart().into_dart(),
+            self.at.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::rows::FoundFile {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::FoundFile>
+    for crate::api::rows::FoundFile
+{
+    fn into_into_dart(self) -> crate::api::rows::FoundFile {
         self
     }
 }
@@ -4719,6 +4858,11 @@ impl SseEncode for crate::api::rows::CoreEvent {
                 <String>::sse_encode(channel_id, serializer);
                 <Vec<crate::api::rows::ActivityRow>>::sse_encode(rows, serializer);
             }
+            crate::api::rows::CoreEvent::Files { channel_id, rows } => {
+                <i32>::sse_encode(2, serializer);
+                <String>::sse_encode(channel_id, serializer);
+                <Vec<crate::api::rows::FoundFile>>::sse_encode(rows, serializer);
+            }
             crate::api::rows::CoreEvent::Home {
                 me,
                 teams,
@@ -4726,7 +4870,7 @@ impl SseEncode for crate::api::rows::CoreEvent {
                 sections,
                 messages,
             } => {
-                <i32>::sse_encode(2, serializer);
+                <i32>::sse_encode(3, serializer);
                 <Box<crate::api::rows::Me>>::sse_encode(me, serializer);
                 <Vec<crate::api::rows::TeamTab>>::sse_encode(teams, serializer);
                 <String>::sse_encode(team_id, serializer);
@@ -4734,42 +4878,49 @@ impl SseEncode for crate::api::rows::CoreEvent {
                 <Vec<crate::api::rows::ChannelRow>>::sse_encode(messages, serializer);
             }
             crate::api::rows::CoreEvent::Connection { online, loaded } => {
-                <i32>::sse_encode(3, serializer);
+                <i32>::sse_encode(4, serializer);
                 <bool>::sse_encode(online, serializer);
                 <bool>::sse_encode(loaded, serializer);
             }
             crate::api::rows::CoreEvent::SignedOut { expired } => {
-                <i32>::sse_encode(4, serializer);
+                <i32>::sse_encode(5, serializer);
                 <bool>::sse_encode(expired, serializer);
             }
             crate::api::rows::CoreEvent::Channel { id, posts, at_end } => {
-                <i32>::sse_encode(5, serializer);
+                <i32>::sse_encode(6, serializer);
                 <String>::sse_encode(id, serializer);
                 <Vec<crate::api::rows::PostRow>>::sse_encode(posts, serializer);
                 <bool>::sse_encode(at_end, serializer);
             }
             crate::api::rows::CoreEvent::NotShown { channel_id } => {
-                <i32>::sse_encode(6, serializer);
+                <i32>::sse_encode(7, serializer);
                 <String>::sse_encode(channel_id, serializer);
+            }
+            crate::api::rows::CoreEvent::InThread { post_id, root_id } => {
+                <i32>::sse_encode(8, serializer);
+                <String>::sse_encode(post_id, serializer);
+                <String>::sse_encode(root_id, serializer);
             }
             crate::api::rows::CoreEvent::Found {
                 terms,
                 rows,
+                files,
                 more,
                 problem,
             } => {
-                <i32>::sse_encode(7, serializer);
+                <i32>::sse_encode(9, serializer);
                 <String>::sse_encode(terms, serializer);
                 <Vec<crate::api::rows::ActivityRow>>::sse_encode(rows, serializer);
+                <Vec<crate::api::rows::FoundFile>>::sse_encode(files, serializer);
                 <bool>::sse_encode(more, serializer);
                 <Option<String>>::sse_encode(problem, serializer);
             }
             crate::api::rows::CoreEvent::Saved { rows } => {
-                <i32>::sse_encode(8, serializer);
+                <i32>::sse_encode(10, serializer);
                 <Vec<crate::api::rows::ActivityRow>>::sse_encode(rows, serializer);
             }
             crate::api::rows::CoreEvent::Thread { root_id, posts } => {
-                <i32>::sse_encode(9, serializer);
+                <i32>::sse_encode(11, serializer);
                 <String>::sse_encode(root_id, serializer);
                 <Vec<crate::api::rows::PostRow>>::sse_encode(posts, serializer);
             }
@@ -4778,35 +4929,35 @@ impl SseEncode for crate::api::rows::CoreEvent {
                 mentions,
                 threads,
             } => {
-                <i32>::sse_encode(10, serializer);
+                <i32>::sse_encode(12, serializer);
                 <Vec<crate::api::rows::ActivityRow>>::sse_encode(rows, serializer);
                 <i32>::sse_encode(mentions, serializer);
                 <i32>::sse_encode(threads, serializer);
             }
             crate::api::rows::CoreEvent::Drafts { rows } => {
-                <i32>::sse_encode(11, serializer);
+                <i32>::sse_encode(13, serializer);
                 <Vec<crate::api::rows::DraftRow>>::sse_encode(rows, serializer);
             }
             crate::api::rows::CoreEvent::People { rows } => {
-                <i32>::sse_encode(12, serializer);
+                <i32>::sse_encode(14, serializer);
                 <Vec<crate::api::rows::PersonRow>>::sse_encode(rows, serializer);
             }
             crate::api::rows::CoreEvent::Directory { rows } => {
-                <i32>::sse_encode(13, serializer);
+                <i32>::sse_encode(15, serializer);
                 <Vec<crate::api::rows::OpenChannel>>::sse_encode(rows, serializer);
             }
             crate::api::rows::CoreEvent::Members { channel_id, rows } => {
-                <i32>::sse_encode(14, serializer);
+                <i32>::sse_encode(16, serializer);
                 <String>::sse_encode(channel_id, serializer);
                 <Vec<crate::api::rows::PersonRow>>::sse_encode(rows, serializer);
             }
             crate::api::rows::CoreEvent::Addable { channel_id, rows } => {
-                <i32>::sse_encode(15, serializer);
+                <i32>::sse_encode(17, serializer);
                 <String>::sse_encode(channel_id, serializer);
                 <Vec<crate::api::rows::PersonRow>>::sse_encode(rows, serializer);
             }
             crate::api::rows::CoreEvent::Opened { channel } => {
-                <i32>::sse_encode(16, serializer);
+                <i32>::sse_encode(18, serializer);
                 <crate::api::rows::ChannelRow>::sse_encode(channel, serializer);
             }
             crate::api::rows::CoreEvent::Typing {
@@ -4816,7 +4967,7 @@ impl SseEncode for crate::api::rows::CoreEvent {
                 name,
                 typing,
             } => {
-                <i32>::sse_encode(17, serializer);
+                <i32>::sse_encode(19, serializer);
                 <String>::sse_encode(channel_id, serializer);
                 <String>::sse_encode(root_id, serializer);
                 <String>::sse_encode(user_id, serializer);
@@ -4824,31 +4975,31 @@ impl SseEncode for crate::api::rows::CoreEvent {
                 <bool>::sse_encode(typing, serializer);
             }
             crate::api::rows::CoreEvent::Failed { message } => {
-                <i32>::sse_encode(18, serializer);
+                <i32>::sse_encode(20, serializer);
                 <String>::sse_encode(message, serializer);
             }
             crate::api::rows::CoreEvent::Avatar { user_id, bytes } => {
-                <i32>::sse_encode(19, serializer);
+                <i32>::sse_encode(21, serializer);
                 <String>::sse_encode(user_id, serializer);
                 <Vec<u8>>::sse_encode(bytes, serializer);
             }
             crate::api::rows::CoreEvent::CustomEmoji { name, bytes } => {
-                <i32>::sse_encode(20, serializer);
+                <i32>::sse_encode(22, serializer);
                 <String>::sse_encode(name, serializer);
                 <Vec<u8>>::sse_encode(bytes, serializer);
             }
             crate::api::rows::CoreEvent::Image { file_id, bytes } => {
-                <i32>::sse_encode(21, serializer);
+                <i32>::sse_encode(23, serializer);
                 <String>::sse_encode(file_id, serializer);
                 <Vec<u8>>::sse_encode(bytes, serializer);
             }
             crate::api::rows::CoreEvent::Upload { id, state } => {
-                <i32>::sse_encode(22, serializer);
+                <i32>::sse_encode(24, serializer);
                 <String>::sse_encode(id, serializer);
                 <crate::api::rows::Transfer>::sse_encode(state, serializer);
             }
             crate::api::rows::CoreEvent::Download { file_id, state } => {
-                <i32>::sse_encode(23, serializer);
+                <i32>::sse_encode(25, serializer);
                 <String>::sse_encode(file_id, serializer);
                 <crate::api::rows::Transfer>::sse_encode(state, serializer);
             }
@@ -4891,6 +5042,20 @@ impl SseEncode for crate::api::rows::FileRow {
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.name, serializer);
         <i64>::sse_encode(self.size, serializer);
+    }
+}
+
+impl SseEncode for crate::api::rows::FoundFile {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.name, serializer);
+        <i64>::sse_encode(self.size, serializer);
+        <Option<crate::api::rows::ImageTile>>::sse_encode(self.image, serializer);
+        <String>::sse_encode(self.post_id, serializer);
+        <crate::api::rows::ChannelRow>::sse_encode(self.channel, serializer);
+        <String>::sse_encode(self.author, serializer);
+        <i64>::sse_encode(self.at, serializer);
     }
 }
 
@@ -5015,6 +5180,16 @@ impl SseEncode for Vec<crate::api::rows::FileRow> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::rows::FileRow>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::rows::FoundFile> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::rows::FoundFile>::sse_encode(item, serializer);
         }
     }
 }
@@ -5167,6 +5342,16 @@ impl SseEncode for Option<i64> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <i64>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::rows::ImageTile> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::rows::ImageTile>::sse_encode(value, serializer);
         }
     }
 }

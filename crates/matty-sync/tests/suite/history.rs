@@ -112,7 +112,10 @@ async fn a_failed_page_says_so_and_can_be_asked_again() {
 
 /// A channel whose newest posts are p8 and p9, with p1 to p7 on the server.
 async fn long_channel() -> wiremock::MockServer {
-    let server = server().await;
+    with_long_channel(server().await).await
+}
+
+async fn with_long_channel(server: wiremock::MockServer) -> wiremock::MockServer {
     on(
         &server,
         "GET",
@@ -189,6 +192,27 @@ async fn a_jump_shows_the_posts_around_an_old_post_then_pages_forward() {
         ids(&shown),
         ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"]
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_jump_to_a_reply_names_its_thread() {
+    let threads = json!({"CollapsedThreads": "always_on"});
+    let server = with_long_channel(common::server_with_config(threads).await).await;
+    let mut reply = post("r1", 35);
+    reply["root_id"] = json!("p3");
+    common::get("posts/r1", reply).mount(&server).await;
+    let (sync, changes) = opened(&server);
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.len() == 2);
+
+    sync.send(Command::LoadAround {
+        channel_id: "c1".into(),
+        post_id: "r1".into(),
+    });
+    let named = next(&changes, |c| matches!(c, ChangeSet::InThread { .. })).await;
+    assert!(matches!(
+        named,
+        ChangeSet::InThread { post_id, root_id, .. } if post_id == "r1" && root_id == "p3"
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -19,6 +19,13 @@ pub enum CoreEvent {
         /// The messages.
         rows: Vec<ActivityRow>,
     },
+    /// A channel's files, newest first, after `load_files`.
+    Files {
+        /// The channel.
+        channel_id: String,
+        /// The files.
+        rows: Vec<FoundFile>,
+    },
     /// The signed-in user, their teams, and the channels of the open team.
     Home {
         /// The signed-in user.
@@ -60,12 +67,22 @@ pub enum CoreEvent {
         /// Its channel.
         channel_id: String,
     },
+    /// The message `show_message` asked for is a reply, which only its thread
+    /// shows.
+    InThread {
+        /// The message.
+        post_id: String,
+        /// The thread's first message.
+        root_id: String,
+    },
     /// What `search` found.
     Found {
         /// What was searched for.
         terms: String,
         /// The messages, newest first, with every page asked for so far.
         rows: Vec<ActivityRow>,
+        /// The files with it in their name or text, newest first.
+        files: Vec<FoundFile>,
         /// There are more pages.
         more: bool,
         /// Why there is nothing, when the search did not work.
@@ -624,6 +641,27 @@ pub struct FileRow {
     pub name: String,
     /// In bytes.
     pub size: i64,
+}
+
+/// A file out of its message, in a list of them.
+#[derive(Clone, Debug)]
+pub struct FoundFile {
+    /// What `download` takes.
+    pub id: String,
+    /// The file's name.
+    pub name: String,
+    /// In bytes.
+    pub size: i64,
+    /// What to show of it, when it is a picture.
+    pub image: Option<ImageTile>,
+    /// The message it is in.
+    pub post_id: String,
+    /// Where that is.
+    pub channel: ChannelRow,
+    /// Who sent it.
+    pub author: String,
+    /// When, in milliseconds since 1970.
+    pub at: i64,
 }
 
 /// A box an integration puts under a message.

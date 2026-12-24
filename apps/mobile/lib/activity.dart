@@ -1,4 +1,3 @@
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoSlidingSegmentedControl;
 import 'package:material_ui/material_ui.dart';
 
 import 'conversation.dart';
@@ -39,7 +38,11 @@ class _ActivityTabState extends State<ActivityTab> {
         children: [
           Padding(
             padding: const .fromLTRB(16, 0, 16, 6),
-            child: _FilterBar(_filter, onChanged: (filter) => setState(() => _filter = filter)),
+            child: ChoiceBar(
+              _filter,
+              choices: {for (final filter in _Filter.values) filter: filter.label},
+              onChanged: (filter) => setState(() => _filter = filter),
+            ),
           ),
           const Divider(),
           Expanded(
@@ -52,62 +55,6 @@ class _ActivityTabState extends State<ActivityTab> {
                     separatorBuilder: (_, _) => const Divider(),
                     itemBuilder: (context, index) => ActivityTile(rows[index]),
                   ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// iOS's own segmented control at its own size, 32 high. The space around it
-/// takes taps too, so each choice is still 44 high to a finger.
-class const _FilterBar(final _Filter chosen, {required final ValueChanged<_Filter> onChanged})
-    extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    final colors = ColorScheme.of(context);
-    final style = TextTheme.of(context).bodySmall!;
-    final dark = colors.brightness == .dark;
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 44),
-      child: Stack(
-        alignment: .center,
-        children: [
-          Positioned.fill(
-            child: Row(
-              crossAxisAlignment: .stretch,
-              children: [
-                for (final filter in _Filter.values)
-                  Expanded(
-                    child: Semantics(
-                      button: true,
-                      selected: filter == chosen,
-                      label: filter.label,
-                      child: GestureDetector(behavior: .opaque, onTap: () => onChanged(filter)),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          ExcludeSemantics(
-            child: SizedBox(
-              width: .infinity,
-              child: CupertinoSlidingSegmentedControl<_Filter>(
-                groupValue: chosen,
-                backgroundColor: colors.surfaceContainer,
-                thumbColor: dark ? colors.outlineVariant : colors.surface,
-                onValueChanged: (filter) => onChanged(filter!),
-                children: {
-                  for (final filter in _Filter.values)
-                    filter: Text(
-                      filter.label,
-                      maxLines: 1,
-                      overflow: .ellipsis,
-                      style: style.copyWith(fontWeight: filter == chosen ? .w600 : .w500),
-                    ),
-                },
-              ),
-            ),
           ),
         ],
       ),

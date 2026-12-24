@@ -179,7 +179,7 @@ Rules:
 | Browsing, joining, creating, renaming, archiving and leaving channels, their purpose, header and pinned messages; who is in one, adding and removing people; only what the user's roles allow | Unarchiving, making a channel private or public, channel admins; hiding reactions and new channels from those who may not add them (the server refuses it) |
 | Direct messages' last message and who is online, starting a new one | Last messages the phone has never loaded |
 | Messages as formatted blocks, the "New messages" line, older messages; who is typing | |
-| Searching channels, people and messages, and opening a message where it is; saved messages | Files among what a search finds, and help with terms such as `from:` |
+| Searching channels, people, messages and files, and opening a message where it is; saved messages; a channel's files | Choosing the kind of file or who sent it, and help with terms such as `from:` |
 | Threads and following them, sending, drafts, any emoji as a reaction, saving, pinning, marking unread, editing, deleting, trying again what was not sent | |
 | Activity: mentions of the user and followed threads with their newest reply | Older ones than the first page, mentions by keyword or group |
 | Profile pictures, custom emoji; attaching photos and files, opening, sharing and saving them; cards from integrations | Keeping files with a draft after Matty closes; link previews; buttons on cards |

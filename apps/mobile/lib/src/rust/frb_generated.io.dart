@@ -55,6 +55,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
+  ImageTile dco_decode_box_autoadd_image_tile(dynamic raw);
+
+  @protected
   Presence dco_decode_box_autoadd_presence(dynamic raw);
 
   @protected
@@ -118,6 +121,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileRow dco_decode_file_row(dynamic raw);
 
   @protected
+  FoundFile dco_decode_found_file(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
@@ -155,6 +161,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FileRow> dco_decode_list_file_row(dynamic raw);
+
+  @protected
+  List<FoundFile> dco_decode_list_found_file(dynamic raw);
 
   @protected
   List<ImageTile> dco_decode_list_image_tile(dynamic raw);
@@ -200,6 +209,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  ImageTile? dco_decode_opt_box_autoadd_image_tile(dynamic raw);
 
   @protected
   Presence? dco_decode_opt_box_autoadd_presence(dynamic raw);
@@ -295,6 +307,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  ImageTile sse_decode_box_autoadd_image_tile(SseDeserializer deserializer);
+
+  @protected
   Presence sse_decode_box_autoadd_presence(SseDeserializer deserializer);
 
   @protected
@@ -358,6 +373,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileRow sse_decode_file_row(SseDeserializer deserializer);
 
   @protected
+  FoundFile sse_decode_found_file(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
@@ -399,6 +417,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FileRow> sse_decode_list_file_row(SseDeserializer deserializer);
+
+  @protected
+  List<FoundFile> sse_decode_list_found_file(SseDeserializer deserializer);
 
   @protected
   List<ImageTile> sse_decode_list_image_tile(SseDeserializer deserializer);
@@ -448,6 +469,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  ImageTile? sse_decode_opt_box_autoadd_image_tile(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Presence? sse_decode_opt_box_autoadd_presence(SseDeserializer deserializer);
@@ -557,6 +583,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_image_tile(
+    ImageTile self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_presence(Presence self, SseSerializer serializer);
 
   @protected
@@ -629,6 +661,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_file_row(FileRow self, SseSerializer serializer);
 
   @protected
+  void sse_encode_found_file(FoundFile self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
@@ -684,6 +719,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_file_row(List<FileRow> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_found_file(
+    List<FoundFile> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_image_tile(
@@ -754,6 +795,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_i_64(
     PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_image_tile(
+    ImageTile? self,
     SseSerializer serializer,
   );
 

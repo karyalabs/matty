@@ -130,6 +130,10 @@ Future<void> archiveChannel({required String channelId}) =>
 Future<void> loadPinned({required String channelId}) =>
     RustLib.instance.api.crateApiActionsLoadPinned(channelId: channelId);
 
+/// Loads a channel's newest files, which arrive as `CoreEvent::Files`.
+Future<void> loadFiles({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsLoadFiles(channelId: channelId);
+
 /// Leaves a channel.
 Future<void> leaveChannel({required String channelId}) =>
     RustLib.instance.api.crateApiActionsLeaveChannel(channelId: channelId);

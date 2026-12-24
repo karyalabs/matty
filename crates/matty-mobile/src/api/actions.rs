@@ -140,6 +140,11 @@ pub fn load_pinned(channel_id: String) {
     session::send(Command::LoadListing(Listing::Pinned { channel_id }));
 }
 
+/// Loads a channel's newest files, which arrive as `CoreEvent::Files`.
+pub fn load_files(channel_id: String) {
+    session().load_files(channel_id);
+}
+
 /// Leaves a channel.
 pub fn leave_channel(channel_id: String) {
     session::send(Request::LeaveChannel { channel_id });

@@ -47,7 +47,10 @@ Future<void> openConversation(
           core.look();
         });
         rust.showMessage(channelId: channel.id, postId: showing);
-        await core.until(() => there() || gaveUp, const Duration(seconds: 5));
+        await core.until(
+          () => there() || gaveUp || core.inThread.containsKey(showing),
+          const Duration(seconds: 5),
+        );
         unawaited(notShown.cancel());
       }
       if (!there()) {
@@ -55,7 +58,8 @@ Future<void> openConversation(
         _close(core, channel, '');
         _opening = false;
         if (context.mounted) {
-          await openConversation(context, channel, rootId: showing, replace: replace);
+          final rootId = core.inThread[showing] ?? showing;
+          await openConversation(context, channel, rootId: rootId, replace: replace);
         }
         return;
       }

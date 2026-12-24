@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -234,7 +235,7 @@ void main() {
     await waitFor(tester, () => shows('Town Square') && core.loaded);
     await tester.enterText(find.byType(TextField), 'candidate');
     await tester.pump();
-    await tester.tap(find.text('Search messages for “candidate”'));
+    await tester.tap(find.text('Search for “candidate”'));
     await waitFor(tester, () => find.byType(ActivityTile).evaluate().isNotEmpty);
     expect(shows('Cyd Moreau in Hiring') || shows('Bea Ortiz in Hiring'), isTrue);
     await tester.tap(find.byType(ActivityTile));
@@ -288,6 +289,54 @@ void main() {
     await tester.tap(find.text('Saved'));
     await waitFor(tester, () => find.byType(ActivityTile).evaluate().isNotEmpty);
     expect(newest, findsOneWidget);
+    core.dispose();
+  });
+
+  testWidgets('files are listed for a channel, found by name and lead to their message', (
+    tester,
+  ) async {
+    await begin(tester);
+    server.say(
+      'cyd',
+      'design',
+      'What it will cost.',
+      root: 'post3',
+      file: ('Launch budget.txt', utf8.encode('Not much.')),
+    );
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    await tester.tap(find.byTooltip('Channel details'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Files'));
+    await waitFor(tester, () => shows('Launch budget.txt') && shows('Launch plan.csv'));
+    expect(find.textContaining('Cyd Moreau · '), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'plan');
+    await tester.pump();
+    expect(shows('Launch budget.txt'), isFalse);
+    expect(shows('Launch plan.csv'), isTrue);
+    for (var back = 0; back < 3; back++) {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+
+    await tester.enterText(find.byType(TextField), 'launch');
+    await tester.pump();
+    await tester.tap(find.text('Search for “launch”'));
+    await waitFor(tester, () => core.found != null);
+    await tester.tap(find.text('Files'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Bea Ortiz in Design · '), findsOneWidget);
+
+    // One in a reply leads to its thread, as the channel does not show it.
+    await tester.tap(find.byTooltip('More for Launch budget.txt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Go to message'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    expect(shows('Thread'), isTrue);
+    expect(find.textContaining('What it will cost.', findRichText: true), findsOneWidget);
     core.dispose();
   });
 
@@ -437,6 +486,8 @@ void main() {
     await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
     expect(find.byType(Composer), findsOneWidget);
     await tester.tap(find.byTooltip('Channel details'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Archive channel'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Archive channel'));
     await tester.pumpAndSettle();

@@ -2427,6 +2427,8 @@ impl Engine {
                 (Page::Around(post_id), _) => {
                     let around = async {
                         let mut post = client.get_post(&post_id).await?;
+                        let reply = Some((post_id, post.root_id.clone()))
+                            .filter(|(_, root_id)| !root_id.is_empty());
                         if roots_only && !post.root_id.is_empty() {
                             post = client.get_post(&post.root_id).await?;
                         }
@@ -2443,6 +2445,7 @@ impl Engine {
                             )
                             .await?;
                         Ok::<_, matty_api::ApiError>(Box::new(crate::load::Around {
+                            reply,
                             post,
                             before,
                             after,
@@ -3476,10 +3479,18 @@ impl Engine {
                     return Ok(());
                 };
                 let crate::load::Around {
+                    reply,
                     post,
                     before,
                     after,
                 } = *around;
+                if let Some((post_id, root_id)) = reply {
+                    dirty.direct.push(ChangeSet::InThread {
+                        channel_id: channel_id.clone(),
+                        post_id,
+                        root_id,
+                    });
+                }
                 let mut fetched = vec![post];
                 fetched.extend(before.posts.into_values());
                 fetched.extend(after.posts.into_values());

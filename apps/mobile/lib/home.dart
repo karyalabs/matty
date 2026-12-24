@@ -145,7 +145,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
             SliverToBoxAdapter(
               child: HomeRow(
                 icon: LucideIcons.search,
-                label: 'Search messages for “$_written”',
+                label: 'Search for “$_written”',
                 onTap: () => _search(_written),
               ),
             ),

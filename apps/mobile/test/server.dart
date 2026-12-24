@@ -209,9 +209,25 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   void type(String user, String channel, {String root = ''}) =>
       _tell('typing', {'user_id': user, 'parent_id': root}, channel);
 
-  /// Someone else sends a message.
-  void say(String user, String channel, String text) {
-    final post = _post('said${_posts.length}', user, channel, text, DateTime.now());
+  /// Someone else sends a message, perhaps with a file, or in a thread.
+  void say(
+    String user,
+    String channel,
+    String text, {
+    String root = '',
+    (String, List<int>)? file,
+    DateTime? at,
+  }) {
+    final id = 'said${_posts.length}';
+    final post = _post(id, user, channel, text, at ?? DateTime.now(), root: root);
+    if (file != null) {
+      final fileId = 'file${_files.length}';
+      _files[fileId] = file;
+      post['file_ids'] = [fileId];
+      post['metadata'] = {
+        'files': [_info(fileId, id)],
+      };
+    }
     _posts.add(post);
     final (kind, name) = _channels[channel]!;
     _tell('posted', {
@@ -522,6 +538,29 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           ),
         ),
       ),
+      ('POST', ['teams', 'team' || 'lab', 'files', 'search']) => () {
+        final terms = ((body! as Map<String, Object?>)['terms']! as String).toLowerCase();
+        final found = [
+          for (final post in _posts)
+            for (final id in (post['file_ids'] as List? ?? const []).cast<String>())
+              if (terms == 'channel:${post['channel_id']}' ||
+                  _files[id]!.$1.toLowerCase().contains(terms))
+                {
+                  ..._info(id, post['id']! as String),
+                  'channel_id': post['channel_id'],
+                  'user_id': post['user_id'],
+                  'create_at': post['create_at'],
+                  'delete_at': 0,
+                },
+        ];
+        return (
+          200,
+          {
+            'order': [for (final file in found) file['id']],
+            'file_infos': {for (final file in found) file['id']! as String: file},
+          },
+        );
+      }(),
       ('PUT', ['users', 'me', 'preferences']) => () {
         for (final preference in (body! as List).cast<Map<String, Object?>>()) {
           final name = preference['name']! as String;

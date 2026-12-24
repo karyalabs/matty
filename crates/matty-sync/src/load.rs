@@ -843,6 +843,8 @@ async fn catch_up(
 /// A post and the pages before and after it.
 #[derive(Debug)]
 pub(crate) struct Around {
+    /// The post asked for and its thread's first, when it is a reply.
+    pub reply: Option<(String, String)>,
     pub post: matty_api::models::Post,
     pub before: matty_api::models::PostList,
     pub after: matty_api::models::PostList,

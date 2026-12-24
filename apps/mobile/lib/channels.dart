@@ -395,6 +395,11 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
             count: about?.pinned ?? 0,
             onTap: () => openPinned(context, row),
           ),
+          _More(
+            icon: LucideIcons.paperclip,
+            title: 'Files',
+            onTap: () => openChannelFiles(context, row),
+          ),
           if (row.kind case .public || .private)
             _More(
               icon: LucideIcons.users,

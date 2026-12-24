@@ -82,6 +82,9 @@ class MattyCore extends ChangeNotifier {
   /// Pinned messages by channel id, once asked for.
   final pinned = <String, List<ActivityRow>>{};
 
+  /// A channel's files by its id, once asked for.
+  final files = <String, List<FoundFile>>{};
+
   /// The team's public channels and the private ones the user is in, once
   /// asked for.
   List<OpenChannel>? directory;
@@ -95,6 +98,9 @@ class MattyCore extends ChangeNotifier {
 
   /// Open channels whose messages stop short of the newest.
   final away = <String>{};
+
+  /// The threads of replies that a channel was asked to show, by reply.
+  final inThread = <String, String>{};
 
   /// Channels that could not show the message asked for.
   final notShown = StreamController<String>.broadcast();
@@ -260,6 +266,8 @@ class MattyCore extends ChangeNotifier {
     members.clear();
     about.clear();
     pinned.clear();
+    files.clear();
+    inThread.clear();
     addable.clear();
     for (final kept in [channels, threads, avatars, customEmoji, _images]) {
       kept.clear();
@@ -302,16 +310,18 @@ class MattyCore extends ChangeNotifier {
   final _nameless = <Type, Timer>{};
 
   bool _waitsForNames(CoreEvent event) {
-    final rows = switch (event) {
-      CoreEvent_Found(:final rows) ||
+    final authors = switch (event) {
+      CoreEvent_Found(:final rows, :final files) =>
+        rows.map((row) => row.author).followedBy(files.map((file) => file.author)),
       CoreEvent_Saved(:final rows) ||
-      CoreEvent_Pinned(:final rows) => rows,
+      CoreEvent_Pinned(:final rows) => rows.map((row) => row.author),
+      CoreEvent_Files(:final rows) => rows.map((file) => file.author),
       _ => null,
     };
-    if (rows == null) return false;
+    if (authors == null) return false;
     final list = event.runtimeType;
     _nameless.remove(list)?.cancel();
-    if (rows.every((row) => row.author.isNotEmpty)) return false;
+    if (authors.every((author) => author.isNotEmpty)) return false;
     _nameless[list] = Timer(const Duration(milliseconds: 400), () {
       _nameless.remove(list);
       _apply(event);
@@ -349,6 +359,10 @@ class MattyCore extends ChangeNotifier {
         about[event.channelId] = event.about;
       case CoreEvent_Pinned():
         pinned[event.channelId] = event.rows;
+      case CoreEvent_InThread():
+        inThread[event.postId] = event.rootId;
+      case CoreEvent_Files():
+        files[event.channelId] = event.rows;
       case CoreEvent_Thread():
         threads[event.rootId] = event.posts;
       case CoreEvent_Activity():

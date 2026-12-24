@@ -26,8 +26,8 @@ use matty_sync::{
 use crate::account::{self, Account};
 use crate::api::rows::{
     ActivityKind, ActivityRow, Card, CardField, ChannelAbout, ChannelKind, ChannelRow,
-    ChannelSection, ClearAfter, CoreEvent, DraftRow, EmojiChoice, FileRow, ImageTile, Me,
-    OpenChannel, PersonRow, PostRow, Presence, Profile, ReactionChip, StatusLine, TeamTab,
+    ChannelSection, ClearAfter, CoreEvent, DraftRow, EmojiChoice, FileRow, FoundFile, ImageTile,
+    Me, OpenChannel, PersonRow, PostRow, Presence, Profile, ReactionChip, StatusLine, TeamTab,
     Transfer,
 };
 use crate::rights::{DEFAULT_CHANNEL, Roles};
@@ -180,6 +180,7 @@ fn open(
             roles: Roles::default(),
             pinned: HashMap::new(),
             pinned_posts: None,
+            channel_files: None,
             typing: Vec::new(),
             found: Found::default(),
             saved_posts: None,
@@ -482,6 +483,13 @@ impl Session {
         });
     }
 
+    pub fn load_files(&self, channel_id: String) {
+        self.send(Request::ChannelFiles {
+            team_id: lock(&self.state).team.clone(),
+            channel_id,
+        });
+    }
+
     pub fn browse_channels(&self) {
         self.send(Command::Browse {
             team_id: lock(&self.state).team.clone(),
@@ -609,6 +617,7 @@ struct Followed {
 struct Found {
     terms: String,
     posts: Vec<Post>,
+    files: Arc<[FileInfo]>,
     more: bool,
     problem: Option<String>,
 }
@@ -636,6 +645,8 @@ struct State {
     pinned: HashMap<String, i64>,
     /// The channel whose pinned messages were asked for last, with them.
     pinned_posts: Option<(String, Arc<[Post]>)>,
+    /// The files of the channel they were last asked for.
+    channel_files: Option<(String, Arc<[FileInfo]>)>,
     /// Notices that someone types, by channel, thread and person, while their
     /// name is not known.
     typing: Vec<(String, String, String, Instant)>,
@@ -748,6 +759,7 @@ impl State {
         let mut found = false;
         let mut saved_list = false;
         let mut pinned_list = false;
+        let mut files_list = false;
         let mut about = HashSet::new();
         let mut channels = std::mem::take(&mut self.redraw);
         let mut threads = HashSet::new();
@@ -924,10 +936,13 @@ impl State {
                     page,
                     posts,
                     more,
+                    files,
                     ..
                 } if terms == self.found.terms => {
                     if page == 0 {
                         self.found.posts.clear();
+                        // Only the first page has them.
+                        self.found.files = files;
                     }
                     self.found.posts.extend(posts.iter().cloned());
                     self.found.more = more;
@@ -948,6 +963,10 @@ impl State {
                     self.roles.know(&roles);
                     about.extend(self.open.keys().cloned());
                 }
+                ChangeSet::ChannelFiles { channel_id, files } => {
+                    self.channel_files = Some((channel_id, files));
+                    files_list = true;
+                }
                 ChangeSet::Listing {
                     listing: Listing::Pinned { channel_id },
                     posts,
@@ -964,6 +983,9 @@ impl State {
                     self.saved_posts = Some(posts);
                     saved_list = true;
                 }
+                ChangeSet::InThread {
+                    post_id, root_id, ..
+                } => events.push(CoreEvent::InThread { post_id, root_id }),
                 ChangeSet::History {
                     channel_id,
                     at_end,
@@ -1166,10 +1188,12 @@ impl State {
                 self.ready.push(channel_id);
             }
         }
-        if found || (names && !self.found.posts.is_empty()) {
+        let any_found = !self.found.posts.is_empty() || !self.found.files.is_empty();
+        if found || (names && any_found) {
             events.push(CoreEvent::Found {
                 terms: self.found.terms.clone(),
                 rows: self.listed(&self.found.posts.clone()),
+                files: self.found_files(&self.found.files.clone()),
                 more: self.found.more,
                 problem: self.found.problem.clone(),
             });
@@ -1187,6 +1211,14 @@ impl State {
         {
             let rows = self.listed(&posts);
             events.push(CoreEvent::Pinned { channel_id, rows });
+        }
+        if (files_list || names)
+            && let Some((channel_id, files)) = self.channel_files.clone()
+        {
+            events.push(CoreEvent::Files {
+                channel_id,
+                rows: self.found_files(&files),
+            });
         }
         for channel_id in about {
             if let Some(about) = self.about(&channel_id) {
@@ -1523,6 +1555,31 @@ impl State {
         rows
     }
 
+    /// Files out of their messages, in the order given. Those that cannot be
+    /// opened where they are, are left out as in [`Self::listed`].
+    fn found_files(&mut self, files: &[FileInfo]) -> Vec<FoundFile> {
+        let mut rows = Vec::new();
+        for file in files.iter().filter(|file| file.delete_at == 0) {
+            let Some(channel) = self.channel(&file.channel_id).cloned() else {
+                continue;
+            };
+            rows.push(FoundFile {
+                id: file.id.clone(),
+                name: file.name.clone(),
+                size: file.size,
+                image: is_picture(file).then(|| image_tile(file)),
+                post_id: file.post_id.clone(),
+                channel: self.channel_row(&channel),
+                author: self
+                    .users
+                    .get(&file.user_id)
+                    .map_or_else(String::new, display_name),
+                at: file.create_at,
+            });
+        }
+        rows
+    }
+
     fn activity_row(
         &mut self,
         kind: ActivityKind,
@@ -1718,13 +1775,7 @@ impl State {
                 images: files
                     .iter()
                     .filter(|file| is_picture(file))
-                    .map(|file| ImageTile {
-                        file_id: file.id.clone(),
-                        name: file.name.clone(),
-                        width: file.width as i32,
-                        height: file.height as i32,
-                        animated: file.mime_type == "image/gif",
-                    })
+                    .map(image_tile)
                     .collect(),
                 files: files
                     .iter()
@@ -1842,6 +1893,16 @@ fn failure(error: &CommandError) -> String {
 /// such as drawings and photos in some phones' own format.
 fn is_picture(file: &FileInfo) -> bool {
     file.mime_type.starts_with("image/") && file.width > 0 && file.height > 0
+}
+
+fn image_tile(file: &FileInfo) -> ImageTile {
+    ImageTile {
+        file_id: file.id.clone(),
+        name: file.name.clone(),
+        width: file.width as i32,
+        height: file.height as i32,
+        animated: file.mime_type == "image/gif",
+    }
 }
 
 /// Integrations send numbers and yes or no too.

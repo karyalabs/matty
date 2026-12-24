@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Why something is in Activity.
 enum ActivityKind {
@@ -471,6 +471,15 @@ sealed class CoreEvent with _$CoreEvent {
     required List<ActivityRow> rows,
   }) = CoreEvent_Pinned;
 
+  /// A channel's files, newest first, after `load_files`.
+  const factory CoreEvent.files({
+    /// The channel.
+    required String channelId,
+
+    /// The files.
+    required List<FoundFile> rows,
+  }) = CoreEvent_Files;
+
   /// The signed-in user, their teams, and the channels of the open team.
   const factory CoreEvent.home({
     /// The signed-in user.
@@ -524,6 +533,16 @@ sealed class CoreEvent with _$CoreEvent {
     required String channelId,
   }) = CoreEvent_NotShown;
 
+  /// The message `show_message` asked for is a reply, which only its thread
+  /// shows.
+  const factory CoreEvent.inThread({
+    /// The message.
+    required String postId,
+
+    /// The thread's first message.
+    required String rootId,
+  }) = CoreEvent_InThread;
+
   /// What `search` found.
   const factory CoreEvent.found({
     /// What was searched for.
@@ -531,6 +550,9 @@ sealed class CoreEvent with _$CoreEvent {
 
     /// The messages, newest first, with every page asked for so far.
     required List<ActivityRow> rows,
+
+    /// The files with it in their name or text, newest first.
+    required List<FoundFile> files,
 
     /// There are more pages.
     required bool more,
@@ -771,6 +793,69 @@ class FileRow {
           id == other.id &&
           name == other.name &&
           size == other.size;
+}
+
+/// A file out of its message, in a list of them.
+class FoundFile {
+  /// What `download` takes.
+  final String id;
+
+  /// The file's name.
+  final String name;
+
+  /// In bytes.
+  final PlatformInt64 size;
+
+  /// What to show of it, when it is a picture.
+  final ImageTile? image;
+
+  /// The message it is in.
+  final String postId;
+
+  /// Where that is.
+  final ChannelRow channel;
+
+  /// Who sent it.
+  final String author;
+
+  /// When, in milliseconds since 1970.
+  final PlatformInt64 at;
+
+  const FoundFile({
+    required this.id,
+    required this.name,
+    required this.size,
+    this.image,
+    required this.postId,
+    required this.channel,
+    required this.author,
+    required this.at,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      size.hashCode ^
+      image.hashCode ^
+      postId.hashCode ^
+      channel.hashCode ^
+      author.hashCode ^
+      at.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FoundFile &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          size == other.size &&
+          image == other.image &&
+          postId == other.postId &&
+          channel == other.channel &&
+          author == other.author &&
+          at == other.at;
 }
 
 /// An attached image, before its picture is loaded.
