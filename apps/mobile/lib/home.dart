@@ -9,7 +9,6 @@ import 'core.dart';
 import 'dates.dart';
 import 'lists.dart';
 import 'parts.dart';
-import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
 import 'you.dart';
 
@@ -302,7 +301,7 @@ class const TeamTitle({super.key}) extends StatelessWidget {
       menuChildren: [
         for (final other in core.teams)
           MenuItemButton(
-            onPressed: () => rust.showTeam(teamId: other.id),
+            onPressed: () => core.showTeam(other.id),
             leadingIcon: Icon(other.id == team.id ? LucideIcons.check : null),
             trailingIcon: other.mentions > 0 ? MentionBadge(other.mentions) : null,
             child: Text(other.name, style: TextStyle(fontWeight: other.unread ? .w600 : .w400)),
@@ -468,9 +467,13 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
                           ),
                         ),
                         if (row.lastPostAt > 0)
-                          Text(
-                            Moment(row.lastPostAt).short(context),
-                            style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 120),
+                            child: Text(
+                              Moment(row.lastPostAt).short(context),
+                              textAlign: .end,
+                              style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
+                            ),
                           ),
                       ],
                     ),

@@ -175,10 +175,10 @@ Rules:
 | --- | --- |
 | Signing in with a password, a code, the server's own page or a token; staying signed in; signing out | More than one account; choosing AD/LDAP next to email. HTTPS on Android: `rustls-platform-verifier` needs its Android setup first |
 | The user's status, availability, name and job title; light or dark | Changing the profile picture or password |
-| Teams, sections, channels, direct messages, with unread and mention counts | Remembering the team that was open |
+| Teams, sections, channels, direct messages, with unread and mention counts; opening on the team used last; muting | Other notification settings of a channel |
 | Browsing, joining, creating and leaving channels; who is in one, adding people | Changing a channel's name or purpose, removing people, archiving; hiding what a guest may not do (the server refuses it) |
-| Direct messages' last message and who is online, starting a new one | Last messages the phone has never loaded, typing |
-| Messages as formatted blocks, the "New messages" line, older messages | |
+| Direct messages' last message and who is online, starting a new one | Last messages the phone has never loaded |
+| Messages as formatted blocks, the "New messages" line, older messages; who is typing | |
 | Searching channels, people and messages, and opening a message where it is; saved messages | Files among what a search finds, and help with terms such as `from:` |
 | Threads and following them, sending, drafts, any emoji as a reaction, saving, pinning, marking unread, editing, deleting, trying again what was not sent | |
 | Activity: mentions of the user and followed threads with their newest reply | Older ones than the first page, mentions by keyword or group |

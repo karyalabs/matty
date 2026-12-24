@@ -520,6 +520,24 @@ sealed class CoreEvent with _$CoreEvent {
     required ChannelRow channel,
   }) = CoreEvent_Opened;
 
+  /// Someone is typing. It holds for five seconds, unless it comes again.
+  const factory CoreEvent.typing({
+    /// The channel they write in.
+    required String channelId,
+
+    /// The thread they reply in, or empty.
+    required String rootId,
+
+    /// Who it is.
+    required String userId,
+
+    /// Their name.
+    required String name,
+
+    /// False once what they wrote is there.
+    required bool typing,
+  }) = CoreEvent_Typing;
+
   /// Something the user asked for did not happen.
   const factory CoreEvent.failed({
     /// Why, in a sentence.

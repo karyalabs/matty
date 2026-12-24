@@ -143,15 +143,56 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     if (_channels.containsKey(channel)) 'ada',
   };
 
-  static Map<String, Object?> _member(String channel, String user) => {
+  Map<String, Object?> _member(String channel, String user) => {
     'channel_id': channel,
     'user_id': user,
     'roles': 'channel_user',
     'msg_count': 1 << 20,
     'msg_count_root': 1 << 20,
     'last_viewed_at': DateTime.now().millisecondsSinceEpoch,
-    'notify_props': {'mark_unread': 'all'},
+    'notify_props': _notify(channel),
   };
+
+  Map<String, Object?> _notify(String channel) => {
+    'mark_unread': _muted.contains(channel) ? 'mention' : 'all',
+  };
+  final _muted = <String>{};
+
+  /// Whether Ada is in a second team, Lab.
+  bool hasLab = false;
+
+  static const _lab = {
+    'id': 'bench',
+    'team_id': 'lab',
+    'type': 'O',
+    'name': 'bench',
+    'display_name': 'Bench',
+    'purpose': '',
+    'last_post_at': 0,
+    'total_msg_count': 0,
+    'total_msg_count_root': 0,
+    'create_at': 1,
+    'update_at': 1,
+    'delete_at': 0,
+  };
+
+  /// Someone is typing in a channel, or in the thread [root].
+  void type(String user, String channel, {String root = ''}) =>
+      _tell('typing', {'user_id': user, 'parent_id': root}, channel);
+
+  /// Someone else sends a message.
+  void say(String user, String channel, String text) {
+    final post = _post('said${_posts.length}', user, channel, text, DateTime.now());
+    _posts.add(post);
+    final (kind, name) = _channels[channel]!;
+    _tell('posted', {
+      'post': jsonEncode(post),
+      'channel_type': kind,
+      'channel_display_name': name,
+      'sender_name': '@$user',
+      'team_id': 'team',
+    }, channel);
+  }
 
   Map<String, Object?> _channel(String id) {
     final (kind, name) = (_channels[id] ?? _others[id])!;
@@ -350,8 +391,35 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         200,
         [
           {'id': 'team', 'name': 'example', 'display_name': 'Example', 'type': 'O'},
+          if (hasLab) {'id': 'lab', 'name': 'lab', 'display_name': 'Lab', 'type': 'O'},
         ],
       ),
+      ('GET', ['users', 'me', 'teams', 'lab', 'channels']) => (200, [_lab]),
+      ('GET', ['users', 'me', 'teams', 'lab', 'channels', 'members']) => (
+        200,
+        [_member('bench', 'ada')],
+      ),
+      ('GET', ['users', 'me', 'teams', 'lab', 'channels', 'categories']) => (
+        200,
+        {
+          'categories': [
+            {
+              'id': 'lab-channels',
+              'team_id': 'lab',
+              'user_id': 'ada',
+              'type': 'channels',
+              'display_name': 'Channels',
+              'channel_ids': ['bench'],
+            },
+          ],
+          'order': ['lab-channels'],
+        },
+      ),
+      ('PUT', ['channels', final id, 'members', 'ada' || 'me', 'notify_props']) => () {
+        final muted = (body! as Map<String, Object?>)['mark_unread'] == 'mention';
+        muted ? _muted.add(id) : _muted.remove(id);
+        return (200, done);
+      }(),
       ('GET', ['users', 'me', 'teams', 'team', 'channels']) => (
         200,
         [for (final id in _channels.keys) _channel(id)],
@@ -366,7 +434,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
               'msg_count': id == 'design' ? 0 : 1 << 20,
               'msg_count_root': id == 'design' ? 0 : 1 << 20,
               'last_viewed_at': id == 'design' ? 1 : DateTime.now().millisecondsSinceEpoch,
-              'notify_props': {'mark_unread': 'all'},
+              'notify_props': _notify(id),
             },
         ],
       ),
@@ -433,7 +501,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         200,
         _posts.firstWhere((post) => post['id'] == id),
       ),
-      ('POST', ['teams', 'team', 'posts', 'search']) => (
+      ('POST', ['teams', 'team' || 'lab', 'posts', 'search']) => (
         200,
         _list(
           _posts.where(
@@ -509,7 +577,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         _others[id] = _channels.remove(id)!;
         return (200, done);
       }(),
-      ('GET', ['users', 'me', 'teams', 'team', 'threads']) => (
+      ('GET', ['users', 'me', 'teams', 'team' || 'lab', 'threads']) => (
         200,
         {'total': 0, 'total_unread_threads': 0, 'total_unread_mentions': 0, 'threads': <Object?>[]},
       ),

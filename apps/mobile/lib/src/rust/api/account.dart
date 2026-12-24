@@ -62,10 +62,12 @@ Future<SignInAnswer> finishBrowser({
 /// the phone has of it cannot be read, the user has to sign in again.
 Stream<CoreEvent> openAccount({
   required String account,
+  required String teamId,
   required String files,
   required String cache,
 }) => RustLib.instance.api.crateApiAccountOpenAccount(
   account: account,
+  teamId: teamId,
   files: files,
   cache: cache,
 );

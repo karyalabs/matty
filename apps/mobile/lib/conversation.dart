@@ -248,21 +248,23 @@ class _ConversationState extends State<Conversation> {
     final core = Core.of(context);
     final text = TextTheme.of(context);
     final channel = core.latest(widget.channel);
-    final sub = _isThread
-        ? channel.name
-        : switch (channel.members) {
-            // Always a line, so the name above stays put when the count comes.
-            0 =>
-              presenceWord(channel.presence) ??
-                  switch (channel.kind) {
-                    .public => 'Public channel',
-                    .private => 'Private channel',
-                    .group => 'Group message',
-                    .direct => 'Direct message',
-                  },
-            1 => '1 member',
-            final members => '$members members',
-          };
+    final sub =
+        core.typingIn(channel.id, widget.rootId) ??
+        (_isThread
+            ? channel.name
+            : switch (channel.members) {
+                // Always a line, so the name above stays put when the count comes.
+                0 =>
+                  presenceWord(channel.presence) ??
+                      switch (channel.kind) {
+                        .public => 'Public channel',
+                        .private => 'Private channel',
+                        .group => 'Group message',
+                        .direct => 'Direct message',
+                      },
+                1 => '1 member',
+                final members => '$members members',
+              });
     final posts = _posts ?? const <PostRow>[];
     final deleted = _isThread && _shown && posts.isEmpty;
     final center = _center == null ? -1 : posts.indexWhere((post) => post.id == _center);
@@ -349,6 +351,7 @@ class _ConversationState extends State<Conversation> {
                     ?.text,
                 onLeave: (text) =>
                     rust.saveDraft(channelId: widget.channel.id, rootId: widget.rootId, text: text),
+                onTyping: () => rust.typing(channelId: channel.id, rootId: widget.rootId),
                 hint: _isThread ? 'Reply' : 'Message ${widget.channel.name}',
                 files: core.attached(channel.id, widget.rootId),
                 onAttach: () => attachFiles(context, channel.id, widget.rootId),
@@ -486,6 +489,9 @@ class const Composer({
 
   /// Told what is written when the screen closes.
   required final ValueChanged<String> onLeave,
+
+  /// Told with every change the user makes.
+  final VoidCallback? onTyping,
   required final ValueChanged<String> onSend,
 
   /// What goes with it, and what to do with each.
@@ -565,6 +571,9 @@ class _ComposerState extends State<Composer> {
                 Expanded(
                   child: TextField(
                     controller: _text,
+                    onChanged: (text) {
+                      if (text.isNotEmpty) widget.onTyping?.call();
+                    },
                     minLines: 1,
                     maxLines: 6,
                     autofocus: widget.onCancelEdit != null,
