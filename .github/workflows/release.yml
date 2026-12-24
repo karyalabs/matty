@@ -389,8 +389,11 @@ jobs:
           curl -sSfL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/appimage-runtime-x86_64" \
             https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
           echo "MATTY_APPIMAGE_RUNTIME=$RUNNER_TEMP/appimage-runtime-x86_64" >> "$GITHUB_ENV"
-      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/prepare-gpui.py
       - uses: karyalabs/.github/actions/rust-toolchain@v1
+      - uses: ./.github/actions/build-cache
+        with:
+          name: release-linux
+      - run: python3 scripts/prepare-gpui.py
       - name: Build the packages
         env:
           MATTY_VERSION: ${{ needs.plan.outputs.version }}
@@ -432,14 +435,11 @@ jobs:
         env:
           # Git Bash must pass the literal /target/ exclusion to git clean.
           MSYS2_ARG_CONV_EXCL: /target/
-      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/prepare-gpui.py
       - uses: karyalabs/.github/actions/rust-toolchain@v1
-      # Self-hosted runners keep target/ instead.
-      - if: runner.environment == 'github-hosted'
-        uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/build-cache
         with:
-          shared-key: windows-release
-          save-if: false
+          name: release-windows
+      - run: python scripts/prepare-gpui.py
       - name: Install WiX
         shell: pwsh
         run: |
