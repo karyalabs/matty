@@ -31,6 +31,15 @@ Future<void> muteChannel({required String channelId, required bool mute}) =>
       mute: mute,
     );
 
+/// Puts a channel in the user's Favorites, or takes it out.
+Future<void> favoriteChannel({
+  required String channelId,
+  required bool favorite,
+}) => RustLib.instance.api.crateApiActionsFavoriteChannel(
+  channelId: channelId,
+  favorite: favorite,
+);
+
 /// Shows another team's channels.
 Future<void> showTeam({required String teamId}) =>
     RustLib.instance.api.crateApiActionsShowTeam(teamId: teamId);
@@ -97,6 +106,17 @@ Future<void> createChannel({
   name: name,
   purpose: purpose,
   private: private,
+);
+
+/// Changes a channel's name and what it is for. Its address stays.
+Future<void> changeChannel({
+  required String channelId,
+  required String name,
+  required String purpose,
+}) => RustLib.instance.api.crateApiActionsChangeChannel(
+  channelId: channelId,
+  name: name,
+  purpose: purpose,
 );
 
 /// Leaves a channel.

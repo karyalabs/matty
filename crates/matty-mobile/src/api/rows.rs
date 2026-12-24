@@ -375,6 +375,8 @@ pub struct ChannelRow {
     pub purpose: String,
     /// The user can leave it. Everyone stays in the team's first channel.
     pub can_leave: bool,
+    /// It is in the user's Favorites.
+    pub favorite: bool,
 }
 
 /// Why something is in Activity.

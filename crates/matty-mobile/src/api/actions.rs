@@ -39,6 +39,14 @@ pub fn mute_channel(channel_id: String, mute: bool) {
     session().mute_channel(channel_id, mute);
 }
 
+/// Puts a channel in the user's Favorites, or takes it out.
+pub fn favorite_channel(channel_id: String, favorite: bool) {
+    session::send(Command::SetFavorite {
+        channel_id,
+        favorite,
+    });
+}
+
 /// Shows another team's channels.
 pub fn show_team(team_id: String) {
     session().show_team(team_id);
@@ -106,6 +114,18 @@ pub fn join_channel(channel_id: String) {
 /// `CoreEvent::Opened` says when it can be opened.
 pub fn create_channel(name: String, purpose: String, private: bool) {
     session().create_channel(&name, &purpose, private);
+}
+
+/// Changes a channel's name and what it is for. Its address stays.
+pub fn change_channel(channel_id: String, name: String, purpose: String) {
+    session::send(Request::PatchChannel {
+        channel_id,
+        patch: matty_api::ChannelPatch {
+            display_name: Some(name.trim().to_owned()),
+            purpose: Some(purpose.trim().to_owned()),
+            ..Default::default()
+        },
+    });
 }
 
 /// Leaves a channel.

@@ -283,6 +283,22 @@ async fn a_real_server_takes_a_message() {
             _ => None,
         });
     }
+    let renamed = format!("{name} again");
+    actions::change_channel(made.id.clone(), renamed.clone(), "Still a phone".into());
+    actions::favorite_channel(made.id.clone(), true);
+    first(&events, |event| match event {
+        CoreEvent::Home { sections, .. } => sections
+            .iter()
+            .flat_map(|section| &section.channels)
+            .any(|row| {
+                row.id == made.id
+                    && row.name == renamed
+                    && row.purpose == "Still a phone"
+                    && row.favorite
+            })
+            .then_some(()),
+        _ => None,
+    });
     actions::find_addable(made.id.clone());
     let person = first(&events, |event| match event {
         CoreEvent::Addable { rows, .. } => rows.into_iter().next(),

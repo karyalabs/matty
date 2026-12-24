@@ -1499,6 +1499,12 @@ impl State {
             },
             purpose: channel.purpose.clone(),
             can_leave: matches!(channel.kind.as_str(), "O" | "P") && channel.name != "town-square",
+            favorite: self
+                .sidebars
+                .values()
+                .flat_map(|sections| sections.iter())
+                .filter(|section| section.kind == "favorites")
+                .any(|section| section.channels.iter().any(|c| c.id == channel.id)),
         }
     }
 

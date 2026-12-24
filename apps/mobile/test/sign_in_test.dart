@@ -277,7 +277,7 @@ void main() {
     core.dispose();
   });
 
-  testWidgets('typing shows, a channel is muted, and the last team opens again', (tester) async {
+  testWidgets('typing shows, a channel is changed, and the last team opens again', (tester) async {
     await begin(tester);
     server.hasLab = true;
     await findServer(tester);
@@ -300,14 +300,37 @@ void main() {
 
     await tester.tap(find.byTooltip('Channel details'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(Switch));
+    final favorite = find.byType(Switch).first;
+    final mute = find.byType(Switch).last;
+    await tester.tap(mute);
     await tester.pump();
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    expect(tester.widget<Switch>(mute).value, isTrue);
     await waitFor(
       tester,
       () => core.sections.first.channels.any((row) => row.id == 'town' && row.muted),
     );
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    expect(tester.widget<Switch>(mute).value, isTrue);
+
+    await tester.tap(favorite);
+    await waitFor(tester, () => core.sections.first.title == 'Favorites');
+    expect(core.sections.first.channels.single.name, 'Town Square');
+    expect(tester.widget<Switch>(favorite).value, isTrue);
+    await tester.tap(favorite);
+    await waitFor(tester, () => core.sections.first.title == 'Channels');
+
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'Taken');
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await waitFor(tester, () => find.textContaining('That name is taken').evaluate().isNotEmpty);
+    await tester.enterText(find.byType(TextField).first, 'Plaza');
+    await tester.enterText(find.byType(TextField).last, 'Everything for everyone');
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await waitFor(tester, () => find.text('Edit channel').evaluate().isEmpty);
+    expect(shows('Plaza'), isTrue);
+    expect(shows('Everything for everyone'), isTrue);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.pageBack();
@@ -320,7 +343,7 @@ void main() {
     core.dispose();
     await start(tester);
     await waitFor(tester, () => shows('Bench'));
-    expect(shows('Town Square'), isFalse);
+    expect(shows('Plaza'), isFalse);
     core.dispose();
   });
 

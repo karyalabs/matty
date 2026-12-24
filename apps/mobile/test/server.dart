@@ -153,6 +153,28 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'notify_props': _notify(channel),
   };
 
+  final _favorites = <String>{};
+
+  List<Map<String, Object?>> get _categories => [
+    for (final (type, name, channels) in [
+      ('favorites', 'Favorites', _favorites),
+      (
+        'channels',
+        'Channels',
+        _channels.keys.where((id) => id != 'dm' && !_favorites.contains(id)),
+      ),
+      ('direct_messages', 'Direct Messages', ['dm'].where((id) => !_favorites.contains(id))),
+    ])
+      {
+        'id': type,
+        'team_id': 'team',
+        'user_id': 'ada',
+        'type': type,
+        'display_name': name,
+        'channel_ids': [...channels],
+      },
+  ];
+
   Map<String, Object?> _notify(String channel) => {
     'mark_unread': _muted.contains(channel) ? 'mention' : 'all',
   };
@@ -441,28 +463,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('GET', ['users', 'me', 'teams', 'team', 'channels', 'categories']) => (
         200,
         {
-          'categories': [
-            {
-              'id': 'channels',
-              'team_id': 'team',
-              'user_id': 'ada',
-              'type': 'channels',
-              'display_name': 'Channels',
-              'channel_ids': [
-                for (final id in _channels.keys)
-                  if (id != 'dm') id,
-              ],
-            },
-            {
-              'id': 'direct',
-              'team_id': 'team',
-              'user_id': 'ada',
-              'type': 'direct_messages',
-              'display_name': 'Direct Messages',
-              'channel_ids': ['dm'],
-            },
-          ],
-          'order': ['channels', 'direct'],
+          'categories': _categories,
+          'order': [for (final category in _categories) category['id']],
         },
       ),
       ('GET', ['emoji']) => (200, const <Object>[]),
@@ -513,7 +515,14 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ),
       ('PUT', ['users', 'me', 'preferences']) => () {
         for (final preference in (body! as List).cast<Map<String, Object?>>()) {
-          if (preference['category'] == 'flagged_post') _saved.add(preference['name']! as String);
+          final name = preference['name']! as String;
+          switch (preference['category']) {
+            case 'flagged_post':
+              _saved.add(name);
+            case 'favorite_channel':
+              preference['value'] == 'true' ? _favorites.add(name) : _favorites.remove(name);
+              _tell('sidebar_category_updated', {'updatedCategories': jsonEncode(_categories)}, '');
+          }
         }
         return (200, done);
       }(),
@@ -559,6 +568,15 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         return (201, _channel(id));
       }(),
       ('GET', ['channels', final id]) => (200, _channel(id)),
+      ('PUT', ['channels', final id, 'patch']) => () {
+        final patch = body! as Map<String, Object?>;
+        if (patch['display_name'] == 'Taken') {
+          return refused(400, 'api.channel.patch_update_channel.app_error', 'That name is taken.');
+        }
+        _channels[id] = (_channels[id]!.$1, patch['display_name']! as String);
+        _purposes[id] = patch['purpose']! as String;
+        return (200, _channel(id));
+      }(),
       ('GET', ['channels', final id, 'members', 'me']) => (200, _member(id, 'ada')),
       ('GET', ['channels', final id, 'members']) => (
         200,

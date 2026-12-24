@@ -326,7 +326,21 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
       ),
     ];
     return Scaffold(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Details'), bottom: const BarLine()),
+      appBar: AppBar(
+        titleSpacing: 0,
+        title: const Text('Details'),
+        bottom: const BarLine(),
+        actions: [
+          if (row.kind case .public || .private)
+            TextButton(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(builder: (_) => EditChannelScreen(row)),
+              ),
+              child: const Text('Edit'),
+            ),
+        ],
+      ),
       body: ListView(
         padding: const .symmetric(vertical: 16),
         children: [
@@ -342,7 +356,20 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               ),
             ),
           const Divider(),
-          _MuteTile(row),
+          _Setting(
+            title: 'Favorite',
+            about: 'Shown in Favorites on Home.',
+            icon: LucideIcons.star,
+            value: row.favorite,
+            onChanged: (on) => rust.favoriteChannel(channelId: row.id, favorite: on),
+          ),
+          _Setting(
+            title: 'Mute',
+            about: 'Only mentions show as unread.',
+            icon: LucideIcons.bellOff,
+            value: row.muted,
+            onChanged: (on) => rust.muteChannel(channelId: row.id, mute: on),
+          ),
           if (row.kind case .public || .private)
             ListTile(
               minTileHeight: 52,
@@ -372,45 +399,142 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
   }
 }
 
-/// Whether a channel is muted. It changes at the touch, and back when the
-/// server does not take it.
-class const _MuteTile(final ChannelRow channel) extends StatefulWidget {
+/// A setting of a channel that is on or off. It changes at the touch, and back
+/// when the server does not take it or does not answer.
+class const _Setting({
+  required final String title,
+  required final String about,
+  required final IconData icon,
+  required final bool value,
+  required final ValueChanged<bool> onChanged,
+}) extends StatefulWidget {
   @override
-  State<_MuteTile> createState() => _MuteTileState();
+  State<_Setting> createState() => _SettingState();
 }
 
-class _MuteTileState extends State<_MuteTile> {
+class _SettingState extends State<_Setting> {
   bool? _asked;
+  Timer? _unanswered;
   late final StreamSubscription<String> _failures;
 
   @override
   void initState() {
     super.initState();
-    _failures = Core.read(context).failures.stream.listen((_) => setState(() => _asked = null));
+    _failures = Core.read(context).failures.stream.listen((_) => _goBack());
   }
 
   @override
-  void didUpdateWidget(_MuteTile old) {
+  void didUpdateWidget(_Setting old) {
     super.didUpdateWidget(old);
-    if (widget.channel.muted == _asked) _asked = null;
+    if (widget.value == _asked) _settle();
+  }
+
+  @override
+  void dispose() {
+    _unanswered?.cancel();
+    _failures.cancel();
+    super.dispose();
+  }
+
+  void _settle() {
+    _unanswered?.cancel();
+    _asked = null;
+  }
+
+  void _goBack() => setState(_settle);
+
+  void _change(bool value) {
+    widget.onChanged(value);
+    _unanswered?.cancel();
+    _unanswered = Timer(const Duration(seconds: 10), _goBack);
+    setState(() => _asked = value);
+  }
+
+  @override
+  Widget build(BuildContext context) => SwitchListTile.adaptive(
+    value: _asked ?? widget.value,
+    onChanged: _change,
+    secondary: Icon(widget.icon, size: 20),
+    title: Text(widget.title),
+    subtitle: Text(widget.about),
+  );
+}
+
+/// Changes a channel's name and what it is for.
+class const EditChannelScreen(final ChannelRow channel, {super.key}) extends StatefulWidget {
+  @override
+  State<EditChannelScreen> createState() => _EditChannelScreenState();
+}
+
+class _EditChannelScreenState extends State<EditChannelScreen> {
+  late final _name = TextEditingController(text: widget.channel.name);
+  late final _purpose = TextEditingController(text: widget.channel.purpose);
+  late final StreamSubscription<String> _failures;
+  bool _saving = false;
+
+  bool _is(ChannelRow row) => row.name == _name.text.trim() && row.purpose == _purpose.text.trim();
+
+  @override
+  void initState() {
+    super.initState();
+    final core = Core.read(context);
+    _failures = core.failures.stream.listen((_) {
+      setState(() => _saving = false);
+      core.look();
+    });
   }
 
   @override
   void dispose() {
     _failures.cancel();
+    _name.dispose();
+    _purpose.dispose();
     super.dispose();
   }
 
+  Future<void> _save() async {
+    final core = Core.read(context);
+    bool saved() => _is(core.latest(widget.channel));
+    if (!saved()) {
+      unawaited(
+        rust.changeChannel(channelId: widget.channel.id, name: _name.text, purpose: _purpose.text),
+      );
+      setState(() => _saving = true);
+      await core.until(() => !mounted || !_saving || saved(), const Duration(seconds: 30));
+      if (!mounted) return;
+      if (!_saving || !saved()) {
+        setState(() => _saving = false);
+        return;
+      }
+    }
+    Navigator.pop(context);
+  }
+
   @override
-  Widget build(BuildContext context) => SwitchListTile.adaptive(
-    value: _asked ?? widget.channel.muted,
-    onChanged: (mute) {
-      rust.muteChannel(channelId: widget.channel.id, mute: mute);
-      setState(() => _asked = mute);
-    },
-    secondary: const Icon(LucideIcons.bellOff, size: 20),
-    title: const Text('Mute'),
-    subtitle: const Text('Only mentions show as unread.'),
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      titleSpacing: 0,
+      title: const Text('Edit channel'),
+      bottom: const BarLine(),
+      actions: [
+        ListenableBuilder(
+          listenable: _name,
+          builder: (context, _) => TextButton(
+            onPressed: _saving || _name.text.trim().isEmpty ? null : _save,
+            child: const Text('Save'),
+          ),
+        ),
+      ],
+    ),
+    body: ListView(
+      keyboardDismissBehavior: .onDrag,
+      padding: const .all(16),
+      children: [
+        LabeledField(label: 'Name', controller: _name, words: true, action: .next),
+        const SizedBox(height: 16),
+        LabeledField(label: 'Purpose (optional)', controller: _purpose, action: .done),
+      ],
+    ),
   );
 }
 

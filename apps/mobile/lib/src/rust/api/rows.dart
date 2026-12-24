@@ -267,6 +267,9 @@ class ChannelRow {
   /// The user can leave it. Everyone stays in the team's first channel.
   final bool canLeave;
 
+  /// It is in the user's Favorites.
+  final bool favorite;
+
   const ChannelRow({
     required this.id,
     required this.kind,
@@ -282,6 +285,7 @@ class ChannelRow {
     required this.members,
     required this.purpose,
     required this.canLeave,
+    required this.favorite,
   });
 
   static Future<ChannelRow> default_() =>
@@ -302,7 +306,8 @@ class ChannelRow {
       preview.hashCode ^
       members.hashCode ^
       purpose.hashCode ^
-      canLeave.hashCode;
+      canLeave.hashCode ^
+      favorite.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -322,7 +327,8 @@ class ChannelRow {
           preview == other.preview &&
           members == other.members &&
           purpose == other.purpose &&
-          canLeave == other.canLeave;
+          canLeave == other.canLeave &&
+          favorite == other.favorite;
 }
 
 /// One of the user's categories, such as Favorites.
