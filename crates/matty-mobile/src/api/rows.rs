@@ -13,8 +13,11 @@ pub enum CoreEvent {
         teams: Vec<TeamTab>,
         /// The open team.
         team_id: String,
-        /// Its channels and direct messages, in the user's own order.
+        /// Its channels, in the user's own order, without the Direct Messages
+        /// category: `messages` has those.
         sections: Vec<ChannelSection>,
+        /// Every direct and group message, newest first.
+        messages: Vec<ChannelRow>,
     },
     /// An open channel's messages, oldest first, without replies.
     Channel {
@@ -146,14 +149,23 @@ pub struct PostRow {
     pub sending: bool,
     /// Mattermost wrote it, such as "Ada joined the channel".
     pub system: bool,
+    /// The user saved it.
+    pub saved: bool,
     /// The text.
     pub blocks: Vec<RichBlock>,
+    /// The text as it was written, in Markdown, to copy.
+    pub source: String,
     /// Reactions, in the order they were first used.
     pub reactions: Vec<ReactionChip>,
     /// Attached images. `load_image` fetches one.
     pub images: Vec<ImageTile>,
+    /// It also has other files or an integration's cards, which the rows do
+    /// not carry yet.
+    pub has_more: bool,
     /// How many replies its thread has.
     pub replies: i32,
+    /// When the newest of them was written, in milliseconds since 1970, or 0.
+    pub last_reply_at: i64,
 }
 
 /// One paragraph-like part of a message.

@@ -70,7 +70,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -53353116;
+  int get rustContentHash => 1606275176;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -104,6 +104,11 @@ abstract class RustLibApi extends BaseApi {
     required String channelId,
     required String rootId,
     required String message,
+  });
+
+  Future<void> crateApiActionsSetSaved({
+    required String postId,
+    required bool saved,
   });
 
   Future<void> crateApiActionsShowTeam({required String teamId});
@@ -415,6 +420,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiActionsSetSaved({
+    required String postId,
+    required bool saved,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(postId, serializer);
+          sse_encode_bool(saved, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiActionsSetSavedConstMeta,
+        argValues: [postId, saved],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiActionsSetSavedConstMeta => const TaskConstMeta(
+    debugName: "set_saved",
+    argNames: ["postId", "saved"],
+  );
+
+  @override
   Future<void> crateApiActionsShowTeam({required String teamId}) {
     return handler.executeNormal(
       NormalTask(
@@ -424,7 +463,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 12,
             port: port_,
           );
         },
@@ -451,7 +490,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 13,
             port: port_,
           );
         },
@@ -483,7 +522,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 14,
             port: port_,
           );
         },
@@ -581,6 +620,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           teams: dco_decode_list_team_tab(raw[2]),
           teamId: dco_decode_String(raw[3]),
           sections: dco_decode_list_channel_section(raw[4]),
+          messages: dco_decode_list_channel_row(raw[5]),
         );
       case 1:
         return CoreEvent_Channel(
@@ -727,8 +767,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PostRow dco_decode_post_row(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 14)
-      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    if (arr.length != 18)
+      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
     return PostRow(
       id: dco_decode_String(arr[0]),
       userId: dco_decode_String(arr[1]),
@@ -740,10 +780,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       edited: dco_decode_bool(arr[7]),
       sending: dco_decode_bool(arr[8]),
       system: dco_decode_bool(arr[9]),
-      blocks: dco_decode_list_rich_block(arr[10]),
-      reactions: dco_decode_list_reaction_chip(arr[11]),
-      images: dco_decode_list_image_tile(arr[12]),
-      replies: dco_decode_i_32(arr[13]),
+      saved: dco_decode_bool(arr[10]),
+      blocks: dco_decode_list_rich_block(arr[11]),
+      source: dco_decode_String(arr[12]),
+      reactions: dco_decode_list_reaction_chip(arr[13]),
+      images: dco_decode_list_image_tile(arr[14]),
+      hasMore: dco_decode_bool(arr[15]),
+      replies: dco_decode_i_32(arr[16]),
+      lastReplyAt: dco_decode_i_64(arr[17]),
     );
   }
 
@@ -924,11 +968,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_teams = sse_decode_list_team_tab(deserializer);
         var var_teamId = sse_decode_String(deserializer);
         var var_sections = sse_decode_list_channel_section(deserializer);
+        var var_messages = sse_decode_list_channel_row(deserializer);
         return CoreEvent_Home(
           me: var_me,
           teams: var_teams,
           teamId: var_teamId,
           sections: var_sections,
+          messages: var_messages,
         );
       case 1:
         var var_id = sse_decode_String(deserializer);
@@ -1146,10 +1192,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_edited = sse_decode_bool(deserializer);
     var var_sending = sse_decode_bool(deserializer);
     var var_system = sse_decode_bool(deserializer);
+    var var_saved = sse_decode_bool(deserializer);
     var var_blocks = sse_decode_list_rich_block(deserializer);
+    var var_source = sse_decode_String(deserializer);
     var var_reactions = sse_decode_list_reaction_chip(deserializer);
     var var_images = sse_decode_list_image_tile(deserializer);
+    var var_hasMore = sse_decode_bool(deserializer);
     var var_replies = sse_decode_i_32(deserializer);
+    var var_lastReplyAt = sse_decode_i_64(deserializer);
     return PostRow(
       id: var_id,
       userId: var_userId,
@@ -1161,10 +1211,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       edited: var_edited,
       sending: var_sending,
       system: var_system,
+      saved: var_saved,
       blocks: var_blocks,
+      source: var_source,
       reactions: var_reactions,
       images: var_images,
+      hasMore: var_hasMore,
       replies: var_replies,
+      lastReplyAt: var_lastReplyAt,
     );
   }
 
@@ -1358,12 +1412,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         teams: final teams,
         teamId: final teamId,
         sections: final sections,
+        messages: final messages,
       ):
         sse_encode_i_32(0, serializer);
         sse_encode_box_autoadd_person(me, serializer);
         sse_encode_list_team_tab(teams, serializer);
         sse_encode_String(teamId, serializer);
         sse_encode_list_channel_section(sections, serializer);
+        sse_encode_list_channel_row(messages, serializer);
       case CoreEvent_Channel(id: final id, posts: final posts):
         sse_encode_i_32(1, serializer);
         sse_encode_String(id, serializer);
@@ -1557,10 +1613,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.edited, serializer);
     sse_encode_bool(self.sending, serializer);
     sse_encode_bool(self.system, serializer);
+    sse_encode_bool(self.saved, serializer);
     sse_encode_list_rich_block(self.blocks, serializer);
+    sse_encode_String(self.source, serializer);
     sse_encode_list_reaction_chip(self.reactions, serializer);
     sse_encode_list_image_tile(self.images, serializer);
+    sse_encode_bool(self.hasMore, serializer);
     sse_encode_i_32(self.replies, serializer);
+    sse_encode_i_64(self.lastReplyAt, serializer);
   }
 
   @protected

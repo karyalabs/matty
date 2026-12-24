@@ -72,6 +72,7 @@ fn open(
             threads: HashMap::new(),
             read_until: HashMap::new(),
             custom_emoji: HashMap::new(),
+            saved: HashSet::new(),
             avatars_asked: HashSet::new(),
         }),
         sync,
@@ -170,6 +171,8 @@ struct State {
     read_until: HashMap<String, i64>,
     /// Custom emoji names by id.
     custom_emoji: HashMap<String, String>,
+    /// Ids of the messages the user saved.
+    saved: HashSet<String>,
     avatars_asked: HashSet<String>,
 }
 
@@ -188,6 +191,7 @@ impl State {
         let mut events = Vec::new();
         let mut home = false;
         let mut names = false;
+        let mut saved = false;
         let mut channels = HashSet::new();
         let mut threads = HashSet::new();
         for change in burst {
@@ -229,6 +233,10 @@ impl State {
                     }
                     names = true;
                 }
+                ChangeSet::Saved(ids) => {
+                    self.saved = ids.iter().cloned().collect();
+                    saved = true;
+                }
                 ChangeSet::Posts { channel_id, posts } => {
                     self.posts.insert(channel_id.clone(), posts);
                     channels.insert(channel_id);
@@ -264,6 +272,8 @@ impl State {
         if names {
             // A name or an emoji can be anywhere.
             home = true;
+        }
+        if names || saved {
             channels = self.posts.keys().cloned().collect();
             threads = self.threads.keys().cloned().collect();
         }
@@ -312,8 +322,16 @@ impl State {
         }
         let mut seen = HashSet::new();
         listed.retain(|s| !s.channels.is_empty() && seen.insert(s.id.clone()));
+        let mut messages: Vec<ChannelRow> = listed
+            .iter()
+            .flat_map(|section| &section.channels)
+            .filter(|channel| matches!(channel.kind.as_str(), "D" | "G"))
+            .map(|channel| self.channel_row(channel))
+            .collect();
+        messages.sort_by_key(|row| std::cmp::Reverse(row.last_post_at));
         let sections = listed
             .iter()
+            .filter(|section| section.kind != "direct_messages")
             .map(|section| ChannelSection {
                 id: section.id.clone(),
                 title: section.display_name.clone(),
@@ -329,6 +347,7 @@ impl State {
             teams: self.teams.clone(),
             team_id: self.team.clone(),
             sections,
+            messages,
         }
     }
 
@@ -386,6 +405,8 @@ impl State {
                 edited: post.edit_at != 0,
                 sending: post.id == post.pending_post_id,
                 system,
+                saved: self.saved.contains(&post.id),
+                source: post.message.clone(),
                 blocks: text::blocks(&post.message, &self.me.username, &|name| {
                     self.is_custom_emoji(name)
                 }),
@@ -402,7 +423,18 @@ impl State {
                         height: file.height as i32,
                     })
                     .collect(),
+                has_more: post
+                    .metadata
+                    .files
+                    .iter()
+                    .any(|file| !file.mime_type.starts_with("image/"))
+                    || post
+                        .props
+                        .get("attachments")
+                        .and_then(|cards| cards.as_array())
+                        .is_some_and(|cards| !cards.is_empty()),
                 replies: post.reply_count as i32,
+                last_reply_at: post.last_reply_at,
             });
         }
         rows

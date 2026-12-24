@@ -132,10 +132,10 @@ return image(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( Person me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections)?  home,TResult Function( String id,  List<PostRow> posts)?  channel,TResult Function( String rootId,  List<PostRow> posts)?  thread,TResult Function( String userId,  Uint8List bytes)?  avatar,TResult Function( String name,  Uint8List bytes)?  customEmoji,TResult Function( String fileId,  Uint8List bytes)?  image,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( Person me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)?  home,TResult Function( String id,  List<PostRow> posts)?  channel,TResult Function( String rootId,  List<PostRow> posts)?  thread,TResult Function( String userId,  Uint8List bytes)?  avatar,TResult Function( String name,  Uint8List bytes)?  customEmoji,TResult Function( String fileId,  Uint8List bytes)?  image,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case CoreEvent_Home() when home != null:
-return home(_that.me,_that.teams,_that.teamId,_that.sections);case CoreEvent_Channel() when channel != null:
+return home(_that.me,_that.teams,_that.teamId,_that.sections,_that.messages);case CoreEvent_Channel() when channel != null:
 return channel(_that.id,_that.posts);case CoreEvent_Thread() when thread != null:
 return thread(_that.rootId,_that.posts);case CoreEvent_Avatar() when avatar != null:
 return avatar(_that.userId,_that.bytes);case CoreEvent_CustomEmoji() when customEmoji != null:
@@ -158,10 +158,10 @@ return image(_that.fileId,_that.bytes);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( Person me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections)  home,required TResult Function( String id,  List<PostRow> posts)  channel,required TResult Function( String rootId,  List<PostRow> posts)  thread,required TResult Function( String userId,  Uint8List bytes)  avatar,required TResult Function( String name,  Uint8List bytes)  customEmoji,required TResult Function( String fileId,  Uint8List bytes)  image,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( Person me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)  home,required TResult Function( String id,  List<PostRow> posts)  channel,required TResult Function( String rootId,  List<PostRow> posts)  thread,required TResult Function( String userId,  Uint8List bytes)  avatar,required TResult Function( String name,  Uint8List bytes)  customEmoji,required TResult Function( String fileId,  Uint8List bytes)  image,}) {final _that = this;
 switch (_that) {
 case CoreEvent_Home():
-return home(_that.me,_that.teams,_that.teamId,_that.sections);case CoreEvent_Channel():
+return home(_that.me,_that.teams,_that.teamId,_that.sections,_that.messages);case CoreEvent_Channel():
 return channel(_that.id,_that.posts);case CoreEvent_Thread():
 return thread(_that.rootId,_that.posts);case CoreEvent_Avatar():
 return avatar(_that.userId,_that.bytes);case CoreEvent_CustomEmoji():
@@ -180,10 +180,10 @@ return image(_that.fileId,_that.bytes);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( Person me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections)?  home,TResult? Function( String id,  List<PostRow> posts)?  channel,TResult? Function( String rootId,  List<PostRow> posts)?  thread,TResult? Function( String userId,  Uint8List bytes)?  avatar,TResult? Function( String name,  Uint8List bytes)?  customEmoji,TResult? Function( String fileId,  Uint8List bytes)?  image,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( Person me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages)?  home,TResult? Function( String id,  List<PostRow> posts)?  channel,TResult? Function( String rootId,  List<PostRow> posts)?  thread,TResult? Function( String userId,  Uint8List bytes)?  avatar,TResult? Function( String name,  Uint8List bytes)?  customEmoji,TResult? Function( String fileId,  Uint8List bytes)?  image,}) {final _that = this;
 switch (_that) {
 case CoreEvent_Home() when home != null:
-return home(_that.me,_that.teams,_that.teamId,_that.sections);case CoreEvent_Channel() when channel != null:
+return home(_that.me,_that.teams,_that.teamId,_that.sections,_that.messages);case CoreEvent_Channel() when channel != null:
 return channel(_that.id,_that.posts);case CoreEvent_Thread() when thread != null:
 return thread(_that.rootId,_that.posts);case CoreEvent_Avatar() when avatar != null:
 return avatar(_that.userId,_that.bytes);case CoreEvent_CustomEmoji() when customEmoji != null:
@@ -200,7 +200,7 @@ return image(_that.fileId,_that.bytes);case _:
 
 
 class CoreEvent_Home extends CoreEvent {
-  const CoreEvent_Home({required this.me, required  List<TeamTab> teams, required this.teamId, required  List<ChannelSection> sections}): _teams = teams,_sections = sections,super._();
+  const CoreEvent_Home({required this.me, required  List<TeamTab> teams, required this.teamId, required  List<ChannelSection> sections, required  List<ChannelRow> messages}): _teams = teams,_sections = sections,_messages = messages,super._();
   
 
 /// The signed-in user.
@@ -216,13 +216,24 @@ class CoreEvent_Home extends CoreEvent {
 
 /// The open team.
  final  String teamId;
-/// Its channels and direct messages, in the user's own order.
+/// Its channels, in the user's own order, without the Direct Messages
+/// category: `messages` has those.
  final  List<ChannelSection> _sections;
-/// Its channels and direct messages, in the user's own order.
+/// Its channels, in the user's own order, without the Direct Messages
+/// category: `messages` has those.
  List<ChannelSection> get sections {
   if (_sections is EqualUnmodifiableListView) return _sections;
   // ignore: implicit_dynamic_type
   return EqualUnmodifiableListView(_sections);
+}
+
+/// Every direct and group message, newest first.
+ final  List<ChannelRow> _messages;
+/// Every direct and group message, newest first.
+ List<ChannelRow> get messages {
+  if (_messages is EqualUnmodifiableListView) return _messages;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_messages);
 }
 
 
@@ -236,18 +247,18 @@ $CoreEvent_HomeCopyWith<CoreEvent_Home> get copyWith => _$CoreEvent_HomeCopyWith
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Home&&(identical(other.me, me) || other.me == me)&&const DeepCollectionEquality().equals(other.teams, _teams)&&(identical(other.teamId, teamId) || other.teamId == teamId)&&const DeepCollectionEquality().equals(other.sections, _sections));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Home&&(identical(other.me, me) || other.me == me)&&const DeepCollectionEquality().equals(other.teams, _teams)&&(identical(other.teamId, teamId) || other.teamId == teamId)&&const DeepCollectionEquality().equals(other.sections, _sections)&&const DeepCollectionEquality().equals(other.messages, _messages));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,me,const DeepCollectionEquality().hash(_teams),teamId,const DeepCollectionEquality().hash(_sections));
+    return Object.hash(runtimeType,me,const DeepCollectionEquality().hash(_teams),teamId,const DeepCollectionEquality().hash(_sections),const DeepCollectionEquality().hash(_messages));
 }
 
 @override
 String toString() {
-    return 'CoreEvent.home(me: $me, teams: $teams, teamId: $teamId, sections: $sections)';
+    return 'CoreEvent.home(me: $me, teams: $teams, teamId: $teamId, sections: $sections, messages: $messages)';
 }
 
 
@@ -258,7 +269,7 @@ abstract mixin class $CoreEvent_HomeCopyWith<$Res> implements $CoreEventCopyWith
   factory $CoreEvent_HomeCopyWith(CoreEvent_Home value, $Res Function(CoreEvent_Home) _then) = _$CoreEvent_HomeCopyWithImpl;
 @useResult
 $Res call({
- Person me, List<TeamTab> teams, String teamId, List<ChannelSection> sections
+ Person me, List<TeamTab> teams, String teamId, List<ChannelSection> sections, List<ChannelRow> messages
 });
 
 
@@ -275,13 +286,14 @@ class _$CoreEvent_HomeCopyWithImpl<$Res>
 
 /// Create a copy of CoreEvent
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? me = null,Object? teams = null,Object? teamId = null,Object? sections = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? me = null,Object? teams = null,Object? teamId = null,Object? sections = null,Object? messages = null,}) {
   return _then(CoreEvent_Home(
 me: null == me ? _self.me : me // ignore: cast_nullable_to_non_nullable
 as Person,teams: null == teams ? _self._teams : teams // ignore: cast_nullable_to_non_nullable
 as List<TeamTab>,teamId: null == teamId ? _self.teamId : teamId // ignore: cast_nullable_to_non_nullable
 as String,sections: null == sections ? _self._sections : sections // ignore: cast_nullable_to_non_nullable
-as List<ChannelSection>,
+as List<ChannelSection>,messages: null == messages ? _self._messages : messages // ignore: cast_nullable_to_non_nullable
+as List<ChannelRow>,
   ));
 }
 

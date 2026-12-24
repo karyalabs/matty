@@ -4,9 +4,22 @@ Matty's iPhone and Android apps are one **Flutter** app over the same Rust core
 as the desktop app (Arya's decision, 23 December 2026). Flutter only draws.
 Everything that knows Mattermost stays in Rust, and has its tests there.
 
-What is in the repository is a **skeleton**: the bridge between the two works,
-and `apps/mobile/lib/placeholder.dart` shows it with two bare screens over the
-demo workspace. It has no design yet.
+It opens the demo workspace: Home, direct messages, channels, threads and the
+menu a held message opens. It cannot sign in to a server yet.
+
+## Design
+
+Plain and standard on purpose (Arya's decision, 24 December 2026): it should
+look like the chat apps people already know, and need no learning.
+
+- Four tabs: Home, Messages, Activity and You. A channel or a thread covers
+  them.
+- The phone's own font, white or dark grey, and one blue for what can be
+  tapped. Red is only for mentions and the "New messages" line.
+- Colors and text sizes are in `lib/theme.dart`. Screens take them from
+  `ColorScheme.of(context)` and `TextTheme.of(context)`.
+- Everything that can be tapped is about 44 points high, and every screen has
+  to fit text at twice the size (`test/app_test.dart` checks).
 
 ## Run it
 
@@ -33,7 +46,7 @@ over and opens the demo workspace again.
 ## How the pieces fit
 
 ```
-apps/mobile/lib            Flutter screens
+apps/mobile/lib            Flutter screens: home, conversation, message
 apps/mobile/lib/core.dart  the latest of everything Rust sent
 apps/mobile/lib/src/rust   generated Dart: never edit it
         |
@@ -80,8 +93,8 @@ Each event is a whole list of rows, ready to draw, that replaces the last one:
 4. Every widget that called `Core.of(context)` is built again.
 
 So a screen asks for what it needs when it opens, reads the rows from `Core`,
-and asks Rust to stop when it closes. `PlaceholderChannel` is a complete
-example.
+and asks Rust to stop when it closes. `Conversation` in
+`lib/conversation.dart` is a complete example.
 
 **A Rust `struct` becomes a Dart class, and an `enum` with data becomes a
 sealed class,** so Dart's `switch` tells you when you missed a case. `Vec<u8>`
@@ -124,7 +137,7 @@ Rules:
 | --- | --- |
 | Teams, sections, channels, direct messages, with unread and mention counts | Signing in to a real server: only the demo workspace opens |
 | Messages as formatted blocks, the "New messages" line, older messages | Message previews in the channel list, presence, typing |
-| Threads, sending, reactions | Editing and deleting, drafts, uploads |
+| Threads, sending, reactions, saving a message | Editing and deleting, drafts, uploads, the list of threads |
 | Profile pictures, custom emoji, attached images | Other files, link previews, cards from integrations |
 | | Search, notifications, settings, translations |
 

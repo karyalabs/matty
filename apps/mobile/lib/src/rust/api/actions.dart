@@ -58,6 +58,10 @@ Future<void> toggleReaction({required String postId, required String name}) =>
       name: name,
     );
 
+/// Saves a message for later, or takes it off the saved ones.
+Future<void> setSaved({required String postId, required bool saved}) =>
+    RustLib.instance.api.crateApiActionsSetSaved(postId: postId, saved: saved);
+
 /// Loads an attached image, which arrives as `CoreEvent::Image`.
 Future<void> loadImage({required String fileId}) =>
     RustLib.instance.api.crateApiActionsLoadImage(fileId: fileId);

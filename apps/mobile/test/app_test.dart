@@ -1,0 +1,131 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:matty/conversation.dart';
+import 'package:matty/core.dart';
+import 'package:matty/home.dart';
+import 'package:matty/main.dart';
+import 'package:matty/message.dart';
+import 'package:matty/src/rust/api/rows.dart';
+
+import 'rust.dart';
+
+/// The whole app over the real Rust library and the demo workspace.
+void main() {
+  setUpAll(loadRust);
+
+  late MattyCore core;
+
+  /// Rust answers on its own threads, so give them real time.
+  Future<void> waitFor(WidgetTester tester, bool Function() ready) async {
+    for (var tries = 0; !ready() && tries < 200; tries++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    expect(ready(), isTrue);
+  }
+
+  Future<void> open(WidgetTester tester) async {
+    core = MattyCore();
+    addTearDown(core.dispose);
+    await tester.runAsync(() async => core.openDemo());
+    await tester.pumpWidget(Core(core: core, child: const MattyApp()));
+    await waitFor(tester, () => core.sections.isNotEmpty && core.teams.isNotEmpty);
+  }
+
+  ChannelRow channel(String name) =>
+      core.sections.expand((s) => s.channels).firstWhere((c) => c.name == name);
+
+  Future<void> openChannel(WidgetTester tester, String name) async {
+    await tester.enterText(find.byType(TextField), name);
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ChannelTile, name));
+    await tester.pumpAndSettle();
+    final id = channel(name).id;
+    await waitFor(tester, () => core.channels[id]?.isNotEmpty ?? false);
+    await tester.pump();
+  }
+
+  testWidgets('a channel opens and takes a message', (tester) async {
+    await open(tester);
+    await openChannel(tester, 'Launch v2');
+    final send = find.widgetWithIcon(IconButton, Icons.arrow_upward);
+    expect(tester.widget<IconButton>(send).onPressed, isNull);
+
+    await tester.enterText(find.byType(TextField), 'Hello from Dart :tada:');
+    await tester.pump();
+    await tester.tap(send);
+    await waitFor(
+      tester,
+      () => find.text('Hello from Dart 🎉', findRichText: true).evaluate().isNotEmpty,
+    );
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, isEmpty);
+  });
+
+  testWidgets('closing a category hides what is read and keeps what is not', (tester) async {
+    await open(tester);
+    final section = core.sections.firstWhere(
+      (s) => s.channels.any((c) => c.unread) && s.channels.any((c) => !c.unread && c.mentions == 0),
+    );
+    final unread = section.channels.where((c) => c.unread || c.mentions > 0).length;
+    int shown() => tester
+        .widgetList<ChannelTile>(find.byType(ChannelTile, skipOffstage: false))
+        .where((tile) => section.channels.any((c) => c.id == tile.row.id))
+        .length;
+
+    final header = find.widgetWithText(SectionHeader, section.title);
+    await tester.scrollUntilVisible(header, 100, scrollable: find.byType(Scrollable).first);
+    await tester.tap(header);
+    await tester.pumpAndSettle();
+    expect(shown(), unread);
+  });
+
+  testWidgets('holding a message saves it and opens its thread', (tester) async {
+    await open(tester);
+    await openChannel(tester, 'Launch v2');
+    final message = find.byType(Message).first;
+    final id = tester.widget<Message>(message).post.id;
+
+    await tester.longPress(message);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save message'));
+    await tester.pumpAndSettle();
+    await waitFor(
+      tester,
+      () => core.channels[channel('Launch v2').id]!.firstWhere((p) => p.id == id).saved,
+    );
+
+    await tester.longPress(message);
+    await tester.pumpAndSettle();
+    expect(find.text('Remove from saved'), findsOneWidget);
+    await tester.tap(find.text('Reply in thread'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Thread'), findsOneWidget);
+    await waitFor(tester, () => core.threads[id]?.isNotEmpty ?? false);
+    expect(find.byType(Conversation), findsOneWidget);
+  });
+
+  testWidgets('every screen fits large text on a small phone, light and dark', (tester) async {
+    tester.view
+      ..physicalSize = const Size(320, 568)
+      ..devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    for (final brightness in Brightness.values) {
+      tester.platformDispatcher.platformBrightnessTestValue = brightness;
+      await open(tester);
+      for (final tab in ['Messages', 'Activity', 'You', 'Home']) {
+        await tester.tap(find.widgetWithText(NavigationDestination, tab));
+        await tester.pumpAndSettle();
+      }
+      for (final name in ['Formatting Tour', 'Launch v2']) {
+        await openChannel(tester, name);
+        await tester.fling(find.byType(ListView).last, const Offset(0, 3000), 3000);
+        await tester.pumpAndSettle();
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+}

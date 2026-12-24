@@ -134,8 +134,12 @@ sealed class CoreEvent with _$CoreEvent {
     /// The open team.
     required String teamId,
 
-    /// Its channels and direct messages, in the user's own order.
+    /// Its channels, in the user's own order, without the Direct Messages
+    /// category: `messages` has those.
     required List<ChannelSection> sections,
+
+    /// Every direct and group message, newest first.
+    required List<ChannelRow> messages,
   }) = CoreEvent_Home;
 
   /// An open channel's messages, oldest first, without replies.
@@ -282,8 +286,14 @@ class PostRow {
   /// Mattermost wrote it, such as "Ada joined the channel".
   final bool system;
 
+  /// The user saved it.
+  final bool saved;
+
   /// The text.
   final List<RichBlock> blocks;
+
+  /// The text as it was written, in Markdown, to copy.
+  final String source;
 
   /// Reactions, in the order they were first used.
   final List<ReactionChip> reactions;
@@ -291,8 +301,15 @@ class PostRow {
   /// Attached images. `load_image` fetches one.
   final List<ImageTile> images;
 
+  /// It also has other files or an integration's cards, which the rows do
+  /// not carry yet.
+  final bool hasMore;
+
   /// How many replies its thread has.
   final int replies;
+
+  /// When the newest of them was written, in milliseconds since 1970, or 0.
+  final PlatformInt64 lastReplyAt;
 
   const PostRow({
     required this.id,
@@ -305,10 +322,14 @@ class PostRow {
     required this.edited,
     required this.sending,
     required this.system,
+    required this.saved,
     required this.blocks,
+    required this.source,
     required this.reactions,
     required this.images,
+    required this.hasMore,
     required this.replies,
+    required this.lastReplyAt,
   });
 
   @override
@@ -323,10 +344,14 @@ class PostRow {
       edited.hashCode ^
       sending.hashCode ^
       system.hashCode ^
+      saved.hashCode ^
       blocks.hashCode ^
+      source.hashCode ^
       reactions.hashCode ^
       images.hashCode ^
-      replies.hashCode;
+      hasMore.hashCode ^
+      replies.hashCode ^
+      lastReplyAt.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -343,10 +368,14 @@ class PostRow {
           edited == other.edited &&
           sending == other.sending &&
           system == other.system &&
+          saved == other.saved &&
           blocks == other.blocks &&
+          source == other.source &&
           reactions == other.reactions &&
           images == other.images &&
-          replies == other.replies;
+          hasMore == other.hasMore &&
+          replies == other.replies &&
+          lastReplyAt == other.lastReplyAt;
 }
 
 /// One emoji under a message and how many people used it.

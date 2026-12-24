@@ -75,7 +75,6 @@ fn plain(post: &PostRow) -> String {
 fn a_channel_opens_and_takes_a_message() {
     let app = App::open();
     let channels = app.channels();
-    assert!(channels.iter().any(|c| c.kind == ChannelKind::Direct));
     let channel = channels
         .iter()
         .find(|c| c.kind == ChannelKind::Public)
@@ -101,6 +100,40 @@ fn a_channel_opens_and_takes_a_message() {
         panic!("a paragraph, got {:?}", sent.blocks);
     };
     assert!(spans.iter().any(|span| span.bold && span.text == "there"));
+}
+
+#[test]
+fn direct_messages_have_their_own_list() {
+    let app = App::open();
+    let (sections, messages) = app.until(|event| match event {
+        CoreEvent::Home {
+            sections, messages, ..
+        } if !messages.is_empty() => Some((sections, messages)),
+        _ => None,
+    });
+    assert!(sections.iter().all(|s| s.title != "Direct Messages"));
+    let private = |c: &ChannelRow| matches!(c.kind, ChannelKind::Direct | ChannelKind::Group);
+    assert!(messages.iter().all(private));
+    assert!(messages.is_sorted_by_key(|c| std::cmp::Reverse(c.last_post_at)));
+}
+
+#[test]
+fn a_message_is_saved_and_unsaved() {
+    let app = App::open();
+    let channel = app.channels()[0].id.clone();
+    actions::open_channel(channel.clone());
+    let post = app
+        .posts(&channel, |posts| !posts.is_empty())
+        .pop()
+        .unwrap();
+    actions::set_saved(post.id.clone(), true);
+    app.posts(&channel, |posts| {
+        posts.iter().any(|p| p.id == post.id && p.saved)
+    });
+    actions::set_saved(post.id.clone(), false);
+    app.posts(&channel, |posts| {
+        posts.iter().any(|p| p.id == post.id && !p.saved)
+    });
 }
 
 #[test]
@@ -157,4 +190,33 @@ fn the_toolchain_is_the_repositorys() {
         channel(include_str!("../rust-toolchain.toml")),
         channel(include_str!("../../../rust-toolchain.toml"))
     );
+}
+
+#[test]
+fn a_message_says_when_it_has_more_than_the_rows_carry() {
+    let app = App::open();
+    let tour = app
+        .channels()
+        .into_iter()
+        .find(|c| c.name == "Formatting Tour")
+        .unwrap()
+        .id;
+    actions::open_channel(tour.clone());
+    let posts = app.posts(&tour, |posts| !posts.is_empty());
+    assert!(posts.iter().any(|p| p.has_more));
+    // Nothing is drawn as an empty message.
+    assert!(
+        posts
+            .iter()
+            .all(|p| p.has_more || !p.blocks.is_empty() || !p.images.is_empty())
+    );
+}
+
+#[test]
+fn custom_emoji_arrive_with_their_pictures() {
+    let app = App::open();
+    app.until(|event| match event {
+        CoreEvent::CustomEmoji { name, bytes } if name == "shipit" && !bytes.is_empty() => Some(()),
+        _ => None,
+    });
 }

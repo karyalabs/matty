@@ -1153,6 +1153,7 @@ impl Engine {
                 }
                 Command::ShowCache => {
                     dirty.all_teams = true;
+                    dirty.emoji = true;
                     dirty.saved = true;
                     dirty.unreads = true;
                     dirty.channels.extend(self.open_channels.iter().cloned());

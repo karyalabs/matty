@@ -1,8 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
-import 'placeholder.dart';
+import 'home.dart';
 import 'src/rust/frb_generated.dart';
+import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -10,16 +11,13 @@ Future<void> main() async {
   runApp(Core(core: MattyCore()..openDemo(), child: const MattyApp()));
 }
 
-class MattyApp extends StatelessWidget {
-  const MattyApp({super.key});
-
+class const MattyApp({super.key}) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Matty',
-      theme: ThemeData(brightness: Brightness.light),
-      darkTheme: ThemeData(brightness: Brightness.dark),
-      home: const PlaceholderHome(),
-    );
-  }
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Matty',
+    debugShowCheckedModeBanner: false,
+    theme: mattyTheme(lightColors),
+    darkTheme: mattyTheme(darkColors),
+    home: const Shell(),
+  );
 }

@@ -1,0 +1,40 @@
+import 'package:material_ui/material_ui.dart';
+
+/// Words for a moment given in milliseconds since 1970, in the phone's own
+/// time zone and clock format.
+extension type const Moment(int ms) {
+  DateTime get _local => .fromMillisecondsSinceEpoch(ms);
+
+  bool sameDay(Moment other) => DateUtils.isSameDay(_local, other._local);
+
+  /// 16:10, or 4:10 PM.
+  String time(BuildContext context) => MaterialLocalizations.of(context).formatTimeOfDay(
+    .fromDateTime(_local),
+    alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+  );
+
+  /// Today, Yesterday, or Mon, Dec 21.
+  String day(BuildContext context) => switch (_daysAgo) {
+    0 => 'Today',
+    1 => 'Yesterday',
+    _ => MaterialLocalizations.of(context).formatMediumDate(_local),
+  };
+
+  /// The time today, otherwise the day.
+  String short(BuildContext context) => switch (_daysAgo) {
+    0 => time(context),
+    1 => 'Yesterday',
+    _ => MaterialLocalizations.of(context).formatShortMonthDay(_local),
+  };
+
+  // In UTC, where every day has 24 hours.
+  int get _daysAgo {
+    final now = DateTime.now();
+    final then = _local;
+    return DateTime.utc(
+      now.year,
+      now.month,
+      now.day,
+    ).difference(.utc(then.year, then.month, then.day)).inDays;
+  }
+}

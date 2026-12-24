@@ -78,6 +78,11 @@ pub fn toggle_reaction(post_id: String, name: String) {
     });
 }
 
+/// Saves a message for later, or takes it off the saved ones.
+pub fn set_saved(post_id: String, saved: bool) {
+    session().send(Command::SetSaved { post_id, saved });
+}
+
 /// Loads an attached image, which arrives as `CoreEvent::Image`.
 pub fn load_image(file_id: String) {
     session().send(Command::LoadImage {

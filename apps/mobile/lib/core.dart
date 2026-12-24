@@ -14,6 +14,9 @@ class MattyCore extends ChangeNotifier {
   String teamId = '';
   List<ChannelSection> sections = const [];
 
+  /// Direct and group messages, newest first.
+  List<ChannelRow> messages = const [];
+
   /// Messages of the open channels, by channel id.
   final channels = <String, List<PostRow>>{};
 
@@ -38,6 +41,7 @@ class MattyCore extends ChangeNotifier {
         teams = event.teams;
         teamId = event.teamId;
         sections = event.sections;
+        messages = event.messages;
       case CoreEvent_Channel():
         channels[event.id] = event.posts;
       case CoreEvent_Thread():
@@ -67,8 +71,9 @@ class MattyCore extends ChangeNotifier {
 }
 
 /// Hands [MattyCore] to every screen below it: `Core.of(context)`.
-class Core extends InheritedNotifier<MattyCore> {
-  const Core({super.key, required MattyCore core, required super.child}) : super(notifier: core);
+class const Core({super.key, required MattyCore core, required super.child})
+    extends InheritedNotifier<MattyCore> {
+  this : super(notifier: core);
 
   static MattyCore of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<Core>()!.notifier!;
