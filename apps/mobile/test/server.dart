@@ -233,6 +233,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       'name': switch (id) {
         'dm' => 'ada__cyd',
         'town' => 'town-square',
+        _ when kind == 'D' => 'ada__${id.substring(3)}',
         _ => id,
       },
       'display_name': name,
@@ -573,6 +574,13 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         _channels[id] = (made['type']! as String, made['display_name']! as String);
         _purposes[id] = made['purpose'] as String? ?? '';
         _members[id] = {};
+        return (201, _channel(id));
+      }(),
+      ('POST', ['channels', 'direct']) => () {
+        final other = (body! as List).cast<String>().firstWhere((user) => user != 'ada');
+        final id = other == 'cyd' ? 'dm' : 'dm-$other';
+        _channels[id] = ('D', '');
+        _members[id] = {other};
         return (201, _channel(id));
       }(),
       ('GET', ['channels', final id]) => (200, _channel(id)),

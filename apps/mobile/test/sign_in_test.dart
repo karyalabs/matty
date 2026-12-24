@@ -356,7 +356,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(shows('Message'), isTrue);
     expect(shows('Remove from channel'), isFalse);
-    await tester.tapAt(const Offset(200, 60));
+    await tester.tap(find.text('Message'));
+    await waitFor(tester, () => find.text('Message Bea Ortiz').evaluate().isNotEmpty);
+    await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.pageBack();
     await tester.pumpAndSettle();
