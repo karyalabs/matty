@@ -2991,7 +2991,7 @@ impl Live {
         };
         self.show_listing(Listing::Mentions {
             team_id,
-            terms: mention_terms(&self.prefs.keys),
+            terms: self.prefs.keys.search_terms(),
         });
     }
 
@@ -6355,18 +6355,6 @@ fn search_marks(terms: &str) -> Vec<String> {
         }
     }
     marks
-}
-
-/// The search terms for the user's recent mentions: `@username`, the first
-/// name and keywords, leaving out `@channel`, `@all` and `@here` as the
-/// webapp does.
-fn mention_terms(keys: &MentionKeys) -> String {
-    std::iter::once(format!("@{}", keys.username))
-        .chain(keys.first_name.clone())
-        .chain(keys.keywords.iter().cloned())
-        .chain(keys.groups.iter().map(|group| format!("@{group}")))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// The account to remember after `user` signs in to `server`.
@@ -10049,19 +10037,6 @@ pub(crate) mod tests {
             ["p1", "p2", "p3"]
         );
         assert!(!model.more && !model.loading_more);
-    }
-
-    #[test]
-    fn mention_terms_take_groups_but_leave_out_channel_wide_mentions() {
-        let keys = matty_notify::MentionKeys {
-            username: "ada".into(),
-            first_name: Some("Ada".into()),
-            channel_wide: true,
-            keywords: vec!["deploy".into()],
-            groups: vec!["developers".into()],
-            ..Default::default()
-        };
-        assert_eq!(mention_terms(&keys), "@ada Ada deploy @developers");
     }
 
     #[test]

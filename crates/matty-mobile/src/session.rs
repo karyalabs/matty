@@ -17,6 +17,7 @@ use matty_api::models::{
 };
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
+use matty_notify::MentionKeys;
 use matty_store::posts::ThreadSummary;
 use matty_store::sidebar::{SidebarChannel, SidebarSection};
 use matty_sync::links::{self, LinkTarget, Opening};
@@ -30,7 +31,7 @@ use crate::api::rows::{
     ActivityKind, ActivityRow, Card, CardField, ChannelAbout, ChannelKind, ChannelRow,
     ChannelSection, ClearAfter, CoreEvent, DraftRow, EmojiChoice, FileRow, FoundFile, ImageTile,
     LinkPlace, LinkStep, Me, OpenChannel, PersonRow, PostRow, Presence, Preview, Profile,
-    ReactionChip, StatusLine, TeamTab, Transfer,
+    ReactionChip, RichBlock, StatusLine, TeamTab, Transfer,
 };
 use crate::rights::{DEFAULT_CHANNEL, Roles};
 use crate::text;
@@ -153,6 +154,11 @@ fn open(
         changes: changes.clone(),
         state: Mutex::new(State {
             sync: sync.clone(),
+            keys: MentionKeys {
+                channel_wide: true,
+                ..MentionKeys::username(&me.username)
+            },
+            groups: HashSet::new(),
             me: Me {
                 has_statuses: true,
                 server: account::host(&server).to_owned(),
@@ -714,6 +720,10 @@ struct State {
     uploaded: HashMap<String, FileInfo>,
     sync: SyncHandle,
     me: Me,
+    /// What mentions the user.
+    keys: MentionKeys,
+    /// The names of all groups that can be mentioned.
+    groups: HashSet<String>,
     /// The server's address, for links to its messages.
     server: String,
     /// The made-up workspace, with no server behind it.
@@ -794,8 +804,17 @@ impl State {
     fn ask_mentions(&self) {
         self.sync.send(Command::LoadListing(Listing::Mentions {
             team_id: self.team.clone(),
-            terms: format!("@{}", self.me.username),
+            terms: self.keys.search_terms(),
         }));
+    }
+
+    /// Takes in what mentions the user, and looks for mentions again when that
+    /// finds others.
+    fn know_keys(&mut self, keys: MentionKeys) {
+        let before = std::mem::replace(&mut self.keys, keys);
+        if before.search_terms() != self.keys.search_terms() && !self.team.is_empty() {
+            self.ask_mentions();
+        }
     }
 
     /// Takes in what the engine reported and returns what to draw again.
@@ -851,6 +870,23 @@ impl State {
                         }
                         self.users.insert(user.id.clone(), user.clone());
                     }
+                    names = true;
+                }
+                ChangeSet::Groups { groups, mine } => {
+                    let named = groups
+                        .iter()
+                        .filter(|group| !group.name.is_empty() && group.delete_at == 0);
+                    self.groups = named
+                        .clone()
+                        .map(|group| group.name.to_lowercase())
+                        .collect();
+                    self.know_keys(MentionKeys {
+                        groups: named
+                            .filter(|group| mine.contains(&group.id))
+                            .map(|group| group.name.clone())
+                            .collect(),
+                        ..self.keys.clone()
+                    });
                     names = true;
                 }
                 ChangeSet::Me(user) => {
@@ -1108,9 +1144,9 @@ impl State {
                     }
                 }
                 ChangeSet::Listing {
-                    listing: Listing::Mentions { team_id, .. },
+                    listing: Listing::Mentions { team_id, terms },
                     posts,
-                } if team_id == self.team => {
+                } if team_id == self.team && terms == self.keys.search_terms() => {
                     self.mentions = posts;
                     activity = true;
                 }
@@ -1578,6 +1614,20 @@ impl State {
             has_statuses: self.me.has_statuses,
             server: self.me.server.clone(),
         };
+        // Only the user's whole profile says what mentions them.
+        if !user.notify_props.is_empty() {
+            self.know_keys(MentionKeys {
+                groups: self.keys.groups.clone(),
+                ..MentionKeys::from_props(&user.username, &user.first_name, &user.notify_props)
+            });
+        }
+    }
+
+    /// `message` as the app draws it.
+    fn blocks(&self, message: &str) -> Vec<RichBlock> {
+        text::blocks(message, &self.keys, &self.groups, &|name| {
+            self.is_custom_emoji(name)
+        })
     }
 
     /// The first names of the others in a group message, which Mattermost
@@ -1599,9 +1649,7 @@ impl State {
         let Some(post) = self.previews.get(&channel.id) else {
             return String::new();
         };
-        let blocks = text::blocks(&post.message, &self.me.username, &|name| {
-            self.is_custom_emoji(name)
-        });
+        let blocks = self.blocks(&post.message);
         let mut line: String = text::one_line(blocks)
             .iter()
             .map(|span| span.text.as_str())
@@ -1700,9 +1748,7 @@ impl State {
         unread: bool,
     ) -> ActivityRow {
         self.ask_avatar(&post.user_id);
-        let blocks = text::blocks(&post.message, &self.me.username, &|name| {
-            self.is_custom_emoji(name)
-        });
+        let blocks = self.blocks(&post.message);
         let author = self.users.get(&post.user_id).cloned();
         let author = author.as_ref();
         let name = author.map_or_else(String::new, display_name);
@@ -1767,9 +1813,7 @@ impl State {
         let people = shared && may(&format!("manage_{kind}_channel_members"));
         Some(ChannelAbout {
             header: channel.header.clone(),
-            header_blocks: text::blocks(&channel.header, &self.me.username, &|name| {
-                self.is_custom_emoji(name)
-            }),
+            header_blocks: self.blocks(&channel.header),
             pinned: self.pinned.get(channel_id).copied().unwrap_or(0) as i32,
             can_post: !shared || may("create_post"),
             can_edit: shared && may(&format!("manage_{kind}_channel_properties")),
@@ -1880,9 +1924,7 @@ impl State {
                 pinned: post.is_pinned,
                 following: post.is_following.unwrap_or_default(),
                 source: post.message.clone(),
-                blocks: text::blocks(&post.message, &self.me.username, &|name| {
-                    self.is_custom_emoji(name)
-                }),
+                blocks: self.blocks(&post.message),
                 reactions: self.reactions(post),
                 images: files
                     .iter()
@@ -1982,9 +2024,7 @@ impl State {
         let data = embed.data.as_ref()?;
         let text = |key: &str| data.get(key).and_then(|value| value.as_str()).unwrap_or("");
         let post: Post = serde_json::from_value(data.get("post")?.clone()).ok()?;
-        let blocks = text::blocks(&post.message, &self.me.username, &|name| {
-            self.is_custom_emoji(name)
-        });
+        let blocks = self.blocks(&post.message);
         Some(Preview::Quote {
             url: match embed.url.as_str() {
                 "" => self.link_to(text("post_id")),
@@ -2005,8 +2045,7 @@ impl State {
     }
 
     fn card(&self, card: &MessageAttachment, post: &Post) -> Card {
-        let blocks =
-            |text: &str| text::blocks(text, &self.me.username, &|name| self.is_custom_emoji(name));
+        let blocks = |text: &str| self.blocks(text);
         let empty = card.title.is_empty() && card.text.is_empty() && card.fields.is_empty();
         Card {
             color: match card.color.as_str() {

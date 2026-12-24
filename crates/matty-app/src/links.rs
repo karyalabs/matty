@@ -47,15 +47,7 @@ impl OwnMentions {
             username: keys.username.clone().into(),
             channel_wide: keys.channel_wide,
             groups: keys.groups.iter().cloned().collect(),
-            marks: keys
-                .first_name
-                .iter()
-                .chain(&keys.keywords)
-                .chain(&keys.highlight)
-                // `@name` keywords are mentions, which show as chips.
-                .filter(|word| !word.starts_with('@') && !word.trim().is_empty())
-                .cloned()
-                .collect(),
+            marks: keys.marks().cloned().collect(),
         }
     }
 

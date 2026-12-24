@@ -122,6 +122,28 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'delete_at': 0,
   };
 
+  /// Ada's notification settings.
+  Map<String, String>? settings;
+
+  /// The groups that can be mentioned. Ada is in the first.
+  List<String> groups = const [];
+
+  /// Whether a search finds `message`.
+  static bool _matches(String message, Map<String, Object?> search) {
+    final terms = (search['terms']! as String).toLowerCase();
+    final any = search['is_or_search'] == true ? terms.split(' ') : [terms];
+    return any.any(message.toLowerCase().contains);
+  }
+
+  static Map<String, Object?> _group(String name) => {
+    'id': name,
+    'name': name,
+    'display_name': name,
+    'source': 'custom',
+    'allow_reference': true,
+    'delete_at': 0,
+  };
+
   /// The channels Ada is in.
   final _channels = {
     'town': ('O', 'Town Square'),
@@ -453,8 +475,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'SiteName': 'Example',
         },
       ),
-      ('GET', ['license', 'client']) => (200, {'IsLicensed': 'false'}),
-      ('GET', ['users', 'me']) => (200, _user('ada')),
+      ('GET', ['license', 'client']) => (200, {'IsLicensed': '${groups.isNotEmpty}'}),
+      ('GET', ['groups']) => (200, groups.map(_group).toList()),
+      ('GET', ['users', 'me', 'groups']) => (200, groups.take(1).map(_group).toList()),
+      ('GET', ['users', 'me']) => (200, {..._user('ada'), 'notify_props': ?settings}),
       ('GET', ['users', 'me', 'preferences']) => (
         200,
         [
@@ -569,9 +593,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         200,
         _list(
           _posts.where(
-            (post) => (post['message']! as String).toLowerCase().contains(
-              ((body! as Map<String, Object?>)['terms']! as String).toLowerCase(),
-            ),
+            (post) => _matches(post['message']! as String, body! as Map<String, Object?>),
           ),
         ),
       ),

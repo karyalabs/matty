@@ -3,12 +3,14 @@
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
+use matty_notify::MentionKeys;
+
 use crate::api::rows::{
     ActivityKind, ActivityRow, ChannelKind, ChannelRow, ClearAfter, CoreEvent, LinkPlace, LinkStep,
     Me, PostRow, Presence, Profile, RichBlock, Transfer,
 };
 use crate::api::{actions, you};
-use crate::session;
+use crate::{session, text};
 
 /// There is one open workspace per process, so these tests take turns.
 static TURN: Mutex<()> = Mutex::new(());
@@ -504,6 +506,53 @@ fn a_thread_is_unfollowed() {
     while let Ok(event) = app.events.recv_timeout(Duration::from_millis(300)) {
         assert!(!matches!(event, CoreEvent::Failed { .. }), "{event:?}");
     }
+}
+
+#[test]
+fn what_mentions_the_user_is_marked() {
+    let keys = MentionKeys {
+        username: "ada".into(),
+        first_name: Some("Ada".into()),
+        keywords: vec!["deploy".into(), "@ops".into()],
+        groups: vec!["Developers".into()],
+        ..Default::default()
+    };
+    let groups = ["developers", "sales"].map(str::to_owned).into();
+    // Each stretch marked for the user in [brackets], each link in <angles>.
+    let drawn = |message: &str| -> String {
+        let blocks = text::blocks(message, &keys, &groups, &|_| false);
+        let [RichBlock::Paragraph { spans }] = &blocks[..] else {
+            panic!("one paragraph");
+        };
+        spans
+            .iter()
+            .map(|span| {
+                let text = match span.url {
+                    Some(_) => format!("<{}>", span.text),
+                    None => span.text.clone(),
+                };
+                if span.mentions_me {
+                    format!("[{text}]")
+                } else {
+                    text
+                }
+            })
+            .collect()
+    };
+    assert_eq!(
+        drawn("Ada, Deploy it; not redeploy :tada:"),
+        "[Ada], [Deploy] it; not redeploy 🎉"
+    );
+    assert_eq!(
+        drawn("@ada and @bea, @developers or @sales"),
+        "[<@ada>] and <@bea>, [@developers] or @sales"
+    );
+    assert_eq!(drawn("@channel"), "@channel", "turned off in the settings");
+    // Words inside names, links and code stay part of them.
+    assert_eq!(
+        drawn("@ada.deploy https://example.com/deploy `deploy`"),
+        "<@ada.deploy> <https://example.com/deploy> deploy"
+    );
 }
 
 #[test]

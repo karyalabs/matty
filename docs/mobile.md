@@ -181,7 +181,7 @@ Rules:
 | Messages as formatted blocks, the "New messages" line, older messages; who is typing | |
 | Searching channels, people, messages and files, and opening a message where it is; saved messages; a channel's files | Choosing the kind of file or who sent it, and help with terms such as `from:` |
 | Threads and following them, sending, drafts, any emoji as a reaction, saving, pinning, marking unread, editing, deleting, trying again what was not sent | |
-| Activity: mentions of the user and followed threads with their newest reply | Older ones than the first page, mentions by keyword or group |
+| Activity: mentions of the user, by name, group or their own keywords, and followed threads with their newest reply | Older ones than the first page; words highlighted in one channel only |
 | Profile pictures, custom emoji; attaching photos and files, opening, sharing and saving them; cards from integrations | Keeping files with a draft after Matty closes; buttons on cards |
 | Previews of links and quoted messages; links to people, channels, hashtags and messages open in the app | Pictures written into a message; taking a preview off; links to other servers |
 | | Notifications, settings, translations |

@@ -5197,6 +5197,7 @@ dependencies = [
  "jiff 0.2.39",
  "matty-api",
  "matty-markdown",
+ "matty-notify",
  "matty-store",
  "matty-sync",
  "serde",

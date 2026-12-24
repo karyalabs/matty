@@ -1,9 +1,10 @@
 //! Message Markdown into the blocks and spans the app draws.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use matty_markdown::{Block, Inline};
+use matty_notify::MentionKeys;
 
 use crate::api::rows::{EmojiChoice, RichBlock, Span};
 
@@ -47,13 +48,27 @@ pub fn emoji(name: &str) -> Option<&'static str> {
         .copied()
 }
 
-/// Parses `message`. `username` is the signed-in user's, to mark their
-/// mentions, and `is_custom` knows the server's own emoji.
-pub fn blocks(message: &str, username: &str, is_custom: &dyn Fn(&str) -> bool) -> Vec<RichBlock> {
+/// Parses `message`, marking what mentions the user by `keys`. `groups` are the
+/// names of all groups in lowercase, and `is_custom` knows the server's own
+/// emoji.
+pub fn blocks(
+    message: &str,
+    keys: &MentionKeys,
+    groups: &HashSet<String>,
+    is_custom: &dyn Fn(&str) -> bool,
+) -> Vec<RichBlock> {
     let is_emoji = |name: &str| emoji(name).is_some() || is_custom(name);
-    let document = matty_markdown::parse_with(message, &is_emoji);
+    let marks: Vec<String> = keys.marks().cloned().collect();
+    let document = if marks.is_empty() {
+        matty_markdown::parse_with(message, &is_emoji)
+    } else {
+        // Mentions become links first, so a word inside one is left alone.
+        let source = matty_markdown::link_entities_in_source(message, &is_emoji);
+        let source = matty_markdown::mark_words_in_source(&source, &marks);
+        matty_markdown::parse_with(&source, &is_emoji)
+    };
     let mut blocks = Vec::new();
-    Reader { username }.push_blocks(&document.blocks, 0, &mut blocks);
+    Reader { keys, groups }.push_blocks(&document.blocks, 0, &mut blocks);
     blocks
 }
 
@@ -93,7 +108,8 @@ pub fn one_line(blocks: Vec<RichBlock>) -> Vec<Span> {
 }
 
 struct Reader<'a> {
-    username: &'a str,
+    keys: &'a MentionKeys,
+    groups: &'a HashSet<String>,
 }
 
 impl Reader<'_> {
@@ -191,21 +207,27 @@ impl Reader<'_> {
                 }
                 Inline::Link { url, children, .. } => {
                     if let Some(name) = url.strip_prefix("matty://emoji/") {
-                        match emoji(name) {
-                            Some(character) => s.text = character.to_owned(),
-                            None => {
-                                s.text = format!(":{name}:");
-                                s.custom_emoji = Some(name.to_owned());
-                            }
-                        }
+                        show_emoji(name, &mut s);
+                    } else if url == "mark:" {
+                        s.mentions_me = true;
+                        self.walk(children, &s, out);
+                        continue;
                     } else if let Some(entity) = url.strip_prefix("matty://") {
                         s.mention = true;
-                        s.mentions_me = entity.starts_with("special/")
-                            || entity.strip_prefix("user/") == Some(self.username);
-                        s.url = ["user/", "channel/", "hashtag/"]
-                            .iter()
-                            .any(|named| entity.starts_with(named))
-                            .then(|| url.clone());
+                        let (kind, name) = entity.split_once('/').unwrap_or((entity, ""));
+                        s.mentions_me = match kind {
+                            "special" => self.keys.channel_wide,
+                            "user" => std::iter::once(&self.keys.username)
+                                .chain(&self.keys.groups)
+                                .any(|mine| mine.eq_ignore_ascii_case(name)),
+                            _ => false,
+                        };
+                        let opens = match kind {
+                            "user" => !self.groups.contains(&name.to_lowercase()),
+                            "channel" | "hashtag" => true,
+                            _ => false,
+                        };
+                        s.url = opens.then(|| url.clone());
                         self.walk(children, &s, out);
                         continue;
                     } else {
@@ -213,6 +235,9 @@ impl Reader<'_> {
                         self.walk(children, &s, out);
                         continue;
                     }
+                }
+                Inline::Image { url, .. } if url.starts_with("emoji:") => {
+                    show_emoji(&url["emoji:".len()..], &mut s);
                 }
                 Inline::Image { url, alt, .. } => {
                     s.text = if alt.is_empty() {
@@ -225,6 +250,17 @@ impl Reader<'_> {
                 Inline::SoftBreak | Inline::HardBreak => s.text = "\n".into(),
             }
             out.push(s);
+        }
+    }
+}
+
+/// Makes `span` show the emoji called `name`.
+fn show_emoji(name: &str, span: &mut Span) {
+    match emoji(name) {
+        Some(character) => span.text = character.to_owned(),
+        None => {
+            span.text = format!(":{name}:");
+            span.custom_emoji = Some(name.to_owned());
         }
     }
 }

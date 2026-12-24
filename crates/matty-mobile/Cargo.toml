@@ -23,6 +23,7 @@ getrandom.workspace = true
 jiff.workspace = true
 matty-api.workspace = true
 matty-markdown.workspace = true
+matty-notify.workspace = true
 matty-store.workspace = true
 matty-sync.workspace = true
 serde.workspace = true

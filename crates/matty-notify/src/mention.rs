@@ -75,6 +75,29 @@ impl MentionKeys {
         }
     }
 
+    /// The search terms for the user's recent mentions: `@username`, the
+    /// first name, keywords and groups, leaving out `@channel`, `@all` and
+    /// `@here` as the webapp does.
+    pub fn search_terms(&self) -> String {
+        std::iter::once(format!("@{}", self.username))
+            .chain(self.first_name.clone())
+            .chain(self.keywords.iter().cloned())
+            .chain(self.groups.iter().map(|group| format!("@{group}")))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The words a message highlights for the user: their first name when it
+    /// mentions them, their keywords and highlight-only keywords. `@name`
+    /// keywords are mentions, which show as such.
+    pub fn marks(&self) -> impl Iterator<Item = &String> {
+        self.first_name
+            .iter()
+            .chain(&self.keywords)
+            .chain(&self.highlight)
+            .filter(|word| !word.starts_with('@') && !word.trim().is_empty())
+    }
+
     /// Whether `message` mentions the user directly or by a keyword.
     pub fn mentioned(&self, message: &str) -> bool {
         self.mentioned_impl(message, true)
@@ -333,6 +356,19 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn mention_searches_take_groups_but_leave_out_channel_wide_mentions() {
+        let keys = MentionKeys {
+            username: "ada".into(),
+            first_name: Some("Ada".into()),
+            channel_wide: true,
+            keywords: vec!["deploy".into()],
+            groups: vec!["developers".into()],
+            ..Default::default()
+        };
+        assert_eq!(keys.search_terms(), "@ada Ada deploy @developers");
     }
 
     #[test]

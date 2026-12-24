@@ -342,6 +342,30 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('own words and groups are mentions', (tester) async {
+    await begin(tester);
+    server
+      ..settings = {'mention_keys': 'ada,@ada,deploy', 'first_name': 'false', 'channel': 'true'}
+      ..groups = ['developers', 'sales']
+      ..say('bea', 'design', 'Can we Deploy today?')
+      ..say('cyd', 'design', 'Lunch for @developers is here.')
+      ..say('cyd', 'design', 'Numbers for @sales are in.');
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Activity'));
+    await waitFor(tester, () => find.byType(ActivityTile).evaluate().length == 2);
+    expect(find.textContaining('Can we', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Lunch for', findRichText: true), findsOneWidget);
+
+    bool marked(String text) => core.activity
+        .expand((row) => row.spans)
+        .any((span) => span.text == text && span.mentionsMe);
+    expect(marked('Deploy'), isTrue);
+    expect(marked('@developers'), isTrue);
+    core.dispose();
+  });
+
   testWidgets('links lead to pages, people, channels and messages', (tester) async {
     final opened = <String>[];
     UrlLauncherPlatform.instance = _Launcher(opened.add);
