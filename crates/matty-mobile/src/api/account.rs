@@ -124,16 +124,21 @@ pub async fn finish_browser(
 /// Opens an account someone signed in to. What the phone has of it shows at
 /// once, then what the server says. `files` and `cache` are the app's folders
 /// for its data and for what it can load again. The stream ends when the
-/// account is signed out or another workspace opens.
+/// account is signed out or another workspace opens. When `account` or what
+/// the phone has of it cannot be read, the user has to sign in again.
 pub fn open_account(
     events: StreamSink<CoreEvent>,
     account: String,
     files: String,
     cache: String,
-) -> Result<(), String> {
-    session::open_account(&account, &files, &cache, move |event| {
-        events.add(event).is_ok()
-    })
+) {
+    let changes = events.clone();
+    let opened = session::open_account(&account, &files, &cache, move |event| {
+        changes.add(event).is_ok()
+    });
+    if opened.is_err() {
+        let _ = events.add(CoreEvent::SignedOut { expired: true });
+    }
 }
 
 /// Ends the session here and on the server, and deletes what the phone has of

@@ -97,21 +97,34 @@ void main() {
     await start(tester);
     expect(find.byType(ServerScreen), findsOneWidget);
 
-    // The keychain kept the session, but the account is gone from the phone.
-    core.dispose();
-    FlutterSecureStorage.setMockInitialValues({'account': '{}'});
-    await start(tester);
-    expect(find.byType(ServerScreen), findsOneWidget);
-
-    // The app closed before signing out was done.
+    // The app closed before signing out was done, and the keychain kept the
+    // session.
     core.dispose();
     await tester.runAsync(
       () => File('${folder.path}/accounts/left.sqlite').create(recursive: true),
     );
-    FlutterSecureStorage.setMockInitialValues({'account': 'signed out'});
+    FlutterSecureStorage.setMockInitialValues({'account': '{}'});
     await start(tester);
     expect(find.byType(ServerScreen), findsOneWidget);
     expect(Directory('${folder.path}/accounts').existsSync(), isFalse);
+
+    // Nor does a session that makes no sense.
+    core.dispose();
+    await tester.runAsync(() async {
+      await File('${folder.path}/signed-out').delete();
+      await Directory('${folder.path}/accounts').create();
+    });
+    FlutterSecureStorage.setMockInitialValues({'account': '{}'});
+    await start(tester);
+    await waitFor(tester, () => find.byType(ServerScreen).evaluate().isNotEmpty);
+
+    // Signing in again is remembered again.
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square'));
+    core.dispose();
+    await start(tester);
+    await waitFor(tester, () => shows('Town Square'));
     core.dispose();
   }, variant: const TargetPlatformVariant({.iOS, .android}));
 

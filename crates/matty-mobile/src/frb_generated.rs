@@ -528,13 +528,15 @@ fn wire__crate__api__account__open_account_impl(
             let api_cache = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
-                transform_result_sse::<_, String>((move || {
-                    let output_ok = crate::api::account::open_account(
-                        api_events,
-                        api_account,
-                        api_files,
-                        api_cache,
-                    )?;
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::account::open_account(
+                            api_events,
+                            api_account,
+                            api_files,
+                            api_cache,
+                        );
+                    })?;
                     std::result::Result::Ok(output_ok)
                 })())
             }

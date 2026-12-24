@@ -578,7 +578,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           },
           codec: SseCodec(
             decodeSuccessData: sse_decode_unit,
-            decodeErrorData: sse_decode_String,
+            decodeErrorData: null,
           ),
           constMeta: kCrateApiAccountOpenAccountConstMeta,
           argValues: [events, account, files, cache],

@@ -31,10 +31,6 @@ const _keychain = FlutterSecureStorage(
 const _accountKey = 'account';
 const _demo = 'demo';
 
-/// What takes the account's place while signing out. It stays until the next
-/// start, which deletes whatever is left.
-const _left = 'signed out';
-
 /// The latest of everything Rust sent. It decides nothing: rows arrive ready
 /// to draw, and any screen that reads this is drawn again when they change.
 class MattyCore extends ChangeNotifier {
@@ -100,14 +96,15 @@ class MattyCore extends ChangeNotifier {
     // again expects to start over.
     final (files, cache) = await _folders();
     final accounts = Directory('${files.path}/accounts');
-    if (account == _left) {
+    final left = _leftMark(files);
+    if (left.existsSync()) {
       for (final folder in [accounts, Directory('${cache.path}/media')]) {
         if (folder.existsSync()) await folder.delete(recursive: true);
       }
-    } else if (account != null && accounts.existsSync() && accounts.listSync().isNotEmpty) {
+    } else if (account != null && accounts.existsSync()) {
       return _open(account);
     }
-    await _keychain.delete(key: _accountKey);
+    await _forgetSession();
     _show(.signedOut);
   }
 
@@ -123,6 +120,8 @@ class MattyCore extends ChangeNotifier {
   Future<void> openAccount(String account) async {
     try {
       await _keychain.write(key: _accountKey, value: account);
+      final left = _leftMark((await _folders()).$1);
+      if (left.existsSync()) await left.delete();
     } on PlatformException {
       failures.add(
         'Your phone did not save the session. You will have to sign in again next time.',
@@ -138,6 +137,10 @@ class MattyCore extends ChangeNotifier {
     _listen(rust.openAccount(account: account, files: files.path, cache: cache.path));
   }
 
+  /// A file that is there from signing out until the next sign-in. While it is,
+  /// no session is opened, even one the keychain would not let go of.
+  static File _leftMark(Directory files) => File('${files.path}/signed-out');
+
   static Future<(Directory, Directory)> _folders() =>
       (getApplicationSupportDirectory(), getApplicationCacheDirectory()).wait;
 
@@ -148,6 +151,14 @@ class MattyCore extends ChangeNotifier {
     _show(.open);
   }
 
+  static Future<void> _forgetSession() async {
+    try {
+      await _keychain.delete(key: _accountKey);
+    } on PlatformException {
+      // The server ended it, or the mark keeps it from being used.
+    }
+  }
+
   void _show(Stage next) {
     stage = next;
     notifyListeners();
@@ -156,12 +167,8 @@ class MattyCore extends ChangeNotifier {
   /// Ends the session and deletes what the phone has of the account.
   Future<void> signOut() async {
     // First, so closing the app before the server answers does not undo it.
-    try {
-      await _keychain.write(key: _accountKey, value: _isDemo ? null : _left);
-    } on PlatformException {
-      // Signing out deletes the account's files, and `start` drops a session
-      // that has none.
-    }
+    if (!_isDemo) await _leftMark((await _folders()).$1).create();
+    await _forgetSession();
     rust.signOut();
     await until(() => stage == .signedOut, const Duration(minutes: 1));
   }
@@ -220,7 +227,7 @@ class MattyCore extends ChangeNotifier {
         _forget();
         expired = event.expired;
         stage = .signedOut;
-        if (expired) unawaited(_keychain.delete(key: _accountKey));
+        if (expired) unawaited(_forgetSession());
       case CoreEvent_Connection():
         online = event.online;
         loaded = event.loaded;

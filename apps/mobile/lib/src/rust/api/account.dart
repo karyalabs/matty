@@ -58,7 +58,8 @@ Future<SignInAnswer> finishBrowser({
 /// Opens an account someone signed in to. What the phone has of it shows at
 /// once, then what the server says. `files` and `cache` are the app's folders
 /// for its data and for what it can load again. The stream ends when the
-/// account is signed out or another workspace opens.
+/// account is signed out or another workspace opens. When `account` or what
+/// the phone has of it cannot be read, the user has to sign in again.
 Stream<CoreEvent> openAccount({
   required String account,
   required String files,
