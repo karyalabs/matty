@@ -7,6 +7,8 @@
 #   scripts/mobile bridge [--watch]  write the Dart code again after a change
 #                                    in crates/matty-mobile/src/api
 #   scripts/mobile check             everything CI checks
+#   scripts/mobile check lint        only the generated code, format and lints
+#   scripts/mobile check test        only the tests
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -47,8 +49,7 @@ generated() {
 		"$root/crates/matty-mobile/src/frb_generated.rs" | git hash-object --stdin
 }
 
-check() {
-	cd "$app"
+lint() {
 	before="$(generated)"
 	bridge
 	if [[ "$(generated)" != "$before" ]]; then
@@ -58,7 +59,23 @@ check() {
 	fi
 	dart format --output=none --set-exit-if-changed lib/*.dart hook test
 	flutter analyze
-	flutter test
+}
+
+check() {
+	cd "$app"
+	case "${1:-all}" in
+	lint) lint ;;
+	test) flutter test ;;
+	all)
+		# Not `lint && ...`, which would hide a failure inside lint.
+		lint
+		flutter test
+		;;
+	*)
+		echo "scripts/mobile check takes lint, test or nothing" >&2
+		exit 1
+		;;
+	esac
 }
 
 command="${1:-}"
@@ -71,7 +88,7 @@ run)
 	exec flutter run "$@"
 	;;
 bridge) bridge "$@" ;;
-check) check ;;
+check) check "$@" ;;
 *)
 	sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p;}' "$0"
 	exit 1
