@@ -952,6 +952,8 @@ impl State {
                     listing: Listing::Pinned { channel_id },
                     posts,
                 } => {
+                    self.pinned.insert(channel_id.clone(), posts.len() as i64);
+                    about.insert(channel_id.clone());
                     self.pinned_posts = Some((channel_id, posts));
                     pinned_list = true;
                 }
@@ -1035,6 +1037,9 @@ impl State {
                     self.ask_mentions();
                 }
                 ChangeSet::Posts { channel_id, posts } => {
+                    if self.count_pins(&channel_id, &posts) {
+                        about.insert(channel_id.clone());
+                    }
                     self.posts.insert(channel_id.clone(), posts);
                     channels.insert(channel_id);
                 }
@@ -1548,6 +1553,29 @@ impl State {
         }
     }
 
+    /// Counts messages of an open channel that were pinned or unpinned since
+    /// `posts` last came, and says whether any were.
+    fn count_pins(&mut self, channel_id: &str, posts: &[Post]) -> bool {
+        let Some(before) = self.posts.get(channel_id) else {
+            return false;
+        };
+        let is_pinned = |post: &Post| post.is_pinned && post.delete_at == 0;
+        let before: HashMap<&str, bool> = before
+            .iter()
+            .map(|post| (post.id.as_str(), is_pinned(post)))
+            .collect();
+        let change: i64 = posts
+            .iter()
+            .filter_map(|post| {
+                Some(i64::from(is_pinned(post)) - i64::from(*before.get(post.id.as_str())?))
+            })
+            .sum();
+        if let Some(pinned) = self.pinned.get_mut(channel_id) {
+            *pinned = (*pinned + change).max(0);
+        }
+        change != 0
+    }
+
     /// Asks for what is not known about the user's roles in open channels.
     fn ask_roles(&mut self) {
         for (channel, member) in self.open.values() {
@@ -1646,8 +1674,11 @@ impl State {
                 .get(&post.channel_id)
                 .and_then(|failed| failed.get(&post.id))
                 .cloned();
+            // The marks of saved and pinned messages are next to the name.
             let continues = !first_unread
                 && !system
+                && !post.is_pinned
+                && !self.saved.contains(&post.id)
                 && rows.last().is_some_and(|above| {
                     !above.system
                         && above.user_id == post.user_id

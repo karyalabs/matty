@@ -271,6 +271,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Channel details'));
     await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byType(ListTile), matching: find.text('1')), findsOneWidget);
     await tester.tap(find.text('Pinned messages'));
     await waitFor(tester, () => find.byType(ActivityTile).evaluate().isNotEmpty);
     expect(newest, findsOneWidget);

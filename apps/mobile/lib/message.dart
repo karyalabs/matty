@@ -77,6 +77,13 @@ class const Message(
                               color: colors.primary,
                               semanticLabel: 'Saved',
                             ),
+                          if (post.pinned)
+                            Icon(
+                              LucideIcons.pin,
+                              size: 14,
+                              color: colors.onSurfaceVariant,
+                              semanticLabel: 'Pinned',
+                            ),
                         ],
                       ),
                     DefaultTextStyle.merge(
