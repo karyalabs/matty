@@ -372,9 +372,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/prepare-gpui.py
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check advisories bans licenses sources
+      - uses: ./.github/actions/cargo-deny
 
   report:
     needs: [linux, macos, macos-universal, linux-package, windows, windows-tray, windows-package, windows-install, integration, deny]
