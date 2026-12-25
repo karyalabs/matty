@@ -32,6 +32,28 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Links to messages, channels and people. Never all of
+                 mattermost://, whose /login/desktop brings a sign-in back. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="matty"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="mattermost"/>
+                <data android:host="*"/>
+                <data android:pathPattern="/.*/pl/.*"/>
+                <data android:pathPattern="/.*/channels/.*"/>
+                <data android:pathPattern="/.*/messages/@.*"/>
+                <!-- The same on a server that is not at the top of its host. -->
+                <data android:pathPattern="/.*/.*/pl/.*"/>
+                <data android:pathPattern="/.*/.*/channels/.*"/>
+                <data android:pathPattern="/.*/.*/messages/@.*"/>
+            </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

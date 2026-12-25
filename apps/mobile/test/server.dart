@@ -11,6 +11,7 @@ import 'dart:typed_data';
 /// at `http://localhost:8066`. It asks `mfa` for the code 123456 as well.
 Future<void> main() async {
   final server = await FakeServer.start(port: 8066, log: true);
+  server.keepBookmarks();
   stdout.writeln('Sign in at ${server.address} as ada or mfa, password right');
 }
 
@@ -133,6 +134,41 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   String? nameFormat;
   String namesHere = '';
 
+  /// Whether the server decides how names read, whether it has collapsed reply
+  /// threads, and whether it has previews of links.
+  bool namesLocked = false;
+  String threadsHere = 'default_on';
+  bool previewsHere = true;
+
+  /// Ada's other preferences: each category and name with its value.
+  final preferences = <(String, String), String>{};
+
+  /// Ada changes a preference on another device.
+  void prefer(String category, String name, String value) {
+    preferences[(category, name)] = value;
+    _tell('preferences_changed', {
+      'preferences': jsonEncode([
+        {'user_id': 'ada', 'category': category, 'name': name, 'value': value},
+      ]),
+    }, '');
+  }
+
+  /// Someone joins a channel, which a message there says.
+  void join(String user, String channel, {DateTime? at}) {
+    final text = '$user joined the channel.';
+    final post = _post('join${_posts.length}', user, channel, text, at ?? DateTime.now())
+      ..['type'] = 'system_join_channel'
+      ..['props'] = {'username': user};
+    _posts.add(post);
+    _tell('posted', {
+      'post': jsonEncode(post),
+      'channel_type': _channels[channel]!.$1,
+      'channel_display_name': _channels[channel]!.$2,
+      'sender_name': '@$user',
+      'team_id': 'team',
+    }, channel);
+  }
+
   /// Ada signs in with the company's directory, which has everything of her
   /// profile but the nickname.
   bool directory = false;
@@ -140,6 +176,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// What Ada changed about herself, and what the app sent for it last.
   final _profile = <String, Object?>{};
   Map<String, Object?>? patched;
+
+  /// Ada's custom status as the app sent it, and whether the server refuses
+  /// what she changes about herself.
+  Map<String, Object?>? status;
+  bool refusesProfile = false;
 
   /// The message Ada is to be reminded of, and when, in seconds.
   (String, int)? reminder;
@@ -296,6 +337,44 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   Map<String, Object?> notify(String channel) => _notify[channel] ??= {'mark_unread': 'all'};
   final _notify = <String, Map<String, Object?>>{};
 
+  /// The kind of license the server has, such as `enterprise`, or none.
+  String license = '';
+
+  /// What each channel keeps at its top.
+  final bookmarks = <String, List<Map<String, Object?>>>{};
+
+  /// Design keeps two links and a file. Bookmarks need a license.
+  void keepBookmarks() {
+    license = 'professional';
+    bookmarks['design'] = [
+      _bookmark('design', {'display_name': 'Style guide', 'link_url': 'https://example.com/style'}),
+      _bookmark('design', {
+        'display_name': 'Roadmap for the first half of the year',
+        'link_url': 'https://example.com/roadmap',
+        'emoji': 'rocket',
+      }),
+      _bookmark('design', {'display_name': 'Launch plan', 'type': 'file', 'file_id': 'plan'}),
+    ];
+  }
+
+  Map<String, Object?> _bookmark(String channel, Map<String, Object?> made) => {
+    'type': 'link',
+    ...made,
+    'id': 'bookmark${_bookmarksMade++}',
+    'channel_id': channel,
+    'create_at': 1,
+    'delete_at': 0,
+    'sort_order': bookmarks[channel]?.length ?? 0,
+    if (made['file_id'] case final String file) 'file': _info(file),
+  };
+  int _bookmarksMade = 0;
+
+  /// Whether messages can be reported. That needs the highest license.
+  void takeReports() => license = 'advanced';
+
+  /// The reports sent, with the message each is about.
+  final reports = <(String, Object?)>[];
+
   /// Whether Ada is in a second team, Lab.
   bool hasLab = false;
 
@@ -320,6 +399,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   /// The id of the message that came last.
   String get last => _posts.last['id']! as String;
+
+  /// What a message says.
+  String message(String id) => _posts.firstWhere((post) => post['id'] == id)['message']! as String;
 
   /// Someone else sends a message, perhaps with a file, or in a thread, or
   /// with what the server read from its link in [embeds] and [images], or for
@@ -365,6 +447,219 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       'team_id': 'team',
       if (mentions.isNotEmpty) 'mentions': jsonEncode(mentions),
     }, channel);
+  }
+
+  /// An integration's message with buttons and a menu, in Design.
+  void offerDeploy({DateTime? at}) => say(
+    'bea',
+    'design',
+    '',
+    at: at,
+    cards: [
+      {
+        'title': 'Deploy 1842',
+        'text': 'Ready to go to production.',
+        'actions': [
+          {'id': 'approve', 'name': 'Approve', 'type': 'button', 'style': 'good'},
+          {'id': 'plan', 'name': 'Plan', 'type': 'button', 'style': 'primary'},
+          {'id': 'reject', 'name': 'Reject', 'type': 'button', 'style': 'danger'},
+          {'id': 'assign', 'name': 'Assign to', 'type': 'select', 'data_source': 'users'},
+          {
+            'id': 'where',
+            'name': 'Where',
+            'type': 'select',
+            'options': [
+              {'text': 'Staging', 'value': 'staging'},
+              {'text': 'Production', 'value': 'production'},
+            ],
+          },
+        ],
+      },
+    ],
+  );
+
+  /// What the user pressed, and what they sent with forms.
+  final pressed = <String>[];
+  final sent = <Map<String, Object?>>[];
+
+  (int, Object) _press(String post, String action, Map<String, Object?> body) {
+    pressed.add([action, ?body['selected_option']].join(' '));
+    final channel = _posts.firstWhere((other) => other['id'] == post)['channel_id']! as String;
+    if (action == 'reject') {
+      return (400, {'id': 'action', 'message': 'The integration is asleep.', 'status_code': 400});
+    }
+    if (action == 'plan') {
+      openForm('press${pressed.length}');
+      return (200, {'status': 'OK', 'trigger_id': 'press${pressed.length}'});
+    }
+    whisper(channel, action == 'approve' ? 'You approved 1842.' : 'Done: ${pressed.last}.');
+    return (200, {'status': 'OK', 'trigger_id': 'other'});
+  }
+
+  /// Answers only the user.
+  void whisper(String channel, String text, {String root = ''}) => _tell('ephemeral_message', {
+    'post': jsonEncode({
+      ..._post('whisper${_whispers++}', 'bea', channel, text, DateTime.now(), root: root),
+      'type': 'system_ephemeral',
+    }),
+  }, channel);
+  int _whispers = 0;
+
+  /// The slash commands Ada ran, with where, and what the next one waits for.
+  final commands = <Map<String, Object?>>[];
+  Future<void>? running;
+
+  /// What the server knows of slash commands beside Mattermost's own, with what
+  /// goes after them.
+  static const _commands = {
+    'deploy': ('[where] [build]', 'Deploy a build', ['production', 'staging']),
+    'plan': ('', 'Plan a release', <String>[]),
+    'shrug': ('[message]', 'Shrug in the server’s words', <String>[]),
+    'shortcuts': ('', 'Not for phones', <String>[]),
+  };
+
+  static List<Map<String, Object?>> _suggest(String line) {
+    final typed = line.substring(1);
+    return [
+      for (final MapEntry(key: name, value: (hint, about, places)) in _commands.entries) ...[
+        if (name.startsWith(typed)) {'Complete': name, 'Hint': hint, 'Description': about},
+        for (final place in places)
+          if (typed.startsWith('$name ') && '$name $place'.startsWith(typed))
+            {'Complete': '$name $place', 'Hint': '[build]', 'Description': 'Deploy to $place'},
+      ],
+    ];
+  }
+
+  (int, Object) _run(Map<String, Object?> body) {
+    commands.add(body);
+    final [name, ...rest] = (body['command']! as String).substring(1).split(' ');
+    final channel = body['channel_id']! as String;
+    final trigger = 'command${commands.length}';
+    switch (name) {
+      case 'deploy':
+        whisper(channel, 'Deploying ${rest.join(' ')}.', root: body['root_id'] as String? ?? '');
+      case 'me':
+        _write({'channel_id': channel, 'message': '*${rest.join(' ')}*'});
+      case 'plan':
+        openForm(trigger);
+      case 'join':
+        return (200, {'goto_location': '/example/channels/${rest.first}'});
+      case 'app':
+        return (200, {'ephemeral_text': 'The app says hello.'});
+      case _:
+        return (
+          404,
+          {
+            'id': 'api.command.execute_command.not_found.app_error',
+            'message': "Command with a trigger of '$name' not found.",
+            'status_code': 404,
+          },
+        );
+    }
+    return (200, {'trigger_id': trigger, 'goto_location': ''});
+  }
+
+  /// Sends a form to every device of the user, for the one that made [trigger].
+  void openForm(String trigger) => _tell('open_dialog', {
+    'dialog': jsonEncode({
+      'trigger_id': trigger,
+      'url': 'https://ci.example.com/plan',
+      'dialog': _form(1),
+    }),
+  }, '');
+
+  static Map<String, Object?> _form(int step, {bool everyone = false}) => {
+    'callback_id': 'plan',
+    'state': 'step $step',
+    'title': step == 1 ? 'Plan the release' : 'Plan the rollout',
+    'introduction_text': step == 1 ? 'Build **1842** goes out.' : '',
+    'submit_label': step == 1 ? 'Next' : 'Plan it',
+    'source_url': 'https://ci.example.com/form',
+    'notify_on_cancel': true,
+    'elements': step == 1
+        ? [
+            {'display_name': 'Name', 'name': 'name', 'type': 'text', 'min_length': 3},
+            {
+              'display_name': 'Tickets',
+              'name': 'tickets',
+              'type': 'text',
+              'subtype': 'number',
+              'optional': true,
+              'help_text': 'How many it closes.',
+            },
+            {'display_name': 'Notes', 'name': 'notes', 'type': 'textarea', 'optional': true},
+            {
+              'display_name': 'Cluster',
+              'name': 'cluster',
+              'type': 'select',
+              'data_source': 'dynamic',
+              'data_source_url': 'https://ci.example.com/clusters',
+              'placeholder': 'Pick a cluster',
+            },
+            {
+              'display_name': 'Reviewers',
+              'name': 'reviewers',
+              'type': 'select',
+              'data_source': 'users',
+              'multiselect': true,
+              'optional': true,
+            },
+            {'display_name': 'Day', 'name': 'day', 'type': 'date', 'default': '2027-01-11'},
+            {
+              'display_name': 'Start',
+              'name': 'start',
+              'type': 'datetime',
+              'optional': true,
+              'default': '2027-01-11T09:30:00Z',
+            },
+          ]
+        : [
+            {
+              'display_name': 'Rollout',
+              'name': 'rollout',
+              'type': 'radio',
+              'default': everyone ? 'all' : 'staged',
+              'refresh': true,
+              'options': [
+                {'text': 'A tenth first', 'value': 'staged'},
+                {'text': 'Everyone at once', 'value': 'all'},
+              ],
+            },
+            if (everyone)
+              {
+                'display_name': 'I am sure',
+                'name': 'sure',
+                'type': 'bool',
+                'placeholder': 'There is no way back.',
+              },
+          ],
+  };
+
+  Object _submit(Map<String, Object?> body) {
+    sent.add(body);
+    final values = body['submission']! as Map<String, Object?>;
+    if (body['cancelled'] == true) return const <String, Object?>{};
+    if (body['type'] == 'refresh') {
+      return {'type': 'form', 'form': _form(2, everyone: values['rollout'] == 'all')};
+    }
+    if (values['name'] == 'taken') {
+      return {
+        'error': 'That did not work.',
+        'errors': {'name': 'Another release has this name.'},
+      };
+    }
+    return body['state'] == 'step 1' ? {'type': 'form', 'form': _form(2)} : const {};
+  }
+
+  Object _clusters(Map<String, Object?> body) {
+    final query = (body['submission']! as Map<String, Object?>)['query'] as String? ?? '';
+    return {
+      'items': [
+        for (final name in ['Amsterdam', 'Mumbai', 'Oslo'])
+          if (name.toLowerCase().contains(query.toLowerCase()))
+            {'text': name, 'value': name.toLowerCase()},
+      ],
+    };
   }
 
   /// A link to a message, and what the server adds to one that has it.
@@ -480,8 +775,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       return _image(request, user == 'me' ? 'ada' : user);
     }
     final sent = await utf8.decodeStream(request);
-    final body = sent.startsWith('{') || sent.startsWith('[') ? jsonDecode(sent) : null;
+    final body = sent.startsWith('{') || sent.startsWith('[')
+        ? jsonDecode(sent)
+        : int.tryParse(sent);
     if (path.endsWith('/posts/unread')) await messages;
+    if (path.endsWith('commands/execute')) await running;
     final (status, answer) = _route(request, path, body);
     if (_log) stdout.writeln('$status ${request.method} ${request.uri}');
     request.response
@@ -625,6 +923,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         200,
         {
           'Version': '10.5.0',
+          'FeatureFlagContentFlagging': '${license == 'advanced'}',
           'EnableSignInWithEmail': '$ownAccounts',
           'EnableSignInWithUsername': '$ownAccounts',
           'EnableLdap': '$ldap',
@@ -632,9 +931,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'EnforceMultifactorAuthentication': '$mfaRequired',
           'EnableUserAccessTokens': '$hasTokens',
           'EnableSignUpWithGitLab': 'true',
-          'CollapsedThreads': 'default_on',
+          'CollapsedThreads': threadsHere,
           'TeammateNameDisplay': namesHere,
-          'EnableLinkPreviews': 'true',
+          'LockTeammateNameDisplay': '$namesLocked',
+          'EnableLinkPreviews': '$previewsHere',
           'SiteName': 'Example',
           'PasswordMinimumLength': '10',
           'SendPushNotifications': 'true',
@@ -644,12 +944,25 @@ class FakeServer._(final HttpServer _http, final bool _log) {
             'Ldap${field}AttributeSet': '$directory',
         },
       ),
-      ('GET', ['license', 'client']) => (200, {'IsLicensed': '${groups.isNotEmpty}'}),
+      ('GET', ['license', 'client']) => (
+        200,
+        {
+          'IsLicensed': '${groups.isNotEmpty || license.isNotEmpty}',
+          if (license.isNotEmpty) 'SkuShortName': license,
+        },
+      ),
       ('GET', ['groups']) => (200, groups.map(_group).toList()),
       ('GET', ['users', 'me', 'groups']) => (200, groups.take(1).map(_group).toList()),
       ('GET', ['users', 'me']) => (200, {..._user('ada'), 'notify_props': ?settings}),
+      ('PUT' || 'DELETE', ['users', 'me' || 'ada', 'status', 'custom']) => () {
+        if (refusesProfile) return refused(400, 'none', 'Not now, please.');
+        status = body as Map<String, Object?>?;
+        _profile['props'] = {if (status != null) 'customStatus': jsonEncode(status)};
+        return (200, done);
+      }(),
       ('PUT', ['users', 'me' || 'ada', 'patch']) => () {
         final change = body! as Map<String, Object?>;
+        if (refusesProfile) return refused(400, 'none', 'Not now, please.');
         if (change['notify_props'] case final Map<String, Object?> chosen) {
           settings = chosen.cast();
         } else {
@@ -736,6 +1049,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
               'name': 'name_format',
               'value': format,
             },
+          for (final MapEntry(key: (category, name), :value) in preferences.entries)
+            {'user_id': 'ada', 'category': category, 'name': name, 'value': value},
         ],
       ),
       ('GET', ['users', 'me', 'teams']) => (
@@ -891,6 +1206,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
             case 'favorite_channel':
               preference['value'] == 'true' ? _favorites.add(name) : _favorites.remove(name);
               _tell('sidebar_category_updated', {'updatedCategories': jsonEncode(_categories)}, '');
+            case final String category when category.endsWith('_settings'):
+              preferences[(category, name)] = preference['value']! as String;
           }
         }
         return (200, done);
@@ -898,6 +1215,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('POST', ['users', 'me', 'preferences', 'delete']) => () {
         for (final preference in (body! as List).cast<Map<String, Object?>>()) {
           _saved.remove(preference['name']);
+          preferences.remove((preference['category'], preference['name']));
         }
         return (200, done);
       }(),
@@ -1002,6 +1320,33 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         _tell('channel_converted', {'channel_id': id}, '');
         return (200, _channel(id));
       }(),
+      ('GET', ['channels', final id, 'bookmarks']) => (200, bookmarks[id] ?? const <Object>[]),
+      ('POST', ['channels', final id, 'bookmarks']) => () {
+        final made = _bookmark(id, body! as Map<String, Object?>);
+        (bookmarks[id] ??= []).add(made);
+        return (201, made);
+      }(),
+      ('PATCH', ['channels', final id, 'bookmarks', final bookmark]) => () {
+        final changed = bookmarks[id]!.firstWhere((other) => other['id'] == bookmark)
+          ..addAll(body! as Map<String, Object?>);
+        return (200, {'updated': changed});
+      }(),
+      ('DELETE', ['channels', final id, 'bookmarks', final bookmark]) => () {
+        final gone = bookmarks[id]!.firstWhere((other) => other['id'] == bookmark);
+        bookmarks[id]!.remove(gone);
+        return (200, {...gone, 'delete_at': 2});
+      }(),
+      ('POST', ['channels', final id, 'bookmarks', final bookmark, 'sort_order']) => () {
+        final all = bookmarks[id]!;
+        final moved = all.firstWhere((other) => other['id'] == bookmark);
+        all
+          ..remove(moved)
+          ..insert(body! as int, moved);
+        for (final (index, other) in all.indexed) {
+          other['sort_order'] = index;
+        }
+        return (200, all);
+      }(),
       ('GET', ['channels', final id, 'pinned']) => (200, _list(_pinned(id))),
       ('GET', ['posts', final id, 'thread'])
           when !refusesReplies && _posts.any((post) => post['id'] == id) =>
@@ -1041,6 +1386,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
                     'manage_${kind}_channel_members',
                     'manage_${kind}_channel_properties',
                     'delete_${kind}_channel',
+                    for (final what in ['add', 'edit', 'delete', 'order'])
+                      '${what}_bookmark_${kind}_channel',
                   ],
                 ],
               ].where((permission) => !denied.contains(permission)).toList(),
@@ -1062,18 +1409,48 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           return refused(400, 'none', 'The server does not take this.');
         }(),
       ('POST', ['posts']) => (201, _write(body! as Map<String, Object?>)),
-      ('PUT', ['posts', final id, 'patch']) => (
+      ('PUT', ['posts', final id, 'patch']) => () {
+        final now = _posts.firstWhere((post) => post['id'] == id);
+        final earlier = _versions[id] ??= [];
+        earlier.insert(0, {...now, 'id': '$id${earlier.length}', 'original_id': id});
+        return (
+          200,
+          _change(id, 'post_edited', {
+            'message': (body! as Map<String, Object?>)['message'],
+            'edit_at': DateTime.now().millisecondsSinceEpoch,
+          }),
+        );
+      }(),
+      ('GET', ['content_flagging', 'team', _, 'status']) => (200, {'enabled': true}),
+      ('GET', ['content_flagging', 'flag', 'config']) => (
         200,
-        _change(id, 'post_edited', {
-          'message': (body! as Map<String, Object?>)['message'],
-          'edit_at': DateTime.now().millisecondsSinceEpoch,
-        }),
+        {
+          'reasons': ['Classification mismatch', 'Need-to-know violation', 'Other'],
+          'reporter_comment_required': true,
+        },
       ),
+      ('POST', ['content_flagging', 'post', final id, 'flag']) => () {
+        reports.add((id, body));
+        return (200, done);
+      }(),
+      ('GET', ['posts', final id, 'edit_history']) => (200, _versions[id] ?? const <Object>[]),
       ('DELETE', ['posts', final id]) => () {
         _change(id, 'post_deleted', {'delete_at': DateTime.now().millisecondsSinceEpoch});
         _posts.removeWhere((post) => post['id'] == id || post['root_id'] == id);
         return (200, done);
       }(),
+      ('POST', ['posts', final id, 'actions', final action]) => _press(
+        id,
+        action,
+        body! as Map<String, Object?>,
+      ),
+      ('GET', ['teams', _, 'commands', 'autocomplete_suggestions']) => (
+        200,
+        _suggest(request.uri.queryParameters['user_input']!),
+      ),
+      ('POST', ['commands', 'execute']) => _run(body! as Map<String, Object?>),
+      ('POST', ['actions', 'dialogs', 'submit']) => (200, _submit(body! as Map<String, Object?>)),
+      ('POST', ['actions', 'dialogs', 'lookup']) => (200, _clusters(body! as Map<String, Object?>)),
       ('POST' || 'PUT' || 'DELETE', _) => (200, done),
       _ => refused(404, 'none', 'Nothing here.'),
     };
@@ -1151,6 +1528,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       'next_post_id': to < all.length ? all[to]['id'] : '',
     };
   }
+
+  /// What each message said before it was edited, newest first.
+  final _versions = <String, List<Map<String, Object?>>>{};
 
   Map<String, Object?> _change(String id, String event, Map<String, Object?> changes) {
     final post = _posts.firstWhere((post) => post['id'] == id)

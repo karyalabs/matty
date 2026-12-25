@@ -48,9 +48,10 @@ pub struct Evicted {
     pub bytes_after: i64,
 }
 
-/// Bytes the cache uses: media plus the database's used pages.
+/// Bytes the cache uses: the database's used pages plus the media files.
 pub fn usage(conn: &Connection, media: &MediaCache) -> Result<i64> {
-    Ok(database_bytes(conn)? + media.total_size(conn)?)
+    let files = media.dir().map_or(Ok(0), |_| media.total_size(conn))?;
+    Ok(database_bytes(conn)? + files)
 }
 
 fn database_bytes(conn: &Connection) -> Result<i64> {

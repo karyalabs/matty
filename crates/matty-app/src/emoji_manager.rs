@@ -113,6 +113,11 @@ impl EmojiManager {
         }
     }
 
+    /// Whether the dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.dialog.is_open()
+    }
+
     /// Opens the dialog for the user `me`; `admin` may delete any emoji.
     pub fn open(&mut self, me: String, admin: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.me = me;

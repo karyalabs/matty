@@ -210,7 +210,7 @@ fn sized_images(
 /// with nothing but spaces between them.
 fn only_emoji(body: &str, known: &dyn Fn(&str) -> bool) -> bool {
     let body = body.trim();
-    if body.is_empty() || body.len() > 400 {
+    if body.is_empty() {
         return false;
     }
     body.split_whitespace().all(|word| {
@@ -500,14 +500,15 @@ fn cached_source(
         .into();
         let emoji_only = if body.trim().len() <= 400 {
             let converted;
-            let text = if emoticons {
+            let text = if formatting && emoticons {
                 converted = matty_markdown::emoticons_as_emoji_codes(body);
                 converted.as_str()
             } else {
                 body.as_ref()
             };
+            // Without formatting a `:name:` stays text.
             only_emoji(text, &|name| {
-                crate::emoji::lookup(name).is_some() || is_custom(name)
+                formatting && (crate::emoji::lookup(name).is_some() || is_custom(name))
             })
         } else {
             false
@@ -954,11 +955,17 @@ fn body_source_with(
 
 /// A body shown as typed, for the web app's "Enable post formatting" off:
 /// Markdown punctuation is escaped so it reads literally, every line break
-/// stays, and links still link.
+/// stays, and links still link. So does the offer to add people to the
+/// channel under the server's message, which nobody typed.
 fn plain_source(body: &str) -> String {
+    let (body, offer) = match body.rsplit_once("\n\n") {
+        Some((typed, last)) if last.contains("](matty://add-to-channel/") => (typed, Some(last)),
+        _ => (body, None),
+    };
     let mut out = String::with_capacity(body.len() + body.len() / 8);
     let mut after_url = false;
-    for (index, line) in body.split('\n').enumerate() {
+    // A backslash after the last line would show.
+    for (index, line) in body.trim_end().split('\n').enumerate() {
         if index > 0 {
             // A backslash right after a URL would go into its link.
             out.push_str(if after_url { " \\\n" } else { "\\\n" });
@@ -984,13 +991,17 @@ fn plain_source(body: &str) -> String {
                 continue;
             }
             for c in word.chars() {
-                // Colons stay, so :emoji: still shows.
+                // Colons and @ mean nothing to Markdown on their own.
                 if c.is_ascii_punctuation() && c != ':' && c != '@' {
                     out.push('\\');
                 }
                 out.push(c);
             }
         }
+    }
+    if let Some(offer) = offer {
+        out.push_str("\n\n");
+        out.push_str(offer);
     }
     out
 }
@@ -1260,6 +1271,32 @@ mod tests {
         let own = OwnMentions::of(&keys).with_marks(["staging*".to_owned()]);
         assert_eq!(&*own.marks, ["Ada", "deploy", "incident", "staging*"]);
     }
+    #[gpui_kit::test]
+    fn only_emoji_that_show_as_emoji_are_large(cx: &mut TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let large = |body: &str, cx: &mut TestAppContext| {
+            let body: SharedString = body.to_owned().into();
+            cx.update(|cx| cached_source(&body, &ChannelMentions::default(), cx).1)
+        };
+        let smiles = [":)"; 20].join(" ");
+        assert!(large(&smiles, cx));
+        assert!(large(":tada:", cx));
+        // With formatting off, codes and emoticons stay as they were typed.
+        cx.update(|cx| crate::settings::change(cx, |s| s.formatting = false));
+        assert!(!large(&smiles, cx));
+        assert!(!large(":tada:", cx));
+        assert!(large("🎉", cx));
+    }
+
+    #[test]
+    fn a_plain_body_keeps_the_servers_offer_a_link() {
+        let offer = "Would you like to [add them](matty://add-to-channel/c1/u1)?";
+        assert_eq!(
+            plain_source(&format!("*Ada* was not told.\n\n{offer}")),
+            format!("\\*Ada\\* was not told\\.\n\n{offer}")
+        );
+    }
+
     #[test]
     fn plain_bodies_read_as_typed() {
         let parsed =
@@ -1277,6 +1314,7 @@ mod tests {
             "see https://a.com/x \\\nnext"
         );
         assert!(!plain_source("    indented").starts_with(' '));
+        assert_eq!(plain_source("hi\n"), "hi");
     }
 
     #[test]
