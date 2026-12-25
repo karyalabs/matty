@@ -40,6 +40,14 @@ void main() {
     expect(ready(), isTrue);
   }
 
+  /// Until New message has slid in and lists them.
+  Future<void> people(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await waitFor(tester, () => core.people != null);
+    await tester.pumpAndSettle();
+  }
+
   Future<void> open(WidgetTester tester) async {
     core = MattyCore();
     addTearDown(core.dispose);
@@ -214,8 +222,7 @@ void main() {
     await open(tester);
     await waitFor(tester, () => core.messages.any((row) => row.preview.isNotEmpty));
     await tester.tap(find.byTooltip('New message').first);
-    await tester.pumpAndSettle();
-    await waitFor(tester, () => core.people.isNotEmpty);
+    await people(tester);
     await tester.enterText(find.byType(TextField), 'theo');
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, 'Theo'));
@@ -336,7 +343,7 @@ void main() {
     await tester.tap(find.byTooltip('Clear'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('New message').first);
-    await tester.pumpAndSettle();
+    await people(tester);
     await check();
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -442,7 +449,7 @@ void main() {
       await tester.tap(tabNamed('Home'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('New message').first);
-      await tester.pumpAndSettle();
+      await people(tester);
       await tester.pageBack();
       await tester.pumpAndSettle();
       await search(tester, 'release');

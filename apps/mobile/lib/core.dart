@@ -187,7 +187,7 @@ class MattyCore extends ChangeNotifier {
   final notShown = StreamController<String>.broadcast();
 
   /// Everyone to write to, once `loadPeople` has them.
-  List<PersonRow> people = const [];
+  List<PersonRow>? people;
 
   /// Conversations ready to open, and what to say about what went wrong.
   final opened = StreamController<ChannelRow>.broadcast();
@@ -457,7 +457,7 @@ class MattyCore extends ChangeNotifier {
     olderThreads = false;
     olderThreadsFailed = false;
     drafts = const [];
-    people = const [];
+    people = null;
     found = null;
     saved = null;
     rights = _everything;

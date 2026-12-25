@@ -1450,7 +1450,7 @@ void main() {
     // They read the same from the start the next time.
     core.dispose();
     await start(tester);
-    await waitFor(tester, () => core.people.isNotEmpty || shows('Design'));
+    await waitFor(tester, () => core.people != null || shows('Design'));
     await tester.tap(find.text('Design'));
     await waitFor(tester, () => core.channels['design']?.isNotEmpty ?? false);
     expect(core.channels['design']!.last.author, 'Bea Ortiz');
@@ -2220,6 +2220,51 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Lunch'));
     await waitFor(tester, () => shows('No messages yet.'));
+    core.dispose();
+  });
+
+  testWidgets('messages and people are said to be missing only once they are', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+
+    // The phone has nothing of the account, and the server is slow.
+    core.dispose();
+    for (final kept in Directory('${folder.path}/accounts').listSync()) {
+      kept.deleteSync(recursive: true);
+    }
+    final channels = Completer<void>(), people = Completer<void>();
+    server
+      ..channels = channels.future
+      ..people = people.future;
+    await start(tester);
+    Future<void> wait(Finder finder) async {
+      for (var tries = 0; finder.evaluate().isEmpty && tries < 100; tries++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      expect(finder, findsWidgets);
+    }
+
+    final spinner = find.byType(CircularProgressIndicator);
+    await wait(find.text('Messages'));
+    await tester.tap(find.text('Messages').last);
+    await tester.pump();
+    expect(shows('No messages yet.'), isFalse);
+    expect(spinner, findsOneWidget);
+    channels.complete();
+    await waitFor(tester, () => core.loaded && shows('Cyd Moreau'));
+
+    await tester.tap(find.byTooltip('New message'));
+    await wait(find.byType(NewMessageScreen));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.enterText(find.byType(TextField).last, 'bea');
+    await tester.pump();
+    expect(shows('Nobody has that name.'), isFalse);
+    expect(spinner, findsOneWidget);
+    people.complete();
+    await waitFor(tester, () => shows('Bea Ortiz'));
     core.dispose();
   });
 

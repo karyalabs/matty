@@ -460,7 +460,7 @@ class const NewMessageScreen({super.key}) extends StatefulWidget {
   State<NewMessageScreen> createState() => _NewMessageScreenState();
 }
 
-class _NewMessageScreenState extends State<NewMessageScreen> {
+class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
   String _filter = '';
 
   @override
@@ -471,7 +471,8 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final people = Core.of(context).people.where((person) => person.matches(_filter)).toList();
+    final all = Core.of(context).people;
+    final people = [...?all?.where((person) => person.matches(_filter))];
     return Scaffold(
       appBar: AppBar(titleSpacing: 0, title: const Text('New message')),
       body: Column(
@@ -482,7 +483,9 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
             onChanged: (text) => setState(() => _filter = text.toLowerCase()),
           ),
           Expanded(
-            child: people.isEmpty && _filter.isNotEmpty
+            child: all == null
+                ? waiting()
+                : people.isEmpty && _filter.isNotEmpty
                 ? const EmptyNote('Nobody has that name.')
                 : ListView.builder(
                     keyboardDismissBehavior: .onDrag,

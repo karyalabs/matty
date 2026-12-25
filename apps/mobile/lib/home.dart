@@ -419,9 +419,8 @@ class _MessagesTabState extends State<MessagesTab> {
 
   @override
   Widget build(BuildContext context) {
-    final rows = Core.of(context).messages
-        .where((row) => row.name.toLowerCase().contains(_filter))
-        .toList();
+    final core = Core.of(context);
+    final rows = core.messages.where((row) => row.name.toLowerCase().contains(_filter)).toList();
     return Scaffold(
       appBar: AppBar(
         title: Text('Messages', style: TextTheme.of(context).headlineMedium),
@@ -434,7 +433,9 @@ class _MessagesTabState extends State<MessagesTab> {
             onChanged: (text) => setState(() => _filter = text.toLowerCase()),
           ),
           Expanded(
-            child: rows.isEmpty
+            child: core.messages.isEmpty && !core.loaded && !core.needsMfa
+                ? const Center(child: CircularProgressIndicator.adaptive())
+                : rows.isEmpty
                 ? EmptyNote(_filter.isEmpty ? 'No messages yet.' : 'Nobody here has that name.')
                 : ListView.builder(
                     keyboardDismissBehavior: .onDrag,

@@ -240,6 +240,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// A channel's messages wait for this when it opens, and its pinned ones.
   Future<void>? messages;
 
+  /// The list of channels waits for this, and the list of people for the other.
+  Future<void>? channels, people;
+
   /// A channel whose messages and files the server cannot give.
   String broken = '';
 
@@ -650,6 +653,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     final sent = await utf8.decodeStream(request);
     final body = sent.startsWith('{') || sent.startsWith('[') ? jsonDecode(sent) : null;
     if (path.endsWith('/posts/unread') || path.endsWith('/pinned')) await messages;
+    if (path.endsWith('/teams/team/channels')) await channels;
+    if (path == 'users') await people;
     final (status, answer) = _route(request, path, body);
     if (_log) stdout.writeln('$status ${request.method} ${request.uri}');
     request.response
