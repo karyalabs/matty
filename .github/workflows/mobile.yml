@@ -110,6 +110,14 @@ jobs:
           key: mobile-gradle-${{ hashFiles('apps/mobile/pubspec.lock', 'apps/mobile/android/**/*.kts', 'apps/mobile/android/**/*.properties') }}
           restore-keys: mobile-gradle-
       - run: scripts/mobile build ${{ matrix.app }}
+      - name: TEMPORARY what was built
+        run: |
+          cd apps/mobile
+          du -sh .dart_tool/rust .dart_tool/rust/*/* ~/.gradle/caches ~/.gradle/wrapper || true
+          ls .dart_tool/hooks_runner/matty || true
+          unzip -l build/app/outputs/flutter-apk/app-debug.apk | grep '\.so' || true
+          find build/ios/iphonesimulator/Runner.app/Frameworks -maxdepth 2 -type f -perm +111 -exec lipo -info {} \; || true
+          df -h . || true
       - uses: actions/cache/save@v4
         if: matrix.app == 'android' && github.ref == 'refs/heads/master' && steps.gradle.outputs.cache-hit != 'true'
         with:
