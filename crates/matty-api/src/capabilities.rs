@@ -128,6 +128,9 @@ pub struct ServerCapabilities {
     pub enterprise_ready: bool,
     /// The site name the admin set.
     pub site_name: Option<String>,
+    /// The address the admin set (`SiteURL`), which the server's own links
+    /// use. People may reach the server at another one too.
+    pub site_url: Option<String>,
     /// AD/LDAP sign-in is on.
     pub ldap: bool,
     /// Sign-in with an email address is allowed.
@@ -658,6 +661,7 @@ impl ServerCapabilities {
             build_hash: text(config, "BuildHash").map(str::to_string),
             enterprise_ready: flag(config, "BuildEnterpriseReady"),
             site_name: text(config, "SiteName").map(str::to_string),
+            site_url: named(config, "SiteURL"),
             ldap: flag(config, "EnableLdap"),
             email_login: flag(config, "EnableSignInWithEmail"),
             username_login: flag(config, "EnableSignInWithUsername"),

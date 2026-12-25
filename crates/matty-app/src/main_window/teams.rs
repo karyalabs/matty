@@ -440,6 +440,49 @@ mod tests {
         assert_eq!(default_channel(&[]), None);
     }
 
+    /// A server signed in to at one address makes its invite links with
+    /// another, its Site URL. Another server on that host stays refused.
+    #[gpui_kit::test]
+    fn an_invite_link_with_the_servers_site_url_joins(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        let settings = crate::settings::Settings {
+            account: Some(account()),
+            servers: vec![account()],
+            ..Default::default()
+        };
+        let config = [("Version", "10.5.0"), ("SiteURL", "http://localhost:8065")];
+        let config = config.map(|(key, value)| (key.to_owned(), value.into()));
+        let server =
+            matty_api::ServerCapabilities::from_old_format(&config.into(), &Default::default());
+        let config = matty_sync::ChangeSet::Config(std::sync::Arc::new(server.unwrap()));
+        let (view, cx) = launch(settings, cx);
+        let mut stays_open_after = |link: &str| {
+            view.update_in(cx, |main, window, cx| {
+                main.apply(&config, window, cx);
+                main.join_team(window, cx);
+                // With no team to pick, typing goes to the invite link.
+                let none = matty_sync::ChangeSet::JoinableTeams([].into());
+                main.apply(&none, window, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.simulate_input(link);
+            cx.simulate_keystrokes("enter");
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let mut controls = window.elements().into_iter();
+                controls.any(|control| control.label() == Some("Paste an invite link"))
+            })
+        };
+        assert!(stays_open_after(
+            "http://localhost:9000/signup_user_complete/?id=abc123"
+        ));
+        assert!(!stays_open_after(
+            "http://localhost:8065/signup_user_complete/?id=abc123"
+        ));
+    }
+
     /// A main window over an account's cache, as at launch, with what sync
     /// first sends of a server with two teams.
     fn launch(
