@@ -90,6 +90,12 @@ pub fn open_channel(channel_id: String) {
     session().open_channel(channel_id);
 }
 
+/// Fetches the last message of a conversation whose `ChannelRow::preview` is
+/// empty although it has messages.
+pub fn load_preview(channel_id: String) {
+    session().load_preview(channel_id);
+}
+
 /// Stops sending a channel's messages.
 pub fn close_channel(channel_id: String) {
     if let Some(session) = session::current() {

@@ -27,7 +27,7 @@ pub enum ChangeSet {
         sections: Arc<[SidebarSection]>,
     },
     /// The newest cached message of each direct and group channel in a
-    /// sidebar just sent, after
+    /// sidebar just sent, or of one whose posts just came, after
     /// [`Command::ShowPreviews`](crate::Command::ShowPreviews). Channels
     /// with nothing cached are left out.
     Previews(Arc<[Post]>),

@@ -90,6 +90,11 @@ Future<void> showTeam({required String teamId}) =>
 Future<void> openChannel({required String channelId}) =>
     RustLib.instance.api.crateApiActionsOpenChannel(channelId: channelId);
 
+/// Fetches the last message of a conversation whose `ChannelRow::preview` is
+/// empty although it has messages.
+Future<void> loadPreview({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsLoadPreview(channelId: channelId);
+
 /// Stops sending a channel's messages.
 Future<void> closeChannel({required String channelId}) =>
     RustLib.instance.api.crateApiActionsCloseChannel(channelId: channelId);

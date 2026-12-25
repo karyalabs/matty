@@ -84,6 +84,14 @@ pub enum Command {
         /// The channel.
         channel_id: String,
     },
+    /// A conversation in a list that shows its last message, of which the
+    /// cache has none: its posts are fetched as when it opens, and
+    /// [`ChangeSet::Previews`](crate::ChangeSet::Previews) brings the last.
+    /// Nothing happens before the account has loaded.
+    LoadPreview {
+        /// The channel.
+        channel_id: String,
+    },
     /// People whose statuses and profiles the app needs though they are on
     /// no screen yet, as those it waits to see come online (#1487). They
     /// join the minute's status poll.
@@ -1141,6 +1149,7 @@ impl Engine {
     ) -> Result<(), StoreError> {
         let mut to_fetch = Vec::new();
         let mut to_prefetch = None;
+        let mut to_preview = Vec::new();
         let mut to_watch = BTreeSet::new();
         let mut uploads = Vec::new();
         let mut images = Vec::new();
@@ -1249,6 +1258,7 @@ impl Engine {
                     dirty.catch_up.insert(channel_id.clone());
                     to_prefetch = Some(channel_id);
                 }
+                Command::LoadPreview { channel_id } => to_preview.push(channel_id),
                 Command::WatchUsers { ids } => to_watch.extend(ids),
                 Command::HoldPost {
                     pending_post_id,
@@ -2374,6 +2384,9 @@ impl Engine {
         if let Some(channel_id) = to_prefetch {
             self.fetch_channel(&channel_id, false);
         }
+        for channel_id in to_preview {
+            self.fetch_first_page(&channel_id);
+        }
         if !to_watch.is_empty()
             && let Some(users) = self.ask_users(to_watch)
         {
@@ -3208,8 +3221,7 @@ impl Engine {
             }
             return;
         }
-        let first = session.fetched.insert(channel_id.to_owned());
-        if open || first {
+        if open || !session.fetched.contains(channel_id) {
             matty_api::rt::spawn(load::fetch(
                 session.client.clone(),
                 session.user_id.clone(),
@@ -3217,25 +3229,14 @@ impl Engine {
                 self.loaded.clone(),
             ));
         }
-        if first {
-            first_page(self.store.conn(), &mut session.catch_ups, channel_id);
-            matty_api::rt::spawn(load::open_channel(
-                session.client.clone(),
-                session.user_id.clone(),
-                channel_id.to_owned(),
-                session.collapsed_threads,
-                session.catch_ups.gap,
-                self.loaded.clone(),
-            ));
-        }
+        self.fetch_first_page(channel_id);
         if !open {
-            if first {
-                session.prefetched.insert(channel_id.to_owned());
-            }
             return;
         }
-        let prefetched = session.prefetched.remove(channel_id);
-        if (first || prefetched)
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        if session.prefetched.remove(channel_id)
             && self
                 .capabilities
                 .as_ref()
@@ -3247,6 +3248,26 @@ impl Engine {
                 self.loaded.clone(),
             ));
         }
+    }
+
+    /// Fetches a channel's posts, unless this session has.
+    fn fetch_first_page(&mut self, channel_id: &str) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        if session.user_id.is_empty() || !session.fetched.insert(channel_id.to_owned()) {
+            return;
+        }
+        session.prefetched.insert(channel_id.to_owned());
+        first_page(self.store.conn(), &mut session.catch_ups, channel_id);
+        matty_api::rt::spawn(load::open_channel(
+            session.client.clone(),
+            session.user_id.clone(),
+            channel_id.to_owned(),
+            session.collapsed_threads,
+            session.catch_ups.gap,
+            self.loaded.clone(),
+        ));
     }
 
     /// Writes loaded results in order. Runs of WebSocket events share one
@@ -3971,6 +3992,15 @@ impl Engine {
                     if let Some(users) = self.ask_users(ids) {
                         dirty.direct.push(users);
                     }
+                }
+                let conn = self.store.conn();
+                if self.previews
+                    && sidebar::channel(conn, &channel_id)?
+                        .is_some_and(|channel| matches!(channel.kind.as_str(), "D" | "G"))
+                {
+                    let roots_only = unread_mode(conn) == UnreadMode::CollapsedThreads;
+                    let newest = posts::newest_in_channels(conn, &[&channel_id], roots_only)?;
+                    dirty.direct.push(ChangeSet::Previews(newest.into()));
                 }
                 dirty.channels.insert(channel_id);
             }
