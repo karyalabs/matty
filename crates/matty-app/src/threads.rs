@@ -581,17 +581,25 @@ impl ThreadsView {
                 .collect();
         }
         self.items = std::rc::Rc::new(items);
-        // Tab reaches the rows drawn just past the edge, too.
         let focused = self
             .row_focus
             .iter()
             .find(|(_, focus)| focus.is_focused(window))
             .map(|(id, _)| id.clone());
         if focused != self.focused_row {
-            if let Some(index) = focused
-                .as_ref()
-                .and_then(|id| self.listed.iter().position(|key| key == id))
-            {
+            let place = |id: &Option<SharedString>| {
+                let id = id.as_ref()?;
+                self.listed.iter().position(|key| key == id)
+            };
+            if let Some(index) = place(&focused) {
+                // Tab only goes to a row that is drawn, so the next one the
+                // same way comes into view with this one.
+                let next = if place(&self.focused_row).is_some_and(|from| from > index) {
+                    index.saturating_sub(1)
+                } else {
+                    (index + 1).min(self.listed.len() - 1)
+                };
+                self.list.scroll_to_reveal_item(next);
                 self.list.scroll_to_reveal_item(index);
             }
             self.focused_row = focused;
