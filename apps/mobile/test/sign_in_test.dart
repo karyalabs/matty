@@ -569,6 +569,13 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('the licenses of the Rust parts are listed', (tester) async {
+    final entries = await tester.runAsync(() => rustLicenses().toList());
+    final crates = {for (final entry in entries!) ...entry.packages};
+    expect(crates, containsAll(['Matty', 'tokio', 'rustls', 'flutter_rust_bridge']));
+    expect(entries.every((entry) => entry.paragraphs.isNotEmpty), isTrue);
+  });
+
   testWidgets('the password is changed and other devices are signed out', (tester) async {
     await begin(tester);
     await findServer(tester);

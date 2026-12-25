@@ -215,6 +215,15 @@ machine of their own, beside the rest. It also signs in to a
 real Mattermost server, reads a channel, writes in it and changes the user's
 status and name (`a_real_server` in `src/tests/signing_in.rs`).
 
+## Licenses
+
+The license page under About Matty lists every Rust crate in the app beside
+Flutter's packages. It reads `apps/mobile/assets/rust_licenses.json`, which
+`python3 scripts/mobile-licenses.py` writes from `Cargo.lock` and the crates'
+sources. Run it after adding or removing a crate. `Check` fails when a crate is
+missing from the list or is no longer in the app; a new version alone does not
+fail it.
+
 ## Later
 
 - **Shared rules.** `session.rs` has small versions of the desktop app's
