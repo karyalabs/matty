@@ -120,16 +120,12 @@ jobs:
           CARGO_INCREMENTAL: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
 
   deny:
-    # About a minute on GitHub's machines. The action runs in a root container,
-    # which would leave root-owned files in a reused checkout on ours.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/prepare-gpui.py
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check advisories bans licenses sources
+      - uses: ./.github/actions/cargo-deny
 
   # A release-train PR (docs/releasing.md) may only carry the one generated
   # commit the active plan approved, on the plan's base. No checkout and no

@@ -211,11 +211,50 @@ class const LabeledLine(final String label, {super.key, final Color? color})
   }
 }
 
+/// What a sheet is pulled down by.
+class const SheetHandle({super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 36,
+    height: 4,
+    margin: const .symmetric(vertical: 10),
+    decoration: ShapeDecoration(
+      color: ColorScheme.of(context).outlineVariant,
+      shape: const StadiumBorder(),
+    ),
+  );
+}
+
+/// One thing to do in a sheet.
+class const SheetAction(
+  final IconData icon,
+  final String label, {
+  super.key,
+  required final VoidCallback onTap,
+  final bool danger = false,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    return ListTile(
+      minTileHeight: 52,
+      contentPadding: const .symmetric(horizontal: 20),
+      leading: Icon(icon, size: 22, color: danger ? colors.error : colors.onSurfaceVariant),
+      title: Text(
+        label,
+        style: TextTheme.of(context).bodyLarge!.copyWith(color: danger ? colors.error : null),
+      ),
+      onTap: onTap,
+    );
+  }
+}
+
 /// What an empty screen says.
-class const EmptyNote(final String text, {super.key}) extends StatelessWidget {
+class const EmptyNote(final String text, {super.key, final EdgeInsets padding = const .all(32)})
+    extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const .all(32),
+    padding: padding,
     child: Text(
       text,
       textAlign: .center,

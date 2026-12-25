@@ -46,6 +46,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BrowserStart dco_decode_box_autoadd_browser_start(dynamic raw);
 
   @protected
+  ChannelAbout dco_decode_box_autoadd_channel_about(dynamic raw);
+
+  @protected
   ChannelRow dco_decode_box_autoadd_channel_row(dynamic raw);
 
   @protected
@@ -83,6 +86,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CardField dco_decode_card_field(dynamic raw);
+
+  @protected
+  ChannelAbout dco_decode_channel_about(dynamic raw);
 
   @protected
   ChannelKind dco_decode_channel_kind(dynamic raw);
@@ -278,6 +284,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ChannelAbout sse_decode_box_autoadd_channel_about(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ChannelRow sse_decode_box_autoadd_channel_row(SseDeserializer deserializer);
 
   @protected
@@ -315,6 +326,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CardField sse_decode_card_field(SseDeserializer deserializer);
+
+  @protected
+  ChannelAbout sse_decode_channel_about(SseDeserializer deserializer);
 
   @protected
   ChannelKind sse_decode_channel_kind(SseDeserializer deserializer);
@@ -525,6 +539,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_channel_about(
+    ChannelAbout self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_channel_row(
     ChannelRow self,
     SseSerializer serializer,
@@ -574,6 +594,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_card_field(CardField self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_channel_about(ChannelAbout self, SseSerializer serializer);
 
   @protected
   void sse_encode_channel_kind(ChannelKind self, SseSerializer serializer);

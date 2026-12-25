@@ -168,24 +168,11 @@ impl Client {
             .map(|public| public.link)
     }
 
-    /// Where an image a message shows from outside the server is fetched
-    /// from (#159), as the webapp's `getImageSrc` decides: through the
-    /// server's image proxy, `api/v4/image?url=`, when `proxy` is on and
-    /// the image is not on this server; the image's own URL otherwise.
-    /// Only `http` and `https` images are taken.
-    pub fn remote_image_url(&self, url: &str, proxy: bool) -> Result<Url> {
-        let (parsed, proxied) = self.remote_image_route(url, proxy)?;
-        if !proxied {
-            return Ok(parsed);
-        }
-        let mut through = self.api_url("image")?;
-        through.query_pairs_mut().append_pair("url", url);
-        Ok(through)
-    }
-
-    /// An image from outside the server, from where
-    /// [`Client::remote_image_url`] says: [`Client::proxied_image`] with
-    /// the session, or [`Client::outside_image`] without it.
+    /// An image a message shows from outside the server (#159), from where
+    /// the webapp's `getImageSrc` takes it: [`Client::proxied_image`] when
+    /// `proxy` is on and the image is not on this server, its own URL with
+    /// [`Client::outside_image`] otherwise. Only `http` and `https` images
+    /// are taken.
     pub async fn remote_image(&self, url: &str, proxy: bool) -> Result<Fetched> {
         if self.remote_image_route(url, proxy)?.1 {
             self.proxied_image(url).await
@@ -213,44 +200,23 @@ mod tests {
         Client::new("https://chat.example.com/team-chat").unwrap()
     }
 
-    #[test]
-    fn with_the_proxy_on_an_outside_image_goes_through_the_server() {
-        let url = client()
-            .remote_image_url("https://cdn.example.org/a b.png?size=2&x=y", true)
-            .unwrap();
-        assert_eq!(
-            url.as_str(),
-            "https://chat.example.com/team-chat/api/v4/image?\
-             url=https%3A%2F%2Fcdn.example.org%2Fa+b.png%3Fsize%3D2%26x%3Dy"
-        );
-        let back: Vec<_> = url.query_pairs().collect();
-        assert_eq!(back[0].1, "https://cdn.example.org/a b.png?size=2&x=y");
+    fn proxied(url: &str, proxy: bool) -> bool {
+        client().remote_image_route(url, proxy).unwrap().1
     }
 
     #[test]
-    fn with_the_proxy_off_an_outside_image_loads_directly() {
-        let url = client()
-            .remote_image_url("http://cdn.example.org/a.png", false)
-            .unwrap();
-        assert_eq!(url.as_str(), "http://cdn.example.org/a.png");
-    }
-
-    #[test]
-    fn an_image_on_the_server_never_goes_through_the_proxy() {
-        let on_server = "https://chat.example.com/team-chat/static/logo.png";
-        for proxy in [true, false] {
-            let url = client().remote_image_url(on_server, proxy).unwrap();
-            assert_eq!(url.as_str(), on_server);
+    fn an_outside_image_goes_through_the_server_when_its_proxy_is_on() {
+        for url in [
+            "https://cdn.example.org/a b.png?size=2&x=y",
+            // The same host under another path is not this server.
+            "https://chat.example.com/other/logo.png",
+        ] {
+            assert!(proxied(url, true), "{url}");
+            assert!(!proxied(url, false), "{url}");
         }
-        // The same host under another path is not this server.
-        let beside = "https://chat.example.com/other/logo.png";
-        assert!(
-            client()
-                .remote_image_url(beside, true)
-                .unwrap()
-                .path()
-                .ends_with("/api/v4/image")
-        );
+        let on_server = "https://chat.example.com/team-chat/static/logo.png";
+        assert!(!proxied(on_server, true));
+        assert!(!proxied(on_server, false));
     }
 
     #[test]
@@ -262,11 +228,9 @@ mod tests {
             "nope",
         ] {
             for proxy in [true, false] {
+                let refused = client().remote_image_route(url, proxy);
                 assert!(
-                    matches!(
-                        client().remote_image_url(url, proxy),
-                        Err(ApiError::InvalidUrl(_))
-                    ),
+                    matches!(refused, Err(ApiError::InvalidUrl(_))),
                     "{url} {proxy}"
                 );
             }

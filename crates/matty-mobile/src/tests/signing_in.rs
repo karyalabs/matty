@@ -284,7 +284,23 @@ async fn a_real_server_takes_a_message() {
         });
     }
     let renamed = format!("{name} again");
-    actions::change_channel(made.id.clone(), renamed.clone(), "Still a phone".into());
+    let header = "Ask **here**".to_owned();
+    actions::change_channel(
+        made.id.clone(),
+        renamed.clone(),
+        "Still a phone".into(),
+        header.clone(),
+    );
+    first(&events, |event| match event {
+        CoreEvent::About { channel_id, about } => (channel_id == made.id
+            && about.header == header
+            && about.can_post
+            && about.can_edit
+            && about.can_remove
+            && about.can_archive)
+            .then_some(()),
+        _ => None,
+    });
     actions::favorite_channel(made.id.clone(), true);
     first(&events, |event| match event {
         CoreEvent::Home { sections, .. } => sections
@@ -309,6 +325,11 @@ async fn a_real_server_takes_a_message() {
         CoreEvent::Members { rows, .. } => rows.iter().any(|r| r.id == person.id).then_some(()),
         _ => None,
     });
+    actions::remove_member(made.id.clone(), person.id.clone());
+    first(&events, |event| match event {
+        CoreEvent::Members { rows, .. } => rows.iter().all(|r| r.id != person.id).then_some(()),
+        _ => None,
+    });
     let listed = |joined: bool| {
         actions::browse_channels();
         first(&events, |event| match event {
@@ -331,6 +352,15 @@ async fn a_real_server_takes_a_message() {
     actions::join_channel(made.id.clone());
     first(&events, |event| match event {
         CoreEvent::Opened { channel } => (channel.id == made.id).then_some(()),
+        _ => None,
+    });
+
+    actions::archive_channel(made.id.clone());
+    first(&events, |event| match event {
+        CoreEvent::Home { sections, .. } => sections
+            .iter()
+            .all(|section| section.channels.iter().all(|c| c.id != made.id))
+            .then_some(()),
         _ => None,
     });
 

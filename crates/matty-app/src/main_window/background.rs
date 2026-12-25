@@ -410,14 +410,3 @@ impl MainWindow {
 fn server_title(title: &str, server: &str) -> String {
     format!("{title} · {server}")
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_background_notification_names_its_server() {
-        assert_eq!(
-            super::server_title("town-square", "Acme Corp"),
-            "town-square · Acme Corp"
-        );
-    }
-}

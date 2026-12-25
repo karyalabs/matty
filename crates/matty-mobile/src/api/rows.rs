@@ -5,6 +5,20 @@
 /// kind said.
 #[derive(Clone, Debug)]
 pub enum CoreEvent {
+    /// More about an open channel.
+    About {
+        /// The channel.
+        channel_id: String,
+        /// What there is to know.
+        about: ChannelAbout,
+    },
+    /// A channel's pinned messages, newest first.
+    Pinned {
+        /// The channel.
+        channel_id: String,
+        /// The messages.
+        rows: Vec<ActivityRow>,
+    },
     /// The signed-in user, their teams, and the channels of the open team.
     Home {
         /// The signed-in user.
@@ -377,6 +391,27 @@ pub struct ChannelRow {
     pub can_leave: bool,
     /// It is in the user's Favorites.
     pub favorite: bool,
+}
+
+/// More about an open channel, and what the user may do in it.
+#[derive(Clone, Debug, Default)]
+pub struct ChannelAbout {
+    /// Its header as written, or empty.
+    pub header: String,
+    /// The header to show.
+    pub header_blocks: Vec<RichBlock>,
+    /// How many messages are pinned in it.
+    pub pinned: i32,
+    /// The user may write in it.
+    pub can_post: bool,
+    /// The user may change its name, purpose and header.
+    pub can_edit: bool,
+    /// The user may add people.
+    pub can_add: bool,
+    /// The user may remove people.
+    pub can_remove: bool,
+    /// The user may archive it.
+    pub can_archive: bool,
 }
 
 /// Why something is in Activity.

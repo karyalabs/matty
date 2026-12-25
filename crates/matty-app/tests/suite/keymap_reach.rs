@@ -74,25 +74,8 @@ fn open(cx: &mut TestAppContext) -> VisualTestContext {
 /// Puts focus at `place` and returns the key contexts from the window down
 /// to it.
 fn settle(place: Place, cx: &mut VisualTestContext) -> Vec<KeyContext> {
-    match place {
-        Place::Window => cx.update(|window, cx| window.blur(cx)),
-        Place::Composer => cx.dispatch_action(actions::FocusComposer),
-        Place::Draft => {
-            cx.dispatch_action(actions::FocusComposer);
-            cx.redraw();
-            cx.simulate_input("hello");
-        }
-        Place::Reply => {
-            cx.dispatch_action(actions::FocusComposer);
-            cx.redraw();
-            // Shift+Up in an empty composer replies to the last message.
-            cx.simulate_keystrokes("shift-up");
-        }
-        Place::Sidebar => cx.click("Channels"),
-    }
-    cx.redraw();
-    cx.redraw();
-    let stack = cx.update(|window, _| window.context_stack());
+    focus(place, cx);
+    let stack = contexts(cx);
     let has = |name: &str| stack.iter().any(|context| context.contains(name));
     let there = match place {
         Place::Window => stack.len() == 1 && has(actions::MAIN_WINDOW),
@@ -105,9 +88,43 @@ fn settle(place: Place, cx: &mut VisualTestContext) -> Vec<KeyContext> {
     stack
 }
 
-/// Presses every row's keys at `place`, each in a window of its own since
-/// most rows open something, and checks the row's action ran, or did not
-/// where the row's context leaves the place out.
+/// Asks for focus at `place`, which a window with something open over it
+/// may not give.
+fn focus(place: Place, cx: &mut VisualTestContext) {
+    match place {
+        Place::Window => cx.update(|window, cx| window.blur(cx)),
+        Place::Composer => cx.dispatch_action(actions::FocusComposer),
+        Place::Draft => {
+            cx.dispatch_action(actions::FocusComposer);
+            cx.redraw();
+            cx.simulate_input("h");
+        }
+        Place::Reply => {
+            cx.dispatch_action(actions::FocusComposer);
+            cx.redraw();
+            // Shift+Up in an empty composer replies to the last message.
+            cx.simulate_keystrokes("shift-up");
+        }
+        Place::Sidebar if cx.has("Channels") => cx.click("Channels"),
+        Place::Sidebar => {}
+    }
+    cx.redraw();
+    cx.redraw();
+}
+
+/// The key contexts from the window down to what has focus.
+fn contexts(cx: &mut VisualTestContext) -> Vec<KeyContext> {
+    cx.update(|window, _| window.context_stack())
+}
+
+/// Presses every row's keys at `place` and checks the row's action ran, or
+/// did not where the row's context leaves the place out.
+///
+/// Opening a window takes most of the time here, so the next row gets the
+/// same window while focus is still at `place`, or goes back there once
+/// Escape closed what the last row opened, in the very same key contexts.
+/// Otherwise it gets a new one, and no shortcut is called dead before it
+/// failed in a new window.
 fn reach(place: Place, cx: &mut TestAppContext) {
     matty_app::preview::set("1".into());
     cx.update(matty_app::test_support::init);
@@ -120,41 +137,59 @@ fn reach(place: Place, cx: &mut TestAppContext) {
         })
     });
     let mut dead = Vec::new();
+    let mut settled = None;
     for row in actions::bindings() {
         if ELSEWHERE.iter().any(|(label, _)| *label == row.label) {
             continue;
         }
+        let wanted = (row.action)().name();
         for keys in actions::spellings(row.keys(platform)) {
-            let mut cx = open(cx);
-            let stack = settle(place, &mut cx);
-            let applies = row.context.is_none_or(|context| {
-                KeyBindingContextPredicate::parse(context)
-                    .unwrap()
-                    .depth_of(&stack)
-                    .is_some()
-            });
-            *ran.borrow_mut() = None;
-            cx.simulate_keystrokes(keys);
-            let wanted = (row.action)().name().to_owned();
-            let ran = ran.borrow().clone();
-            if applies && ran.as_deref() != Some(wanted.as_str()) {
-                dead.push(format!(
-                    "{} ({keys}) ran {} instead of {wanted}",
-                    row.label,
-                    ran.as_deref().unwrap_or("nothing")
-                ));
+            loop {
+                let used = settled.is_some();
+                let (mut window, stack) = settled.take().unwrap_or_else(|| {
+                    let mut window = open(cx);
+                    let stack = settle(place, &mut window);
+                    (window, stack)
+                });
+                let applies = row.context.is_none_or(|context| {
+                    KeyBindingContextPredicate::parse(context)
+                        .unwrap()
+                        .depth_of(&stack)
+                        .is_some()
+                });
+                *ran.borrow_mut() = None;
+                window.simulate_keystrokes(keys);
+                let ran = ran.borrow().clone();
+                // A row that leaves this place out stays out of it: Focus
+                // search is not for a text field, nor the unread jump for
+                // the sidebar's list.
+                let right = applies == (ran.as_deref() == Some(wanted));
+                window.redraw();
+                if right && contexts(&mut window) != stack {
+                    window.simulate_keystrokes("escape");
+                    focus(place, &mut window);
+                }
+                if right && contexts(&mut window) == stack {
+                    settled = Some((window, stack));
+                    break;
+                }
+                window.update(|window, _| window.remove_window());
+                window.run_until_parked();
+                if right {
+                    break;
+                }
+                if !used {
+                    let ran = ran.as_deref().unwrap_or("nothing");
+                    dead.push(match applies {
+                        true => format!("{} ({keys}) ran {ran} instead of {wanted}", row.label),
+                        false => format!(
+                            "{} ({keys}) ran {wanted}, which its row keeps out of here",
+                            row.label
+                        ),
+                    });
+                    break;
+                }
             }
-            // A row that leaves this place out stays out of it: Focus
-            // search is not for a text field, nor the unread jump for the
-            // sidebar's list.
-            if !applies && ran.as_deref() == Some(wanted.as_str()) {
-                dead.push(format!(
-                    "{} ({keys}) ran {wanted}, which its row keeps out of here",
-                    row.label
-                ));
-            }
-            cx.update(|window, _| window.remove_window());
-            cx.run_until_parked();
         }
     }
     assert!(

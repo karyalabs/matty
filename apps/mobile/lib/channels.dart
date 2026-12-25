@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'form.dart';
+import 'lists.dart';
+import 'message.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
@@ -243,6 +245,7 @@ class _CreateChannelScreenState extends State<CreateChannelScreen> {
 
   void _create() {
     if (_creating || _name.text.trim().isEmpty) return;
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
     rust.createChannel(name: _name.text, purpose: _purpose.text, private: _private);
     setState(() => _creating = true);
   }
@@ -307,22 +310,38 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
     Navigator.popUntil(context, (route) => route.isFirst);
   }
 
+  Future<void> _archive(BuildContext context) async {
+    final sure = await confirm(
+      context,
+      title: 'Archive ${channel.name}?',
+      text:
+          "Nobody can post in it any more and it leaves everyone's list. "
+          'Its messages and files stay on the server.',
+      action: 'Archive',
+    );
+    if (!sure || !context.mounted) return;
+    unawaited(rust.archiveChannel(channelId: channel.id));
+    Navigator.popUntil(context, (route) => route.isFirst);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final row = Core.of(context).latest(channel);
+    final core = Core.of(context);
+    final row = core.latest(channel);
+    final about = core.about[row.id];
     final text = TextTheme.of(context);
-    final colors = ColorScheme.of(context);
-    final quiet = text.bodySmall!.copyWith(color: colors.onSurfaceVariant);
+    final quiet = text.bodySmall!.copyWith(color: ColorScheme.of(context).onSurfaceVariant);
     final facts = [
-      ('Name', row.name),
-      if (row.purpose.isNotEmpty) ('Purpose', row.purpose),
+      ('Name', Text(row.name)),
+      if (row.purpose.isNotEmpty) ('Purpose', Text(row.purpose)),
+      if (about != null && about.header.isNotEmpty) ('Header', Blocks(about.headerBlocks)),
       (
         'Who can join',
-        switch (row.kind) {
+        Text(switch (row.kind) {
           .public => 'Anyone in the team',
           .private => 'Only people who are invited',
           .direct || .group => 'Only the people in it',
-        },
+        }),
       ),
     ];
     return Scaffold(
@@ -331,7 +350,7 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
         title: const Text('Details'),
         bottom: const BarLine(),
         actions: [
-          if (row.kind case .public || .private)
+          if (about?.canEdit ?? false)
             TextButton(
               onPressed: () => Navigator.push(
                 context,
@@ -351,7 +370,7 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
                 crossAxisAlignment: .start,
                 children: [
                   Text(label, style: quiet),
-                  Text(value, style: text.bodyLarge),
+                  DefaultTextStyle.merge(style: text.bodyLarge, child: value),
                 ],
               ),
             ),
@@ -370,31 +389,70 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
             value: row.muted,
             onChanged: (on) => rust.muteChannel(channelId: row.id, mute: on),
           ),
+          _More(
+            icon: LucideIcons.pin,
+            title: 'Pinned messages',
+            count: about?.pinned ?? 0,
+            onTap: () => openPinned(context, row),
+          ),
           if (row.kind case .public || .private)
-            ListTile(
-              minTileHeight: 52,
-              leading: const Icon(LucideIcons.users, size: 20),
-              title: Text('Members', style: text.bodyLarge),
-              trailing: Row(
-                mainAxisSize: .min,
-                spacing: 8,
-                children: [
-                  if (row.members > 0) Text('${row.members}', style: quiet),
-                  Icon(LucideIcons.chevronRight, size: 20, color: colors.onSurfaceVariant),
-                ],
-              ),
+            _More(
+              icon: LucideIcons.users,
+              title: 'Members',
+              count: row.members,
               onTap: () => _openMembers(context, row),
             ),
           if (row.canLeave)
-            ListTile(
-              minTileHeight: 52,
-              iconColor: colors.error,
-              leading: const Icon(LucideIcons.logOut, size: 20),
-              title: Text('Leave channel', style: text.bodyLarge!.copyWith(color: colors.error)),
+            _More(
+              icon: LucideIcons.logOut,
+              title: 'Leave channel',
+              danger: true,
               onTap: () => _leave(context),
+            ),
+          if (about?.canArchive ?? false)
+            _More(
+              icon: LucideIcons.archive,
+              title: 'Archive channel',
+              danger: true,
+              onTap: () => _archive(context),
             ),
         ],
       ),
+    );
+  }
+}
+
+/// A row of a channel's details that leads somewhere, or in red one that does
+/// something that is not easily taken back.
+class const _More({
+  required final IconData icon,
+  required final String title,
+  required final VoidCallback onTap,
+  final int count = 0,
+  final bool danger = false,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    final text = TextTheme.of(context);
+    final color = danger ? colors.error : null;
+    return ListTile(
+      minTileHeight: 52,
+      iconColor: color,
+      leading: Icon(icon, size: 20),
+      title: Text(title, style: text.bodyLarge!.copyWith(color: color)),
+      trailing: danger
+          ? null
+          : Row(
+              mainAxisSize: .min,
+              spacing: 8,
+              children: [
+                if (count > 0)
+                  Text('$count', style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant)),
+                Icon(LucideIcons.chevronRight, size: 20, color: colors.onSurfaceVariant),
+              ],
+            ),
+      onTap: onTap,
     );
   }
 }
@@ -460,7 +518,7 @@ class _SettingState extends State<_Setting> {
   );
 }
 
-/// Changes a channel's name and what it is for.
+/// Changes a channel's name, what it is for and its header.
 class const EditChannelScreen(final ChannelRow channel, {super.key}) extends StatefulWidget {
   @override
   State<EditChannelScreen> createState() => _EditChannelScreenState();
@@ -469,10 +527,18 @@ class const EditChannelScreen(final ChannelRow channel, {super.key}) extends Sta
 class _EditChannelScreenState extends State<EditChannelScreen> {
   late final _name = TextEditingController(text: widget.channel.name);
   late final _purpose = TextEditingController(text: widget.channel.purpose);
+  late final _header = TextEditingController(
+    text: Core.read(context).about[widget.channel.id]?.header,
+  );
   late final StreamSubscription<String> _failures;
   bool _saving = false;
 
-  bool _is(ChannelRow row) => row.name == _name.text.trim() && row.purpose == _purpose.text.trim();
+  bool _isSaved(MattyCore core) {
+    final row = core.latest(widget.channel);
+    return row.name == _name.text.trim() &&
+        row.purpose == _purpose.text.trim() &&
+        (core.about[row.id]?.header ?? '') == _header.text.trim();
+  }
 
   @override
   void initState() {
@@ -489,20 +555,27 @@ class _EditChannelScreenState extends State<EditChannelScreen> {
     _failures.cancel();
     _name.dispose();
     _purpose.dispose();
+    _header.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
     final core = Core.read(context);
-    bool saved() => _is(core.latest(widget.channel));
-    if (!saved()) {
+    // What was wrong the last time.
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    if (!_isSaved(core)) {
       unawaited(
-        rust.changeChannel(channelId: widget.channel.id, name: _name.text, purpose: _purpose.text),
+        rust.changeChannel(
+          channelId: widget.channel.id,
+          name: _name.text,
+          purpose: _purpose.text,
+          header: _header.text,
+        ),
       );
       setState(() => _saving = true);
-      await core.until(() => !mounted || !_saving || saved(), const Duration(seconds: 30));
+      await core.until(() => !mounted || !_saving || _isSaved(core), const Duration(seconds: 30));
       if (!mounted) return;
-      if (!_saving || !saved()) {
+      if (!_saving || !_isSaved(core)) {
         setState(() => _saving = false);
         return;
       }
@@ -532,7 +605,9 @@ class _EditChannelScreenState extends State<EditChannelScreen> {
       children: [
         LabeledField(label: 'Name', controller: _name, words: true, action: .next),
         const SizedBox(height: 16),
-        LabeledField(label: 'Purpose (optional)', controller: _purpose, action: .done),
+        LabeledField(label: 'Purpose (optional)', controller: _purpose, action: .next),
+        const SizedBox(height: 16),
+        LabeledField(label: 'Header (optional)', controller: _header, long: true),
       ],
     ),
   );
@@ -567,17 +642,69 @@ class _MembersScreenState extends State<MembersScreen> with _Waits {
     );
   }
 
+  /// What can be done with someone in the channel.
+  Future<void> _show(PersonRow person) => showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+    builder: (sheet) => SafeArea(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: .min,
+          children: [
+            const SheetHandle(),
+            PersonTile(person),
+            const Divider(),
+            SheetAction(
+              LucideIcons.messageCircle,
+              'Message',
+              onTap: () {
+                Navigator.pop(sheet);
+                messagePerson(context, person.id);
+              },
+            ),
+            if (Core.read(context).about[widget.channel.id]?.canRemove ?? false)
+              SheetAction(
+                LucideIcons.userMinus,
+                'Remove from channel',
+                danger: true,
+                onTap: () {
+                  Navigator.pop(sheet);
+                  _remove(person);
+                },
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Future<void> _remove(PersonRow person) async {
+    final channel = Core.read(context).latest(widget.channel);
+    final sure = await confirm(
+      context,
+      title: 'Remove ${person.name}?',
+      text: channel.kind == .private
+          ? 'Someone in ${channel.name} has to add them before they can come back.'
+          : 'They can join ${channel.name} again whenever they like.',
+      action: 'Remove',
+    );
+    if (sure) unawaited(rust.removeMember(channelId: channel.id, userId: person.id));
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       titleSpacing: 0,
       title: const Text('Members'),
       actions: [
-        IconButton(
-          tooltip: 'Add people',
-          onPressed: _add,
-          icon: const Icon(LucideIcons.userPlus, size: 22),
-        ),
+        if (Core.of(context).about[widget.channel.id]?.canAdd ?? true)
+          IconButton(
+            tooltip: 'Add people',
+            onPressed: _add,
+            icon: const Icon(LucideIcons.userPlus, size: 22),
+          ),
       ],
     ),
     body: _PeopleList(
@@ -585,7 +712,10 @@ class _MembersScreenState extends State<MembersScreen> with _Waits {
       waiting: waiting,
       filter: _filter,
       onFilter: (text) => setState(() => _filter = text),
-      row: PersonTile.new,
+      row: (person) => PersonTile(
+        person,
+        onTap: person.id == Core.read(context).me?.id ? null : () => _show(person),
+      ),
     ),
   );
 }

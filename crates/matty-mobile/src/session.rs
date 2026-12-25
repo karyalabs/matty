@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use matty_api::models::{Channel, CustomStatus, Draft, FileInfo, MessageAttachment, Post, User};
+use matty_api::models::{
+    Channel, ChannelMember, CustomStatus, Draft, FileInfo, MessageAttachment, Post, User,
+};
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
 use matty_store::posts::ThreadSummary;
@@ -23,10 +25,12 @@ use matty_sync::{
 
 use crate::account::{self, Account};
 use crate::api::rows::{
-    ActivityKind, ActivityRow, Card, CardField, ChannelKind, ChannelRow, ChannelSection,
-    ClearAfter, CoreEvent, DraftRow, EmojiChoice, FileRow, ImageTile, Me, OpenChannel, PersonRow,
-    PostRow, Presence, Profile, ReactionChip, StatusLine, TeamTab, Transfer,
+    ActivityKind, ActivityRow, Card, CardField, ChannelAbout, ChannelKind, ChannelRow,
+    ChannelSection, ClearAfter, CoreEvent, DraftRow, EmojiChoice, FileRow, ImageTile, Me,
+    OpenChannel, PersonRow, PostRow, Presence, Profile, ReactionChip, StatusLine, TeamTab,
+    Transfer,
 };
+use crate::rights::{DEFAULT_CHANNEL, Roles};
 use crate::text;
 
 /// The demo workspace the web demo also opens.
@@ -171,7 +175,11 @@ fn open(
             saved: HashSet::new(),
             demo_members: None,
             ready: Vec::new(),
-            adding: None,
+            joining: None,
+            open: HashMap::new(),
+            roles: Roles::default(),
+            pinned: HashMap::new(),
+            pinned_posts: None,
             typing: Vec::new(),
             found: Found::default(),
             saved_posts: None,
@@ -557,18 +565,36 @@ impl Session {
     }
 
     pub fn find_addable(&self, channel_id: String) {
+        let state = lock(&self.state);
+        let open = state.open.get(&channel_id);
         self.send(Request::NonMembers {
-            team_id: lock(&self.state).team.clone(),
+            team_id: state.team.clone(),
+            group_constrained: open.is_some_and(|(channel, _)| channel.group_constrained),
             channel_id,
-            group_constrained: false,
         });
     }
 
     pub fn add_members(&self, channel_id: String, user_ids: Vec<String>) {
-        lock(&self.state).adding = Some((channel_id.clone(), user_ids.clone()));
+        lock(&self.state).joining = Some(Joining {
+            channel_id: channel_id.clone(),
+            user_ids: user_ids.clone(),
+            present: true,
+        });
         self.send(Request::AddMembers {
             channel_id,
             user_ids,
+        });
+    }
+
+    pub fn remove_member(&self, channel_id: String, user_id: String) {
+        lock(&self.state).joining = Some(Joining {
+            channel_id: channel_id.clone(),
+            user_ids: vec![user_id.clone()],
+            present: false,
+        });
+        self.send(Request::RemoveMember {
+            channel_id,
+            user_id,
         });
     }
 
@@ -627,15 +653,29 @@ struct Found {
     problem: Option<String>,
 }
 
+/// People being added to a channel or removed from it.
+struct Joining {
+    channel_id: String,
+    user_ids: Vec<String>,
+    /// They will be in it, rather than gone.
+    present: bool,
+}
+
 struct State {
     /// The channel of the demo whose members were asked for.
     demo_members: Option<String>,
     /// Channels to open once the sidebar has them.
     ready: Vec<String>,
-    /// The channel people are being added to, and those people. A count from
-    /// before they were added can still arrive, so its members are loaded
-    /// again with each count until they are among them.
-    adding: Option<(String, Vec<String>)>,
+    /// A count from before this was done can still arrive, so the channel's
+    /// members are loaded again with each count until they show it.
+    joining: Option<Joining>,
+    /// Open channels as the server has them, and the user's place in them.
+    open: HashMap<String, (Arc<Channel>, Option<Arc<ChannelMember>>)>,
+    roles: Roles,
+    /// How many messages are pinned in each channel that was opened.
+    pinned: HashMap<String, i64>,
+    /// The channel whose pinned messages were asked for last, with them.
+    pinned_posts: Option<(String, Arc<[Post]>)>,
     /// Notices that someone types, by channel, thread and person, while their
     /// name is not known.
     typing: Vec<(String, String, String, Instant)>,
@@ -748,6 +788,8 @@ impl State {
         let mut drafts = false;
         let mut found = false;
         let mut saved_list = false;
+        let mut pinned_list = false;
+        let mut about = HashSet::new();
         let mut channels = std::mem::take(&mut self.redraw);
         let mut threads = HashSet::new();
         for change in burst {
@@ -866,10 +908,15 @@ impl State {
                     self.members
                         .insert(stats.channel_id.clone(), stats.member_count);
                     home = true;
-                    if let Some((channel_id, _)) = &self.adding
-                        && *channel_id == stats.channel_id
+                    self.pinned
+                        .insert(stats.channel_id.clone(), stats.pinnedpost_count);
+                    about.insert(stats.channel_id.clone());
+                    if self
+                        .joining
+                        .as_ref()
+                        .is_some_and(|joining| joining.channel_id == stats.channel_id)
                     {
-                        let channel_id = channel_id.clone();
+                        let channel_id = stats.channel_id.clone();
                         self.sync.send(Request::ChannelMembers { channel_id });
                     }
                 }
@@ -885,9 +932,13 @@ impl State {
                 ChangeSet::ChannelMembers {
                     channel_id, users, ..
                 } => {
-                    self.adding.take_if(|(id, added)| {
-                        *id == channel_id
-                            && added.iter().all(|id| users.iter().any(|u| u.id == *id))
+                    self.joining.take_if(|joining| {
+                        let here = |id: &String| users.iter().any(|user| user.id == *id);
+                        joining.channel_id == channel_id
+                            && joining
+                                .user_ids
+                                .iter()
+                                .all(|id| here(id) == joining.present)
                     });
                     let rows = self.people(&users, true);
                     events.push(CoreEvent::Members { channel_id, rows });
@@ -922,6 +973,30 @@ impl State {
                     self.found.posts.extend(posts.iter().cloned());
                     self.found.more = more;
                     found = true;
+                }
+                ChangeSet::Channel { channel, member } => {
+                    let id = channel.id.clone();
+                    self.open.insert(id.clone(), (channel, member));
+                    self.ask_roles();
+                    about.insert(id);
+                }
+                ChangeSet::TeamMembers(members) => {
+                    self.roles.know_teams(&members);
+                    self.ask_roles();
+                    about.extend(self.open.keys().cloned());
+                }
+                ChangeSet::Roles(roles) => {
+                    self.roles.know(&roles);
+                    about.extend(self.open.keys().cloned());
+                }
+                ChangeSet::Listing {
+                    listing: Listing::Pinned { channel_id },
+                    posts,
+                } => {
+                    self.pinned.insert(channel_id.clone(), posts.len() as i64);
+                    about.insert(channel_id.clone());
+                    self.pinned_posts = Some((channel_id, posts));
+                    pinned_list = true;
                 }
                 ChangeSet::Listing {
                     listing: Listing::Saved,
@@ -961,7 +1036,7 @@ impl State {
                 ChangeSet::Failed(error) if !self.is_quiet(&error) => {
                     // Those before the one who was refused are in.
                     if error.action() == Some("add members")
-                        && let Some((channel_id, _)) = self.adding.take()
+                        && let Some(Joining { channel_id, .. }) = self.joining.take()
                     {
                         self.sync.send(Request::ChannelMembers { channel_id });
                     }
@@ -1005,6 +1080,9 @@ impl State {
                     self.ask_mentions();
                 }
                 ChangeSet::Posts { channel_id, posts } => {
+                    if self.count_pins(&channel_id, &posts) {
+                        about.insert(channel_id.clone());
+                    }
                     self.posts.insert(channel_id.clone(), posts);
                     channels.insert(channel_id);
                 }
@@ -1146,6 +1224,17 @@ impl State {
             // One no longer saved goes before the server says so.
             rows.retain(|row| self.saved.contains(&row.post_id));
             events.push(CoreEvent::Saved { rows });
+        }
+        if (pinned_list || names)
+            && let Some((channel_id, posts)) = self.pinned_posts.clone()
+        {
+            let rows = self.listed(&posts);
+            events.push(CoreEvent::Pinned { channel_id, rows });
+        }
+        for channel_id in about {
+            if let Some(about) = self.about(&channel_id) {
+                events.push(CoreEvent::About { channel_id, about });
+            }
         }
         for id in channels {
             if let Some(posts) = self.posts.get(&id).cloned() {
@@ -1372,6 +1461,7 @@ impl State {
     /// Takes what the server says about the user.
     fn know_me(&mut self, user: &User) {
         self.is_admin = user.roles.split(' ').any(|role| role == "system_admin");
+        self.roles.own = user.roles.split_whitespace().map(str::to_owned).collect();
         self.me = Me {
             id: user.id.clone(),
             username: user.username.clone(),
@@ -1506,6 +1596,65 @@ impl State {
         }
     }
 
+    /// Counts messages of an open channel that were pinned or unpinned since
+    /// `posts` last came, and says whether any were.
+    fn count_pins(&mut self, channel_id: &str, posts: &[Post]) -> bool {
+        let Some(before) = self.posts.get(channel_id) else {
+            return false;
+        };
+        let is_pinned = |post: &Post| post.is_pinned && post.delete_at == 0;
+        let before: HashMap<&str, bool> = before
+            .iter()
+            .map(|post| (post.id.as_str(), is_pinned(post)))
+            .collect();
+        let change: i64 = posts
+            .iter()
+            .filter_map(|post| {
+                Some(i64::from(is_pinned(post)) - i64::from(*before.get(post.id.as_str())?))
+            })
+            .sum();
+        if let Some(pinned) = self.pinned.get_mut(channel_id) {
+            *pinned = (*pinned + change).max(0);
+        }
+        change != 0
+    }
+
+    /// Asks for what is not known about the user's roles in open channels.
+    fn ask_roles(&mut self) {
+        for (channel, member) in self.open.values() {
+            for request in self.roles.missing(channel, member.as_deref()) {
+                self.sync.send(request);
+            }
+        }
+    }
+
+    fn about(&self, channel_id: &str) -> Option<ChannelAbout> {
+        let (channel, member) = self.open.get(channel_id)?;
+        let shared = matches!(channel.kind.as_str(), "O" | "P");
+        let kind = if channel.kind == "O" {
+            "public"
+        } else {
+            "private"
+        };
+        let default = channel.name == DEFAULT_CHANNEL;
+        let may = |permission: &str| self.roles.allow(channel, member.as_deref(), permission);
+        let people = shared && may(&format!("manage_{kind}_channel_members"));
+        Some(ChannelAbout {
+            header: channel.header.clone(),
+            header_blocks: text::blocks(&channel.header, &self.me.username, &|name| {
+                self.is_custom_emoji(name)
+            }),
+            pinned: self.pinned.get(channel_id).copied().unwrap_or(0) as i32,
+            can_post: !shared || may("create_post"),
+            can_edit: shared && may(&format!("manage_{kind}_channel_properties")),
+            can_add: people,
+            // Everyone in the team stays in its first channel, and groups on
+            // the server decide who is in a channel that follows them.
+            can_remove: people && !default && !channel.group_constrained,
+            can_archive: shared && !default && may(&format!("delete_{kind}_channel")),
+        })
+    }
+
     fn channel_row(&mut self, channel: &SidebarChannel) -> ChannelRow {
         if let Some(user_id) = &channel.dm_user_id {
             self.ask_avatar(user_id);
@@ -1541,7 +1690,8 @@ impl State {
                 None => 0,
             },
             purpose: channel.purpose.clone(),
-            can_leave: matches!(channel.kind.as_str(), "O" | "P") && channel.name != "town-square",
+            can_leave: matches!(channel.kind.as_str(), "O" | "P")
+                && channel.name != DEFAULT_CHANNEL,
             favorite: self
                 .sidebars
                 .values()
@@ -1567,8 +1717,11 @@ impl State {
                 .get(&post.channel_id)
                 .and_then(|failed| failed.get(&post.id))
                 .cloned();
+            // The marks of saved and pinned messages are next to the name.
             let continues = !first_unread
                 && !system
+                && !post.is_pinned
+                && !self.saved.contains(&post.id)
                 && rows.last().is_some_and(|above| {
                     !above.system
                         && above.user_id == post.user_id

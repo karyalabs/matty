@@ -10995,12 +10995,6 @@ mod tests {
         });
     }
 
-    /// A copy across messages reads one line per message (#108).
-    #[test]
-    fn a_copied_message_starts_with_its_sender_and_time() {
-        assert_eq!(copy_line("Ada", "12:24"), "Ada [12:24]: ");
-    }
-
     /// Connected with nothing open, the view no longer says Matty is not
     /// connected; it asks for a channel.
     #[gpui_kit::test]

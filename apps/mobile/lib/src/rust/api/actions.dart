@@ -108,16 +108,27 @@ Future<void> createChannel({
   private: private,
 );
 
-/// Changes a channel's name and what it is for. Its address stays.
+/// Changes a channel's name, what it is for and its header. Its address stays.
 Future<void> changeChannel({
   required String channelId,
   required String name,
   required String purpose,
+  required String header,
 }) => RustLib.instance.api.crateApiActionsChangeChannel(
   channelId: channelId,
   name: name,
   purpose: purpose,
+  header: header,
 );
+
+/// Archives a channel: nobody can write in it any more, and it leaves
+/// everyone's list.
+Future<void> archiveChannel({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsArchiveChannel(channelId: channelId);
+
+/// Loads a channel's pinned messages, which arrive as `CoreEvent::Pinned`.
+Future<void> loadPinned({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsLoadPinned(channelId: channelId);
 
 /// Leaves a channel.
 Future<void> leaveChannel({required String channelId}) =>
@@ -138,6 +149,15 @@ Future<void> addMembers({
 }) => RustLib.instance.api.crateApiActionsAddMembers(
   channelId: channelId,
   userIds: userIds,
+);
+
+/// Removes someone from a channel. Its members are sent again after that.
+Future<void> removeMember({
+  required String channelId,
+  required String userId,
+}) => RustLib.instance.api.crateApiActionsRemoveMember(
+  channelId: channelId,
+  userId: userId,
 );
 
 /// Starts sending a thread's messages, and marks it read.
