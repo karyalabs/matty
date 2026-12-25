@@ -18,12 +18,24 @@ import 'you.dart';
 
 /// The four tabs. Each keeps its place while another is open.
 class const Shell({super.key}) extends StatelessWidget {
+  /// Under a screen that hides them, the tabs wait to hear of changes until
+  /// they show again. A sheet or a screen on its way out leaves them in sight.
+  @override
+  Widget build(BuildContext context) => Core(
+    core: Core.read(context),
+    shown: TickerMode.valuesOf(context).enabled,
+    child: const _Tabs(),
+  );
+}
+
+class const _Tabs() extends StatelessWidget {
   static const _tabs = [ChannelsTab(), MessagesTab(), ActivityTab(), YouTab()];
 
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
     final core = Core.of(context);
+    final shown = TickerMode.valuesOf(context).enabled;
     final waiting = core.messages.fold(0, (sum, row) => sum + row.mentions);
     final shell = Scaffold(
       body: IndexedStack(
@@ -34,7 +46,7 @@ class const Shell({super.key}) extends StatelessWidget {
           for (final (at, tab) in _tabs.indexed)
             TickerMode(
               enabled: at == core.tab,
-              child: Core(core: core, shown: at == core.tab, child: tab),
+              child: Core(core: core, shown: shown && at == core.tab, child: tab),
             ),
         ],
       ),
