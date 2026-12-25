@@ -5270,6 +5270,7 @@ dependencies = [
  "jiff 0.2.39",
  "js-sys",
  "matty-api",
+ "matty-markdown",
  "matty-notify",
  "matty-store",
  "objc2 0.6.5",
