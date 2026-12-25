@@ -1044,7 +1044,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         ..add(
           jsonEncode({
             'event': 'hello',
-            'data': {'connection_id': 'one', 'server_version': '10.5.0'},
+            'data': {'connection_id': 'c$_started', 'server_version': '10.5.0'},
             'broadcast': <String, Object?>{},
             'seq': 0,
           }),
@@ -1700,7 +1700,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       }(),
       ('POST', ['users', 'me', 'preferences', 'delete']) => () {
         for (final preference in (body! as List).cast<Map<String, Object?>>()) {
-          _saved.remove(preference['name']);
+          if (preference['category'] == 'flagged_post') _saved.remove(preference['name']);
           preferences.remove((preference['category'], preference['name']));
         }
         return (200, done);
