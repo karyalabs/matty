@@ -4,30 +4,51 @@
 # development and release bundles only differ in the values passed here.
 #
 #   scripts/macos-bundle --name NAME --id BUNDLE_ID --bin BINARY --out DIR \
-#       [--scheme SCHEME]... [--version 1.2.3] [--build 42]
+#       [--scheme SCHEME]... [--version 1.2.3] [--build 42] \
+#       [--web-urls] [--associated-host HOST]
 #
 # The bundle is "DIR/NAME.app". The version defaults to the workspace version
 # in Cargo.toml; a pre-release suffix ("-beta.1") is kept out of the
 # Info.plist versions, which macOS wants as plain numbers.
 #
+# --web-urls also registers http and https (#2458): macOS then hands Matty
+# web addresses, at launch and while running, and lists it under System
+# Settings > Desktop & Dock > Default web browser. Matty opens the ones to
+# the signed-in server itself and passes the rest to a browser.
+#
+# --associated-host HOST adds the Universal Links entitlement for HOST
+# (an https link to a post, channel or message there opens Matty without
+# its being the default browser): it writes packaging/macos/entitlements.plist
+# from the .in template and signs with it. The host itself serves
+# packaging/macos/apple-app-site-association.json at
+# https://HOST/.well-known/apple-app-site-association, with <TEAMID> and
+# <BUNDLE_ID> replaced.
+# It needs MATTY_SIGN_IDENTITY: an entitlement is only good signed with a
+# Developer ID identity that carries the capability.
+#
 # Signing: ad hoc by default. With MATTY_SIGN_IDENTITY set (a Developer ID
 # Application identity in the keychain) it signs with the hardened runtime
 # and a secure timestamp instead, as notarization requires (#178).
 set -euo pipefail
-
 root="$(cd "$(dirname "$0")/.." && pwd)"
-
-name="" bundle_id="" bin="" out="" version="" build=""
+name="" bundle_id="" bin="" out="" version="" build="" associated=""
+web_urls=0
 schemes=()
+# A flag's value: present, and not the next flag.
+value() {
+	[[ $# -ge 2 && -n "${2:-}" && "$2" != --* ]] || { echo "macos-bundle: $1 needs a value" >&2; exit 2; }
+}
 while [[ $# -gt 0 ]]; do
 	case "$1" in
-	--name) name="$2"; shift 2 ;;
-	--id) bundle_id="$2"; shift 2 ;;
-	--bin) bin="$2"; shift 2 ;;
-	--out) out="$2"; shift 2 ;;
-	--scheme) schemes+=("$2"); shift 2 ;;
-	--version) version="$2"; shift 2 ;;
-	--build) build="$2"; shift 2 ;;
+	--name) value "$@"; name="$2"; shift 2 ;;
+	--id) value "$@"; bundle_id="$2"; shift 2 ;;
+	--bin) value "$@"; bin="$2"; shift 2 ;;
+	--out) value "$@"; out="$2"; shift 2 ;;
+	--scheme) value "$@"; schemes+=("$2"); shift 2 ;;
+	--version) value "$@"; version="$2"; shift 2 ;;
+	--build) value "$@"; build="$2"; shift 2 ;;
+	--web-urls) web_urls=1; shift ;;
+	--associated-host) value "$@"; associated="$2"; shift 2 ;;
 	*) echo "macos-bundle: unknown argument $1" >&2; exit 2 ;;
 	esac
 done
@@ -50,11 +71,37 @@ cp "$bin" "$app/Contents/MacOS/matty"
 cp "$root/LICENSE" "$root/NOTICE" "$root/crates/matty-notify/assets/sounds/LICENSE-Apache-2.0.txt" \
 	"$root/crates/matty-app/assets/fonts/OFL.txt" "$app/Contents/Resources/"
 
+if [[ "$web_urls" == 1 ]]; then
+	schemes+=(http https)
+fi
 scheme_lines=""
 for scheme in ${schemes[@]+"${schemes[@]}"}; do
 	scheme_lines+=$'\t\t\t\t'"<string>$scheme</string>"$'\n'
 done
 scheme_lines="${scheme_lines%$'\n'}"
+# A browser candidate that does not ask, on launch, to be made the default.
+browser_lines=""
+if [[ "$web_urls" == 1 ]]; then
+	browser_lines=$'\t<key>DefaultBrowserPromptItem</key>\n\t<false/>'
+fi
+
+entitlements=""
+if [[ -n "$associated" ]]; then
+	# A host, as chat.example.com: letters, digits, dots and dashes only.
+	[[ "$associated" =~ ^[A-Za-z0-9.-]+$ ]] || {
+		echo "macos-bundle: --associated-host takes a host, as chat.example.com" >&2
+		exit 2
+	}
+	[[ -n "${MATTY_SIGN_IDENTITY:-}" ]] || {
+		echo "macos-bundle: --associated-host needs MATTY_SIGN_IDENTITY, a Developer ID identity with the Associated Domains capability" >&2
+		exit 2
+	}
+	entitlements="$root/packaging/macos/entitlements.plist"
+	sed "s|@ASSOCIATED_HOST@|$associated|" "$root/packaging/macos/entitlements.plist.in" >"$entitlements"
+	# The host serves the association file itself: the template in
+	# packaging/macos, with the team's id and this bundle's id put in.
+	echo "macos-bundle: serve packaging/macos/apple-app-site-association.json at https://$associated/.well-known/apple-app-site-association, with <TEAMID> replaced by the team's id and <BUNDLE_ID> by $bundle_id" >&2
+fi
 
 # The app icon (#65). With Xcode 26, actool compiles the Icon Composer source
 # into Assets.car, which macOS 26 draws with its own tile and looks. Older
@@ -78,6 +125,7 @@ plist="$app/Contents/Info.plist"
 while IFS= read -r line || [[ -n "$line" ]]; do
 	case "$line" in
 	"@SCHEMES@") printf '%s\n' "$scheme_lines" ;;
+	"@BROWSER@") [[ -z "$browser_lines" ]] || printf '%s\n' "$browser_lines" ;;
 	"@ICON@") [[ -z "$icon_lines" ]] || printf '%s\n' "$icon_lines" ;;
 	*)
 		line="${line//@NAME@/$name}"
@@ -93,7 +141,10 @@ printf 'APPL????' >"$app/Contents/PkgInfo"
 if [[ "$(uname)" == Darwin ]]; then
 	plutil -lint "$plist" >/dev/null
 	if [[ -n "${MATTY_SIGN_IDENTITY:-}" ]]; then
-		codesign --force --sign "$MATTY_SIGN_IDENTITY" --options runtime --timestamp "$app"
+		entitlement_args=()
+		[[ -z "$entitlements" ]] || entitlement_args=(--entitlements "$entitlements")
+		codesign --force --sign "$MATTY_SIGN_IDENTITY" --options runtime --timestamp \
+			${entitlement_args[@]+"${entitlement_args[@]}"} "$app"
 	else
 		# Ad hoc: no certificate, but macOS then gives the bundle a stable
 		# identity for notifications.

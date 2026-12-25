@@ -416,6 +416,9 @@ pub type RemoveHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Opens a linked image in the lightbox; gets the image's URL.
 pub type ImageHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+/// Opens a link of a card the way a message's own links open: a page of
+/// this server in Matty, anything else in the browser.
+pub type LinkHandler = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
 /// The card for what the server read from a link.
 pub fn link_card(url: &str, graph: &matty_api::models::OpenGraph) -> LinkCard {
@@ -509,7 +512,7 @@ pub fn shown_embeds(embeds: &[Embed], cx: &gpui_kit::App) -> Vec<Embed> {
 /// web app's per-post preview toggle does; `on_toggle` flips it.
 /// `on_image` opens a linked image in the lightbox (#152).
 #[allow(clippy::too_many_arguments)]
-pub fn post_embeds(
+pub fn post_embeds<L>(
     id: &str,
     embeds: &[Embed],
     collapsed: bool,
@@ -517,10 +520,14 @@ pub fn post_embeds(
     on_toggle: ToggleHandler,
     on_image: ImageHandler,
     on_jump: OnJump,
+    on_link: L,
     on_remove: Option<RemoveHandler>,
     (menus, on_action): Interactive<'_>,
     cx: &App,
-) -> impl IntoElement + use<> {
+) -> impl IntoElement + use<L>
+where
+    L: Fn(&SharedString, &mut Window, &mut App) + Clone + Send + Sync + 'static,
+{
     let theme = crate::ui::theme::UiTheme::read(cx).clone();
     col(&theme, 2.)
         .pt(theme.space(1.))
@@ -548,11 +555,14 @@ pub fn post_embeds(
                             remove(window, cx)
                         });
                     }
+                    // A card opens as a link in the message body would: a page
+                    // of this server in Matty, the rest in the browser.
                     if opens(&link.url) {
                         let url = link.url.clone();
-                        card = card.on_click(move |_, _, cx| {
+                        let on_link = on_link.clone();
+                        card = card.on_click(move |_, window, cx| {
                             cx.stop_propagation();
-                            cx.open_url(&url)
+                            on_link(&url, window, cx)
                         });
                     }
                     card.into_any_element()
@@ -566,7 +576,8 @@ pub fn post_embeds(
                         &on_action,
                         cx,
                     );
-                    attachment_element(element_id, id, index, attachment, density, cx)
+                    let link: LinkHandler = Rc::new(on_link.clone());
+                    attachment_element(element_id, id, index, attachment, density, &link, cx)
                         .actions(actions)
                         .into_any_element()
                 }
@@ -748,12 +759,15 @@ fn image_element(
         .into_any_element()
 }
 
+/// The card of a message attachment. Its author and title links go
+/// through `on_link`, as a link in the message body does.
 fn attachment_element(
     element_id: gpui_kit::ElementId,
     id: &str,
     index: usize,
     attachment: &AttachmentCard,
     density: crate::ui::embed::MessageDensity,
+    on_link: &LinkHandler,
     cx: &App,
 ) -> MessageEmbed {
     let text_id = |part: &str| id!("post.{id}.embed.{index}.{part}");
@@ -779,14 +793,16 @@ fn attachment_element(
         card = card.author(attachment.author.clone());
         if opens(&attachment.author_link) {
             let url = attachment.author_link.clone();
-            card = card.on_author_click(move |_, _, cx| cx.open_url(&url));
+            let on_link = on_link.clone();
+            card = card.on_author_click(move |_, window, cx| on_link(&url, window, cx));
         }
     }
     if !attachment.title.is_empty() {
         card = card.title(attachment.title.clone());
         if opens(&attachment.title_link) {
             let url = attachment.title_link.clone();
-            card = card.on_title_click(move |_, _, cx| cx.open_url(&url));
+            let on_link = on_link.clone();
+            card = card.on_title_click(move |_, window, cx| on_link(&url, window, cx));
         }
     }
     if !attachment.text.is_empty() {
@@ -1056,6 +1072,7 @@ mod tests {
                 Rc::new(move |collapsed, _, _| toggled.set(Some(collapsed))),
                 Rc::new(move |url, _, _| opened.borrow_mut().push(url)),
                 Rc::new(|_, _, _, _| {}),
+                |_, _, _| {},
                 None,
                 (&crate::interactive::Menus::default(), Rc::new(|_, _, _| {})),
                 cx,

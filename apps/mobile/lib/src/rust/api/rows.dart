@@ -16,7 +16,7 @@ import 'suggestions.dart';
 import 'teams.dart';
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Lets a script act as the user.
 class AccessToken {
@@ -1228,6 +1228,24 @@ sealed class CoreEvent with _$CoreEvent {
     required List<Suggestion> rows,
   }) = CoreEvent_Suggestions;
 
+  /// GIFs to pick from, what `search_gifs` asked for.
+  const factory CoreEvent.gifs({
+    /// What was searched for, or empty for what is popular.
+    required String query,
+
+    /// Where these start.
+    required int offset,
+
+    /// The GIFs.
+    required List<GifChoice> rows,
+
+    /// Where the next ones start, if there are more.
+    int? next,
+
+    /// They could not be loaded.
+    required bool failed,
+  }) = CoreEvent_Gifs;
+
   /// The server ran a command, or did not.
   const factory CoreEvent.commandRan({
     /// The channel.
@@ -1265,6 +1283,9 @@ sealed class CoreEvent with _$CoreEvent {
 
     /// Why there is nothing, when the search did not work.
     String? problem,
+
+    /// Where these are from.
+    required SearchReach reach,
   }) = CoreEvent_Found;
 
   /// The messages the user saved, after `load_saved`.
@@ -1933,6 +1954,28 @@ class FoundFile {
           at == other.at;
 }
 
+/// A GIF to put in a message.
+class GifChoice {
+  /// A small one to pick it by, named as GIPHY does.
+  final ImageTile image;
+
+  /// What a message says to show it.
+  final String text;
+
+  const GifChoice({required this.image, required this.text});
+
+  @override
+  int get hashCode => image.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GifChoice &&
+          runtimeType == other.runtimeType &&
+          image == other.image &&
+          text == other.text;
+}
+
 /// Why a message is hidden.
 enum Hidden {
   /// The user hid who wrote it.
@@ -2118,6 +2161,9 @@ class Me {
   /// The server lets messages carry files.
   final bool takesFiles;
 
+  /// The server offers GIFs for messages.
+  final bool hasGifs;
+
   /// The server's address without `https://`.
   final String server;
 
@@ -2143,6 +2189,7 @@ class Me {
     required this.canAskAck,
     required this.longestMessage,
     required this.takesFiles,
+    required this.hasGifs,
     required this.server,
   });
 
@@ -2171,6 +2218,7 @@ class Me {
       canAskAck.hashCode ^
       longestMessage.hashCode ^
       takesFiles.hashCode ^
+      hasGifs.hashCode ^
       server.hashCode;
 
   @override
@@ -2199,7 +2247,30 @@ class Me {
           canAskAck == other.canAskAck &&
           longestMessage == other.longestMessage &&
           takesFiles == other.takesFiles &&
+          hasGifs == other.hasGifs &&
           server == other.server;
+}
+
+/// A meeting someone can join from a message.
+class Meeting {
+  /// Whose it is, such as "Google Meet".
+  final String service;
+
+  /// Its link.
+  final String url;
+
+  const Meeting({required this.service, required this.url});
+
+  @override
+  int get hashCode => service.hashCode ^ url.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Meeting &&
+          runtimeType == other.runtimeType &&
+          service == other.service &&
+          url == other.url;
 }
 
 /// Whether signing in asks for a code from an authenticator app.
@@ -2622,6 +2693,9 @@ class PostRow {
   /// What an integration attached.
   final List<Card> cards;
 
+  /// The meeting its first such link joins.
+  final Meeting? meeting;
+
   /// What its first link leads to.
   final Preview? preview;
 
@@ -2671,6 +2745,7 @@ class PostRow {
     required this.images,
     required this.files,
     required this.cards,
+    this.meeting,
     this.preview,
     required this.replies,
     required this.lastReplyAt,
@@ -2717,6 +2792,7 @@ class PostRow {
       images.hashCode ^
       files.hashCode ^
       cards.hashCode ^
+      meeting.hashCode ^
       preview.hashCode ^
       replies.hashCode ^
       lastReplyAt.hashCode;
@@ -2765,6 +2841,7 @@ class PostRow {
           images == other.images &&
           files == other.files &&
           cards == other.cards &&
+          meeting == other.meeting &&
           preview == other.preview &&
           replies == other.replies &&
           lastReplyAt == other.lastReplyAt;
@@ -3132,6 +3209,21 @@ class ScheduledRow {
           priority == other.priority &&
           at == other.at &&
           problem == other.problem;
+}
+
+/// How far a search looked.
+enum SearchReach {
+  /// All that the server has.
+  server,
+
+  /// What is on the phone, while the server still looks.
+  phoneFirst,
+
+  /// What is on the phone, as the server did not answer.
+  phone;
+
+  static Future<SearchReach> default_() =>
+      RustLib.instance.api.crateApiRowsSearchReachDefault();
 }
 
 /// How a message is marked by who writes it. Replies have none.

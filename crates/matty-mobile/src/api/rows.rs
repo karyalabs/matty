@@ -12,7 +12,7 @@ use super::teams::{JoinableTeam, TeamAbout};
 
 /// Something changed on screen. Each event replaces what the last one of its
 /// kind said.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum CoreEvent {
     /// More about an open channel.
     About {
@@ -197,6 +197,19 @@ pub enum CoreEvent {
         /// The suggestions.
         rows: Vec<Suggestion>,
     },
+    /// GIFs to pick from, what `search_gifs` asked for.
+    Gifs {
+        /// What was searched for, or empty for what is popular.
+        query: String,
+        /// Where these start.
+        offset: u32,
+        /// The GIFs.
+        rows: Vec<GifChoice>,
+        /// Where the next ones start, if there are more.
+        next: Option<u32>,
+        /// They could not be loaded.
+        failed: bool,
+    },
     /// The server ran a command, or did not.
     CommandRan {
         /// The channel.
@@ -224,6 +237,8 @@ pub enum CoreEvent {
         more_failed: bool,
         /// Why there is nothing, when the search did not work.
         problem: Option<String>,
+        /// Where these are from.
+        reach: SearchReach,
     },
     /// The messages the user saved, after `load_saved`.
     Saved {
@@ -433,7 +448,7 @@ pub enum Transfer {
 }
 
 /// The signed-in user.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Me {
     /// User id, which `CoreEvent::Avatar` uses.
     pub id: String,
@@ -479,6 +494,8 @@ pub struct Me {
     pub longest_message: i32,
     /// The server lets messages carry files.
     pub takes_files: bool,
+    /// The server offers GIFs for messages.
+    pub has_gifs: bool,
     /// The server's address without `https://`.
     pub server: String,
 }
@@ -498,7 +515,7 @@ pub enum Mfa {
 }
 
 /// Lets a script act as the user.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AccessToken {
     /// Which one, which is no secret.
     pub id: String,
@@ -509,7 +526,7 @@ pub struct AccessToken {
 }
 
 /// An app the user let act for them.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AuthorizedApp {
     /// Which one.
     pub id: String,
@@ -643,7 +660,7 @@ pub enum ClearAfter {
 }
 
 /// A channel of the team, which the user may not be in.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct OpenChannel {
     /// The channel.
     pub channel: ChannelRow,
@@ -652,7 +669,7 @@ pub struct OpenChannel {
 }
 
 /// Someone to write to.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PersonRow {
     /// User id, for their picture.
     pub id: String,
@@ -741,7 +758,7 @@ pub struct DraftFile {
 }
 
 /// A team the user can switch to.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TeamTab {
     /// Team id.
     pub id: String,
@@ -768,7 +785,7 @@ pub enum ChannelKind {
 }
 
 /// One of the user's categories, such as Favorites.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChannelSection {
     /// Category id.
     pub id: String,
@@ -852,7 +869,7 @@ pub struct ChannelRow {
 }
 
 /// More about an open channel, and what the user may do in it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChannelAbout {
     /// Its header as written, or empty.
     pub header: String,
@@ -888,7 +905,7 @@ pub struct ChannelAbout {
 
 /// A channel's bookmarks, and what the user may do with them. All of it is
 /// false where the server has none.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bookmarks {
     /// The bookmarks, in their order.
     pub rows: Vec<Bookmark>,
@@ -903,7 +920,7 @@ pub struct Bookmarks {
 }
 
 /// A link or a file kept at the top of a channel.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Bookmark {
     /// Its id, which changes when someone edits another's.
     pub id: String,
@@ -1197,7 +1214,7 @@ pub enum Priority {
 }
 
 /// Who acknowledged a message.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Acknowledgements {
     /// The user ids of who did, the signed-in user's too. `people` has more
     /// about them.
@@ -1214,7 +1231,7 @@ pub struct Acknowledgements {
 }
 
 /// One message.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PostRow {
     /// Message id.
     pub id: String,
@@ -1299,12 +1316,23 @@ pub struct PostRow {
     pub files: Vec<FileRow>,
     /// What an integration attached.
     pub cards: Vec<Card>,
+    /// The meeting its first such link joins.
+    pub meeting: Option<Meeting>,
     /// What its first link leads to.
     pub preview: Option<Preview>,
     /// How many replies its thread has.
     pub replies: i32,
     /// When the newest of them was written, in milliseconds since 1970, or 0.
     pub last_reply_at: i64,
+}
+
+/// A meeting someone can join from a message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Meeting {
+    /// Whose it is, such as "Google Meet".
+    pub service: String,
+    /// Its link.
+    pub url: String,
 }
 
 /// Why a message is hidden.
@@ -1317,7 +1345,7 @@ pub enum Hidden {
 }
 
 /// What a reply that shows in the channel answers.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ReplyTo {
     /// Who wrote it.
     pub author: String,
@@ -1337,7 +1365,7 @@ pub struct FlagForm {
 }
 
 /// What a message said before it was edited, or says now.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Version {
     /// When it was written so, in milliseconds since 1970.
     pub at: i64,
@@ -1348,7 +1376,7 @@ pub struct Version {
 }
 
 /// One paragraph-like part of a message.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RichBlock {
     /// Plain text.
     Paragraph {
@@ -1398,7 +1426,7 @@ pub enum RichBlock {
 }
 
 /// A picture written into a message.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WrittenPicture {
     /// The picture, named by its description.
     pub image: ImageTile,
@@ -1445,7 +1473,7 @@ pub struct Span {
 }
 
 /// One emoji under a message and how many people used it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ReactionChip {
     /// Its name, which `toggle_reaction` takes.
     pub name: String,
@@ -1474,8 +1502,29 @@ pub struct ImageTile {
     pub animated: bool,
 }
 
+/// How far a search looked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SearchReach {
+    /// All that the server has.
+    #[default]
+    Server,
+    /// What is on the phone, while the server still looks.
+    PhoneFirst,
+    /// What is on the phone, as the server did not answer.
+    Phone,
+}
+
+/// A GIF to put in a message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GifChoice {
+    /// A small one to pick it by, named as GIPHY does.
+    pub image: ImageTile,
+    /// What a message says to show it.
+    pub text: String,
+}
+
 /// An attached file that is not a picture.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FileRow {
     /// What `download` takes.
     pub id: String,
@@ -1486,7 +1535,7 @@ pub struct FileRow {
 }
 
 /// A file out of its message, in a list of them.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FoundFile {
     /// What `download` takes.
     pub id: String,
@@ -1532,7 +1581,7 @@ pub enum FileKind {
 }
 
 /// A box an integration puts under a message.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Card {
     /// The line at its side, as `0xRRGGBB`.
     pub color: Option<u32>,
@@ -1559,7 +1608,7 @@ pub struct Card {
 }
 
 /// What a message's first link leads to, shown under its text.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Preview {
     /// A web page.
     Page {
@@ -1635,7 +1684,7 @@ pub enum LinkStep {
 }
 
 /// Where a link into Matty goes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum LinkPlace {
     /// A conversation.
     Channel {
@@ -1664,7 +1713,7 @@ pub enum LinkPlace {
 }
 
 /// A fact on a card, such as "Status" and "Done".
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CardField {
     /// What it is about.
     pub title: String,

@@ -18,10 +18,11 @@ import 'links.dart';
 import 'message.dart';
 import 'parts.dart';
 import 'priority.dart';
+import 'gifs.dart';
 import 'src/rust/api/attachments.dart';
 import 'src/rust/api/rows.dart';
 
-enum _Source { photos, camera, files, priority, replies }
+enum _Source { photos, camera, files, gif, priority, replies }
 
 /// A file on the phone.
 typedef PickedFile = ({String path, String name});
@@ -31,13 +32,14 @@ typedef PickedFile = ({String path, String name});
 typedef NewAttachment = ({String path, String name, int size, bool named});
 
 /// Asks what to add to the message being written: files from somewhere, or in a
-/// channel its priority, where the server has that. [onReplies] asks for one of
-/// the user's saved replies.
+/// channel its priority, where the server has that. [onWords] adds to its text:
+/// what a GIF or one of the user's saved replies says.
 Future<void> attachFiles(
   BuildContext context,
   String channelId,
   String rootId, {
-  required Future<void> Function() onReplies,
+  required Future<void> Function(Future<String?> Function() pick) onWords,
+  required Future<String?> Function() replies,
 }) async {
   final core = Core.read(context);
   final workspace = core.workspace;
@@ -45,12 +47,13 @@ Future<void> attachFiles(
     context,
     title: 'Add to message',
     files: core.me?.takesFiles ?? true,
+    gifs: core.me?.hasGifs ?? false,
     priority: rootId.isEmpty && (core.me?.canPrioritize ?? false),
     replies: true,
   );
   if (source == null) return;
-  if (source == .replies) {
-    if (context.mounted) await onReplies();
+  if (source == .replies || source == .gif) {
+    if (context.mounted) await onWords(source == .gif ? () => pickGif(context) : replies);
     return;
   }
   final picked = source == .priority ? null : await _pick(core, source, many: true);
@@ -115,6 +118,7 @@ Future<_Source?> _ask(
   BuildContext context, {
   required String title,
   bool files = true,
+  bool gifs = false,
   bool priority = false,
   bool replies = false,
 }) => pickOne(
@@ -126,6 +130,7 @@ Future<_Source?> _ask(
       (.camera, 'Take a photo'),
       (.files, 'Files'),
     ],
+    if (gifs) (.gif, 'GIF'),
     if (priority) (.priority, 'Priority'),
     if (replies) (.replies, 'Saved replies'),
   ],
@@ -148,7 +153,7 @@ Future<List<(XFile, {bool named})>> _pick(
       .camera => [?await ImagePicker().pickImage(source: .camera, requestFullMetadata: false)],
       .files when many => await openFiles(acceptedTypeGroups: any),
       .files => [?await selector.openFile(acceptedTypeGroups: any)],
-      .priority || .replies => const <XFile>[],
+      .gif || .priority || .replies => const <XFile>[],
     };
     return [for (final file in files) (file, named: source == .files || isNamed(file.name))];
   } on PlatformException catch (error) {
@@ -679,16 +684,51 @@ class const _FileTile(
 ImageProvider inMessage(Uint8List bytes) =>
     ResizeImage(MemoryImage(bytes), width: 1200, height: 1200, policy: .fit);
 
+/// A message's images: one in its own shape, more as pairs of equal tiles, so
+/// a handful of photos does not fill the screen. A tap shows the whole image.
+class const AttachedImages(final List<ImageTile> images, {super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    void open(int index) => Navigator.push(
+      context,
+      MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => ImageScreen(images, index)),
+    );
+    if (images case [final image]) return AttachedImage(image, onTap: () => open(0));
+    return Padding(
+      padding: const .only(top: 8, bottom: 4),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: Column(
+          spacing: 6,
+          children: [
+            for (var index = 0; index < images.length; index += 2)
+              Row(
+                spacing: 6,
+                children: [
+                  for (final at in [index, index + 1])
+                    Expanded(
+                      child: at == images.length
+                          ? const SizedBox.shrink()
+                          : AspectRatio(
+                              aspectRatio: 4 / 3,
+                              child: _ImageTile(images[at], onTap: () => open(at)),
+                            ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// An image, in a box of its final shape from the start so nothing moves when
 /// it loads.
 class const AttachedImage(final ImageTile image, {super.key, required final VoidCallback onTap})
     extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final core = Core.of(context);
-    final bytes = core.image(image);
-    final text = TextTheme.of(context);
-    final colors = ColorScheme.of(context);
     final known = image.width > 0 && image.height > 0;
     return Padding(
       padding: const .only(top: 8, bottom: 4),
@@ -700,43 +740,55 @@ class const AttachedImage(final ImageTile image, {super.key, required final Void
         ),
         child: AspectRatio(
           aspectRatio: known ? (image.width / image.height).clamp(.5, 4) : 4 / 3,
-          child: Semantics(
-            container: true,
-            excludeSemantics: true,
-            onTap: onTap,
-            button: true,
-            image: true,
-            label: image.name,
-            child: GestureDetector(
-              onTap: onTap,
-              child: ClipRSuperellipse(
-                borderRadius: const .all(.circular(12)),
-                child: ColoredBox(
-                  color: colors.surfaceContainer,
-                  child: bytes == null
-                      ? !core.noImage.contains(image.fileId)
-                            ? null
-                            : Center(
-                                child: Padding(
-                                  padding: const .symmetric(horizontal: 8),
-                                  child: Text(
-                                    image.name,
-                                    maxLines: 1,
-                                    overflow: .ellipsis,
-                                    style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
-                                  ),
-                                ),
-                              )
-                      : Image(
-                          image: inMessage(bytes),
-                          // A very wide one shows whole, such as a chart.
-                          fit: image.width > image.height * 4 ? .contain : .cover,
-                          excludeFromSemantics: true,
-                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                        ),
-                ),
-              ),
-            ),
+          child: _ImageTile(image, onTap: onTap),
+        ),
+      ),
+    );
+  }
+}
+
+class const _ImageTile(final ImageTile image, {required final VoidCallback onTap})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final core = Core.of(context);
+    final bytes = core.image(image);
+    final text = TextTheme.of(context);
+    final colors = ColorScheme.of(context);
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      onTap: onTap,
+      button: true,
+      image: true,
+      label: image.name,
+      child: GestureDetector(
+        onTap: onTap,
+        child: ClipRSuperellipse(
+          borderRadius: const .all(.circular(12)),
+          child: ColoredBox(
+            color: colors.surfaceContainer,
+            child: bytes == null
+                ? !core.noImage.contains(image.fileId)
+                      ? null
+                      : Center(
+                          child: Padding(
+                            padding: const .symmetric(horizontal: 8),
+                            child: Text(
+                              image.name,
+                              maxLines: 1,
+                              overflow: .ellipsis,
+                              style: text.bodySmall!.copyWith(color: colors.onSurfaceVariant),
+                            ),
+                          ),
+                        )
+                : Image(
+                    image: inMessage(bytes),
+                    // A very wide one shows whole, such as a chart.
+                    fit: image.width > image.height * 4 ? .contain : .cover,
+                    excludeFromSemantics: true,
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  ),
           ),
         ),
       ),

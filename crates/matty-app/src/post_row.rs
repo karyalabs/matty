@@ -407,7 +407,7 @@ pub(crate) fn post_message<H: PostHost>(
                 Button::new(element_id::<H>(&id, "join-meeting"))
                     .variant(ButtonVariant::Outline)
                     .size(ButtonSize::Sm)
-                    .aria_label(provider.join_label())
+                    .aria_label(crate::meetings::join_label(provider))
                     .child(
                         style::row(&theme, 1.5)
                             .child(glyph(
@@ -416,7 +416,7 @@ pub(crate) fn post_message<H: PostHost>(
                                 theme.colors.foreground,
                                 &theme,
                             ))
-                            .child(provider.join_label()),
+                            .child(crate::meetings::join_label(provider)),
                     )
                     .on_click(move |_, _, cx| {
                         let url = url.clone();
@@ -849,6 +849,14 @@ fn embeds<H: PostHost>(
                 this.jump_to_post(channel, post, cx)
             })
         }),
+        {
+            let link_view = view.clone();
+            move |url: &SharedString, _, cx| {
+                with(&link_view, cx, |this, cx| {
+                    this.open_post_link(url.clone(), cx)
+                })
+            }
+        },
         remove,
         (
             menus,

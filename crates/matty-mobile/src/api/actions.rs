@@ -90,6 +90,12 @@ pub fn open_channel(channel_id: String) {
     session().open_channel(channel_id);
 }
 
+/// Fetches the last message of a conversation whose `ChannelRow::preview` is
+/// empty although it has messages.
+pub fn load_preview(channel_id: String) {
+    session().load_preview(channel_id);
+}
+
 /// Stops sending a channel's messages.
 pub fn close_channel(channel_id: String) {
     if let Some(session) = session::current() {
@@ -665,6 +671,16 @@ pub fn emoji_choices() -> Vec<EmojiChoice> {
 #[frb(sync)]
 pub fn follow_link(url: String) -> LinkStep {
     session().follow_link(url)
+}
+
+/// Looks for GIFs, or for the popular ones without a `query`, from `offset` on.
+/// They arrive as `CoreEvent::Gifs`.
+pub fn search_gifs(query: String, offset: u32) {
+    session::send(Command::SearchGifs {
+        query,
+        offset,
+        lang: "en".to_owned(),
+    });
 }
 
 /// Loads an attached image or one on the web, which arrives as

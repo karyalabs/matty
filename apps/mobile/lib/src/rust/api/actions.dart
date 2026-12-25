@@ -90,6 +90,11 @@ Future<void> showTeam({required String teamId}) =>
 Future<void> openChannel({required String channelId}) =>
     RustLib.instance.api.crateApiActionsOpenChannel(channelId: channelId);
 
+/// Fetches the last message of a conversation whose `ChannelRow::preview` is
+/// empty although it has messages.
+Future<void> loadPreview({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsLoadPreview(channelId: channelId);
+
 /// Stops sending a channel's messages.
 Future<void> closeChannel({required String channelId}) =>
     RustLib.instance.api.crateApiActionsCloseChannel(channelId: channelId);
@@ -565,6 +570,13 @@ List<EmojiChoice> emojiChoices() =>
 /// What to do with a link someone tapped, which can be a `Span`'s.
 LinkStep followLink({required String url}) =>
     RustLib.instance.api.crateApiActionsFollowLink(url: url);
+
+/// Looks for GIFs, or for the popular ones without a `query`, from `offset` on.
+/// They arrive as `CoreEvent::Gifs`.
+Future<void> searchGifs({required String query, required int offset}) => RustLib
+    .instance
+    .api
+    .crateApiActionsSearchGifs(query: query, offset: offset);
 
 /// Loads an attached image or one on the web, which arrives as
 /// `CoreEvent::Image`.

@@ -301,7 +301,7 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
         ),
       for (final person in others ?? const <PersonRow>[])
         if (!known.contains(person.id)) person,
-    ].where((person) => person.matches(_filter)).toList();
+    ].named(_filter);
     return Screen(
       appBar: AppBar(
         titleSpacing: 0,

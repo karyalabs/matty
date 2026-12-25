@@ -23,6 +23,20 @@ pub enum DeepLink {
         /// The page's path, starting with `/`.
         path: String,
     },
+    /// A page addressed as the web app addresses it, `https://host/path`:
+    /// the OS hands it over when Matty's bundle declares the scheme and
+    /// is the default browser, and the command line takes it. It opens
+    /// like [`Self::Page`] when `host` is the server shown or a saved
+    /// one, and in the browser otherwise: a page of any other site is not
+    /// Matty's to show.
+    WebPage {
+        /// The server's host, with its port when the address gave one.
+        host: String,
+        /// The page's path, starting with `/`.
+        path: String,
+        /// The address itself, for the browser when it is not a server's.
+        url: String,
+    },
     /// One of `matty-markdown`'s entity links, such as
     /// `matty://channel/town-square`, opened from outside Matty.
     Entity(String),
@@ -38,6 +52,11 @@ impl std::fmt::Debug for DeepLink {
                 .field("host", host)
                 .field("path", path)
                 .finish(),
+            DeepLink::WebPage { host, path, .. } => f
+                .debug_struct("WebPage")
+                .field("host", host)
+                .field("path", path)
+                .finish(),
             DeepLink::Entity(link) => f.debug_tuple("Entity").field(link).finish(),
         }
     }
@@ -50,6 +69,9 @@ const SSO_SCHEMES: [&str; 2] = ["mattermost", "mattermost-dev"];
 /// The schemes that open a page: Matty's own and the Mattermost desktop
 /// app's, each with its dev twin, which the dev bundle registers.
 const PAGE_SCHEMES: [&str; 4] = ["matty", "matty-dev", "mattermost", "mattermost-dev"];
+/// The schemes a web address has: a page of a server when its host says
+/// so, and any other site's page otherwise.
+const WEB_SCHEMES: [&str; 2] = ["http", "https"];
 
 /// The kinds of `matty://{kind}/{value}` entity link, which `matty://`
 /// shares with server pages.
@@ -59,13 +81,37 @@ impl DeepLink {
     /// Reads `link`, or `None` when it is not one Matty handles.
     pub fn parse(link: &str) -> Option<Self> {
         let url = url::Url::parse(link.trim()).ok()?;
-        if !PAGE_SCHEMES.contains(&url.scheme()) {
+        let scheme = url.scheme();
+        // The SSO hand-off, when Matty is the browser the server's
+        // `/login/desktop` page sends it to; then sign-in ends here, without
+        // the browser first.
+        if let Some(callback) = Self::sso_callback(&url)
+            && (WEB_SCHEMES.contains(&scheme) || SSO_SCHEMES.contains(&scheme))
+        {
+            return Some(callback);
+        }
+        // The server's SSO page with a token missing is a broken hand-off:
+        // nothing to open, over the SSO schemes.
+        if Self::sso_callback(&url).is_none()
+            && SSO_SCHEMES.contains(&scheme)
+            && url.path().trim_end_matches('/').ends_with("/login/desktop")
+        {
             return None;
         }
-        // The server may live under a subpath: `/team/login/desktop`.
-        let sso = url.path().trim_end_matches('/').ends_with("/login/desktop");
-        if !sso || !SSO_SCHEMES.contains(&url.scheme()) {
-            return Self::page(&url);
+        if WEB_SCHEMES.contains(&scheme) {
+            return Self::web_page(&url);
+        }
+        if !PAGE_SCHEMES.contains(&scheme) {
+            return None;
+        }
+        Self::page(&url)
+    }
+
+    /// The tokens of the server's `/login/desktop` page, when `url` carries
+    /// both. The server may live under a subpath: `/team/login/desktop`.
+    fn sso_callback(url: &url::Url) -> Option<Self> {
+        if !url.path().trim_end_matches('/').ends_with("/login/desktop") {
+            return None;
         }
         let mut client_token = None;
         let mut server_token = None;
@@ -90,23 +136,46 @@ impl DeepLink {
         let host = url.host_str().filter(|host| !host.is_empty())?;
         let host = host.to_ascii_lowercase();
         let path = url.path();
-        if path.trim_matches('/').is_empty() {
-            return None;
-        }
         let matty = url.scheme().starts_with("matty");
+        if path.trim_matches('/').is_empty() {
+            // `matty://channel/` names nothing; `matty://{server}/` is the
+            // server's own page (#2458). A `mattermost://` link with no page
+            // is the desktop app's to open, so it is not read here.
+            if !matty || ENTITY_KINDS.contains(&host.as_str()) {
+                return None;
+            }
+            let (host, path) = page_parts(url)?;
+            return Some(DeepLink::Page { host, path });
+        }
         if matty && ENTITY_KINDS.contains(&host.as_str()) {
             let value = path.trim_matches('/');
             return Some(DeepLink::Entity(format!("matty://{host}/{value}")));
         }
-        let host = match url.port() {
-            Some(port) => format!("{host}:{port}"),
-            None => host,
-        };
-        Some(DeepLink::Page {
+        let (host, path) = page_parts(url)?;
+        Some(DeepLink::Page { host, path })
+    }
+    /// A web address: its host and path as [`Self::page`] reads them, a
+    /// bare one included, with the address itself for the browser.
+    fn web_page(url: &url::Url) -> Option<Self> {
+        let (host, path) = page_parts(url)?;
+        Some(DeepLink::WebPage {
             host,
-            path: path.to_owned(),
+            path,
+            url: url.to_string(),
         })
     }
+}
+
+/// The page's host, lowercased and with its port when the address gave
+/// one, and its path.
+fn page_parts(url: &url::Url) -> Option<(String, String)> {
+    let host = url.host_str().filter(|host| !host.is_empty())?;
+    let host = host.to_ascii_lowercase();
+    let host = match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    };
+    Some((host, url.path().to_owned()))
 }
 
 /// The address of `path` on `server`, for [`crate::links::route`], when
@@ -244,22 +313,79 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_sso_hand_off_over_https_too() {
+        let tokens = |link: &str| match DeepLink::parse(link) {
+            Some(DeepLink::SsoCallback {
+                client_token,
+                server_token,
+            }) => Some((client_token, server_token)),
+            _ => None,
+        };
+        let expected = Some(("a".into(), "b".into()));
+        assert_eq!(
+            tokens("https://chat.example.com/login/desktop?client_token=a&server_token=b"),
+            expected
+        );
+        assert_eq!(
+            tokens("https://chat.example.com/team/login/desktop?client_token=a&server_token=b"),
+            expected
+        );
+        assert_eq!(
+            tokens("mattermost://chat.example.com/login/desktop?client_token=a&server_token=b"),
+            expected
+        );
+        // The page without both tokens is a page, as before.
+        assert_eq!(
+            DeepLink::parse("https://chat.example.com/login/desktop?client_token=a"),
+            Some(DeepLink::WebPage {
+                host: "chat.example.com".into(),
+                path: "/login/desktop".into(),
+                url: "https://chat.example.com/login/desktop?client_token=a".into(),
+            })
+        );
+    }
+    #[test]
     fn ignores_what_it_does_not_know() {
         for link in [
             "",
             "not a url",
-            "https://chat.example.com/login/desktop?client_token=a&server_token=b",
             "slack://chat.example.com/login/desktop?client_token=a&server_token=b",
             "mattermost://chat.example.com/login/desktop?client_token=a",
             "mattermost://chat.example.com/login/desktop?client_token=&server_token=b",
             "mattermost://",
-            "matty://chat.example.com",
-            "matty://chat.example.com/",
+            "mattermost://chat.example.com",
             "matty:no-host",
             "file:///team/pl/abc",
         ] {
             assert_eq!(DeepLink::parse(link), None, "{link}");
         }
+    }
+
+    /// #2458: the server's own page, over `matty://`, is a page of the
+    /// server, as over `https`; `matty://channel/` still names nothing.
+    #[test]
+    fn the_servers_own_page_over_matty_is_a_page() {
+        let server = "https://chat.example.com";
+        assert_eq!(
+            DeepLink::parse("matty://chat.example.com"),
+            page("chat.example.com", "")
+        );
+        assert_eq!(
+            DeepLink::parse("matty://chat.example.com/"),
+            page("chat.example.com", "/")
+        );
+        // Either way the server's own address, which opens the team on
+        // screen.
+        for path in ["", "/"] {
+            assert_eq!(
+                page_url("chat.example.com", path, server).as_deref(),
+                Some("https://chat.example.com/")
+            );
+        }
+        assert_eq!(DeepLink::parse("matty://channel/"), None);
+        // The desktop app's own link with no page is not Matty's.
+        assert_eq!(DeepLink::parse("mattermost://chat.example.com"), None);
+        assert_eq!(DeepLink::parse("mattermost://chat.example.com/"), None);
     }
 
     fn page(host: &str, path: &str) -> Option<DeepLink> {
@@ -343,6 +469,7 @@ mod tests {
                 Some(route(&url, Some(server), &["team"]))
             }
             DeepLink::Entity(url) => Some(route(&url, Some(server), &["team"])),
+            DeepLink::WebPage { url, .. } => Some(route(&url, Some(server), &["team"])),
             DeepLink::SsoCallback { .. } => None,
         };
         assert_eq!(
@@ -369,5 +496,44 @@ mod tests {
                 "https://chat.example.com/mm/team/threads/abc".into()
             ))
         );
+    }
+
+    fn web(url: &str, host: &str, path: &str) -> Option<DeepLink> {
+        Some(DeepLink::WebPage {
+            host: host.into(),
+            path: path.into(),
+            url: url.into(),
+        })
+    }
+
+    #[test]
+    fn reads_web_addresses_like_pages() {
+        assert_eq!(
+            DeepLink::parse("https://chat.example.com/team/pl/abc123"),
+            web(
+                "https://chat.example.com/team/pl/abc123",
+                "chat.example.com",
+                "/team/pl/abc123"
+            )
+        );
+        assert_eq!(
+            DeepLink::parse("http://localhost:8065/mm/team/channels/town-square"),
+            web(
+                "http://localhost:8065/mm/team/channels/town-square",
+                "localhost:8065",
+                "/mm/team/channels/town-square"
+            )
+        );
+        // The default port is the host's own, and a bare address is a page.
+        assert_eq!(
+            DeepLink::parse("https://Chat.Example.com:443/"),
+            web("https://chat.example.com/", "chat.example.com", "/")
+        );
+        // Other schemes, and no scheme, stay out.
+        assert_eq!(
+            DeepLink::parse("ftp://chat.example.com/team/pl/abc123"),
+            None
+        );
+        assert_eq!(DeepLink::parse("chat.example.com/team/pl/abc123"), None);
     }
 }

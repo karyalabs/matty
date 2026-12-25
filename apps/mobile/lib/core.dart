@@ -228,11 +228,17 @@ class MattyCore extends ChangeNotifier {
   /// What it adds to the suggestions for a word.
   final suggestions = StreamController<CoreEvent_Suggestions>.broadcast();
 
+  /// GIFs to pick from.
+  final gifs = StreamController<CoreEvent_Gifs>.broadcast();
+
   /// Where links into Matty lead.
   final linked = StreamController<CoreEvent_Linked>.broadcast();
 
   /// A screen is about to open, so nothing else does.
   bool opening = false;
+
+  /// The sign-in screens still cover the account they opened.
+  bool entering = false;
 
   /// How many screens show each channel or thread, by its id.
   final screens = <String, int>{};
@@ -659,6 +665,9 @@ class MattyCore extends ChangeNotifier {
       return;
     }
     if (_waitsForNames(event)) return;
+    if (event case CoreEvent_Typing(:final channelId, :final rootId)) {
+      return _sayTyping(channelId, rootId, () => _apply(event));
+    }
     _apply(event);
     notifyListeners();
   }
@@ -759,6 +768,8 @@ class MattyCore extends ChangeNotifier {
         commands.add(event);
       case CoreEvent_Suggestions():
         suggestions.add(event);
+      case CoreEvent_Gifs():
+        gifs.add(event);
       case CoreEvent_Linked():
         linked.add(event);
       case CoreEvent_InThread():
@@ -919,14 +930,23 @@ class MattyCore extends ChangeNotifier {
     rust.closeForm(number: number);
   }
 
+  /// Draws again after [change] only when an open conversation says something
+  /// else about who types in it.
+  void _sayTyping(String channelId, String rootId, VoidCallback change) {
+    final before = typingIn(channelId, rootId);
+    change();
+    final open = places.value.contains((channel: channelId, root: rootId));
+    if (open && typingIn(channelId, rootId) != before) notifyListeners();
+  }
+
   void _takeTyping(CoreEvent_Typing event) {
     final here = _typing[(event.channelId, event.rootId)] ??= {};
     here.remove(event.userId)?.$2.cancel();
     if (!event.typing) return;
-    final over = Timer(const Duration(seconds: 5), () {
-      here.remove(event.userId);
-      notifyListeners();
-    });
+    final over = Timer(
+      const Duration(seconds: 5),
+      () => _sayTyping(event.channelId, event.rootId, () => here.remove(event.userId)),
+    );
     here[event.userId] = (event.name, over);
   }
 
@@ -1099,6 +1119,9 @@ class MattyCore extends ChangeNotifier {
   final _attached = <(String, String), List<Attachment>>{};
   int _uploads = 0;
 
+  /// The upload each channel had last.
+  final _lastUpload = <String, Future<void>>{};
+
   void attach(String channelId, String rootId, {required String path, required String name}) {
     final file = Attachment(id: 'upload-${_uploads++}', path: path, name: name);
     (_attached[(channelId, rootId)] ??= []).add(file);
@@ -1106,16 +1129,24 @@ class MattyCore extends ChangeNotifier {
     unawaited(upload(channelId, file));
   }
 
-  /// Sends a file to the server, also one that did not get there before.
-  Future<void> upload(String channelId, Attachment file) async {
+  /// Sends a file to the server, also one that did not get there before. A
+  /// channel's go one at a time: servers show a message's files in the order
+  /// they came, which should be the order they were picked in.
+  Future<void> upload(String channelId, Attachment file) {
     file.state = const .moving(progress: 0);
     notifyListeners();
+    final last = _lastUpload[channelId] ?? .value();
+    return _lastUpload[channelId] = last.then((_) => _upload(channelId, file));
+  }
+
+  Future<void> _upload(String channelId, Attachment file) async {
+    bool wanted() => _attached.values.any((files) => files.contains(file));
     // A server shows an iPhone's own photo format as a plain file.
     final (width, height) = file.isPicture && !file.name.toLowerCase().endsWith('.heic')
         ? await _shape(file.path)
         : (0, 0);
     // Taken off meanwhile, or another account is open.
-    if (!_attached.values.any((files) => files.contains(file))) return;
+    if (!wanted()) return;
     final read = await rust.upload(
       account: account,
       id: file.id,
@@ -1125,7 +1156,9 @@ class MattyCore extends ChangeNotifier {
       width: width,
       height: height,
     );
-    if (read) return;
+    if (read) {
+      return until(() => file.state is! Transfer_Moving || !wanted(), const Duration(minutes: 10));
+    }
     file.state = const .failed(reason: 'Your phone could not read this file.');
     notifyListeners();
   }
@@ -1280,6 +1313,7 @@ class MattyCore extends ChangeNotifier {
     tokenCreated.close();
     notShown.close();
     linked.close();
+    gifs.close();
     commands.close();
     suggestions.close();
     // Not [places]: the conversations close after this and still leave it.

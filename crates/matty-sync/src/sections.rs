@@ -1,6 +1,7 @@
 //! The sidebar's sections (Mattermost calls them categories): what each may
 //! hold, and how it orders its channels.
 
+use icu_normalizer::DecomposingNormalizerBorrowed;
 use matty_store::sidebar::SidebarSection;
 
 /// Mattermost's limit on a section's name.
@@ -81,6 +82,48 @@ impl Sorting {
     }
 }
 
+/// Where a name goes in an alphabetical list. As in the web app, "Launch 8"
+/// comes before "Launch 24", "Über" is among the U's, and signs and emoji come
+/// before digits and letters.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NameOrder {
+    parts: Vec<Part>,
+    /// Tells apart names that differ only in accents.
+    name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    Sign(char),
+    /// A number without its leading zeros. The longer one is the larger.
+    Number(usize, String),
+    Letter(char),
+}
+
+impl NameOrder {
+    /// The place of `name`.
+    pub fn of(name: &str) -> Self {
+        let name = name.to_lowercase();
+        let plain = DecomposingNormalizerBorrowed::new_nfd().normalize(&name);
+        let mut parts = Vec::new();
+        let mut rest = plain.as_ref();
+        while let Some(first) = rest.chars().next() {
+            let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            let (part, after) = rest.split_at(digits.max(first.len_utf8()));
+            rest = after;
+            if digits > 0 {
+                let number = part.trim_start_matches('0');
+                parts.push(Part::Number(number.len(), number.to_owned()));
+            } else if first.is_alphanumeric() {
+                parts.push(Part::Letter(first));
+            } else if !('\u{300}'..='\u{36f}').contains(&first) {
+                parts.push(Part::Sign(first));
+            }
+        }
+        Self { parts, name }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,5 +158,29 @@ mod tests {
         for kept in [Sorting::Alphabetical, Sorting::Recent, Sorting::Manual] {
             assert_eq!(sorting("direct_messages", kept.server_name()), kept);
         }
+    }
+
+    #[test]
+    fn names_are_ordered_as_in_the_web_app() {
+        let ordered = [
+            "🚀 Launch",
+            "2 days",
+            "10 days",
+            "Launch",
+            "launch 8",
+            "Launch 09",
+            "Launch 24",
+            "Launch party",
+            "Uber",
+            "Über",
+            "Über uns",
+            "Unit",
+            "Zebra",
+            "日本",
+        ];
+        let mut names = ordered;
+        names.reverse();
+        names.sort_by_cached_key(|name| NameOrder::of(name));
+        assert_eq!(names, ordered);
     }
 }

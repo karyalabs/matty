@@ -319,6 +319,26 @@ pub fn category(conn: &Connection, category_id: &str) -> Result<Option<SidebarCa
     Ok(Some(category))
 }
 
+/// The categories, of every team, that list `channel_id`, each with its
+/// channels in order.
+pub fn categories_with_channel(
+    conn: &Connection,
+    channel_id: &str,
+) -> Result<Vec<SidebarCategory>> {
+    let mut statement =
+        conn.prepare_cached("SELECT category_id FROM category_channels WHERE channel_id = ?1")?;
+    let ids = statement
+        .query_map([channel_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    let mut categories = Vec::new();
+    for id in &ids {
+        if let Some(category) = category(conn, id)? {
+            categories.push(category);
+        }
+    }
+    Ok(categories)
+}
+
 /// Removes a category; its channels go with it only from the category.
 pub fn delete_category(conn: &Connection, category_id: &str) -> Result<()> {
     conn.execute("DELETE FROM categories WHERE id = ?1", [category_id])?;

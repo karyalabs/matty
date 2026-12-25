@@ -103,8 +103,8 @@ class const YouTab({super.key}) extends StatelessWidget {
             SettingRow(
               LucideIcons.server,
               'Server',
-              value: me.server,
-              // The demo has none.
+              // The demo has no real server, nor others to switch to.
+              value: core.accounts.current == null ? 'Demo' : me.server,
               onTap: core.accounts.current == null ? null : () => open(const ServersScreen()),
             ),
             SettingRow(LucideIcons.info, 'About Matty', onTap: () => open(const AboutScreen())),

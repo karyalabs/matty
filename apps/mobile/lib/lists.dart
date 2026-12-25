@@ -441,10 +441,13 @@ class _SearchScreenState extends State<SearchScreen> {
     return _only.contains(_Only.oldest) ? (left..sort((a, b) => a.at.compareTo(b.at))) : left;
   }
 
+  static const _waiting = Center(child: CircularProgressIndicator.adaptive());
+
   Widget _messages(CoreEvent_Found found) {
     final CoreEvent_Found(:rows, :pages, :more, :moreFailed) = found;
     final shown = _narrow(rows);
     final narrowed = _channel != null || _only.isNotEmpty;
+    if (shown.isEmpty && found.reach == .phoneFirst) return _waiting;
     if (rows.isEmpty) return EmptyNote('No message has “$_terms” in it.');
     if (shown.isEmpty && !more) return const EmptyNote('No messages match.');
     return ListView.separated(
@@ -547,10 +550,29 @@ class _SearchScreenState extends State<SearchScreen> {
                                 onPressed: () => _pickChannel(rows),
                               ),
                           ]),
+                        // Over the list, so nothing moves once the server answers.
+                        SizedBox(
+                          height: 0,
+                          child: found?.reach == .phoneFirst
+                              ? const OverflowBox(
+                                  alignment: .topCenter,
+                                  maxHeight: 2,
+                                  child: LinearProgressIndicator(
+                                    minHeight: 2,
+                                    backgroundColor: Colors.transparent,
+                                    semanticsLabel: 'Searching the server',
+                                  ),
+                                )
+                              : null,
+                        ),
                         Expanded(
                           child: switch (found) {
-                            null => const Center(child: CircularProgressIndicator.adaptive()),
+                            null => _waiting,
                             CoreEvent_Found(:final problem?) => EmptyNote(problem),
+                            CoreEvent_Found(reach: .phoneFirst) when _find == .files => _waiting,
+                            CoreEvent_Found(reach: .phone) when _find == .files => const EmptyNote(
+                              'Files can only be searched on the server.',
+                            ),
                             CoreEvent_Found(:final files) when _find == .files => FileList(
                               files,
                               key: ValueKey(_terms),
@@ -561,11 +583,38 @@ class _SearchScreenState extends State<SearchScreen> {
                             final found => _messages(found),
                           },
                         ),
+                        if (found case CoreEvent_Found(reach: .phone, problem: null))
+                          const _PhoneOnly(),
                       ],
                     ),
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Under what was found when the server did not answer.
+class const _PhoneOnly() extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    return Semantics(
+      liveRegion: true,
+      child: ColoredBox(
+        color: colors.surfaceContainer,
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const .symmetric(horizontal: 16, vertical: 8),
+            child: Text(
+              'These are from this phone. The server may have more.',
+              textAlign: .center,
+              style: TextTheme.of(context).bodySmall!.copyWith(color: colors.onSurfaceVariant),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -923,9 +972,7 @@ void needPeople(MattyCore core) {
 List<PersonRow> othersNamed(MattyCore core, String filter, List<ChannelRow> shown) {
   if (filter.isEmpty) return const [];
   final listed = {for (final row in shown) row.userId};
-  return [
-    ...?core.people?.where((person) => person.matches(filter) && !listed.contains(person.id)),
-  ];
+  return core.people?.where((person) => !listed.contains(person.id)).named(filter) ?? const [];
 }
 
 /// Picks who to write to.
@@ -946,7 +993,7 @@ class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
   @override
   Widget build(BuildContext context) {
     final all = Core.of(context).people;
-    final people = [...?all?.where((person) => person.matches(_filter))];
+    final people = all?.named(_filter) ?? const <PersonRow>[];
     return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('New message')),
       body: Column(

@@ -759,6 +759,26 @@ fn file_from_row(row: &Row<'_>) -> rusqlite::Result<FileInfo> {
     })
 }
 
+/// The files of a channel's stored posts, newest first, with who posted them.
+pub fn channel_files(conn: &Connection, channel_id: &str) -> Result<Vec<FileInfo>> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {FILE_COLUMNS}, (SELECT user_id FROM posts WHERE posts.id = files.post_id)
+         FROM files
+         WHERE delete_at = 0 AND post_id IN
+             (SELECT id FROM posts WHERE channel_id = ?1 AND delete_at = 0)
+         ORDER BY create_at DESC, id"
+    ))?;
+    let files = statement
+        .query_map([channel_id], |row| {
+            Ok(FileInfo {
+                user_id: row.get(12)?,
+                ..file_from_row(row)?
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(files)
+}
+
 /// Inserts or replaces file metadata.
 pub fn upsert_files(conn: &Connection, files: &[FileInfo]) -> Result<()> {
     let mut statement = conn.prepare_cached(&format!(

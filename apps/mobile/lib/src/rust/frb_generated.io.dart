@@ -157,6 +157,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LinkPlace dco_decode_box_autoadd_link_place(dynamic raw);
 
   @protected
+  Meeting dco_decode_box_autoadd_meeting(dynamic raw);
+
+  @protected
   MyNotifyChange dco_decode_box_autoadd_my_notify_change(dynamic raw);
 
   @protected
@@ -346,6 +349,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FoundFile dco_decode_found_file(dynamic raw);
 
   @protected
+  GifChoice dco_decode_gif_choice(dynamic raw);
+
+  @protected
   GroupProblems dco_decode_group_problems(dynamic raw);
 
   @protected
@@ -451,6 +457,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FoundFile> dco_decode_list_found_file(dynamic raw);
 
   @protected
+  List<GifChoice> dco_decode_list_gif_choice(dynamic raw);
+
+  @protected
   List<GroupRow> dco_decode_list_group_row(dynamic raw);
 
   @protected
@@ -520,6 +529,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Me dco_decode_me(dynamic raw);
+
+  @protected
+  Meeting dco_decode_meeting(dynamic raw);
 
   @protected
   Mfa dco_decode_mfa(dynamic raw);
@@ -601,6 +613,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ImageTile? dco_decode_opt_box_autoadd_image_tile(dynamic raw);
+
+  @protected
+  Meeting? dco_decode_opt_box_autoadd_meeting(dynamic raw);
 
   @protected
   NameStyle? dco_decode_opt_box_autoadd_name_style(dynamic raw);
@@ -697,6 +712,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SearchDays dco_decode_search_days(dynamic raw);
+
+  @protected
+  SearchReach dco_decode_search_reach(dynamic raw);
 
   @protected
   SectionName dco_decode_section_name(dynamic raw);
@@ -907,6 +925,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LinkPlace sse_decode_box_autoadd_link_place(SseDeserializer deserializer);
 
   @protected
+  Meeting sse_decode_box_autoadd_meeting(SseDeserializer deserializer);
+
+  @protected
   MyNotifyChange sse_decode_box_autoadd_my_notify_change(
     SseDeserializer deserializer,
   );
@@ -1104,6 +1125,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FoundFile sse_decode_found_file(SseDeserializer deserializer);
 
   @protected
+  GifChoice sse_decode_gif_choice(SseDeserializer deserializer);
+
+  @protected
   GroupProblems sse_decode_group_problems(SseDeserializer deserializer);
 
   @protected
@@ -1215,6 +1239,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FoundFile> sse_decode_list_found_file(SseDeserializer deserializer);
 
   @protected
+  List<GifChoice> sse_decode_list_gif_choice(SseDeserializer deserializer);
+
+  @protected
   List<GroupRow> sse_decode_list_group_row(SseDeserializer deserializer);
 
   @protected
@@ -1292,6 +1319,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Me sse_decode_me(SseDeserializer deserializer);
+
+  @protected
+  Meeting sse_decode_meeting(SseDeserializer deserializer);
 
   @protected
   Mfa sse_decode_mfa(SseDeserializer deserializer);
@@ -1389,6 +1419,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ImageTile? sse_decode_opt_box_autoadd_image_tile(
     SseDeserializer deserializer,
   );
+
+  @protected
+  Meeting? sse_decode_opt_box_autoadd_meeting(SseDeserializer deserializer);
 
   @protected
   NameStyle? sse_decode_opt_box_autoadd_name_style(
@@ -1497,6 +1530,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SearchDays sse_decode_search_days(SseDeserializer deserializer);
+
+  @protected
+  SearchReach sse_decode_search_reach(SseDeserializer deserializer);
 
   @protected
   SectionName sse_decode_section_name(SseDeserializer deserializer);
@@ -1757,6 +1793,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_meeting(Meeting self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_my_notify_change(
     MyNotifyChange self,
     SseSerializer serializer,
@@ -1985,6 +2024,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_found_file(FoundFile self, SseSerializer serializer);
 
   @protected
+  void sse_encode_gif_choice(GifChoice self, SseSerializer serializer);
+
+  @protected
   void sse_encode_group_problems(GroupProblems self, SseSerializer serializer);
 
   @protected
@@ -2132,6 +2174,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_gif_choice(
+    List<GifChoice> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_group_row(List<GroupRow> self, SseSerializer serializer);
 
   @protected
@@ -2238,6 +2286,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_me(Me self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_meeting(Meeting self, SseSerializer serializer);
 
   @protected
   void sse_encode_mfa(Mfa self, SseSerializer serializer);
@@ -2362,6 +2413,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_image_tile(
     ImageTile? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_meeting(
+    Meeting? self,
     SseSerializer serializer,
   );
 
@@ -2505,6 +2562,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_search_days(SearchDays self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_search_reach(SearchReach self, SseSerializer serializer);
 
   @protected
   void sse_encode_section_name(SectionName self, SseSerializer serializer);

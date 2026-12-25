@@ -82,7 +82,8 @@ class Notifications(final MattyCore _core, final GlobalKey<NavigatorState> _navi
       _phone = null;
       if (!on) unawaited(_channel.invokeMethod('unregister'));
     }
-    if (on && _core.stage == .open) {
+    // The question to the user would come over the sign-in screens.
+    if (on && _core.stage == .open && !_core.entering) {
       for (final account in accounts.all) {
         if (!account.expired && _told.add(account.account)) unawaited(_tell(account));
       }

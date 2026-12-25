@@ -12,12 +12,14 @@ mod teams;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::mem::{Discriminant, discriminant};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use matty_api::capabilities::{Gates, SyncedProfile, service_name};
+use matty_api::giphy::Gif;
 use matty_api::models::{
     BookmarkKind, Channel, ChannelBookmark, ChannelMember, CommandResponse, CustomStatus, Draft,
     EmbedKind, FileInfo, FlagConfig, MessageAttachment, NameFormat, OpenDialogRequest, Post,
@@ -36,6 +38,8 @@ use matty_sync::authors::{
 };
 use matty_sync::ephemeral::{is_ephemeral, take_ephemeral, with_ephemeral, with_thread_ephemeral};
 use matty_sync::links::{self, LinkTarget, Opening};
+use matty_sync::meetings;
+use matty_sync::sections::NameOrder;
 use matty_sync::slash::{self, Builtin, Line, Local, Slash};
 use matty_sync::{
     ChangeSet, Command, CommandError, Connection, DownloadState, LinkAnswer, LinkQuery, Listing,
@@ -50,10 +54,11 @@ use crate::api::rows::{
     AccessToken, Acknowledgements, ActivityKind, ActivityRow, AuthorizedApp, Bookmark, Bookmarks,
     Card, CardField, ChannelAbout, ChannelKind, ChannelNotify, ChannelRow, ClearAfter, CoreEvent,
     Device, Display, DisplayChange, DraftFile, DraftRow, EmojiChoice, FileKind, FileRow, FlagForm,
-    ForwardHome, FoundFile, ImageTile, LinkPlace, LinkStep, Me, Mfa, MyNotify, MyNotifyChange,
-    NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, PasswordProblem, PasswordRules, PersonRow,
-    PostRow, Presence, Preview, Priority, Profile, ProfileLocks, ReactionChip, ReplyTo, RichBlock,
-    ScheduledRow, SendPriority, StatusLine, TeamTab, Transfer, Version, Webhook,
+    ForwardHome, FoundFile, GifChoice, ImageTile, LinkPlace, LinkStep, Me, Meeting, Mfa, MyNotify,
+    MyNotifyChange, NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, PasswordProblem,
+    PasswordRules, PersonRow, PostRow, Presence, Preview, Priority, Profile, ProfileLocks,
+    ReactionChip, ReplyTo, RichBlock, ScheduledRow, SendPriority, StatusLine, TeamTab, Transfer,
+    Version, Webhook,
 };
 use crate::display::{self, Settings};
 use crate::interactive::{self, Answer, Interactive};
@@ -360,6 +365,7 @@ fn open(
             me: Me {
                 has_statuses: true,
                 takes_files: true,
+                has_gifs: false,
                 can_prioritize: files.is_none(),
                 can_ask_ack: files.is_none(),
                 server: account::host(&server).to_owned(),
@@ -422,6 +428,7 @@ fn open(
             uploads: HashMap::new(),
             uploaded: HashMap::new(),
             files_asked: HashSet::new(),
+            previews_asked: HashSet::new(),
             failed: HashMap::new(),
             edit_limit: None,
             most_reactions: u64::MAX,
@@ -429,8 +436,7 @@ fn open(
             is_admin: false,
             avatars_asked: HashMap::new(),
             team_icons: HashMap::new(),
-            sent_drafts: None,
-            sent_activity: None,
+            sent: HashMap::new(),
             emoji_asked: HashMap::new(),
             lost_pictures: HashMap::new(),
             synced_profile: SyncedProfile::default(),
@@ -618,6 +624,7 @@ impl Session {
     pub fn close_channel(&self, channel_id: String) {
         let mut state = lock(&self.state);
         state.posts.remove(&channel_id);
+        state.forget_sent(&channel_id);
         state.reply_roots.remove(&channel_id);
         state.begun.remove(&channel_id);
         state.filled.remove(&channel_id);
@@ -650,6 +657,7 @@ impl Session {
     pub fn close_thread(&self, root_id: String) {
         let mut state = lock(&self.state);
         state.threads.remove(&root_id);
+        state.forget_sent(&root_id);
         state.shown_threads.remove(&root_id);
         state.commands.retain(|(_, root), _| *root != root_id);
         drop(state);
@@ -857,6 +865,15 @@ impl Session {
             current,
             new: chosen,
         });
+    }
+
+    /// Fetches the last message of a conversation the phone has none of.
+    /// Offline it waits for the connection.
+    pub fn load_preview(&self, channel_id: String) {
+        let first = lock(&self.state).previews_asked.insert(channel_id.clone());
+        if first {
+            self.send(Command::LoadPreview { channel_id });
+        }
     }
 
     pub fn load_devices(&self) {
@@ -1134,7 +1151,14 @@ impl Session {
         let teams: Vec<&str> = state.team_names.values().map(String::as_str).collect();
         let mut at = String::new();
         let query = match links::route(&url, Some(&state.server), &teams) {
-            LinkTarget::External(_) => {
+            // The web app's other pages (a team's home and threads, a group
+            // message, the server's own) open outside the phone app, as they
+            // did before their shapes were known here.
+            LinkTarget::External(_)
+            | LinkTarget::ServerHome
+            | LinkTarget::Home { .. }
+            | LinkTarget::Threads { .. }
+            | LinkTarget::GroupMessage { .. } => {
                 return LinkStep::Outside {
                     ask: !links::opens_directly(&url),
                 };
@@ -1474,6 +1498,8 @@ struct State {
     uploaded: HashMap<String, FileInfo>,
     /// Files in drafts the server was asked about.
     files_asked: HashSet<String>,
+    /// Conversations shown without their last message.
+    previews_asked: HashSet<String>,
     sync: SyncHandle,
     me: Me,
     /// What mentions the user, and whether their settings said so.
@@ -1528,9 +1554,9 @@ struct State {
     avatars_asked: HashMap<String, Option<i64>>,
     /// The version of each team's icon, by team id, for those that have one.
     team_icons: HashMap<String, i64>,
-    /// The last `Drafts` and `Activity` the app was sent.
-    sent_drafts: Option<CoreEvent>,
-    sent_activity: Option<CoreEvent>,
+    /// The last of each list the app was sent, by its kind and what it is of.
+    /// Those of channels and threads leave when they close.
+    sent: HashMap<(Discriminant<CoreEvent>, String), CoreEvent>,
     emoji_asked: HashMap<String, i64>,
     /// The version of each picture that did not come, to ask again.
     lost_pictures: HashMap<(Picture, String), i64>,
@@ -2007,6 +2033,7 @@ impl State {
                     self.me.longest_message =
                         i32::try_from(server.max_post_size).unwrap_or(i32::MAX);
                     self.me.takes_files = server.file_attachments;
+                    self.me.has_gifs = server.giphy_key.is_some();
                     self.max_file_size = server.max_file_size;
                     self.synced_profile = server.synced_profile;
                     self.team_rules.know_server(&server);
@@ -2104,7 +2131,7 @@ impl State {
                     scheduled = true;
                 }
                 ChangeSet::Failed(error) if error.action() == Some("schedule message") => {
-                    let message = failure(&error);
+                    let message = failure(&error, self.demo);
                     events.push(CoreEvent::NotScheduled { message });
                 }
                 ChangeSet::Stats(stats) => {
@@ -2210,7 +2237,7 @@ impl State {
                 }
                 ChangeSet::ChannelReady { channel_id } => self.ready.push(channel_id),
                 ChangeSet::SearchFailed { id, error } => {
-                    found |= self.found.fail(id, failure(&error))
+                    found |= self.found.fail(id, failure(&error, self.demo))
                 }
                 ChangeSet::Search {
                     id,
@@ -2218,10 +2245,11 @@ impl State {
                     more,
                     files,
                     archived,
+                    by,
                     ..
                 } if self.found.awaits(id) => {
                     self.know_archived(&archived);
-                    self.found.take(&posts, files, more);
+                    self.found.take(by, &posts, files, more);
                     found = true;
                 }
                 ChangeSet::Channel { channel, member } => {
@@ -2253,6 +2281,9 @@ impl State {
                     channel_id,
                     bookmarks,
                 } => {
+                    // The app shows a move at once. One that the server refused is
+                    // undone by the same list again.
+                    self.forget_sent(&channel_id);
                     self.bookmarks.insert(channel_id.clone(), bookmarks);
                     about.insert(channel_id);
                 }
@@ -2309,7 +2340,7 @@ impl State {
                 }
                 ChangeSet::Failed(error) if error.action() == Some("open link") => {
                     if let Some(FollowedLink { url, .. }) = self.followed_link.take() {
-                        let reason = failure(&error);
+                        let reason = failure(&error, self.demo);
                         let place = LinkPlace::Nowhere { reason };
                         events.push(CoreEvent::Linked { url, place });
                     }
@@ -2321,6 +2352,17 @@ impl State {
                 ChangeSet::ReplyRoots { channel_id, roots } => {
                     self.reply_roots.insert(channel_id, roots);
                 }
+                ChangeSet::Gifs {
+                    query,
+                    offset,
+                    page,
+                } => events.push(CoreEvent::Gifs {
+                    query,
+                    offset,
+                    failed: page.is_none(),
+                    next: page.as_ref().and_then(|page| page.next),
+                    rows: page.map_or_else(Vec::new, |page| page.gifs.iter().map(gif).collect()),
+                }),
                 ChangeSet::RemoteImage { url, bytes, .. } => events.push(CoreEvent::Image {
                     file_id: url,
                     bytes: Some(bytes.to_vec()),
@@ -2394,7 +2436,7 @@ impl State {
                     self.saved_posts.get_or_insert_default();
                     saved_list = true;
                     events.push(CoreEvent::Failed {
-                        message: failure(&error),
+                        message: failure(&error, self.demo),
                     });
                 }
                 ChangeSet::Failed(error) if error.action() == Some("load draft files") => {
@@ -2455,7 +2497,7 @@ impl State {
                 // It did not get to the server. Without a connection nobody
                 // says from which channel.
                 ChangeSet::Failed(error) if error.action() == Some("run command") => {
-                    let message = failure(&error);
+                    let message = failure(&error, self.demo);
                     let lost = self.commands.iter_mut().filter_map(|(place, commands)| {
                         commands.lost().then(|| CoreEvent::CommandRan {
                             channel_id: place.0.clone(),
@@ -2523,7 +2565,7 @@ impl State {
                         CommandError::Server { target, .. } => target.parse().ok(),
                         _ => None,
                     };
-                    let answer = self.interactive.not_sent(asked, failure(&error));
+                    let answer = self.interactive.not_sent(asked, failure(&error, self.demo));
                     events.extend(answer.and_then(|answer| self.form_answered(answer)));
                 }
                 ChangeSet::Failed(error) if error.action() == Some("run action") => {
@@ -2534,7 +2576,7 @@ impl State {
                     };
                     let done = self.interactive.settle(post_id, None);
                     if !done.is_empty() {
-                        let message = failure(&error);
+                        let message = failure(&error, self.demo);
                         events.push(CoreEvent::Failed { message });
                     }
                     events.extend(done.into_iter().map(action_done));
@@ -2563,7 +2605,7 @@ impl State {
                         self.sync.send(Request::ChannelMembers { channel_id });
                     }
                     events.push(CoreEvent::Failed {
-                        message: failure(&error),
+                        message: failure(&error, self.demo),
                     });
                 }
                 ChangeSet::Saved(ids) => {
@@ -2791,8 +2833,7 @@ impl State {
             events.push(self.home());
         }
         if home || drafts {
-            let event = self.drafts();
-            push_changed(&mut self.sent_drafts, event, &mut events);
+            events.push(self.drafts());
         }
         // Names of channels and files change these rows too.
         if scheduled || ((home || drafts) && !self.scheduled.is_empty()) {
@@ -2800,8 +2841,7 @@ impl State {
         }
         // Reading a channel or learning a name changes these rows too.
         if home || activity {
-            let event = self.activity();
-            push_changed(&mut self.sent_activity, event, &mut events);
+            events.push(self.activity());
         }
         if let Some(bytes) = self.demo_picture.take() {
             let user_id = self.me.id.clone();
@@ -2826,6 +2866,7 @@ impl State {
                 more: self.found.more,
                 more_failed: self.found.more_failed,
                 problem: self.found.problem.clone(),
+                reach: self.found.reach,
             });
         }
         if (saved_list || saved || names)
@@ -2917,7 +2958,39 @@ impl State {
             }
         }
         self.forget_drawn();
+        events.retain(|event| self.is_news(event));
         events
+    }
+
+    /// Whether the app does not have exactly this already. Drawing a list again
+    /// costs a phone a frame, whatever changed in it.
+    fn is_news(&mut self, event: &CoreEvent) -> bool {
+        let of = match event {
+            CoreEvent::Home { .. }
+            | CoreEvent::Connection { .. }
+            | CoreEvent::Drafts { .. }
+            | CoreEvent::Activity { .. } => "",
+            CoreEvent::Channel { id, .. } => id,
+            CoreEvent::Thread { root_id, .. } => root_id,
+            CoreEvent::About { channel_id, .. } => channel_id,
+            // What comes next takes that back, also when it is as before.
+            CoreEvent::NotLoaded { channel_id } => {
+                self.forget_sent(channel_id);
+                return true;
+            }
+            _ => return true,
+        };
+        let key = (discriminant(event), of.to_owned());
+        if self.sent.get(&key) == Some(event) {
+            return false;
+        }
+        self.sent.insert(key, event.clone());
+        true
+    }
+
+    /// The app dropped the list it had of this channel or thread.
+    fn forget_sent(&mut self, id: &str) {
+        self.sent.retain(|(_, of), _| of != id);
     }
 
     /// Asks for older messages when hiding who joined leaves too few to fill
@@ -3308,7 +3381,7 @@ impl State {
                 row.channel.members = *count as i32;
             }
         }
-        rows.sort_by_key(|row| row.channel.name.to_lowercase());
+        rows.sort_by_cached_key(|row| NameOrder::of(&row.channel.name));
         rows
     }
 
@@ -3370,7 +3443,7 @@ impl State {
             .filter(|user| user.delete_at == 0 && (with_me || user.id != self.me.id))
             .map(|user| self.person(user))
             .collect();
-        rows.sort_by_key(|row| row.name.to_lowercase());
+        rows.sort_by_cached_key(|row| NameOrder::of(&row.name));
         for row in &rows {
             self.ask_avatar(&row.id);
         }
@@ -3438,6 +3511,7 @@ impl State {
             can_ask_ack: self.me.can_ask_ack,
             longest_message: self.me.longest_message,
             takes_files: self.me.takes_files,
+            has_gifs: self.me.has_gifs,
             server: self.me.server.clone(),
         };
         if !user.notify_props.is_empty() {
@@ -3748,6 +3822,11 @@ impl State {
         self.ask_roles();
         if self.saved_asked {
             self.sync.send(Command::LoadListing(Listing::Saved));
+        }
+        self.previews_asked
+            .retain(|channel_id| !self.previews.contains_key(channel_id));
+        for channel_id in self.previews_asked.iter().cloned() {
+            self.sync.send(Command::LoadPreview { channel_id });
         }
         // Until now these were only the channels the phone knows.
         self.other_channels.clear();
@@ -4085,6 +4164,13 @@ impl State {
                     .iter()
                     .map(|card| self.card(card, post))
                     .collect(),
+                meeting: (!system && !unsent)
+                    .then(|| meetings::in_message(&post.message))
+                    .flatten()
+                    .map(|(provider, url)| Meeting {
+                        service: provider.name().to_owned(),
+                        url,
+                    }),
                 preview,
                 // The server counts its thread's for a reply too.
                 replies: if post.root_id.is_empty() {
@@ -4316,44 +4402,6 @@ impl State {
     }
 }
 
-/// Adds `event` to `events`, unless the app has the same list already.
-fn push_changed(sent: &mut Option<CoreEvent>, event: CoreEvent, events: &mut Vec<CoreEvent>) {
-    let same = match (&*sent, &event) {
-        (Some(CoreEvent::Drafts { rows: before }), CoreEvent::Drafts { rows }) => before == rows,
-        (
-            Some(CoreEvent::Activity {
-                rows: before,
-                mentions: a,
-                threads: b,
-                older: c,
-                older_failed: d,
-                mentions_from: e,
-                mentions_failed: f,
-                all_from: g,
-            }),
-            CoreEvent::Activity {
-                rows,
-                mentions,
-                threads,
-                older,
-                older_failed,
-                mentions_from,
-                mentions_failed,
-                all_from,
-            },
-        ) => {
-            (a, b, c, d) == (mentions, threads, older, older_failed)
-                && (e, f, g) == (mentions_from, mentions_failed, all_from)
-                && before == rows
-        }
-        _ => false,
-    };
-    if !same {
-        *sent = Some(event.clone());
-        events.push(event);
-    }
-}
-
 /// The channels that `~name` can mean.
 fn channels_by_name(sections: &[SidebarSection]) -> impl Iterator<Item = &SidebarChannel> {
     (sections.iter())
@@ -4434,8 +4482,9 @@ pub fn not_posted(code: &str) -> Option<&'static str> {
     })
 }
 
-fn failure(error: &CommandError) -> String {
+fn failure(error: &CommandError, demo: bool) -> String {
     match error {
+        CommandError::Offline { .. } if demo => "The demo has no server to do that.".to_owned(),
         CommandError::NotSentYet { .. } => "That message is still being sent.".to_owned(),
         CommandError::Offline { .. } => "You need to be connected to do that.".to_owned(),
         CommandError::Server { action, .. } if *action == "turn on multi-factor authentication" => {
@@ -4485,6 +4534,19 @@ fn web_image(
         height: i32::try_from(height).unwrap_or(i32::MAX),
         animated: false,
     })
+}
+
+fn gif(gif: &Gif) -> GifChoice {
+    GifChoice {
+        image: ImageTile {
+            file_id: gif.preview.clone(),
+            name: gif.title.clone(),
+            width: i32::try_from(gif.width).unwrap_or(i32::MAX),
+            height: i32::try_from(gif.height).unwrap_or(i32::MAX),
+            animated: true,
+        },
+        text: gif.markdown(),
+    }
 }
 
 /// The picture at `url` in a text, in the size the text asks for.

@@ -34,6 +34,8 @@ Future<void> openBrowse(BuildContext context) async {
   );
 }
 
+enum _Browsed { all, notJoined, archived }
+
 /// The team's channels, to join or open. [openBrowse] opens it.
 class const BrowseScreen({super.key}) extends StatefulWidget {
   @override
@@ -43,7 +45,7 @@ class const BrowseScreen({super.key}) extends StatefulWidget {
 class _BrowseScreenState extends State<BrowseScreen> with Waits {
   late final StreamSubscription<ChannelRow> _opened;
   String _filter = '';
-  bool _archived = false;
+  _Browsed _shown = .all;
 
   /// The channel being joined.
   String? _joining;
@@ -81,14 +83,20 @@ class _BrowseScreenState extends State<BrowseScreen> with Waits {
   Widget build(BuildContext context) {
     final core = Core.of(context);
     final all = core.directory;
-    final hasArchived = all?.any((row) => row.channel.archived) ?? false;
-    final archived = _archived && hasArchived;
-    final rows = [
-      for (final row in all ?? const <OpenChannel>[])
-        if (row.channel.archived == archived &&
-            '${row.channel.name} ${row.channel.purpose}'.toLowerCase().contains(_filter))
-          row,
-    ];
+    final rows = _byMatch(
+      all?.where(
+            (row) => switch (_shown) {
+              .all => !row.channel.archived,
+              .notJoined => !row.channel.archived && !row.joined,
+              .archived => row.channel.archived,
+            },
+          ) ??
+          const <OpenChannel>[],
+      // One that only its purpose names comes last.
+      (row) =>
+          row.channel.match(_filter) ??
+          (row.channel.purpose.toLowerCase().contains(_filter) ? 4 : null),
+    );
     return Screen(
       appBar: AppBar(
         titleSpacing: 0,
@@ -110,21 +118,26 @@ class _BrowseScreenState extends State<BrowseScreen> with Waits {
             'Search channels',
             onChanged: (text) => setState(() => _filter = text.toLowerCase()),
           ),
-          if (hasArchived)
-            Padding(
-              padding: const .fromLTRB(16, 0, 16, 8),
-              child: ChoiceBar(
-                archived,
-                choices: const {false: 'Active', true: 'Archived'},
-                onChanged: (archived) => setState(() => _archived = archived),
-              ),
+          Padding(
+            padding: const .fromLTRB(16, 0, 16, 8),
+            child: ChoiceBar<_Browsed>(
+              _shown,
+              choices: const {.all: 'All', .notJoined: 'Not joined', .archived: 'Archived'},
+              onChanged: (shown) => setState(() => _shown = shown),
             ),
+          ),
           const Divider(),
           Expanded(
             child: switch (rows) {
               _ when all == null => waiting(),
               [] => EmptyNote(
-                _filter.isEmpty ? 'This team has no channels.' : 'No channel has that name.',
+                _filter.isNotEmpty
+                    ? 'No channel has that name.'
+                    : switch (_shown) {
+                        .all => 'This team has no channels.',
+                        .notJoined => 'You are in every channel here.',
+                        .archived => 'No archived channels.',
+                      },
               ),
               _ => ListView.separated(
                 keyboardDismissBehavior: .onDrag,
@@ -825,7 +838,7 @@ class const PeopleList(
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final rows = [...?people?.where((person) => person.matches(filter))];
+    final rows = people?.named(filter) ?? const [];
     return Column(
       children: [
         SearchBox('Search people', onChanged: (text) => onFilter(text.toLowerCase())),
@@ -845,23 +858,63 @@ class const PeopleList(
   }
 }
 
-extension PersonSearch on PersonRow {
-  /// [filter] is in lower case, and can be an @username.
-  bool matches(String filter) {
+extension PersonSearch on Iterable<PersonRow> {
+  /// Those that [filter] names, the best match first and otherwise in their
+  /// order. [filter] is in lower case, and can be an @username.
+  List<PersonRow> named(String filter) {
     final wanted = _withoutAt(filter);
-    return name.toLowerCase().contains(wanted) || username.contains(wanted);
+    return _byMatch(this, (row) => _match(wanted, [row.name.toLowerCase(), row.username]));
   }
 }
 
-extension ChannelSearch on ChannelRow {
-  /// The same for a channel, or for the person a direct message is with.
-  bool matches(String filter) {
+extension ChannelSearch on Iterable<ChannelRow> {
+  /// The same for channels, and for the people direct messages are with.
+  List<ChannelRow> named(String filter) => _byMatch(this, (row) => row.match(filter));
+}
+
+extension ChannelMatch on ChannelRow {
+  /// How well [filter] names it, 0 being best, or null when it does not.
+  int? match(String filter) {
     final wanted = userId == null ? filter : _withoutAt(filter);
-    return name.toLowerCase().contains(wanted) || realName.toLowerCase().contains(wanted);
+    final match = _match(wanted, [name.toLowerCase(), realName.toLowerCase()]);
+    // A group's name has everyone in it, and the person alone comes first.
+    return match != null && match > 0 && kind == .group ? match + 1 : match;
   }
 }
 
 String _withoutAt(String filter) => filter.replaceFirst(RegExp('^@+'), '');
+
+final _wordEnd = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
+
+/// 0 for a whole name, 1 for its start, 2 for the start of a word in it and 3
+/// for anywhere else.
+int? _match(String wanted, List<String> names) {
+  int? best;
+  for (final name in names) {
+    if (!name.contains(wanted)) continue;
+    final match = name == wanted
+        ? 0
+        : name.startsWith(wanted)
+        ? 1
+        : name.split(_wordEnd).any((word) => word.startsWith(wanted))
+        ? 2
+        : 3;
+    if (best == null || match < best) best = match;
+  }
+  return best;
+}
+
+List<T> _byMatch<T>(Iterable<T> rows, int? Function(T row) match) {
+  final found = [
+    for (final row in rows)
+      if (match(row) case final match?) (row, match),
+  ];
+  return [
+    for (var rank = 0; rank <= 4; rank++)
+      for (final (row, match) in found)
+        if (match == rank) row,
+  ];
+}
 
 /// One person in a list. With [chosen] it can be ticked.
 class const PersonTile(

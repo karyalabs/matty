@@ -56,6 +56,7 @@ Future<void> showTeamMenu(BuildContext context) => showSheet(context, (sheet, cl
       const Divider(),
       for (final (icon, label, act) in [
         (LucideIcons.checkCheck, 'Mark all as read', () => _readAll(context, team)),
+        if (rights.browse) (LucideIcons.hash, 'Browse channels', () => openBrowse(context)),
         (LucideIcons.users, 'People', () => _openPeople(context, team)),
         if (rights.invite)
           (LucideIcons.userPlus, 'Invite people', () => _openInvite(context, team)),
@@ -912,7 +913,7 @@ class _GuestChannelsScreenState extends State<_GuestChannelsScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
-    final rows = [..._channels.where((row) => row.matches(_filter))];
+    final rows = _channels.named(_filter);
     return Screen(
       appBar: AppBar(
         titleSpacing: 0,

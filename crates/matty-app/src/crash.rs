@@ -321,7 +321,7 @@ impl Render for CrashPrompt {
         }
         .show(&self.handle, window, cx)
         .on_ok(move |_, _, cx| {
-            cx.open_url(&pending.report(cx).issue_url());
+            crate::browser::open(&pending.report(cx).issue_url(), cx);
             true
         })
         .into_any_element()

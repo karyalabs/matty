@@ -127,7 +127,8 @@ compiled is in `apps/mobile/.dart_tool/rust`, which `flutter clean` deletes.
 Maven repository, in the version that `Cargo.lock` names
 (`android/app/build.gradle.kts`). `MainActivity.kt` hands Rust the app's
 context (`src/android.rs`) before anything connects; without that, the first
-HTTPS connection fails. R8 must keep the Kotlin half (`proguard-rules.pro`).
+HTTPS connection fails. R8 must keep the Kotlin half (`proguard-rules.pro`). An
+authority that the user added in Android's settings counts as well.
 
 ## Signing in
 
@@ -223,18 +224,18 @@ Rules:
 
 | Works | Not there yet |
 | --- | --- |
-| Signing in with a password (the server's own or AD/LDAP), a code, the server's own page or a token; staying signed in; more than one server, with what is unread on each; signing out | On Android, a certificate authority the user added to the phone |
+| Signing in with a password (the server's own or AD/LDAP), a code, the server's own page or a token; staying signed in; more than one server, with what is unread on each; signing out | |
 | The user's status, availability, picture, name and job title; light or dark; changing the password; the devices they are signed in on, and signing them out; multi-factor authentication and personal access tokens; the apps they let act for them; what notifies them, and their keywords; how names, times, messages and unread channels show, on all their devices; the app's and the server's version, licenses and reporting a problem | |
 | Teams, sections, channels, direct messages, with unread and mention counts; opening a channel at its first unread message; opening on the team used last; favorites, muting for a while or for good, and what a channel notifies the phone about; words marked in one channel's messages; sections made, renamed, sorted, muted, closed, moved and deleted on every device, and channels moved between them; joining a team that is open or with an invite link, making one, its name, icon, what it is for, who can join and its invite link, leaving one, who is in it, its admins, adding and inviting people, or guests to a few channels, and marking all of it read; user groups, who is in them, making and changing them | Notifying for the words of one channel: only the server sends notifications to phones |
 | Browsing, joining, creating, renaming, archiving and leaving channels, reading archived ones and bringing them back, making one private or public, their purpose, header, pinned messages, bookmarks and the user's own links; who is in one, adding and removing people, choosing its admins; only what the user's roles allow | |
-| Direct messages' last message and who is online, starting a new one, closing one; hiding someone's messages and those with a muted word | Keeping hidden people's messages from notifying the phone; last messages the phone has never loaded |
+| Direct messages' last message and who is online, starting a new one, closing one; hiding someone's messages and those with a muted word | Keeping hidden people's messages from notifying the phone |
 | Messages as formatted blocks, the "New messages" line, older messages; who is typing; bots, integrations under the names and pictures they post with, and what an AI agent wrote; what is important or urgent, acknowledging what asks for it, and who did | |
-| Searching channels, people, messages and files, in one channel or every team, narrowed by day, person, channel and kind, and opening a message where it is; recent and pinned searches, and help with terms such as `from:`; saved messages; a channel's files, by kind and sender | |
+| Searching channels, people, messages and files, with the phone's own messages shown first or when the server does not answer, in one channel or every team, narrowed by day, person, channel and kind, and opening a message where it is; recent and pinned searches, and help with terms such as `from:`; saved messages; a channel's files, by kind and sender | |
 | Threads and following them, sending, slash commands with what the server suggests for them; people, groups, channels and emoji suggested while typing, a question before a message notifies many people, and adding those a mention missed; drafts with their files, any emoji as a reaction, saving, pinning, marking unread, reminders, editing, what a message said before and bringing it back, deleting, trying again what was not sent, forwarding to a channel or a person, reporting to the reviewers; sending later, once or every week for a while, with a list of what waits; marking a new message as important or urgent and asking for acknowledgement, or notifying again and again until it comes; only what the user's roles and the server's limits on length and reactions allow | Sending when someone is back online |
 | Activity: mentions of the user, by name, group or their own keywords, and followed threads with their newest reply; putting either away until later, marking a mention as done, pinning a thread to the top | |
 | Private notes about people, channels and saved messages; saved messages marked as done or given a day to be done by; saved replies, made, changed and added to a message; own names and color tags for channels; hiding a channel from Home | Hiding notes while the screen is shared; a saved reply pinned to one channel |
 | Profile pictures, custom emoji; attaching photos and files within the server's limits, also from other apps' share sheets, opening, sharing and saving them; cards from integrations with their buttons, menus and forms, and what they answer only the user | |
-| Previews of links and quoted messages; links to people, channels, hashtags and messages open in the app, also on another server the user has, and from other apps; pictures written into a message; taking a preview off the user's own message | |
+| GIFs, where the server has its picker on; previews of links and quoted messages; joining a meeting from its link; links to people, channels, hashtags and messages open in the app, also on another server the user has, and from other apps; pictures written into a message; taking a preview off the user's own message | |
 | Notifications on an iPhone, once the server has [Matty's plugin](notifications.md) | Android; translations |
 
 ## Checks

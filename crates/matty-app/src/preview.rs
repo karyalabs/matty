@@ -27,6 +27,9 @@ fn value() -> Option<String> {
         .or_else(|| std::env::var("MATTY_PREVIEW").ok())
 }
 
+/// The preview's one group message, by channel id: a link to a group
+/// message whose people the preview knows opens it (#2458).
+pub const GROUP_MESSAGE: &str = "priya-sam";
 /// Whether the preview is the one `MATTY_PREVIEW` names.
 pub(crate) fn preview_is(name: &str) -> bool {
     value().as_deref() == Some(name)
@@ -38,12 +41,16 @@ pub(crate) fn preview_is(name: &str) -> bool {
 fn group_row() -> ChannelRow {
     if preview_is("long-names") {
         ChannelRow::new(
-            "priya-sam",
+            GROUP_MESSAGE,
             "Priya Nair, Sam Okafor, Lena Fischer, Jonas Weber, Mei Tanaka, Omar Haddad, Ines Moreau",
             ChannelKind::Group { members: 8 },
         )
     } else {
-        ChannelRow::new("priya-sam", "Priya, Sam", ChannelKind::Group { members: 3 })
+        ChannelRow::new(
+            GROUP_MESSAGE,
+            "Priya, Sam",
+            ChannelKind::Group { members: 3 },
+        )
     }
 }
 

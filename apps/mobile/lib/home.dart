@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoTabBar;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +13,7 @@ import 'lists.dart';
 import 'mfa.dart';
 import 'parts.dart';
 import 'sections.dart';
+import 'src/rust/api/actions.dart' show loadPreview;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/sections.dart' as rust;
 import 'teams.dart';
@@ -18,12 +21,24 @@ import 'you.dart';
 
 /// The four tabs. Each keeps its place while another is open.
 class const Shell({super.key}) extends StatelessWidget {
+  /// Under a screen that hides them, the tabs wait to hear of changes until
+  /// they show again. A sheet or a screen on its way out leaves them in sight.
+  @override
+  Widget build(BuildContext context) => Core(
+    core: Core.read(context),
+    shown: TickerMode.valuesOf(context).enabled,
+    child: const _Tabs(),
+  );
+}
+
+class const _Tabs() extends StatelessWidget {
   static const _tabs = [ChannelsTab(), MessagesTab(), ActivityTab(), YouTab()];
 
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
     final core = Core.of(context);
+    final shown = TickerMode.valuesOf(context).enabled;
     final waiting = core.messages.fold(0, (sum, row) => sum + row.mentions);
     final shell = Scaffold(
       body: IndexedStack(
@@ -34,7 +49,7 @@ class const Shell({super.key}) extends StatelessWidget {
           for (final (at, tab) in _tabs.indexed)
             TickerMode(
               enabled: at == core.tab,
-              child: Core(core: core, shown: at == core.tab, child: tab),
+              child: Core(core: core, shown: shown && at == core.tab, child: tab),
             ),
         ],
       ),
@@ -71,7 +86,7 @@ class const Shell({super.key}) extends StatelessWidget {
       onPopInvokedWithResult: (popped, _) {
         if (!popped) core.showTab(0);
       },
-      child: shell,
+      child: OwnKeyboard(child: shell),
     );
   }
 }
@@ -134,23 +149,64 @@ class _ChannelsTabState extends State<ChannelsTab> {
 
   bool _hidden = false;
 
-  bool _shows(ChannelSection section, ChannelRow row) => _filter.isEmpty
-      // A closed category still shows what is unread, as in Mattermost.
-      ? (_hidden || !row.away) && (!_closed(section) || row.unread || row.mentions > 0)
-      : row.matches(_filter);
+  /// A closed category still shows what is unread, as in Mattermost.
+  bool _shows(ChannelSection section, ChannelRow row) =>
+      (_hidden || !row.away) && (!_closed(section) || row.unread || row.mentions > 0);
+
+  Widget _tiles(List<ChannelRow> rows) => SliverList.builder(
+    itemCount: rows.length,
+    itemBuilder: (context, index) => ChannelTile(rows[index]),
+  );
+
+  /// The channels and the people a search names. What fits best comes first.
+  List<Widget> _found(MattyCore core) {
+    final channels = core.sections
+        .expand((section) => section.channels)
+        .where((row) => row.kind == .public || row.kind == .private)
+        .named(_filter);
+    final people = core.messages.named(_filter);
+    final others = othersNamed(core, _filter, people);
+    if (channels.isEmpty && people.isEmpty && others.isEmpty) {
+      return [
+        if (core.people != null)
+          const SliverToBoxAdapter(child: EmptyNote('No channel or person has that name.')),
+      ];
+    }
+    final groups = [
+      if (channels.isNotEmpty)
+        SliverMainAxisGroup(
+          key: const ValueKey('channels'),
+          slivers: [
+            const PinnedHeaderSliver(child: SectionHeader('Channels', open: true)),
+            _tiles(channels),
+          ],
+        ),
+      if (people.isNotEmpty || others.isNotEmpty)
+        SliverMainAxisGroup(
+          key: const ValueKey('people'),
+          slivers: [
+            const PinnedHeaderSliver(child: SectionHeader('People', open: true)),
+            SliverList.builder(
+              itemCount: people.length,
+              itemBuilder: (context, index) => MessageTile(people[index]),
+            ),
+            SliverList.builder(
+              itemCount: others.length,
+              itemBuilder: (context, index) => _OtherPerson(others[index]),
+            ),
+          ],
+        ),
+    ];
+    final channel = channels.firstOrNull?.match(_filter) ?? 9;
+    final person = people.firstOrNull?.match(_filter) ?? 9;
+    return person < channel ? groups.reversed.toList() : groups;
+  }
 
   @override
   Widget build(BuildContext context) {
     final core = Core.of(context);
-    final sections = [
-      for (final section in core.sections)
-        (section, section.channels.where((row) => _shows(section, row)).toList()),
-    ];
-    final people = _filter.isEmpty
-        ? const <ChannelRow>[]
-        : core.messages.where((row) => row.matches(_filter)).toList();
-    final others = othersNamed(core, _filter, people);
-    final away = core.sections.expand((one) => one.channels).where((row) => row.away).length;
+    final all = core.sections.expand((section) => section.channels);
+    final away = all.where((row) => row.away).length;
     final screen = Screen(
       appBar: AppBar(title: const TeamTitle(), actions: const [NewMessageButton()]),
       body: CustomScrollView(
@@ -207,8 +263,10 @@ class _ChannelsTabState extends State<ChannelsTab> {
                   ? const NoTeams()
                   : const Center(child: CircularProgressIndicator.adaptive()),
             ),
-          for (final (section, rows) in sections)
-            if (_filter.isEmpty || rows.isNotEmpty)
+          if (_filter.isNotEmpty)
+            ..._found(core)
+          else
+            for (final section in core.sections)
               SliverMainAxisGroup(
                 key: ValueKey(section.id),
                 slivers: [
@@ -221,26 +279,9 @@ class _ChannelsTabState extends State<ChannelsTab> {
                       onLongPress: () => showSectionMenu(context, section),
                     ),
                   ),
-                  SliverList.builder(
-                    itemCount: rows.length,
-                    itemBuilder: (context, index) => ChannelTile(rows[index]),
-                  ),
+                  _tiles([...section.channels.where((row) => _shows(section, row))]),
                 ],
               ),
-          SliverList.builder(
-            itemCount: people.length,
-            itemBuilder: (context, index) => MessageTile(people[index]),
-          ),
-          SliverList.builder(
-            itemCount: others.length,
-            itemBuilder: (context, index) => _OtherPerson(others[index]),
-          ),
-          if (_filter.isNotEmpty &&
-              core.people != null &&
-              people.isEmpty &&
-              others.isEmpty &&
-              sections.every((section) => section.$2.isEmpty))
-            const SliverToBoxAdapter(child: EmptyNote('No channel or person has that name.')),
           if (_filter.isEmpty && away > 0)
             SliverToBoxAdapter(
               child: HomeRow(
@@ -401,7 +442,7 @@ class const SectionHeader(
     final colors = ColorScheme.of(context);
     return Semantics(
       header: true,
-      button: true,
+      button: onTap != null || onLongPress != null,
       expanded: onTap == null ? null : open,
       child: Material(
         color: colors.surface,
@@ -479,7 +520,7 @@ class _MessagesTabState extends State<MessagesTab> {
   @override
   Widget build(BuildContext context) {
     final core = Core.of(context);
-    final rows = core.messages.where((row) => row.matches(_filter)).toList();
+    final rows = core.messages.named(_filter);
     final others = othersNamed(core, _filter, rows);
     return Screen(
       appBar: AppBar(
@@ -526,9 +567,47 @@ class const _OtherPerson(final PersonRow person) extends StatelessWidget {
 }
 
 /// A direct or group message, with the last thing said in it.
-class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidget {
+class const MessageTile(final ChannelRow row, {super.key}) extends StatefulWidget {
+  @override
+  State<MessageTile> createState() => _MessageTileState();
+}
+
+class _MessageTileState extends State<MessageTile> {
+  Timer? _later;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _askPreview();
+  }
+
+  @override
+  void didUpdateWidget(MessageTile old) {
+    super.didUpdateWidget(old);
+    if (old.row.id != widget.row.id) _askPreview();
+  }
+
+  /// Asks for the last message where the phone has none, but not for all the
+  /// conversations that fly by.
+  void _askPreview() {
+    _later?.cancel();
+    if (widget.row.preview.isNotEmpty || widget.row.lastPostAt == 0) return;
+    if (Scrollable.recommendDeferredLoadingForContext(context)) {
+      _later = Timer(const Duration(milliseconds: 200), _askPreview);
+    } else {
+      unawaited(loadPreview(channelId: widget.row.id));
+    }
+  }
+
+  @override
+  void dispose() {
+    _later?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final row = widget.row;
     final colors = ColorScheme.of(context);
     final text = TextTheme.of(context);
     final strong = row.unread || row.mentions > 0;
@@ -583,7 +662,8 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
                           ),
                       ],
                     ),
-                    if (row.preview.isNotEmpty || strong)
+                    // Also while it is on its way, or the name would move.
+                    if (row.preview.isNotEmpty || row.lastPostAt > 0 || strong)
                       Row(
                         spacing: 8,
                         children: [

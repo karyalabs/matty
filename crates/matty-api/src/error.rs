@@ -232,7 +232,7 @@ fn describe_tls(error: &rustls::Error) -> String {
     use rustls::{CertificateError, Error};
     match error {
         Error::InvalidCertificate(CertificateError::UnknownIssuer) => {
-            "The server's certificate is not issued by an authority this computer trusts. If your organization uses its own certificate authority, install it in the system's trust store.".into()
+            "The server's certificate is not issued by an authority this device trusts. If your organization uses its own certificate authority, install that on this device.".into()
         }
         Error::InvalidCertificate(CertificateError::Expired | CertificateError::ExpiredContext { .. }) => {
             "The server's certificate has expired. Ask the server's administrator to renew it.".into()

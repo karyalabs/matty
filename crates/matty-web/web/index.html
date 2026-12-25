@@ -57,7 +57,8 @@
         // app compiles as it downloads. Some web servers don't know .wasm
         // files by their type, which compiling while downloading insists on.
         const code = import("./matty-web.js");
-        const app = fetch("./matty-web_bg.wasm").then(async (r) => {
+        const appFile = new URL("./matty-web_bg.wasm", location).href;
+        const app = fetch(appFile).then(async (r) => {
           if (!r.ok) throw new Error(`the app download answered ${r.status}`);
           return r.headers.get("content-type")?.startsWith("application/wasm")
             ? WebAssembly.compileStreaming(r)
@@ -259,6 +260,17 @@
             }).catch(() => {});
           });
         }
+        // Chrome keeps the machine code it compiles from the app with the kept
+        // copy, but not for one that sw.js made from a patch: that has no
+        // address, so every launch would compile the app again. The same copy
+        // has one once it went through a fetch here, which sw.js answers
+        // without asking the host.
+        const giveAddress = async () => {
+          if (!navigator.serviceWorker?.controller) return;
+          const cache = await caches.open(`matty-shell:${new URL("./", location).pathname}`);
+          const kept = await cache.match(appFile);
+          if (kept && !kept.url) await cache.put(appFile, await fetch(appFile));
+        };
         // The first look at the time zone loads the browser's date tables,
         // over ten milliseconds that the app would spend as it starts. The
         // downloads are on their way, so it costs nothing here.
@@ -278,6 +290,8 @@
           })
           .then(() => {
             loading.hidden = !graphicsFailed;
+            // Once the start is over.
+            setTimeout(() => giveAddress().catch((error) => console.warn("giveAddress:", error)), 5000);
             // sw.js keeps the app's files in the browser, so the next launch
             // downloads only this page, and opens offline too. Hosted builds
             // only, so a local build is never served stale; ?sw=1 tries it.
