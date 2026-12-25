@@ -4,6 +4,7 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'integrations.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
@@ -174,6 +175,9 @@ class Card {
   /// Its facts.
   final List<CardField> fields;
 
+  /// Its buttons and menus.
+  final List<CardAction> actions;
+
   /// The small line at its end, or empty.
   final String footer;
 
@@ -189,6 +193,7 @@ class Card {
     this.disguise,
     required this.text,
     required this.fields,
+    required this.actions,
     required this.footer,
     this.image,
   });
@@ -203,6 +208,7 @@ class Card {
       disguise.hashCode ^
       text.hashCode ^
       fields.hashCode ^
+      actions.hashCode ^
       footer.hashCode ^
       image.hashCode;
 
@@ -219,6 +225,7 @@ class Card {
           disguise == other.disguise &&
           text == other.text &&
           fields == other.fields &&
+          actions == other.actions &&
           footer == other.footer &&
           image == other.image;
 }
@@ -725,6 +732,49 @@ sealed class CoreEvent with _$CoreEvent {
     /// Where it goes.
     required LinkPlace place,
   }) = CoreEvent_Linked;
+
+  /// A button press or a menu's choice no longer waits for the server.
+  const factory CoreEvent.actionDone({
+    /// The message.
+    required String postId,
+
+    /// The button or the menu.
+    required String actionId,
+  }) = CoreEvent_ActionDone;
+
+  /// An integration has a form to fill in, or changed the one on screen. It
+  /// goes in place of the one before it.
+  const factory CoreEvent.form({
+    /// The form.
+    required Form form,
+  }) = CoreEvent_Form;
+
+  /// What an integration said about a form that was sent.
+  const factory CoreEvent.formAnswered({
+    /// The form.
+    required int number,
+
+    /// It is done, so the form closes.
+    required bool done,
+
+    /// What is wrong with it.
+    required List<FormProblem> problems,
+  }) = CoreEvent_FormAnswered;
+
+  /// The choices `look_up` asked for.
+  const factory CoreEvent.formChoices({
+    /// The form.
+    required int number,
+
+    /// The field.
+    required String name,
+
+    /// What had been typed.
+    required String typed,
+
+    /// The choices.
+    required List<Choice> choices,
+  }) = CoreEvent_FormChoices;
 
   /// What `search` found.
   const factory CoreEvent.found({
@@ -1709,6 +1759,9 @@ class PostRow {
   /// Mattermost wrote it, such as "Ada joined the channel".
   final bool system;
 
+  /// Only the user can see it, until they dismiss it.
+  final bool private;
+
   /// The user saved it.
   final bool saved;
 
@@ -1761,6 +1814,7 @@ class PostRow {
     required this.canReact,
     required this.canPin,
     required this.system,
+    required this.private,
     required this.saved,
     required this.pinned,
     required this.following,
@@ -1792,6 +1846,7 @@ class PostRow {
       canReact.hashCode ^
       canPin.hashCode ^
       system.hashCode ^
+      private.hashCode ^
       saved.hashCode ^
       pinned.hashCode ^
       following.hashCode ^
@@ -1825,6 +1880,7 @@ class PostRow {
           canReact == other.canReact &&
           canPin == other.canPin &&
           system == other.system &&
+          private == other.private &&
           saved == other.saved &&
           pinned == other.pinned &&
           following == other.following &&
