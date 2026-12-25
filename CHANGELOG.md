@@ -9,6 +9,8 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+- Adding a channel to Favorites takes it out of the folder it was in, as in the web app. It stayed in both, and the sidebar showed it twice.
+
 ## [1.3.2] - 2026-12-25
 
 Matty no longer freezes on code made to be slow to color, small pictures are sharp again, and the web app comes back when the browser's graphics crash. It is also much faster when you are in many channels or a message holds a big table.
