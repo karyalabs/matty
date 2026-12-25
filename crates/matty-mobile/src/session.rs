@@ -1242,14 +1242,24 @@ impl State {
             (channel_id, channel.last_post_at, view)
         } else {
             let listed = self.followed.threads.iter().find(|t| t.id == root_id);
-            let Some(thread) = listed.filter(|thread| thread.unread_replies > 0) else {
+            let newest = match listed {
+                Some(thread) => (thread.unread_replies > 0).then_some(thread.last_reply_at),
+                // The list has not come, or does not go back that far. Only
+                // the server knows if one the user follows was read.
+                None => self
+                    .threads
+                    .get(&root_id)
+                    .filter(|posts| posts.iter().any(|post| post.is_following == Some(true)))
+                    .and_then(|posts| posts.iter().map(|post| post.create_at).max()),
+            };
+            let Some(newest) = newest else {
                 return;
             };
             let read = Command::ReadThread {
                 team_id: self.team.clone(),
                 root_id: root_id.clone(),
             };
-            (root_id, thread.last_reply_at, read)
+            (root_id, newest, read)
         };
         if self.read_to.get(&id).is_none_or(|read| newest > *read) {
             self.read_to.insert(id, newest);

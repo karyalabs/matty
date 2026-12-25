@@ -1252,6 +1252,12 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       }(),
       ('PUT', ['users', 'me', 'teams', _, 'threads', final id, 'read', _]) => () {
         read.add(id);
+        _tell('thread_read_changed', {
+          'thread_id': id,
+          'timestamp': DateTime.now().millisecondsSinceEpoch,
+          'unread_replies': 0,
+          'unread_mentions': 0,
+        }, '');
         return (200, done);
       }(),
       ('POST' || 'PUT' || 'DELETE', _) => (200, done),
@@ -1269,6 +1275,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   /// How many messages of Design she has read. Every other channel is.
   int _designRead = 0;
+
+  /// A thread she follows that the list of them does not have.
+  String followed = '';
 
   /// Tells Ada of the replies she has not read in a thread she follows.
   void follow(String root, {required int unread}) {
@@ -1326,7 +1335,10 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     final before = asked['fromPost'];
     final to = before == null ? all.length : all.indexWhere((post) => post['id'] == before);
     final from = max(0, to - int.parse(asked['perPage'] ?? '200'));
-    final root = _posts.firstWhere((post) => post['id'] == id);
+    final root = {
+      ..._posts.firstWhere((post) => post['id'] == id),
+      if (id == followed) 'is_following': true,
+    };
     return {
       ..._list([root, ...all.sublist(from, to)]),
       'has_next': from > 0,

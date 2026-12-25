@@ -1112,12 +1112,29 @@ void main() {
     await say('Still there?');
     await waitFor(tester, () => views() > before && !design().unread);
 
-    // Not under a thread, whose replies are read instead.
+    // One Ada does not follow is not read. One she does is, also when the list
+    // of threads does not have it.
     await tester.tap(find.textContaining('1 reply'));
     await waitFor(tester, () => shows('Thread'));
+    await wait();
+    expect(server.read, isNot(contains(root)));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    server.followed = root;
+    await tester.tap(find.textContaining('1 reply'));
+    await waitFor(tester, () => server.read.contains(root));
+    expect(core.unreadThreads, 0);
+    server.read.remove(root);
+
+    // Nor is the channel under it, while new replies are.
     final covered = views();
+    server.say('bea', 'design', 'And a budget', root: root);
     server.follow(root, unread: 1);
-    await waitFor(tester, () => server.read.contains(root) && core.unreadThreads == 0);
+    await waitFor(
+      tester,
+      () => server.read.contains(root) && core.activity.any((row) => row.rootId == root),
+    );
+    await waitFor(tester, () => core.unreadThreads == 0);
     server.say('bea', 'design', 'Below the thread');
     await wait();
     expect((views(), design().unread), (covered, true));
