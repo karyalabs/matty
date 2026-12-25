@@ -1210,7 +1210,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('All new messages'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('When'));
+    await tester.tap(find.text('When to notify me'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Always'));
     await tester.pumpAndSettle();

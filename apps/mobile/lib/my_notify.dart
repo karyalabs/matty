@@ -64,7 +64,7 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
               onChanged: (when) => rust.changeMyNotify(change: .when(when)),
               builder: (when, change) => SettingRow(
                 LucideIcons.clock,
-                'When',
+                'When to notify me',
                 value: _whenName(when),
                 onTap: () async {
                   final picked = await pickOne(
@@ -78,6 +78,7 @@ class _MyNotifyScreenState extends State<MyNotifyScreen> {
               ),
             ),
             Setting(
+              icon: LucideIcons.messagesSquare,
               title: 'Replies in threads I follow',
               about: 'Every reply, not only mentions.',
               value: notify.replies,
