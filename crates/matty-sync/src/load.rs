@@ -414,6 +414,8 @@ const MFA_REQUIRED: &str = "api.context.mfa_required.app_error";
 /// Loads the account, then every team, drafts, scheduled messages and
 /// custom emoji at once, and statuses once the teams are in.
 pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
+    // The web page asks for these before the app starts: a change here goes
+    // in `askEarly` in matty-web's index.html too.
     let account = tokio::try_join!(
         client.me(),
         client.capabilities(),
