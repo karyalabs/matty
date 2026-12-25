@@ -1115,6 +1115,8 @@ pub struct WrittenPicture {
     pub image: ImageTile,
     /// What `follow_link` takes, when the picture is a link.
     pub url: Option<String>,
+    /// Its description names another site than it goes to.
+    pub disguise: Option<Disguise>,
 }
 
 /// A link that reads as one site and goes to another.

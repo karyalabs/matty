@@ -7376,9 +7376,11 @@ impl SseDecode for crate::api::rows::WrittenPicture {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_image = <crate::api::rows::ImageTile>::sse_decode(deserializer);
         let mut var_url = <Option<String>>::sse_decode(deserializer);
+        let mut var_disguise = <Option<crate::api::rows::Disguise>>::sse_decode(deserializer);
         return crate::api::rows::WrittenPicture {
             image: var_image,
             url: var_url,
+            disguise: var_disguise,
         };
     }
 }
@@ -9793,6 +9795,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::WrittenPicture {
         [
             self.image.into_into_dart().into_dart(),
             self.url.into_into_dart().into_dart(),
+            self.disguise.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -12053,6 +12056,7 @@ impl SseEncode for crate::api::rows::WrittenPicture {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::rows::ImageTile>::sse_encode(self.image, serializer);
         <Option<String>>::sse_encode(self.url, serializer);
+        <Option<crate::api::rows::Disguise>>::sse_encode(self.disguise, serializer);
     }
 }
 

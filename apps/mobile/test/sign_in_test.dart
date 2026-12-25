@@ -1097,9 +1097,28 @@ void main() {
     await waitFor(tester, () => opened.isNotEmpty);
     expect(opened, [page]);
     expect(find.byType(ImageScreen), findsNothing);
+    // One that names another site asks first, like a link in words.
+    server.say(
+      'bea',
+      'design',
+      '[![github.com/acme]($badge =60x40)](https://elsewhere.example/login)',
+      images: {
+        badge: {'width': 120, 'height': 80},
+      },
+    );
+    final disguised = find.byWidgetPredicate(
+      (widget) => widget is AttachedImage && widget.image.name == 'github.com/acme',
+    );
+    await waitFor(tester, () => disguised.evaluate().isNotEmpty);
+    await tester.tap(disguised);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('reads github.com but goes to elsewhere.example'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(opened, [page]);
     // It is not on the server, so its name takes its place.
     await waitFor(tester, () => shows('Floor plan'));
-    await tester.tap(find.byType(AttachedImage).first);
+    await tester.tap(find.text('Floor plan'));
     await tester.pumpAndSettle();
     expect(find.byType(ImageScreen), findsOneWidget);
     await tester.tap(find.text('Could not load it. Try again'));

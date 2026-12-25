@@ -6462,11 +6462,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   WrittenPicture dco_decode_written_picture(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return WrittenPicture(
       image: dco_decode_image_tile(arr[0]),
       url: dco_decode_opt_String(arr[1]),
+      disguise: dco_decode_opt_box_autoadd_disguise(arr[2]),
     );
   }
 
@@ -9037,7 +9038,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_image = sse_decode_image_tile(deserializer);
     var var_url = sse_decode_opt_String(deserializer);
-    return WrittenPicture(image: var_image, url: var_url);
+    var var_disguise = sse_decode_opt_box_autoadd_disguise(deserializer);
+    return WrittenPicture(
+      image: var_image,
+      url: var_url,
+      disguise: var_disguise,
+    );
   }
 
   @protected
@@ -11278,5 +11284,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_image_tile(self.image, serializer);
     sse_encode_opt_String(self.url, serializer);
+    sse_encode_opt_box_autoadd_disguise(self.disguise, serializer);
   }
 }

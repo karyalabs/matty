@@ -2801,10 +2801,13 @@ class WrittenPicture {
   /// What `follow_link` takes, when the picture is a link.
   final String? url;
 
-  const WrittenPicture({required this.image, this.url});
+  /// Its description names another site than it goes to.
+  final Disguise? disguise;
+
+  const WrittenPicture({required this.image, this.url, this.disguise});
 
   @override
-  int get hashCode => image.hashCode ^ url.hashCode;
+  int get hashCode => image.hashCode ^ url.hashCode ^ disguise.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2812,5 +2815,6 @@ class WrittenPicture {
       other is WrittenPicture &&
           runtimeType == other.runtimeType &&
           image == other.image &&
-          url == other.url;
+          url == other.url &&
+          disguise == other.disguise;
 }

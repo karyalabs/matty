@@ -720,7 +720,7 @@ fn pictures_stand_between_the_lines() {
                 RichBlock::Quote { blocks } => format!("> {}", drawn(blocks).join(" / ")),
                 RichBlock::Pictures { pictures } => pictures
                     .iter()
-                    .map(|WrittenPicture { image, url }| {
+                    .map(|WrittenPicture { image, url, .. }| {
                         let link = url.as_deref().unwrap_or("-");
                         format!("({} {}x{} {link})", image.name, image.width, image.height)
                     })

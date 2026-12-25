@@ -368,11 +368,11 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
       RichBlock_Pictures(:final pictures) => Wrap(
         spacing: 8,
         children: [
-          for (final (index, WrittenPicture(:image, :url)) in pictures.indexed)
+          for (final (index, WrittenPicture(:image, :url, :disguise)) in pictures.indexed)
             AttachedImage(
               image,
               onTap: () => url != null
-                  ? followLink(context, url, disguise: null)
+                  ? followLink(context, url, disguise: disguise)
                   : Navigator.push(
                       context,
                       MaterialPageRoute<void>(
