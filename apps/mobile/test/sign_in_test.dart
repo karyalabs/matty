@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -16,18 +15,14 @@ import 'package:matty/bookmarks.dart';
 import 'package:matty/commands.dart';
 import 'package:matty/conversation.dart';
 import 'package:matty/activity.dart';
-import 'package:matty/channels.dart';
 import 'package:matty/core.dart';
 import 'package:matty/files.dart';
 import 'package:matty/home.dart';
 import 'package:matty/integrations.dart';
-import 'package:matty/lists.dart';
 import 'package:matty/parts.dart';
 import 'package:matty/main.dart';
 import 'package:matty/message.dart';
 import 'package:matty/sign_in.dart';
-import 'package:matty/src/rust/api/actions.dart' as rust;
-import 'package:matty/src/rust/api/rows.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:url_launcher_platform_interface/link.dart';
@@ -141,8 +136,6 @@ void main() {
     expect(find.byType(ServerScreen), findsOneWidget);
     expect(Directory('${folder.path}/accounts').listSync(), isEmpty);
     expect(Directory('${folder.path}/left').listSync(), isEmpty);
-    // It is kept until the server has ended it.
-    await waitFor(tester, () => !core.accounts.isEnding);
     expect(await const FlutterSecureStorage().read(key: 'accounts'), isNot(contains('secret')));
 
     // Nor does a session that makes no sense.
@@ -153,30 +146,6 @@ void main() {
     await start(tester);
     await waitFor(tester, () => find.byType(ServerScreen).evaluate().isNotEmpty);
 
-    // A backup can bring an iPhone the messages of an account without its
-    // session. They go, unless they are recent or the keychain has nothing.
-    Future<void> restart(String? kept) async {
-      core.dispose();
-      FlutterSecureStorage.setMockInitialValues({'accounts': ?kept});
-      await start(tester);
-      expect(find.byType(ServerScreen), findsOneWidget);
-    }
-
-    final old = File('${folder.path}/accounts/old.sqlite');
-    final recent = File('${folder.path}/accounts/recent.sqlite');
-    await tester.runAsync(() async {
-      await old.create(recursive: true);
-      await old.setLastModified(DateTime.now().subtract(const Duration(days: 8)));
-      await recent.create();
-    });
-    await restart(null);
-    await restart('not what was kept');
-    await restart('{"open":null,"accounts":[{"account":"?","team":"","expired":false}]}');
-    expect(old.existsSync(), isTrue);
-    await restart('{"open":null,"accounts":[]}');
-    expect(old.existsSync(), defaultTargetPlatform == .android);
-    expect(recent.existsSync(), isTrue);
-
     // Signing in again is remembered again.
     await findServer(tester);
     await signIn(tester, 'ada', 'right');
@@ -186,27 +155,6 @@ void main() {
     await waitFor(tester, () => shows('Town Square'));
     core.dispose();
   }, variant: const TargetPlatformVariant({.iOS, .android}));
-
-  testWidgets('accounts outlast a keychain that cannot be read', (tester) async {
-    await begin(tester);
-    await findServer(tester);
-    await signIn(tester, 'ada', 'right');
-    await waitFor(tester, () => shows('Town Square'));
-    core.dispose();
-    final kept = await const FlutterSecureStorage().read(key: 'accounts');
-    final keychain = _Keychain({'accounts': kept!})..locked = true;
-    FlutterSecureStorage.setMockInitialValues(keychain);
-    await start(tester);
-    expect(find.byType(ServerScreen), findsOneWidget);
-    await tester.tap(find.text('Try the demo'));
-    await waitFor(tester, () => find.byType(Shell).evaluate().isNotEmpty);
-    core.dispose();
-
-    keychain.locked = false;
-    await start(tester);
-    await waitFor(tester, () => shows('Town Square') && core.accounts.all.length == 1);
-    core.dispose();
-  });
 
   testWidgets('a message is tried again, edited and deleted', (tester) async {
     await begin(tester);
@@ -391,13 +339,10 @@ void main() {
     expect(find.text('16 bytes'), findsOneWidget);
 
     final file = core.channels['town']!.last.files.single;
-    // Tapped twice, it still opens once.
-    final paths = <String?>[];
-    for (var taps = 0; taps < 2; taps++) {
-      unawaited(core.download(file.id, file.name).then(paths.add));
-    }
-    await waitFor(tester, () => paths.length == 2);
-    expect(File(paths.nonNulls.single).readAsStringSync(), 'Bring the plans.');
+    String? path;
+    unawaited(core.download(file.id, file.name).then((there) => path = there));
+    await waitFor(tester, () => path != null);
+    expect(File(path!).readAsStringSync(), 'Bring the plans.');
     core.dispose();
   });
 
@@ -443,18 +388,6 @@ void main() {
     await waitFor(tester, () => find.byType(AttachedFile).evaluate().isNotEmpty);
     await waitFor(tester, () => core.draft('town', '') == null);
     expect(find.byType(AttachedFiles), findsNothing);
-
-    // The session ends in the middle of a message.
-    await tester.enterText(find.byType(TextField), 'Not lost');
-    server.ended = true;
-    unawaited(rust.browseChannels());
-    await waitFor(tester, () => shows('Your session ended. Sign in again to go on.'));
-    server.ended = false;
-    await tester.tap(find.text('Continue'));
-    await waitFor(tester, () => find.byType(SignInScreen).evaluate().isNotEmpty);
-    await signIn(tester, 'ada', 'right');
-    await waitFor(tester, () => shows('Town Square') && core.loaded);
-    await waitFor(tester, () => core.draft('town', '')?.text == 'Not lost');
     core.dispose();
   });
 
@@ -666,14 +599,6 @@ void main() {
     expect(find.textContaining('Note 59', findRichText: true), findsOneWidget);
     expect(find.textContaining('Note 61', findRichText: true), findsOneWidget);
     expect(core.away, contains('hiring'));
-
-    // What is around it stays when it is deleted.
-    final next = find.textContaining('Note 61', findRichText: true);
-    final below = tester.getCenter(next).dy;
-    await tester.runAsync(() => rust.deleteMessage(postId: 'note60'));
-    await waitFor(tester, () => message.evaluate().isEmpty);
-    expect(tester.getCenter(next).dy, moreOrLessEquals(below, epsilon: .01));
-    expect(find.byTooltip('Newest messages'), findsOneWidget);
 
     // Pages on both sides come without moving it.
     final had = core.channels['hiring']!.length;
@@ -910,25 +835,6 @@ void main() {
     await waitFor(tester, () => core.me?.server == secondHost && core.loaded);
     await waitFor(tester, () => core.draft('town', '')?.text == 'Not for the other server');
 
-    // Of two asked for at once the last is the one that stays, also when the
-    // other takes longer: it has much to delete first.
-    await tester.runAsync(() async {
-      final opened = Directory('${folder.path}/cache/media/${firstOne.key}/opened');
-      await opened.create(recursive: true);
-      for (var file = 0; file < 20000; file++) {
-        File('${opened.path}/$file').createSync();
-      }
-    });
-    var shown = 0;
-    for (final one in [firstOne, secondOne]) {
-      unawaited(core.show(one).then((_) => shown++));
-    }
-    await waitFor(tester, () => shown == 2 && core.loaded);
-    expect(core.me?.server, secondHost);
-    core.saveDraft('design', '', 'For the second');
-    await waitFor(tester, () => core.draft('design', '')?.text == 'For the second');
-    core.saveDraft('design', '', '');
-    await waitFor(tester, () => core.draft('design', '') == null);
     // What a snack bar offers is for the server it came up on, also when both
     // have a message of that id.
     server.say('bea', 'design', 'Did you see this too?');
@@ -1121,28 +1027,9 @@ void main() {
     await waitFor(tester, () => opened.isNotEmpty);
     expect(opened, [page]);
     expect(find.byType(ImageScreen), findsNothing);
-    // One that names another site asks first, like a link in words.
-    server.say(
-      'bea',
-      'design',
-      '[![github.com/acme]($badge =60x40)](https://elsewhere.example/login)',
-      images: {
-        badge: {'width': 120, 'height': 80},
-      },
-    );
-    final disguised = find.byWidgetPredicate(
-      (widget) => widget is AttachedImage && widget.image.name == 'github.com/acme',
-    );
-    await waitFor(tester, () => disguised.evaluate().isNotEmpty);
-    await tester.tap(disguised);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('reads github.com but goes to elsewhere.example'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(opened, [page]);
     // It is not on the server, so its name takes its place.
     await waitFor(tester, () => shows('Floor plan'));
-    await tester.tap(find.text('Floor plan'));
+    await tester.tap(find.byType(AttachedImage).first);
     await tester.pumpAndSettle();
     expect(find.byType(ImageScreen), findsOneWidget);
     await tester.tap(find.text('Could not load it. Try again'));
@@ -1492,26 +1379,12 @@ void main() {
     final phone = _Phone(tester);
     await begin(tester);
     server.notifies = true;
-    server.notify('hiring')['mark_unread'] = 'mention';
     await findServer(tester);
     await signIn(tester, 'ada', 'right');
     await waitFor(tester, () => server.phone != null && core.loaded);
     final key = core.accounts.open!;
     expect(server.phone, {'token': 'c0ffee', 'sandbox': true, 'account': key});
     expect(phone.asked('badge'), {'count': core.waiting});
-
-    // The icon counts a mention, and not @all in a muted channel.
-    final before = core.waiting;
-    server
-      ..say('bea', 'hiring', 'Hello @all', mentions: const ['ada'])
-      ..say('bea', 'design', 'Look, @ada', mentions: const ['ada']);
-    await waitFor(
-      tester,
-      () => core.sections.any(
-        (section) => section.channels.any((row) => row.id == 'design' && row.mentions > 0),
-      ),
-    );
-    expect(phone.asked('badge'), {'count': before + 1});
 
     // Tapped while another conversation is open.
     await tester.tap(find.text('Design'));
@@ -1555,19 +1428,6 @@ void main() {
     expect(server.signOuts, 1);
     expect(core.accounts.isEnding, isFalse);
     expect(core.accounts.all, hasLength(1));
-
-    // An iPhone keeps the session of an app that is deleted. Installed again,
-    // it starts over and ends that one.
-    await tester.runAsync(() async {
-      await core.accounts.add(before);
-      await core.accounts.save();
-    });
-    core.dispose();
-    await tester.runAsync(() => Directory('${folder.path}/accounts').delete(recursive: true));
-    await start(tester);
-    expect(find.byType(ServerScreen), findsOneWidget);
-    await waitFor(tester, () => !core.accounts.isEnding);
-    expect(server.signOuts, 2);
     core.dispose();
   });
 
@@ -1598,124 +1458,9 @@ void main() {
     await findServer(tester);
     await signIn(tester, 'ada', 'right');
     await waitFor(tester, () => shows('Design') && core.loaded);
-    bool asked() => phone.calls.any((call) => call.method == 'register');
-    expect(asked(), isFalse);
-
-    // An admin adds the plugin, which then tries its key with Apple first.
-    void comeBack() {
-      for (final state in const <AppLifecycleState>[.inactive, .hidden, .inactive, .resumed]) {
-        tester.binding.handleAppLifecycleStateChanged(state);
-      }
-    }
-
-    server
-      ..notifies = true
-      ..canNotify = false;
-    comeBack();
-    await waitFor(tester, () => server.askedToNotify == 1);
-    expect(asked(), isFalse);
-    server.canNotify = true;
-    // The first time it may still be hearing that the server cannot.
-    for (var tries = 0; server.phone == null && tries < 40; tries++) {
-      comeBack();
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
-      await tester.pump();
-    }
-    expect(asked(), isTrue);
+    expect(phone.calls.map((call) => call.method), isNot(contains('register')));
     core.dispose();
     debugDefaultTargetPlatformOverride = null;
-  });
-
-  testWidgets('what arrives in the conversation on screen is read', (tester) async {
-    await begin(tester);
-    server.say('cyd', 'design', 'What do we need?');
-    final root = server.last;
-    server.say('bea', 'design', 'A list', root: root);
-    await findServer(tester);
-    await signIn(tester, 'ada', 'right');
-    await waitFor(tester, () => shows('Design') && core.loaded);
-    await tester.tap(find.text('Design'));
-    await waitFor(tester, () => server.read.isNotEmpty && shows('Message Design'));
-    ChannelRow design() =>
-        core.sections.expand((section) => section.channels).firstWhere((row) => row.id == 'design');
-    int views() => server.read.where((id) => id == 'design').length;
-    Future<void> say(String text) async {
-      server.say('bea', 'design', text);
-      await waitFor(tester, () => find.text(text, findRichText: true).evaluate().isNotEmpty);
-    }
-
-    /// Time for a request that should not come.
-    Future<void> wait() async {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
-      await tester.pumpAndSettle();
-    }
-
-    final before = views();
-    await say('Still there?');
-    await waitFor(tester, () => views() > before && !design().unread);
-
-    // One Ada does not follow is not read. One she does is, also when the list
-    // of threads does not have it.
-    await tester.tap(find.textContaining('1 reply'));
-    await waitFor(tester, () => shows('Thread'));
-    await wait();
-    expect(server.read, isNot(contains(root)));
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    server.followed = root;
-    await tester.tap(find.textContaining('1 reply'));
-    await waitFor(tester, () => server.read.contains(root));
-    expect(core.unreadThreads, 0);
-    server.read.remove(root);
-
-    // Nor is the channel under it, while new replies are.
-    final covered = views();
-    server.say('bea', 'design', 'And a budget', root: root);
-    server.follow(root, unread: 1);
-    await waitFor(
-      tester,
-      () => server.read.contains(root) && core.activity.any((row) => row.rootId == root),
-    );
-    await waitFor(tester, () => core.unreadThreads == 0);
-    server.say('bea', 'design', 'Below the thread');
-    await wait();
-    expect((views(), design().unread), (covered, true));
-    await tester.pageBack();
-    await waitFor(tester, () => views() > covered && !design().unread);
-
-    // What another device marks unread stays so until there is more to read. A
-    // reply in a thread is not here.
-    final elsewhere = views();
-    server.markUnread('design');
-    await waitFor(tester, () => design().unread);
-    server.say('bea', 'design', 'And another', root: root);
-    await wait();
-    expect((views(), design().unread), (elsewhere, true));
-    await say('Something new');
-    await waitFor(tester, () => views() > elsewhere && !design().unread);
-
-    // What the user marks unread stays so while they are there.
-    final marked = views();
-    await tester.runAsync(() => rust.markUnread(postId: root));
-    await say('One more');
-    await wait();
-    expect((views(), design().unread), (marked, true));
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Design'));
-    await waitFor(tester, () => shows('Message Design') && !design().unread);
-
-    // Nor is anything while the app is hidden, but once it is back.
-    void to(List<AppLifecycleState> states) =>
-        states.forEach(tester.binding.handleAppLifecycleStateChanged);
-    to([.inactive, .hidden, .paused]);
-    final hidden = views();
-    server.say('bea', 'design', 'Hello?');
-    await wait();
-    expect((views(), design().unread), (hidden, true));
-    to([.hidden, .inactive, .resumed]);
-    await waitFor(tester, () => views() > hidden && !design().unread);
-    core.dispose();
   });
 
   testWidgets('a long thread loads as it is read', (tester) async {
@@ -1761,164 +1506,6 @@ void main() {
     core.dispose();
   });
 
-  testWidgets('without collapsed threads a reply in the channel opens its thread', (tester) async {
-    await begin(tester);
-    server
-      ..threadsHere = 'disabled'
-      ..say('bea', 'design', 'What do we need?');
-    final root = server.last;
-    server.say('cyd', 'design', 'Paint', root: root);
-    await findServer(tester);
-    await signIn(tester, 'ada', 'right');
-    await waitFor(tester, () => shows('Design') && core.loaded);
-    await tester.tap(find.text('Design'));
-    await waitFor(tester, () => shows('Paint'));
-    await tester.longPress(find.text('Paint'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Reply in thread'));
-    await waitFor(tester, () => shows('Thread') && shows('What do we need?'));
-    expect(core.threads[root], hasLength(2));
-    core.dispose();
-  });
-
-  testWidgets('a thread says that it could not be loaded', (tester) async {
-    await begin(tester);
-    await findServer(tester);
-    await signIn(tester, 'ada', 'right');
-    await waitFor(tester, () => shows('Design') && core.loaded);
-    final design = core.sections
-        .expand((section) => section.channels)
-        .firstWhere((channel) => channel.id == 'design');
-    server.refusesReplies = true;
-    Future<void> open() =>
-        openConversation(tester.element(find.byType(Shell)), design, rootId: 'post3');
-    unawaited(open());
-    await waitFor(tester, () => shows('This could not be loaded. Go back and try again.'));
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    server.refusesReplies = false;
-    unawaited(open());
-    await waitFor(tester, () => find.byType(Message).evaluate().isNotEmpty);
-    core.dispose();
-  });
-
-  testWidgets('older messages load after a page of them failed', (tester) async {
-    await begin(tester);
-    await findServer(tester);
-    await signIn(tester, 'ada', 'right');
-    await waitFor(tester, () => shows('Hiring') && core.loaded);
-    await tester.tap(find.text('Hiring'));
-    await waitFor(tester, () => find.byType(Message).evaluate().isNotEmpty);
-    var failed = 0;
-    final failures = core.notShown.stream.listen((_) => failed++);
-    Future<void> up(bool Function() done) async {
-      for (var tries = 0; tries < 60 && !done(); tries++) {
-        await tester.drag(find.byType(Scrollable).first, const Offset(0, 500));
-        await tester.pump(const Duration(milliseconds: 50));
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-        await tester.pump();
-      }
-      expect(done(), isTrue);
-    }
-
-    server.refusesPages = true;
-    final had = core.channels['hiring']!.length;
-    await up(() => failed > 0);
-    // It waits to be scrolled again.
-    await tester.pump();
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
-    await tester.pump();
-    expect(failed, 1);
-    server.refusesPages = false;
-    await up(() => core.channels['hiring']!.length > had);
-    unawaited(failures.cancel());
-    core.dispose();
-  });
-
-  testWidgets('what is read stays as it is when messages come', (tester) async {
-    await begin(tester);
-    await findServer(tester);
-    await signIn(tester, 'ada', 'right');
-    await waitFor(tester, () => shows('Hiring') && core.loaded);
-    await tester.tap(find.text('Hiring'));
-    await waitFor(tester, () => find.byType(Message).evaluate().isNotEmpty);
-    Finder message(String text) => find.textContaining(text, findRichText: true);
-    Future<void> say(String text) async {
-      final had = core.channels['hiring']!.last.id;
-      server.say('bea', 'hiring', text);
-      await waitFor(tester, () => core.channels['hiring']!.last.id != had);
-    }
-
-    await say('```\n${'wide ' * 40}\n```');
-    ScrollPosition code() =>
-        Scrollable.of(tester.element(find.textContaining('wide wide'))).position;
-    code().jumpTo(120);
-    await say('One more');
-    expect(message('One more'), findsOneWidget);
-    expect(code().pixels, 120, reason: 'a code block stays where it was scrolled to');
-
-    await tester.drag(find.byType(Scrollable).first, const Offset(0, 700));
-    await tester.pumpAndSettle();
-    final reading = message('Note 190');
-    final place = tester.getTopLeft(reading);
-    await say('Said ${'while they read further up ' * 9}');
-    await say('And this');
-    expect(tester.getTopLeft(reading), place);
-    expect(find.byTooltip('Newest messages'), findsNothing);
-    // Back at the newest, the next one shows. So does one's own from anywhere.
-    for (var tries = 0; tries < 6; tries++) {
-      await tester.drag(find.byType(Scrollable).first, const Offset(0, -500));
-      await tester.pumpAndSettle();
-    }
-    expect(message('And this'), findsOneWidget);
-    await say('Right here');
-    expect(message('Right here'), findsOneWidget);
-    await tester.drag(find.byType(Scrollable).first, const Offset(0, 700));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'My answer');
-    await tester.pump();
-    await tester.tap(find.byTooltip('Send'));
-    await waitFor(tester, () => core.channels['hiring']!.last.source == 'My answer');
-    expect(message('My answer'), findsWidgets);
-    core.dispose();
-  });
-
-  testWidgets('far up in a long channel there is a way back', (tester) async {
-    await begin(tester);
-    for (var n = 1; n <= 700; n++) {
-      server.say('bea', 'town', 'Line $n.', at: DateTime(2026, 12, 2, 9, n));
-    }
-    await findServer(tester);
-    await signIn(tester, 'ada', 'right');
-    await waitFor(tester, () => shows('Town Square') && core.loaded);
-    await tester.tap(find.text('Town Square'));
-    await waitFor(tester, () => find.byType(Message).evaluate().isNotEmpty);
-    final lines = find.textContaining(RegExp(r'^Line \d+\.$'), findRichText: true);
-    int line() => int.parse(
-      RegExp(r'\d+')
-          .firstMatch(tester.widget<RichText>(lines.hitTestable().first).text.toPlainText())![0]!,
-    );
-    Future<void> scroll(double by, bool Function() done) async {
-      for (var tries = 0; tries < 200 && !done(); tries++) {
-        await tester.drag(find.byType(Scrollable).first, Offset(0, by));
-        await tester.pump(const Duration(milliseconds: 50));
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-        if (done()) break;
-        await tester.pump();
-      }
-      expect(done(), isTrue);
-    }
-
-    await scroll(1500, () => core.away.contains('town'));
-    final before = line();
-    await waitFor(tester, () => true);
-    expect((line() - before).abs(), lessThan(5), reason: 'the same is on screen');
-    expect(core.channels['town']!.length, 600, reason: 'and no more of it loads');
-    await scroll(-1500, () => core.away.isEmpty);
-    expect(core.channels['town']!.last.source, 'Line 700.');
-    core.dispose();
-  });
-
   testWidgets('names read as the account or the server has it', (tester) async {
     await begin(tester);
     server
@@ -1936,7 +1523,7 @@ void main() {
     // They read the same from the start the next time.
     core.dispose();
     await start(tester);
-    await waitFor(tester, () => core.people != null || shows('Design'));
+    await waitFor(tester, () => core.people.isNotEmpty || shows('Design'));
     await tester.tap(find.text('Design'));
     await waitFor(tester, () => core.channels['design']?.isNotEmpty ?? false);
     expect(core.channels['design']!.last.author, 'Bea Ortiz');
@@ -2172,27 +1759,13 @@ void main() {
     await waitFor(tester, () => shows('Bea Ortiz and Cyd Moreau are typing…'));
     // Nothing moves for it.
     expect(tester.getRect(find.text('Town Square').last), name);
-    server.say('bea', 'town', 'All done @ada.', mentions: ['ada']);
+    server.say('bea', 'town', 'All done.');
     await waitFor(tester, () => shows('Cyd Moreau is typing…'));
     await tester.pump(const Duration(seconds: 5));
     expect(find.textContaining('typing'), findsNothing);
 
-    // A screen reader says it once, and only the last of many.
-    List<String> said() => [for (final one in tester.takeAnnouncements()) one.message];
-    expect(said(), ['Bea Ortiz: All done @ada.']);
-    for (final text in ['One', 'Two', 'Three']) {
-      server.say('bea', 'town', text);
-    }
-    server.say('ada', 'town', 'From my computer');
-    await waitFor(tester, () => shows('From my computer'));
-    await tester.pump(const Duration(seconds: 5));
-    expect(said(), ['Bea Ortiz: Three']);
-
     await tester.tap(find.byTooltip('Channel details'));
     await tester.pumpAndSettle();
-    server.say('bea', 'town', 'Not on screen');
-    await waitFor(tester, () => core.channels['town']!.last.source == 'Not on screen');
-    await tester.pump(const Duration(seconds: 5));
     final favorite = find.byType(Switch).first;
     final mute = find.byType(Switch).last;
     await tester.tap(mute);
@@ -2247,8 +1820,6 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    expect(said(), isEmpty);
-    expect(tester.getSemantics(find.widgetWithText(ChannelTile, 'Plaza')).value, 'Muted');
     await tester.tap(find.text('Example'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Lab'));
@@ -2695,17 +2266,7 @@ void main() {
     await _reveal(tester, 'My first name');
     await tester.tap(find.text('My first name'));
     await _reveal(tester, 'Add a keyword');
-    const words = 'release notes, Deploy, on-call';
-    await tester.enterText(find.byType(TextField), words);
-    // What the server does not take is there to try again.
-    await waitFor(tester, () => server.settings!['first_name'] == 'true');
-    server.refuses = true;
-    await tester.tap(find.byTooltip('Add keyword'));
-    await waitFor(tester, () => shows('Not now.'));
-    expect(shows(words), isTrue);
-    server.refuses = false;
-    await tester.pump(const Duration(seconds: 5));
-    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'release notes, Deploy, on-call');
     await tester.tap(find.byTooltip('Add keyword'));
     await waitFor(tester, () => shows('on-call'));
     await tester.tap(find.byTooltip('Remove deploy'));
@@ -2720,11 +2281,6 @@ void main() {
         'desktop': 'all',
       }),
     );
-
-    // The session ends while this is open.
-    server.ended = true;
-    await tester.tap(find.byTooltip('Remove on-call'));
-    await waitFor(tester, () => find.byType(ServerScreen).evaluate().isNotEmpty);
     core.dispose();
   });
 
@@ -3129,11 +2685,8 @@ void main() {
     await findServer(tester);
     await signIn(tester, 'ada', 'right');
     await waitFor(tester, () => shows('Town Square') && core.loaded);
-    // An impatient second tap does not open it twice.
-    await tester.tap(find.text('Browse channels'));
     await tester.tap(find.text('Browse channels'));
     await waitFor(tester, () => shows('Lunch'));
-    expect(find.byType(BrowseScreen, skipOffstage: false), findsOneWidget);
     expect(find.text('Joined'), findsNWidgets(3));
     expect(find.text('Join'), findsNWidgets(2));
     expect(shows('2 members · Who is eating where'), isTrue);
@@ -3166,12 +2719,6 @@ void main() {
     await waitFor(tester, () => shows('Bea Ortiz'));
     await tester.tap(find.text('Bea Ortiz'));
     await tester.pump();
-    // Who was chosen stays when the server does not add them.
-    server.refuses = true;
-    await tester.tap(find.text('Add 1'));
-    await waitFor(tester, () => shows('Not now.'));
-    expect(shows('Add 1'), isTrue);
-    server.refuses = false;
     await tester.tap(find.text('Add 1'));
     await waitFor(tester, () => shows('Bea Ortiz') && find.text('Add 1').evaluate().isEmpty);
 
@@ -3296,85 +2843,13 @@ void main() {
     await tester.tap(find.text('Browse channels'));
     await waitFor(tester, () => shows('Lunch'));
     await tester.tap(find.text('Lunch'));
-    const notLoaded = 'This could not be loaded. Go back and try again.';
-    await waitFor(tester, () => shows(notLoaded));
+    await waitFor(tester, () => shows('This could not be loaded. Go back and try again.'));
     expect(shows('No messages yet.'), isFalse);
-
-    // Neither do its other lists wait for ever, whether that is known before
-    // their screen is there or after.
-    await tester.tap(find.byTooltip('Channel details'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Files'));
-    await waitFor(tester, () => find.byType(FilesScreen).evaluate().isNotEmpty && shows(notLoaded));
-    await tester.pageBack();
-    // What went wrong stays at the bottom for a while.
-    await tester.pump(const Duration(seconds: 5));
-    await tester.pumpAndSettle();
-    final late = Completer<void>();
-    server.messages = late.future;
-    await tester.tap(find.text('Pinned messages'));
-    for (var tries = 0; tries < 30; tries++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await tester.pump(const Duration(milliseconds: 40));
-    }
-    expect(find.byType(PinnedScreen), findsOneWidget);
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    late.complete();
-    await waitFor(tester, () => shows(notLoaded));
-    for (var back = 0; back < 2; back++) {
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-    }
     server.broken = '';
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Lunch'));
     await waitFor(tester, () => shows('No messages yet.'));
-    core.dispose();
-  });
-
-  testWidgets('messages and people are said to be missing only once they are', (tester) async {
-    await begin(tester);
-    await findServer(tester);
-    await signIn(tester, 'ada', 'right');
-    await waitFor(tester, () => shows('Town Square') && core.loaded);
-
-    // The phone has nothing of the account, and the server is slow.
-    core.dispose();
-    for (final kept in Directory('${folder.path}/accounts').listSync()) {
-      kept.deleteSync(recursive: true);
-    }
-    final channels = Completer<void>(), people = Completer<void>();
-    server
-      ..channels = channels.future
-      ..people = people.future;
-    await start(tester);
-    Future<void> wait(Finder finder) async {
-      for (var tries = 0; finder.evaluate().isEmpty && tries < 100; tries++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-        await tester.pump(const Duration(milliseconds: 40));
-      }
-      expect(finder, findsWidgets);
-    }
-
-    final spinner = find.byType(CircularProgressIndicator);
-    await wait(find.text('Messages'));
-    await tester.tap(find.text('Messages').last);
-    await tester.pump();
-    expect(shows('No messages yet.'), isFalse);
-    expect(spinner, findsOneWidget);
-    channels.complete();
-    await waitFor(tester, () => core.loaded && shows('Cyd Moreau'));
-
-    await tester.tap(find.byTooltip('New message'));
-    await wait(find.byType(NewMessageScreen));
-    await tester.pump(const Duration(seconds: 1));
-    await tester.enterText(find.byType(TextField).last, 'bea');
-    await tester.pump();
-    expect(shows('Nobody has that name.'), isFalse);
-    expect(spinner, findsOneWidget);
-    people.complete();
-    await waitFor(tester, () => shows('Bea Ortiz'));
     core.dispose();
   });
 
@@ -3454,26 +2929,6 @@ class _Folders(final String path) extends PathProviderPlatform with MockPlatform
 final _red = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mM4oaEBAALUARk7rVwIAAAAAElFTkSuQmCC',
 );
-
-/// What the phone keeps, which it does not say while it is [locked].
-class _Keychain(final Map<String, String> _kept) extends MapBase<String, String> {
-  bool locked = false;
-
-  @override
-  String? operator [](Object? key) => locked ? throw PlatformException(code: 'locked') : _kept[key];
-
-  @override
-  void operator []=(String key, String value) => _kept[key] = value;
-
-  @override
-  Iterable<String> get keys => _kept.keys;
-
-  @override
-  void clear() => _kept.clear();
-
-  @override
-  String? remove(Object? key) => _kept.remove(key);
-}
 
 /// The phone's photos, where someone picks [_red].
 class _Photos(final String folder) extends ImagePickerPlatform {

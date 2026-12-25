@@ -226,12 +226,6 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// Matty's plugin is there, which passes notifications on.
   bool notifies = false;
 
-  /// Whether that one can reach Apple already.
-  bool canNotify = true;
-
-  /// How often it was asked that.
-  int askedToNotify = 0;
-
   /// The phone it was told about last.
   Map<String, Object?>? phone;
 
@@ -240,9 +234,6 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   /// How often someone signed out.
   int signOuts = 0;
-
-  /// It takes no new members and no changes to Ada's settings.
-  bool refuses = false;
 
   /// The server ended every session.
   bool ended = false;
@@ -281,17 +272,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   final _others = {'lunch': ('O', 'Lunch'), 'support': ('O', 'Support')};
   final _purposes = {'lunch': 'Who is eating where', 'support': 'Questions from customers'};
 
-  /// A channel's messages wait for this when it opens, and its pinned ones.
+  /// A channel's messages wait for this when it opens.
   Future<void>? messages;
 
-  /// The list of channels waits for this, and the list of people for the other.
-  Future<void>? channels, people;
-
-  /// A channel whose messages and files the server cannot give.
+  /// A channel whose messages the server cannot give.
   String broken = '';
-
-  /// Whether it refuses pages of a channel's messages.
-  bool refusesPages = false;
 
   /// Those that were archived.
   final _archived = <String, (String, String)>{};
@@ -793,9 +778,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     final body = sent.startsWith('{') || sent.startsWith('[')
         ? jsonDecode(sent)
         : int.tryParse(sent);
-    if (path.endsWith('/posts/unread') || path.endsWith('/pinned')) await messages;
-    if (path.endsWith('/teams/team/channels')) await channels;
-    if (path == 'users') await people;
+    if (path.endsWith('/posts/unread')) await messages;
     if (path.endsWith('commands/execute')) await running;
     final (status, answer) = _route(request, path, body);
     if (_log) stdout.writeln('$status ${request.method} ${request.uri}');
@@ -929,10 +912,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       return (200, done);
     }
     if (path.startsWith('/plugins/dev.karyalabs.matty/api/v1/') && notifies) {
-      if (request.method == 'GET') {
-        askedToNotify++;
-        return (200, {'ready': canNotify});
-      }
+      if (request.method == 'GET') return (200, {'ready': true});
       phone = body! as Map<String, Object?>;
       return (200, done);
     }
@@ -974,8 +954,6 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('GET', ['groups']) => (200, groups.map(_group).toList()),
       ('GET', ['users', 'me', 'groups']) => (200, groups.take(1).map(_group).toList()),
       ('GET', ['users', 'me']) => (200, {..._user('ada'), 'notify_props': ?settings}),
-      ('PUT', ['users', 'me' || 'ada', 'patch']) ||
-      ('POST', ['channels', _, 'members']) when refuses => refused(501, 'none', 'Not now.'),
       ('PUT' || 'DELETE', ['users', 'me' || 'ada', 'status', 'custom']) => () {
         if (refusesProfile) return refused(400, 'none', 'Not now, please.');
         status = body as Map<String, Object?>?;
@@ -1118,8 +1096,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
             {
               'channel_id': id,
               'user_id': 'ada',
-              'msg_count': id == 'design' ? _designRead : 1 << 20,
-              'msg_count_root': id == 'design' ? _designRead : 1 << 20,
+              'msg_count': id == 'design' ? 0 : 1 << 20,
+              'msg_count_root': id == 'design' ? 0 : 1 << 20,
               'last_viewed_at': id == 'design' ? 1 : DateTime.now().millisecondsSinceEpoch,
               'notify_props': notify(id),
             },
@@ -1171,9 +1149,6 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ),
       ('GET', ['users', 'me', 'channels', final id, 'posts', 'unread']) when id == broken =>
         refused(501, 'none', 'Not now.'),
-      ('GET', ['channels', _, 'posts'])
-          when refusesPages && request.uri.queryParameters.containsKey('before') =>
-        refused(501, 'none', 'Not now.'),
       ('GET', ['users', 'me', 'channels', final id, 'posts', 'unread']) ||
       ('GET', ['channels', final id, 'posts']) => (
         200,
@@ -1199,9 +1174,6 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           ),
         ),
       ),
-      ('POST', ['teams', 'team', 'files', 'search'])
-          when (body! as Map<String, Object?>)['terms'] == 'channel:$broken' =>
-        refused(501, 'none', 'Not now.'),
       ('POST', ['teams', 'team' || 'lab', 'files', 'search']) => () {
         final terms = ((body! as Map<String, Object?>)['terms']! as String).toLowerCase();
         final found = [
@@ -1348,11 +1320,6 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         _tell('channel_converted', {'channel_id': id}, '');
         return (200, _channel(id));
       }(),
-      ('GET', ['channels', final id, 'pinned']) when id == broken => refused(
-        501,
-        'none',
-        'Not now.',
-      ),
       ('GET', ['channels', final id, 'bookmarks']) => (200, bookmarks[id] ?? const <Object>[]),
       ('POST', ['channels', final id, 'bookmarks']) => () {
         final made = _bookmark(id, body! as Map<String, Object?>);
@@ -1381,11 +1348,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         return (200, all);
       }(),
       ('GET', ['channels', final id, 'pinned']) => (200, _list(_pinned(id))),
-      ('GET', ['posts', _, 'thread']) when refusesReplies => refused(501, 'none', 'Not now.'),
-      ('GET', ['posts', final id, 'thread']) when _posts.any((post) => post['id'] == id) => (
-        200,
-        _replies(id, request.uri.queryParameters),
-      ),
+      ('GET', ['posts', final id, 'thread'])
+          when !refusesReplies && _posts.any((post) => post['id'] == id) =>
+        (200, _replies(id, request.uri.queryParameters)),
       ('POST', ['posts', final id, 'pin']) => () {
         _change(id, 'post_edited', {'is_pinned': true});
         return (200, done);
@@ -1486,23 +1451,6 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('POST', ['commands', 'execute']) => _run(body! as Map<String, Object?>),
       ('POST', ['actions', 'dialogs', 'submit']) => (200, _submit(body! as Map<String, Object?>)),
       ('POST', ['actions', 'dialogs', 'lookup']) => (200, _clusters(body! as Map<String, Object?>)),
-      ('POST', ['channels', 'members', 'me', 'view']) => () {
-        read.add((body! as Map<String, Object?>)['channel_id']! as String);
-        if (read.last == 'design') {
-          _designRead = _posts.where((post) => post['channel_id'] == 'design').length;
-        }
-        return (200, done);
-      }(),
-      ('PUT', ['users', 'me', 'teams', _, 'threads', final id, 'read', _]) => () {
-        read.add(id);
-        _tell('thread_read_changed', {
-          'thread_id': id,
-          'timestamp': DateTime.now().millisecondsSinceEpoch,
-          'unread_replies': 0,
-          'unread_mentions': 0,
-        }, '');
-        return (200, done);
-      }(),
       ('POST' || 'PUT' || 'DELETE', _) => (200, done),
       _ => refused(404, 'none', 'Nothing here.'),
     };
@@ -1512,47 +1460,6 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   static final generated = base64Decode(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR42mM4AQAAygDJNEIn8wAAAABJRU5ErkJggg==',
   );
-
-  /// The channels and threads Ada read, by id, in order.
-  final read = <String>[];
-
-  /// How many messages of Design she has read. Every other channel is.
-  int _designRead = 0;
-
-  /// A thread she follows that the list of them does not have.
-  String followed = '';
-
-  /// Another device marks a channel's newest message unread.
-  void markUnread(String channel) {
-    final posts = _posts.where((post) => post['channel_id'] == channel).toList();
-    final roots = posts.where((post) => post['root_id'] == '').length;
-    _tell('post_unread', {
-      'post_id': posts.last['id'],
-      'last_viewed_at': (posts.last['create_at']! as int) - 1,
-      'msg_count': posts.length - 1,
-      'msg_count_root': roots - 1,
-      'mention_count': 0,
-      'mention_count_root': 0,
-      'urgent_mention_count': 0,
-    }, channel);
-  }
-
-  /// Tells Ada of the replies she has not read in a thread she follows.
-  void follow(String root, {required int unread}) {
-    final post = _posts.firstWhere((post) => post['id'] == root);
-    final at = _byTime(_posts.where((post) => post['root_id'] == root)).last['create_at'];
-    _tell('thread_updated', {
-      'thread': jsonEncode({
-        'id': root,
-        'reply_count': 1,
-        'last_reply_at': at,
-        'last_viewed_at': 1,
-        'unread_replies': unread,
-        'participants': [_user('bea')],
-        'post': post,
-      }),
-    }, post['channel_id']! as String);
-  }
 
   /// How many threads Ada follows, each a day older than the one before. The
   /// server lists 25 at a time.
@@ -1593,10 +1500,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     final before = asked['fromPost'];
     final to = before == null ? all.length : all.indexWhere((post) => post['id'] == before);
     final from = max(0, to - int.parse(asked['perPage'] ?? '200'));
-    final root = {
-      ..._posts.firstWhere((post) => post['id'] == id),
-      if (id == followed) 'is_following': true,
-    };
+    final root = _posts.firstWhere((post) => post['id'] == id);
     return {
       ..._list([root, ...all.sublist(from, to)]),
       'has_next': from > 0,

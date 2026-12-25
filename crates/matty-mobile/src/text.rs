@@ -63,12 +63,6 @@ pub struct Known<'a> {
     pub emoticons: bool,
 }
 
-#[cfg(test)]
-thread_local! {
-    /// How many messages this thread has parsed.
-    pub static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// Parses `message` as the desktop app does. `picture` finds the one at an
 /// address, for the size the message asks for; without one its description
 /// shows.
@@ -77,8 +71,6 @@ pub fn blocks(
     known: &Known<'_>,
     picture: &dyn Fn(&str, Option<&ImageDimensions>) -> Option<ImageTile>,
 ) -> Vec<RichBlock> {
-    #[cfg(test)]
-    PARSES.with(|count| count.set(count.get() + 1));
     let (message, sizes) = matty_markdown::image_dimensions(message);
     let source = matty_markdown::rewrite_source(
         &message,

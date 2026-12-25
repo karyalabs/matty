@@ -441,24 +441,6 @@ pub struct Session {
 }
 
 impl Session {
-    /// What the engine reports from now on.
-    #[cfg(test)]
-    pub fn reports(&self) -> async_channel::Receiver<ChangeSet> {
-        self.sync.subscribe()
-    }
-
-    /// Of how many messages and channels the texts are kept.
-    #[cfg(test)]
-    pub fn kept_texts(&self) -> usize {
-        lock(&self.state).drawn.get_mut().len()
-    }
-
-    /// Takes in `burst` as if the engine had just reported it, on this thread.
-    #[cfg(test)]
-    pub fn take(&self, burst: Vec<ChangeSet>) -> Vec<CoreEvent> {
-        lock(&self.state).apply(burst)
-    }
-
     pub fn sign_out(&self) {
         self.leaving.store(true, Ordering::Relaxed);
         self.send(Command::SignOut);
@@ -467,28 +449,6 @@ impl Session {
     /// Hands the sync engine something to do.
     pub fn send(&self, command: impl Into<Command>) {
         self.sync.send(command);
-    }
-
-    #[cfg(test)]
-    pub fn forget_mentions(&self) {
-        let mut state = lock(&self.state);
-        let listing = Listing::Mentions {
-            team_id: state.team.clone(),
-            terms: state.keys.search_terms(),
-        };
-        let posts = [].into();
-        state.apply(vec![ChangeSet::Listing { listing, posts }]);
-    }
-
-    /// Takes in what a test makes the engine report.
-    #[cfg(test)]
-    pub fn apply(&self, change: ChangeSet) -> Vec<CoreEvent> {
-        self.take(vec![change])
-    }
-
-    #[cfg(test)]
-    pub fn team(&self) -> String {
-        lock(&self.state).team.clone()
     }
 
     pub fn show_team(&self, team_id: String) {

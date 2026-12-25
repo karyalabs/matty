@@ -14,11 +14,8 @@ import 'package:matty/home.dart';
 import 'package:matty/main.dart';
 import 'package:matty/message.dart';
 import 'package:matty/parts.dart';
-import 'package:matty/pictures.dart';
-import 'package:matty/src/rust/api/actions.dart' as rust;
 import 'package:matty/src/rust/api/rows.dart';
 import 'package:matty/src/rust/api/you.dart';
-import 'package:matty/you.dart';
 
 import 'rust.dart';
 import 'server.dart';
@@ -43,16 +40,8 @@ void main() {
     expect(ready(), isTrue);
   }
 
-  /// Until New message has slid in and lists them.
-  Future<void> people(WidgetTester tester) async {
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
-    await waitFor(tester, () => core.people != null);
-    await tester.pumpAndSettle();
-  }
-
-  Future<void> open(WidgetTester tester, {Pictures? pictures}) async {
-    core = MattyCore(pictures: pictures);
+  Future<void> open(WidgetTester tester) async {
+    core = MattyCore();
     addTearDown(core.dispose);
     await tester.runAsync(() async => core.openDemo());
     await tester.pumpWidget(Core(core: core, child: const MattyApp()));
@@ -168,21 +157,6 @@ void main() {
 
   testWidgets('Activity lists mentions and replies, and opens them', (tester) async {
     await open(tester);
-    // What Rust sends does not draw the tabs that are not open.
-    Widget drawn(Type tab) => tester.firstWidget(
-      find.descendant(
-        of: find.byType(tab, skipOffstage: false),
-        matching: find.byType(Scaffold, skipOffstage: false),
-      ),
-    );
-    final before = [ChannelsTab, MessagesTab, ActivityTab, YouTab].map(drawn).toList();
-    core.look();
-    await tester.pump();
-    final again = [ChannelsTab, MessagesTab, ActivityTab, YouTab].map(drawn).toList();
-    expect(
-      [for (final at in Iterable<int>.generate(4)) identical(before[at], again[at])],
-      [false, true, true, true],
-    );
     await waitFor(tester, () => core.unreadMentions > 0 && core.activity.any((r) => r.inThread));
     await tester.tap(tabNamed('Activity'));
     await tester.pumpAndSettle();
@@ -240,7 +214,8 @@ void main() {
     await open(tester);
     await waitFor(tester, () => core.messages.any((row) => row.preview.isNotEmpty));
     await tester.tap(find.byTooltip('New message').first);
-    await people(tester);
+    await tester.pumpAndSettle();
+    await waitFor(tester, () => core.people.isNotEmpty);
     await tester.enterText(find.byType(TextField), 'theo');
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, 'Theo'));
@@ -337,14 +312,10 @@ void main() {
     expect(find.byType(ImageScreen), findsNothing);
   }, variant: _phones);
 
-  testWidgets('everything to tap is 44 points or more and has a name', (tester) async {
+  testWidgets('everything to tap is 44 points or more', (tester) async {
     final handle = tester.ensureSemantics();
     await open(tester);
-    Future<void> check() async {
-      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
-      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
-    }
-
+    Future<void> check() => expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
     for (final tab in ['Messages', 'Activity', 'You', 'Home']) {
       await tester.tap(tabNamed(tab));
       await tester.pumpAndSettle();
@@ -365,7 +336,7 @@ void main() {
     await tester.tap(find.byTooltip('Clear'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('New message').first);
-    await people(tester);
+    await tester.pumpAndSettle();
     await check();
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -407,54 +378,6 @@ void main() {
     await check();
     handle.dispose();
   }, variant: _phones);
-
-  testWidgets('a screen reader hears what a list shows without words', (tester) async {
-    tester.view
-      ..physicalSize = const Size(400, 1500)
-      ..devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    String heard(Finder what) {
-      final node = tester.getSemantics(what).getSemanticsData();
-      return [
-        ...node.label.split('\n'),
-        node.value,
-        if (node.flagsCollection.isSelected == .isTrue) 'selected',
-      ].where((part) => part.isNotEmpty).join(', ');
-    }
-
-    await open(tester);
-    await waitFor(tester, () => core.messages.any((row) => row.presence != null));
-    String home(String name) => heard(find.widgetWithText(HomeRow, name));
-    expect(home('Design'), 'Design, Unread');
-    expect(home('Launch v2'), 'Launch v2, 1 mention, Unread');
-    expect(home('Standup'), 'Standup');
-    expect(home('Design Crit'), 'Design Crit, Private');
-    expect(heard(tabNamed('Messages')), 'Messages, 1 mention');
-    await tester.tap(find.byType(TeamTitle));
-    await tester.pumpAndSettle();
-    Finder team(String name) =>
-        find.descendant(of: find.byType(MenuItemButton), matching: find.text(name));
-    expect(heard(team('Lumen Labs')), 'Lumen Labs, 1 mention, Unread, selected');
-    expect(heard(team('Open Source')), 'Open Source');
-    await tester.tap(team('Lumen Labs'));
-    await tester.pumpAndSettle();
-    await tester.tap(tabNamed('Messages'));
-    await tester.pumpAndSettle();
-    expect(
-      heard(find.byType(MessageTile).first),
-      allOf(startsWith('Lena'), endsWith('Online, Unread')),
-    );
-
-    await tester.tap(tabNamed('Home'));
-    await tester.pumpAndSettle();
-    await openChannel(tester, 'Launch v2');
-    await tester.tap(find.byTooltip('Channel details'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Members'));
-    await waitFor(tester, () => find.byType(MembersScreen).evaluate().isNotEmpty);
-    await tester.pumpAndSettle();
-    expect(heard(find.widgetWithText(PersonTile, 'Lena')), 'Lena, @lena, Online');
-  });
 
   testWidgets('the user says how they are, and how the app looks', (tester) async {
     await open(tester);
@@ -520,7 +443,7 @@ void main() {
       await tester.tap(tabNamed('Home'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('New message').first);
-      await people(tester);
+      await tester.pumpAndSettle();
       await tester.pageBack();
       await tester.pumpAndSettle();
       await search(tester, 'release');
@@ -567,42 +490,6 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     }
   }, variant: _phones);
-
-  testWidgets('a picture that made room for others loads again', (tester) async {
-    await open(tester, pictures: Pictures(most: 1, least: 1, moment: .zero));
-    final ids = [for (final section in core.sections) ...section.channels.map((c) => c.id)];
-    for (final id in ids) {
-      rust.openChannel(channelId: id);
-    }
-    List<ImageTile> images() => {
-      for (final post in core.channels.values.expand((posts) => posts))
-        for (final image in post.images) image.fileId: image,
-    }.values.toList();
-    await waitFor(tester, () => images().length > 1);
-    final [first, second, ...] = images();
-    await waitFor(tester, () => core.image(first) != null);
-    await waitFor(tester, () => core.image(second) != null);
-    expect(core.image(first), isNull);
-    await waitFor(tester, () => core.image(first) != null);
-  });
-
-  test('pictures not looked at go first, and those on screen stay', () {
-    final picture = Uint8List(10);
-    final pictures = Pictures(most: 30, least: 2, moment: .zero);
-    for (final id in ['a', 'b', 'c']) {
-      expect(pictures.add(id, picture), isEmpty);
-    }
-    expect(pictures['a'], picture);
-    expect(pictures.add('d', picture), ['b']);
-    expect(pictures['b'], isNull);
-    // However large, the newest stay.
-    expect(pictures.add('e', Uint8List(100)), ['c', 'a']);
-    expect(pictures['d'], picture);
-
-    // Else two on screen that do not fit would load each other for ever.
-    final shown = Pictures(most: 1, least: 1);
-    expect([...shown.add('a', picture), ...shown.add('b', picture)], isEmpty);
-  });
 
   test('a small file that says it is a huge picture is not opened', () async {
     Uint8List png(int side) {

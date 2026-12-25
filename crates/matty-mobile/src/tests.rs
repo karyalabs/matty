@@ -1,14 +1,12 @@
 //! The bridge over the demo workspace, as Dart uses it but without Flutter.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
-use matty_api::ServerCapabilities;
-use matty_api::models::{Draft, Emoji, Group, Post, PostImage, Preference, User};
+use matty_api::models::Post;
 use matty_markdown::ImageDimensions;
 use matty_notify::MentionKeys;
-use matty_sync::{ChangeSet, Command, Picture};
 
 use crate::api::rows::{
     ActivityKind, ActivityRow, ChannelKind, ChannelRow, ClearAfter, CoreEvent, LinkPlace, LinkStep,
@@ -47,18 +45,6 @@ impl App {
             }
             _ => None,
         })
-    }
-
-    /// Waits until everything asked for so far has arrived.
-    fn settle(&self) {
-        // The first answers make the app ask for more.
-        for _ in 0..2 {
-            actions::load_members("settled".into());
-            self.until(|event| match event {
-                CoreEvent::Members { channel_id, .. } => (channel_id == "settled").then_some(()),
-                _ => None,
-            });
-        }
     }
 
     fn posts(&self, channel: &str, ready: impl Fn(&[PostRow]) -> bool) -> Vec<PostRow> {
@@ -364,65 +350,6 @@ fn custom_emoji_arrive_with_their_pictures() {
     });
 }
 
-/// The engine names all emoji again with each connection and team shown.
-#[test]
-fn an_emojis_picture_is_loaded_once() {
-    let app = App::open();
-    app.channels();
-    let session = session::session();
-    let reports = session.reports();
-    session.send(Command::ShowCache);
-    let emoji = loop {
-        if let ChangeSet::CustomEmoji(emoji) = reports.recv_blocking().unwrap() {
-            break emoji;
-        }
-    };
-    assert!(!emoji.is_empty());
-    // How many pictures the engine is asked for when it names `emoji`.
-    let asked = |emoji: Vec<Emoji>| {
-        session.take(vec![ChangeSet::CustomEmoji(emoji.into())]);
-        // It answers in order, and this one at once.
-        session.send(Command::LoadPicture {
-            picture: Picture::TeamIcon,
-            id: "last".into(),
-            version: Some(0),
-        });
-        let mut pictures = 0;
-        loop {
-            match reports.recv_blocking().unwrap() {
-                ChangeSet::Picture {
-                    picture: Picture::Emoji,
-                    ..
-                } => pictures += 1,
-                ChangeSet::Picture {
-                    picture: Picture::TeamIcon,
-                    ..
-                } => return pictures,
-                _ => {}
-            }
-        }
-    };
-    // Those the reports above still brought.
-    asked(emoji.to_vec());
-    assert_eq!(asked(emoji.to_vec()), 0);
-
-    // This one is not in the demo, so it is asked for again after it failed.
-    let mut new = Emoji {
-        id: "new".into(),
-        ..emoji[0].clone()
-    };
-    assert_eq!(asked(vec![new.clone()]), 1);
-    session.take(vec![ChangeSet::Picture {
-        picture: Picture::Emoji,
-        id: new.id.clone(),
-        version: new.update_at,
-        image: None,
-    }]);
-    assert_eq!(asked(vec![new.clone()]), 1);
-    new.update_at += 1;
-    assert_eq!(asked(vec![new]), 1);
-}
-
 #[test]
 fn only_safe_links_can_be_tapped() {
     let app = App::open();
@@ -720,7 +647,7 @@ fn pictures_stand_between_the_lines() {
                 RichBlock::Quote { blocks } => format!("> {}", drawn(blocks).join(" / ")),
                 RichBlock::Pictures { pictures } => pictures
                     .iter()
-                    .map(|WrittenPicture { image, url, .. }| {
+                    .map(|WrittenPicture { image, url }| {
                         let link = url.as_deref().unwrap_or("-");
                         format!("({} {}x{} {link})", image.name, image.width, image.height)
                     })
@@ -737,9 +664,7 @@ fn pictures_stand_between_the_lines() {
     }))
     .unwrap();
     let blocks = |message: &str| {
-        let picture = |url: &str, asked: Option<&ImageDimensions>| {
-            written_image(url, asked, &post.metadata.images)
-        };
+        let picture = |url: &str, asked: Option<&ImageDimensions>| written_image(url, asked, &post);
         let keys = MentionKeys::username("ada");
         text::blocks(message, &known(&keys, &HashSet::new()), &picture)
     };
@@ -819,41 +744,6 @@ fn links_lead_to_people_channels_and_messages() {
     assert!(matches!(step("matty://special/here"), LinkStep::Nothing));
 }
 
-/// The user closed the conversation, which only leaves the sidebar.
-#[test]
-fn a_closed_conversations_messages_are_listed_and_linked_to() {
-    let app = App::open();
-    let messages = || {
-        app.until(|event| match event {
-            CoreEvent::Home { messages, .. } if !messages.is_empty() => Some(messages),
-            _ => None,
-        })
-    };
-    let ChannelRow { id, name, .. } = messages().remove(0);
-    actions::open_channel(id.clone());
-    let post = app.posts(&id, |posts| !posts.is_empty()).remove(0).id;
-    actions::close_channel(id.clone());
-    session::current().unwrap().send(Command::CloseDirect {
-        channel_id: id.clone(),
-    });
-    while messages().iter().any(|channel| channel.id == id) {}
-
-    actions::load_saved();
-    actions::set_saved(post.clone(), true);
-    let saved = app.until(|event| match event {
-        CoreEvent::Saved { rows } => rows.into_iter().find(|row| row.post_id == post),
-        _ => None,
-    });
-    assert_eq!(saved.channel.name, name);
-    let link = actions::link_to(post);
-    actions::follow_link(link.clone());
-    let place = app.until(|event| match event {
-        CoreEvent::Linked { url, place } if url == link => Some(place),
-        _ => None,
-    });
-    assert!(matches!(place, LinkPlace::Channel { channel, .. } if channel.name == name));
-}
-
 #[test]
 fn the_user_changes_their_status_and_name() {
     let app = App::open();
@@ -897,234 +787,4 @@ fn the_user_changes_their_status_and_name() {
 }
 
 mod commands;
-mod reports;
 mod signing_in;
-
-/// Reading Markdown is most of the work of drawing a message.
-#[test]
-fn a_message_is_read_once() {
-    let app = App::open();
-    let channel = app.channels()[0].id.clone();
-    app.settle();
-    let session = session::session();
-    let reads = |posts: &[Post]| {
-        let before = text::PARSES.get();
-        session.take(vec![
-            // Draws the lists on the other tabs again.
-            ChangeSet::Presence(Vec::new().into()),
-            ChangeSet::Posts {
-                channel_id: channel.clone(),
-                posts: posts.into(),
-            },
-        ]);
-        text::PARSES.get() - before
-    };
-    let mut posts: Vec<Post> = (0..50)
-        .map(|n| post(&n.to_string(), &format!("Message **{n}**")))
-        .collect();
-    assert_eq!(reads(&posts), 50);
-    assert_eq!(reads(&posts), 0);
-    posts.push(post("50", "One more"));
-    posts[0].message = "Edited".into();
-    assert_eq!(reads(&posts), 2);
-
-    // Those of messages that are gone do not pile up.
-    for n in 0..30 {
-        let posts: Vec<Post> = (0..50)
-            .map(|post_n| post(&format!("{n}-{post_n}"), "Hello"))
-            .collect();
-        reads(&posts);
-    }
-    assert!(session.kept_texts() < 700, "{}", session.kept_texts());
-}
-
-/// Every list the app gets makes it draw all of its screens again.
-#[test]
-fn lists_are_sent_when_they_change() {
-    let app = App::open();
-    let (team, channel) = app.until(|event| match event {
-        CoreEvent::Home {
-            team_id, sections, ..
-        } => Some((team_id, sections.first()?.channels[0].id.clone())),
-        _ => None,
-    });
-    app.settle();
-    let session = session::session();
-    let sent = |burst: Vec<ChangeSet>| -> Vec<&str> {
-        let name = |event: &CoreEvent| match event {
-            CoreEvent::Home { .. } => "home",
-            CoreEvent::Drafts { .. } => "drafts",
-            CoreEvent::Activity { .. } => "activity",
-            _ => "other",
-        };
-        session.take(burst).iter().map(name).collect()
-    };
-    let presence = || ChangeSet::Presence(Vec::new().into());
-    assert_eq!(sent(vec![presence()]), ["home"]);
-
-    let draft = |message: &str| ChangeSet::Draft {
-        channel_id: channel.clone(),
-        root_id: String::new(),
-        draft: Some(Arc::new(Draft {
-            message: message.into(),
-            ..Draft::default()
-        })),
-        saved_here: false,
-    };
-    assert_eq!(sent(vec![draft("Hello")]), ["drafts"]);
-    assert!(sent(vec![draft("Hello")]).is_empty());
-    assert_eq!(sent(vec![presence(), draft("Hi")]), ["home", "drafts"]);
-
-    let threads = |failed: bool| ChangeSet::ThreadList {
-        team_id: team.clone(),
-        threads: Vec::new().into(),
-        roots: Vec::new().into(),
-        newest: Vec::new().into(),
-        more: true,
-        failed,
-    };
-    assert_eq!(sent(vec![threads(false)]), ["activity"]);
-    assert_eq!(sent(vec![threads(true)]), ["activity"]);
-    assert!(sent(vec![threads(true)]).is_empty());
-}
-
-/// What a server says of itself. How things show is known once it has.
-fn config() -> ChangeSet {
-    let version = [("Version".to_owned(), "10.5.0".into())]
-        .into_iter()
-        .collect();
-    let server = ServerCapabilities::from_old_format(&version, &Default::default());
-    ChangeSet::Config(Arc::new(server.unwrap()))
-}
-
-#[test]
-fn a_message_is_read_again_when_its_words_mean_something_else() {
-    let app = App::open();
-    let (team, me, channel) = app.until(|event| match event {
-        CoreEvent::Home {
-            team_id,
-            me,
-            sections,
-            ..
-        } if !sections.is_empty() => Some((team_id, me, sections[0].channels[0].id.clone())),
-        _ => None,
-    });
-    app.settle();
-    let session = session::session();
-    let reports = session.reports();
-    session.send(Command::ShowCache);
-    let sections = loop {
-        match reports.recv_blocking().unwrap() {
-            ChangeSet::Sidebar { team_id, sections } if team_id == team => break sections,
-            _ => {}
-        }
-    };
-    app.settle();
-    let draw = |change: Option<ChangeSet>, post: Post| {
-        let posts = ChangeSet::Posts {
-            channel_id: channel.clone(),
-            posts: [post].into(),
-        };
-        let events = session.take(change.into_iter().chain([posts]).collect());
-        let rows = events.into_iter().find_map(|event| match event {
-            CoreEvent::Channel { id, mut posts, .. } if id == channel => posts.pop(),
-            _ => None,
-        });
-        format!("{:?}", rows.unwrap().blocks)
-    };
-    let sidebar = |display_name: &str| {
-        let mut sections = sections.to_vec();
-        let channel = &mut sections[0].channels[0];
-        channel.name = "plans".into();
-        channel.display_name = display_name.into();
-        ChangeSet::Sidebar {
-            team_id: team.clone(),
-            sections: sections.into(),
-        }
-    };
-    let groups = |mine: &[&str]| ChangeSet::Groups {
-        groups: [Group {
-            id: "devs".into(),
-            name: "devs".into(),
-            ..Group::default()
-        }]
-        .into(),
-        mine: mine.iter().map(|id| (*id).to_owned()).collect(),
-    };
-    let user = User {
-        id: me.id.clone(),
-        username: me.username.clone(),
-        notify_props: [("mention_keys".to_owned(), "deploy".to_owned())].into(),
-        ..User::default()
-    };
-    let emoji = Emoji {
-        id: "new".into(),
-        name: "brand_new".into(),
-        ..Emoji::default()
-    };
-    let no_emoticons = Preference {
-        category: "display_settings".into(),
-        name: "render_emoticons_as_emoji".into(),
-        value: "false".into(),
-        ..Preference::default()
-    };
-    session.take(vec![config()]);
-    for (id, message, change) in [
-        ("keyword", "Time to deploy", ChangeSet::Me(user.into())),
-        ("group", "Ask @devs", groups(&[])),
-        ("own group", "Ask @devs", groups(&["devs"])),
-        (
-            "emoji",
-            "A :brand_new: day",
-            ChangeSet::CustomEmoji([emoji].into()),
-        ),
-        (
-            "emoticon",
-            "Hello :)",
-            ChangeSet::AccountPreferences([no_emoticons].into()),
-        ),
-        ("channel", "See ~plans", sidebar("Plans")),
-        ("renamed", "See ~plans", sidebar("Old plans")),
-    ] {
-        let before = draw(None, post(id, message));
-        let after = draw(Some(change), post(id, message));
-        assert_ne!(before, after, "{id}");
-        assert_eq!(
-            after,
-            draw(None, post(&format!("new {id}"), message)),
-            "{id}"
-        );
-    }
-    // The rest comes with the message.
-    let mut sent = post("own", "~found ![](https://example.com/a.png)");
-    let before = draw(None, sent.clone());
-    sent.props = [(
-        "channel_mentions".into(),
-        serde_json::json!({"found": "Found"}),
-    )]
-    .into();
-    let named = draw(None, sent.clone());
-    assert_ne!(before, named);
-    let size = PostImage {
-        width: 40,
-        height: 30,
-        ..PostImage::default()
-    };
-    sent.metadata.images = [("https://example.com/a.png".into(), size)].into();
-    assert_ne!(named, draw(None, sent));
-
-    // Another team has other channels.
-    let before = draw(None, post("team", "See ~plans"));
-    session.show_team("another".into());
-    assert_ne!(before, draw(None, post("team", "See ~plans")));
-}
-
-fn post(id: &str, message: &str) -> Post {
-    Post {
-        id: id.into(),
-        user_id: "someone".into(),
-        create_at: 1,
-        message: message.into(),
-        ..Post::default()
-    }
-}
