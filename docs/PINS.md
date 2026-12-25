@@ -11,7 +11,7 @@ silently**: a pin change is its own pull request that updates this table.
 | gpuicn | `=0.18.0` (tag `v0.18.0`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-25, release automation |
 | GPUI Kit | `gpui-kit =1.1.0` (`69b14e8`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-21, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
-| GPUI patches | Upstream v0.3.0 with Matty’s twenty-eight local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-25, Claude for Arya |
+| GPUI patches | Upstream v0.3.0 with Matty’s twenty-nine local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-25, Claude for Arya |
 | GPUI Kit patches | `gpui-base` 1.1.0 from crates.io with Matty's local patches (no break right after a link's `https://`, #2151; dragging text into and out of a selection; a box saying that its text may be moved; text drawn for the first time redraws the whole window to learn the selection order only while a selection runs across texts; a wrapped line's row widths read from the glyphs at its wraps; opening or closing a dialog redraws only the view it is in; a scrollbar fades without the view around it being drawn again) | [patches/gpui-base](../patches/gpui-base) and the checksum in `scripts/prepare-gpui.py` | 2026-12-25, Claude for Arya |
 | gpui-icons | `=0.11.0` (Lucide 1.89.0) | gpuicn `release-pins.toml` `[gpui_icons]` | 2026-12-16, Claude for Arya |
 | IBM Plex Sans and Mono fonts | Google Fonts static instances (Plex Sans v23, Plex Mono v20; Mono Medium given the typographic family name "IBM Plex Mono" so it joins its family), `crates/matty-app/assets/fonts` | Google Fonts API, OFL | 2026-11-07, Claude for Arya |
@@ -145,6 +145,14 @@ blank until it was reloaded. Now the web platform makes a new device for the
 same canvas and draws everything again, as GPUI already does on Linux. When
 that fails for five seconds, or the device is lost six times in a row, it
 adds a paragraph that `crates/matty-web/web/index.html` turns into a message.
+The twenty-ninth plays an animated image without drawing its view again: a
+GIF in a channel laid out and painted the whole message list for each of its
+frames. The scene keeps which image a sprite shows and where, and the window
+gives it the frame that is due right before each present, as it does for the
+quads of the twenty-third, then sleeps until the next frame is due. The atlas
+lets go of frames as before. Images still stand still in a window that isn't
+active and with reduced motion. A frame that asks for 10 ms or less now shows
+for 100 ms, as in browsers.
 Cargo points all 19 GPUI
 packages at the same workspace because sibling crates use path dependencies.
 Mixing sources would give the same GPUI types separate identities. gpuicn

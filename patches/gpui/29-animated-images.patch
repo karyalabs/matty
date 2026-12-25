@@ -1,0 +1,1153 @@
+diff --git a/crates/gpui/src/elements/img.rs b/crates/gpui/src/elements/img.rs
+index 57612677e5fc9b6ec6b7f8101ae03ee9ada93287..0fea68e44220da508aa7c297b418d349083dbbaa 100644
+--- a/crates/gpui/src/elements/img.rs
++++ b/crates/gpui/src/elements/img.rs
+@@ -3,7 +3,7 @@ use crate::{
+     Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
+     Interactivity, LayoutId, Length, ObjectFit, Pixels, RenderImage, Resource, SharedString,
+     SharedUri, StyleRefinement, Styled, Task, Window, decode_gif_image, decode_static_image,
+-    decode_webp_image, px,
++    decode_webp_image, px, scene::ImageClock,
+ };
+ use anyhow::{Result, anyhow};
+ 
+@@ -20,6 +20,7 @@ use std::{
+     io::{self, Read as _},
+     ops::{Deref, DerefMut},
+     path::{Path, PathBuf},
++    rc::Rc,
+     str::FromStr,
+     sync::Arc,
+     time::Duration,
+@@ -262,15 +263,15 @@ impl DerefMut for Stateful<Img> {
+ 
+ /// The image state between frames
+ struct ImgState {
+-    frame_index: usize,
+-    last_frame_time: Option<Instant>,
+-    next_frame: Option<Task<()>>,
++    /// Which frame shows of an image that has more than one.
++    clock: Rc<ImageClock>,
+     started_loading: Option<(Instant, Task<()>)>,
+ }
+ 
+ /// The image layout state between frames
+ pub struct ImgLayoutState {
+     frame_index: usize,
++    clock: Option<Rc<ImageClock>>,
+     replacement: Option<AnyElement>,
+ }
+ 
+@@ -295,20 +296,19 @@ impl Element for Img {
+     ) -> (LayoutId, Self::RequestLayoutState) {
+         let mut layout_state = ImgLayoutState {
+             frame_index: 0,
++            clock: None,
+             replacement: None,
+         };
+ 
+         window.with_optional_element_state(global_id, |state, window| {
+             let mut state = state.map(|state| {
+                 state.unwrap_or(ImgState {
+-                    frame_index: 0,
+-                    last_frame_time: None,
+-                    next_frame: None,
++                    clock: Rc::default(),
+                     started_loading: None,
+                 })
+             });
+ 
+-            let mut frame_index = state.as_ref().map(|state| state.frame_index).unwrap_or(0);
++            let mut frame_index = 0;
+ 
+             let layout_id = self.interactivity.request_layout(
+                 global_id,
+@@ -326,49 +326,15 @@ impl Element for Img {
+                         cx,
+                     ) {
+                         Some(Ok(data)) => {
+-                            let frame_count = data.frame_count();
+-                            let max_frame_index = frame_count.saturating_sub(1);
+-                            let mut next_frame_remaining = None;
+-
+                             if let Some(state) = &mut state {
+-                                state.frame_index = state.frame_index.min(max_frame_index);
+-                                if frame_count > 1 && !cx.reduce_motion() {
+-                                    if window.is_window_active() {
+-                                        let current_time = Instant::now();
+-                                        if let Some(last_frame_time) = state.last_frame_time {
+-                                            let elapsed = current_time - last_frame_time;
+-                                            let frame_duration =
+-                                                Duration::from(data.delay(state.frame_index));
+-
+-                                            if elapsed >= frame_duration {
+-                                                state.frame_index =
+-                                                    (state.frame_index + 1) % frame_count;
+-                                                state.last_frame_time =
+-                                                    Some(current_time - (elapsed - frame_duration));
+-                                                state.next_frame = None;
+-                                            }
+-                                        } else {
+-                                            state.last_frame_time = Some(current_time);
+-                                        }
+-                                        let frame_duration =
+-                                            Duration::from(data.delay(state.frame_index));
+-                                        let elapsed = state
+-                                            .last_frame_time
+-                                            .map_or(Duration::ZERO, |last| {
+-                                                current_time.saturating_duration_since(last)
+-                                            });
+-                                        next_frame_remaining =
+-                                            Some(frame_duration.saturating_sub(elapsed));
+-                                    } else {
+-                                        state.last_frame_time = None;
+-                                        state.next_frame = None;
++                                if data.frame_count() > 1 {
++                                    if cx.reduce_motion() || !window.is_window_active() {
++                                        state.clock.pause();
+                                     }
+-                                } else {
+-                                    state.last_frame_time = None;
+-                                    state.next_frame = None;
++                                    frame_index = state.clock.frame(&data);
++                                    layout_state.clock = Some(state.clock.clone());
+                                 }
+                                 state.started_loading = None;
+-                                frame_index = state.frame_index;
+                             }
+ 
+                             let image_size = data.render_size(frame_index);
+@@ -404,25 +370,6 @@ impl Element for Img {
+                                     _ => Length::Definite(image_size.height.into()),
+                                 };
+                             }
+-
+-                            if global_id.is_some()
+-                                && let Some(remaining) = next_frame_remaining
+-                                && let Some(state) = &mut state
+-                            {
+-                                if remaining <= Duration::from_millis(8) {
+-                                    state.next_frame = None;
+-                                    window.request_animation_frame();
+-                                } else if state.next_frame.as_ref().is_none_or(Task::is_ready) {
+-                                    let current_view = window.current_view();
+-                                    state.next_frame = Some(window.spawn(cx, async move |cx| {
+-                                        cx.background_executor().timer(remaining).await;
+-                                        cx.update(move |window, _cx| {
+-                                            window.redraw_view(current_view);
+-                                        })
+-                                        .ok();
+-                                    }));
+-                                }
+-                            }
+                         }
+                         Some(_err) => {
+                             if let Some(fallback) = self.style.fallback.as_ref() {
+@@ -432,12 +379,10 @@ impl Element for Img {
+                             }
+                             if let Some(state) = &mut state {
+                                 state.started_loading = None;
+-                                state.next_frame = None;
+                             }
+                         }
+                         None => {
+                             if let Some(state) = &mut state {
+-                                state.next_frame = None;
+                                 if let Some((started_loading, _)) = state.started_loading {
+                                     if started_loading.elapsed() > LOADING_DELAY
+                                         && let Some(loading) = self.style.loading.as_ref()
+@@ -531,16 +476,25 @@ impl Element for Img {
+                         .object_fit
+                         .get_bounds(bounds, data.size(layout_state.frame_index));
+                     let corner_radii = style.corner_radii.to_pixels(window.rem_size());
+-                    window
+-                        .paint_image(
++                    let painted = match layout_state.clock.take() {
++                        Some(clock) => window.paint_animated_image(
++                            bounds,
++                            new_bounds,
++                            corner_radii,
++                            data,
++                            clock,
++                            self.style.grayscale,
++                        ),
++                        None => window.paint_image(
+                             bounds,
+                             new_bounds,
+                             corner_radii,
+                             data,
+                             layout_state.frame_index,
+                             self.style.grayscale,
+-                        )
+-                        .log_err();
++                        ),
++                    };
++                    painted.log_err();
+                 } else if let Some(replacement) = &mut layout_state.replacement {
+                     replacement.paint(window, cx);
+                 }
+@@ -855,8 +809,12 @@ impl From<image::ImageError> for ImageCacheError {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+-    use crate::{IntoElement, ParentElement as _, TestAppContext, canvas, div, point, px, size};
++    use crate::{
++        AppContext as _, Context, ImageId, IntoElement, ParentElement as _, Render, Size,
++        TestAppContext, VisualContext as _, VisualTestContext, canvas, div, point, px, size,
++    };
+     use image::{Frame, ImageBuffer, Rgba};
++    use rand::{Rng as _, rngs::StdRng};
+     use smallvec::SmallVec;
+ 
+     const TEST_IMG_ID: &str = "test-img";
+@@ -873,15 +831,15 @@ mod tests {
+         Arc::new(RenderImage::new(SmallVec::from_elem(frame, 1)))
+     }
+ 
+-    /// Overwrites the cached `frame_index` of the sibling `img` during paint.
++    /// Overwrites the frame shown of the sibling `img` during paint.
+     fn seed_frame_index(frame_index: usize) -> impl IntoElement {
+         canvas(
+             |_, _, _| (),
+             move |_, _, window, _| {
+                 window.with_global_id(TEST_IMG_ID.into(), |id, window| {
+                     window.with_element_state::<ImgState, _>(id, |state, _| {
+-                        let mut state = state.expect("img state should be initialized");
+-                        state.frame_index = frame_index;
++                        let state = state.expect("img state should be initialized");
++                        state.clock.frame.set(frame_index);
+                         ((), state)
+                     });
+                 });
+@@ -1035,6 +993,303 @@ mod tests {
+         });
+     }
+ 
++    const FRAMES: usize = 5;
++
++    /// An image with frames of 20, 40, 60, 80 and 100 ms.
++    fn playing_image(side: u32) -> Arc<RenderImage> {
++        Arc::new(RenderImage::new(SmallVec::from_iter((1..=FRAMES).map(
++            |frame| {
++                let delay = image::Delay::from_numer_denom_ms(20 * frame as u32, 1);
++                Frame::from_parts(ImageBuffer::new(side, side), 0, 0, delay)
++            },
++        ))))
++    }
++
++    #[derive(Clone)]
++    struct Picture {
++        image: Arc<RenderImage>,
++        id: usize,
++        left: f32,
++        top: f32,
++        size: Size<Pixels>,
++        opacity: f32,
++        radius: f32,
++    }
++
++    struct Pictures {
++        shown: Vec<Picture>,
++        scrolled: f32,
++        renders: usize,
++    }
++
++    impl Render for Pictures {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            self.renders += 1;
++            div()
++                .size_full()
++                .overflow_hidden()
++                .children(self.shown.iter().map(|picture| {
++                    img(ImageSource::Render(picture.image.clone()))
++                        .id(picture.id)
++                        .absolute()
++                        .left(px(picture.left))
++                        .top(px(picture.top - self.scrolled))
++                        .w(picture.size.width)
++                        .h(picture.size.height)
++                        .opacity(picture.opacity)
++                        .rounded(px(picture.radius))
++                        .object_fit(ObjectFit::Cover)
++                }))
++        }
++    }
++
++    /// Two cached views beside each other, so that one is drawn while the other is reused.
++    struct Panes([Entity<Pictures>; 2]);
++
++    impl Render for Panes {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            div().size_full().children(self.0.iter().map(|pane| {
++                pane.clone()
++                    .cached(StyleRefinement::default().h(px(200.)).w_full())
++            }))
++        }
++    }
++
++    fn panes(
++        shown: [Vec<Picture>; 2],
++        cx: &mut TestAppContext,
++    ) -> ([Entity<Pictures>; 2], &mut VisualTestContext) {
++        let (root, cx) = cx.add_window_view(|_, cx| {
++            Panes(shown.map(|shown| {
++                cx.new(|_| Pictures {
++                    shown,
++                    scrolled: 0.,
++                    renders: 0,
++                })
++            }))
++        });
++        set_active(true, cx);
++        (root.read_with(cx, |panes, _| panes.0.clone()), cx)
++    }
++
++    fn set_active(active: bool, cx: &mut VisualTestContext) {
++        let window = cx.window_handle();
++        cx.test_window(window).simulate_active_status_change(active);
++        cx.run_until_parked();
++    }
++
++    /// Lets `time` pass and delivers a frame, as a platform does right before it shows one.
++    fn present_after(time: Duration, cx: &mut VisualTestContext) {
++        cx.executor().advance_clock(time);
++        cx.run_until_parked();
++        cx.update(|window, cx| window.advance_scene_animations(cx));
++    }
++
++    /// What the scene shows of each picture: which frame, whether the atlas still has it, and how
++    /// it is drawn.
++    fn shown_pictures(window: &mut Window) -> Vec<(ImageId, usize, String)> {
++        let scene = &window.rendered_frame.scene;
++        let mut shown: Vec<_> = (window.rendered_frame.painted_images.iter())
++            .flat_map(|params| {
++                let tile = window
++                    .atlas_tile((*params).into())
++                    .expect("a painted image is in the atlas");
++                (scene.polychrome_sprites.iter())
++                    .filter(move |sprite| sprite.tile.tile_id == tile.tile_id)
++                    .map(|sprite| {
++                        let look = format!(
++                            "{:?} {:?} {:?} {:?} {:?} {}",
++                            sprite.bounds,
++                            sprite.content_mask,
++                            sprite.corner_radii,
++                            sprite.tile.bounds,
++                            sprite.order,
++                            sprite.opacity,
++                        );
++                        (params.image_id, params.frame_index, look)
++                    })
++            })
++            .collect();
++        shown.sort_by(|a, b| (a.0.0, a.1, &a.2).cmp(&(b.0.0, b.1, &b.2)));
++        shown.dedup();
++        shown
++    }
++
++    fn assert_shown_is_in_atlas(cx: &mut VisualTestContext) {
++        cx.update(|window, _| {
++            for sprite in &window.rendered_frame.scene.polychrome_sprites {
++                let stored = (window.rendered_frame.painted_images.iter())
++                    .filter_map(|params| window.atlas_tile((*params).into()))
++                    .any(|tile| tile.tile_id == sprite.tile.tile_id);
++                assert!(stored, "a frame shown is gone from the atlas");
++            }
++        });
++    }
++
++    #[gpui::test]
++    fn an_image_plays_without_being_drawn_again(cx: &mut TestAppContext) {
++        let picture = Picture {
++            image: playing_image(8),
++            id: 0,
++            left: 0.,
++            top: 0.,
++            size: size(px(8.), px(8.)),
++            opacity: 1.,
++            radius: 0.,
++        };
++        let image = picture.image.id;
++        let ([pane, _], cx) = panes([vec![picture], vec![]], cx);
++        cx.update(|window, _| window.set_max_inactive_image_atlas_bytes(0));
++        present_after(Duration::ZERO, cx);
++        let renders = pane.read_with(cx, |pane, _| pane.renders);
++        let shown = |cx: &mut VisualTestContext| {
++            cx.update(|window, _| {
++                let shown = shown_pictures(window);
++                assert_eq!(shown.len(), 1);
++                let stored: Vec<_> = (0..FRAMES)
++                    .filter(|frame| window.has_image_frame_atlas_entry(image, *frame))
++                    .collect();
++                assert_eq!(
++                    stored,
++                    [shown[0].1],
++                    "over budget, the atlas has the frame shown"
++                );
++                shown[0].1
++            })
++        };
++        // Frame 0 shows for 20 ms, frame 1 for 40, frame 2 for 60.
++        for (time, frame) in [(0, 0), (19, 0), (1, 1), (39, 1), (2, 2), (59, 3), (239, 1)] {
++            present_after(Duration::from_millis(time), cx);
++            assert_eq!(shown(cx), frame);
++        }
++
++        // It asks for one frame when the next picture is due, and for none when that frame never
++        // comes, as while the window is hidden.
++        let wakes = |cx: &mut VisualTestContext| {
++            let window = cx.window_handle();
++            cx.test_window(window).frame_wake_count()
++        };
++        let before = wakes(cx);
++        cx.executor().advance_clock(Duration::from_secs(10));
++        cx.run_until_parked();
++        assert_eq!(wakes(cx), before + 1);
++
++        set_active(false, cx);
++        let (before, frame) = (wakes(cx), shown(cx));
++        present_after(Duration::from_secs(1), cx);
++        present_after(Duration::from_secs(1), cx);
++        assert_eq!((wakes(cx), shown(cx)), (before, frame), "inactive");
++        set_active(true, cx);
++        present_after(Duration::ZERO, cx);
++        assert_eq!(shown(cx), frame, "it goes on where it stood");
++        assert_eq!(
++            pane.read_with(cx, |pane, _| pane.renders),
++            renders + 2,
++            "only the window's state changes drew it"
++        );
++
++        cx.update(|_, cx| cx.set_reduce_motion(true));
++        present_after(Duration::ZERO, cx);
++        let (before, frame) = (wakes(cx), shown(cx));
++        present_after(Duration::from_secs(1), cx);
++        present_after(Duration::from_secs(1), cx);
++        assert_eq!((wakes(cx), shown(cx)), (before, frame), "reduced motion");
++    }
++
++    /// An image shrunk off the main thread asks for each frame's shrink while it plays.
++    #[gpui::test]
++    fn a_large_image_plays_at_its_drawn_size(cx: &mut TestAppContext) {
++        let picture = Picture {
++            image: playing_image(1100),
++            id: 0,
++            left: 0.,
++            top: 0.,
++            size: size(px(50.), px(50.)),
++            opacity: 1.,
++            radius: 0.,
++        };
++        let (_, cx) = panes([vec![picture], vec![]], cx);
++        for frame in 0..3 {
++            present_after(Duration::from_millis(20 * frame as u64), cx);
++            // The shrink done, the view is drawn with it.
++            present_after(Duration::ZERO, cx);
++            cx.update(|window, _| {
++                assert_eq!(shown_pictures(window)[0].1, frame);
++                let params = window.rendered_frame.painted_images[0];
++                assert!(params.size.width.0 < 200, "{:?}", params.size);
++            });
++        }
++    }
++
++    /// Whatever happens while images play, the scene shows them just as drawing all of it again
++    /// does, and the atlas has every frame it shows.
++    #[gpui::test(iterations = 10)]
++    fn playing_images_show_what_drawing_again_would(cx: &mut TestAppContext, mut rng: StdRng) {
++        let images = [playing_image(8), playing_image(64), playing_image(300)];
++        let mut next_id = 0;
++        let mut picture = move |rng: &mut StdRng| {
++            next_id += 1;
++            Picture {
++                image: images[rng.random_range(0..images.len())].clone(),
++                id: next_id,
++                left: rng.random_range(-20.0..200.),
++                top: rng.random_range(-20.0..180.),
++                size: size(
++                    px(rng.random_range(4.0..90.)),
++                    px(rng.random_range(4.0..90.)),
++                ),
++                opacity: rng.random_range(0.1..1.),
++                radius: rng.random_range(0.0..20.),
++            }
++        };
++        let shown = [0; 2].map(|_| (0..3).map(|_| picture(&mut rng)).collect());
++        let (panes, cx) = panes(shown, cx);
++        // Some frames leave the atlas as soon as they aren't shown.
++        let budget = [0, 100_000, 64 << 20][rng.random_range(0..3)];
++        cx.update(|window, _| window.set_max_inactive_image_atlas_bytes(budget));
++
++        for _ in 0..80 {
++            let pane = &panes[rng.random_range(0..2)];
++            match rng.random_range(0..14) {
++                0 => pane.update(cx, |_, cx| cx.notify()),
++                1 => pane.update(cx, |pane, cx| {
++                    pane.scrolled = rng.random_range(-50.0..200.);
++                    cx.notify();
++                }),
++                2 => pane.update(cx, |pane, cx| {
++                    pane.shown.pop();
++                    cx.notify();
++                }),
++                3 => pane.update(cx, |pane, cx| {
++                    // A second copy of an image starts at its first frame.
++                    pane.shown.insert(0, picture(&mut rng));
++                    cx.notify();
++                }),
++                4 => set_active(rng.random(), cx),
++                5 => cx.update(|_, cx| cx.set_reduce_motion(rng.random())),
++                6 => cx.update(|window, _| {
++                    window.set_scale_factor([1., 1.25, 2.][rng.random_range(0..3)]);
++                }),
++                // As after a lost graphics device.
++                7 => cx.update(|window, _| {
++                    window.clear_atlas();
++                    window.refresh();
++                }),
++                _ => {}
++            }
++            cx.run_until_parked();
++            assert_shown_is_in_atlas(cx);
++            present_after(Duration::from_millis(rng.random_range(0..90)), cx);
++            assert_shown_is_in_atlas(cx);
++            if rng.random_bool(0.3) {
++                let shown = cx.update(|window, _| shown_pictures(window));
++                cx.update(|window, _| window.refresh());
++                present_after(Duration::ZERO, cx);
++                assert_eq!(shown, cx.update(|window, _| shown_pictures(window)));
++            }
++        }
++    }
++
+     const CRATE_MANIFEST_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+ 
+     fn io_error_kind(result: Result<Vec<u8>, ImageCacheError>) -> io::ErrorKind {
+diff --git a/crates/gpui/src/scene.rs b/crates/gpui/src/scene.rs
+index 1ce019dc2918a7575445a4cef3eefd09d16303c3..5ffdbde8d2ab3f2549d3be84e437c943976c1b88 100644
+--- a/crates/gpui/src/scene.rs
++++ b/crates/gpui/src/scene.rs
+@@ -6,13 +6,14 @@ use schemars::JsonSchema;
+ use serde::{Deserialize, Serialize};
+ 
+ use crate::{
+-    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
+-    NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size, TimedTransformation,
+-    bounds_tree::BoundsTree,
++    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, EntityId, HitboxId,
++    Hsla, NativeViewId, Path, PathTiles, Pixels, Point, Radians, RenderImage, ScaledPixels, Size,
++    TimedTransformation, bounds_tree::BoundsTree,
+ };
+ use smallvec::SmallVec;
+ use std::{
+-    collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, time::Duration,
++    cell::Cell, collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice,
++    sync::Arc, time::Duration,
+ };
+ 
+ #[expect(missing_docs)]
+@@ -67,6 +68,7 @@ pub struct Scene {
+     pub native_views: Vec<PaintNativeView>,
+     animations: Vec<SpriteAnimation>,
+     quad_animations: Vec<QuadAnimation>,
++    pub(crate) image_animations: Vec<ImageAnimation>,
+     sort_keys: Vec<(u64, u32)>,
+     overlay: Option<Overlay>,
+ }
+@@ -103,6 +105,7 @@ impl Scene {
+         self.native_views.clear();
+         self.animations.clear();
+         self.quad_animations.clear();
++        self.image_animations.clear();
+         self.sort_keys.clear();
+         self.overlay = None;
+     }
+@@ -198,6 +201,20 @@ impl Scene {
+         }
+     }
+ 
++    /// Inserts a sprite that shows a frame of an animated image, which the
++    /// window replaces with the next one through [`Self::show_image_frame`].
++    pub(crate) fn insert_animated_image(
++        &mut self,
++        sprite: PolychromeSprite,
++        animation: ImageAnimation,
++    ) {
++        let id = self.image_animations.len();
++        self.image_animations.push(animation);
++        if !self.try_insert_primitive(Primitive::AnimatedImage(sprite, id)) {
++            self.image_animations.pop();
++        }
++    }
++
+     /// How long the window may wait between presents of this scene while only
+     /// its animations need a frame: `None` when nothing in it animates, and
+     /// zero when an animation wants every frame.
+@@ -255,6 +272,16 @@ impl Scene {
+         }
+     }
+ 
++    /// Shows `tile` in the place of the animated image `id`, without the scene
++    /// being rebuilt. A scene that replays the image from this one shows it too.
++    pub(crate) fn show_image_frame(&mut self, id: usize, tile: AtlasTile) {
++        let animation = &mut self.image_animations[id];
++        animation.tile = tile;
++        if let Some(index) = animation.sprite_index {
++            self.polychrome_sprites[index].tile = tile;
++        }
++    }
++
+     pub fn len(&self) -> usize {
+         self.paint_operations.len()
+     }
+@@ -404,6 +431,11 @@ impl Scene {
+             Primitive::PolychromeSprite(sprite) => self
+                 .polychrome_sprites
+                 .push(PolychromeSprite { order, ..sprite }),
++            Primitive::AnimatedImage(sprite, id) => {
++                self.image_animations[id].sprite_index = Some(self.polychrome_sprites.len());
++                self.polychrome_sprites
++                    .push(PolychromeSprite { order, ..sprite });
++            }
+             Primitive::Surface(mut surface) => {
+                 surface.order = order;
+                 self.surfaces.push(surface);
+@@ -427,6 +459,11 @@ impl Scene {
+                         self.insert_animated_sprite(*sprite, *animation);
+                     } else if let Primitive::AnimatedQuad(quad, id) = primitive {
+                         self.insert_animated_quad(*quad, prev_scene.quad_animations[*id].clone());
++                    } else if let Primitive::AnimatedImage(sprite, id) = primitive {
++                        // The tile it was painted with may be gone from the atlas.
++                        let animation = prev_scene.image_animations[*id].clone();
++                        let tile = animation.tile;
++                        self.insert_animated_image(PolychromeSprite { tile, ..*sprite }, animation);
+                     } else {
+                         self.insert_primitive(primitive.clone());
+                     }
+@@ -449,6 +486,18 @@ impl Scene {
+                     .count();
+             }
+         }
++        // Likewise the sprites of animated images, which sort by texture too.
++        for animation in &mut self.image_animations {
++            if let Some(index) = &mut animation.sprite_index {
++                let place = |index: usize| {
++                    let sprite = &self.polychrome_sprites[index];
++                    (sprite.order, sprite.tile.texture_id.index, index)
++                };
++                *index = (0..self.polychrome_sprites.len())
++                    .filter(|other| place(*other) < place(*index))
++                    .count();
++            }
++        }
+         let keys = &mut self.sort_keys;
+         sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
+         sort_in_place(&mut self.quads, keys, |quad| (quad.order, 0));
+@@ -639,6 +688,9 @@ pub enum Primitive {
+     Quad(Quad),
+     /// A quad and which of the scene's quad animations changes it.
+     AnimatedQuad(Quad, usize),
++    /// A frame of an animated image and which of the scene's image animations
++    /// it is.
++    AnimatedImage(PolychromeSprite, usize),
+     Path(PaintedPath),
+     Underline(Underline),
+     MonochromeSprite(MonochromeSprite),
+@@ -658,7 +710,9 @@ impl Primitive {
+             Primitive::Underline(_) => PrimitiveKind::Underline,
+             Primitive::MonochromeSprite(_) => PrimitiveKind::MonochromeSprite,
+             Primitive::SubpixelSprite(_) => PrimitiveKind::SubpixelSprite,
+-            Primitive::PolychromeSprite(_) => PrimitiveKind::PolychromeSprite,
++            Primitive::PolychromeSprite(_) | Primitive::AnimatedImage(..) => {
++                PrimitiveKind::PolychromeSprite
++            }
+             Primitive::Surface(_) => PrimitiveKind::Surface,
+             Primitive::NativeView(_) => PrimitiveKind::NativeView,
+         }
+@@ -672,7 +726,9 @@ impl Primitive {
+             Primitive::Underline(underline) => &underline.bounds,
+             Primitive::MonochromeSprite(sprite) => &sprite.bounds,
+             Primitive::SubpixelSprite(sprite) => &sprite.bounds,
+-            Primitive::PolychromeSprite(sprite) => &sprite.bounds,
++            Primitive::PolychromeSprite(sprite) | Primitive::AnimatedImage(sprite, _) => {
++                &sprite.bounds
++            }
+             Primitive::Surface(surface) => &surface.bounds,
+             Primitive::NativeView(native_view) => &native_view.bounds,
+         }
+@@ -694,7 +750,9 @@ impl Primitive {
+             Primitive::Underline(underline) => underline.order,
+             Primitive::MonochromeSprite(sprite) => sprite.order,
+             Primitive::SubpixelSprite(sprite) => sprite.order,
+-            Primitive::PolychromeSprite(sprite) => sprite.order,
++            Primitive::PolychromeSprite(sprite) | Primitive::AnimatedImage(sprite, _) => {
++                sprite.order
++            }
+             Primitive::Surface(surface) => surface.order,
+             Primitive::NativeView(native_view) => native_view.order,
+         }
+@@ -740,7 +798,9 @@ impl Primitive {
+             Primitive::Underline(underline) => &underline.content_mask,
+             Primitive::MonochromeSprite(sprite) => &sprite.content_mask,
+             Primitive::SubpixelSprite(sprite) => &sprite.content_mask,
+-            Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
++            Primitive::PolychromeSprite(sprite) | Primitive::AnimatedImage(sprite, _) => {
++                &sprite.content_mask
++            }
+             Primitive::Surface(surface) => &surface.content_mask,
+             Primitive::NativeView(native_view) => &native_view.content_mask,
+         }
+@@ -1287,6 +1347,79 @@ impl Default for TransformationMatrix {
+     }
+ }
+ 
++/// Which frame of an animated image shows, and since when. The image element
++/// keeps it from one draw to the next, and the window moves it on.
++#[derive(Default)]
++pub(crate) struct ImageClock {
++    pub(crate) frame: Cell<usize>,
++    /// `None` until it plays, and again while it is paused.
++    since: Cell<Option<Instant>>,
++}
++
++impl ImageClock {
++    pub(crate) fn frame(&self, image: &RenderImage) -> usize {
++        self.frame.get().min(image.frame_count().saturating_sub(1))
++    }
++
++    /// Keeps the frame showing, for its whole time once it plays again.
++    pub(crate) fn pause(&self) {
++        self.since.set(None);
++    }
++
++    /// Moves on to the frame due at `now` and returns when the next one is.
++    pub(crate) fn advance(&self, image: &RenderImage, now: Instant) -> Instant {
++        let mut frame = self.frame(image);
++        let mut since = self.since.get().unwrap_or(now);
++        for _ in 0..image.frame_count() {
++            let due = since + frame_delay(image, frame);
++            if now < due {
++                break;
++            }
++            frame = (frame + 1) % image.frame_count();
++            since = due;
++        }
++        let mut due = since + frame_delay(image, frame);
++        if due <= now {
++            // It wasn't shown for longer than all its frames take.
++            since = now;
++            due = now + frame_delay(image, frame);
++        }
++        self.frame.set(frame);
++        self.since.set(Some(since));
++        due
++    }
++}
++
++/// How long a frame shows. One that asks for 10 ms or less gets 100 ms, as in
++/// browsers: such files were made for programs that couldn't go that fast.
++fn frame_delay(image: &RenderImage, frame: usize) -> Duration {
++    let delay = Duration::from(image.delay(frame));
++    if delay <= Duration::from_millis(10) {
++        Duration::from_millis(100)
++    } else {
++        delay
++    }
++}
++
++/// An animated image in a scene, which the window gives its due frame right
++/// before every present, so the scene can be presented again without being
++/// redrawn. All its frames have one size.
++#[derive(Clone)]
++pub(crate) struct ImageAnimation {
++    pub(crate) image: Arc<RenderImage>,
++    pub(crate) clock: Rc<ImageClock>,
++    pub(crate) image_bounds: Bounds<Pixels>,
++    pub(crate) visible_bounds: Bounds<Pixels>,
++    /// The view that painted it.
++    pub(crate) view: Option<EntityId>,
++    /// Where its frame is among the images painted in the window's frame.
++    pub(crate) painted_images_index: usize,
++    /// The part of the atlas it shows.
++    pub(crate) tile: AtlasTile,
++    /// The index of its sprite among the scene's polychrome sprites.
++    pub(crate) sprite_index: Option<usize>,
++}
++
+ #[derive(Copy, Clone, Debug)]
+ #[repr(C)]
+ #[expect(missing_docs)]
+@@ -1626,6 +1759,47 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn an_image_clock_paces_frames_as_browsers_do() {
++        let image = |delays: &[u32]| {
++            RenderImage::new(SmallVec::from_iter(delays.iter().map(|delay| {
++                let delay = image::Delay::from_numer_denom_ms(*delay, 1);
++                image::Frame::from_parts(Default::default(), 0, 0, delay)
++            })))
++        };
++        let start = Instant::now();
++        let ms = Duration::from_millis;
++        let clock = ImageClock::default();
++        let hurried = image(&[0, 10, 11]);
++        for (at, frame, due) in [
++            (0, 0, 100),
++            (99, 0, 100),
++            (100, 1, 200),
++            (205, 2, 211),
++            // Late by two frames, and the pace is kept.
++            (315, 1, 411),
++            // Late by more than all the frames take: it goes on from there.
++            (9_000, 1, 9_100),
++        ] {
++            let next = clock.advance(&hurried, start + ms(at));
++            assert_eq!(
++                (clock.frame(&hurried), next),
++                (frame, start + ms(due)),
++                "at {at} ms"
++            );
++        }
++
++        // A pause doesn't count, and an image with fewer frames has the one shown.
++        clock.pause();
++        let shorter = image(&[50]);
++        assert_eq!(clock.frame(&shorter), 0);
++        assert_eq!(
++            clock.advance(&hurried, start + ms(20_000)),
++            start + ms(20_100)
++        );
++        assert_eq!(clock.frame(&hurried), 1);
++    }
++
+     #[test]
+     fn a_native_view_in_a_layer_is_covered_by_what_the_layer_paints_after_it() {
+         let mut scene = Scene::default();
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 3f315b61746c2116f1ca4a2bd4945f3aa4ad7eb5..d35d1de41233bc11d44c1af5db62a3b266e6ba73 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -30,6 +30,7 @@ use crate::{
+ 
+ use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
+ use crate::interactive::TouchEvent;
++use crate::scene::{ImageAnimation, ImageClock};
+ use anyhow::{Context as _, Result, anyhow};
+ use derive_more::{Deref, DerefMut};
+ use futures::channel::oneshot;
+@@ -1758,6 +1759,9 @@ pub struct Window {
+     is_minimizable: bool,
+     sprite_atlas: Arc<dyn PlatformAtlas>,
+     image_atlas_cache: WindowImageAtlasCache,
++    /// When the next frame of an animated image in the scene is due, and what wakes the window
++    /// then.
++    image_animation_wake: Option<(Instant, Task<()>)>,
+     image_shrinks: crate::assets::ImageShrinks,
+     last_atlas_scale_factor: f32,
+     text_system: Rc<WindowTextSystem>,
+@@ -3003,6 +3007,7 @@ impl Window {
+             is_minimizable,
+             sprite_atlas,
+             image_atlas_cache: WindowImageAtlasCache::new(MAX_INACTIVE_IMAGE_ATLAS_BYTES),
++            image_animation_wake: None,
+             image_shrinks: {
+                 let app = cx.to_async();
+                 crate::assets::ImageShrinks::new(
+@@ -3838,6 +3843,69 @@ impl Window {
+         // Quad animations end, and with the last one the need for frames.
+         self.scene_animation_interval
+             .set(scene.animation_frame_interval());
++        self.advance_image_animations(now, cx);
++    }
++
++    /// Gives each animated image in the scene its frame due at `now`, and wakes the window when the
++    /// next one is due. They stand still while the window isn't active.
++    fn advance_image_animations(&mut self, now: Instant, cx: &App) {
++        if self.rendered_frame.scene.image_animations.is_empty()
++            || !self.active.get()
++            || cx.reduce_motion()
++        {
++            self.image_animation_wake = None;
++            return;
++        }
++        let mut next_due = None::<Instant>;
++        let mut changed = false;
++        for id in 0..self.rendered_frame.scene.image_animations.len() {
++            let animation = self.rendered_frame.scene.image_animations[id].clone();
++            let due = animation.clock.advance(&animation.image, now);
++            next_due = Some(next_due.map_or(due, |next_due| next_due.min(due)));
++            let Some((params, tile)) = self
++                .image_tile(
++                    &animation.image,
++                    animation.clock.frame(&animation.image),
++                    animation.image_bounds,
++                    animation.visible_bounds,
++                    animation.view,
++                )
++                .log_err()
++            else {
++                continue;
++            };
++            self.rendered_frame.scene.show_image_frame(id, tile);
++            let painted = &mut self.rendered_frame.painted_images[animation.painted_images_index];
++            changed |= *painted != params;
++            *painted = params;
++        }
++        if changed {
++            self.image_atlas_cache.finish_frame(
++                self.sprite_atlas.as_ref(),
++                &self.rendered_frame.painted_images,
++            );
++            self.image_shrinks.finish_frame();
++        }
++
++        let Some(due) = next_due else {
++            return;
++        };
++        if (self.image_animation_wake.as_ref()).is_some_and(|(waking_at, _)| *waking_at == due) {
++            return;
++        }
++        let task = self.spawn(cx, async move |cx| {
++            cx.background_executor()
++                .timer(due.saturating_duration_since(now))
++                .await;
++            cx.update(|window, _| {
++                window.image_animation_wake = None;
++                window.needs_present.set(true);
++                window.platform_window.schedule_frame();
++                window.invalidator.wake_platform();
++            })
++            .ok();
++        });
++        self.image_animation_wake = Some((due, task));
+     }
+ 
+     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
+@@ -5409,10 +5477,15 @@ impl Window {
+ 
+         self.text_system
+             .reuse_layouts(range.start.line_layout_index.clone()..range.end.line_layout_index.clone());
++        let replayed_images = self.next_frame.scene.image_animations.len();
+         self.next_frame.scene.replay(
+             range.start.scene_index..range.end.scene_index,
+             &self.rendered_frame.scene,
+         );
++        for animation in &mut self.next_frame.scene.image_animations[replayed_images..] {
++            animation.painted_images_index = new_start.painted_images_index
++                + (animation.painted_images_index - range.start.painted_images_index);
++        }
+         self.next_frame.painted_images.extend_from_slice(
+             &self.rendered_frame.painted_images
+                 [range.start.painted_images_index..range.end.painted_images_index],
+@@ -6495,6 +6568,51 @@ impl Window {
+         data: Arc<RenderImage>,
+         frame_index: usize,
+         grayscale: bool,
++    ) -> Result<()> {
++        self.paint_image_frame(
++            bounds,
++            image_bounds,
++            corner_radii,
++            data,
++            frame_index,
++            grayscale,
++            None,
++        )
++    }
++
++    /// Paints an animated image like [`Self::paint_image`] and keeps it playing, without anything
++    /// being drawn again: `clock` says which frame shows, and the window moves it on.
++    pub(crate) fn paint_animated_image(
++        &mut self,
++        bounds: Bounds<Pixels>,
++        image_bounds: Bounds<Pixels>,
++        corner_radii: Corners<Pixels>,
++        data: Arc<RenderImage>,
++        clock: Rc<ImageClock>,
++        grayscale: bool,
++    ) -> Result<()> {
++        let frame_index = clock.frame(&data);
++        self.paint_image_frame(
++            bounds,
++            image_bounds,
++            corner_radii,
++            data,
++            frame_index,
++            grayscale,
++            Some(clock),
++        )
++    }
++
++    #[expect(clippy::too_many_arguments)]
++    fn paint_image_frame(
++        &mut self,
++        bounds: Bounds<Pixels>,
++        image_bounds: Bounds<Pixels>,
++        corner_radii: Corners<Pixels>,
++        data: Arc<RenderImage>,
++        frame_index: usize,
++        grayscale: bool,
++        clock: Option<Rc<ImageClock>>,
+     ) -> Result<()> {
+         self.invalidator.debug_assert_paint();
+ 
+@@ -6506,6 +6624,57 @@ impl Window {
+             return Ok(());
+         }
+ 
++        let view = self.rendered_entity_stack.last().copied();
++        let (params, tile) =
++            self.image_tile(&data, frame_index, image_bounds, visible_bounds, view)?;
++        let painted_images_index = self.next_frame.painted_images.len();
++        self.next_frame.painted_images.push(params);
++
++        let content_mask = self.snapped_content_mask();
++        let corner_radii = corner_radii
++            .clamp_radii_for_quad_size(visible_bounds.size)
++            .scale(self.scale_factor());
++        let opacity = self.element_opacity();
++
++        let sprite = PolychromeSprite {
++            order: 0,
++            pad: 0,
++            grayscale: grayscale.into(),
++            bounds: self.snap_bounds(visible_bounds),
++            content_mask,
++            corner_radii,
++            tile,
++            opacity,
++        };
++        match clock {
++            Some(clock) => self.next_frame.scene.insert_animated_image(
++                sprite,
++                ImageAnimation {
++                    image: data,
++                    clock,
++                    image_bounds,
++                    visible_bounds,
++                    view,
++                    painted_images_index,
++                    tile,
++                    sprite_index: None,
++                },
++            ),
++            None => self.next_frame.scene.insert_primitive(sprite),
++        }
++        Ok(())
++    }
++
++    /// The part of the atlas that shows a frame of `data` drawn over `image_bounds` in `view`, cut
++    /// to `visible_bounds`. The frame is stored there if it isn't yet.
++    fn image_tile(
++        &mut self,
++        data: &Arc<RenderImage>,
++        frame_index: usize,
++        image_bounds: Bounds<Pixels>,
++        visible_bounds: Bounds<Pixels>,
++        view: Option<EntityId>,
++    ) -> Result<(RenderImageParams, AtlasTile)> {
+         // An image drawn much smaller than its source is shrunk to about the drawn size first, as
+         // the renderers would otherwise sample only some of its pixels.
+         let source_size = data.size(frame_index);
+@@ -6520,9 +6689,12 @@ impl Window {
+                     .map(|pixels| pixels.as_f32() * scale_factor),
+             ),
+         };
+-        // A large picture shrunk to a new size draws the size it has until the shrink is done.
++        // A large picture shrunk to a new size draws the size it has until the shrink is done and
++        // `view` draws again.
+         if params.size != source_size
+-            && let Some(stand_in) = self.shrink_off_frame(&data, frame_index, source_size, params)?
++            && let Some(view) = view
++            && let Some(stand_in) =
++                self.shrink_off_frame(data, frame_index, source_size, params, view)?
+         {
+             params.size = stand_in;
+         }
+@@ -6559,11 +6731,8 @@ impl Window {
+             tile_bytes
+         };
+ 
+-        self.next_frame.painted_images.push(params);
+         self.image_atlas_cache
+-            .record_painted(&data, params, tile.texture_id, frame_bytes);
+-
+-        let visible_bounds_snapped = self.snap_bounds(visible_bounds);
++            .record_painted(data, params, tile.texture_id, frame_bytes);
+ 
+         let sub_tile = if visible_bounds == image_bounds {
+             tile
+@@ -6604,24 +6773,7 @@ impl Window {
+                 ..tile
+             }
+         };
+-
+-        let content_mask = self.snapped_content_mask();
+-        let corner_radii = corner_radii
+-            .clamp_radii_for_quad_size(visible_bounds.size)
+-            .scale(self.scale_factor());
+-        let opacity = self.element_opacity();
+-
+-        self.next_frame.scene.insert_primitive(PolychromeSprite {
+-            order: 0,
+-            pad: 0,
+-            grayscale: grayscale.into(),
+-            bounds: visible_bounds_snapped,
+-            content_mask,
+-            corner_radii,
+-            tile: sub_tile,
+-            opacity,
+-        });
+-        Ok(())
++        Ok((params, sub_tile))
+     }
+ 
+     /// For a picture to be drawn at `params.size`, shrunk from `source`: when that shrink would
+@@ -6636,6 +6788,7 @@ impl Window {
+         frame_index: usize,
+         source: Size<DevicePixels>,
+         params: RenderImageParams,
++        view: EntityId,
+     ) -> Result<Option<Size<DevicePixels>>> {
+         let picture = (data.id, frame_index);
+         let size = params.size;
+@@ -6650,8 +6803,8 @@ impl Window {
+                     self.sprite_atlas.remove(&key);
+                     self.store_shrunk(key, size, bytes)?;
+                 } else {
+-                    let view = self.current_view();
+-                    self.image_shrinks.request(picture, data, source, size, view);
++                    self.image_shrinks
++                        .request(picture, data, source, size, view);
+                 }
+             }
+             return Ok(None);
+@@ -6664,7 +6817,6 @@ impl Window {
+         if pixels <= crate::assets::SHRINK_IN_FRAME_PIXELS {
+             return Ok(None);
+         }
+-        let view = self.current_view();
+         for stand_in in self.image_shrinks.stand_ins(picture, size) {
+             let stand_in_key = AtlasKey::from(RenderImageParams {
+                 size: stand_in,
+@@ -6754,6 +6906,18 @@ impl Window {
+         self.sprite_atlas.contains(key)
+     }
+ 
++    #[cfg(test)]
++    pub(crate) fn clear_atlas(&self) {
++        self.sprite_atlas.remove_where(&mut |_| true);
++    }
++
++    #[cfg(test)]
++    pub(crate) fn atlas_tile(&self, key: AtlasKey) -> Option<AtlasTile> {
++        self.sprite_atlas
++            .get_or_insert_with(key, &mut || Ok(None))
++            .unwrap()
++    }
++
+     #[cfg(any(test, feature = "test-support"))]
+     #[expect(missing_docs)]
+     pub fn has_image_frame_atlas_entry(&self, image_id: ImageId, frame_index: usize) -> bool {
