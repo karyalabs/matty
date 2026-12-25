@@ -181,6 +181,22 @@ bool changeChannel({
   header: header,
 );
 
+/// Changes the banner at a channel's top. False when the open account is not
+/// the one with the key `account`.
+bool changeBanner({
+  required String account,
+  required String channelId,
+  required BannerSettings banner,
+}) => RustLib.instance.api.crateApiActionsChangeBanner(
+  account: account,
+  channelId: channelId,
+  banner: banner,
+);
+
+/// How a banner would look.
+AdminNote? bannerPreview({required String text, required int color}) =>
+    RustLib.instance.api.crateApiActionsBannerPreview(text: text, color: color);
+
 /// Archives a channel: nobody can write in it any more, and it leaves
 /// everyone's list.
 Future<void> archiveChannel({required String channelId}) =>

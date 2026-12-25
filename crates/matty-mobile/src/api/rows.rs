@@ -882,6 +882,8 @@ pub struct ChannelRow {
 pub struct ChannelAbout {
     /// What its admins put at its top.
     pub banner: Option<AdminNote>,
+    /// Its banner as saved, shown or not. None when the user may not change it.
+    pub banner_settings: Option<BannerSettings>,
     /// Its header as written, or empty.
     pub header: String,
     /// The header to show.
@@ -1534,6 +1536,17 @@ pub struct OwnEmoji {
     pub name: String,
     /// The user may delete it: they added it, or they run the server.
     pub can_delete: bool,
+}
+
+/// A channel's banner, to change it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BannerSettings {
+    /// It is shown.
+    pub enabled: bool,
+    /// What it says, in Markdown.
+    pub text: String,
+    /// What is behind it, as `0xRRGGBB`.
+    pub color: u32,
 }
 
 /// A line that stands out at the top of a screen.
