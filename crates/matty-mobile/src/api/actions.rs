@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use flutter_rust_bridge::frb;
-use matty_sync::{Command, ImageSize, Listing, Request};
+use matty_sync::{Command, ImageSize, Request};
 
 use super::rows::{ChannelRow, CoreEvent, EmojiChoice};
 use crate::frb_generated::StreamSink;
@@ -89,7 +89,9 @@ pub fn search(terms: String, page: u32, utc_offset: i32) {
 
 /// Loads the messages the user saved, which arrive as `CoreEvent::Saved`.
 pub fn load_saved() {
-    session::send(Command::LoadListing(Listing::Saved));
+    if let Some(session) = session::current() {
+        session.load_saved();
+    }
 }
 
 /// Loads the open team's channels, which arrive as `CoreEvent::Directory`.
