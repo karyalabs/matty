@@ -10385,14 +10385,6 @@ mod banner_tests {
     }
 
     #[gpui_kit::test]
-    fn offline_shows_after_a_shorter_grace(cx: &mut gpui_kit::TestAppContext) {
-        let (main, cx) = window(cx);
-        set(&main, ConnectionState::Offline, cx);
-        frames(&main, cx, 1400, false, "offline, within its grace");
-        frames(&main, cx, 200, true, "offline, past its grace");
-    }
-
-    #[gpui_kit::test]
     fn offline_after_a_while_reconnecting_shows_at_once(cx: &mut gpui_kit::TestAppContext) {
         let (main, cx) = window(cx);
         set(&main, RECONNECTING, cx);

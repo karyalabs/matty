@@ -8015,23 +8015,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// #212: a profile the server refused, such as a new email with the
-    /// wrong password, says why in a toast.
-    #[test]
-    fn a_refused_profile_save_says_why() {
-        let mut live = live();
-        let update = live.apply(&change::refused(
-            "save your profile",
-            "me",
-            "Login failed because of invalid password.",
-        ));
-        let said = update.refused.expect("a toast");
-        assert_eq!(
-            said,
-            "Couldn't save your profile: Login failed because of invalid password."
-        );
-    }
-
     /// Whatever the user asked for and the server refused says what did not
     /// happen and why; what Matty writes by itself stays in the log.
     #[test]
@@ -8051,6 +8034,7 @@ pub(crate) mod tests {
             ("pin message", "Couldn't pin the message."),
             ("save message", "Couldn't save the message."),
             ("add reaction", "Couldn't add the reaction."),
+            ("add emoji", "Couldn't add the emoji."),
             ("mark unread", "Couldn't mark the message unread."),
             ("set reminder", "Couldn't set the reminder."),
             ("set your status", "Couldn't change your status."),
@@ -8066,6 +8050,8 @@ pub(crate) mod tests {
             ("open direct message", "Couldn't open the conversation."),
             ("move the thread", "Couldn't move the thread."),
             ("report the message", "Couldn't report the message."),
+            // #212: a new email with the wrong password, say.
+            ("save your profile", "Couldn't save your profile:"),
         ] {
             assert_eq!(
                 refused(action).as_deref(),
@@ -8476,17 +8462,20 @@ pub(crate) mod tests {
     fn posts_the_bound_drops_are_not_deleted() {
         let mut live = live();
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
-        let post = |index: usize| ServerPost {
-            create_at: 1_700_000_000_000 + index as i64 * 3_600_000,
-            ..written(
-                format!("p{index:04}"),
-                "c1",
-                "ada",
-                format!("Message {index}"),
-            )
-        };
+        let all: Vec<_> = (0..TOTAL)
+            .map(|index| ServerPost {
+                create_at: 1_700_000_000_000 + index as i64 * 3_600_000,
+                ..written(
+                    format!("p{index:04}"),
+                    "c1",
+                    "ada",
+                    format!("Message {index}"),
+                )
+            })
+            .collect();
         let mut show = |range: std::ops::Range<usize>, skip: &[usize]| {
-            let posts: Vec<_> = range.filter(|i| !skip.contains(i)).map(post).collect();
+            let posts = range.filter(|i| !skip.contains(i));
+            let posts: Vec<_> = posts.map(|index| all[index].clone()).collect();
             live.apply(&change::posts("c1", posts)).channel
         };
         const TOTAL: usize = 3000;

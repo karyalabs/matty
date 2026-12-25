@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Why something is in Activity.
 enum ActivityKind {
@@ -203,6 +203,72 @@ class CardField {
           text == other.text;
 }
 
+/// More about an open channel, and what the user may do in it.
+class ChannelAbout {
+  /// Its header as written, or empty.
+  final String header;
+
+  /// The header to show.
+  final List<RichBlock> headerBlocks;
+
+  /// How many messages are pinned in it.
+  final int pinned;
+
+  /// The user may write in it.
+  final bool canPost;
+
+  /// The user may change its name, purpose and header.
+  final bool canEdit;
+
+  /// The user may add people.
+  final bool canAdd;
+
+  /// The user may remove people.
+  final bool canRemove;
+
+  /// The user may archive it.
+  final bool canArchive;
+
+  const ChannelAbout({
+    required this.header,
+    required this.headerBlocks,
+    required this.pinned,
+    required this.canPost,
+    required this.canEdit,
+    required this.canAdd,
+    required this.canRemove,
+    required this.canArchive,
+  });
+
+  static Future<ChannelAbout> default_() =>
+      RustLib.instance.api.crateApiRowsChannelAboutDefault();
+
+  @override
+  int get hashCode =>
+      header.hashCode ^
+      headerBlocks.hashCode ^
+      pinned.hashCode ^
+      canPost.hashCode ^
+      canEdit.hashCode ^
+      canAdd.hashCode ^
+      canRemove.hashCode ^
+      canArchive.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChannelAbout &&
+          runtimeType == other.runtimeType &&
+          header == other.header &&
+          headerBlocks == other.headerBlocks &&
+          pinned == other.pinned &&
+          canPost == other.canPost &&
+          canEdit == other.canEdit &&
+          canAdd == other.canAdd &&
+          canRemove == other.canRemove &&
+          canArchive == other.canArchive;
+}
+
 /// What a channel is.
 enum ChannelKind {
   /// Anyone in the team can join.
@@ -386,6 +452,24 @@ enum ClearAfter {
 @freezed
 sealed class CoreEvent with _$CoreEvent {
   const CoreEvent._();
+
+  /// More about an open channel.
+  const factory CoreEvent.about({
+    /// The channel.
+    required String channelId,
+
+    /// What there is to know.
+    required ChannelAbout about,
+  }) = CoreEvent_About;
+
+  /// A channel's pinned messages, newest first.
+  const factory CoreEvent.pinned({
+    /// The channel.
+    required String channelId,
+
+    /// The messages.
+    required List<ActivityRow> rows,
+  }) = CoreEvent_Pinned;
 
   /// The signed-in user, their teams, and the channels of the open team.
   const factory CoreEvent.home({

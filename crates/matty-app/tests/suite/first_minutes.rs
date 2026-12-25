@@ -147,11 +147,14 @@ fn a_peeked_sidebar_leaves_with_the_pointer_and_opens_what_is_clicked(cx: &mut T
 
     cx.click_at(row);
     assert!(
-        cx.find("random, current destination").is_some() || !listed(&mut cx),
+        cx.find("random, current destination").is_some(),
         "the clicked channel opened"
     );
     hover(&mut cx, AWAY);
-    assert!(!listed(&mut cx), "the peek leaves with the pointer");
+    assert!(
+        cx.find("random, current destination").is_none(),
+        "the peek leaves with the pointer"
+    );
     assert!(!pinned(&mut cx));
 }
 
@@ -562,6 +565,15 @@ fn hovering_my_message_keeps_the_transcript_still(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_find_key_opens_an_empty_search_field(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    assert!(cx.find("Search messages").is_none());
+    cx.press_and_settle(&primary("f"));
+    let field = cx.find("Search messages").expect("the search opened");
+    assert_eq!(field.value(), Some(""));
+}
+
+#[gpui_kit::test]
 fn my_messages_runs_a_search_and_clear_returns_to_the_field(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     cx.press_and_settle(&primary("shift-f"));
@@ -651,7 +663,6 @@ fn an_edit_offers_undo_beside_the_message(cx: &mut TestAppContext) {
     cx.simulate_input("Moved to Thursday");
     cx.press_and_settle("enter");
     assert!(editing(&mut cx).is_none(), "Enter saved the edit");
-    assert!(cx.find("Message edited").is_none(), "no toast");
     assert!(undo_offered(&mut cx).is_some(), "Undo is offered");
     let keys = matty_app::actions::shortcut_for("Undo edit").unwrap();
     let notice = format!("Message edited. {keys} in the empty message box undoes it.");

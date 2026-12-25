@@ -42,6 +42,17 @@ all of GPUI (or of SQLite and TLS) again. Add a file there and name it in
 the value belongs to the test's thread, so tests with different previews run
 side by side.
 
+A test earns its place by failing when Matty's own code breaks. Leave out
+one that can only repeat a constant, a derived trait, or what a library
+does, and one whose expected value comes from the code under test. Wait for
+the thing you expect (`until`, `wait_for!`, the test clock) instead of
+sleeping, and give a test that measures time a budget many times the normal
+run, because CI shares its machines.
+
+Pictures are decoded in tests too, so the crates that do it are built
+optimized in `[profile.dev.package]`. Without that, decoding was most of the
+time it took to open a window in a test.
+
 ## New worktrees and clean builds
 
 [kache](https://github.com/kunobi-ninja/kache), a compiler cache, builds

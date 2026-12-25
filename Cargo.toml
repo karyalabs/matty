@@ -157,6 +157,12 @@ memchr = { opt-level = 1 }
 regex-automata = { opt-level = 1 }
 fluent-bundle = { opt-level = 1 }
 fluent-syntax = { opt-level = 1 }
+# Every window test decodes the pictures in the preview's messages.
+image = { opt-level = 1 }
+png = { opt-level = 1 }
+fdeflate = { opt-level = 1 }
+simd-adler32 = { opt-level = 1 }
+crc32fast = { opt-level = 1 }
 harfrust = { opt-level = 3 }
 cosmic-text = { opt-level = 3 }
 
