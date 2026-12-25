@@ -1,6 +1,7 @@
 //! What the app draws. Everything is ready to show: names are resolved,
 //! Markdown is parsed, and emoji are characters.
 
+use super::commands::CommandRow;
 use super::integrations::{CardAction, Choice, Form, FormProblem};
 
 /// Something changed on screen. Each event replaces what the last one of its
@@ -153,6 +154,29 @@ pub enum CoreEvent {
         typed: String,
         /// The choices.
         choices: Vec<Choice>,
+    },
+    /// The commands for what is in a box, now that the server has added its
+    /// own.
+    Commands {
+        /// The channel.
+        channel_id: String,
+        /// The thread, or empty.
+        root_id: String,
+        /// What was in the box.
+        text: String,
+        /// The commands.
+        rows: Vec<CommandRow>,
+    },
+    /// The server ran a command, or did not.
+    CommandRan {
+        /// The channel.
+        channel_id: String,
+        /// The thread, or empty.
+        root_id: String,
+        /// Why not, in the server's words.
+        problem: Option<String>,
+        /// A link to follow now, or empty.
+        goto: String,
     },
     /// What `search` found.
     Found {
@@ -1098,7 +1122,10 @@ pub enum Preview {
 #[derive(Clone, Debug)]
 pub enum LinkStep {
     /// Open it outside Matty.
-    Outside,
+    Outside {
+        /// Ask first: it is no web page, so it may start another app.
+        ask: bool,
+    },
     /// Search for a hashtag.
     Search {
         /// What to search for.
