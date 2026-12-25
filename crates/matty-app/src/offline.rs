@@ -78,6 +78,8 @@ pub fn refusal(action: &str) -> Option<SharedString> {
         "save your profile" | "save your profile attributes" => t!("offline-save-your-profile"),
         "change your picture" => t!("offline-change-your-picture"),
         "remove your picture" => t!("offline-remove-your-picture"),
+        "send a test notification" => t!("offline-test-notification"),
+        "answer the terms of service" => t!("offline-answer-terms"),
         _ => return None,
     })
 }
@@ -136,8 +138,9 @@ pub fn refused_toast(text: SharedString, unsaved: Option<SharedString>) -> Notic
     }
 }
 
-/// Moving a thread and reporting a message say they are done before the
-/// server answers; a refusal takes that toast back.
+/// Moving a thread, reporting a message and adding someone to a channel
+/// say they are done before the server answers; a refusal takes that toast
+/// back.
 pub fn take_back(
     change: &matty_sync::ChangeSet,
     toasts: &Entity<crate::ui::toast::ToastState>,
@@ -149,6 +152,7 @@ pub fn take_back(
     let id = match failure.action().unwrap_or_default() {
         "move the thread" => "move-thread", // i18n-ignore: an action key
         "report the message" => "flag",     // i18n-ignore: an action key
+        "add members" => "add-to-channel",  // i18n-ignore: an action key
         _ => return,
     };
     toasts.update(cx, |toasts, cx| toasts.dismiss(&id.into(), cx));

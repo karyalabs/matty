@@ -419,6 +419,7 @@ impl InteractiveDialogView {
                     shown.submitting && number.is_none_or(|number| number == shown.number)
                 }) {
                     shown.submitting = false;
+                    shown.refreshing = false;
                     shown.error = Some(error);
                     cx.notify();
                 }
@@ -616,7 +617,7 @@ impl InteractiveDialogView {
         cx.notify();
     }
 
-    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancelled(cx);
         self.handle.close(window, cx);
     }
@@ -1374,6 +1375,53 @@ mod tests {
             assert_eq!(shown.request.url, "https://hook.example.com/submit");
         });
         assert_eq!(sent.borrow().len(), 2);
+    }
+
+    /// A refresh that failed is over: the form still submits and closes.
+    #[gpui_kit::test]
+    fn a_form_submits_after_a_failed_refresh(cx: &mut gpui_kit::TestAppContext) {
+        let request = Arc::new(OpenDialogRequest {
+            trigger_id: String::new(),
+            url: "https://hook.example.com/submit".into(),
+            dialog: matty_api::models::Dialog {
+                callback_id: "plan".into(),
+                source_url: "https://hook.example.com/form".into(),
+                elements: vec![DialogElement {
+                    name: "kind".into(),
+                    display_name: "Kind".into(),
+                    kind: "radio".into(),
+                    options: vec![matty_api::models::PostActionOption {
+                        text: "bug".into(),
+                        value: "bug".into(),
+                    }],
+                    refresh: true,
+                    ..DialogElement::default()
+                }],
+                ..Default::default()
+            },
+        });
+        let (dialog, sent, mut cx) = open(request, cx);
+        cx.update(|window, cx| {
+            dialog.update(cx, |dialog, cx| {
+                dialog.set_choice("kind", Some("bug".into()), cx);
+                let number = dialog.shown.as_ref().unwrap().number;
+                let failed = DialogChange::Failed {
+                    number: Some(number),
+                    error: "Bad gateway".into(),
+                };
+                dialog.apply(failed, true, MenuSources::default, window, cx);
+                dialog.submit(cx);
+                let taken = DialogChange::Answered {
+                    number,
+                    cancelled: false,
+                    answer: SubmitDialogResponse::default(),
+                };
+                dialog.apply(taken, true, MenuSources::default, window, cx);
+                assert!(!dialog.is_open());
+            })
+        });
+        let refreshes: Vec<bool> = sent.borrow().iter().map(|sent| sent.refresh).collect();
+        assert_eq!(refreshes, [true, false]);
     }
 
     /// Cancel tells an integration that asked to hear.

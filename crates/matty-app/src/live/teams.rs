@@ -155,6 +155,11 @@ impl Live {
         self.view.ready = Some(channel_id);
     }
 
+    /// Whether one of the teams' sidebars has the category `id`.
+    pub fn has_category(&self, id: &str) -> bool {
+        self.sidebar_sections().any(|section| section.id == id)
+    }
+
     /// Whether the user is on `team_id`.
     pub fn on_team(&self, team_id: &str) -> bool {
         self.teams.iter().any(|team| team.id == team_id)

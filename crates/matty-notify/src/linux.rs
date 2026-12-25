@@ -231,8 +231,8 @@ fn run(commands: Receiver<Command>, clicked: Sender<Clicked>) {
         let mut session: Option<Session> = None;
         let mut shown = Shown::new();
         let mut style = SoundStyle::System;
-        // Whether the service plays sounds, asked until it answers.
-        let mut service_sounds: Option<bool> = None;
+        // What the service can do, asked until it answers.
+        let mut service: Option<Vec<String>> = None;
         loop {
             let command = match next(&commands, &mut session).await {
                 Next::Command(command) => command,
@@ -256,14 +256,21 @@ fn run(commands: Receiver<Command>, clicked: Sender<Clicked>) {
                     let Some(connection) = connect(&mut session).await else {
                         continue;
                     };
+                    if service.is_none() {
+                        service = capabilities(connection).await;
+                    }
+                    let can = |name: &str| {
+                        let known = service.as_ref();
+                        known.map(|names| names.iter().any(|known| known == name))
+                    };
                     let mut file = None;
-                    if let (SoundStyle::Mattermost, Some(sound)) = (style, notification.sound) {
-                        if service_sounds.is_none() {
-                            service_sounds = plays_sounds(connection).await;
-                        }
-                        if service_sounds == Some(true) {
-                            file = written(sound);
-                        }
+                    if let (SoundStyle::Mattermost, Some(sound)) = (style, notification.sound)
+                        && can("sound") == Some(true)
+                    {
+                        file = written(sound);
+                    }
+                    if can("body-markup") != Some(false) {
+                        notification.body = escape(&notification.body);
                     }
                     if let Some(id) = show(connection, &notification, file.as_deref()).await {
                         shown.insert(id, Clicked::from(&notification));
@@ -326,9 +333,10 @@ async fn listen() -> zbus::Result<Session> {
     })
 }
 
-/// Whether the notification service plays the sounds notifications ask
-/// for: the spec's `sound` capability. `None` when it cannot be asked.
-async fn plays_sounds(session: &zbus::Connection) -> Option<bool> {
+/// What the notification service can do, by the spec's names: `sound`
+/// plays the sounds notifications ask for, and `body-markup` reads tags in
+/// their text. `None` when it cannot be asked.
+async fn capabilities(session: &zbus::Connection) -> Option<Vec<String>> {
     session
         .call_method(
             Some(SERVICE),
@@ -340,11 +348,11 @@ async fn plays_sounds(session: &zbus::Connection) -> Option<bool> {
         .await
         .map_err(|error| tracing::debug!(%error, "no capabilities"))
         .ok()
-        .and_then(|reply| reply.body().deserialize::<Vec<String>>().ok())
-        .map(|capabilities| capabilities.iter().any(|name| name == "sound"))
+        .and_then(|reply| reply.body().deserialize().ok())
 }
 
-/// Posts `notification` and returns the id the service gave it.
+/// Posts `notification`, its body as the service reads it, and returns the
+/// id the service gave it.
 async fn show(
     session: &zbus::Connection,
     notification: &Notification,
@@ -361,7 +369,7 @@ async fn show(
                 0_u32,         // Replaces no other.
                 DESKTOP_ENTRY, // The icon.
                 notification.title.as_str(),
-                escape(&notification.body),
+                notification.body.as_str(),
                 &[OPEN, "Open"][..],
                 hints(notification, file),
                 -1_i32, // For as long as the service likes.

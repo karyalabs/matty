@@ -418,7 +418,8 @@ impl Render for UserGroupsView {
 
 /// Words `@name` can't be: they already mention the channel.
 const RESERVED: [&str; 3] = ["all", "channel", "here"];
-/// The server's limit on a group's name and `@name`.
+/// The server's limit on a group's `@name`, which the web app puts on its
+/// name too.
 const MAX_NAME: usize = 64;
 
 /// A group's `@name` from its name: lowercase, with a dash for each run of
