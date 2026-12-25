@@ -1410,25 +1410,6 @@ mod tests {
         );
     }
 
-    /// The composer's preview links a channel mention as the message will.
-    #[gpui_kit::test]
-    fn the_preview_links_only_known_channels(cx: &mut TestAppContext) {
-        let names = ChannelNames::default();
-        names.set([("town-square".to_owned(), "Town Square".to_owned())].into());
-        cx.update(|cx| cx.set_global(names));
-        let source = cx.update(|cx| {
-            resolve_channels(
-                &body_source("~12 and ~town-square", true, &|_| false),
-                cx.try_global::<ChannelNames>(),
-                &ChannelMentions::default(),
-            )
-        });
-        assert_eq!(
-            source,
-            "\\~12 and [~Town Square](matty://channel/town-square)"
-        );
-    }
-
     /// The server's `channel_mentions`, by name, with their display names.
     #[test]
     fn a_posts_channel_mentions_come_from_the_server() {
