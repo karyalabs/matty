@@ -179,9 +179,24 @@ fn an_older_copy_of_a_post_does_not_undo_an_edit_or_a_delete() {
     assert_eq!((stored.message.as_str(), stored.update_at), ("edited", 20));
     assert_eq!(stored.metadata.reactions.len(), 1);
 
-    posts::mark_deleted(conn, "p", 30).unwrap();
-    posts::insert_posts(conn, &[sent]).unwrap();
-    assert_eq!(posts::post(conn, "p").unwrap().unwrap().delete_at, 30);
+    // `post_deleted` does not always say when.
+    for (id, at, deleted) in [("dated", 30, 30), ("undated", 0, 1)] {
+        let live = Post {
+            update_at: 10,
+            ..post(id, "c", 10)
+        };
+        posts::insert_posts(conn, std::slice::from_ref(&live)).unwrap();
+        posts::mark_deleted(conn, id, at).unwrap();
+        posts::insert_posts(conn, std::slice::from_ref(&live)).unwrap();
+        assert_eq!(posts::post(conn, id).unwrap().unwrap().delete_at, deleted);
+        // A newer one does.
+        let kept = Post {
+            update_at: 40,
+            ..live
+        };
+        posts::insert_posts(conn, &[kept]).unwrap();
+        assert_eq!(posts::post(conn, id).unwrap().unwrap().delete_at, 0);
+    }
 }
 
 #[test]

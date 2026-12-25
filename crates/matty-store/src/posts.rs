@@ -70,7 +70,11 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
              is_following = COALESCE(excluded.is_following, is_following)
          -- An older answer that arrives late does not undo an edit or a
          -- delete. One not sent yet has this computer's time, not the server's.
-         WHERE excluded.update_at >= MAX(posts.update_at, posts.delete_at)
+         -- The server does not always say when it deleted a post, so one at
+         -- the same version does not bring it back.
+         WHERE excluded.update_at > MAX(posts.update_at, posts.delete_at)
+             OR (excluded.update_at = MAX(posts.update_at, posts.delete_at)
+                 AND (posts.delete_at = 0 OR excluded.delete_at != 0))
              OR posts.id = posts.pending_post_id",
     )?;
     let now = now_ms();
