@@ -2,14 +2,13 @@
 //! desktop app's (`matty-app/src/login.rs` and `live.rs`), without its AD/LDAP
 //! choice: where a server has both kinds of account, it tries both.
 
-use matty_api::models::User;
+use matty_api::models::{NameFormat, User, display_name_as};
 use matty_api::{
     ApiError, Client, Credentials, ProbeError, PushDevice, ServerCapabilities, SignedIn,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::api::account::{AccountInfo, BrowserChoice, BrowserStart, ServerInfo, SignInAnswer};
-use crate::session::display_name;
 
 /// The scheme the server's page hands a browser sign-in back with.
 const SCHEME: &str = "mattermost";
@@ -310,7 +309,7 @@ fn saved(server: &ServerInfo, user: &User, token: &str) -> String {
         server: server.url.clone(),
         user_id: user.id.clone(),
         username: user.username.clone(),
-        name: display_name(user),
+        name: display_name_as(user, NameFormat::default()),
         token: token.to_owned(),
     };
     serde_json::to_string(&account).expect("text always becomes JSON")

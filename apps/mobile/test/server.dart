@@ -114,6 +114,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'username': id,
     'first_name': _users[id]!.$1,
     'last_name': _users[id]!.$2,
+    'nickname': nicknames[id] ?? '',
     'email': '$id@example.com',
     'roles': 'system_user${id == 'ada' && hasTokens ? ' system_user_access_token' : ''}',
     'mfa_active': id == 'ada' && mfaOn,
@@ -124,6 +125,13 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'last_picture_update': ?_pictures[id]?.$1,
     if (id == 'ada') ...{'auth_service': directory ? 'ldap' : '', ..._profile},
   };
+
+  /// What people like to be called.
+  final nicknames = <String, String>{};
+
+  /// How names read, as Ada chose it, or else as the server has it.
+  String? nameFormat;
+  String namesHere = '';
 
   /// Ada signs in with the company's directory, which has everything of her
   /// profile but the nickname.
@@ -310,6 +318,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   void type(String user, String channel, {String root = ''}) =>
       _tell('typing', {'user_id': user, 'parent_id': root}, channel);
 
+  /// The id of the message that came last.
+  String get last => _posts.last['id']! as String;
+
   /// Someone else sends a message, perhaps with a file, or in a thread, or
   /// with what the server read from its link in [embeds] and [images], or for
   /// the people in [mentions].
@@ -328,7 +339,14 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     final id = 'said${_posts.length}';
     final post = _post(id, user, channel, text, at ?? DateTime.now(), root: root);
     post['metadata'] = {'embeds': embeds, 'images': images};
-    if (cards.isNotEmpty) post['props'] = {'attachments': cards};
+    post['props'] = {
+      if (cards.isNotEmpty) 'attachments': cards,
+      // Those the server found, also when Ada is not in them.
+      'channel_mentions': {
+        for (final MapEntry(key: id, value: (_, name)) in {..._channels, ..._others}.entries)
+          if (text.contains('~$id')) id: {'display_name': name},
+      },
+    };
     if (file != null) {
       final fileId = 'file${_files.length}';
       _files[fileId] = file;
@@ -398,7 +416,13 @@ class FakeServer._(final HttpServer _http, final bool _log) {
 
   Map<String, Object?> _list(Iterable<Map<String, Object?>> posts) => {
     'order': [for (final post in _byTime(posts).reversed) post['id']],
-    'posts': {for (final post in posts) post['id']: post},
+    'posts': {
+      for (final post in posts)
+        post['id']: {
+          ...post,
+          'reply_count': _posts.where((other) => other['root_id'] == post['id']).length,
+        },
+    },
     'next_post_id': '',
     'prev_post_id': '',
   };
@@ -609,6 +633,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'EnableUserAccessTokens': '$hasTokens',
           'EnableSignUpWithGitLab': 'true',
           'CollapsedThreads': 'default_on',
+          'TeammateNameDisplay': namesHere,
           'EnableLinkPreviews': 'true',
           'SiteName': 'Example',
           'PasswordMinimumLength': '10',
@@ -704,6 +729,13 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         200,
         [
           {'user_id': 'ada', 'category': 'direct_channel_show', 'name': 'cyd', 'value': 'true'},
+          if (nameFormat case final format?)
+            {
+              'user_id': 'ada',
+              'category': 'display_settings',
+              'name': 'name_format',
+              'value': format,
+            },
         ],
       ),
       ('GET', ['users', 'me', 'teams']) => (
@@ -803,10 +835,18 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('GET', ['users', 'me', 'channels', final id, 'posts', 'unread']) when id == broken =>
         refused(501, 'none', 'Not now.'),
       ('GET', ['users', 'me', 'channels', final id, 'posts', 'unread']) ||
-      (
-        'GET',
-        ['channels', final id, 'posts'],
-      ) => (200, _page(_posts.where((post) => post['channel_id'] == id), request.uri)),
+      ('GET', ['channels', final id, 'posts']) => (
+        200,
+        _page(
+          _posts.where(
+            (post) =>
+                post['channel_id'] == id &&
+                (post['root_id'] == '' ||
+                    request.uri.queryParameters['collapsedThreads'] != 'true'),
+          ),
+          request.uri,
+        ),
+      ),
       ('GET', ['posts', final id]) when _posts.any((post) => post['id'] == id) => (
         200,
         _posts.firstWhere((post) => post['id'] == id),
@@ -963,6 +1003,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         return (200, _channel(id));
       }(),
       ('GET', ['channels', final id, 'pinned']) => (200, _list(_pinned(id))),
+      ('GET', ['posts', final id, 'thread'])
+          when !refusesReplies && _posts.any((post) => post['id'] == id) =>
+        (200, _replies(id, request.uri.queryParameters)),
       ('POST', ['posts', final id, 'pin']) => () {
         _change(id, 'post_edited', {'is_pinned': true});
         return (200, done);
@@ -1067,6 +1110,23 @@ class FakeServer._(final HttpServer _http, final bool _log) {
               'post': _post('followed$n', 'bea', 'town', 'Thread number $n', at),
             },
       ],
+    };
+  }
+
+  /// Whether it refuses to list the replies in a thread.
+  bool refusesReplies = false;
+
+  /// A thread's first message, and the page of replies before the one asked
+  /// for, or its newest.
+  Map<String, Object?> _replies(String id, Map<String, String> asked) {
+    final all = _byTime(_posts.where((post) => post['root_id'] == id)).toList();
+    final before = asked['fromPost'];
+    final to = before == null ? all.length : all.indexWhere((post) => post['id'] == before);
+    final from = max(0, to - int.parse(asked['perPage'] ?? '200'));
+    final root = _posts.firstWhere((post) => post['id'] == id);
+    return {
+      ..._list([root, ...all.sublist(from, to)]),
+      'has_next': from > 0,
     };
   }
 

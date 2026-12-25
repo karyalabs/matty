@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use gpui_kit::SharedString;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+pub use matty_api::models::display_name_as;
 use matty_api::models::{Post as ApiPost, User};
 use matty_notify::MentionKeys;
 
@@ -70,25 +71,6 @@ impl Viewer<'_> {
 /// then full name, then username.
 pub fn display_name(user: &User) -> String {
     display_name_as(user, NameFormat::default())
-}
-
-/// `user`'s name in `format`, as the web app's "Teammate name display":
-/// a name that is not set falls back to the full name, then the username.
-pub fn display_name_as(user: &User, format: NameFormat) -> String {
-    let full = format!("{} {}", user.first_name.trim(), user.last_name.trim());
-    let nickname = match format {
-        NameFormat::NicknameFullName => user.nickname.trim(),
-        NameFormat::Username | NameFormat::FullName => "",
-    };
-    let full = match format {
-        NameFormat::Username => "",
-        NameFormat::NicknameFullName | NameFormat::FullName => full.trim(),
-    };
-    [nickname, full]
-        .into_iter()
-        .find(|name| !name.is_empty())
-        .unwrap_or(&user.username)
-        .to_string()
 }
 
 /// The channel view's model for `row`, from sync's posts (oldest first).

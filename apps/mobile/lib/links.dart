@@ -37,6 +37,7 @@ Future<void> followLink(BuildContext context, String url, {required Disguise? di
       await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SearchScreen(terms)));
     case LinkStep_Wait():
       final core = Core.read(context);
+      final workspace = core.workspace;
       LinkPlace? place;
       final linked = core.linked.stream.listen((event) {
         if (event.url == url) place = event.place;
@@ -44,7 +45,7 @@ Future<void> followLink(BuildContext context, String url, {required Disguise? di
       });
       await core.until(() => place != null, const Duration(seconds: 10));
       await linked.cancel();
-      if (context.mounted) await _go(context, place);
+      if (core.workspace == workspace && context.mounted) await _go(context, place);
   }
 }
 

@@ -21,15 +21,21 @@ pub fn parse(text: &str) -> Document {
 /// ([`link_entities`](crate::link_entities)). `is_emoji` says whether a
 /// shortcode names a system or custom emoji.
 pub fn parse_with(text: &str, is_emoji: &dyn Fn(&str) -> bool) -> Document {
+    let mut document = parse_source(text);
+    crate::link_entities(&mut document, is_emoji);
+    document
+}
+
+/// Parses what [`rewrite_source`](crate::rewrite_source) wrote, where the
+/// entities are links already: a `~word` or `@word` left in it is text.
+pub fn parse_source(text: &str) -> Document {
     let mut builder = Builder {
         stack: vec![Frame::new(Kind::Root)],
     };
     for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
         builder.event(event, &text[range]);
     }
-    let mut document = builder.finish();
-    crate::link_entities(&mut document, is_emoji);
-    document
+    builder.finish()
 }
 
 /// The Markdown extensions Mattermost turns on.

@@ -236,12 +236,20 @@ async fn a_real_server_takes_a_message() {
         panic!("not signed in");
     };
     let events = open(&account, folder.path());
-    let (me, channels) = home(&events);
-    assert_eq!(me.username, "tester");
-    first(&events, |event| match event {
-        CoreEvent::Connection { online, loaded, .. } => (online && loaded).then_some(()),
-        _ => None,
+    // Either can come first.
+    let (mut connected, mut shown) = (false, None);
+    let (me, channels) = first(&events, |event| {
+        match event {
+            CoreEvent::Connection { online, loaded, .. } => connected = online && loaded,
+            CoreEvent::Home { me, sections, .. } if !sections.is_empty() => {
+                let channels = sections.into_iter().flat_map(|s| s.channels);
+                shown = Some((*me, channels.collect::<Vec<_>>()));
+            }
+            _ => {}
+        }
+        shown.take_if(|_| connected)
     });
+    assert_eq!(me.username, "tester");
 
     let channel = channels.iter().find(|c| c.name == "Town Square").unwrap();
     let text = format!("Hello from the phone {}", me.id);

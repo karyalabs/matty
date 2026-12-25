@@ -65,6 +65,10 @@ Future<void> closeChannel({required String channelId}) =>
 Future<void> loadOlder({required String channelId}) =>
     RustLib.instance.api.crateApiActionsLoadOlder(channelId: channelId);
 
+/// Loads replies from before the oldest one of an open thread.
+Future<void> loadOlderReplies({required String rootId}) =>
+    RustLib.instance.api.crateApiActionsLoadOlderReplies(rootId: rootId);
+
 /// Loads messages from after the newest one shown, when there are any.
 Future<void> loadNewer({required String channelId}) =>
     RustLib.instance.api.crateApiActionsLoadNewer(channelId: channelId);

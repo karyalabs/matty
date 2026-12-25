@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use matty_api::capabilities::{SyncedProfile, service_name};
 use matty_api::models::{
-    Channel, ChannelMember, CustomStatus, Draft, EmbedKind, FileInfo, MessageAttachment, Post,
-    PostEmbed, Session as SignIn, User,
+    Channel, ChannelMember, CustomStatus, Draft, EmbedKind, FileInfo, MessageAttachment,
+    NameFormat, Post, PostEmbed, Session as SignIn, User, display_name_as,
 };
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
@@ -227,8 +227,11 @@ fn open(
             team_names: HashMap::new(),
             sidebars: HashMap::new(),
             users: HashMap::new(),
+            names: Names::kept_at(files.as_ref().map(|files| files.media.join("names"))),
+            emoticons: true,
             posts: HashMap::new(),
             threads: HashMap::new(),
+            older_replies: HashMap::new(),
             read_until: HashMap::new(),
             mentions: Arc::default(),
             followed: Followed::default(),
@@ -583,7 +586,13 @@ impl Session {
             ..ProfilePatch::default()
         };
         self.change_me(Request::UpdateProfile { patch }, |state| {
-            state.me.name = format!("{} {}", profile.first_name, profile.last_name);
+            state.me.name = state.names.of(&User {
+                username: state.me.username.clone(),
+                first_name: profile.first_name.clone(),
+                last_name: profile.last_name.clone(),
+                nickname: profile.nickname.clone(),
+                ..User::default()
+            });
             state.me.profile = profile;
         });
     }
@@ -1014,10 +1023,15 @@ struct State {
     /// Each team's sections by team id.
     sidebars: HashMap<String, Arc<[SidebarSection]>>,
     users: HashMap<String, User>,
+    names: Names,
+    /// Whether `:)` shows as an emoji.
+    emoticons: bool,
     /// Open channels' messages by channel id.
     posts: HashMap<String, Arc<[Post]>>,
     /// Open threads' messages by their first message's id.
     threads: HashMap<String, Arc<[Post]>>,
+    /// Open threads with older replies to load, and whether that failed.
+    older_replies: HashMap<String, bool>,
     /// Where each open channel's "New messages" line goes.
     read_until: HashMap<String, i64>,
     /// The open team's messages that mention the user, newest first.
@@ -1235,7 +1249,27 @@ impl State {
                     }
                     names = true;
                 }
+                ChangeSet::AccountPreferences(preferences) => {
+                    let display = |name: &str| {
+                        preferences
+                            .iter()
+                            .find(|p| p.category == "display_settings" && p.name == name)
+                            .map(|p| p.value.as_str())
+                    };
+                    let emoticons = display("render_emoticons_as_emoji") != Some("false");
+                    if std::mem::replace(&mut self.emoticons, emoticons) != emoticons {
+                        rows = true;
+                        home = true;
+                    }
+                    self.names.account =
+                        Some(display("name_format").and_then(NameFormat::from_server));
+                    names |= self.settle_names();
+                }
                 ChangeSet::Config(server) => {
+                    let format = server.teammate_name_display.as_deref();
+                    self.names.server = format.and_then(NameFormat::from_server);
+                    self.names.locked = server.teammate_name_display_locked;
+                    names |= self.settle_names();
                     self.me.has_statuses = server.custom_statuses;
                     self.me.longest_message =
                         i32::try_from(server.max_post_size).unwrap_or(i32::MAX);
@@ -1562,8 +1596,18 @@ impl State {
                     self.failed.insert(channel_id, failed.collect());
                     rows = true;
                 }
-                ChangeSet::Thread { root_id, posts, .. } => {
+                ChangeSet::Thread {
+                    root_id,
+                    posts,
+                    older,
+                    failed,
+                } => {
                     self.threads.insert(root_id.clone(), posts);
+                    if older {
+                        self.older_replies.insert(root_id.clone(), failed);
+                    } else {
+                        self.older_replies.remove(&root_id);
+                    }
                     threads.insert(root_id);
                 }
                 ChangeSet::Picture {
@@ -1752,7 +1796,12 @@ impl State {
                     continue;
                 }
                 let posts = self.rows(posts.iter(), ALL_READ);
-                events.push(CoreEvent::Thread { root_id, posts });
+                events.push(CoreEvent::Thread {
+                    older: self.older_replies.contains_key(&root_id),
+                    older_failed: self.older_replies.get(&root_id) == Some(&true),
+                    root_id,
+                    posts,
+                });
             }
         }
         events
@@ -2052,7 +2101,7 @@ impl State {
             .map(|user| PersonRow {
                 id: user.id.clone(),
                 username: user.username.clone(),
-                name: display_name(user),
+                name: self.names.of(user),
                 presence: self.presence(&user.id, &user.username),
                 admin: false,
             })
@@ -2076,6 +2125,15 @@ impl State {
         self.presence.get(user_id).copied().or_else(made_up)
     }
 
+    /// Has names follow the settings. Whether they now read differently.
+    fn settle_names(&mut self) -> bool {
+        let changed = self.names.settle();
+        if changed && let Some(me) = self.users.get(&self.me.id) {
+            self.me.name = self.names.of(me);
+        }
+        changed
+    }
+
     /// Takes what the server says about the user.
     fn know_me(&mut self, user: &User) {
         self.is_admin = user.roles.split(' ').any(|role| role == "system_admin");
@@ -2088,7 +2146,7 @@ impl State {
         self.me = Me {
             id: user.id.clone(),
             username: user.username.clone(),
-            name: display_name(user),
+            name: self.names.of(user),
             profile: Profile {
                 first_name: user.first_name.clone(),
                 last_name: user.last_name.clone(),
@@ -2117,15 +2175,48 @@ impl State {
 
     /// `message` as the app draws it, with only the names of its pictures.
     fn blocks(&self, message: &str) -> Vec<RichBlock> {
-        let is_custom = |name: &str| self.is_custom_emoji(name);
-        text::blocks(message, &self.keys, &self.groups, &is_custom, &|_, _| None)
+        self.read(message, None, &|_, _| None)
     }
 
     /// The same for `message` in `post`, with its pictures.
     fn blocks_in(&self, post: &Post, message: &str) -> Vec<RichBlock> {
+        self.read(message, Some(post), &|url, asked| {
+            written_image(url, asked, post)
+        })
+    }
+
+    fn read(
+        &self,
+        message: &str,
+        post: Option<&Post>,
+        picture: &dyn Fn(&str, Option<&ImageDimensions>) -> Option<ImageTile>,
+    ) -> Vec<RichBlock> {
         let is_custom = |name: &str| self.is_custom_emoji(name);
-        let picture = |url: &str, asked: Option<&ImageDimensions>| written_image(url, asked, post);
-        text::blocks(message, &self.keys, &self.groups, &is_custom, &picture)
+        let known = text::Known {
+            keys: &self.keys,
+            groups: &self.groups,
+            is_custom: &is_custom,
+            channel: &|name| self.channel_called(name, post),
+            emoticons: self.emoticons,
+        };
+        text::blocks(message, &known, picture)
+    }
+
+    /// What the channel that `post` links to with `name` is called: one the
+    /// user is in, or one the server found when the message was sent.
+    fn channel_called(&self, name: &str, post: Option<&Post>) -> Option<String> {
+        let here = self.sidebars.get(&self.team)?;
+        let mine = (here.iter())
+            .flat_map(|section| &section.channels)
+            .find(|channel| channel.name == name && !matches!(channel.kind.as_str(), "D" | "G"));
+        if let Some(channel) = mine {
+            return Some(channel.display_name.clone());
+        }
+        let found = post?.props.get("channel_mentions")?.get(name)?;
+        let called = found
+            .as_str()
+            .or_else(|| found.get("display_name")?.as_str());
+        Some(called.unwrap_or(name).to_owned())
     }
 
     /// The first names of the others in a group message, which Mattermost
@@ -2136,7 +2227,7 @@ impl State {
             .filter(|username| *username != self.me.username)
             .map(|username| {
                 let user = self.users.values().find(|user| user.username == username);
-                user.map_or_else(|| username.to_owned(), first_name)
+                user.map_or_else(|| username.to_owned(), |user| self.names.short(user))
             })
             .collect();
         names.join(", ")
@@ -2160,7 +2251,7 @@ impl State {
             return format!("You: {line}");
         }
         match self.users.get(&post.user_id) {
-            Some(author) if channel.kind == "G" => format!("{}: {line}", first_name(author)),
+            Some(author) if channel.kind == "G" => format!("{}: {line}", self.names.short(author)),
             _ => line,
         }
     }
@@ -2186,7 +2277,7 @@ impl State {
         self.typing
             .extract_if(.., known)
             .map(|(channel_id, root_id, user_id, _)| CoreEvent::Typing {
-                name: display_name(&self.users[&user_id]),
+                name: self.names.of(&self.users[&user_id]),
                 channel_id,
                 root_id,
                 user_id,
@@ -2241,7 +2332,7 @@ impl State {
                 author: self
                     .users
                     .get(&file.user_id)
-                    .map_or_else(String::new, display_name),
+                    .map_or_else(String::new, |user| self.names.of(user)),
                 at: file.create_at,
             });
         }
@@ -2259,14 +2350,14 @@ impl State {
         let blocks = self.blocks(&post.message);
         let author = self.users.get(&post.user_id).cloned();
         let author = author.as_ref();
-        let name = author.map_or_else(String::new, display_name);
+        let name = author.map_or_else(String::new, |user| self.names.of(user));
         ActivityRow {
             kind,
             post_id: post.id.clone(),
             root_id: post.root_id.clone(),
             channel,
             user_id: post.user_id.clone(),
-            first_name: author.map_or_else(String::new, first_name),
+            first_name: author.map_or_else(String::new, |user| self.names.short(user)),
             author: name,
             mine: post.user_id == self.me.id,
             at: post.create_at,
@@ -2400,7 +2491,7 @@ impl State {
                 _ => ChannelKind::Public,
             },
             name: match &channel.dm_user {
-                Some(user) => display_name(user),
+                Some(user) => self.names.of(user),
                 None if channel.kind == "G" => self.group_name(&channel.display_name),
                 None => channel.display_name.clone(),
             },
@@ -2490,7 +2581,7 @@ impl State {
                 author: self
                     .users
                     .get(&post.user_id)
-                    .map_or_else(String::new, display_name),
+                    .map_or_else(String::new, |user| self.names.of(user)),
                 mine,
                 created_at: post.create_at,
                 continues,
@@ -2628,7 +2719,7 @@ impl State {
             author: self
                 .users
                 .get(&post.user_id)
-                .map_or_else(String::new, display_name),
+                .map_or_else(String::new, |user| self.names.of(user)),
             channel: match text("channel_type") {
                 "D" | "G" => String::new(),
                 _ => text("channel_display_name").to_owned(),
@@ -2854,14 +2945,6 @@ fn status_line(status: &CustomStatus) -> Option<StatusLine> {
     })
 }
 
-/// What to call someone in a sentence.
-fn first_name(user: &User) -> String {
-    match user.first_name.trim() {
-        "" => display_name(user),
-        first => first.to_owned(),
-    }
-}
-
 /// What a file is by its extension, as in Mattermost and the desktop app.
 fn file_kind(name: &str) -> FileKind {
     let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
@@ -2899,11 +2982,68 @@ fn notify_level(level: Level) -> NotifyLevel {
     }
 }
 
-/// Full name, or the username of someone without one.
-pub fn display_name(user: &User) -> String {
-    let full = format!("{} {}", user.first_name, user.last_name);
-    match full.trim() {
-        "" => user.username.clone(),
-        full => full.to_owned(),
+/// How people's names read, by the account's settings or else the server's.
+#[derive(Default)]
+struct Names {
+    format: NameFormat,
+    /// What the account chose, once its settings are known.
+    account: Option<Option<NameFormat>>,
+    server: Option<NameFormat>,
+    /// The server does not let people choose.
+    locked: bool,
+    /// Where the phone keeps the format, so that names do not change a moment
+    /// after the app opens.
+    kept: Option<PathBuf>,
+}
+
+impl Names {
+    fn kept_at(kept: Option<PathBuf>) -> Self {
+        let format = kept.as_ref().and_then(|path| std::fs::read(path).ok());
+        let format = format.and_then(|text| serde_json::from_slice(&text).ok());
+        Self {
+            format: format.unwrap_or_default(),
+            kept,
+            ..Self::default()
+        }
+    }
+
+    /// Follows the settings. Whether names now read differently.
+    fn settle(&mut self) -> bool {
+        let Some(account) = self.account else {
+            return false;
+        };
+        let format = if self.locked {
+            self.server.or(account)
+        } else {
+            account.or(self.server)
+        };
+        let before = std::mem::replace(&mut self.format, format.unwrap_or_default());
+        if before == self.format {
+            return false;
+        }
+        if let Some(path) = &self.kept
+            && let Ok(text) = serde_json::to_vec(&self.format)
+        {
+            let _ = path.parent().map(std::fs::create_dir_all);
+            let _ = std::fs::write(path, text);
+        }
+        true
+    }
+
+    fn of(&self, user: &User) -> String {
+        display_name_as(user, self.format)
+    }
+
+    /// What to call someone in a sentence.
+    fn short(&self, user: &User) -> String {
+        let nickname = match self.format {
+            NameFormat::NicknameFullName => user.nickname.trim(),
+            _ => "",
+        };
+        match (nickname, user.first_name.trim()) {
+            ("", first) if first.is_empty() || self.format == NameFormat::Username => self.of(user),
+            ("", first) => first.to_owned(),
+            (nickname, _) => nickname.to_owned(),
+        }
     }
 }

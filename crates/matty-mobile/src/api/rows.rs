@@ -143,6 +143,10 @@ pub enum CoreEvent {
         root_id: String,
         /// The messages.
         posts: Vec<PostRow>,
+        /// There are older replies, which `load_older_replies` brings.
+        older: bool,
+        /// They could not be loaded.
+        older_failed: bool,
     },
     /// The open team's Activity.
     Activity {

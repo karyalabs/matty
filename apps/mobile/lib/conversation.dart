@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/rendering.dart' show RenderSliver;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -33,6 +34,9 @@ Future<void> openConversation(
   if (_opening) return;
   _opening = true;
   final core = Core.read(context);
+  final workspace = core.workspace;
+  // Another account can open meanwhile, and this channel is not there.
+  bool goesOn() => context.mounted && core.workspace == workspace;
   final isThread = rootId.isNotEmpty;
   final id = isThread ? rootId : channel.id;
   List<PostRow>? posts() => isThread ? core.threads[id] : core.channels[id];
@@ -66,7 +70,7 @@ Future<void> openConversation(
         // Its thread is the one place that can still show it.
         _close(core, channel, '');
         _opening = false;
-        if (context.mounted) {
+        if (goesOn() && context.mounted) {
           final rootId = core.inThread[showing] ?? showing;
           await openConversation(context, channel, rootId: rootId, replace: replace);
         }
@@ -106,7 +110,7 @@ Future<void> openConversation(
   } finally {
     _opening = false;
   }
-  if (!context.mounted) return _close(core, channel, rootId);
+  if (!goesOn() || !context.mounted) return _close(core, channel, rootId);
   final route = BuiltFirstRoute(
     builder: (_) => Conversation(channel: channel, rootId: rootId, showing: showing),
   );
@@ -173,7 +177,10 @@ class _ConversationState extends State<Conversation> {
   bool _shown = false;
 
   late final MattyCore _core;
+
+  /// The workspace this is in. Another can open while this screen closes.
   late final int _workspace;
+  bool get _isOpen => _core.workspace == _workspace;
   late final Place _place = (channel: widget.channel.id, root: widget.rootId);
   late final StreamSubscription<String> _failures;
 
@@ -226,6 +233,7 @@ class _ConversationState extends State<Conversation> {
   }
 
   void _saveEdit(String text) {
+    if (!_isOpen) return;
     final post = _editing!;
     if (text.trim() == post.source.trim()) return setState(_stopEditing);
     rust.editMessage(postId: post.id, message: text);
@@ -414,9 +422,7 @@ class _ConversationState extends State<Conversation> {
                 longest: core.longestMessage,
                 draft: core.draft(channel.id, widget.rootId)?.text,
                 onLeave: (text) {
-                  if (core.workspace == _workspace) {
-                    core.saveDraft(channel.id, widget.rootId, text);
-                  }
+                  if (_isOpen) core.saveDraft(channel.id, widget.rootId, text);
                 },
                 onTyping: () => rust.typing(channelId: channel.id, rootId: widget.rootId),
                 hint: _isThread ? 'Reply' : 'Message ${widget.channel.name}',
@@ -425,6 +431,7 @@ class _ConversationState extends State<Conversation> {
                 onRetry: (file) => core.upload(channel.id, file),
                 onDetach: (file) => core.detach(channel.id, widget.rootId, file),
                 onSend: (message) {
+                  if (!_isOpen) return;
                   rust.sendMessage(
                     channelId: channel.id,
                     rootId: widget.rootId,
@@ -506,6 +513,8 @@ class _ConversationState extends State<Conversation> {
     final post = posts[at];
     final moment = Moment(post.createdAt);
     final newDay = at == 0 || !moment.sameDay(Moment(posts[at - 1].createdAt));
+    // Whether older replies could not be loaded, when there are any.
+    final failed = _isThread && at == 1 ? _core.olderReplies[widget.rootId] : null;
     final message = Message(
       post,
       showsAuthor: !post.continues || newDay || (_isThread && at == 1),
@@ -522,9 +531,19 @@ class _ConversationState extends State<Conversation> {
       key: ValueKey(post.id),
       crossAxisAlignment: .stretch,
       children: [
-        if (_isThread && at == 1)
-          LabeledLine(posts.length == 2 ? '1 reply' : '${posts.length - 1} replies')
-        else if (newDay)
+        if (_isThread && at == 1) ...[
+          LabeledLine(switch (failed == null
+              ? posts.length - 1
+              : max(posts.length - 1, posts.first.replies)) {
+            1 => '1 reply',
+            final replies => '$replies replies',
+          }),
+          if (failed != null)
+            MoreRow(
+              failed: failed,
+              onMore: () => rust.loadOlderReplies(rootId: widget.rootId),
+            ),
+        ] else if (newDay)
           LabeledLine(moment.day(context)),
         if (post.firstUnread) LabeledLine('New messages', color: ColorScheme.of(context).error),
         if (post.id == _lit)

@@ -1,5 +1,6 @@
 //! The bridge over the demo workspace, as Dart uses it but without Flutter.
 
+use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
@@ -9,7 +10,7 @@ use matty_notify::MentionKeys;
 
 use crate::api::rows::{
     ActivityKind, ActivityRow, ChannelKind, ChannelRow, ClearAfter, CoreEvent, LinkPlace, LinkStep,
-    Me, PostRow, Presence, Profile, RichBlock, Transfer, WrittenPicture,
+    Me, PostRow, Presence, Profile, RichBlock, Span, Transfer, WrittenPicture,
 };
 use crate::api::{actions, you};
 use crate::session::written_image;
@@ -460,15 +461,15 @@ fn direct_messages_show_who_is_here_and_what_was_said_last() {
         _ => None,
     });
     let with = |name: &str| rows.iter().find(|row| row.name == name).unwrap();
-    assert_eq!(with("Lena Fischer").presence, Some(Presence::Online));
-    assert_eq!(with("Theo Brandt").presence, Some(Presence::Offline));
+    assert_eq!(with("Lena").presence, Some(Presence::Online));
+    assert_eq!(with("Theo").presence, Some(Presence::Offline));
     assert!(rows.iter().all(|row| !row.preview.is_empty()), "{rows:?}");
     assert_eq!(with("Lena, Sam").kind, ChannelKind::Group);
     let mine = rows.iter().find(|row| row.is_me).unwrap();
     assert!(!mine.preview.starts_with("You: "));
 
-    let theo = with("Theo Brandt").user_id.clone().unwrap();
-    assert_eq!(actions::message_person(theo).unwrap().name, "Theo Brandt");
+    let theo = with("Theo").user_id.clone().unwrap();
+    assert_eq!(actions::message_person(theo).unwrap().name, "Theo");
 }
 
 #[test]
@@ -523,7 +524,7 @@ fn a_thread_is_unfollowed() {
     });
     let following = |yes: bool| {
         app.until(|event| match event {
-            CoreEvent::Thread { root_id, posts }
+            CoreEvent::Thread { root_id, posts, .. }
                 if root_id == root.root_id && posts.first().is_some_and(|p| p.following == yes) =>
             {
                 Some(())
@@ -541,6 +542,51 @@ fn a_thread_is_unfollowed() {
     }
 }
 
+/// A server with one channel, `~launch`.
+fn known<'a>(keys: &'a MentionKeys, groups: &'a HashSet<String>) -> text::Known<'a> {
+    text::Known {
+        keys,
+        groups,
+        is_custom: &|_| false,
+        channel: &|name| (name == "launch").then(|| "Launch *2027*".to_owned()),
+        emoticons: true,
+    }
+}
+
+#[test]
+fn messages_read_as_on_the_desktop() {
+    let keys = MentionKeys::username("ada");
+    // Each block on a line: bold in *stars*, each link in <angles>.
+    let drawn = |message: &str| -> String {
+        let blocks = text::blocks(message, &known(&keys, &HashSet::new()), &|_, _| None);
+        let lines = blocks.iter().map(|block| match block {
+            RichBlock::Paragraph { spans } => spans.iter().map(show).collect(),
+            RichBlock::ListItem { marker, spans, .. } => {
+                format!("{marker} {}", spans.iter().map(show).collect::<String>())
+            }
+            RichBlock::Code { code, .. } => format!("[{code}]"),
+            _ => "?".to_owned(),
+        });
+        lines.collect::<Vec<_>>().join("\n")
+    };
+    fn show(span: &Span) -> String {
+        let text = match span.url {
+            Some(_) => format!("<{}>", span.text),
+            None => span.text.clone(),
+        };
+        if span.bold { format!("*{text}*") } else { text }
+    }
+    assert_eq!(drawn("It took ~12 years"), "It took ~12 years");
+    assert_eq!(
+        drawn("See ~launch and ~gone"),
+        "See <~Launch *2027*> and ~gone"
+    );
+    assert_eq!(drawn("** bold ** and \\@ana"), "*bold* and @ana");
+    assert_eq!(drawn("Steps:\n1. Open\n2. Go"), "Steps:\n1. Open\n2. Go");
+    assert_eq!(drawn("```\nls\n``` #783\nDone"), "[ls]\n#783\nDone");
+    assert_eq!(drawn("One\ntwo :) :tada:"), "One\ntwo 🙂 🎉");
+}
+
 #[test]
 fn what_mentions_the_user_is_marked() {
     let keys = MentionKeys {
@@ -553,7 +599,7 @@ fn what_mentions_the_user_is_marked() {
     let groups = ["developers", "sales"].map(str::to_owned).into();
     // Each stretch marked for the user in [brackets], each link in <angles>.
     let drawn = |message: &str| -> String {
-        let blocks = text::blocks(message, &keys, &groups, &|_| false, &|_, _| None);
+        let blocks = text::blocks(message, &known(&keys, &groups), &|_, _| None);
         let [RichBlock::Paragraph { spans }] = &blocks[..] else {
             panic!("one paragraph");
         };
@@ -620,7 +666,7 @@ fn pictures_stand_between_the_lines() {
     let blocks = |message: &str| {
         let picture = |url: &str, asked: Option<&ImageDimensions>| written_image(url, asked, &post);
         let keys = MentionKeys::username("ada");
-        text::blocks(message, &keys, &[].into(), &|_| false, &picture)
+        text::blocks(message, &known(&keys, &HashSet::new()), &picture)
     };
     let lines = |message: &str| drawn(&blocks(message));
     assert_eq!(

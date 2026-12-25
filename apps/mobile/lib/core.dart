@@ -162,6 +162,9 @@ class MattyCore extends ChangeNotifier {
   /// Messages of the open threads, by the first message's id.
   final threads = <String, List<PostRow>>{};
 
+  /// The open threads with older replies to load, and whether that failed.
+  final olderReplies = <String, bool>{};
+
   /// Pictures, as encoded images: by user id, by emoji name, by file id.
   final avatars = <String, Uint8List>{};
   final customEmoji = <String, Uint8List>{};
@@ -411,6 +414,7 @@ class MattyCore extends ChangeNotifier {
     for (final kept in [channels, threads, avatars, customEmoji, _images]) {
       kept.clear();
     }
+    olderReplies.clear();
     _imagesAsked.clear();
     noImage.clear();
     _attached.clear();
@@ -479,6 +483,11 @@ class MattyCore extends ChangeNotifier {
         unawaited(_openNext());
         unawaited(accounts.save());
       case CoreEvent_Connection():
+        if (event.online && !online) {
+          // What failed while it was gone may load now.
+          _imagesAsked.removeAll(noImage);
+          noImage.clear();
+        }
         online = event.online;
         loaded = event.loaded;
         needsMfa = event.needsMfa;
@@ -524,6 +533,11 @@ class MattyCore extends ChangeNotifier {
         files[event.channelId] = event.rows;
       case CoreEvent_Thread():
         threads[event.rootId] = event.posts;
+        if (event.older) {
+          olderReplies[event.rootId] = event.olderFailed;
+        } else {
+          olderReplies.remove(event.rootId);
+        }
       case CoreEvent_Activity():
         activity = event.rows;
         unreadMentions = event.mentions;

@@ -757,6 +757,12 @@ sealed class CoreEvent with _$CoreEvent {
 
     /// The messages.
     required List<PostRow> posts,
+
+    /// There are older replies, which `load_older_replies` brings.
+    required bool older,
+
+    /// They could not be loaded.
+    required bool olderFailed,
   }) = CoreEvent_Thread;
 
   /// The open team's Activity.

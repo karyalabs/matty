@@ -893,6 +893,78 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('a long thread loads as it is read', (tester) async {
+    await begin(tester);
+    final start = DateTime.now().subtract(const Duration(hours: 4));
+    server.say('bea', 'design', 'What do we need?', at: start);
+    final root = server.last;
+    for (var n = 1; n <= 120; n++) {
+      server.say(
+        'cyd',
+        'design',
+        'Item $n',
+        root: root,
+        at: start.add(Duration(minutes: n)),
+      );
+    }
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => find.textContaining('120 replies').evaluate().isNotEmpty);
+    await tester.tap(find.textContaining('120 replies'));
+    await waitFor(tester, () => shows('Thread') && core.olderReplies.containsKey(root));
+    expect(core.threads[root], hasLength(51));
+
+    Future<void> up(bool Function() done) async {
+      for (var tries = 0; tries < 60 && !done(); tries++) {
+        await tester.drag(find.byType(Scrollable).first, const Offset(0, 500));
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      }
+      expect(done(), isTrue);
+    }
+
+    server.refusesReplies = true;
+    await up(() => shows('Couldn’t load more. Try again'));
+    expect(shows('120 replies'), isTrue, reason: 'not only those that are here');
+    server.refusesReplies = false;
+    await tester.tap(find.text('Couldn’t load more. Try again'));
+    await up(() => shows('Item 1') && shows('What do we need?'));
+    expect(core.threads[root], hasLength(121));
+    expect(find.byType(MoreRow), findsNothing);
+    core.dispose();
+  });
+
+  testWidgets('names read as the account or the server has it', (tester) async {
+    await begin(tester);
+    server
+      ..nicknames['bea'] = 'Bumble'
+      ..namesHere = 'full_name'
+      ..say('bea', 'design', 'Hello, it took ~12 minutes.');
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => shows('Bea Ortiz'));
+
+    // They read the same from the start the next time.
+    core.dispose();
+    await start(tester);
+    await waitFor(tester, () => core.people.isNotEmpty || shows('Design'));
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => core.channels['design']?.isNotEmpty ?? false);
+    expect(core.channels['design']!.last.author, 'Bea Ortiz');
+
+    core.dispose();
+    server.nameFormat = 'nickname_full_name';
+    await start(tester);
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await tester.tap(find.text('Design'));
+    await waitFor(tester, () => shows('Bumble'));
+    core.dispose();
+  });
+
   testWidgets('links lead to pages, people, channels and messages', (tester) async {
     final opened = <String>[];
     UrlLauncherPlatform.instance = _Launcher(opened.add);
@@ -983,7 +1055,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // A channel to join first.
-    await tester.tapOnText(find.textRange.ofSubstring('~lunch'));
+    await tester.tapOnText(find.textRange.ofSubstring('~Lunch'));
     await waitFor(tester, () => shows('Join Lunch?'));
     await tester.tap(find.text('Join'));
     await waitFor(tester, () => shows('No messages yet.'));

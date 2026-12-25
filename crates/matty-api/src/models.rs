@@ -635,11 +635,13 @@ mod apps;
 mod bookmarks;
 mod commands;
 mod dialogs;
+mod names;
 mod posts;
 pub use apps::*;
 pub use bookmarks::*;
 pub use commands::*;
 pub use dialogs::*;
+pub use names::*;
 pub use posts::*;
 
 /// Decodes `null` as the type's default, for lists and maps the server sends

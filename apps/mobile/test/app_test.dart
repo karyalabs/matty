@@ -218,9 +218,9 @@ void main() {
     await waitFor(tester, () => core.people.isNotEmpty);
     await tester.enterText(find.byType(TextField), 'theo');
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, 'Theo Brandt'));
+    await tester.tap(find.widgetWithText(ListTile, 'Theo'));
     await opened(tester);
-    expect(find.widgetWithText(AppBar, 'Theo Brandt'), findsOneWidget);
+    expect(find.widgetWithText(AppBar, 'Theo'), findsOneWidget);
   });
 
   testWidgets('what is written and not sent is a draft', (tester) async {
@@ -406,6 +406,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).at(0), 'Grace');
     await tester.enterText(find.byType(TextField).at(1), 'Hopper');
+    await tester.enterText(find.byType(TextField).at(2), '');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     await waitFor(tester, () => find.text('Grace Hopper').evaluate().isNotEmpty);
