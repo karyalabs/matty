@@ -1,29 +1,16 @@
 diff --git a/crates/gpui/src/elements/img.rs b/crates/gpui/src/elements/img.rs
-index 161bbf3c7f51f4653fab9a106950e1c48d0e3bd5..058897d4df24323ce43792c416fd34fe15dcca6c 100644
+index 161bbf3c7f51f4653fab9a106950e1c48d0e3bd5..57612677e5fc9b6ec6b7f8101ae03ee9ada93287 100644
 --- a/crates/gpui/src/elements/img.rs
 +++ b/crates/gpui/src/elements/img.rs
-@@ -16,10 +16,12 @@ use http_client::{
- };
- use image::{ImageError, ImageFormat};
- use std::{
-+    cell::Cell,
-     fs,
-     io::{self, Read as _},
-     ops::{Deref, DerefMut},
-     path::{Path, PathBuf},
-+    rc::Rc,
-     str::FromStr,
-     sync::Arc,
-     time::Duration,
-@@ -264,6 +266,7 @@ impl DerefMut for Stateful<Img> {
+@@ -264,6 +264,7 @@ impl DerefMut for Stateful<Img> {
  struct ImgState {
      frame_index: usize,
      last_frame_time: Option<Instant>,
-+    next_frame: Option<(Rc<Cell<bool>>, Task<()>)>,
++    next_frame: Option<Task<()>>,
      started_loading: Option<(Instant, Task<()>)>,
  }
  
-@@ -302,6 +305,7 @@ impl Element for Img {
+@@ -302,6 +303,7 @@ impl Element for Img {
                  state.unwrap_or(ImgState {
                      frame_index: 0,
                      last_frame_time: None,
@@ -31,7 +18,7 @@ index 161bbf3c7f51f4653fab9a106950e1c48d0e3bd5..058897d4df24323ce43792c416fd34fe
                      started_loading: None,
                  })
              });
-@@ -326,6 +330,7 @@ impl Element for Img {
+@@ -326,6 +328,7 @@ impl Element for Img {
                          Some(Ok(data)) => {
                              let frame_count = data.frame_count();
                              let max_frame_index = frame_count.saturating_sub(1);
@@ -39,7 +26,7 @@ index 161bbf3c7f51f4653fab9a106950e1c48d0e3bd5..058897d4df24323ce43792c416fd34fe
  
                              if let Some(state) = &mut state {
                                  state.frame_index = state.frame_index.min(max_frame_index);
-@@ -342,15 +347,28 @@ impl Element for Img {
+@@ -342,15 +345,27 @@ impl Element for Img {
                                                      (state.frame_index + 1) % frame_count;
                                                  state.last_frame_time =
                                                      Some(current_time - (elapsed - frame_duration));
@@ -47,7 +34,6 @@ index 161bbf3c7f51f4653fab9a106950e1c48d0e3bd5..058897d4df24323ce43792c416fd34fe
                                              }
                                          } else {
                                              state.last_frame_time = Some(current_time);
-+                                            state.next_frame = None;
                                          }
 +                                        let frame_duration =
 +                                            Duration::from(data.delay(state.frame_index));
@@ -68,7 +54,7 @@ index 161bbf3c7f51f4653fab9a106950e1c48d0e3bd5..058897d4df24323ce43792c416fd34fe
                                  }
                                  state.started_loading = None;
                                  frame_index = state.frame_index;
-@@ -391,11 +409,30 @@ impl Element for Img {
+@@ -391,11 +406,22 @@ impl Element for Img {
                              }
  
                              if global_id.is_some()
@@ -82,28 +68,20 @@ index 161bbf3c7f51f4653fab9a106950e1c48d0e3bd5..058897d4df24323ce43792c416fd34fe
 +                                if remaining <= Duration::from_millis(8) {
 +                                    state.next_frame = None;
 +                                    window.request_animation_frame();
-+                                } else if state
-+                                    .next_frame
-+                                    .as_ref()
-+                                    .is_none_or(|(pending, _)| !pending.get())
-+                                {
++                                } else if state.next_frame.as_ref().is_none_or(Task::is_ready) {
 +                                    let current_view = window.current_view();
-+                                    let pending = Rc::new(Cell::new(true));
-+                                    let pending_flag = pending.clone();
-+                                    let task = window.spawn(cx, async move |cx| {
++                                    state.next_frame = Some(window.spawn(cx, async move |cx| {
 +                                        cx.background_executor().timer(remaining).await;
-+                                        pending_flag.set(false);
 +                                        cx.update(move |window, _cx| {
 +                                            window.redraw_view(current_view);
 +                                        })
 +                                        .ok();
-+                                    });
-+                                    state.next_frame = Some((pending, task));
++                                    }));
 +                                }
                              }
                          }
                          Some(_err) => {
-@@ -406,10 +443,12 @@ impl Element for Img {
+@@ -406,10 +432,12 @@ impl Element for Img {
                              }
                              if let Some(state) = &mut state {
                                  state.started_loading = None;
