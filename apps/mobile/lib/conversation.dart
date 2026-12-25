@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart' show RenderSliver;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'bookmarks.dart';
 import 'channels.dart';
 import 'commands.dart';
 import 'core.dart';
@@ -179,6 +180,11 @@ class _ConversationState extends State<Conversation> {
   /// There were messages once. A thread that has none after that was deleted.
   bool _shown = false;
 
+  /// Whether the channel's bookmarks are above its messages. They can arrive
+  /// after the screen opened, and then come in only where nothing moves: over
+  /// messages that hang from the bottom.
+  bool? _hasBookmarks;
+
   late final MattyCore _core;
 
   /// The workspace this is in. Another can open while this screen closes.
@@ -226,6 +232,10 @@ class _ConversationState extends State<Conversation> {
     super.didChangeDependencies();
     Core.of(context);
     _look();
+    if (_hasBookmarks == null || _center == null) {
+      _hasBookmarks =
+          !_isThread && (_core.about[widget.channel.id]?.bookmarks.rows.isNotEmpty ?? false);
+    }
     final posts = _posts ?? const [];
     _shown |= posts.isNotEmpty;
     if (_editing case final old?) {
@@ -408,6 +418,7 @@ class _ConversationState extends State<Conversation> {
       ),
       body: Column(
         children: [
+          if (_hasBookmarks!) BookmarksBar(channel.id),
           Expanded(
             child: Stack(
               fit: .expand,
