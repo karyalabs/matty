@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use bytes::Bytes;
 use matty_api::ServerCapabilities;
 use matty_api::models::{
     Channel, ChannelMember, ChannelStats, Draft, FileInfo, Post, Preference, Status, User,
@@ -325,7 +326,7 @@ pub enum ChangeSet {
         /// Which rendition.
         size: ImageSize,
         /// The encoded image.
-        bytes: Arc<[u8]>,
+        bytes: Bytes,
         /// Its MIME type, such as `image/jpeg`.
         content_type: String,
     },
@@ -354,7 +355,7 @@ pub enum ChangeSet {
         /// The URL asked for.
         url: String,
         /// The encoded image.
-        bytes: Arc<[u8]>,
+        bytes: Bytes,
         /// Its MIME type, such as `image/png`.
         content_type: String,
     },
@@ -375,7 +376,7 @@ pub enum ChangeSet {
         /// The version the picture is for.
         version: i64,
         /// The encoded image and its MIME type.
-        image: Option<(Arc<[u8]>, String)>,
+        image: Option<(Bytes, String)>,
     },
     /// The server's custom emoji, by name, from the cache and again after
     /// each load. Their images come through

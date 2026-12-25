@@ -228,14 +228,16 @@ package() {
         echo "error: no web build in $app; run scripts/web build" >&2
         exit 1
     fi
+    # Browsers download 6.5 MB instead of 27 when the web server sends the
+    # Brotli copies, and 10 MB with the gzip ones, for servers without Brotli.
+    # Few servers compress .wasm by themselves.
+    node "$crate/compress.mjs"
     rm -rf "$out"
     mkdir -p "$out/matty"
     cp "$app"/* "$out/matty/"
     # The sample workspace is for demo.karyalabs.dev.
     rm "$out/matty/demo.sqlite.gz"
     cp LICENSE "$out/matty/LICENSE.txt"
-    # Browsers download 10 MB instead of 27 when the web server sends these;
-    # few servers compress .wasm by themselves.
     for file in "$out"/matty/*.{wasm,js,ttf}; do
         gzip -9 -n -k "$file"
     done

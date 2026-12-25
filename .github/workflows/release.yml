@@ -848,6 +848,10 @@ jobs:
             https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz - \
             binaryen-version_132/bin/wasm-opt 2
       - run: scripts/web build
+      # Packing with Brotli (crates/matty-web/compress.mjs) runs on Node.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       # For people who host their own copy (docs/self-hosting.md): the
       # download, and what the Docker image is built from.
       - run: scripts/web package "$VERSION"

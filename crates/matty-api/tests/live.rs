@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use matty_api::{
-    ApiError, Client, Credentials, Fetched, NewPost, PostPatch, PostsQuery, SearchQuery,
+    ApiError, Client, Contents, Credentials, Fetched, NewPost, PostPatch, PostsQuery, SearchQuery,
     ThreadQuery, ThreadsQuery, Upload,
     models::{PostChange, Preference},
     ws::{ConnectionState, WsClient, WsConnection, WsMessage, WsSignal},
@@ -268,7 +268,7 @@ async fn upload_an_image_and_fetch_its_thumbnail_and_preview() {
                 channel_id: channel_id.clone(),
                 client_id: "live-upload".into(),
                 file_name: "avatar.png".into(),
-                bytes: png.clone(),
+                contents: Contents::Bytes(png.to_vec()),
             },
             Arc::new(move |sent, total| log.lock().unwrap().push((sent, total))),
         )
@@ -1195,7 +1195,7 @@ async fn channel_members_admins_and_files_round_trip() {
                 channel_id: channel.id.clone(),
                 client_id: "live-channel-file".into(),
                 file_name: "channel-file.png".into(),
-                bytes: png,
+                contents: Contents::Bytes(png.to_vec()),
             },
             Arc::new(|_, _| {}),
         )

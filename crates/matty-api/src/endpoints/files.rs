@@ -4,9 +4,11 @@
 //! Every download returns the bytes with their content type, and, like every
 //! request, never follows a redirect to another host.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
-use futures_util::stream;
+use bytes::Bytes;
+#[cfg(not(target_family = "wasm"))]
+use futures_util::{StreamExt as _, TryStreamExt as _, stream};
 use reqwest::{
     Method,
     multipart::{Form, Part},
@@ -18,6 +20,7 @@ use url::Url;
 use crate::{ApiError, Client, Fetched, Result, client::decode, models::FileInfo};
 
 /// Bytes handed to the connection between progress reports.
+#[cfg(not(target_family = "wasm"))]
 const CHUNK: usize = 64 * 1024;
 
 /// A file to upload into a channel.
@@ -30,7 +33,64 @@ pub struct Upload {
     /// The file name the server stores and shows.
     pub file_name: String,
     /// The file's contents.
-    pub bytes: Vec<u8>,
+    pub contents: Contents,
+}
+
+/// What an [`Upload`] sends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Contents {
+    /// Bytes that are in memory anyway, such as a pasted picture.
+    Bytes(Vec<u8>),
+    /// A file on disk, read a piece at a time as the server takes it.
+    Path(PathBuf),
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Contents {
+    /// The length, and the pieces that add up to it.
+    async fn open(self) -> Result<(u64, stream::BoxStream<'static, std::io::Result<Bytes>>)> {
+        match self {
+            Self::Bytes(bytes) => {
+                let bytes = Bytes::from(bytes);
+                let length = bytes.len();
+                let pieces = (0..length)
+                    .step_by(CHUNK)
+                    .map(move |start| Ok(bytes.slice(start..(start + CHUNK).min(length))));
+                Ok((length as u64, stream::iter(pieces).boxed()))
+            }
+            Self::Path(path) => {
+                let unreadable = |error: std::io::Error| ApiError::Unreadable(error.to_string());
+                let file = tokio::fs::File::open(path).await.map_err(unreadable)?;
+                let about = file.metadata().await.map_err(unreadable)?;
+                if !about.is_file() {
+                    return Err(ApiError::Unreadable("not a file".into()));
+                }
+                let length = about.len();
+                Ok((length, pieces(file, length).boxed()))
+            }
+        }
+    }
+}
+
+/// The first `length` bytes of `file`: the server is told the length before
+/// the first piece, so a file that grows meanwhile is cut there, and one
+/// that shrinks fails the upload.
+#[cfg(not(target_family = "wasm"))]
+fn pieces(
+    file: tokio::fs::File,
+    length: u64,
+) -> impl stream::Stream<Item = std::io::Result<Bytes>> {
+    use tokio::io::AsyncReadExt as _;
+    stream::try_unfold(file.take(length), |mut file| async move {
+        if file.limit() == 0 {
+            return Ok(None);
+        }
+        let mut piece = bytes::BytesMut::with_capacity(CHUNK);
+        if file.read_buf(&mut piece).await? == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(Some((piece.freeze(), file)))
+    })
 }
 
 /// The answer to `POST files`.
@@ -104,29 +164,32 @@ impl Client {
     }
 
     async fn upload_to(&self, path: &str, upload: Upload, progress: Progress) -> Result<Uploaded> {
-        let total = upload.bytes.len() as u64;
-        let bytes = bytes::Bytes::from(upload.bytes);
-        let mut sent = 0u64;
-        progress(0, total);
-        let chunks = stream::iter((0..bytes.len()).step_by(CHUNK).map(move |start| {
-            let chunk = bytes.slice(start..(start + CHUNK).min(bytes.len()));
-            sent += chunk.len() as u64;
-            progress(sent, total);
-            Ok::<_, std::io::Error>(chunk)
-        }));
         #[cfg(not(target_family = "wasm"))]
-        let file = Part::stream_with_length(reqwest::Body::wrap_stream(chunks), total)
-            .file_name(upload.file_name);
+        let file = {
+            let (total, pieces) = upload.contents.open().await?;
+            let mut sent = 0u64;
+            progress(0, total);
+            let pieces = pieces.inspect_ok(move |piece| {
+                sent += piece.len() as u64;
+                progress(sent, total);
+            });
+            Part::stream_with_length(reqwest::Body::wrap_stream(pieces), total)
+        };
         // fetch() takes the whole body at once; progress jumps to done.
         #[cfg(target_family = "wasm")]
         let file = {
-            let mut chunks = chunks;
-            let mut all = Vec::with_capacity(total as usize);
-            while let Some(Ok(chunk)) = futures_util::StreamExt::next(&mut chunks).await {
-                all.extend_from_slice(&chunk);
-            }
-            Part::bytes(all).file_name(upload.file_name)
+            let bytes = match upload.contents {
+                Contents::Bytes(bytes) => bytes,
+                Contents::Path(path) => {
+                    std::fs::read(path).map_err(|error| ApiError::Unreadable(error.to_string()))?
+                }
+            };
+            let total = bytes.len() as u64;
+            progress(0, total);
+            progress(total, total);
+            Part::bytes(bytes)
         };
+        let file = file.file_name(upload.file_name);
         // The server reads fields in order: the channel must come first.
         let form = Form::new()
             .text("channel_id", upload.channel_id)

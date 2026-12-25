@@ -672,14 +672,14 @@ pub fn upload(
     width: i32,
     height: i32,
 ) -> bool {
-    // Another account can open while a large file is read.
     let Some(session) = session::session_of(&account) else {
         return false;
     };
-    let Ok(bytes) = std::fs::read(path) else {
+    let path = std::path::PathBuf::from(path);
+    let Ok(about) = std::fs::File::open(&path).and_then(|file| file.metadata()) else {
         return false;
     };
-    session.upload(id, channel_id, name, bytes, (width, height));
+    session.upload(id, channel_id, name, path, about.len(), (width, height));
     true
 }
 

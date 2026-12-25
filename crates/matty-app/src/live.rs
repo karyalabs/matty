@@ -6245,7 +6245,7 @@ pub async fn check_server(url: String) -> Result<(ServerCapabilities, Option<Arc
                     content_type,
                     ..
                 }) => image_format(&bytes, content_type.as_deref().unwrap_or_default())
-                    .map(|format| Arc::new(Image::from_bytes(format, bytes))),
+                    .map(|format| Arc::new(Image::from_bytes(format, bytes.into()))),
                 _ => None,
             },
             None => None,
@@ -6816,7 +6816,7 @@ pub(crate) mod tests {
             ChangeSet::Image {
                 file_id: file_id.into(),
                 size,
-                bytes: Arc::from(bytes),
+                bytes: bytes.to_vec().into(),
                 content_type: "image/png".into(),
             }
         }
@@ -10741,7 +10741,7 @@ pub(crate) mod tests {
         assert!(live.remote_images.asked("https://example.com/og.png"));
         let update = live.apply(&ChangeSet::RemoteImage {
             url: "https://example.com/og.png".into(),
-            bytes: Arc::from(&b"\x89PNG\r\n\x1a\n"[..]),
+            bytes: (&b"\x89PNG\r\n\x1a\n"[..]).into(),
             content_type: "image/png".into(),
         });
         let updated = patched(update);
@@ -10800,7 +10800,7 @@ pub(crate) mod tests {
             picture: matty_sync::Picture::Avatar,
             id: user_id.into(),
             version: 5,
-            image: image.map(|bytes| (Arc::from(bytes), "image/png".to_owned())),
+            image: image.map(|bytes| (bytes.to_vec().into(), "image/png".to_owned())),
         };
         let update = live.apply(&answer("ada", Some(b"\x89PNG\r\n\x1a\nface")));
         assert!(update.avatars, "the windows redraw");
@@ -10811,7 +10811,7 @@ pub(crate) mod tests {
             picture: matty_sync::Picture::Avatar,
             id: "eve".into(),
             version: 5,
-            image: Some((Arc::from(&b"<html>"[..]), "text/html".to_owned())),
+            image: Some(((&b"<html>"[..]).into(), "text/html".to_owned())),
         };
         assert!(!live.apply(&page).avatars);
         assert!(avatars.image("bob").is_none());
@@ -10833,7 +10833,7 @@ pub(crate) mod tests {
         assert_eq!(live.custom_emoji.id("shipit").as_deref(), Some("e1"));
         assert!(!live.custom_emoji.contains("tada"));
         let png = Some((
-            Arc::from(&b"\x89PNG\r\n\x1a\nimg"[..]),
+            (&b"\x89PNG\r\n\x1a\nimg"[..]).into(),
             "image/png".to_owned(),
         ));
         let landed = |picture, id: &str| ChangeSet::Picture {
@@ -10944,7 +10944,7 @@ pub(crate) mod tests {
         let update = live.apply(&ChangeSet::Image {
             file_id: "f1".into(),
             size: ImageSize::Preview,
-            bytes: Arc::from(&b"\x89PNG...."[..]),
+            bytes: (&b"\x89PNG...."[..]).into(),
             content_type: "image/jpeg".into(),
         });
         let (id, image) = update.full_image.unwrap();
