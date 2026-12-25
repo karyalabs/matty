@@ -4006,12 +4006,15 @@ impl SseDecode for crate::api::rows::Preview {
         match tag_ {
             0 => {
                 let mut var_url = <String>::sse_decode(deserializer);
+                let mut var_disguise =
+                    <Option<crate::api::rows::Disguise>>::sse_decode(deserializer);
                 let mut var_site = <String>::sse_decode(deserializer);
                 let mut var_title = <String>::sse_decode(deserializer);
                 let mut var_text = <String>::sse_decode(deserializer);
                 let mut var_image = <Option<crate::api::rows::ImageTile>>::sse_decode(deserializer);
                 return crate::api::rows::Preview::Page {
                     url: var_url,
+                    disguise: var_disguise,
                     site: var_site,
                     title: var_title,
                     text: var_text,
@@ -5243,6 +5246,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::Preview {
         match self {
             crate::api::rows::Preview::Page {
                 url,
+                disguise,
                 site,
                 title,
                 text,
@@ -5250,6 +5254,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::Preview {
             } => [
                 0.into_dart(),
                 url.into_into_dart().into_dart(),
+                disguise.into_into_dart().into_dart(),
                 site.into_into_dart().into_dart(),
                 title.into_into_dart().into_dart(),
                 text.into_into_dart().into_dart(),
@@ -6560,6 +6565,7 @@ impl SseEncode for crate::api::rows::Preview {
         match self {
             crate::api::rows::Preview::Page {
                 url,
+                disguise,
                 site,
                 title,
                 text,
@@ -6567,6 +6573,7 @@ impl SseEncode for crate::api::rows::Preview {
             } => {
                 <i32>::sse_encode(0, serializer);
                 <String>::sse_encode(url, serializer);
+                <Option<crate::api::rows::Disguise>>::sse_encode(disguise, serializer);
                 <String>::sse_encode(site, serializer);
                 <String>::sse_encode(title, serializer);
                 <String>::sse_encode(text, serializer);

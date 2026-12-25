@@ -198,18 +198,31 @@ fn label_host(label: &str) -> Option<String> {
             .get(..scheme.len())
             .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
     });
-    let host = if has_scheme {
-        web_host(label.split_whitespace().next()?)?
-    } else if label.contains(char::is_whitespace) || label.contains('@') {
+    // Only the site is read, so that nothing after it can make it unreadable.
+    let site = if has_scheme {
+        let (_, rest) = label.split_once("://")?;
+        let site = until_path(rest.split_whitespace().next()?);
+        // What comes before an @ there is a name to sign in with.
+        site.rsplit_once('@').map_or(site, |(_, site)| site)
+    } else if label.contains(char::is_whitespace) || until_path(label).contains('@') {
         // Words, or an email address.
         return None;
     } else {
-        web_host(&format!("https://{label}"))?
+        until_path(label)
     };
+    let host = web_host(&format!("https://{}", site.split(':').next()?))?;
     let (_, top) = host.rsplit_once('.')?;
     let is_domain =
         top.starts_with("xn--") || (top.len() >= 2 && top.chars().all(char::is_alphabetic));
     is_domain.then_some(host)
+}
+
+/// An address without a scheme, up to where its path starts.
+fn until_path(address: &str) -> &str {
+    address
+        .split(['/', '\\', '?', '#'])
+        .next()
+        .unwrap_or(address)
 }
 
 /// Whether a character takes no room, such as a zero-width space or a mark
@@ -356,6 +369,12 @@ mod tests {
             "github.com\\acme",
             "github。com",
             "www.github.com:443",
+            "github.com:99999",
+            "github.com:acme/repo",
+            "https://github.com:acme/repo",
+            "github.com/@acme",
+            "github.com?by=@acme",
+            "https://ada@github.com/acme",
         ] {
             let found = mismatch(label, link).map(|found| (found.shown, found.real));
             let sites = ("github.com".to_owned(), "elsewhere.example".to_owned());

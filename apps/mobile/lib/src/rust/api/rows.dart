@@ -1327,6 +1327,9 @@ sealed class Preview with _$Preview {
     /// Its address.
     required String url,
 
+    /// It calls itself another site than that.
+    Disguise? disguise,
+
     /// The site's name, or empty.
     required String site,
 

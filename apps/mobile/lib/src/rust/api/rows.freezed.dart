@@ -3319,10 +3319,10 @@ return quote(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String url,  String site,  String title,  String text,  ImageTile? image)?  page,TResult Function( ImageTile image)?  picture,TResult Function( String url,  String author,  String channel,  PlatformInt64 at,  List<Span> spans,  int files)?  quote,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String url,  Disguise? disguise,  String site,  String title,  String text,  ImageTile? image)?  page,TResult Function( ImageTile image)?  picture,TResult Function( String url,  String author,  String channel,  PlatformInt64 at,  List<Span> spans,  int files)?  quote,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case Preview_Page() when page != null:
-return page(_that.url,_that.site,_that.title,_that.text,_that.image);case Preview_Picture() when picture != null:
+return page(_that.url,_that.disguise,_that.site,_that.title,_that.text,_that.image);case Preview_Picture() when picture != null:
 return picture(_that.image);case Preview_Quote() when quote != null:
 return quote(_that.url,_that.author,_that.channel,_that.at,_that.spans,_that.files);case _:
   return orElse();
@@ -3342,10 +3342,10 @@ return quote(_that.url,_that.author,_that.channel,_that.at,_that.spans,_that.fil
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String url,  String site,  String title,  String text,  ImageTile? image)  page,required TResult Function( ImageTile image)  picture,required TResult Function( String url,  String author,  String channel,  PlatformInt64 at,  List<Span> spans,  int files)  quote,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String url,  Disguise? disguise,  String site,  String title,  String text,  ImageTile? image)  page,required TResult Function( ImageTile image)  picture,required TResult Function( String url,  String author,  String channel,  PlatformInt64 at,  List<Span> spans,  int files)  quote,}) {final _that = this;
 switch (_that) {
 case Preview_Page():
-return page(_that.url,_that.site,_that.title,_that.text,_that.image);case Preview_Picture():
+return page(_that.url,_that.disguise,_that.site,_that.title,_that.text,_that.image);case Preview_Picture():
 return picture(_that.image);case Preview_Quote():
 return quote(_that.url,_that.author,_that.channel,_that.at,_that.spans,_that.files);}
 }
@@ -3361,10 +3361,10 @@ return quote(_that.url,_that.author,_that.channel,_that.at,_that.spans,_that.fil
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String url,  String site,  String title,  String text,  ImageTile? image)?  page,TResult? Function( ImageTile image)?  picture,TResult? Function( String url,  String author,  String channel,  PlatformInt64 at,  List<Span> spans,  int files)?  quote,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String url,  Disguise? disguise,  String site,  String title,  String text,  ImageTile? image)?  page,TResult? Function( ImageTile image)?  picture,TResult? Function( String url,  String author,  String channel,  PlatformInt64 at,  List<Span> spans,  int files)?  quote,}) {final _that = this;
 switch (_that) {
 case Preview_Page() when page != null:
-return page(_that.url,_that.site,_that.title,_that.text,_that.image);case Preview_Picture() when picture != null:
+return page(_that.url,_that.disguise,_that.site,_that.title,_that.text,_that.image);case Preview_Picture() when picture != null:
 return picture(_that.image);case Preview_Quote() when quote != null:
 return quote(_that.url,_that.author,_that.channel,_that.at,_that.spans,_that.files);case _:
   return null;
@@ -3378,11 +3378,13 @@ return quote(_that.url,_that.author,_that.channel,_that.at,_that.spans,_that.fil
 
 
 class Preview_Page extends Preview {
-  const Preview_Page({required this.url, required this.site, required this.title, required this.text, this.image}): super._();
+  const Preview_Page({required this.url, this.disguise, required this.site, required this.title, required this.text, this.image}): super._();
   
 
 /// Its address.
  final  String url;
+/// It calls itself another site than that.
+ final  Disguise? disguise;
 /// The site's name, or empty.
  final  String site;
 /// Its title, or the address of a page without one.
@@ -3402,18 +3404,18 @@ $Preview_PageCopyWith<Preview_Page> get copyWith => _$Preview_PageCopyWithImpl<P
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is Preview_Page&&(identical(other.url, url) || other.url == url)&&(identical(other.site, site) || other.site == site)&&(identical(other.title, title) || other.title == title)&&(identical(other.text, text) || other.text == text)&&(identical(other.image, image) || other.image == image));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is Preview_Page&&(identical(other.url, url) || other.url == url)&&(identical(other.disguise, disguise) || other.disguise == disguise)&&(identical(other.site, site) || other.site == site)&&(identical(other.title, title) || other.title == title)&&(identical(other.text, text) || other.text == text)&&(identical(other.image, image) || other.image == image));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,url,site,title,text,image);
+    return Object.hash(runtimeType,url,disguise,site,title,text,image);
 }
 
 @override
 String toString() {
-    return 'Preview.page(url: $url, site: $site, title: $title, text: $text, image: $image)';
+    return 'Preview.page(url: $url, disguise: $disguise, site: $site, title: $title, text: $text, image: $image)';
 }
 
 
@@ -3424,7 +3426,7 @@ abstract mixin class $Preview_PageCopyWith<$Res> implements $PreviewCopyWith<$Re
   factory $Preview_PageCopyWith(Preview_Page value, $Res Function(Preview_Page) _then) = _$Preview_PageCopyWithImpl;
 @useResult
 $Res call({
- String url, String site, String title, String text, ImageTile? image
+ String url, Disguise? disguise, String site, String title, String text, ImageTile? image
 });
 
 
@@ -3441,10 +3443,11 @@ class _$Preview_PageCopyWithImpl<$Res>
 
 /// Create a copy of Preview
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? url = null,Object? site = null,Object? title = null,Object? text = null,Object? image = freezed,}) {
+@pragma('vm:prefer-inline') $Res call({Object? url = null,Object? disguise = freezed,Object? site = null,Object? title = null,Object? text = null,Object? image = freezed,}) {
   return _then(Preview_Page(
 url: null == url ? _self.url : url // ignore: cast_nullable_to_non_nullable
-as String,site: null == site ? _self.site : site // ignore: cast_nullable_to_non_nullable
+as String,disguise: freezed == disguise ? _self.disguise : disguise // ignore: cast_nullable_to_non_nullable
+as Disguise?,site: null == site ? _self.site : site // ignore: cast_nullable_to_non_nullable
 as String,title: null == title ? _self.title : title // ignore: cast_nullable_to_non_nullable
 as String,text: null == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
 as String,image: freezed == image ? _self.image : image // ignore: cast_nullable_to_non_nullable

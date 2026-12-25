@@ -748,6 +748,8 @@ pub enum Preview {
     Page {
         /// Its address.
         url: String,
+        /// It calls itself another site than that.
+        disguise: Option<Disguise>,
         /// The site's name, or empty.
         site: String,
         /// Its title, or the address of a page without one.

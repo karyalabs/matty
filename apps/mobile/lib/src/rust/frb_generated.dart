@@ -3594,10 +3594,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 0:
         return Preview_Page(
           url: dco_decode_String(raw[1]),
-          site: dco_decode_String(raw[2]),
-          title: dco_decode_String(raw[3]),
-          text: dco_decode_String(raw[4]),
-          image: dco_decode_opt_box_autoadd_image_tile(raw[5]),
+          disguise: dco_decode_opt_box_autoadd_disguise(raw[2]),
+          site: dco_decode_String(raw[3]),
+          title: dco_decode_String(raw[4]),
+          text: dco_decode_String(raw[5]),
+          image: dco_decode_opt_box_autoadd_image_tile(raw[6]),
         );
       case 1:
         return Preview_Picture(
@@ -5018,12 +5019,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     switch (tag_) {
       case 0:
         var var_url = sse_decode_String(deserializer);
+        var var_disguise = sse_decode_opt_box_autoadd_disguise(deserializer);
         var var_site = sse_decode_String(deserializer);
         var var_title = sse_decode_String(deserializer);
         var var_text = sse_decode_String(deserializer);
         var var_image = sse_decode_opt_box_autoadd_image_tile(deserializer);
         return Preview_Page(
           url: var_url,
+          disguise: var_disguise,
           site: var_site,
           title: var_title,
           text: var_text,
@@ -6368,6 +6371,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     switch (self) {
       case Preview_Page(
         url: final url,
+        disguise: final disguise,
         site: final site,
         title: final title,
         text: final text,
@@ -6375,6 +6379,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ):
         sse_encode_i_32(0, serializer);
         sse_encode_String(url, serializer);
+        sse_encode_opt_box_autoadd_disguise(disguise, serializer);
         sse_encode_String(site, serializer);
         sse_encode_String(title, serializer);
         sse_encode_String(text, serializer);

@@ -116,7 +116,7 @@ class const LinkPreview(final Preview preview, {super.key}) extends StatelessWid
     final isWide = image != null && image.width >= 300 && image.width >= image.height * 1.3;
     return _Box(
       isLink: true,
-      onTap: () => followLink(context, page.url, disguise: null),
+      onTap: () => followLink(context, page.url, disguise: page.disguise),
       child: Column(
         crossAxisAlignment: .stretch,
         children: [

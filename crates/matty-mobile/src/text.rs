@@ -325,7 +325,9 @@ impl Reader<'_> {
                         self.walk(children, &s, out);
                         let label: String = out[from..].iter().map(|s| s.text.as_str()).collect();
                         if let Some(sites) = disguise(&label, url) {
-                            for span in &mut out[from..] {
+                            // A mention inside it goes elsewhere.
+                            let same = |span: &&mut Span| span.url.as_ref() == Some(url);
+                            for span in out[from..].iter_mut().filter(same) {
                                 span.disguise = Some(sites.clone());
                             }
                         }
@@ -341,8 +343,11 @@ impl Reader<'_> {
                     } else {
                         alt.clone()
                     };
-                    s.url = openable(url);
-                    s.disguise = disguise(&s.text, url);
+                    // Inside a link it goes where the link goes.
+                    if s.url.is_none() {
+                        s.url = openable(url);
+                        s.disguise = disguise(&s.text, url);
+                    }
                 }
                 Inline::SoftBreak | Inline::HardBreak => s.text = "\n".into(),
             }

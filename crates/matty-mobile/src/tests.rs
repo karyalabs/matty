@@ -360,7 +360,8 @@ fn only_safe_links_can_be_tapped() {
         String::new(),
         "[web](HTTPS://example.com) [mail](mailto:a@example.com) \
          [call](tel:123) [app](otherapp://do) [file](file:///etc/hosts) \
-         [git**hub**.com/acme](https://elsewhere.example/login) end"
+         [git**hub**.com/acme](https://elsewhere.example/login) \
+         [gitlab.com ![logo](https://pictures.example/a.png)](https://gitlab.com) end"
             .into(),
         Vec::new(),
     );
@@ -375,7 +376,22 @@ fn only_safe_links_can_be_tapped() {
         .filter(|span| span.url.is_some())
         .map(|span| span.text.as_str())
         .collect();
-    assert_eq!(tappable, ["web", "mail", "call", "git", "hub", ".com/acme"]);
+    assert_eq!(
+        tappable,
+        [
+            "web",
+            "mail",
+            "call",
+            "git",
+            "hub",
+            ".com/acme",
+            "gitlab.com ",
+            "logo"
+        ]
+    );
+    // A picture in a link goes where the link goes.
+    let logo = spans.iter().find(|span| span.text == "logo").unwrap();
+    assert_eq!(logo.url.as_deref(), Some("https://gitlab.com"));
     // One that names another site says so, on each of its pieces.
     let disguised: Vec<_> = spans
         .iter()
