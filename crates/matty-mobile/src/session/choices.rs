@@ -183,9 +183,10 @@ fn now() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
 
-impl From<(String, String)> for OwnLink {
-    fn from((name, url): (String, String)) -> Self {
+impl OwnLink {
+    fn new(channel_id: &str, (name, url): (String, String)) -> Self {
         Self {
+            channel_id: channel_id.to_owned(),
             disguise: text::disguise(&name, &url),
             host: matty_sync::links::web_host(&url).unwrap_or_else(|| url.clone()),
             name: if name.is_empty() {
@@ -280,8 +281,8 @@ impl Session {
     }
 
     pub fn channel_links(&self, channel_id: &str) -> Vec<OwnLink> {
-        let links = lock(&self.state).choices.links(channel_id);
-        links.into_iter().map(OwnLink::from).collect()
+        let links = lock(&self.state).choices.links(channel_id).into_iter();
+        links.map(|link| OwnLink::new(channel_id, link)).collect()
     }
 
     /// The web links in a message that its channel does not have yet, named as
@@ -305,7 +306,10 @@ impl Session {
                 .find(|name| !name.trim().is_empty() && *name != url);
             links.push((name.unwrap_or_default(), url));
         }
-        links.into_iter().map(OwnLink::from).collect()
+        let links = links.into_iter();
+        links
+            .map(|link| OwnLink::new(&post.channel_id, link))
+            .collect()
     }
 
     pub fn keep_link(&self, channel_id: &str, name: &str, url: &str) {
@@ -316,13 +320,6 @@ impl Session {
         };
         choices::add_link(&mut links, &name, url);
         self.keep_links(channel_id, &links);
-    }
-
-    pub fn keep_link_of(&self, post_id: &str, link: &OwnLink) {
-        let post = lock(&self.state).shown_post(post_id).cloned();
-        if let Some(post) = post {
-            self.keep_link(&post.channel_id, &link.name, &link.url);
-        }
     }
 
     pub fn forget_link(&self, channel_id: &str, url: &str) {

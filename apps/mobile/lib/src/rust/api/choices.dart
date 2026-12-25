@@ -114,18 +114,6 @@ bool keepLink({
   url: url,
 );
 
-/// Keeps a link from a message on that message's channel. False when the open
-/// account is not the one with the key `account`.
-bool keepLinkOf({
-  required String account,
-  required String postId,
-  required OwnLink link,
-}) => RustLib.instance.api.crateApiChoicesKeepLinkOf(
-  account: account,
-  postId: postId,
-  link: link,
-);
-
 /// No longer keeps a link on a channel.
 void forgetLink({required String channelId, required String url}) => RustLib
     .instance
@@ -231,6 +219,9 @@ enum Noted {
 
 /// A link the user keeps on a channel, which only they see.
 class OwnLink {
+  /// The channel it is for.
+  final String channelId;
+
   /// What it is called.
   final String name;
 
@@ -244,6 +235,7 @@ class OwnLink {
   final Disguise? disguise;
 
   const OwnLink({
+    required this.channelId,
     required this.name,
     required this.url,
     required this.host,
@@ -252,13 +244,18 @@ class OwnLink {
 
   @override
   int get hashCode =>
-      name.hashCode ^ url.hashCode ^ host.hashCode ^ disguise.hashCode;
+      channelId.hashCode ^
+      name.hashCode ^
+      url.hashCode ^
+      host.hashCode ^
+      disguise.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is OwnLink &&
           runtimeType == other.runtimeType &&
+          channelId == other.channelId &&
           name == other.name &&
           url == other.url &&
           host == other.host &&

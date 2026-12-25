@@ -2060,7 +2060,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     final asked = uri.queryParameters;
     final size = int.parse(asked['per_page'] ?? '60');
     final all = _byTime(posts);
-    int at(String? id) => all.indexWhere((post) => post['id'] == id);
+    // The app can know messages from before a restart.
+    int at(String? id) => max(0, all.indexWhere((post) => post['id'] == id));
     final (from, to) = switch (asked) {
       {'after': final id} => (at(id) + 1, at(id) + 1 + size),
       {'before': final id} => (at(id) - size, at(id)),

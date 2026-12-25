@@ -911,11 +911,7 @@ Future<void> showMessageMenu(
                     () => copy(rust.linkTo(postId: post.id), 'Link copied'),
                   ),
                 if (newLinks.isNotEmpty)
-                  (
-                    LucideIcons.link2,
-                    'Add to my links',
-                    () => keepLinkOf(screen, post.id, newLinks),
-                  ),
+                  (LucideIcons.link2, 'Add to my links', () => keepOneOf(screen, newLinks)),
                 if (sent && post.canPin)
                   (
                     post.pinned ? LucideIcons.pinOff : LucideIcons.pin,

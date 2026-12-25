@@ -169,9 +169,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NotifyLevel dco_decode_box_autoadd_notify_level(dynamic raw);
 
   @protected
-  OwnLink dco_decode_box_autoadd_own_link(dynamic raw);
-
-  @protected
   PasswordProblem dco_decode_box_autoadd_password_problem(dynamic raw);
 
   @protected
@@ -924,9 +921,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NotifyLevel sse_decode_box_autoadd_notify_level(SseDeserializer deserializer);
-
-  @protected
-  OwnLink sse_decode_box_autoadd_own_link(SseDeserializer deserializer);
 
   @protected
   PasswordProblem sse_decode_box_autoadd_password_problem(
@@ -1785,9 +1779,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     NotifyLevel self,
     SseSerializer serializer,
   );
-
-  @protected
-  void sse_encode_box_autoadd_own_link(OwnLink self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_password_problem(

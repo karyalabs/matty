@@ -53,6 +53,8 @@ pub struct Reply {
 /// A link the user keeps on a channel, which only they see.
 #[derive(Clone, Debug)]
 pub struct OwnLink {
+    /// The channel it is for.
+    pub channel_id: String,
     /// What it is called.
     pub name: String,
     /// Where it goes.
@@ -159,13 +161,6 @@ pub fn keep_link(account: String, channel_id: String, name: String, url: String)
     session::act_on(&account, |session| {
         session.keep_link(&channel_id, &name, &url);
     })
-}
-
-/// Keeps a link from a message on that message's channel. False when the open
-/// account is not the one with the key `account`.
-#[frb(sync)]
-pub fn keep_link_of(account: String, post_id: String, link: OwnLink) -> bool {
-    session::act_on(&account, |session| session.keep_link_of(&post_id, &link))
 }
 
 /// No longer keeps a link on a channel.

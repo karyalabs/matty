@@ -14,7 +14,7 @@ void openOwnLinks(BuildContext context, String channelId) =>
     Navigator.push(context, MaterialPageRoute<void>(builder: (_) => OwnLinksScreen(channelId)));
 
 /// Keeps a link of a message on its channel. Asks which when it has more.
-Future<void> keepLinkOf(BuildContext context, String postId, List<OwnLink> links) async {
+Future<void> keepOneOf(BuildContext context, List<OwnLink> links) async {
   final core = Core.read(context);
   final account = core.account;
   final messenger = ScaffoldMessenger.of(context);
@@ -26,7 +26,8 @@ Future<void> keepLinkOf(BuildContext context, String postId, List<OwnLink> links
           choices: [for (final link in links) (link, link.name)],
         );
   if (link == null || !core.goesTo(account, 'Add it again.')) return;
-  rust.keepLinkOf(account: account, postId: postId, link: link);
+  final OwnLink(:channelId, :name, :url) = link;
+  rust.keepLink(account: account, channelId: channelId, name: name, url: url);
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(const SnackBar(content: Text('Added to my links in this channel')));
