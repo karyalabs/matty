@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:ui' show ImageDescriptor, ImmutableBuffer;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'accounts.dart';
 import 'src/rust/api/account.dart' as rust;
 import 'src/rust/api/actions.dart' as rust;
+import 'src/rust/api/integrations.dart' as rust;
 import 'src/rust/api/rows.dart';
 
 /// What the app is showing.
@@ -49,6 +51,45 @@ class MattyCore extends ChangeNotifier {
   bool online = true;
   bool loaded = false;
 
+  /// The server shows nothing until the user has multi-factor authentication.
+  bool needsMfa = false;
+
+  /// The key for an authenticator app, once the server has made one.
+  CoreEvent_MfaKey? mfaKey;
+
+  /// The buttons and menus on cards that wait for the server, by message and
+  /// action.
+  final acting = <(String, String)>{};
+
+  /// What the user picked from menus on cards, by message and action, with
+  /// what the menu started with then.
+  final picked = <(String, String), (List<String>, rust.Choice)>{};
+
+  /// The form an integration wants filled in.
+  rust.Form? form;
+
+  /// What is wrong with the form that was sent. Empty when a change in it
+  /// changed nothing else.
+  final formProblems = StreamController<List<rust.FormProblem>>.broadcast();
+
+  /// Tells whether multi-factor authentication is now on.
+  final mfaChanged = StreamController<bool>.broadcast();
+
+  /// The user's personal access tokens, or null until they are known.
+  List<AccessToken>? tokens;
+
+  /// Tells the secret of a token just made.
+  final tokenCreated = StreamController<String>.broadcast();
+
+  /// Which of the app's tabs shows.
+  int tab = 0;
+  static const youTab = 3;
+
+  void showTab(int index) {
+    tab = index;
+    notifyListeners();
+  }
+
   Me? me;
   List<TeamTab> teams = const [];
   String teamId = '';
@@ -63,6 +104,11 @@ class MattyCore extends ChangeNotifier {
   int unreadMentions = 0;
   int unreadThreads = 0;
 
+  /// The user follows older threads than [activity] has, and whether they could
+  /// not be loaded.
+  bool olderThreads = false;
+  bool olderThreadsFailed = false;
+
   /// Messages begun and not sent, newest first.
   List<DraftRow> drafts = const [];
 
@@ -70,6 +116,9 @@ class MattyCore extends ChangeNotifier {
   /// known.
   CoreEvent_Found? found;
   List<ActivityRow>? saved;
+
+  /// What the user's messages said before they were edited, by message id.
+  final versions = <String, List<Version>>{};
 
   /// More about the open channels, by channel id.
   final about = <String, ChannelAbout>{};
@@ -116,6 +165,9 @@ class MattyCore extends ChangeNotifier {
   /// The user's password was changed.
   final passwordChanged = StreamController<void>.broadcast();
 
+  /// What the server says about slash commands.
+  final commands = StreamController<CoreEvent>.broadcast();
+
   /// Where links into Matty lead.
   final linked = StreamController<CoreEvent_Linked>.broadcast();
 
@@ -140,6 +192,9 @@ class MattyCore extends ChangeNotifier {
 
   /// Messages of the open threads, by the first message's id.
   final threads = <String, List<PostRow>>{};
+
+  /// The open threads with older replies to load, and whether that failed.
+  final olderReplies = <String, bool>{};
 
   /// Pictures, as encoded images: by user id, by emoji name, by file id.
   final avatars = <String, Uint8List>{};
@@ -179,6 +234,7 @@ class MattyCore extends ChangeNotifier {
 
   /// Opens the made-up demo workspace.
   void openDemo() {
+    leaving.add(null);
     accounts.open = Accounts.demo;
     unawaited(accounts.save());
     _listen(rust.openDemo());
@@ -194,7 +250,7 @@ class MattyCore extends ChangeNotifier {
         'Your phone did not save the session. You will have to sign in again next time.',
       );
     }
-    await until(() => sections.isNotEmpty || loaded, const Duration(seconds: 15));
+    await until(() => sections.isNotEmpty || loaded || needsMfa, const Duration(seconds: 15));
     unawaited(endSessions());
   }
 
@@ -204,11 +260,12 @@ class MattyCore extends ChangeNotifier {
     if (_leaving) return;
     await _open(account);
     unawaited(accounts.save());
-    await until(() => sections.isNotEmpty || loaded, const Duration(seconds: 2));
+    await until(() => sections.isNotEmpty || loaded || needsMfa, const Duration(seconds: 2));
   }
 
   Future<void> _open(SavedAccount account) async {
     final (files, cache) = await appFolders();
+    leaving.add(null);
     accounts.open = account.key;
     _unwatch(account);
     _listen(
@@ -279,6 +336,24 @@ class MattyCore extends ChangeNotifier {
     unawaited(accounts.save());
   }
 
+  /// Keeps what the user searched for, to offer it again.
+  void rememberSearch(String terms) {
+    final account = accounts.current;
+    if (account == null) return;
+    account.searches = [
+      terms,
+      ...account.searches.where((other) => other.toLowerCase() != terms.toLowerCase()),
+    ].take(10).toList();
+    unawaited(accounts.save());
+  }
+
+  /// Forgets everything the user searched for.
+  void clearSearches() {
+    accounts.current?.searches = const [];
+    unawaited(accounts.save());
+    notifyListeners();
+  }
+
   void _listen(Stream<CoreEvent> events) {
     _events?.cancel();
     _forget();
@@ -324,11 +399,27 @@ class MattyCore extends ChangeNotifier {
     await endSessions();
   }
 
+  /// Told right before another workspace opens, while the one that is open can
+  /// still keep what is being written.
+  final leaving = StreamController<void>.broadcast(sync: true);
+
+  /// Counts the workspaces opened so far. A screen of one that is closed must
+  /// not send anything to the next.
+  int workspace = 0;
+
   /// Drops everything about the workspace that was open.
   void _forget() {
+    workspace++;
     expired = false;
     online = true;
     loaded = false;
+    needsMfa = false;
+    mfaKey = null;
+    tokens = null;
+    acting.clear();
+    picked.clear();
+    form = null;
+    tab = 0;
     me = null;
     teams = const [];
     teamId = '';
@@ -337,6 +428,8 @@ class MattyCore extends ChangeNotifier {
     activity = const [];
     unreadMentions = 0;
     unreadThreads = 0;
+    olderThreads = false;
+    olderThreadsFailed = false;
     drafts = const [];
     people = const [];
     found = null;
@@ -348,6 +441,7 @@ class MattyCore extends ChangeNotifier {
     _stopTimers();
     members.clear();
     about.clear();
+    versions.clear();
     notLoaded.clear();
     pinned.clear();
     files.clear();
@@ -356,6 +450,7 @@ class MattyCore extends ChangeNotifier {
     for (final kept in [channels, threads, avatars, customEmoji, _images]) {
       kept.clear();
     }
+    olderReplies.clear();
     _imagesAsked.clear();
     noImage.clear();
     _attached.clear();
@@ -424,8 +519,14 @@ class MattyCore extends ChangeNotifier {
         unawaited(_openNext());
         unawaited(accounts.save());
       case CoreEvent_Connection():
+        if (event.online && !online) {
+          // What failed while it was gone may load now.
+          _imagesAsked.removeAll(noImage);
+          noImage.clear();
+        }
         online = event.online;
         loaded = event.loaded;
+        needsMfa = event.needsMfa;
       case CoreEvent_Home():
         me = event.me;
         teams = event.teams;
@@ -447,12 +548,32 @@ class MattyCore extends ChangeNotifier {
         saved = event.rows;
       case CoreEvent_About():
         about[event.channelId] = event.about;
+      case CoreEvent_Versions():
+        versions[event.postId] = event.rows;
       case CoreEvent_Pinned():
         pinned[event.channelId] = event.rows;
       case CoreEvent_Devices():
         devices = event.rows;
       case CoreEvent_PasswordChanged():
         passwordChanged.add(null);
+      case CoreEvent_MfaKey():
+        mfaKey = event;
+      case CoreEvent_MfaChanged():
+        mfaChanged.add(event.on_);
+      case CoreEvent_Tokens():
+        tokens = event.rows;
+        if (event.created case final created?) tokenCreated.add(created);
+      case CoreEvent_ActionDone():
+        acting.remove((event.postId, event.actionId));
+      case CoreEvent_Form():
+        form = event.form;
+      case CoreEvent_FormAnswered():
+        if (event.number != form?.number) return;
+        event.done ? form = null : formProblems.add(event.problems);
+      case CoreEvent_FormChoices():
+        _choices.add(event);
+      case CoreEvent_Commands() || CoreEvent_CommandRan():
+        commands.add(event);
       case CoreEvent_Linked():
         linked.add(event);
       case CoreEvent_InThread():
@@ -461,12 +582,19 @@ class MattyCore extends ChangeNotifier {
         files[event.channelId] = event.rows;
       case CoreEvent_Thread():
         threads[event.rootId] = event.posts;
+        if (event.older) {
+          olderReplies[event.rootId] = event.olderFailed;
+        } else {
+          olderReplies.remove(event.rootId);
+        }
       case CoreEvent_Activity():
         activity = event.rows;
         unreadMentions = event.mentions;
         unreadThreads = event.threads;
+        olderThreads = event.older;
+        olderThreadsFailed = event.olderFailed;
       case CoreEvent_Drafts():
-        drafts = event.rows;
+        _takeDrafts(event.rows);
       case CoreEvent_People():
         people = event.rows;
       case CoreEvent_Directory():
@@ -499,6 +627,7 @@ class MattyCore extends ChangeNotifier {
         for (final file in _attached.values.expand((files) => files)) {
           if (file.id == event.id) file.state = event.state;
         }
+        if (event.state is Transfer_Done) _keepUploaded(event.id);
       case CoreEvent_Download():
         downloads[event.fileId] = event.state;
     }
@@ -529,6 +658,50 @@ class MattyCore extends ChangeNotifier {
     } on Exception {
       return false;
     }
+  }
+
+  /// Presses a button on a message's card, or picks [value] from a menu there.
+  void runAction(String postId, String actionId, [String? value]) {
+    acting.add((postId, actionId));
+    notifyListeners();
+    rust.runAction(postId: postId, actionId: actionId, value: value);
+  }
+
+  /// Forgets a message only the user can see.
+  void dismiss(String postId) {
+    for (final MapEntry(:key, :value) in [...channels.entries, ...threads.entries]) {
+      if (!value.any((post) => post.id == postId)) continue;
+      final rest = value.where((post) => post.id != postId).toList();
+      (channels.containsKey(key) ? channels : threads)[key] = rest;
+    }
+    notifyListeners();
+    rust.dismiss(postId: postId);
+  }
+
+  final _choices = StreamController<CoreEvent_FormChoices>.broadcast();
+
+  /// What an integration offers for what was typed in a field of a form.
+  Future<List<rust.Choice>> lookUp(
+    int number,
+    String name,
+    String typed,
+    List<rust.Filled> filled,
+  ) {
+    bool answers(CoreEvent_FormChoices found) =>
+        (found.number, found.name, found.typed) == (number, name, typed);
+    final found = _choices.stream
+        .firstWhere(answers)
+        .then((found) => found.choices)
+        .timeout(const Duration(seconds: 20), onTimeout: () => const []);
+    rust.lookUp(number: number, name: name, typed: typed, filled: filled);
+    return found;
+  }
+
+  /// The user closed the form. Its integration may want to know.
+  void closeForm(int number) {
+    if (form?.number != number) return;
+    form = null;
+    rust.closeForm(number: number);
   }
 
   void _takeTyping(CoreEvent_Typing event) {
@@ -610,8 +783,66 @@ class MattyCore extends ChangeNotifier {
 
   /// What is attached to the message being written in a channel, or to the
   /// thread [rootId] starts there.
-  List<Attachment> attached(String channelId, String rootId) =>
-      _attached[(channelId, rootId)] ?? const [];
+  List<Attachment> attached(String channelId, String rootId) {
+    final here = (channelId, rootId);
+    if (_attached[here] case final files?) return files;
+    final kept = draft(channelId, rootId)?.files ?? const [];
+    if (kept.isEmpty) return const [];
+    return _attached[here] = [
+      for (final DraftFile(:id, :name, :image) in kept)
+        Attachment(id: 'draft-$id', path: '', name: name, image: image)..state = .done(result: id),
+    ];
+  }
+
+  /// What was written in a channel or a thread and not sent.
+  DraftRow? draft(String channelId, String rootId) =>
+      drafts.where((row) => row.channel.id == channelId && row.rootId == rootId).firstOrNull;
+
+  /// Keeps what is written in a channel or a thread, with what is attached.
+  void saveDraft(String channelId, String rootId, String text) {
+    final files = [
+      for (final file in _attached[(channelId, rootId)] ?? const <Attachment>[])
+        if (file.state case Transfer_Done(:final result)) result,
+    ];
+    final kept = draft(channelId, rootId);
+    if (text == (kept?.text ?? '') &&
+        listEquals(files, [for (final file in kept?.files ?? const <DraftFile>[]) file.id])) {
+      return;
+    }
+    rust.saveDraft(channelId: channelId, rootId: rootId, text: text, fileIds: files);
+  }
+
+  /// Takes the drafts as they are now. One changed on another device brings its
+  /// files, unless it is on screen.
+  void _takeDrafts(List<DraftRow> rows) {
+    drafts = rows;
+    _attached.removeWhere(
+      (place, files) =>
+          !places.value.contains((channel: place.$1, root: place.$2)) &&
+          files.every((file) => file.state is Transfer_Done),
+    );
+    final names = {
+      for (final row in rows)
+        for (final file in row.files) file.id: file,
+    };
+    for (final file in _attached.values.expand((files) => files)) {
+      if (names[file.id.replaceFirst('draft-', '')] case final known?) {
+        file
+          ..name = known.name
+          ..image = known.image;
+      }
+    }
+  }
+
+  /// Keeps a file that got to the server after its conversation was left.
+  void _keepUploaded(String id) {
+    for (final MapEntry(key: (channelId, rootId), value: files) in [..._attached.entries]) {
+      if (!files.any((file) => file.id == id)) continue;
+      if (places.value.contains((channel: channelId, root: rootId))) continue;
+      saveDraft(channelId, rootId, draft(channelId, rootId)?.text ?? '');
+    }
+  }
+
   final _attached = <(String, String), List<Attachment>>{};
   int _uploads = 0;
 
@@ -630,6 +861,8 @@ class MattyCore extends ChangeNotifier {
     final (width, height) = file.isPicture && !file.name.toLowerCase().endsWith('.heic')
         ? await _shape(file.path)
         : (0, 0);
+    // Taken off meanwhile, or another account is open.
+    if (!_attached.values.any((files) => files.contains(file))) return;
     final read = await rust.upload(
       id: file.id,
       channelId: channelId,
@@ -698,11 +931,15 @@ class MattyCore extends ChangeNotifier {
     _events?.cancel();
     accounts.all.forEach(_unwatch);
     _stopTimers();
+    leaving.close();
     opened.close();
     failures.close();
     passwordChanged.close();
+    mfaChanged.close();
+    tokenCreated.close();
     notShown.close();
     linked.close();
+    commands.close();
     // Not [places]: the conversations close after this and still leave it.
     super.dispose();
   }
@@ -719,11 +956,16 @@ bool sizeInHeader(Uint8List bytes) => switch (bytes) {
   _ => false,
 };
 
-/// A file on the phone that goes with the message being written.
+/// A file that goes with the message being written.
 class Attachment({
   required final String id,
+
+  /// Where it is on the phone. Empty for one that came with a draft.
   required final String path,
-  required final String name,
+  required var String name,
+
+  /// What to show of one that came with a draft, when it is a picture.
+  var ImageTile? image,
 }) {
   /// How far its upload is.
   Transfer state = const .moving(progress: 0);

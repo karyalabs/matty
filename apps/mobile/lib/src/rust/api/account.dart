@@ -4,6 +4,8 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'commands.dart';
+import 'integrations.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
@@ -11,7 +13,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'rows.dart';
 part 'account.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Finds the server at an address as someone typed it.
 Future<ServerAnswer> checkServer({required String address}) =>
@@ -61,6 +63,16 @@ Future<SignInAnswer> finishBrowser({
 /// What `sign_in` answered, read. Null when it cannot be read.
 AccountInfo? accountInfo({required String account}) =>
     RustLib.instance.api.crateApiAccountAccountInfo(account: account);
+
+/// Whether a link leads to a message, a channel or a person on an account's
+/// server.
+bool opensOn({required String url, required String account}) =>
+    RustLib.instance.api.crateApiAccountOpensOn(url: url, account: account);
+
+/// Reads a `matty://` or `mattermost://` link from outside Matty, which
+/// anyone can have made. `accounts` are the user's, the open one first.
+Arrival arrive({required String link, required List<String> accounts}) =>
+    RustLib.instance.api.crateApiAccountArrive(link: link, accounts: accounts);
 
 /// Ends an account's session on its server, also when that was done before.
 /// False when the server did not answer, so it may go on.
@@ -183,6 +195,26 @@ class AccountInfo {
           address == other.address &&
           host == other.host &&
           name == other.name;
+}
+
+@freezed
+sealed class Arrival with _$Arrival {
+  const Arrival._();
+
+  /// Nowhere in Matty.
+  const factory Arrival.nothing() = Arrival_Nothing;
+
+  /// To a server the user is not signed in to.
+  const factory Arrival.elsewhere() = Arrival_Elsewhere;
+
+  /// To a message, a channel or a person.
+  const factory Arrival.inside({
+    /// Which of the accounts it is on.
+    required int account,
+
+    /// The link to follow there.
+    required String url,
+  }) = Arrival_Inside;
 }
 
 /// A way to sign in on a web page.

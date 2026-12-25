@@ -8,18 +8,19 @@ Windows runner handles release dry runs.
 For Linux and macOS, the organization variables
 `KARYA_LINUX_RUNNER` and `KARYA_MACOS_RUNNER`
 (<https://github.com/organizations/karyalabs/settings/variables/actions>)
-take precedence over the repository variables
+choose the runner. Only Release still falls back to the old repository
+variables `MATTY_LINUX_RUNNER` and `MATTY_MACOS_RUNNER`. Windows uses its
+repository variable
 (<https://github.com/karyalabs/matty/settings/variables/actions>).
-Windows uses only its repository variable.
 
 | Variable | Value once the runners are up | Unset |
 | --- | --- | --- |
 | `MATTY_WINDOWS_RUNNER` | `["self-hosted","Windows","X64","matty-win"]` | `windows-latest` |
-| `MATTY_LINUX_RUNNER` | `["self-hosted","Linux","X64","matty"]` | `ubuntu-latest` |
-| `MATTY_MACOS_RUNNER` | `["self-hosted","macOS","ARM64","matty"]` | `macos-15` (the organization rejects `macos-14`) |
+| `KARYA_LINUX_RUNNER` | `["self-hosted","Linux","X64","matty"]` | `ubuntu-latest` |
+| `KARYA_MACOS_RUNNER` | `["karya-ci-macos"]` | `macos-15` (the organization rejects `macos-14`) |
 
-The value is a `runs-on` value written as JSON. CI reads it in its `changes`
-job. The release workflow reads the same variables. If a
+The value is a `runs-on` value written as JSON. `check.yml` does not read the
+macOS one: it names the `karya-ci-macos` label itself. If a
 machine goes offline, unset the corresponding variable to route new jobs to
 GitHub. Cancel and rerun any workflows already waiting for that machine.
 
@@ -79,14 +80,13 @@ control when the cache is evicted.
 The Windows service uses `ACTIONS_RUNNER_HOOK_JOB_STARTED` to run
 `C:\MattyPolicy\check.ps1` before job steps. Allow master pushes, scheduled and manual
 builds and same-repository PRs to master by devaryakjha (99560530).
-CI routes every merge group to GitHub-hosted Windows. Keep the service policy and repository selection in sync when
-onboarding projects. Jobs share persistent disk and service credentials.
+Keep the service policy and repository selection in sync when onboarding projects. Jobs share persistent disk and service credentials.
 Only add equally trusted projects. Keep fork code on GitHub-hosted machines.
 
 ## Linux: the OVH box
 
 The script installs the packages the jobs expect (the ones GitHub's image
-has), Docker if missing, Rust 1.100.1 and the web build's nightly, creates a
+has), Docker if missing, Rust 1.101.0 and the web build's nightly, creates a
 `matty-ci` user and registers the runners as systemd services.
 
 1. Open <https://github.com/karyalabs/matty/settings/actions/runners/new>,
@@ -101,11 +101,12 @@ has), Docker if missing, Rust 1.100.1 and the web build's nightly, creates a
 
    It registers one runner for every 4 cores and 8 GB of memory, up to 4;
    pass `--count N` to choose. Each runner runs one job at a time, so with 3
-   a pull request's `linux`, `web` and two `integration` jobs run almost all
+   a pull request's `linux` and After merge's `linux` and `web` jobs run
    at once. Plan for about 60 GB of disk per runner plus 10 GB for images.
 3. Check the runners show as **Idle** at
    <https://github.com/karyalabs/matty/settings/actions/runners>.
-4. Set `MATTY_LINUX_RUNNER` to `["self-hosted","Linux","X64","matty"]`.
+4. Set the organization variable `KARYA_LINUX_RUNNER` to
+   `["self-hosted","Linux","X64","matty"]`.
 
 Running the script again with a fresh token adds runners up to the count and
 updates the packages and toolchains.

@@ -21,15 +21,21 @@ pub fn parse(text: &str) -> Document {
 /// ([`link_entities`](crate::link_entities)). `is_emoji` says whether a
 /// shortcode names a system or custom emoji.
 pub fn parse_with(text: &str, is_emoji: &dyn Fn(&str) -> bool) -> Document {
+    let mut document = parse_source(text);
+    crate::link_entities(&mut document, is_emoji);
+    document
+}
+
+/// Parses what [`rewrite_source`](crate::rewrite_source) wrote, where the
+/// entities are links already: a `~word` or `@word` left in it is text.
+pub fn parse_source(text: &str) -> Document {
     let mut builder = Builder {
         stack: vec![Frame::new(Kind::Root)],
     };
     for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
         builder.event(event, &text[range]);
     }
-    let mut document = builder.finish();
-    crate::link_entities(&mut document, is_emoji);
-    document
+    builder.finish()
 }
 
 /// The Markdown extensions Mattermost turns on.
@@ -69,8 +75,10 @@ enum Kind {
         url: String,
         title: String,
     },
-    /// A container past [`MAX_DEPTH`]: its content joins the parent's.
+    /// A block past [`MAX_DEPTH`]: its content joins the parent's.
     Flattened,
+    /// Formatting or a link past [`MAX_DEPTH`]: its text joins the parent's.
+    FlattenedInline,
     /// Something Mattermost shows as text, such as a footnote definition.
     Transparent,
 }
@@ -270,12 +278,17 @@ impl Builder {
             kind,
             Kind::TableHead | Kind::TableRow | Kind::TableCell | Kind::Item
         );
-        let kind =
-            if self.stack.len() > MAX_DEPTH && !structural && !matches!(kind, Kind::CodeBlock(_)) {
-                Kind::Flattened
-            } else {
-                kind
-            };
+        let kind = match kind {
+            _ if self.stack.len() <= MAX_DEPTH || structural => kind,
+            Kind::CodeBlock(_) => kind,
+            Kind::Emphasis
+            | Kind::Strong
+            | Kind::Strikethrough
+            | Kind::SingleTilde
+            | Kind::Link { .. }
+            | Kind::Image { .. } => Kind::FlattenedInline,
+            _ => Kind::Flattened,
+        };
         self.stack.push(Frame::new(kind));
     }
 
@@ -381,6 +394,15 @@ impl Builder {
                     parent.push_block(block);
                 }
                 parent.items.append(&mut frame.items);
+                // A table's rows, a line each.
+                for row in std::iter::once(frame.header).chain(frame.rows) {
+                    let row = row.join(&Inline::Text(" ".into()));
+                    if !row.is_empty() {
+                        parent.push_block(Block::Paragraph(row));
+                    }
+                }
+            }
+            Kind::FlattenedInline => {
                 for inline in frame.inlines {
                     match inline {
                         Inline::Text(text) => parent.push_text(&text),

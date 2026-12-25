@@ -5,6 +5,8 @@ update-ready-detail = Matty { $version } has downloaded. Restart to finish updat
 update-restart = Restart to update
 update-later = Later
 update-install-failed = Couldn't install the update
+# On Windows, where the installer runs after Matty has quit.
+update-installer-failed-detail = You're still on the earlier version. The installer stopped with error { $code }.
 update-dismiss = Dismiss
 
 # Check for updates, from the app menu or Settings › General.

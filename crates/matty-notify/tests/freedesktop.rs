@@ -197,7 +197,8 @@ fn notifications_post_open_and_close_through_the_service() {
     }
     future::block_on(async {
         let calls = Arc::new(Mutex::new(Calls::default()));
-        let service = serve(&calls, Some(vec!["actions".into(), "body".into()])).await;
+        let capabilities = vec!["actions".into(), "body".into(), "body-markup".into()];
+        let service = serve(&calls, Some(capabilities)).await;
         let watcher = zbus::Connection::session().await.unwrap();
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
@@ -367,6 +368,32 @@ fn a_failed_capability_probe_leaves_the_sound_to_the_service() {
         assert_eq!(name.as_deref(), Some("message-new-instant"));
         assert!(!quiet);
         assert_eq!(played, "", "a sound player ran beside the notification");
+    });
+}
+
+/// A service that shows text as it is gets the body as written, not as the
+/// markup others read.
+#[test]
+fn a_service_without_markup_gets_the_body_as_written() {
+    if !on_private_bus("a_service_without_markup_gets_the_body_as_written") {
+        return;
+    }
+    future::block_on(async {
+        let calls = Arc::new(Mutex::new(Calls::default()));
+        let _service = serve(&calls, Some(vec!["actions".into(), "body".into()])).await;
+        let (clicked, _clicks) = async_channel::unbounded();
+        let notifier = matty_notify::backend::platform(clicked);
+        notifier.show(&Notification {
+            title: "town-square".into(),
+            body: "Ada: a & b".into(),
+            channel_id: "c1".into(),
+            ..Notification::default()
+        });
+        eventually("the notification", || {
+            !calls.lock().unwrap().notified.is_empty()
+        })
+        .await;
+        assert_eq!(calls.lock().unwrap().notified[0].2, "Ada: a & b");
     });
 }
 

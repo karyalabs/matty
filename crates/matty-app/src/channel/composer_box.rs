@@ -28,9 +28,9 @@ use gpui_kit::{
 use crate::menu_commands;
 use crate::style::{self, TypeStyleExt as _, metrics, muted_icon, scaled};
 use crate::t;
-use crate::ui::button::{ButtonSize, ButtonVariant, style_button};
+use crate::ui::button::{ButtonSize, ButtonVariant};
 use crate::ui::composer::{Composer, ComposerState};
-use crate::ui::menu::{Menu, MenuEvent, MenuItem, MenuState};
+use crate::ui::menu::{MenuEvent, MenuItem, MenuState};
 use crate::ui::theme::UiTheme;
 
 /// Builds a tool's button in the bar, or `None` while it does not apply.
@@ -835,23 +835,12 @@ fn more_formatting(
         more.menu.clone()
     });
     let label = t!("format-more");
-    let button_theme = theme.clone();
     // The tooltip steps aside while the menu shows.
     style::tipped_when(
         !menu.read(cx).is_open(),
         SharedString::from(format!("{id}.format.more.tip")),
         label.clone(),
-        Menu::new(&menu, label)
-            .trigger(muted_icon(LucideIcon::Ellipsis, metrics::ICON_SMALL, theme))
-            .trigger_style_with(move |button| {
-                style_button(
-                    button,
-                    false,
-                    ButtonVariant::Ghost,
-                    ButtonSize::IconSm,
-                    &button_theme,
-                )
-            }),
+        style::options_menu(&menu, label, metrics::ICON_SMALL, theme),
     )
 }
 

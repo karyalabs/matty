@@ -27,7 +27,8 @@ fn server() -> Option<(String, String, String)> {
         return None;
     };
     let login = std::env::var("MATTY_TEST_LOGIN").unwrap_or_else(|_| "tester".into());
-    let password = std::env::var("MATTY_TEST_PASSWORD").ok()?;
+    let password =
+        std::env::var("MATTY_TEST_PASSWORD").expect("MATTY_TEST_SERVER needs MATTY_TEST_PASSWORD");
     Some((url, login, password))
 }
 

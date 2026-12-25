@@ -148,11 +148,6 @@ impl PostReaction {
     }
 }
 
-/// The header markers after a post's time: "Pinned" and "Saved", in that
-/// order, as Mattermost shows them. "Edited" follows a post's words
-/// (`links::EditedMark`), or these markers when it has none. Pinned and Saved carry their
-/// icon so they read at a glance without competing with the author. Each
-/// is its own header child, which centres it on the name and time.
 /// A channel banner's background from its CSS `color`, with black or
 /// white text, whichever reads on it, as the official client picks.
 pub(crate) fn banner_colors(color: &str) -> Option<(gpui_kit::Rgba, gpui_kit::Hsla)> {
@@ -166,6 +161,11 @@ pub(crate) fn banner_colors(color: &str) -> Option<(gpui_kit::Rgba, gpui_kit::Hs
     Some((background, foreground))
 }
 
+/// The header markers after a post's time: "Pinned" and "Saved", in that
+/// order, as Mattermost shows them. "Edited" follows a post's words
+/// (`links::EditedMark`), or these markers when it has none. Pinned and Saved carry their
+/// icon so they read at a glance without competing with the author. Each
+/// is its own header child, which centres it on the name and time.
 pub fn post_markers(post: &Post, theme: &UiTheme) -> Vec<gpui_kit::AnyElement> {
     let muted = theme.colors.muted_foreground;
     let label = |text: SharedString| {
@@ -341,8 +341,6 @@ pub fn queued(post: &Post, away: bool) -> bool {
     post.status == PostStatus::Pending && away
 }
 
-/// Whether the user may delete the post: their own, sent or waiting to
-/// send, or anyone's sent post when `delete_others` (#106).
 /// Whether the user may still edit their sent `post` at `now_ms`: the
 /// server's `PostEditTimeLimit` refuses an edit once it passes, so the web
 /// app stops offering one.
@@ -785,6 +783,8 @@ fn thread_above<'a>(posts: &'a [Post], id: &str) -> Option<&'a Post> {
     })
 }
 
+/// Whether the user may delete the post: their own, sent or waiting to
+/// send, or anyone's sent post when `delete_others` (#106).
 pub(crate) fn deletable(post: &Post, away: bool, delete_others: bool) -> bool {
     if post.mine {
         return post.status == PostStatus::Sent || waiting_to_send(post, away);
@@ -820,6 +820,11 @@ pub(crate) fn picked_text(posts: &[Post], markdown: bool, cx: &App) -> String {
         .join("\n")
 }
 
+/// Whether [`thread_text`] has the post.
+fn copies(post: &Post) -> bool {
+    post.status == PostStatus::Sent && !post.is_system() && post.burn != Some(Burn::Concealed)
+}
+
 /// A whole thread as one text (#1517): the root and the loaded replies,
 /// each "Ada [12:24]: text", with a day line wherever the day changes when
 /// the thread spans days. Unsent, system and unrevealed burn-on-read posts
@@ -831,11 +836,8 @@ pub(crate) fn thread_text<'a>(
     markdown: bool,
     cx: &App,
 ) -> String {
-    let kept = |post: &&Post| {
-        post.status == PostStatus::Sent && !post.is_system() && post.burn != Some(Burn::Concealed)
-    };
-    let root = std::iter::once(root).filter(kept);
-    let replies: Vec<&Post> = replies.iter().filter(kept).collect();
+    let root = std::iter::once(root).filter(|post| copies(post));
+    let replies: Vec<&Post> = replies.iter().filter(|post| copies(post)).collect();
     let days = root
         .clone()
         .chain(replies.iter().copied())
@@ -1413,6 +1415,19 @@ pub struct MoveTarget {
     pub channels: Vec<SharedString>,
 }
 
+/// The sidebar's categories, for the Move to menu.
+pub(crate) fn move_targets(categories: &[crate::sidebar::Category]) -> Vec<MoveTarget> {
+    categories
+        .iter()
+        .map(|category| MoveTarget {
+            id: category.id.clone(),
+            name: category.name.clone(),
+            kind: category.kind,
+            channels: category.rows.iter().map(|row| row.id.clone()).collect(),
+        })
+        .collect()
+}
+
 /// One post, already formatted for display: sync does the time zone and
 /// Markdown rewriting, the view only draws.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1784,10 +1799,9 @@ pub struct ChannelModel {
     pub max_post_size: usize,
     /// What the user may do to the channel, as their roles say (#208).
     pub rights: ChannelRights,
-    /// The user may delete other people's posts: a system admin, as
-    /// Mattermost's default `delete_others_posts` allows (#106). Team
-    /// admins may too, but their role is not kept. The server has the
-    /// last word.
+    /// The user may delete other people's posts: one of their roles has
+    /// `delete_others_posts` (#106), as team and system admins' do by
+    /// default. The server has the last word.
     pub delete_others: bool,
     /// Profiles of the people who posted, for the avatar card and `@`
     /// autocomplete.
@@ -2272,7 +2286,7 @@ fn linked_posts(text: &str) -> impl Iterator<Item = &str> {
 
 /// The name of the private place a link in `text` leads to, when it is
 /// not `here` (#2035).
-fn private_link_elsewhere(
+pub(crate) fn private_link_elsewhere(
     text: &str,
     here: &str,
     links: &HashMap<String, (String, String)>,
@@ -2323,6 +2337,21 @@ impl Hidden {
             || (self.activity && matches!(post.kind, PostKind::System { activity: true, .. }))
             || (self.changes && matches!(post.kind, PostKind::System { change: true, .. }))
     }
+}
+
+/// Whose avatar and card a post shows. A webhook posts under its own name;
+/// its card names the person who made it.
+fn author_profile<'a>(
+    channel: &'a ChannelModel,
+    index: &HashMap<SharedString, usize>,
+    post: &Post,
+) -> Option<&'a UserProfile> {
+    // A row of the user's own before sync names its author.
+    if post.author_id.is_empty() {
+        let named = |profile: &&UserProfile| profile.display_name == post.author;
+        return channel.profiles.iter().find(named);
+    }
+    channel.profiles.get(*index.get(&post.author_id)?)
 }
 
 /// Whether `list` of channels in the settings has `id`.
@@ -2697,7 +2726,13 @@ pub fn titled_link(text: &str, link: &str) -> String {
         return link.to_string();
     }
     // A web address in the label would make a link inside the link.
-    let line = match line.find("http") {
+    let address = ["http://", "https://"]
+        .iter()
+        .flat_map(|scheme| line.match_indices(scheme))
+        .map(|(at, _)| at)
+        .filter(|at| !line[..*at].ends_with(char::is_alphanumeric))
+        .min();
+    let line = match address {
         Some(0) | None => line,
         Some(at) => line[..at].trim_end(),
     };
@@ -2730,7 +2765,7 @@ pub struct ChecklistItem {
 /// be made (no server address yet).
 pub fn checklist(
     items: &[ChecklistItem],
-    permalink: impl Fn(&str) -> Option<String>,
+    mut permalink: impl FnMut(&str) -> Option<String>,
 ) -> Option<String> {
     let mut lines = Vec::new();
     for item in items {
@@ -2896,10 +2931,10 @@ pub fn table_text(body: &str) -> Option<String> {
 
 /// A post's first table as CSV, and whether it has more (#1818).
 pub fn table_csv(body: &str) -> Option<(String, bool)> {
-    let tsv = table_text(body)?;
-    let mut tables = tsv.split("\n\n");
-    let first = tables.next()?;
-    let more = tables.next().is_some();
+    let document = matty_markdown::parse(&matty_markdown::mattermost_strong(body));
+    let tables = matty_markdown::tables(&document);
+    let first = tables.first()?;
+    let more = tables.len() > 1;
     let cell = |cell: &str| {
         if cell.contains([',', '"', '\n', '\r']) {
             format!("\"{}\"", cell.replace('"', "\"\""))
@@ -2908,7 +2943,7 @@ pub fn table_csv(body: &str) -> Option<(String, bool)> {
         }
     };
     let mut csv = String::new();
-    for line in first.lines() {
+    for line in first.split('\n') {
         let row: Vec<String> = line.split('\t').map(cell).collect();
         csv.push_str(&row.join(","));
         csv.push_str("\r\n");
@@ -3090,10 +3125,19 @@ pub enum ChannelEvent {
     OpenThreadWindow(SharedString),
     /// Hold this message until the direct message's other person comes
     /// online (#1641).
-    HoldForOnline(SharedString),
+    HoldForOnline {
+        text: SharedString,
+        priority: Option<matty_api::models::PostPriority>,
+    },
     /// Hold the message on this computer until `at` (ms), for a server
-    /// that can't schedule (#1890).
-    HoldUntil { text: SharedString, at: i64 },
+    /// that can't schedule (#1890), and one more each of the next weeks,
+    /// `weeks` in all (#1784).
+    HoldUntil {
+        text: SharedString,
+        at: i64,
+        priority: Option<matty_api::models::PostPriority>,
+        weeks: u8,
+    },
     /// Keep the composer's text as a draft of its own and clear the
     /// composer for something else (#1886).
     SetDraftAside(SharedString),
@@ -3427,9 +3471,7 @@ pub struct ChannelView {
     /// Asks before @all, @channel or @here notifies a big channel (#960),
     /// holding the message until the answer.
     channel_wide: DialogHandle,
-    /// "Share a link to a private message?" (#2035), and where it leads.
-    private_link_check: DialogHandle,
-    private_link: Option<SharedString>,
+
     /// Asks "Did you mean @…?" before a mention that names nobody here
     /// but nearly names a member goes (#1853), holding the message in
     /// `held_send` and the handle typed and meant in `mistyped`.
@@ -3499,7 +3541,7 @@ pub struct ChannelView {
     draft_counter: Entity<DraftCounter>,
     /// Generation bumped only when transcript-visible state changes.
     transcript_gen: u64,
-    /// Where each display name's profile sits in the model's `profiles`,
+    /// Where each person's profile sits, by user id, in the model's `profiles`,
     /// for the rows' avatars and cards: a lookup, not a scan of what can be
     /// the channel's whole member list (#790).
     profile_index: Rc<HashMap<SharedString, usize>>,
@@ -3690,7 +3732,9 @@ impl PostHost for ChannelView {
         self.posts()
             .rev()
             .find(|post| {
-                post.mine && post.status == PostStatus::Sent && post.kind == PostKind::Regular
+                post.mine
+                    && post.kind == PostKind::Regular
+                    && (post.status == PostStatus::Sent || waiting_to_send(post, self.away))
             })
             .map(|post| post.id.clone())
     }
@@ -3712,24 +3756,21 @@ impl PostHost for ChannelView {
         crate::surface::guard_question(&model.id, &model.name, model.guests, model.shared, cx)
     }
 
-    /// The private link check (#2035), the other questions, then the
+    /// The mistyped mention check (#1853), the other questions, then the
     /// message.
-    fn send_past_duplicate(
+    fn send_past_private_link(
         &mut self,
         text: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let elsewhere = self.model.as_ref().and_then(|model| {
-            private_link_elsewhere(&text, &model.id, &cx.try_global::<PrivateLinks>()?.0)
-        });
-        if let Some(name) = elsewhere {
+        if let Some(fix) = self.mistyped_mention(&text, cx) {
             self.held_send = Some(text);
-            self.private_link = Some(name.into());
-            self.private_link_check.open(window, cx);
+            self.mistyped = Some(fix);
+            self.mistyped_check.open(window, cx);
             return;
         }
-        self.send_past_private_link(text, window, cx);
+        self.send_past_mistyped(text, window, cx);
     }
 
     fn send_uploaded(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
@@ -3740,28 +3781,18 @@ impl PostHost for ChannelView {
         self.schedule_message(at, window, cx);
     }
 
-    /// Removes the post from the transcript and tells sync. The rows are
-    /// rebuilt because the dividers around it may go too.
-    fn discard_post(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mut model) = self.model.as_deref().cloned() else {
+    /// Removes the post from the transcript and tells sync.
+    fn discard_post(&mut self, id: SharedString, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(post) = self.shown_post(&id) else {
             return;
         };
-        let Some(at) = model.posts.iter().position(|post| post.id == id) else {
-            return;
-        };
-        let status = model.posts[at].status;
+        let (status, mine) = (post.status, post.mine);
         // Held for Undo (#1542): it stays, dimmed, until sync lets it go.
-        if status == PostStatus::Sent && crate::held_deletes::waits(model.posts[at].mine, cx) {
+        if status == PostStatus::Sent && crate::held_deletes::waits(mine, cx) {
             cx.emit(PostEvent::Delete(id).into());
             return;
         }
-        model.posts.remove(at);
-        // The "New messages" line stays above the same post.
-        model.first_unread = model.first_unread.and_then(|first| {
-            let first = if at < first { first - 1 } else { first };
-            (first < model.posts.len()).then_some(first)
-        });
-        self.set_model(Some(model), window, cx);
+        self.remove_posts(std::slice::from_ref(&id), cx);
         let event = match status {
             PostStatus::Sent => PostEvent::Delete(id),
             PostStatus::Pending | PostStatus::Failed => PostEvent::Discard(id),
@@ -4054,7 +4085,10 @@ impl PostHost for ChannelView {
             Local::Mute => {
                 if let Some(model) = self.model_mut() {
                     model.muted = !model.muted;
+                    // The server keeps both as one setting.
+                    model.notifications.mark_unread_mentions_only &= model.muted;
                     let (muted, notifications) = (model.muted, model.notifications);
+                    self.rebuild_header_menu(cx);
                     cx.emit(ChannelEvent::SetNotifications {
                         muted,
                         notifications,
@@ -4097,13 +4131,6 @@ impl PostHost for ChannelView {
 
     fn card_id(id: &str, _: &str, _: usize) -> SharedString {
         id.to_string().into()
-    }
-
-    /// What you react with leads the hover bar's quick reactions (#679).
-    fn note_reaction(&self, emoji: &str, cx: &mut Context<Self>) {
-        if let Some(name) = crate::emoji::name_for(emoji) {
-            crate::emoji::record_pick(&name, cx);
-        }
     }
 }
 
@@ -4174,6 +4201,14 @@ impl ChannelView {
             cx.new(|cx| crate::scheduled::ScheduleDialog::new(window, cx).with_repeat(window, cx));
         let mut surface = Surface::new(me.into(), list, 8, schedule_dialog, window, cx);
         let header_menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
+        // The menu counts the posts it hides, so it is made again as it opens.
+        let mut was_open = false;
+        let opening = cx.observe(&header_menu, move |this: &mut Self, menu, cx| {
+            let open = menu.read(cx).is_open();
+            if std::mem::replace(&mut was_open, open) != open && open {
+                this.rebuild_header_menu(cx);
+            }
+        });
         let transcript_bounds: Rc<std::cell::Cell<gpui_kit::Bounds<Pixels>>> = Rc::default();
         let edit = cx.new(|cx| ChannelEditView::new(window, cx));
         let banner_edit = cx.new(|cx| crate::channel_settings::BannerView::new(window, cx));
@@ -4185,13 +4220,23 @@ impl ChannelView {
             |this: &mut Self, _, event: &jump_date::JumpDateEvent, cx| this.ask_date(event.0, cx),
         );
         let bookmarks = cx.new(|cx| crate::bookmarks::BookmarksBar::new(window, cx));
+        let id = cx.entity_id();
         surface._subscriptions.extend([
             jumping,
+            opening,
+            cx.on_release(move |_, cx| crate::apps::forget(id, cx)),
             cx.subscribe(
                 &bookmarks,
-                |_, _, event: &crate::bookmarks::BarEvent, cx| {
+                |this, bar, event: &crate::bookmarks::BarEvent, cx| {
                     use crate::bookmarks::BarEvent;
-                    cx.emit(match event {
+                    let event = match event {
+                        BarEvent::Ask(ask) if this.refused_offline(ask.action(), cx) => {
+                            return bar.update(cx, |bar, cx| bar.take_back(cx));
+                        }
+                        BarEvent::Unreadable(name) => {
+                            let notice = t!("bookmark-file-unreadable", name = name.to_string());
+                            ChannelEvent::Post(PostEvent::Notice(notice))
+                        }
                         BarEvent::Ask(ask) => ChannelEvent::Bookmark(ask.clone()),
                         BarEvent::OpenLink(url) => {
                             ChannelEvent::Post(PostEvent::OpenLink(url.clone()))
@@ -4200,7 +4245,8 @@ impl ChannelView {
                             ChannelEvent::Post(PostEvent::OpenFile(id.clone()))
                         }
                         BarEvent::SaveFile(id) => ChannelEvent::SaveFile(id.clone()),
-                    });
+                    };
+                    cx.emit(event);
                 },
             ),
             cx.subscribe(&edit, |this, _, event: &ChannelEditEvent, cx| {
@@ -4296,8 +4342,7 @@ impl ChannelView {
             add_members_for: None,
             leave: DialogHandle::new(false),
             channel_wide: DialogHandle::new(false),
-            private_link_check: DialogHandle::new(false),
-            private_link: None,
+
             mistyped_check: DialogHandle::new(false),
             mistyped: None,
             next_unread: None,
@@ -4442,10 +4487,13 @@ impl ChannelView {
                 .unwrap_or(settings.open_at_newest)
         };
         let divider = self.rows.iter().position(|row| *row == Row::NewMessages);
-        if let Some(divider) = divider.filter(|_| !at_end) {
-            // Something new since: the unread line wins over the old place.
+        if let Some(divider) = divider {
+            // Something new since: the unread line, or the newest message,
+            // wins over the old place.
             self.restore_position = None;
-            self.scroll_to_row(divider, cx);
+            if !at_end {
+                self.scroll_to_row(divider, cx);
+            }
         } else if let Some((post, offset)) = self.restore_position.clone()
             && let Some(row) = self.row_of(&post)
         {
@@ -4481,7 +4529,10 @@ impl ChannelView {
         self.index_profiles();
         self.apply_pending_jump(cx);
         self.refresh_find();
-        if let Some(id) = add_members {
+        // Asked for another channel, which the user didn't wait for.
+        let stale = switched
+            && (self.model.as_ref()).is_some_and(|model| Some(&model.id) != add_members.as_ref());
+        if let Some(id) = add_members.filter(|_| !stale) {
             self.add_members_to(id, window, cx);
         }
         if !switched {
@@ -5591,7 +5642,7 @@ impl ChannelView {
 
     /// Sync or the info pane changed the star; the header follows.
     pub fn set_favorite(&mut self, favorite: bool, cx: &mut Context<Self>) {
-        if let Some(model) = self.model_mut() {
+        if let Some(model) = self.model_mut().filter(|model| model.favorite != favorite) {
             model.favorite = favorite;
             self.rebuild_header_menu(cx);
             cx.notify();
@@ -5681,8 +5732,7 @@ impl ChannelView {
             .flat_map(|model| model.profiles.iter())
             .enumerate()
         {
-            // The first of two people with one name, as a scan found.
-            index.entry(profile.display_name.clone()).or_insert(at);
+            index.insert(profile.user_id.clone(), at);
         }
         self.profile_index = Rc::new(index);
     }
@@ -6145,23 +6195,6 @@ impl ChannelView {
         });
     }
 
-    /// Sends past the private link check: the mistyped mention check
-    /// (#1853), the other questions, then the message.
-    pub(super) fn send_past_private_link(
-        &mut self,
-        text: SharedString,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(fix) = self.mistyped_mention(&text, cx) {
-            self.held_send = Some(text);
-            self.mistyped = Some(fix);
-            self.mistyped_check.open(window, cx);
-            return;
-        }
-        self.send_past_mistyped(text, window, cx);
-    }
-
     /// A mention in `text` that is a slip away from a member's name
     /// (#1853). Only asked once the channel's whole member list is
     /// known, so someone who simply hasn't posted isn't taken for a slip.
@@ -6414,7 +6447,9 @@ impl ChannelView {
             .unwrap_or_default()
             .iter()
             .filter(|post| {
-                crate::hidden_users::folds(&post.author_id, &post.id, &post.body, cx).is_none()
+                copies(post)
+                    && crate::hidden_users::folds(&post.author_id, &post.id, &post.body, cx)
+                        .is_none()
             })
             .cloned()
             .collect();
@@ -6423,14 +6458,7 @@ impl ChannelView {
             return;
         };
         let text = thread_text(first, rest, 0, true, cx);
-        let count = posts
-            .iter()
-            .filter(|post| {
-                post.status == PostStatus::Sent
-                    && !post.is_system()
-                    && post.burn != Some(Burn::Concealed)
-            })
-            .count();
+        let count = posts.len();
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
         let notice = if self.history.at_end {
             t!("chan-copied-new", count = count)
@@ -7194,8 +7222,6 @@ impl ChannelView {
         }
     }
 
-    /// Opens Add members. Connected, it lists who the server says is not
-    /// in the channel yet; the preview offers its people.
     /// Opens Add members for channel `id` now, or once it has loaded.
     pub fn add_members_to(
         &mut self,
@@ -7211,6 +7237,8 @@ impl ChannelView {
         }
     }
 
+    /// Opens Add members. Connected, it lists who the server says is not
+    /// in the channel yet; the preview offers its people.
     pub fn open_add_members(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(model) = self.model.as_ref() else {
             return;
@@ -7218,7 +7246,7 @@ impl ChannelView {
         let others: Vec<UserProfile> = model
             .profiles
             .iter()
-            .filter(|profile| profile.display_name != self.me)
+            .filter(|profile| !profile.own)
             .cloned()
             .collect();
         if matches!(model.kind, ChannelKind::Group { .. }) {
@@ -8103,16 +8131,14 @@ impl ChannelView {
         let Some(profile) = profile.cloned() else {
             return avatar.aria_label(post.author.clone()).into_any_element();
         };
-        // The author's presence on the avatar (#135), unless the user
-        // turned it off.
+        // The author's presence on the avatar (#135).
         let theme = UiTheme::read(cx);
-        let shows_status = crate::settings::get(cx).avatar_status;
         let presence =
-            style::transcript_presence(style::shown_presence(profile.presence, profile.tag));
+            style::transcript_presence(style::shown_presence(profile.presence, profile.tag), cx);
         let avatar = style::with_presence(
             avatar.aria_label(post.author.clone()),
             32.,
-            presence.filter(|_| shows_status),
+            presence,
             theme.colors.background,
             cx,
         );
@@ -8307,10 +8333,10 @@ impl ChannelView {
                 image_width: self.inline_image_width(),
                 author_zone: profile.and_then(|profile| profile.time_zone.as_deref()),
                 settling,
+                density,
             },
             cx,
         )
-        .density(density)
         // Under a divider or a code block, the bar stays in the row: over
         // the row above it would hide the label or the block's edge (#2148).
         .actions_inset(bar_inset(channel, post_index))
@@ -8475,20 +8501,29 @@ impl ChannelView {
                             .centered()
                             .child(muted_icon(icon, metrics::ICON_TINY, &theme)),
                     )
-                    .child(v_flex().fill_w().children(lines.into_iter().map(|line| {
-                        let mut text = div().text_color(theme.colors.muted_foreground);
-                        for (span, people) in system_spans(line) {
-                            text = text.child(if people {
-                                div()
-                                    .text_color(theme.colors.foreground)
-                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                    .child(span)
-                            } else {
-                                div().child(span)
-                            });
-                        }
-                        text.flex().flex_wrap()
-                    }))),
+                    .child(
+                        v_flex()
+                            .fill_w()
+                            .children(lines.into_iter().enumerate().map(|(at, line)| {
+                                let mut text = div().text_color(theme.colors.muted_foreground);
+                                let spans = if at > 0 && icon == LucideIcon::Pencil {
+                                    vec![(line.to_owned(), false)]
+                                } else {
+                                    system_spans(line)
+                                };
+                                for (span, people) in spans {
+                                    text = text.child(if people {
+                                        div()
+                                            .text_color(theme.colors.foreground)
+                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                            .child(span)
+                                    } else {
+                                        div().child(span)
+                                    });
+                                }
+                                text.flex().flex_wrap()
+                            })),
+                    ),
             )
     }
 
@@ -8872,18 +8907,7 @@ impl ChannelView {
                                 index.checked_sub(1).and_then(|at| rows.get(at)),
                                 Some(Row::Fold { .. })
                             );
-                        // A webhook posts under its own name; its card
-                        // names the person who made it.
-                        let profile = if post.webhook.is_some() {
-                            channel
-                                .profiles
-                                .iter()
-                                .find(|profile| profile.user_id == post.author_id)
-                        } else {
-                            profiles
-                                .get(&post.author)
-                                .and_then(|&at| channel.profiles.get(at))
-                        };
+                        let profile = author_profile(&channel, &profiles, post);
                         view.update(cx, |this, cx| {
                             let editor = this.edit_box(&post.id, &this.jump_date);
                             let row = this
@@ -9100,8 +9124,8 @@ impl ChannelView {
             })
     }
 
-    /// The line under the composer: who is typing, the draft's length once
-    /// it runs long, and Help.
+    /// The line under the composer: who is typing, and the draft's length
+    /// once it runs long.
     fn composer_footer(&self, channel: &ChannelModel, cx: &mut Context<Self>) -> gpui_kit::Div {
         let theme = UiTheme::read(cx).clone();
         let max = self.max_post_size();
@@ -9329,11 +9353,11 @@ impl ChannelView {
         self.shared_dialog_open(cx)
             || self.edit.read(cx).handle().is_open()
             || self.banner_edit.read(cx).handle().is_open()
+            || self.jump_date.read(cx).is_open()
             || self.notifications.read(cx).handle().is_open()
             || self.add_members.read(cx).handle().is_open()
             || self.leave.is_open()
             || self.channel_wide.is_open()
-            || self.private_link_check.is_open()
             || self.mistyped_check.is_open()
             || self.persistent.is_open()
             || self.archive.is_open()
@@ -9354,7 +9378,6 @@ impl ChannelView {
             .child(self.add_members_dialog(window, cx))
             .child(self.leave_dialog(window, cx))
             .child(self.channel_wide_dialog(window, cx))
-            .child(self.private_link_dialog(window, cx))
             .child(self.mistyped_dialog(window, cx))
             .child(self.persistent_dialog(window, cx))
             .child(self.archive_dialog(window, cx))
@@ -9374,11 +9397,11 @@ impl Render for ChannelView {
             .size_full()
             .min_w_0()
             .bg(theme.colors.background)
-            // Escape ends an edit or a selection first; only then does it
-            // reach the window, which marks the channel read (#147).
             .on_action(cx.listener(|this, _: &actions::FindInChannel, window, cx| {
                 this.open_find(window, cx)
             }))
+            // Escape ends an edit or a selection first; only then does it
+            // reach the window, which marks the channel read (#147).
             .on_action(cx.listener(|this, _: &MarkChannelRead, window, cx| {
                 if this.picking.is_some() {
                     this.stop_picking(window, cx);
@@ -9504,29 +9527,36 @@ impl DraftCounter {
 
 impl Render for DraftCounter {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let over = self.len > self.max;
-        let near = over || self.len + self.max / 10 >= self.max;
-        if !near && self.len < LONG_DRAFT {
+        if let Some(count) = length_count(self.len, self.max, cx) {
+            return count.into_any_element();
+        }
+        if self.len < LONG_DRAFT {
             return div().into_any_element();
         }
-        let theme = UiTheme::read(cx);
         div()
-            .text_color(if over {
+            .text_color(UiTheme::read(cx).colors.muted_foreground)
+            .child(t!(
+                "chan-draft-count",
+                words = self.words,
+                characters = self.len
+            ))
+            .into_any_element()
+    }
+}
+
+/// "15900 / 16383" once a draft of `len` characters nears the longest
+/// message, and in red past it.
+pub(crate) fn length_count(len: usize, max: usize, cx: &App) -> Option<gpui_kit::Div> {
+    let theme = UiTheme::read(cx);
+    (len + max / 10 >= max).then(|| {
+        div()
+            .text_color(if len > max {
                 theme.colors.destructive
             } else {
                 theme.colors.muted_foreground
             })
-            .child(if near {
-                format!("{} / {}", self.len, self.max).into()
-            } else {
-                t!(
-                    "chan-draft-count",
-                    words = self.words,
-                    characters = self.len
-                )
-            })
-            .into_any_element()
-    }
+            .child(format!("{len} / {max}"))
+    })
 }
 
 /// A [`ChannelView`]'s messages as a view of their own, drawn from the
@@ -10131,7 +10161,7 @@ fn dm_notes(
             Button::new("composer.schedule-their-morning")
                 .variant(ButtonVariant::Link)
                 .size(ButtonSize::Xs)
-                .child(t!(
+                .label(t!(
                     "chan-dm-late-schedule",
                     time = time,
                     user = person.display_name.to_string()
@@ -10538,7 +10568,7 @@ fn people_suggestions<'a>(
     // first (#1892); an exact username still leads.
     let mentioned = clock.map_or(&[][..], |clock| &clock.mentioned);
     found.sort_by_key(|(kind, profile)| {
-        if *kind == 2 || mentioned.is_empty() {
+        if *kind == 2 {
             return (*kind, false, None);
         }
         let username = profile.username.to_lowercase();
@@ -10586,8 +10616,9 @@ fn people_suggestions<'a>(
 /// The day key sync sends for today's posts.
 const TODAY: &str = "Today"; // i18n-ignore: a key, not shown as is
 
-// What the server's system lines say, matched to style and pick an icon
-// for them; the lines themselves come from the server.
+// What system lines say, matched to style and pick an icon for them.
+// `transcript.rs` words most of them (`Verb::words`, `system_text`), so the
+// two change together; the server words the rest.
 const JOINED: &str = " joined the "; // i18n-ignore
 const LEFT: &str = " left the "; // i18n-ignore
 const ADDED: &str = " added to the "; // i18n-ignore
@@ -10600,29 +10631,32 @@ const BY: &str = " by "; // i18n-ignore
 /// The words that end the people at the start of a system line and begin
 /// what happened to them.
 const SYSTEM_VERBS: [&str; 11] = [
-    " joined the ",            // i18n-ignore: matched in the server's text
-    " left the ",              // i18n-ignore: matched in the server's text
-    " were added to the ",     // i18n-ignore: matched in the server's text
-    " added to the ",          // i18n-ignore: matched in the server's text
-    " was removed from the ",  // i18n-ignore: matched in the server's text
-    " were removed from the ", // i18n-ignore: matched in the server's text
-    " updated the channel ",   // i18n-ignore: matched in the server's text
-    " removed the channel ",   // i18n-ignore: matched in the server's text
-    " archived the channel",   // i18n-ignore: matched in the server's text
-    " unarchived the channel", // i18n-ignore: matched in the server's text
-    " was added to the ",      // i18n-ignore: matched in the server's text
+    " joined the ",            // i18n-ignore: matched in system lines
+    " left the ",              // i18n-ignore: matched in system lines
+    " were added to the ",     // i18n-ignore: matched in system lines
+    " added to the ",          // i18n-ignore: matched in system lines
+    " was removed from the ",  // i18n-ignore: matched in system lines
+    " were removed from the ", // i18n-ignore: matched in system lines
+    " updated the channel ",   // i18n-ignore: matched in system lines
+    " removed the channel ",   // i18n-ignore: matched in system lines
+    " archived the channel",   // i18n-ignore: matched in system lines
+    " unarchived the channel", // i18n-ignore: matched in system lines
+    " was added to the ",      // i18n-ignore: matched in system lines
 ];
 
 /// A system line in spans, `true` for the people: the names before the
 /// verb, and whoever did an add ("… by Ada."). A line without a known verb
 /// is one plain span.
 fn system_spans(line: &str) -> Vec<(String, bool)> {
-    let Some(at) = SYSTEM_VERBS.iter().filter_map(|verb| line.find(verb)).min() else {
+    let verbs = SYSTEM_VERBS
+        .iter()
+        .filter_map(|verb| Some((line.find(verb)?, verb)));
+    let Some((at, verb)) = verbs.min_by_key(|(at, _)| *at) else {
         return vec![(line.to_owned(), false)];
     };
     let mut spans = vec![(line[..at].to_owned(), true)];
     let rest = &line[at..];
-    let by = rest.contains(ADDED).then(|| rest.rfind(BY)).flatten();
+    let by = verb.ends_with(ADDED).then(|| rest.rfind(BY)).flatten();
     match by {
         Some(by) => {
             let actor = rest[by + 4..].trim_end_matches('.');
@@ -10640,24 +10674,28 @@ fn system_spans(line: &str) -> Vec<(String, bool)> {
 /// The icon beside a system row: someone arrived, someone left, the
 /// channel changed, or a mix.
 fn system_icon(lines: &[&str]) -> LucideIcon {
+    let kinds = [
+        (JOINED, LucideIcon::UserPlus),
+        (ADDED, LucideIcon::UserPlus),
+        (LEFT, LucideIcon::UserMinus),
+        (REMOVED, LucideIcon::UserMinus),
+        (UNARCHIVED, LucideIcon::ArchiveRestore),
+        (ARCHIVED, LucideIcon::Archive),
+        (CHANGED, LucideIcon::Pencil),
+    ];
+    // The first verb is what happened; a new header after it is any text.
     let kind = |line: &&str| {
-        if line.contains(JOINED) || line.contains(ADDED) {
-            LucideIcon::UserPlus
-        } else if line.contains(LEFT) || line.contains(REMOVED) {
-            LucideIcon::UserMinus
-        } else if line.contains(UNARCHIVED) {
-            LucideIcon::ArchiveRestore
-        } else if line.contains(ARCHIVED) {
-            LucideIcon::Archive
-        } else if line.contains(CHANGED) {
-            LucideIcon::Pencil
-        } else {
-            LucideIcon::Info
-        }
+        let found = kinds
+            .iter()
+            .filter_map(|(verb, icon)| Some((line.find(verb)?, *icon)));
+        let first = found.min_by_key(|(at, _)| *at);
+        first.map_or(LucideIcon::Info, |(_, icon)| icon)
     };
     let mut kinds = lines.iter().map(kind);
     match kinds.next() {
         None => LucideIcon::Info,
+        // The lines after are the rest of the new text.
+        Some(LucideIcon::Pencil) => LucideIcon::Pencil,
         Some(first) if kinds.all(|other| other == first) => first,
         Some(_) => LucideIcon::Users,
     }
@@ -10697,6 +10735,11 @@ mod tests {
         );
         assert!(more);
         assert_eq!(super::table_csv("no table here"), None);
+        // An empty cell in a one-column table is a row, not the table's end.
+        assert_eq!(
+            super::table_csv("| Name |\n| --- |\n| Ada |\n|  |\n| Grace |\n|  |"),
+            Some(("Name\r\nAda\r\n\r\nGrace\r\n\r\n".to_owned(), false))
+        );
     }
 
     #[test]
@@ -10744,6 +10787,10 @@ mod tests {
         assert_eq!(
             titled_link("deploy_prod is *done*", link),
             format!("[deploy\\_prod is \\*done\\*]({link})")
+        );
+        assert_eq!(
+            titled_link("Fix http client timeout", link),
+            format!("[Fix http client timeout]({link})")
         );
         assert_eq!(
             titled_link("Notes at https://example.com/x", link),
@@ -11175,6 +11222,273 @@ mod tests {
             window.draw(cx).clear(cx);
             assert!(!view.read(cx).read_positions.contains_key("general"));
         });
+    }
+
+    /// A channel a hundred messages long, `unread` of them new.
+    fn long_channel(id: &str, unread: usize) -> ChannelModel {
+        let posts = (0..100).map(|n| post(&format!("{id}-{n}"), "Today"));
+        ChannelModel {
+            id: id.to_string().into(),
+            first_unread: (unread > 0).then_some(100 - unread),
+            ..small(posts.collect())
+        }
+    }
+
+    /// Scrolls `view` so post `at` is at the top.
+    fn scroll_to_post(view: &Entity<ChannelView>, at: usize, cx: &mut VisualTestContext) -> usize {
+        let row = view.update(cx, |view, cx| {
+            let is_at = |row: &Row| *row == Row::Post(at);
+            let row = view.rows.iter().position(is_at).unwrap();
+            view.scroll_to_row(row, cx);
+            row
+        });
+        draw(cx);
+        row
+    }
+
+    /// With "Open unread channels at: The newest message" on, new messages
+    /// win over the place the reader left.
+    #[gpui_kit::test]
+    fn an_unread_channel_opens_at_the_newest_message_when_asked(cx: &mut TestAppContext) {
+        let (view, cx) = open(long_channel("general", 0), cx);
+        cx.update(|_, cx| crate::settings::change(cx, |settings| settings.open_at_newest = true));
+        draw(cx);
+        scroll_to_post(&view, 10, cx);
+        for model in [long_channel("random", 0), long_channel("general", 3)] {
+            view.update_in(cx, |view, window, cx| {
+                view.set_model(Some(model), window, cx)
+            });
+            draw(cx);
+        }
+        view.read_with(cx, |view, cx| {
+            assert!(view.rows.contains(&Row::NewMessages));
+            assert!(view.at_newest(cx), "it opens at the end");
+        });
+    }
+
+    /// Deleting a message leaves the reader where they were, and the
+    /// history as loaded as it was.
+    #[gpui_kit::test]
+    fn deleting_a_message_keeps_the_readers_place(cx: &mut TestAppContext) {
+        let mut model = long_channel("general", 5);
+        model.posts[45].mine = true;
+        let (view, cx) = open(model, cx);
+        draw(cx);
+        view.update(cx, |view, cx| view.set_history(true, false, false, cx));
+        let row = scroll_to_post(&view, 40, cx);
+        view.update_in(cx, |view, window, cx| {
+            view.discard_post("general-45".into(), window, cx)
+        });
+        draw(cx);
+        view.read_with(cx, |view, cx| {
+            assert!(view.shown_post("general-45").is_none());
+            assert_eq!(view.list.read(cx).logical_scroll_top().item_ix, row);
+            assert!(!view.history.at_end);
+            assert_eq!(view.model.as_ref().unwrap().first_unread, Some(94));
+        });
+    }
+
+    /// Up in the empty composer edits the newest message of the user's,
+    /// one still waiting to send included, as in a thread.
+    #[gpui_kit::test]
+    fn the_last_own_message_may_still_wait_to_send(cx: &mut TestAppContext) {
+        let mine = |id: &str, status| Post {
+            mine: true,
+            status,
+            ..post(id, "Today")
+        };
+        let sent = mine("sent", PostStatus::Sent);
+        let model = small(vec![sent.clone(), mine("failed", PostStatus::Failed)]);
+        let (view, cx) = open(model, cx);
+        assert_eq!(
+            view.read_with(cx, |view, _| view.last_own_post())
+                .as_deref(),
+            Some("failed")
+        );
+        // One on its way can't be edited yet.
+        let model = small(vec![sent, mine("pending", PostStatus::Pending)]);
+        view.update_in(cx, |view, window, cx| {
+            view.set_model(Some(model), window, cx)
+        });
+        let last = |away, cx: &mut VisualTestContext| {
+            view.update(cx, |view, cx| {
+                view.set_away(away, cx);
+                view.last_own_post()
+            })
+        };
+        assert_eq!(last(false, cx).as_deref(), Some("sent"));
+        assert_eq!(last(true, cx).as_deref(), Some("pending"));
+    }
+
+    /// Two people may show the same name: each one's posts have their own
+    /// profile.
+    #[gpui_kit::test]
+    fn namesakes_have_their_own_profiles(cx: &mut TestAppContext) {
+        let named = |id: &str| UserProfile {
+            user_id: id.to_string().into(),
+            ..person("Ada Lovelace")
+        };
+        let by = |id: &str| Post {
+            author: "Ada Lovelace".into(),
+            author_id: id.to_string().into(),
+            ..post(id, "Today")
+        };
+        let model = ChannelModel {
+            profiles: vec![named("ada-1"), named("ada-2")],
+            ..small(vec![by("ada-1"), by("ada-2"), by("")])
+        };
+        let (view, cx) = open(model, cx);
+        view.read_with(cx, |view, _| {
+            let model = view.model.as_ref().unwrap();
+            let found = |at: usize| {
+                author_profile(model, &view.profile_index, &model.posts[at])
+                    .map(|profile| profile.user_id.to_string())
+            };
+            assert_eq!(found(0).as_deref(), Some("ada-1"));
+            assert_eq!(found(1).as_deref(), Some("ada-2"));
+            assert_eq!(found(2).as_deref(), Some("ada-1"), "by name without an id");
+        });
+    }
+
+    /// A post landing under any of these dialogs isn't seen.
+    #[gpui_kit::test]
+    fn every_dialog_over_the_channel_covers_it(cx: &mut TestAppContext) {
+        let link = Post {
+            body: "https://example.com".into(),
+            ..post("p1", "Today")
+        };
+        let (view, cx) = open(small(vec![link]), cx);
+        let opens: [fn(&mut ChannelView, &mut Window, &mut Context<ChannelView>); 4] = [
+            |view, window, cx| view.open_jump_date(window, cx),
+            |view, window, cx| view.open_links(window, cx),
+            |view, window, cx| {
+                view.schedule_dialog
+                    .update(cx, |dialog, cx| dialog.open(None, None, window, cx))
+            },
+            |view, window, cx| {
+                view.remind_dialog
+                    .update(cx, |dialog, cx| dialog.open(None, None, window, cx))
+            },
+        ];
+        for (at, open) in opens.into_iter().enumerate() {
+            let covered = |cx: &mut VisualTestContext| {
+                draw(cx);
+                view.read_with(cx, |view, cx| view.any_dialog_open(cx))
+            };
+            assert!(!covered(cx));
+            view.update_in(cx, open);
+            assert!(covered(cx), "dialog {at}");
+            cx.simulate_keystrokes("escape");
+        }
+    }
+
+    /// Join lines alone are nothing to copy: the clipboard keeps what it
+    /// had.
+    #[gpui_kit::test]
+    fn copying_new_messages_without_any_leaves_the_clipboard(cx: &mut TestAppContext) {
+        let model = ChannelModel {
+            first_unread: Some(1),
+            ..small(vec![post("p1", "Today"), system("joined", true, false)])
+        };
+        let (view, cx) = open(model, cx);
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("kept".into()));
+        view.update_in(cx, |view, window, cx| view.copy_new(window, cx));
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("kept".into())
+        );
+    }
+
+    /// The label of the channel menu's item `id`, as the menu shows it.
+    fn menu_label(view: &Entity<ChannelView>, id: &str, cx: &mut VisualTestContext) -> String {
+        view.read_with(cx, |view, _| {
+            let command = view.commands.iter().find(|command| command.id == id);
+            command.expect(id).label.to_string()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn the_channel_menu_follows_the_mute_command(cx: &mut TestAppContext) {
+        let (view, cx) = open(small(vec![post("p1", "Today")]), cx);
+        view.update_in(cx, |view, window, cx| {
+            // Mute opens a submenu, which the palette doesn't list itself.
+            assert!(
+                view.commands
+                    .iter()
+                    .all(|command| command.id != "channel.menu.mute")
+            );
+            view.run_channel_command(Local::Mute, window, cx)
+        });
+        assert_eq!(menu_label(&view, "channel.menu.mute", cx), "Unmute channel");
+    }
+
+    #[gpui_kit::test]
+    fn the_channel_menu_counts_the_bot_posts_hidden_now(cx: &mut TestAppContext) {
+        let bot = |id: &str| Post {
+            webhook: Some(Default::default()),
+            ..post(id, "Today")
+        };
+        let (view, cx) = open(small(vec![post("p1", "Today"), bot("b1")]), cx);
+        view.update_in(cx, |view, window, cx| view.toggle_integrations(window, cx));
+        view.update(cx, |view, cx| view.append_posts(vec![bot("b2")], cx));
+        let menu = view.read_with(cx, |view, _| view.header_menu.clone());
+        cx.update(|window, cx| menu.update(cx, |menu, cx| menu.open(window, cx)));
+        draw(cx);
+        assert!(menu.read_with(cx, |menu, _| menu.is_open()));
+        let label = menu_label(&view, "channel.menu.integrations", cx);
+        assert!(label.contains("(2 hidden)"), "{label}");
+    }
+
+    /// Add members asked for on a channel that was loading goes with it
+    /// when the user opens another one instead.
+    #[gpui_kit::test]
+    fn add_members_is_not_kept_for_a_later_visit(cx: &mut TestAppContext) {
+        let (view, cx) = open(long_channel("general", 0), cx);
+        let mut show = |id: &str| {
+            view.update_in(cx, |view, window, cx| {
+                view.set_model(Some(long_channel(id, 0)), window, cx);
+                view.add_members.read(cx).handle().is_open()
+            })
+        };
+        assert!(!show("general"));
+        view.update_in(cx, |view, window, cx| {
+            view.add_members_to("random".into(), window, cx);
+            // The open channel changed while the other one loads.
+            view.set_model(Some(long_channel("general", 0)), window, cx);
+            view.set_model(Some(long_channel("random", 0)), window, cx);
+            assert!(view.add_members.read(cx).handle().is_open());
+            view.add_members.read(cx).handle().clone().close(window, cx);
+
+            view.add_members_to("general".into(), window, cx);
+            view.set_model(Some(long_channel("design", 0)), window, cx);
+            view.set_model(Some(long_channel("general", 0)), window, cx);
+            assert!(!view.add_members.read(cx).handle().is_open());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_namesake_joins_the_new_group(cx: &mut TestAppContext) {
+        let named = |id: &str, own| UserProfile {
+            user_id: id.to_string().into(),
+            own,
+            ..person("me")
+        };
+        let model = ChannelModel {
+            kind: ChannelKind::Group { members: 3 },
+            profiles: vec![named("mine", true), named("theirs", false)],
+            ..small(vec![post("p1", "Today")])
+        };
+        let (view, cx) = open(model, cx);
+        let asked = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
+                ChannelEvent::ExtendGroup(people) => Some(people.clone()),
+                _ => None,
+            })
+        });
+        view.update_in(cx, |view, window, cx| view.open_add_members(window, cx));
+        let asked = asked.borrow();
+        let ids: Vec<&str> = asked[0].iter().map(|one| one.user_id.as_ref()).collect();
+        assert_eq!(ids, ["theirs"]);
     }
 
     /// #1857: read to the end, a channel offers the next unread one; with
@@ -12109,6 +12423,40 @@ mod tests {
         assert!(!waiting_to_send(&theirs, true));
     }
 
+    /// Muting and "Mark unread for mentions only" are one setting on the
+    /// server, so /mute in a muted channel turns off both.
+    #[gpui_kit::test]
+    fn slash_mute_unmutes_a_muted_channel(cx: &mut TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let model = ChannelModel {
+            muted: true,
+            notifications: ChannelNotifications {
+                mark_unread_mentions_only: true,
+                ..Default::default()
+            },
+            ..small(Vec::new())
+        };
+        let window = cx.add_window(|window, cx| ChannelView::new(Some(model), "me", window, cx));
+        let view = window.root(cx).unwrap();
+        let sent = cx.update(|cx| {
+            crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
+                ChannelEvent::SetNotifications {
+                    muted,
+                    notifications,
+                } => crate::live::notify_props(*muted, notifications).remove("mark_unread"),
+                _ => None,
+            })
+        });
+        for _ in 0..2 {
+            window
+                .update(cx, |view, window, cx| {
+                    view.run_channel_command(Local::Mute, window, cx)
+                })
+                .unwrap();
+        }
+        assert_eq!(*sent.borrow(), ["all", "mention"]);
+    }
+
     /// #113: `@` asks the server once per query, and its matches follow the
     /// channel's own posters without repeating anyone.
     #[gpui_kit::test]
@@ -12458,6 +12806,178 @@ mod tests {
         ));
     }
 
+    /// `+:name:` reacts only where the latest message is on screen's list
+    /// and the user may react; otherwise the text stays and a notice says
+    /// why.
+    #[gpui_kit::test]
+    fn a_plus_emoji_that_cannot_react_keeps_its_text(cx: &mut TestAppContext) {
+        let (view, cx) = open(small(vec![post("p1", "Today")]), cx);
+        let events = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event: &ChannelEvent| Some(event.clone()))
+        });
+        view.update_in(cx, |view, window, cx| {
+            view.composer
+                .update(cx, |composer, cx| composer.set_value("+:+1:", window, cx));
+        });
+        let send = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            events.borrow_mut().clear();
+            view.update_in(cx, |view, window, cx| {
+                view.send("+:+1:".into(), window, cx);
+                assert_eq!(view.composer.read(cx).value(cx), "+:+1:");
+            });
+            events.borrow().clone()
+        };
+
+        // An older part of the channel is loaded.
+        view.update(cx, |view, cx| view.set_history(false, false, false, cx));
+        let heard = send(cx);
+        assert!(
+            matches!(&heard[..], [ChannelEvent::Post(PostEvent::Notice(_))]),
+            "{heard:?}"
+        );
+
+        view.update(cx, |view, cx| {
+            view.set_history(true, true, false, cx);
+            view.set_offline(true);
+        });
+        assert_eq!(
+            send(cx),
+            [ChannelEvent::Post(PostEvent::Offline("add reaction"))]
+        );
+
+        view.update(cx, |view, _| {
+            view.set_offline(false);
+            view.model_mut().unwrap().rights.no_reactions = true;
+        });
+        let heard = send(cx);
+        assert!(
+            matches!(&heard[..], [ChannelEvent::Post(PostEvent::Notice(_))]),
+            "{heard:?}"
+        );
+    }
+
+    /// An edit that cannot be saved yet says why and stays open, and one
+    /// left for another message takes its uploads with it.
+    #[gpui_kit::test]
+    fn an_edit_says_why_it_is_not_saved_and_drops_its_uploads(cx: &mut TestAppContext) {
+        let mine = |id: &str| Post {
+            mine: true,
+            ..post(id, "Today")
+        };
+        let (view, cx) = open(small(vec![mine("p1"), mine("p2")]), cx);
+        let events = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
+                ChannelEvent::Post(PostEvent::Notice(_) | PostEvent::CancelUpload(_)) => {
+                    Some(event.clone())
+                }
+                _ => None,
+            })
+        });
+        let id = view.update_in(cx, |view, window, cx| {
+            view.start_edit("p1".into(), window, cx);
+            let long = "a".repeat(DEFAULT_MAX_POST_SIZE + 1);
+            view.save_edit(long.into(), window, cx);
+            assert!(view.editing.is_some());
+            view.add_edit_sources(
+                vec![UploadSource::Path(PathBuf::from("/tmp/minutes.pdf"))],
+                cx,
+            );
+            view.save_edit("hello".into(), window, cx);
+            assert!(view.editing.is_some());
+            let added =
+                |view: &ChannelView| view.editing.as_ref().unwrap().added.uploads()[0].clone();
+            // Offline, the file waits for the connection.
+            view.set_upload_queued(&added(view).id, window, cx);
+            assert!(view.editing.as_ref().unwrap().added.has_queued());
+            view.save_edit("hello".into(), window, cx);
+            assert!(view.editing.is_some());
+            let id = added(view).id;
+            view.start_edit("p2".into(), window, cx);
+            assert_eq!(view.editing.as_ref().unwrap().post, "p2");
+            id
+        });
+        let events = events.borrow();
+        let [notices @ .., cancelled] = &events[..] else {
+            panic!("no events");
+        };
+        assert_eq!(notices.len(), 3);
+        assert_ne!(notices[0], notices[1], "too long, then still uploading");
+        assert_eq!(notices[1], notices[2]);
+        assert_eq!(*cancelled, ChannelEvent::Post(PostEvent::CancelUpload(id)));
+    }
+
+    /// The keys on a selected message do what its menu offers: no reply to
+    /// one the server does not have, following one nobody answered, and a
+    /// quote of the message, not of words picked for an earlier menu.
+    #[gpui_kit::test]
+    fn message_keys_do_what_the_menu_offers(cx: &mut TestAppContext) {
+        let failed = Post {
+            mine: true,
+            status: PostStatus::Failed,
+            ..post("p1", "Today")
+        };
+        let quiet = Post {
+            follow_message: Some(false),
+            body: "Lunch at noon".into(),
+            ..post("p2", "Today")
+        };
+        let (view, cx) = open(small(vec![failed, quiet]), cx);
+        let key = |k: &'static str| gpui_kit::Keystroke::parse(k).unwrap();
+        view.update_in(cx, |view, window, cx| {
+            let row = |view: &ChannelView, id: &str| {
+                (0..view.rows.len()).find(|row| {
+                    view.row_post(*row)
+                        .is_some_and(|post| post.id.as_ref() == id)
+                })
+            };
+            let (failed, quiet) = (row(view, "p1"), row(view, "p2"));
+            assert!(!view.selection_key(&key("r"), failed, window, cx));
+            assert!(!view.selection_key(&key("shift-r"), failed, window, cx));
+            assert!(view.selection_key(&key("r"), quiet, window, cx));
+            assert!(view.selection_key(&key("t"), quiet, window, cx));
+            view.menu_selection = "noon".into();
+            assert!(view.selection_key(&key("q"), quiet, window, cx));
+            assert_eq!(view.composer.read(cx).value(cx).trim(), "> Lunch at noon");
+        });
+    }
+
+    /// Offline, a bookmark does not move: the bar shows what the server
+    /// has, and the window says why.
+    #[gpui_kit::test]
+    fn offline_the_bookmarks_stay_as_they_are(cx: &mut TestAppContext) {
+        use crate::bookmarks::{Bookmark, BookmarksModel, Target};
+        let (view, cx) = open(small(vec![]), cx);
+        let events = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event: &ChannelEvent| Some(event.clone()))
+        });
+        let link = |id: &'static str| Bookmark {
+            id: id.into(),
+            name: id.into(),
+            target: Target::Link("https://example.com".into()),
+            emoji: None,
+            icon_url: None,
+        };
+        let model = BookmarksModel {
+            channel_id: "c".into(),
+            bookmarks: vec![link("a"), link("b")],
+            can_edit: true,
+        };
+        let bar = view.update(cx, |view, cx| {
+            view.set_offline(true);
+            view.bookmarks
+                .update(cx, |bar, cx| bar.set_model(Some(model.clone()), cx));
+            view.bookmarks.clone()
+        });
+        bar.update(cx, |bar, cx| bar.shift(&"a".into(), 1, cx));
+        cx.run_until_parked();
+        bar.read_with(cx, |bar, _| assert_eq!(bar.model(), Some(&model)));
+        assert_eq!(
+            *events.borrow(),
+            [ChannelEvent::Post(PostEvent::Offline("move bookmark"))]
+        );
+    }
+
     #[test]
     fn the_mentions_pill_counts_loaded_unread_mentions_of_others() {
         let mut channel = crate::preview::channel("town-square")
@@ -12610,6 +13130,17 @@ mod tests {
                 (" updated the channel header to: hi".to_owned(), false),
             ]
         );
+        // What the header says may read like another system line.
+        assert_eq!(
+            system_spans("Priya updated the channel header to: tasks added to the board by Sam"),
+            [
+                ("Priya".to_owned(), true),
+                (
+                    " updated the channel header to: tasks added to the board by Sam".to_owned(),
+                    false
+                ),
+            ]
+        );
         assert_eq!(
             system_spans("Reminder from the server"),
             [("Reminder from the server".to_owned(), false)]
@@ -12637,6 +13168,14 @@ mod tests {
         assert_eq!(
             system_icon(&["Priya unarchived the channel"]),
             LucideIcon::ArchiveRestore
+        );
+        // The change is what the first line says, whatever the new text is.
+        assert_eq!(
+            system_icon(&[
+                "Priya updated the channel header to: Sam left the team",
+                "Ola joined the team"
+            ]),
+            LucideIcon::Pencil
         );
     }
 
@@ -13095,7 +13634,10 @@ mod tests {
         });
         cx.update(|_, cx| view.update(cx, |view, _| view.set_my_name(own.author.clone())));
         let header = |post: &Post, cx: &mut VisualTestContext| {
-            let profile = cx.update(|_, cx| view.read(cx).profile_index.get(&post.author).copied());
+            let profile = cx.update(|_, cx| {
+                let view = view.read(cx);
+                author_profile(view.model.as_ref().unwrap(), &view.profile_index, post).cloned()
+            });
             (post.author.clone(), post.author_id.clone(), profile)
         };
 
@@ -13454,9 +13996,6 @@ mod tests {
         assert!(!open(cx), "the second right-click closes it");
     }
 
-    /// The header's Channel actions and Channel menu buttons close their
-    /// menu on a second click, in the main window, where the header also
-    /// drags the window.
     #[test]
     fn channel_info_offers_only_what_the_user_may_do() {
         let mut channel = crate::preview::channel("general").unwrap();
@@ -13487,6 +14026,9 @@ mod tests {
         assert!(!ChannelTask::of(&channel).contains(&ChannelTask::Banner));
     }
 
+    /// The header's Channel actions and Channel menu buttons close their
+    /// menu on a second click, in the main window, where the header also
+    /// drags the window.
     #[gpui_kit::test]
     fn header_menus_close_on_a_second_click(cx: &mut TestAppContext) {
         let (view, cx) = general_view(cx);
@@ -14023,6 +14565,13 @@ mod floating_day_tests {
         assert_eq!(order("a"), ["@alan", "@al", "@ada"]);
         // An exact username still comes first.
         assert_eq!(order("al"), ["@al", "@alan"]);
+        // As it does before anyone was mentioned.
+        let nobody = super::SuggestClock {
+            mentioned: Vec::new(),
+            ..clock
+        };
+        let found = super::people_suggestions([&alan, &al].into_iter(), "al", 8, Some(&nobody));
+        assert_eq!(found[0].value.as_ref(), "@al");
     }
 }
 

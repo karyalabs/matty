@@ -56,15 +56,19 @@ extension CoreEventPatterns on CoreEvent {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEvent_About value)?  about,TResult Function( CoreEvent_Pinned value)?  pinned,TResult Function( CoreEvent_Files value)?  files,TResult Function( CoreEvent_Devices value)?  devices,TResult Function( CoreEvent_PasswordChanged value)?  passwordChanged,TResult Function( CoreEvent_Home value)?  home,TResult Function( CoreEvent_Connection value)?  connection,TResult Function( CoreEvent_SignedOut value)?  signedOut,TResult Function( CoreEvent_Channel value)?  channel,TResult Function( CoreEvent_NotLoaded value)?  notLoaded,TResult Function( CoreEvent_NotShown value)?  notShown,TResult Function( CoreEvent_InThread value)?  inThread,TResult Function( CoreEvent_Linked value)?  linked,TResult Function( CoreEvent_Found value)?  found,TResult Function( CoreEvent_Saved value)?  saved,TResult Function( CoreEvent_Thread value)?  thread,TResult Function( CoreEvent_Activity value)?  activity,TResult Function( CoreEvent_Drafts value)?  drafts,TResult Function( CoreEvent_People value)?  people,TResult Function( CoreEvent_Directory value)?  directory,TResult Function( CoreEvent_Members value)?  members,TResult Function( CoreEvent_Addable value)?  addable,TResult Function( CoreEvent_Opened value)?  opened,TResult Function( CoreEvent_Typing value)?  typing,TResult Function( CoreEvent_Failed value)?  failed,TResult Function( CoreEvent_Avatar value)?  avatar,TResult Function( CoreEvent_CustomEmoji value)?  customEmoji,TResult Function( CoreEvent_Image value)?  image,TResult Function( CoreEvent_Upload value)?  upload,TResult Function( CoreEvent_Download value)?  download,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEvent_About value)?  about,TResult Function( CoreEvent_Pinned value)?  pinned,TResult Function( CoreEvent_Versions value)?  versions,TResult Function( CoreEvent_Files value)?  files,TResult Function( CoreEvent_Devices value)?  devices,TResult Function( CoreEvent_PasswordChanged value)?  passwordChanged,TResult Function( CoreEvent_MfaKey value)?  mfaKey,TResult Function( CoreEvent_MfaChanged value)?  mfaChanged,TResult Function( CoreEvent_Tokens value)?  tokens,TResult Function( CoreEvent_Home value)?  home,TResult Function( CoreEvent_Connection value)?  connection,TResult Function( CoreEvent_SignedOut value)?  signedOut,TResult Function( CoreEvent_Channel value)?  channel,TResult Function( CoreEvent_NotLoaded value)?  notLoaded,TResult Function( CoreEvent_NotShown value)?  notShown,TResult Function( CoreEvent_InThread value)?  inThread,TResult Function( CoreEvent_Linked value)?  linked,TResult Function( CoreEvent_ActionDone value)?  actionDone,TResult Function( CoreEvent_Form value)?  form,TResult Function( CoreEvent_FormAnswered value)?  formAnswered,TResult Function( CoreEvent_FormChoices value)?  formChoices,TResult Function( CoreEvent_Commands value)?  commands,TResult Function( CoreEvent_CommandRan value)?  commandRan,TResult Function( CoreEvent_Found value)?  found,TResult Function( CoreEvent_Saved value)?  saved,TResult Function( CoreEvent_Thread value)?  thread,TResult Function( CoreEvent_Activity value)?  activity,TResult Function( CoreEvent_Drafts value)?  drafts,TResult Function( CoreEvent_People value)?  people,TResult Function( CoreEvent_Directory value)?  directory,TResult Function( CoreEvent_Members value)?  members,TResult Function( CoreEvent_Addable value)?  addable,TResult Function( CoreEvent_Opened value)?  opened,TResult Function( CoreEvent_Typing value)?  typing,TResult Function( CoreEvent_Failed value)?  failed,TResult Function( CoreEvent_Avatar value)?  avatar,TResult Function( CoreEvent_CustomEmoji value)?  customEmoji,TResult Function( CoreEvent_Image value)?  image,TResult Function( CoreEvent_Upload value)?  upload,TResult Function( CoreEvent_Download value)?  download,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case CoreEvent_About() when about != null:
 return about(_that);case CoreEvent_Pinned() when pinned != null:
-return pinned(_that);case CoreEvent_Files() when files != null:
+return pinned(_that);case CoreEvent_Versions() when versions != null:
+return versions(_that);case CoreEvent_Files() when files != null:
 return files(_that);case CoreEvent_Devices() when devices != null:
 return devices(_that);case CoreEvent_PasswordChanged() when passwordChanged != null:
-return passwordChanged(_that);case CoreEvent_Home() when home != null:
+return passwordChanged(_that);case CoreEvent_MfaKey() when mfaKey != null:
+return mfaKey(_that);case CoreEvent_MfaChanged() when mfaChanged != null:
+return mfaChanged(_that);case CoreEvent_Tokens() when tokens != null:
+return tokens(_that);case CoreEvent_Home() when home != null:
 return home(_that);case CoreEvent_Connection() when connection != null:
 return connection(_that);case CoreEvent_SignedOut() when signedOut != null:
 return signedOut(_that);case CoreEvent_Channel() when channel != null:
@@ -72,7 +76,13 @@ return channel(_that);case CoreEvent_NotLoaded() when notLoaded != null:
 return notLoaded(_that);case CoreEvent_NotShown() when notShown != null:
 return notShown(_that);case CoreEvent_InThread() when inThread != null:
 return inThread(_that);case CoreEvent_Linked() when linked != null:
-return linked(_that);case CoreEvent_Found() when found != null:
+return linked(_that);case CoreEvent_ActionDone() when actionDone != null:
+return actionDone(_that);case CoreEvent_Form() when form != null:
+return form(_that);case CoreEvent_FormAnswered() when formAnswered != null:
+return formAnswered(_that);case CoreEvent_FormChoices() when formChoices != null:
+return formChoices(_that);case CoreEvent_Commands() when commands != null:
+return commands(_that);case CoreEvent_CommandRan() when commandRan != null:
+return commandRan(_that);case CoreEvent_Found() when found != null:
 return found(_that);case CoreEvent_Saved() when saved != null:
 return saved(_that);case CoreEvent_Thread() when thread != null:
 return thread(_that);case CoreEvent_Activity() when activity != null:
@@ -107,15 +117,19 @@ return download(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEvent_About value)  about,required TResult Function( CoreEvent_Pinned value)  pinned,required TResult Function( CoreEvent_Files value)  files,required TResult Function( CoreEvent_Devices value)  devices,required TResult Function( CoreEvent_PasswordChanged value)  passwordChanged,required TResult Function( CoreEvent_Home value)  home,required TResult Function( CoreEvent_Connection value)  connection,required TResult Function( CoreEvent_SignedOut value)  signedOut,required TResult Function( CoreEvent_Channel value)  channel,required TResult Function( CoreEvent_NotLoaded value)  notLoaded,required TResult Function( CoreEvent_NotShown value)  notShown,required TResult Function( CoreEvent_InThread value)  inThread,required TResult Function( CoreEvent_Linked value)  linked,required TResult Function( CoreEvent_Found value)  found,required TResult Function( CoreEvent_Saved value)  saved,required TResult Function( CoreEvent_Thread value)  thread,required TResult Function( CoreEvent_Activity value)  activity,required TResult Function( CoreEvent_Drafts value)  drafts,required TResult Function( CoreEvent_People value)  people,required TResult Function( CoreEvent_Directory value)  directory,required TResult Function( CoreEvent_Members value)  members,required TResult Function( CoreEvent_Addable value)  addable,required TResult Function( CoreEvent_Opened value)  opened,required TResult Function( CoreEvent_Typing value)  typing,required TResult Function( CoreEvent_Failed value)  failed,required TResult Function( CoreEvent_Avatar value)  avatar,required TResult Function( CoreEvent_CustomEmoji value)  customEmoji,required TResult Function( CoreEvent_Image value)  image,required TResult Function( CoreEvent_Upload value)  upload,required TResult Function( CoreEvent_Download value)  download,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEvent_About value)  about,required TResult Function( CoreEvent_Pinned value)  pinned,required TResult Function( CoreEvent_Versions value)  versions,required TResult Function( CoreEvent_Files value)  files,required TResult Function( CoreEvent_Devices value)  devices,required TResult Function( CoreEvent_PasswordChanged value)  passwordChanged,required TResult Function( CoreEvent_MfaKey value)  mfaKey,required TResult Function( CoreEvent_MfaChanged value)  mfaChanged,required TResult Function( CoreEvent_Tokens value)  tokens,required TResult Function( CoreEvent_Home value)  home,required TResult Function( CoreEvent_Connection value)  connection,required TResult Function( CoreEvent_SignedOut value)  signedOut,required TResult Function( CoreEvent_Channel value)  channel,required TResult Function( CoreEvent_NotLoaded value)  notLoaded,required TResult Function( CoreEvent_NotShown value)  notShown,required TResult Function( CoreEvent_InThread value)  inThread,required TResult Function( CoreEvent_Linked value)  linked,required TResult Function( CoreEvent_ActionDone value)  actionDone,required TResult Function( CoreEvent_Form value)  form,required TResult Function( CoreEvent_FormAnswered value)  formAnswered,required TResult Function( CoreEvent_FormChoices value)  formChoices,required TResult Function( CoreEvent_Commands value)  commands,required TResult Function( CoreEvent_CommandRan value)  commandRan,required TResult Function( CoreEvent_Found value)  found,required TResult Function( CoreEvent_Saved value)  saved,required TResult Function( CoreEvent_Thread value)  thread,required TResult Function( CoreEvent_Activity value)  activity,required TResult Function( CoreEvent_Drafts value)  drafts,required TResult Function( CoreEvent_People value)  people,required TResult Function( CoreEvent_Directory value)  directory,required TResult Function( CoreEvent_Members value)  members,required TResult Function( CoreEvent_Addable value)  addable,required TResult Function( CoreEvent_Opened value)  opened,required TResult Function( CoreEvent_Typing value)  typing,required TResult Function( CoreEvent_Failed value)  failed,required TResult Function( CoreEvent_Avatar value)  avatar,required TResult Function( CoreEvent_CustomEmoji value)  customEmoji,required TResult Function( CoreEvent_Image value)  image,required TResult Function( CoreEvent_Upload value)  upload,required TResult Function( CoreEvent_Download value)  download,}){
 final _that = this;
 switch (_that) {
 case CoreEvent_About():
 return about(_that);case CoreEvent_Pinned():
-return pinned(_that);case CoreEvent_Files():
+return pinned(_that);case CoreEvent_Versions():
+return versions(_that);case CoreEvent_Files():
 return files(_that);case CoreEvent_Devices():
 return devices(_that);case CoreEvent_PasswordChanged():
-return passwordChanged(_that);case CoreEvent_Home():
+return passwordChanged(_that);case CoreEvent_MfaKey():
+return mfaKey(_that);case CoreEvent_MfaChanged():
+return mfaChanged(_that);case CoreEvent_Tokens():
+return tokens(_that);case CoreEvent_Home():
 return home(_that);case CoreEvent_Connection():
 return connection(_that);case CoreEvent_SignedOut():
 return signedOut(_that);case CoreEvent_Channel():
@@ -123,7 +137,13 @@ return channel(_that);case CoreEvent_NotLoaded():
 return notLoaded(_that);case CoreEvent_NotShown():
 return notShown(_that);case CoreEvent_InThread():
 return inThread(_that);case CoreEvent_Linked():
-return linked(_that);case CoreEvent_Found():
+return linked(_that);case CoreEvent_ActionDone():
+return actionDone(_that);case CoreEvent_Form():
+return form(_that);case CoreEvent_FormAnswered():
+return formAnswered(_that);case CoreEvent_FormChoices():
+return formChoices(_that);case CoreEvent_Commands():
+return commands(_that);case CoreEvent_CommandRan():
+return commandRan(_that);case CoreEvent_Found():
 return found(_that);case CoreEvent_Saved():
 return saved(_that);case CoreEvent_Thread():
 return thread(_that);case CoreEvent_Activity():
@@ -154,15 +174,19 @@ return download(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEvent_About value)?  about,TResult? Function( CoreEvent_Pinned value)?  pinned,TResult? Function( CoreEvent_Files value)?  files,TResult? Function( CoreEvent_Devices value)?  devices,TResult? Function( CoreEvent_PasswordChanged value)?  passwordChanged,TResult? Function( CoreEvent_Home value)?  home,TResult? Function( CoreEvent_Connection value)?  connection,TResult? Function( CoreEvent_SignedOut value)?  signedOut,TResult? Function( CoreEvent_Channel value)?  channel,TResult? Function( CoreEvent_NotLoaded value)?  notLoaded,TResult? Function( CoreEvent_NotShown value)?  notShown,TResult? Function( CoreEvent_InThread value)?  inThread,TResult? Function( CoreEvent_Linked value)?  linked,TResult? Function( CoreEvent_Found value)?  found,TResult? Function( CoreEvent_Saved value)?  saved,TResult? Function( CoreEvent_Thread value)?  thread,TResult? Function( CoreEvent_Activity value)?  activity,TResult? Function( CoreEvent_Drafts value)?  drafts,TResult? Function( CoreEvent_People value)?  people,TResult? Function( CoreEvent_Directory value)?  directory,TResult? Function( CoreEvent_Members value)?  members,TResult? Function( CoreEvent_Addable value)?  addable,TResult? Function( CoreEvent_Opened value)?  opened,TResult? Function( CoreEvent_Typing value)?  typing,TResult? Function( CoreEvent_Failed value)?  failed,TResult? Function( CoreEvent_Avatar value)?  avatar,TResult? Function( CoreEvent_CustomEmoji value)?  customEmoji,TResult? Function( CoreEvent_Image value)?  image,TResult? Function( CoreEvent_Upload value)?  upload,TResult? Function( CoreEvent_Download value)?  download,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEvent_About value)?  about,TResult? Function( CoreEvent_Pinned value)?  pinned,TResult? Function( CoreEvent_Versions value)?  versions,TResult? Function( CoreEvent_Files value)?  files,TResult? Function( CoreEvent_Devices value)?  devices,TResult? Function( CoreEvent_PasswordChanged value)?  passwordChanged,TResult? Function( CoreEvent_MfaKey value)?  mfaKey,TResult? Function( CoreEvent_MfaChanged value)?  mfaChanged,TResult? Function( CoreEvent_Tokens value)?  tokens,TResult? Function( CoreEvent_Home value)?  home,TResult? Function( CoreEvent_Connection value)?  connection,TResult? Function( CoreEvent_SignedOut value)?  signedOut,TResult? Function( CoreEvent_Channel value)?  channel,TResult? Function( CoreEvent_NotLoaded value)?  notLoaded,TResult? Function( CoreEvent_NotShown value)?  notShown,TResult? Function( CoreEvent_InThread value)?  inThread,TResult? Function( CoreEvent_Linked value)?  linked,TResult? Function( CoreEvent_ActionDone value)?  actionDone,TResult? Function( CoreEvent_Form value)?  form,TResult? Function( CoreEvent_FormAnswered value)?  formAnswered,TResult? Function( CoreEvent_FormChoices value)?  formChoices,TResult? Function( CoreEvent_Commands value)?  commands,TResult? Function( CoreEvent_CommandRan value)?  commandRan,TResult? Function( CoreEvent_Found value)?  found,TResult? Function( CoreEvent_Saved value)?  saved,TResult? Function( CoreEvent_Thread value)?  thread,TResult? Function( CoreEvent_Activity value)?  activity,TResult? Function( CoreEvent_Drafts value)?  drafts,TResult? Function( CoreEvent_People value)?  people,TResult? Function( CoreEvent_Directory value)?  directory,TResult? Function( CoreEvent_Members value)?  members,TResult? Function( CoreEvent_Addable value)?  addable,TResult? Function( CoreEvent_Opened value)?  opened,TResult? Function( CoreEvent_Typing value)?  typing,TResult? Function( CoreEvent_Failed value)?  failed,TResult? Function( CoreEvent_Avatar value)?  avatar,TResult? Function( CoreEvent_CustomEmoji value)?  customEmoji,TResult? Function( CoreEvent_Image value)?  image,TResult? Function( CoreEvent_Upload value)?  upload,TResult? Function( CoreEvent_Download value)?  download,}){
 final _that = this;
 switch (_that) {
 case CoreEvent_About() when about != null:
 return about(_that);case CoreEvent_Pinned() when pinned != null:
-return pinned(_that);case CoreEvent_Files() when files != null:
+return pinned(_that);case CoreEvent_Versions() when versions != null:
+return versions(_that);case CoreEvent_Files() when files != null:
 return files(_that);case CoreEvent_Devices() when devices != null:
 return devices(_that);case CoreEvent_PasswordChanged() when passwordChanged != null:
-return passwordChanged(_that);case CoreEvent_Home() when home != null:
+return passwordChanged(_that);case CoreEvent_MfaKey() when mfaKey != null:
+return mfaKey(_that);case CoreEvent_MfaChanged() when mfaChanged != null:
+return mfaChanged(_that);case CoreEvent_Tokens() when tokens != null:
+return tokens(_that);case CoreEvent_Home() when home != null:
 return home(_that);case CoreEvent_Connection() when connection != null:
 return connection(_that);case CoreEvent_SignedOut() when signedOut != null:
 return signedOut(_that);case CoreEvent_Channel() when channel != null:
@@ -170,7 +194,13 @@ return channel(_that);case CoreEvent_NotLoaded() when notLoaded != null:
 return notLoaded(_that);case CoreEvent_NotShown() when notShown != null:
 return notShown(_that);case CoreEvent_InThread() when inThread != null:
 return inThread(_that);case CoreEvent_Linked() when linked != null:
-return linked(_that);case CoreEvent_Found() when found != null:
+return linked(_that);case CoreEvent_ActionDone() when actionDone != null:
+return actionDone(_that);case CoreEvent_Form() when form != null:
+return form(_that);case CoreEvent_FormAnswered() when formAnswered != null:
+return formAnswered(_that);case CoreEvent_FormChoices() when formChoices != null:
+return formChoices(_that);case CoreEvent_Commands() when commands != null:
+return commands(_that);case CoreEvent_CommandRan() when commandRan != null:
+return commandRan(_that);case CoreEvent_Found() when found != null:
 return found(_that);case CoreEvent_Saved() when saved != null:
 return saved(_that);case CoreEvent_Thread() when thread != null:
 return thread(_that);case CoreEvent_Activity() when activity != null:
@@ -204,26 +234,36 @@ return download(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String channelId,  ChannelAbout about)?  about,TResult Function( String channelId,  List<ActivityRow> rows)?  pinned,TResult Function( String channelId,  List<FoundFile> rows)?  files,TResult Function( List<Device> rows)?  devices,TResult Function()?  passwordChanged,TResult Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages,  TeamRights rights)?  home,TResult Function( bool online,  bool loaded)?  connection,TResult Function( bool expired)?  signedOut,TResult Function( String id,  List<PostRow> posts,  bool atEnd)?  channel,TResult Function( String channelId)?  notLoaded,TResult Function( String channelId)?  notShown,TResult Function( String postId,  String rootId)?  inThread,TResult Function( String url,  LinkPlace place)?  linked,TResult Function( String terms,  List<ActivityRow> rows,  List<FoundFile> files,  bool more,  String? problem)?  found,TResult Function( List<ActivityRow> rows)?  saved,TResult Function( String rootId,  List<PostRow> posts)?  thread,TResult Function( List<ActivityRow> rows,  int mentions,  int threads)?  activity,TResult Function( List<DraftRow> rows)?  drafts,TResult Function( List<PersonRow> rows)?  people,TResult Function( List<OpenChannel> rows)?  directory,TResult Function( String channelId,  List<PersonRow> rows)?  members,TResult Function( String channelId,  List<PersonRow> rows)?  addable,TResult Function( ChannelRow channel)?  opened,TResult Function( String channelId,  String rootId,  String userId,  String name,  bool typing)?  typing,TResult Function( String message)?  failed,TResult Function( String userId,  Uint8List bytes)?  avatar,TResult Function( String name,  Uint8List bytes)?  customEmoji,TResult Function( String fileId,  Uint8List? bytes)?  image,TResult Function( String id,  Transfer state)?  upload,TResult Function( String fileId,  Transfer state)?  download,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String channelId,  ChannelAbout about)?  about,TResult Function( String channelId,  List<ActivityRow> rows)?  pinned,TResult Function( String postId,  List<Version> rows)?  versions,TResult Function( String channelId,  List<FoundFile> rows)?  files,TResult Function( List<Device> rows)?  devices,TResult Function()?  passwordChanged,TResult Function( String key,  String link)?  mfaKey,TResult Function( bool on_)?  mfaChanged,TResult Function( List<AccessToken> rows,  String? created)?  tokens,TResult Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages,  TeamRights rights)?  home,TResult Function( bool online,  bool loaded,  bool needsMfa)?  connection,TResult Function( bool expired)?  signedOut,TResult Function( String id,  List<PostRow> posts,  bool atEnd)?  channel,TResult Function( String channelId)?  notLoaded,TResult Function( String channelId)?  notShown,TResult Function( String postId,  String rootId)?  inThread,TResult Function( String url,  LinkPlace place)?  linked,TResult Function( String postId,  String actionId)?  actionDone,TResult Function( Form form)?  form,TResult Function( int number,  bool done,  List<FormProblem> problems)?  formAnswered,TResult Function( int number,  String name,  String typed,  List<Choice> choices)?  formChoices,TResult Function( String channelId,  String rootId,  String text,  List<CommandRow> rows)?  commands,TResult Function( String channelId,  String rootId,  String? problem,  String goto)?  commandRan,TResult Function( String terms,  List<ActivityRow> rows,  List<FoundFile> files,  bool more,  String? problem)?  found,TResult Function( List<ActivityRow> rows)?  saved,TResult Function( String rootId,  List<PostRow> posts,  bool older,  bool olderFailed)?  thread,TResult Function( List<ActivityRow> rows,  int mentions,  int threads,  bool older,  bool olderFailed)?  activity,TResult Function( List<DraftRow> rows)?  drafts,TResult Function( List<PersonRow> rows)?  people,TResult Function( List<OpenChannel> rows)?  directory,TResult Function( String channelId,  List<PersonRow> rows)?  members,TResult Function( String channelId,  List<PersonRow> rows)?  addable,TResult Function( ChannelRow channel)?  opened,TResult Function( String channelId,  String rootId,  String userId,  String name,  bool typing)?  typing,TResult Function( String message)?  failed,TResult Function( String userId,  Uint8List bytes)?  avatar,TResult Function( String name,  Uint8List bytes)?  customEmoji,TResult Function( String fileId,  Uint8List? bytes)?  image,TResult Function( String id,  Transfer state)?  upload,TResult Function( String fileId,  Transfer state)?  download,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case CoreEvent_About() when about != null:
 return about(_that.channelId,_that.about);case CoreEvent_Pinned() when pinned != null:
-return pinned(_that.channelId,_that.rows);case CoreEvent_Files() when files != null:
+return pinned(_that.channelId,_that.rows);case CoreEvent_Versions() when versions != null:
+return versions(_that.postId,_that.rows);case CoreEvent_Files() when files != null:
 return files(_that.channelId,_that.rows);case CoreEvent_Devices() when devices != null:
 return devices(_that.rows);case CoreEvent_PasswordChanged() when passwordChanged != null:
-return passwordChanged();case CoreEvent_Home() when home != null:
+return passwordChanged();case CoreEvent_MfaKey() when mfaKey != null:
+return mfaKey(_that.key,_that.link);case CoreEvent_MfaChanged() when mfaChanged != null:
+return mfaChanged(_that.on_);case CoreEvent_Tokens() when tokens != null:
+return tokens(_that.rows,_that.created);case CoreEvent_Home() when home != null:
 return home(_that.me,_that.teams,_that.teamId,_that.sections,_that.messages,_that.rights);case CoreEvent_Connection() when connection != null:
-return connection(_that.online,_that.loaded);case CoreEvent_SignedOut() when signedOut != null:
+return connection(_that.online,_that.loaded,_that.needsMfa);case CoreEvent_SignedOut() when signedOut != null:
 return signedOut(_that.expired);case CoreEvent_Channel() when channel != null:
 return channel(_that.id,_that.posts,_that.atEnd);case CoreEvent_NotLoaded() when notLoaded != null:
 return notLoaded(_that.channelId);case CoreEvent_NotShown() when notShown != null:
 return notShown(_that.channelId);case CoreEvent_InThread() when inThread != null:
 return inThread(_that.postId,_that.rootId);case CoreEvent_Linked() when linked != null:
-return linked(_that.url,_that.place);case CoreEvent_Found() when found != null:
+return linked(_that.url,_that.place);case CoreEvent_ActionDone() when actionDone != null:
+return actionDone(_that.postId,_that.actionId);case CoreEvent_Form() when form != null:
+return form(_that.form);case CoreEvent_FormAnswered() when formAnswered != null:
+return formAnswered(_that.number,_that.done,_that.problems);case CoreEvent_FormChoices() when formChoices != null:
+return formChoices(_that.number,_that.name,_that.typed,_that.choices);case CoreEvent_Commands() when commands != null:
+return commands(_that.channelId,_that.rootId,_that.text,_that.rows);case CoreEvent_CommandRan() when commandRan != null:
+return commandRan(_that.channelId,_that.rootId,_that.problem,_that.goto);case CoreEvent_Found() when found != null:
 return found(_that.terms,_that.rows,_that.files,_that.more,_that.problem);case CoreEvent_Saved() when saved != null:
 return saved(_that.rows);case CoreEvent_Thread() when thread != null:
-return thread(_that.rootId,_that.posts);case CoreEvent_Activity() when activity != null:
-return activity(_that.rows,_that.mentions,_that.threads);case CoreEvent_Drafts() when drafts != null:
+return thread(_that.rootId,_that.posts,_that.older,_that.olderFailed);case CoreEvent_Activity() when activity != null:
+return activity(_that.rows,_that.mentions,_that.threads,_that.older,_that.olderFailed);case CoreEvent_Drafts() when drafts != null:
 return drafts(_that.rows);case CoreEvent_People() when people != null:
 return people(_that.rows);case CoreEvent_Directory() when directory != null:
 return directory(_that.rows);case CoreEvent_Members() when members != null:
@@ -254,26 +294,36 @@ return download(_that.fileId,_that.state);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String channelId,  ChannelAbout about)  about,required TResult Function( String channelId,  List<ActivityRow> rows)  pinned,required TResult Function( String channelId,  List<FoundFile> rows)  files,required TResult Function( List<Device> rows)  devices,required TResult Function()  passwordChanged,required TResult Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages,  TeamRights rights)  home,required TResult Function( bool online,  bool loaded)  connection,required TResult Function( bool expired)  signedOut,required TResult Function( String id,  List<PostRow> posts,  bool atEnd)  channel,required TResult Function( String channelId)  notLoaded,required TResult Function( String channelId)  notShown,required TResult Function( String postId,  String rootId)  inThread,required TResult Function( String url,  LinkPlace place)  linked,required TResult Function( String terms,  List<ActivityRow> rows,  List<FoundFile> files,  bool more,  String? problem)  found,required TResult Function( List<ActivityRow> rows)  saved,required TResult Function( String rootId,  List<PostRow> posts)  thread,required TResult Function( List<ActivityRow> rows,  int mentions,  int threads)  activity,required TResult Function( List<DraftRow> rows)  drafts,required TResult Function( List<PersonRow> rows)  people,required TResult Function( List<OpenChannel> rows)  directory,required TResult Function( String channelId,  List<PersonRow> rows)  members,required TResult Function( String channelId,  List<PersonRow> rows)  addable,required TResult Function( ChannelRow channel)  opened,required TResult Function( String channelId,  String rootId,  String userId,  String name,  bool typing)  typing,required TResult Function( String message)  failed,required TResult Function( String userId,  Uint8List bytes)  avatar,required TResult Function( String name,  Uint8List bytes)  customEmoji,required TResult Function( String fileId,  Uint8List? bytes)  image,required TResult Function( String id,  Transfer state)  upload,required TResult Function( String fileId,  Transfer state)  download,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String channelId,  ChannelAbout about)  about,required TResult Function( String channelId,  List<ActivityRow> rows)  pinned,required TResult Function( String postId,  List<Version> rows)  versions,required TResult Function( String channelId,  List<FoundFile> rows)  files,required TResult Function( List<Device> rows)  devices,required TResult Function()  passwordChanged,required TResult Function( String key,  String link)  mfaKey,required TResult Function( bool on_)  mfaChanged,required TResult Function( List<AccessToken> rows,  String? created)  tokens,required TResult Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages,  TeamRights rights)  home,required TResult Function( bool online,  bool loaded,  bool needsMfa)  connection,required TResult Function( bool expired)  signedOut,required TResult Function( String id,  List<PostRow> posts,  bool atEnd)  channel,required TResult Function( String channelId)  notLoaded,required TResult Function( String channelId)  notShown,required TResult Function( String postId,  String rootId)  inThread,required TResult Function( String url,  LinkPlace place)  linked,required TResult Function( String postId,  String actionId)  actionDone,required TResult Function( Form form)  form,required TResult Function( int number,  bool done,  List<FormProblem> problems)  formAnswered,required TResult Function( int number,  String name,  String typed,  List<Choice> choices)  formChoices,required TResult Function( String channelId,  String rootId,  String text,  List<CommandRow> rows)  commands,required TResult Function( String channelId,  String rootId,  String? problem,  String goto)  commandRan,required TResult Function( String terms,  List<ActivityRow> rows,  List<FoundFile> files,  bool more,  String? problem)  found,required TResult Function( List<ActivityRow> rows)  saved,required TResult Function( String rootId,  List<PostRow> posts,  bool older,  bool olderFailed)  thread,required TResult Function( List<ActivityRow> rows,  int mentions,  int threads,  bool older,  bool olderFailed)  activity,required TResult Function( List<DraftRow> rows)  drafts,required TResult Function( List<PersonRow> rows)  people,required TResult Function( List<OpenChannel> rows)  directory,required TResult Function( String channelId,  List<PersonRow> rows)  members,required TResult Function( String channelId,  List<PersonRow> rows)  addable,required TResult Function( ChannelRow channel)  opened,required TResult Function( String channelId,  String rootId,  String userId,  String name,  bool typing)  typing,required TResult Function( String message)  failed,required TResult Function( String userId,  Uint8List bytes)  avatar,required TResult Function( String name,  Uint8List bytes)  customEmoji,required TResult Function( String fileId,  Uint8List? bytes)  image,required TResult Function( String id,  Transfer state)  upload,required TResult Function( String fileId,  Transfer state)  download,}) {final _that = this;
 switch (_that) {
 case CoreEvent_About():
 return about(_that.channelId,_that.about);case CoreEvent_Pinned():
-return pinned(_that.channelId,_that.rows);case CoreEvent_Files():
+return pinned(_that.channelId,_that.rows);case CoreEvent_Versions():
+return versions(_that.postId,_that.rows);case CoreEvent_Files():
 return files(_that.channelId,_that.rows);case CoreEvent_Devices():
 return devices(_that.rows);case CoreEvent_PasswordChanged():
-return passwordChanged();case CoreEvent_Home():
+return passwordChanged();case CoreEvent_MfaKey():
+return mfaKey(_that.key,_that.link);case CoreEvent_MfaChanged():
+return mfaChanged(_that.on_);case CoreEvent_Tokens():
+return tokens(_that.rows,_that.created);case CoreEvent_Home():
 return home(_that.me,_that.teams,_that.teamId,_that.sections,_that.messages,_that.rights);case CoreEvent_Connection():
-return connection(_that.online,_that.loaded);case CoreEvent_SignedOut():
+return connection(_that.online,_that.loaded,_that.needsMfa);case CoreEvent_SignedOut():
 return signedOut(_that.expired);case CoreEvent_Channel():
 return channel(_that.id,_that.posts,_that.atEnd);case CoreEvent_NotLoaded():
 return notLoaded(_that.channelId);case CoreEvent_NotShown():
 return notShown(_that.channelId);case CoreEvent_InThread():
 return inThread(_that.postId,_that.rootId);case CoreEvent_Linked():
-return linked(_that.url,_that.place);case CoreEvent_Found():
+return linked(_that.url,_that.place);case CoreEvent_ActionDone():
+return actionDone(_that.postId,_that.actionId);case CoreEvent_Form():
+return form(_that.form);case CoreEvent_FormAnswered():
+return formAnswered(_that.number,_that.done,_that.problems);case CoreEvent_FormChoices():
+return formChoices(_that.number,_that.name,_that.typed,_that.choices);case CoreEvent_Commands():
+return commands(_that.channelId,_that.rootId,_that.text,_that.rows);case CoreEvent_CommandRan():
+return commandRan(_that.channelId,_that.rootId,_that.problem,_that.goto);case CoreEvent_Found():
 return found(_that.terms,_that.rows,_that.files,_that.more,_that.problem);case CoreEvent_Saved():
 return saved(_that.rows);case CoreEvent_Thread():
-return thread(_that.rootId,_that.posts);case CoreEvent_Activity():
-return activity(_that.rows,_that.mentions,_that.threads);case CoreEvent_Drafts():
+return thread(_that.rootId,_that.posts,_that.older,_that.olderFailed);case CoreEvent_Activity():
+return activity(_that.rows,_that.mentions,_that.threads,_that.older,_that.olderFailed);case CoreEvent_Drafts():
 return drafts(_that.rows);case CoreEvent_People():
 return people(_that.rows);case CoreEvent_Directory():
 return directory(_that.rows);case CoreEvent_Members():
@@ -300,26 +350,36 @@ return download(_that.fileId,_that.state);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String channelId,  ChannelAbout about)?  about,TResult? Function( String channelId,  List<ActivityRow> rows)?  pinned,TResult? Function( String channelId,  List<FoundFile> rows)?  files,TResult? Function( List<Device> rows)?  devices,TResult? Function()?  passwordChanged,TResult? Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages,  TeamRights rights)?  home,TResult? Function( bool online,  bool loaded)?  connection,TResult? Function( bool expired)?  signedOut,TResult? Function( String id,  List<PostRow> posts,  bool atEnd)?  channel,TResult? Function( String channelId)?  notLoaded,TResult? Function( String channelId)?  notShown,TResult? Function( String postId,  String rootId)?  inThread,TResult? Function( String url,  LinkPlace place)?  linked,TResult? Function( String terms,  List<ActivityRow> rows,  List<FoundFile> files,  bool more,  String? problem)?  found,TResult? Function( List<ActivityRow> rows)?  saved,TResult? Function( String rootId,  List<PostRow> posts)?  thread,TResult? Function( List<ActivityRow> rows,  int mentions,  int threads)?  activity,TResult? Function( List<DraftRow> rows)?  drafts,TResult? Function( List<PersonRow> rows)?  people,TResult? Function( List<OpenChannel> rows)?  directory,TResult? Function( String channelId,  List<PersonRow> rows)?  members,TResult? Function( String channelId,  List<PersonRow> rows)?  addable,TResult? Function( ChannelRow channel)?  opened,TResult? Function( String channelId,  String rootId,  String userId,  String name,  bool typing)?  typing,TResult? Function( String message)?  failed,TResult? Function( String userId,  Uint8List bytes)?  avatar,TResult? Function( String name,  Uint8List bytes)?  customEmoji,TResult? Function( String fileId,  Uint8List? bytes)?  image,TResult? Function( String id,  Transfer state)?  upload,TResult? Function( String fileId,  Transfer state)?  download,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String channelId,  ChannelAbout about)?  about,TResult? Function( String channelId,  List<ActivityRow> rows)?  pinned,TResult? Function( String postId,  List<Version> rows)?  versions,TResult? Function( String channelId,  List<FoundFile> rows)?  files,TResult? Function( List<Device> rows)?  devices,TResult? Function()?  passwordChanged,TResult? Function( String key,  String link)?  mfaKey,TResult? Function( bool on_)?  mfaChanged,TResult? Function( List<AccessToken> rows,  String? created)?  tokens,TResult? Function( Me me,  List<TeamTab> teams,  String teamId,  List<ChannelSection> sections,  List<ChannelRow> messages,  TeamRights rights)?  home,TResult? Function( bool online,  bool loaded,  bool needsMfa)?  connection,TResult? Function( bool expired)?  signedOut,TResult? Function( String id,  List<PostRow> posts,  bool atEnd)?  channel,TResult? Function( String channelId)?  notLoaded,TResult? Function( String channelId)?  notShown,TResult? Function( String postId,  String rootId)?  inThread,TResult? Function( String url,  LinkPlace place)?  linked,TResult? Function( String postId,  String actionId)?  actionDone,TResult? Function( Form form)?  form,TResult? Function( int number,  bool done,  List<FormProblem> problems)?  formAnswered,TResult? Function( int number,  String name,  String typed,  List<Choice> choices)?  formChoices,TResult? Function( String channelId,  String rootId,  String text,  List<CommandRow> rows)?  commands,TResult? Function( String channelId,  String rootId,  String? problem,  String goto)?  commandRan,TResult? Function( String terms,  List<ActivityRow> rows,  List<FoundFile> files,  bool more,  String? problem)?  found,TResult? Function( List<ActivityRow> rows)?  saved,TResult? Function( String rootId,  List<PostRow> posts,  bool older,  bool olderFailed)?  thread,TResult? Function( List<ActivityRow> rows,  int mentions,  int threads,  bool older,  bool olderFailed)?  activity,TResult? Function( List<DraftRow> rows)?  drafts,TResult? Function( List<PersonRow> rows)?  people,TResult? Function( List<OpenChannel> rows)?  directory,TResult? Function( String channelId,  List<PersonRow> rows)?  members,TResult? Function( String channelId,  List<PersonRow> rows)?  addable,TResult? Function( ChannelRow channel)?  opened,TResult? Function( String channelId,  String rootId,  String userId,  String name,  bool typing)?  typing,TResult? Function( String message)?  failed,TResult? Function( String userId,  Uint8List bytes)?  avatar,TResult? Function( String name,  Uint8List bytes)?  customEmoji,TResult? Function( String fileId,  Uint8List? bytes)?  image,TResult? Function( String id,  Transfer state)?  upload,TResult? Function( String fileId,  Transfer state)?  download,}) {final _that = this;
 switch (_that) {
 case CoreEvent_About() when about != null:
 return about(_that.channelId,_that.about);case CoreEvent_Pinned() when pinned != null:
-return pinned(_that.channelId,_that.rows);case CoreEvent_Files() when files != null:
+return pinned(_that.channelId,_that.rows);case CoreEvent_Versions() when versions != null:
+return versions(_that.postId,_that.rows);case CoreEvent_Files() when files != null:
 return files(_that.channelId,_that.rows);case CoreEvent_Devices() when devices != null:
 return devices(_that.rows);case CoreEvent_PasswordChanged() when passwordChanged != null:
-return passwordChanged();case CoreEvent_Home() when home != null:
+return passwordChanged();case CoreEvent_MfaKey() when mfaKey != null:
+return mfaKey(_that.key,_that.link);case CoreEvent_MfaChanged() when mfaChanged != null:
+return mfaChanged(_that.on_);case CoreEvent_Tokens() when tokens != null:
+return tokens(_that.rows,_that.created);case CoreEvent_Home() when home != null:
 return home(_that.me,_that.teams,_that.teamId,_that.sections,_that.messages,_that.rights);case CoreEvent_Connection() when connection != null:
-return connection(_that.online,_that.loaded);case CoreEvent_SignedOut() when signedOut != null:
+return connection(_that.online,_that.loaded,_that.needsMfa);case CoreEvent_SignedOut() when signedOut != null:
 return signedOut(_that.expired);case CoreEvent_Channel() when channel != null:
 return channel(_that.id,_that.posts,_that.atEnd);case CoreEvent_NotLoaded() when notLoaded != null:
 return notLoaded(_that.channelId);case CoreEvent_NotShown() when notShown != null:
 return notShown(_that.channelId);case CoreEvent_InThread() when inThread != null:
 return inThread(_that.postId,_that.rootId);case CoreEvent_Linked() when linked != null:
-return linked(_that.url,_that.place);case CoreEvent_Found() when found != null:
+return linked(_that.url,_that.place);case CoreEvent_ActionDone() when actionDone != null:
+return actionDone(_that.postId,_that.actionId);case CoreEvent_Form() when form != null:
+return form(_that.form);case CoreEvent_FormAnswered() when formAnswered != null:
+return formAnswered(_that.number,_that.done,_that.problems);case CoreEvent_FormChoices() when formChoices != null:
+return formChoices(_that.number,_that.name,_that.typed,_that.choices);case CoreEvent_Commands() when commands != null:
+return commands(_that.channelId,_that.rootId,_that.text,_that.rows);case CoreEvent_CommandRan() when commandRan != null:
+return commandRan(_that.channelId,_that.rootId,_that.problem,_that.goto);case CoreEvent_Found() when found != null:
 return found(_that.terms,_that.rows,_that.files,_that.more,_that.problem);case CoreEvent_Saved() when saved != null:
 return saved(_that.rows);case CoreEvent_Thread() when thread != null:
-return thread(_that.rootId,_that.posts);case CoreEvent_Activity() when activity != null:
-return activity(_that.rows,_that.mentions,_that.threads);case CoreEvent_Drafts() when drafts != null:
+return thread(_that.rootId,_that.posts,_that.older,_that.olderFailed);case CoreEvent_Activity() when activity != null:
+return activity(_that.rows,_that.mentions,_that.threads,_that.older,_that.olderFailed);case CoreEvent_Drafts() when drafts != null:
 return drafts(_that.rows);case CoreEvent_People() when people != null:
 return people(_that.rows);case CoreEvent_Directory() when directory != null:
 return directory(_that.rows);case CoreEvent_Members() when members != null:
@@ -485,6 +545,85 @@ class _$CoreEvent_PinnedCopyWithImpl<$Res>
 channelId: null == channelId ? _self.channelId : channelId // ignore: cast_nullable_to_non_nullable
 as String,rows: null == rows ? _self._rows : rows // ignore: cast_nullable_to_non_nullable
 as List<ActivityRow>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_Versions extends CoreEvent {
+  const CoreEvent_Versions({required this.postId, required  List<Version> rows}): _rows = rows,super._();
+  
+
+/// The message.
+ final  String postId;
+/// The message as it is, then each earlier version, newest first.
+ final  List<Version> _rows;
+/// The message as it is, then each earlier version, newest first.
+ List<Version> get rows {
+  if (_rows is EqualUnmodifiableListView) return _rows;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_rows);
+}
+
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_VersionsCopyWith<CoreEvent_Versions> get copyWith => _$CoreEvent_VersionsCopyWithImpl<CoreEvent_Versions>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Versions&&(identical(other.postId, postId) || other.postId == postId)&&const DeepCollectionEquality().equals(other.rows, _rows));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,postId,const DeepCollectionEquality().hash(_rows));
+}
+
+@override
+String toString() {
+    return 'CoreEvent.versions(postId: $postId, rows: $rows)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_VersionsCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_VersionsCopyWith(CoreEvent_Versions value, $Res Function(CoreEvent_Versions) _then) = _$CoreEvent_VersionsCopyWithImpl;
+@useResult
+$Res call({
+ String postId, List<Version> rows
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_VersionsCopyWithImpl<$Res>
+    implements $CoreEvent_VersionsCopyWith<$Res> {
+  _$CoreEvent_VersionsCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_Versions _self;
+  final $Res Function(CoreEvent_Versions) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? postId = null,Object? rows = null,}) {
+  return _then(CoreEvent_Versions(
+postId: null == postId ? _self.postId : postId // ignore: cast_nullable_to_non_nullable
+as String,rows: null == rows ? _self._rows : rows // ignore: cast_nullable_to_non_nullable
+as List<Version>,
   ));
 }
 
@@ -681,6 +820,226 @@ String toString() {
 /// @nodoc
 
 
+class CoreEvent_MfaKey extends CoreEvent {
+  const CoreEvent_MfaKey({required this.key, required this.link}): super._();
+  
+
+/// The key, to type.
+ final  String key;
+/// What opens an authenticator app on this phone with it.
+ final  String link;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_MfaKeyCopyWith<CoreEvent_MfaKey> get copyWith => _$CoreEvent_MfaKeyCopyWithImpl<CoreEvent_MfaKey>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_MfaKey&&(identical(other.key, key) || other.key == key)&&(identical(other.link, link) || other.link == link));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,key,link);
+}
+
+@override
+String toString() {
+    return 'CoreEvent.mfaKey(key: $key, link: $link)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_MfaKeyCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_MfaKeyCopyWith(CoreEvent_MfaKey value, $Res Function(CoreEvent_MfaKey) _then) = _$CoreEvent_MfaKeyCopyWithImpl;
+@useResult
+$Res call({
+ String key, String link
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_MfaKeyCopyWithImpl<$Res>
+    implements $CoreEvent_MfaKeyCopyWith<$Res> {
+  _$CoreEvent_MfaKeyCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_MfaKey _self;
+  final $Res Function(CoreEvent_MfaKey) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? key = null,Object? link = null,}) {
+  return _then(CoreEvent_MfaKey(
+key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
+as String,link: null == link ? _self.link : link // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_MfaChanged extends CoreEvent {
+  const CoreEvent_MfaChanged({required this.on_}): super._();
+  
+
+/// It does.
+ final  bool on_;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_MfaChangedCopyWith<CoreEvent_MfaChanged> get copyWith => _$CoreEvent_MfaChangedCopyWithImpl<CoreEvent_MfaChanged>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_MfaChanged&&(identical(other.on_, on_) || other.on_ == on_));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,on_);
+}
+
+@override
+String toString() {
+    return 'CoreEvent.mfaChanged(on_: $on_)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_MfaChangedCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_MfaChangedCopyWith(CoreEvent_MfaChanged value, $Res Function(CoreEvent_MfaChanged) _then) = _$CoreEvent_MfaChangedCopyWithImpl;
+@useResult
+$Res call({
+ bool on_
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_MfaChangedCopyWithImpl<$Res>
+    implements $CoreEvent_MfaChangedCopyWith<$Res> {
+  _$CoreEvent_MfaChangedCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_MfaChanged _self;
+  final $Res Function(CoreEvent_MfaChanged) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? on_ = null,}) {
+  return _then(CoreEvent_MfaChanged(
+on_: null == on_ ? _self.on_ : on_ // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_Tokens extends CoreEvent {
+  const CoreEvent_Tokens({required  List<AccessToken> rows, this.created}): _rows = rows,super._();
+  
+
+/// The tokens.
+ final  List<AccessToken> _rows;
+/// The tokens.
+ List<AccessToken> get rows {
+  if (_rows is EqualUnmodifiableListView) return _rows;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_rows);
+}
+
+/// The secret of the one just made, which is never sent again.
+ final  String? created;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_TokensCopyWith<CoreEvent_Tokens> get copyWith => _$CoreEvent_TokensCopyWithImpl<CoreEvent_Tokens>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Tokens&&const DeepCollectionEquality().equals(other.rows, _rows)&&(identical(other.created, created) || other.created == created));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_rows),created);
+}
+
+@override
+String toString() {
+    return 'CoreEvent.tokens(rows: $rows, created: $created)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_TokensCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_TokensCopyWith(CoreEvent_Tokens value, $Res Function(CoreEvent_Tokens) _then) = _$CoreEvent_TokensCopyWithImpl;
+@useResult
+$Res call({
+ List<AccessToken> rows, String? created
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_TokensCopyWithImpl<$Res>
+    implements $CoreEvent_TokensCopyWith<$Res> {
+  _$CoreEvent_TokensCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_Tokens _self;
+  final $Res Function(CoreEvent_Tokens) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? rows = null,Object? created = freezed,}) {
+  return _then(CoreEvent_Tokens(
+rows: null == rows ? _self._rows : rows // ignore: cast_nullable_to_non_nullable
+as List<AccessToken>,created: freezed == created ? _self.created : created // ignore: cast_nullable_to_non_nullable
+as String?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
 class CoreEvent_Home extends CoreEvent {
   const CoreEvent_Home({required this.me, required  List<TeamTab> teams, required this.teamId, required  List<ChannelSection> sections, required  List<ChannelRow> messages, required this.rights}): _teams = teams,_sections = sections,_messages = messages,super._();
   
@@ -789,13 +1148,15 @@ as TeamRights,
 
 
 class CoreEvent_Connection extends CoreEvent {
-  const CoreEvent_Connection({required this.online, required this.loaded}): super._();
+  const CoreEvent_Connection({required this.online, required this.loaded, required this.needsMfa}): super._();
   
 
 /// It answers, or has only just stopped.
  final  bool online;
 /// Everything has come from it once, so a list that is empty is empty.
  final  bool loaded;
+/// It shows nothing until the user has multi-factor authentication.
+ final  bool needsMfa;
 
 /// Create a copy of CoreEvent
 /// with the given fields replaced by the non-null parameter values.
@@ -807,18 +1168,18 @@ $CoreEvent_ConnectionCopyWith<CoreEvent_Connection> get copyWith => _$CoreEvent_
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Connection&&(identical(other.online, online) || other.online == online)&&(identical(other.loaded, loaded) || other.loaded == loaded));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Connection&&(identical(other.online, online) || other.online == online)&&(identical(other.loaded, loaded) || other.loaded == loaded)&&(identical(other.needsMfa, needsMfa) || other.needsMfa == needsMfa));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,online,loaded);
+    return Object.hash(runtimeType,online,loaded,needsMfa);
 }
 
 @override
 String toString() {
-    return 'CoreEvent.connection(online: $online, loaded: $loaded)';
+    return 'CoreEvent.connection(online: $online, loaded: $loaded, needsMfa: $needsMfa)';
 }
 
 
@@ -829,7 +1190,7 @@ abstract mixin class $CoreEvent_ConnectionCopyWith<$Res> implements $CoreEventCo
   factory $CoreEvent_ConnectionCopyWith(CoreEvent_Connection value, $Res Function(CoreEvent_Connection) _then) = _$CoreEvent_ConnectionCopyWithImpl;
 @useResult
 $Res call({
- bool online, bool loaded
+ bool online, bool loaded, bool needsMfa
 });
 
 
@@ -846,10 +1207,11 @@ class _$CoreEvent_ConnectionCopyWithImpl<$Res>
 
 /// Create a copy of CoreEvent
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? online = null,Object? loaded = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? online = null,Object? loaded = null,Object? needsMfa = null,}) {
   return _then(CoreEvent_Connection(
 online: null == online ? _self.online : online // ignore: cast_nullable_to_non_nullable
 as bool,loaded: null == loaded ? _self.loaded : loaded // ignore: cast_nullable_to_non_nullable
+as bool,needsMfa: null == needsMfa ? _self.needsMfa : needsMfa // ignore: cast_nullable_to_non_nullable
 as bool,
   ));
 }
@@ -1303,6 +1665,477 @@ $LinkPlaceCopyWith<$Res> get place {
 /// @nodoc
 
 
+class CoreEvent_ActionDone extends CoreEvent {
+  const CoreEvent_ActionDone({required this.postId, required this.actionId}): super._();
+  
+
+/// The message.
+ final  String postId;
+/// The button or the menu.
+ final  String actionId;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_ActionDoneCopyWith<CoreEvent_ActionDone> get copyWith => _$CoreEvent_ActionDoneCopyWithImpl<CoreEvent_ActionDone>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_ActionDone&&(identical(other.postId, postId) || other.postId == postId)&&(identical(other.actionId, actionId) || other.actionId == actionId));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,postId,actionId);
+}
+
+@override
+String toString() {
+    return 'CoreEvent.actionDone(postId: $postId, actionId: $actionId)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_ActionDoneCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_ActionDoneCopyWith(CoreEvent_ActionDone value, $Res Function(CoreEvent_ActionDone) _then) = _$CoreEvent_ActionDoneCopyWithImpl;
+@useResult
+$Res call({
+ String postId, String actionId
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_ActionDoneCopyWithImpl<$Res>
+    implements $CoreEvent_ActionDoneCopyWith<$Res> {
+  _$CoreEvent_ActionDoneCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_ActionDone _self;
+  final $Res Function(CoreEvent_ActionDone) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? postId = null,Object? actionId = null,}) {
+  return _then(CoreEvent_ActionDone(
+postId: null == postId ? _self.postId : postId // ignore: cast_nullable_to_non_nullable
+as String,actionId: null == actionId ? _self.actionId : actionId // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_Form extends CoreEvent {
+  const CoreEvent_Form({required this.form}): super._();
+  
+
+/// The form.
+ final  Form form;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_FormCopyWith<CoreEvent_Form> get copyWith => _$CoreEvent_FormCopyWithImpl<CoreEvent_Form>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Form&&(identical(other.form, form) || other.form == form));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,form);
+}
+
+@override
+String toString() {
+    return 'CoreEvent.form(form: $form)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_FormCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_FormCopyWith(CoreEvent_Form value, $Res Function(CoreEvent_Form) _then) = _$CoreEvent_FormCopyWithImpl;
+@useResult
+$Res call({
+ Form form
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_FormCopyWithImpl<$Res>
+    implements $CoreEvent_FormCopyWith<$Res> {
+  _$CoreEvent_FormCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_Form _self;
+  final $Res Function(CoreEvent_Form) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? form = null,}) {
+  return _then(CoreEvent_Form(
+form: null == form ? _self.form : form // ignore: cast_nullable_to_non_nullable
+as Form,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_FormAnswered extends CoreEvent {
+  const CoreEvent_FormAnswered({required this.number, required this.done, required  List<FormProblem> problems}): _problems = problems,super._();
+  
+
+/// The form.
+ final  int number;
+/// It is done, so the form closes.
+ final  bool done;
+/// What is wrong with it.
+ final  List<FormProblem> _problems;
+/// What is wrong with it.
+ List<FormProblem> get problems {
+  if (_problems is EqualUnmodifiableListView) return _problems;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_problems);
+}
+
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_FormAnsweredCopyWith<CoreEvent_FormAnswered> get copyWith => _$CoreEvent_FormAnsweredCopyWithImpl<CoreEvent_FormAnswered>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_FormAnswered&&(identical(other.number, number) || other.number == number)&&(identical(other.done, done) || other.done == done)&&const DeepCollectionEquality().equals(other.problems, _problems));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,number,done,const DeepCollectionEquality().hash(_problems));
+}
+
+@override
+String toString() {
+    return 'CoreEvent.formAnswered(number: $number, done: $done, problems: $problems)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_FormAnsweredCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_FormAnsweredCopyWith(CoreEvent_FormAnswered value, $Res Function(CoreEvent_FormAnswered) _then) = _$CoreEvent_FormAnsweredCopyWithImpl;
+@useResult
+$Res call({
+ int number, bool done, List<FormProblem> problems
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_FormAnsweredCopyWithImpl<$Res>
+    implements $CoreEvent_FormAnsweredCopyWith<$Res> {
+  _$CoreEvent_FormAnsweredCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_FormAnswered _self;
+  final $Res Function(CoreEvent_FormAnswered) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? number = null,Object? done = null,Object? problems = null,}) {
+  return _then(CoreEvent_FormAnswered(
+number: null == number ? _self.number : number // ignore: cast_nullable_to_non_nullable
+as int,done: null == done ? _self.done : done // ignore: cast_nullable_to_non_nullable
+as bool,problems: null == problems ? _self._problems : problems // ignore: cast_nullable_to_non_nullable
+as List<FormProblem>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_FormChoices extends CoreEvent {
+  const CoreEvent_FormChoices({required this.number, required this.name, required this.typed, required  List<Choice> choices}): _choices = choices,super._();
+  
+
+/// The form.
+ final  int number;
+/// The field.
+ final  String name;
+/// What had been typed.
+ final  String typed;
+/// The choices.
+ final  List<Choice> _choices;
+/// The choices.
+ List<Choice> get choices {
+  if (_choices is EqualUnmodifiableListView) return _choices;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_choices);
+}
+
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_FormChoicesCopyWith<CoreEvent_FormChoices> get copyWith => _$CoreEvent_FormChoicesCopyWithImpl<CoreEvent_FormChoices>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_FormChoices&&(identical(other.number, number) || other.number == number)&&(identical(other.name, name) || other.name == name)&&(identical(other.typed, typed) || other.typed == typed)&&const DeepCollectionEquality().equals(other.choices, _choices));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,number,name,typed,const DeepCollectionEquality().hash(_choices));
+}
+
+@override
+String toString() {
+    return 'CoreEvent.formChoices(number: $number, name: $name, typed: $typed, choices: $choices)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_FormChoicesCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_FormChoicesCopyWith(CoreEvent_FormChoices value, $Res Function(CoreEvent_FormChoices) _then) = _$CoreEvent_FormChoicesCopyWithImpl;
+@useResult
+$Res call({
+ int number, String name, String typed, List<Choice> choices
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_FormChoicesCopyWithImpl<$Res>
+    implements $CoreEvent_FormChoicesCopyWith<$Res> {
+  _$CoreEvent_FormChoicesCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_FormChoices _self;
+  final $Res Function(CoreEvent_FormChoices) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? number = null,Object? name = null,Object? typed = null,Object? choices = null,}) {
+  return _then(CoreEvent_FormChoices(
+number: null == number ? _self.number : number // ignore: cast_nullable_to_non_nullable
+as int,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as String,typed: null == typed ? _self.typed : typed // ignore: cast_nullable_to_non_nullable
+as String,choices: null == choices ? _self._choices : choices // ignore: cast_nullable_to_non_nullable
+as List<Choice>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_Commands extends CoreEvent {
+  const CoreEvent_Commands({required this.channelId, required this.rootId, required this.text, required  List<CommandRow> rows}): _rows = rows,super._();
+  
+
+/// The channel.
+ final  String channelId;
+/// The thread, or empty.
+ final  String rootId;
+/// What was in the box.
+ final  String text;
+/// The commands.
+ final  List<CommandRow> _rows;
+/// The commands.
+ List<CommandRow> get rows {
+  if (_rows is EqualUnmodifiableListView) return _rows;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_rows);
+}
+
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_CommandsCopyWith<CoreEvent_Commands> get copyWith => _$CoreEvent_CommandsCopyWithImpl<CoreEvent_Commands>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Commands&&(identical(other.channelId, channelId) || other.channelId == channelId)&&(identical(other.rootId, rootId) || other.rootId == rootId)&&(identical(other.text, text) || other.text == text)&&const DeepCollectionEquality().equals(other.rows, _rows));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,channelId,rootId,text,const DeepCollectionEquality().hash(_rows));
+}
+
+@override
+String toString() {
+    return 'CoreEvent.commands(channelId: $channelId, rootId: $rootId, text: $text, rows: $rows)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_CommandsCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_CommandsCopyWith(CoreEvent_Commands value, $Res Function(CoreEvent_Commands) _then) = _$CoreEvent_CommandsCopyWithImpl;
+@useResult
+$Res call({
+ String channelId, String rootId, String text, List<CommandRow> rows
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_CommandsCopyWithImpl<$Res>
+    implements $CoreEvent_CommandsCopyWith<$Res> {
+  _$CoreEvent_CommandsCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_Commands _self;
+  final $Res Function(CoreEvent_Commands) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? channelId = null,Object? rootId = null,Object? text = null,Object? rows = null,}) {
+  return _then(CoreEvent_Commands(
+channelId: null == channelId ? _self.channelId : channelId // ignore: cast_nullable_to_non_nullable
+as String,rootId: null == rootId ? _self.rootId : rootId // ignore: cast_nullable_to_non_nullable
+as String,text: null == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
+as String,rows: null == rows ? _self._rows : rows // ignore: cast_nullable_to_non_nullable
+as List<CommandRow>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEvent_CommandRan extends CoreEvent {
+  const CoreEvent_CommandRan({required this.channelId, required this.rootId, this.problem, required this.goto}): super._();
+  
+
+/// The channel.
+ final  String channelId;
+/// The thread, or empty.
+ final  String rootId;
+/// Why not, in the server's words.
+ final  String? problem;
+/// A link to follow now, or empty.
+ final  String goto;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEvent_CommandRanCopyWith<CoreEvent_CommandRan> get copyWith => _$CoreEvent_CommandRanCopyWithImpl<CoreEvent_CommandRan>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_CommandRan&&(identical(other.channelId, channelId) || other.channelId == channelId)&&(identical(other.rootId, rootId) || other.rootId == rootId)&&(identical(other.problem, problem) || other.problem == problem)&&(identical(other.goto, goto) || other.goto == goto));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,channelId,rootId,problem,goto);
+}
+
+@override
+String toString() {
+    return 'CoreEvent.commandRan(channelId: $channelId, rootId: $rootId, problem: $problem, goto: $goto)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEvent_CommandRanCopyWith<$Res> implements $CoreEventCopyWith<$Res> {
+  factory $CoreEvent_CommandRanCopyWith(CoreEvent_CommandRan value, $Res Function(CoreEvent_CommandRan) _then) = _$CoreEvent_CommandRanCopyWithImpl;
+@useResult
+$Res call({
+ String channelId, String rootId, String? problem, String goto
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEvent_CommandRanCopyWithImpl<$Res>
+    implements $CoreEvent_CommandRanCopyWith<$Res> {
+  _$CoreEvent_CommandRanCopyWithImpl(this._self, this._then);
+
+  final CoreEvent_CommandRan _self;
+  final $Res Function(CoreEvent_CommandRan) _then;
+
+/// Create a copy of CoreEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? channelId = null,Object? rootId = null,Object? problem = freezed,Object? goto = null,}) {
+  return _then(CoreEvent_CommandRan(
+channelId: null == channelId ? _self.channelId : channelId // ignore: cast_nullable_to_non_nullable
+as String,rootId: null == rootId ? _self.rootId : rootId // ignore: cast_nullable_to_non_nullable
+as String,problem: freezed == problem ? _self.problem : problem // ignore: cast_nullable_to_non_nullable
+as String?,goto: null == goto ? _self.goto : goto // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
 class CoreEvent_Found extends CoreEvent {
   const CoreEvent_Found({required this.terms, required  List<ActivityRow> rows, required  List<FoundFile> files, required this.more, this.problem}): _rows = rows,_files = files,super._();
   
@@ -1475,7 +2308,7 @@ as List<ActivityRow>,
 
 
 class CoreEvent_Thread extends CoreEvent {
-  const CoreEvent_Thread({required this.rootId, required  List<PostRow> posts}): _posts = posts,super._();
+  const CoreEvent_Thread({required this.rootId, required  List<PostRow> posts, required this.older, required this.olderFailed}): _posts = posts,super._();
   
 
 /// The first message's id.
@@ -1489,6 +2322,10 @@ class CoreEvent_Thread extends CoreEvent {
   return EqualUnmodifiableListView(_posts);
 }
 
+/// There are older replies, which `load_older_replies` brings.
+ final  bool older;
+/// They could not be loaded.
+ final  bool olderFailed;
 
 /// Create a copy of CoreEvent
 /// with the given fields replaced by the non-null parameter values.
@@ -1500,18 +2337,18 @@ $CoreEvent_ThreadCopyWith<CoreEvent_Thread> get copyWith => _$CoreEvent_ThreadCo
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Thread&&(identical(other.rootId, rootId) || other.rootId == rootId)&&const DeepCollectionEquality().equals(other.posts, _posts));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Thread&&(identical(other.rootId, rootId) || other.rootId == rootId)&&const DeepCollectionEquality().equals(other.posts, _posts)&&(identical(other.older, older) || other.older == older)&&(identical(other.olderFailed, olderFailed) || other.olderFailed == olderFailed));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,rootId,const DeepCollectionEquality().hash(_posts));
+    return Object.hash(runtimeType,rootId,const DeepCollectionEquality().hash(_posts),older,olderFailed);
 }
 
 @override
 String toString() {
-    return 'CoreEvent.thread(rootId: $rootId, posts: $posts)';
+    return 'CoreEvent.thread(rootId: $rootId, posts: $posts, older: $older, olderFailed: $olderFailed)';
 }
 
 
@@ -1522,7 +2359,7 @@ abstract mixin class $CoreEvent_ThreadCopyWith<$Res> implements $CoreEventCopyWi
   factory $CoreEvent_ThreadCopyWith(CoreEvent_Thread value, $Res Function(CoreEvent_Thread) _then) = _$CoreEvent_ThreadCopyWithImpl;
 @useResult
 $Res call({
- String rootId, List<PostRow> posts
+ String rootId, List<PostRow> posts, bool older, bool olderFailed
 });
 
 
@@ -1539,11 +2376,13 @@ class _$CoreEvent_ThreadCopyWithImpl<$Res>
 
 /// Create a copy of CoreEvent
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? rootId = null,Object? posts = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? rootId = null,Object? posts = null,Object? older = null,Object? olderFailed = null,}) {
   return _then(CoreEvent_Thread(
 rootId: null == rootId ? _self.rootId : rootId // ignore: cast_nullable_to_non_nullable
 as String,posts: null == posts ? _self._posts : posts // ignore: cast_nullable_to_non_nullable
-as List<PostRow>,
+as List<PostRow>,older: null == older ? _self.older : older // ignore: cast_nullable_to_non_nullable
+as bool,olderFailed: null == olderFailed ? _self.olderFailed : olderFailed // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 
@@ -1554,7 +2393,7 @@ as List<PostRow>,
 
 
 class CoreEvent_Activity extends CoreEvent {
-  const CoreEvent_Activity({required  List<ActivityRow> rows, required this.mentions, required this.threads}): _rows = rows,super._();
+  const CoreEvent_Activity({required  List<ActivityRow> rows, required this.mentions, required this.threads, required this.older, required this.olderFailed}): _rows = rows,super._();
   
 
 /// Mentions of the user and threads they follow, newest first.
@@ -1570,6 +2409,10 @@ class CoreEvent_Activity extends CoreEvent {
  final  int mentions;
 /// How many followed threads have unread replies.
  final  int threads;
+/// The user follows older threads too. `load_older_threads` adds some.
+ final  bool older;
+/// They could not be loaded.
+ final  bool olderFailed;
 
 /// Create a copy of CoreEvent
 /// with the given fields replaced by the non-null parameter values.
@@ -1581,18 +2424,18 @@ $CoreEvent_ActivityCopyWith<CoreEvent_Activity> get copyWith => _$CoreEvent_Acti
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Activity&&const DeepCollectionEquality().equals(other.rows, _rows)&&(identical(other.mentions, mentions) || other.mentions == mentions)&&(identical(other.threads, threads) || other.threads == threads));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEvent_Activity&&const DeepCollectionEquality().equals(other.rows, _rows)&&(identical(other.mentions, mentions) || other.mentions == mentions)&&(identical(other.threads, threads) || other.threads == threads)&&(identical(other.older, older) || other.older == older)&&(identical(other.olderFailed, olderFailed) || other.olderFailed == olderFailed));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_rows),mentions,threads);
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_rows),mentions,threads,older,olderFailed);
 }
 
 @override
 String toString() {
-    return 'CoreEvent.activity(rows: $rows, mentions: $mentions, threads: $threads)';
+    return 'CoreEvent.activity(rows: $rows, mentions: $mentions, threads: $threads, older: $older, olderFailed: $olderFailed)';
 }
 
 
@@ -1603,7 +2446,7 @@ abstract mixin class $CoreEvent_ActivityCopyWith<$Res> implements $CoreEventCopy
   factory $CoreEvent_ActivityCopyWith(CoreEvent_Activity value, $Res Function(CoreEvent_Activity) _then) = _$CoreEvent_ActivityCopyWithImpl;
 @useResult
 $Res call({
- List<ActivityRow> rows, int mentions, int threads
+ List<ActivityRow> rows, int mentions, int threads, bool older, bool olderFailed
 });
 
 
@@ -1620,12 +2463,14 @@ class _$CoreEvent_ActivityCopyWithImpl<$Res>
 
 /// Create a copy of CoreEvent
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? rows = null,Object? mentions = null,Object? threads = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? rows = null,Object? mentions = null,Object? threads = null,Object? older = null,Object? olderFailed = null,}) {
   return _then(CoreEvent_Activity(
 rows: null == rows ? _self._rows : rows // ignore: cast_nullable_to_non_nullable
 as List<ActivityRow>,mentions: null == mentions ? _self.mentions : mentions // ignore: cast_nullable_to_non_nullable
 as int,threads: null == threads ? _self.threads : threads // ignore: cast_nullable_to_non_nullable
-as int,
+as int,older: null == older ? _self.older : older // ignore: cast_nullable_to_non_nullable
+as bool,olderFailed: null == olderFailed ? _self.olderFailed : olderFailed // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 
@@ -2616,6 +3461,751 @@ $TransferCopyWith<$Res> get state {
 }
 
 /// @nodoc
+mixin _$DisplayChange {
+
+ Object get field0;
+
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as DisplayChange;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange&&const DeepCollectionEquality().equals(other.field0, _this.field0));
+}
+
+
+@override
+int get hashCode {
+  final _this = this as DisplayChange;
+  return Object.hash(runtimeType,const DeepCollectionEquality().hash(_this.field0));
+}
+
+@override
+String toString() {
+  final _this = this as DisplayChange;
+  return 'DisplayChange(field0: ${_this.field0})';
+}
+
+
+}
+
+/// @nodoc
+class $DisplayChangeCopyWith<$Res>  {
+$DisplayChangeCopyWith(DisplayChange _, $Res Function(DisplayChange) __);
+}
+
+
+/// Adds pattern-matching-related methods to [DisplayChange].
+extension DisplayChangePatterns on DisplayChange {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( DisplayChange_Names value)?  names,TResult Function( DisplayChange_Clock value)?  clock,TResult Function( DisplayChange_Emoticons value)?  emoticons,TResult Function( DisplayChange_LinkPreviews value)?  linkPreviews,TResult Function( DisplayChange_CollapsePreviews value)?  collapsePreviews,TResult Function( DisplayChange_Joins value)?  joins,TResult Function( DisplayChange_Threads value)?  threads,TResult Function( DisplayChange_GroupUnreads value)?  groupUnreads,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case DisplayChange_Names() when names != null:
+return names(_that);case DisplayChange_Clock() when clock != null:
+return clock(_that);case DisplayChange_Emoticons() when emoticons != null:
+return emoticons(_that);case DisplayChange_LinkPreviews() when linkPreviews != null:
+return linkPreviews(_that);case DisplayChange_CollapsePreviews() when collapsePreviews != null:
+return collapsePreviews(_that);case DisplayChange_Joins() when joins != null:
+return joins(_that);case DisplayChange_Threads() when threads != null:
+return threads(_that);case DisplayChange_GroupUnreads() when groupUnreads != null:
+return groupUnreads(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( DisplayChange_Names value)  names,required TResult Function( DisplayChange_Clock value)  clock,required TResult Function( DisplayChange_Emoticons value)  emoticons,required TResult Function( DisplayChange_LinkPreviews value)  linkPreviews,required TResult Function( DisplayChange_CollapsePreviews value)  collapsePreviews,required TResult Function( DisplayChange_Joins value)  joins,required TResult Function( DisplayChange_Threads value)  threads,required TResult Function( DisplayChange_GroupUnreads value)  groupUnreads,}){
+final _that = this;
+switch (_that) {
+case DisplayChange_Names():
+return names(_that);case DisplayChange_Clock():
+return clock(_that);case DisplayChange_Emoticons():
+return emoticons(_that);case DisplayChange_LinkPreviews():
+return linkPreviews(_that);case DisplayChange_CollapsePreviews():
+return collapsePreviews(_that);case DisplayChange_Joins():
+return joins(_that);case DisplayChange_Threads():
+return threads(_that);case DisplayChange_GroupUnreads():
+return groupUnreads(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( DisplayChange_Names value)?  names,TResult? Function( DisplayChange_Clock value)?  clock,TResult? Function( DisplayChange_Emoticons value)?  emoticons,TResult? Function( DisplayChange_LinkPreviews value)?  linkPreviews,TResult? Function( DisplayChange_CollapsePreviews value)?  collapsePreviews,TResult? Function( DisplayChange_Joins value)?  joins,TResult? Function( DisplayChange_Threads value)?  threads,TResult? Function( DisplayChange_GroupUnreads value)?  groupUnreads,}){
+final _that = this;
+switch (_that) {
+case DisplayChange_Names() when names != null:
+return names(_that);case DisplayChange_Clock() when clock != null:
+return clock(_that);case DisplayChange_Emoticons() when emoticons != null:
+return emoticons(_that);case DisplayChange_LinkPreviews() when linkPreviews != null:
+return linkPreviews(_that);case DisplayChange_CollapsePreviews() when collapsePreviews != null:
+return collapsePreviews(_that);case DisplayChange_Joins() when joins != null:
+return joins(_that);case DisplayChange_Threads() when threads != null:
+return threads(_that);case DisplayChange_GroupUnreads() when groupUnreads != null:
+return groupUnreads(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( NameStyle field0)?  names,TResult Function( Clock field0)?  clock,TResult Function( bool field0)?  emoticons,TResult Function( bool field0)?  linkPreviews,TResult Function( bool field0)?  collapsePreviews,TResult Function( bool field0)?  joins,TResult Function( bool field0)?  threads,TResult Function( bool field0)?  groupUnreads,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case DisplayChange_Names() when names != null:
+return names(_that.field0);case DisplayChange_Clock() when clock != null:
+return clock(_that.field0);case DisplayChange_Emoticons() when emoticons != null:
+return emoticons(_that.field0);case DisplayChange_LinkPreviews() when linkPreviews != null:
+return linkPreviews(_that.field0);case DisplayChange_CollapsePreviews() when collapsePreviews != null:
+return collapsePreviews(_that.field0);case DisplayChange_Joins() when joins != null:
+return joins(_that.field0);case DisplayChange_Threads() when threads != null:
+return threads(_that.field0);case DisplayChange_GroupUnreads() when groupUnreads != null:
+return groupUnreads(_that.field0);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( NameStyle field0)  names,required TResult Function( Clock field0)  clock,required TResult Function( bool field0)  emoticons,required TResult Function( bool field0)  linkPreviews,required TResult Function( bool field0)  collapsePreviews,required TResult Function( bool field0)  joins,required TResult Function( bool field0)  threads,required TResult Function( bool field0)  groupUnreads,}) {final _that = this;
+switch (_that) {
+case DisplayChange_Names():
+return names(_that.field0);case DisplayChange_Clock():
+return clock(_that.field0);case DisplayChange_Emoticons():
+return emoticons(_that.field0);case DisplayChange_LinkPreviews():
+return linkPreviews(_that.field0);case DisplayChange_CollapsePreviews():
+return collapsePreviews(_that.field0);case DisplayChange_Joins():
+return joins(_that.field0);case DisplayChange_Threads():
+return threads(_that.field0);case DisplayChange_GroupUnreads():
+return groupUnreads(_that.field0);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( NameStyle field0)?  names,TResult? Function( Clock field0)?  clock,TResult? Function( bool field0)?  emoticons,TResult? Function( bool field0)?  linkPreviews,TResult? Function( bool field0)?  collapsePreviews,TResult? Function( bool field0)?  joins,TResult? Function( bool field0)?  threads,TResult? Function( bool field0)?  groupUnreads,}) {final _that = this;
+switch (_that) {
+case DisplayChange_Names() when names != null:
+return names(_that.field0);case DisplayChange_Clock() when clock != null:
+return clock(_that.field0);case DisplayChange_Emoticons() when emoticons != null:
+return emoticons(_that.field0);case DisplayChange_LinkPreviews() when linkPreviews != null:
+return linkPreviews(_that.field0);case DisplayChange_CollapsePreviews() when collapsePreviews != null:
+return collapsePreviews(_that.field0);case DisplayChange_Joins() when joins != null:
+return joins(_that.field0);case DisplayChange_Threads() when threads != null:
+return threads(_that.field0);case DisplayChange_GroupUnreads() when groupUnreads != null:
+return groupUnreads(_that.field0);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_Names extends DisplayChange {
+  const DisplayChange_Names(this.field0): super._();
+  
+
+@override final  NameStyle field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_NamesCopyWith<DisplayChange_Names> get copyWith => _$DisplayChange_NamesCopyWithImpl<DisplayChange_Names>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_Names&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.names(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_NamesCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_NamesCopyWith(DisplayChange_Names value, $Res Function(DisplayChange_Names) _then) = _$DisplayChange_NamesCopyWithImpl;
+@useResult
+$Res call({
+ NameStyle field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_NamesCopyWithImpl<$Res>
+    implements $DisplayChange_NamesCopyWith<$Res> {
+  _$DisplayChange_NamesCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_Names _self;
+  final $Res Function(DisplayChange_Names) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_Names(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as NameStyle,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_Clock extends DisplayChange {
+  const DisplayChange_Clock(this.field0): super._();
+  
+
+@override final  Clock field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_ClockCopyWith<DisplayChange_Clock> get copyWith => _$DisplayChange_ClockCopyWithImpl<DisplayChange_Clock>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_Clock&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.clock(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_ClockCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_ClockCopyWith(DisplayChange_Clock value, $Res Function(DisplayChange_Clock) _then) = _$DisplayChange_ClockCopyWithImpl;
+@useResult
+$Res call({
+ Clock field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_ClockCopyWithImpl<$Res>
+    implements $DisplayChange_ClockCopyWith<$Res> {
+  _$DisplayChange_ClockCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_Clock _self;
+  final $Res Function(DisplayChange_Clock) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_Clock(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as Clock,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_Emoticons extends DisplayChange {
+  const DisplayChange_Emoticons(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_EmoticonsCopyWith<DisplayChange_Emoticons> get copyWith => _$DisplayChange_EmoticonsCopyWithImpl<DisplayChange_Emoticons>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_Emoticons&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.emoticons(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_EmoticonsCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_EmoticonsCopyWith(DisplayChange_Emoticons value, $Res Function(DisplayChange_Emoticons) _then) = _$DisplayChange_EmoticonsCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_EmoticonsCopyWithImpl<$Res>
+    implements $DisplayChange_EmoticonsCopyWith<$Res> {
+  _$DisplayChange_EmoticonsCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_Emoticons _self;
+  final $Res Function(DisplayChange_Emoticons) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_Emoticons(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_LinkPreviews extends DisplayChange {
+  const DisplayChange_LinkPreviews(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_LinkPreviewsCopyWith<DisplayChange_LinkPreviews> get copyWith => _$DisplayChange_LinkPreviewsCopyWithImpl<DisplayChange_LinkPreviews>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_LinkPreviews&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.linkPreviews(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_LinkPreviewsCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_LinkPreviewsCopyWith(DisplayChange_LinkPreviews value, $Res Function(DisplayChange_LinkPreviews) _then) = _$DisplayChange_LinkPreviewsCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_LinkPreviewsCopyWithImpl<$Res>
+    implements $DisplayChange_LinkPreviewsCopyWith<$Res> {
+  _$DisplayChange_LinkPreviewsCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_LinkPreviews _self;
+  final $Res Function(DisplayChange_LinkPreviews) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_LinkPreviews(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_CollapsePreviews extends DisplayChange {
+  const DisplayChange_CollapsePreviews(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_CollapsePreviewsCopyWith<DisplayChange_CollapsePreviews> get copyWith => _$DisplayChange_CollapsePreviewsCopyWithImpl<DisplayChange_CollapsePreviews>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_CollapsePreviews&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.collapsePreviews(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_CollapsePreviewsCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_CollapsePreviewsCopyWith(DisplayChange_CollapsePreviews value, $Res Function(DisplayChange_CollapsePreviews) _then) = _$DisplayChange_CollapsePreviewsCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_CollapsePreviewsCopyWithImpl<$Res>
+    implements $DisplayChange_CollapsePreviewsCopyWith<$Res> {
+  _$DisplayChange_CollapsePreviewsCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_CollapsePreviews _self;
+  final $Res Function(DisplayChange_CollapsePreviews) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_CollapsePreviews(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_Joins extends DisplayChange {
+  const DisplayChange_Joins(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_JoinsCopyWith<DisplayChange_Joins> get copyWith => _$DisplayChange_JoinsCopyWithImpl<DisplayChange_Joins>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_Joins&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.joins(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_JoinsCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_JoinsCopyWith(DisplayChange_Joins value, $Res Function(DisplayChange_Joins) _then) = _$DisplayChange_JoinsCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_JoinsCopyWithImpl<$Res>
+    implements $DisplayChange_JoinsCopyWith<$Res> {
+  _$DisplayChange_JoinsCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_Joins _self;
+  final $Res Function(DisplayChange_Joins) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_Joins(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_Threads extends DisplayChange {
+  const DisplayChange_Threads(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_ThreadsCopyWith<DisplayChange_Threads> get copyWith => _$DisplayChange_ThreadsCopyWithImpl<DisplayChange_Threads>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_Threads&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.threads(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_ThreadsCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_ThreadsCopyWith(DisplayChange_Threads value, $Res Function(DisplayChange_Threads) _then) = _$DisplayChange_ThreadsCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_ThreadsCopyWithImpl<$Res>
+    implements $DisplayChange_ThreadsCopyWith<$Res> {
+  _$DisplayChange_ThreadsCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_Threads _self;
+  final $Res Function(DisplayChange_Threads) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_Threads(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class DisplayChange_GroupUnreads extends DisplayChange {
+  const DisplayChange_GroupUnreads(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$DisplayChange_GroupUnreadsCopyWith<DisplayChange_GroupUnreads> get copyWith => _$DisplayChange_GroupUnreadsCopyWithImpl<DisplayChange_GroupUnreads>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is DisplayChange_GroupUnreads&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'DisplayChange.groupUnreads(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $DisplayChange_GroupUnreadsCopyWith<$Res> implements $DisplayChangeCopyWith<$Res> {
+  factory $DisplayChange_GroupUnreadsCopyWith(DisplayChange_GroupUnreads value, $Res Function(DisplayChange_GroupUnreads) _then) = _$DisplayChange_GroupUnreadsCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$DisplayChange_GroupUnreadsCopyWithImpl<$Res>
+    implements $DisplayChange_GroupUnreadsCopyWith<$Res> {
+  _$DisplayChange_GroupUnreadsCopyWithImpl(this._self, this._then);
+
+  final DisplayChange_GroupUnreads _self;
+  final $Res Function(DisplayChange_GroupUnreads) _then;
+
+/// Create a copy of DisplayChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(DisplayChange_GroupUnreads(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$LinkPlace {
 
 
@@ -3183,10 +4773,10 @@ return nothing(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  outside,TResult Function( String terms)?  search,TResult Function()?  wait,TResult Function()?  nothing,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( bool ask)?  outside,TResult Function( String terms)?  search,TResult Function()?  wait,TResult Function()?  nothing,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case LinkStep_Outside() when outside != null:
-return outside();case LinkStep_Search() when search != null:
+return outside(_that.ask);case LinkStep_Search() when search != null:
 return search(_that.terms);case LinkStep_Wait() when wait != null:
 return wait();case LinkStep_Nothing() when nothing != null:
 return nothing();case _:
@@ -3207,10 +4797,10 @@ return nothing();case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  outside,required TResult Function( String terms)  search,required TResult Function()  wait,required TResult Function()  nothing,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( bool ask)  outside,required TResult Function( String terms)  search,required TResult Function()  wait,required TResult Function()  nothing,}) {final _that = this;
 switch (_that) {
 case LinkStep_Outside():
-return outside();case LinkStep_Search():
+return outside(_that.ask);case LinkStep_Search():
 return search(_that.terms);case LinkStep_Wait():
 return wait();case LinkStep_Nothing():
 return nothing();}
@@ -3227,10 +4817,10 @@ return nothing();}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  outside,TResult? Function( String terms)?  search,TResult? Function()?  wait,TResult? Function()?  nothing,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( bool ask)?  outside,TResult? Function( String terms)?  search,TResult? Function()?  wait,TResult? Function()?  nothing,}) {final _that = this;
 switch (_that) {
 case LinkStep_Outside() when outside != null:
-return outside();case LinkStep_Search() when search != null:
+return outside(_that.ask);case LinkStep_Search() when search != null:
 return search(_that.terms);case LinkStep_Wait() when wait != null:
 return wait();case LinkStep_Nothing() when nothing != null:
 return nothing();case _:
@@ -3245,33 +4835,70 @@ return nothing();case _:
 
 
 class LinkStep_Outside extends LinkStep {
-  const LinkStep_Outside(): super._();
+  const LinkStep_Outside({required this.ask}): super._();
   
 
+/// Ask first: it is no web page, so it may start another app.
+ final  bool ask;
 
-
+/// Create a copy of LinkStep
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$LinkStep_OutsideCopyWith<LinkStep_Outside> get copyWith => _$LinkStep_OutsideCopyWithImpl<LinkStep_Outside>(this, _$identity);
 
 
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LinkStep_Outside);
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is LinkStep_Outside&&(identical(other.ask, ask) || other.ask == ask));
 }
 
 
 @override
-int get hashCode => runtimeType.hashCode;
+int get hashCode {
+    return Object.hash(runtimeType,ask);
+}
 
 @override
 String toString() {
-    return 'LinkStep.outside()';
+    return 'LinkStep.outside(ask: $ask)';
 }
 
 
 }
 
+/// @nodoc
+abstract mixin class $LinkStep_OutsideCopyWith<$Res> implements $LinkStepCopyWith<$Res> {
+  factory $LinkStep_OutsideCopyWith(LinkStep_Outside value, $Res Function(LinkStep_Outside) _then) = _$LinkStep_OutsideCopyWithImpl;
+@useResult
+$Res call({
+ bool ask
+});
 
 
+
+
+}
+/// @nodoc
+class _$LinkStep_OutsideCopyWithImpl<$Res>
+    implements $LinkStep_OutsideCopyWith<$Res> {
+  _$LinkStep_OutsideCopyWithImpl(this._self, this._then);
+
+  final LinkStep_Outside _self;
+  final $Res Function(LinkStep_Outside) _then;
+
+/// Create a copy of LinkStep
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? ask = null,}) {
+  return _then(LinkStep_Outside(
+ask: null == ask ? _self.ask : ask // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
 
 /// @nodoc
 
@@ -3405,6 +5032,677 @@ String toString() {
 
 
 
+
+/// @nodoc
+mixin _$MyNotifyChange {
+
+ Object get field0;
+
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as MyNotifyChange;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange&&const DeepCollectionEquality().equals(other.field0, _this.field0));
+}
+
+
+@override
+int get hashCode {
+  final _this = this as MyNotifyChange;
+  return Object.hash(runtimeType,const DeepCollectionEquality().hash(_this.field0));
+}
+
+@override
+String toString() {
+  final _this = this as MyNotifyChange;
+  return 'MyNotifyChange(field0: ${_this.field0})';
+}
+
+
+}
+
+/// @nodoc
+class $MyNotifyChangeCopyWith<$Res>  {
+$MyNotifyChangeCopyWith(MyNotifyChange _, $Res Function(MyNotifyChange) __);
+}
+
+
+/// Adds pattern-matching-related methods to [MyNotifyChange].
+extension MyNotifyChangePatterns on MyNotifyChange {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( MyNotifyChange_Level value)?  level,TResult Function( MyNotifyChange_When value)?  when,TResult Function( MyNotifyChange_Replies value)?  replies,TResult Function( MyNotifyChange_FirstName value)?  firstName,TResult Function( MyNotifyChange_Everyone value)?  everyone,TResult Function( MyNotifyChange_AddKeywords value)?  addKeywords,TResult Function( MyNotifyChange_RemoveKeyword value)?  removeKeyword,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case MyNotifyChange_Level() when level != null:
+return level(_that);case MyNotifyChange_When() when when != null:
+return when(_that);case MyNotifyChange_Replies() when replies != null:
+return replies(_that);case MyNotifyChange_FirstName() when firstName != null:
+return firstName(_that);case MyNotifyChange_Everyone() when everyone != null:
+return everyone(_that);case MyNotifyChange_AddKeywords() when addKeywords != null:
+return addKeywords(_that);case MyNotifyChange_RemoveKeyword() when removeKeyword != null:
+return removeKeyword(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( MyNotifyChange_Level value)  level,required TResult Function( MyNotifyChange_When value)  when,required TResult Function( MyNotifyChange_Replies value)  replies,required TResult Function( MyNotifyChange_FirstName value)  firstName,required TResult Function( MyNotifyChange_Everyone value)  everyone,required TResult Function( MyNotifyChange_AddKeywords value)  addKeywords,required TResult Function( MyNotifyChange_RemoveKeyword value)  removeKeyword,}){
+final _that = this;
+switch (_that) {
+case MyNotifyChange_Level():
+return level(_that);case MyNotifyChange_When():
+return when(_that);case MyNotifyChange_Replies():
+return replies(_that);case MyNotifyChange_FirstName():
+return firstName(_that);case MyNotifyChange_Everyone():
+return everyone(_that);case MyNotifyChange_AddKeywords():
+return addKeywords(_that);case MyNotifyChange_RemoveKeyword():
+return removeKeyword(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( MyNotifyChange_Level value)?  level,TResult? Function( MyNotifyChange_When value)?  when,TResult? Function( MyNotifyChange_Replies value)?  replies,TResult? Function( MyNotifyChange_FirstName value)?  firstName,TResult? Function( MyNotifyChange_Everyone value)?  everyone,TResult? Function( MyNotifyChange_AddKeywords value)?  addKeywords,TResult? Function( MyNotifyChange_RemoveKeyword value)?  removeKeyword,}){
+final _that = this;
+switch (_that) {
+case MyNotifyChange_Level() when level != null:
+return level(_that);case MyNotifyChange_When() when when != null:
+return when(_that);case MyNotifyChange_Replies() when replies != null:
+return replies(_that);case MyNotifyChange_FirstName() when firstName != null:
+return firstName(_that);case MyNotifyChange_Everyone() when everyone != null:
+return everyone(_that);case MyNotifyChange_AddKeywords() when addKeywords != null:
+return addKeywords(_that);case MyNotifyChange_RemoveKeyword() when removeKeyword != null:
+return removeKeyword(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( NotifyLevel field0)?  level,TResult Function( NotifyWhen field0)?  when,TResult Function( bool field0)?  replies,TResult Function( bool field0)?  firstName,TResult Function( bool field0)?  everyone,TResult Function( String field0)?  addKeywords,TResult Function( String field0)?  removeKeyword,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case MyNotifyChange_Level() when level != null:
+return level(_that.field0);case MyNotifyChange_When() when when != null:
+return when(_that.field0);case MyNotifyChange_Replies() when replies != null:
+return replies(_that.field0);case MyNotifyChange_FirstName() when firstName != null:
+return firstName(_that.field0);case MyNotifyChange_Everyone() when everyone != null:
+return everyone(_that.field0);case MyNotifyChange_AddKeywords() when addKeywords != null:
+return addKeywords(_that.field0);case MyNotifyChange_RemoveKeyword() when removeKeyword != null:
+return removeKeyword(_that.field0);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( NotifyLevel field0)  level,required TResult Function( NotifyWhen field0)  when,required TResult Function( bool field0)  replies,required TResult Function( bool field0)  firstName,required TResult Function( bool field0)  everyone,required TResult Function( String field0)  addKeywords,required TResult Function( String field0)  removeKeyword,}) {final _that = this;
+switch (_that) {
+case MyNotifyChange_Level():
+return level(_that.field0);case MyNotifyChange_When():
+return when(_that.field0);case MyNotifyChange_Replies():
+return replies(_that.field0);case MyNotifyChange_FirstName():
+return firstName(_that.field0);case MyNotifyChange_Everyone():
+return everyone(_that.field0);case MyNotifyChange_AddKeywords():
+return addKeywords(_that.field0);case MyNotifyChange_RemoveKeyword():
+return removeKeyword(_that.field0);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( NotifyLevel field0)?  level,TResult? Function( NotifyWhen field0)?  when,TResult? Function( bool field0)?  replies,TResult? Function( bool field0)?  firstName,TResult? Function( bool field0)?  everyone,TResult? Function( String field0)?  addKeywords,TResult? Function( String field0)?  removeKeyword,}) {final _that = this;
+switch (_that) {
+case MyNotifyChange_Level() when level != null:
+return level(_that.field0);case MyNotifyChange_When() when when != null:
+return when(_that.field0);case MyNotifyChange_Replies() when replies != null:
+return replies(_that.field0);case MyNotifyChange_FirstName() when firstName != null:
+return firstName(_that.field0);case MyNotifyChange_Everyone() when everyone != null:
+return everyone(_that.field0);case MyNotifyChange_AddKeywords() when addKeywords != null:
+return addKeywords(_that.field0);case MyNotifyChange_RemoveKeyword() when removeKeyword != null:
+return removeKeyword(_that.field0);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_Level extends MyNotifyChange {
+  const MyNotifyChange_Level(this.field0): super._();
+  
+
+@override final  NotifyLevel field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_LevelCopyWith<MyNotifyChange_Level> get copyWith => _$MyNotifyChange_LevelCopyWithImpl<MyNotifyChange_Level>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_Level&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.level(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_LevelCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_LevelCopyWith(MyNotifyChange_Level value, $Res Function(MyNotifyChange_Level) _then) = _$MyNotifyChange_LevelCopyWithImpl;
+@useResult
+$Res call({
+ NotifyLevel field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_LevelCopyWithImpl<$Res>
+    implements $MyNotifyChange_LevelCopyWith<$Res> {
+  _$MyNotifyChange_LevelCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_Level _self;
+  final $Res Function(MyNotifyChange_Level) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_Level(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as NotifyLevel,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_When extends MyNotifyChange {
+  const MyNotifyChange_When(this.field0): super._();
+  
+
+@override final  NotifyWhen field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_WhenCopyWith<MyNotifyChange_When> get copyWith => _$MyNotifyChange_WhenCopyWithImpl<MyNotifyChange_When>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_When&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.when(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_WhenCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_WhenCopyWith(MyNotifyChange_When value, $Res Function(MyNotifyChange_When) _then) = _$MyNotifyChange_WhenCopyWithImpl;
+@useResult
+$Res call({
+ NotifyWhen field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_WhenCopyWithImpl<$Res>
+    implements $MyNotifyChange_WhenCopyWith<$Res> {
+  _$MyNotifyChange_WhenCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_When _self;
+  final $Res Function(MyNotifyChange_When) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_When(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as NotifyWhen,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_Replies extends MyNotifyChange {
+  const MyNotifyChange_Replies(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_RepliesCopyWith<MyNotifyChange_Replies> get copyWith => _$MyNotifyChange_RepliesCopyWithImpl<MyNotifyChange_Replies>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_Replies&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.replies(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_RepliesCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_RepliesCopyWith(MyNotifyChange_Replies value, $Res Function(MyNotifyChange_Replies) _then) = _$MyNotifyChange_RepliesCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_RepliesCopyWithImpl<$Res>
+    implements $MyNotifyChange_RepliesCopyWith<$Res> {
+  _$MyNotifyChange_RepliesCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_Replies _self;
+  final $Res Function(MyNotifyChange_Replies) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_Replies(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_FirstName extends MyNotifyChange {
+  const MyNotifyChange_FirstName(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_FirstNameCopyWith<MyNotifyChange_FirstName> get copyWith => _$MyNotifyChange_FirstNameCopyWithImpl<MyNotifyChange_FirstName>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_FirstName&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.firstName(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_FirstNameCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_FirstNameCopyWith(MyNotifyChange_FirstName value, $Res Function(MyNotifyChange_FirstName) _then) = _$MyNotifyChange_FirstNameCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_FirstNameCopyWithImpl<$Res>
+    implements $MyNotifyChange_FirstNameCopyWith<$Res> {
+  _$MyNotifyChange_FirstNameCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_FirstName _self;
+  final $Res Function(MyNotifyChange_FirstName) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_FirstName(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_Everyone extends MyNotifyChange {
+  const MyNotifyChange_Everyone(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_EveryoneCopyWith<MyNotifyChange_Everyone> get copyWith => _$MyNotifyChange_EveryoneCopyWithImpl<MyNotifyChange_Everyone>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_Everyone&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.everyone(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_EveryoneCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_EveryoneCopyWith(MyNotifyChange_Everyone value, $Res Function(MyNotifyChange_Everyone) _then) = _$MyNotifyChange_EveryoneCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_EveryoneCopyWithImpl<$Res>
+    implements $MyNotifyChange_EveryoneCopyWith<$Res> {
+  _$MyNotifyChange_EveryoneCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_Everyone _self;
+  final $Res Function(MyNotifyChange_Everyone) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_Everyone(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_AddKeywords extends MyNotifyChange {
+  const MyNotifyChange_AddKeywords(this.field0): super._();
+  
+
+@override final  String field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_AddKeywordsCopyWith<MyNotifyChange_AddKeywords> get copyWith => _$MyNotifyChange_AddKeywordsCopyWithImpl<MyNotifyChange_AddKeywords>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_AddKeywords&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.addKeywords(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_AddKeywordsCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_AddKeywordsCopyWith(MyNotifyChange_AddKeywords value, $Res Function(MyNotifyChange_AddKeywords) _then) = _$MyNotifyChange_AddKeywordsCopyWithImpl;
+@useResult
+$Res call({
+ String field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_AddKeywordsCopyWithImpl<$Res>
+    implements $MyNotifyChange_AddKeywordsCopyWith<$Res> {
+  _$MyNotifyChange_AddKeywordsCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_AddKeywords _self;
+  final $Res Function(MyNotifyChange_AddKeywords) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_AddKeywords(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_RemoveKeyword extends MyNotifyChange {
+  const MyNotifyChange_RemoveKeyword(this.field0): super._();
+  
+
+@override final  String field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_RemoveKeywordCopyWith<MyNotifyChange_RemoveKeyword> get copyWith => _$MyNotifyChange_RemoveKeywordCopyWithImpl<MyNotifyChange_RemoveKeyword>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_RemoveKeyword&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.removeKeyword(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_RemoveKeywordCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_RemoveKeywordCopyWith(MyNotifyChange_RemoveKeyword value, $Res Function(MyNotifyChange_RemoveKeyword) _then) = _$MyNotifyChange_RemoveKeywordCopyWithImpl;
+@useResult
+$Res call({
+ String field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_RemoveKeywordCopyWithImpl<$Res>
+    implements $MyNotifyChange_RemoveKeywordCopyWith<$Res> {
+  _$MyNotifyChange_RemoveKeywordCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_RemoveKeyword _self;
+  final $Res Function(MyNotifyChange_RemoveKeyword) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_RemoveKeyword(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
 
 /// @nodoc
 mixin _$NotifyChange {

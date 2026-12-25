@@ -16,7 +16,7 @@
       if (location.hash === "#include-me") localStorage.removeItem("matty.excludeDownloads");
       excluded = localStorage.getItem("matty.excludeDownloads") === "1";
     } catch { /* Storage can be disabled. Still honor the current fragment. */ }
-    for (const link of document.querySelectorAll('a[href^="/matty/download/"]')) {
+    for (const link of document.querySelectorAll('a[href*="/matty/download/"]')) {
       const url = new URL(link.href);
       if (excluded) url.searchParams.set("count", "0");
       else url.searchParams.delete("count");
@@ -31,7 +31,8 @@
   const ua = navigator.userAgent;
   const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
   let os = null;
-  if (/iPhone|iPad|iPod|Android/i.test(ua)) os = "web";
+  // An iPad says it is a Mac, but no Mac has a touchscreen.
+  if (/iPhone|iPad|iPod|Android/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) os = "web";
   else if (/Mac/i.test(platform) || /Macintosh/.test(ua)) os = "mac";
   else if (/Win/i.test(platform) || /Windows/.test(ua)) os = "windows";
   else if (/Linux|X11|CrOS/i.test(platform + ua)) os = /CrOS/.test(ua) ? "web" : "linux";

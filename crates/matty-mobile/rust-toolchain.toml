@@ -2,7 +2,7 @@
 # the crate, with an exact version and the targets it may build; a test keeps
 # the version equal to the one at the root of the repository.
 [toolchain]
-channel = "1.100.1"
+channel = "1.101.0"
 components = ["rustfmt", "clippy"]
 profile = "minimal"
 targets = [

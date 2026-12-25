@@ -92,8 +92,7 @@ fn commands_autocomplete_run_and_show_refusals(cx: &mut gpui_kit::TestAppContext
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             assert_eq!(
-                view.slash
-                    .suggestions("sh")
+                crate::slash::suggestions(&view.slash, "sh")
                     .iter()
                     .map(|row| row.value.to_string())
                     .collect::<Vec<_>>(),

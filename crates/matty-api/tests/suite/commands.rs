@@ -50,6 +50,7 @@ fn command_fixtures_decode() {
     assert_eq!(suggestions[1].description, "Create a new Issue");
     let goto: CommandResponse = serde_json::from_value(recorded("command_response_goto")).unwrap();
     assert_eq!(goto.goto_location, "/dev/channels/design");
+    assert_eq!(goto.trigger_id, "btb6gkceobgipxuh4rjqsjqxuw");
 }
 
 #[tokio::test]

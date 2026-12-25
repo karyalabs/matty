@@ -6,9 +6,11 @@ import 'package:material_ui/material_ui.dart';
 import 'core.dart';
 import 'dates.dart';
 import 'form.dart';
+import 'mfa.dart';
 import 'parts.dart';
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/you.dart' as rust;
+import 'tokens.dart';
 
 /// The user's password and the devices they are signed in on.
 class const SecurityScreen({super.key}) extends StatefulWidget {
@@ -34,8 +36,20 @@ class _SecurityScreenState extends State<SecurityScreen> with Waits {
     if (sure) rust.signOutDevice(id: device.id);
   }
 
+  Future<void> _turnOffMfa() async {
+    final sure = await confirm(
+      context,
+      title: 'Turn off multi-factor authentication?',
+      text: 'Signing in then asks for your password only.',
+      action: 'Turn off',
+    );
+    if (sure) rust.setMfa(on_: false, code: '');
+  }
+
   @override
   Widget build(BuildContext context) {
+    void open(Widget screen) =>
+        Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
     final core = Core.of(context);
     final service = core.me?.signIn ?? '';
     final devices = core.devices;
@@ -45,16 +59,10 @@ class _SecurityScreenState extends State<SecurityScreen> with Waits {
         padding: const .only(bottom: 16),
         children: [
           if (service.isEmpty)
-            ListTile(
-              minTileHeight: 52,
-              minLeadingWidth: 20,
-              leading: const Icon(LucideIcons.keyRound, size: 20),
-              title: const Text('Change password'),
-              trailing: const Icon(LucideIcons.chevronRight, size: 18),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(builder: (_) => const PasswordScreen()),
-              ),
+            SettingRow(
+              LucideIcons.keyRound,
+              'Change password',
+              onTap: () => open(const PasswordScreen()),
             )
           else
             Padding(
@@ -62,6 +70,32 @@ class _SecurityScreenState extends State<SecurityScreen> with Waits {
               child: Note(
                 'You sign in through $service, which keeps your password. Change it there.',
               ),
+            ),
+          switch (core.me?.mfa) {
+            null || .unavailable => const SizedBox.shrink(),
+            .off => SettingRow(
+              LucideIcons.smartphone,
+              'Multi-factor authentication',
+              value: 'Off',
+              onTap: () => open(const MfaScreen()),
+            ),
+            .on_ => SettingRow(
+              LucideIcons.smartphone,
+              'Multi-factor authentication',
+              value: 'On',
+              onTap: _turnOffMfa,
+            ),
+            .required_ => const SettingRow(
+              LucideIcons.smartphone,
+              'Multi-factor authentication',
+              value: 'On, as your server requires',
+            ),
+          },
+          if (core.me?.hasTokens ?? false)
+            SettingRow(
+              LucideIcons.squareTerminal,
+              'Personal access tokens',
+              onTap: () => open(const TokensScreen()),
             ),
           const Divider(),
           Padding(

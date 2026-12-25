@@ -8,28 +8,22 @@ import 'channels.dart';
 import 'core.dart';
 import 'dates.dart';
 import 'lists.dart';
+import 'mfa.dart';
 import 'parts.dart';
 import 'servers.dart';
 import 'src/rust/api/rows.dart';
 import 'you.dart';
 
 /// The four tabs. Each keeps its place while another is open.
-class const Shell({super.key}) extends StatefulWidget {
-  @override
-  State<Shell> createState() => _ShellState();
-}
-
-class _ShellState extends State<Shell> {
-  int _tab = 0;
-
+class const Shell({super.key}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
     final core = Core.of(context);
     final waiting = core.messages.fold(0, (sum, row) => sum + row.mentions);
-    return Scaffold(
+    final shell = Scaffold(
       body: IndexedStack(
-        index: _tab,
+        index: core.tab,
         children: const [ChannelsTab(), MessagesTab(), ActivityTab(), YouTab()],
       ),
       bottomNavigationBar: Column(
@@ -40,8 +34,8 @@ class _ShellState extends State<Shell> {
           MediaQuery.withClampedTextScaling(
             maxScaleFactor: 1.3,
             child: CupertinoTabBar(
-              currentIndex: _tab,
-              onTap: (tab) => setState(() => _tab = tab),
+              currentIndex: core.tab,
+              onTap: core.showTab,
               iconSize: 24,
               backgroundColor: colors.surface,
               activeColor: colors.primary,
@@ -58,6 +52,14 @@ class _ShellState extends State<Shell> {
           ),
         ],
       ),
+    );
+    // Android's back goes Home before it leaves the app.
+    return PopScope(
+      canPop: core.tab == 0,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) core.showTab(0);
+      },
+      child: shell,
     );
   }
 }
@@ -85,12 +87,17 @@ class const ChannelsTab({super.key}) extends StatefulWidget {
 
 class _ChannelsTabState extends State<ChannelsTab> {
   final _collapsed = <String>{};
+  final _search = TextEditingController();
   String _written = '';
   String get _filter => _written.toLowerCase();
 
-  void _search(String terms) {
-    if (terms.isNotEmpty) _push(context, SearchScreen(terms));
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
   }
+
+  void _find(String terms) => _push(context, SearchScreen(terms));
 
   bool _shows(ChannelSection section, ChannelRow row) => _filter.isEmpty
       // A closed category still shows what is unread, as in Mattermost.
@@ -107,7 +114,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
     final people = _filter.isEmpty
         ? const <ChannelRow>[]
         : core.messages.where((row) => row.name.toLowerCase().contains(_filter)).toList();
-    return Scaffold(
+    final screen = Scaffold(
       appBar: AppBar(title: const TeamTitle(), actions: const [NewMessageButton()]),
       body: CustomScrollView(
         keyboardDismissBehavior: .onDrag,
@@ -115,20 +122,23 @@ class _ChannelsTabState extends State<ChannelsTab> {
           SliverToBoxAdapter(
             child: SearchBox(
               'Search',
+              controller: _search,
               onChanged: (text) => setState(() => _written = text),
-              onSearch: _search,
+              onSearch: _find,
             ),
           ),
+          if (core.needsMfa) const SliverToBoxAdapter(child: _MfaNeeded()),
           if (_filter.isEmpty && core.teams.isNotEmpty)
             SliverList.list(
               children: [
-                HomeRow(
-                  icon: LucideIcons.messageSquareText,
-                  label: 'Threads',
-                  note: core.unreadThreads > 0 ? '${core.unreadThreads} new' : null,
-                  strong: core.unreadThreads > 0,
-                  onTap: () => _push(context, const ThreadsScreen()),
-                ),
+                if (core.me?.display.threads ?? true)
+                  HomeRow(
+                    icon: LucideIcons.messageSquareText,
+                    label: 'Threads',
+                    note: core.unreadThreads > 0 ? '${core.unreadThreads} new' : null,
+                    strong: core.unreadThreads > 0,
+                    onTap: () => _push(context, const ThreadsScreen()),
+                  ),
                 HomeRow(
                   icon: LucideIcons.pencilLine,
                   label: 'Drafts',
@@ -147,10 +157,10 @@ class _ChannelsTabState extends State<ChannelsTab> {
               child: HomeRow(
                 icon: LucideIcons.search,
                 label: 'Search for “$_written”',
-                onTap: () => _search(_written),
+                onTap: () => _find(_written),
               ),
             ),
-          if (core.teams.isEmpty)
+          if (core.teams.isEmpty && !core.needsMfa)
             SliverFillRemaining(
               hasScrollBody: false,
               child: core.loaded
@@ -196,6 +206,16 @@ class _ChannelsTabState extends State<ChannelsTab> {
           const SliverPadding(padding: .only(bottom: 16)),
         ],
       ),
+    );
+    // Android's back ends the search first, while this tab is the open one.
+    return PopScope(
+      canPop: _written.isEmpty || !Visibility.of(context),
+      onPopInvokedWithResult: (popped, _) {
+        if (popped || !Visibility.of(context)) return;
+        _search.clear();
+        FocusManager.instance.primaryFocus?.unfocus();
+      },
+      child: screen,
     );
   }
 }
@@ -534,4 +554,27 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
       ),
     );
   }
+}
+
+/// Why nothing new comes from a server that wants multi-factor authentication
+/// first.
+class const _MfaNeeded() extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const .all(16),
+    child: Column(
+      crossAxisAlignment: .stretch,
+      spacing: 16,
+      children: [
+        const Text(
+          'This server requires multi-factor authentication. Set it up to see your teams and '
+          'messages.',
+        ),
+        FilledButton(
+          onPressed: () => _push(context, const MfaScreen()),
+          child: const Text('Set up'),
+        ),
+      ],
+    ),
+  );
 }

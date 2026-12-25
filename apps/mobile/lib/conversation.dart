@@ -1,13 +1,18 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/rendering.dart' show RenderSliver;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'bookmarks.dart';
 import 'channels.dart';
+import 'commands.dart';
 import 'core.dart';
 import 'dates.dart';
 import 'files.dart';
+import 'form.dart';
+import 'links.dart';
 import 'message.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
@@ -32,7 +37,14 @@ Future<void> openConversation(
 }) async {
   if (_opening) return;
   _opening = true;
+  // Reading a channel can move the row that was tapped to another section, so
+  // what goes on is up to the screen, not the row.
+  final from = ModalRoute.of(context);
+  if (from != null) context = Navigator.of(context).context;
   final core = Core.read(context);
+  final workspace = core.workspace;
+  // Another account can open meanwhile, and this channel is not there.
+  bool goesOn() => context.mounted && (from?.isActive ?? true) && core.workspace == workspace;
   final isThread = rootId.isNotEmpty;
   final id = isThread ? rootId : channel.id;
   List<PostRow>? posts() => isThread ? core.threads[id] : core.channels[id];
@@ -66,7 +78,7 @@ Future<void> openConversation(
         // Its thread is the one place that can still show it.
         _close(core, channel, '');
         _opening = false;
-        if (context.mounted) {
+        if (goesOn() && context.mounted) {
           final rootId = core.inThread[showing] ?? showing;
           await openConversation(context, channel, rootId: rootId, replace: replace);
         }
@@ -106,7 +118,7 @@ Future<void> openConversation(
   } finally {
     _opening = false;
   }
-  if (!context.mounted) return _close(core, channel, rootId);
+  if (!goesOn() || !context.mounted) return _close(core, channel, rootId);
   final route = BuiltFirstRoute(
     builder: (_) => Conversation(channel: channel, rootId: rootId, showing: showing),
   );
@@ -172,9 +184,20 @@ class _ConversationState extends State<Conversation> {
   /// There were messages once. A thread that has none after that was deleted.
   bool _shown = false;
 
+  /// Whether the channel's bookmarks are above its messages. They can arrive
+  /// after the screen opened, and then come in only where nothing moves: over
+  /// messages that hang from the bottom.
+  bool? _hasBookmarks;
+
   late final MattyCore _core;
+
+  /// The workspace this is in. Another can open while this screen closes.
+  late final int _workspace;
+  bool get _isOpen => _core.workspace == _workspace;
   late final Place _place = (channel: widget.channel.id, root: widget.rootId);
   late final StreamSubscription<String> _failures;
+  final _composer = GlobalKey<_ComposerState>();
+  late final Commands _commands;
 
   List<PostRow>? _posts;
 
@@ -196,9 +219,12 @@ class _ConversationState extends State<Conversation> {
   void initState() {
     super.initState();
     _core = Core.read(context);
+    _workspace = _core.workspace;
     _level = _core.screens[_isThread ? widget.rootId : widget.channel.id] ?? 1;
     _core.places.value = [..._core.places.value, _place];
     if (_center != null) WidgetsBinding.instance.addPostFrameCallback((_) => _settle());
+    _commands = Commands(_core, widget.channel, widget.rootId, onTaken: _taken)
+      ..addListener(() => setState(() {}));
     // Something asked of the server failed. The new text stays, to try again.
     _failures = _core.failures.stream.listen((_) {
       if (_saving) setState(() => _saving = false);
@@ -210,6 +236,10 @@ class _ConversationState extends State<Conversation> {
     super.didChangeDependencies();
     Core.of(context);
     _look();
+    if (_hasBookmarks == null || _center == null) {
+      _hasBookmarks =
+          !_isThread && (_core.about[widget.channel.id]?.bookmarks.rows.isNotEmpty ?? false);
+    }
     final posts = _posts ?? const [];
     _shown |= posts.isNotEmpty;
     if (_editing case final old?) {
@@ -223,11 +253,40 @@ class _ConversationState extends State<Conversation> {
     _saving = false;
   }
 
-  void _saveEdit(String text) {
+  /// The new text stays in the box until the server has it.
+  bool _saveEdit(String text) {
+    if (!_isOpen) return false;
     final post = _editing!;
-    if (text.trim() == post.source.trim()) return setState(_stopEditing);
+    if (text.trim() == post.source.trim()) {
+      setState(_stopEditing);
+      return false;
+    }
     rust.editMessage(postId: post.id, message: text);
     setState(() => _saving = true);
+    return false;
+  }
+
+  /// The server ran the command in the box.
+  void _taken(String line, String goto) {
+    if (!_isOpen) return;
+    if (_composer.currentState?.clear(line) ?? false) {
+      _core.saveDraft(widget.channel.id, widget.rootId, '');
+    }
+    if (_center != null) unawaited(_toNewest());
+    if (goto.isNotEmpty && (ModalRoute.isCurrentOf(context) ?? false)) {
+      unawaited(followLink(context, goto, disguise: null));
+    }
+  }
+
+  void _post(String message) {
+    rust.sendMessage(
+      channelId: widget.channel.id,
+      rootId: widget.rootId,
+      message: message,
+      fileIds: _core.takeAttached(widget.channel.id, widget.rootId),
+    );
+    _core.saveDraft(widget.channel.id, widget.rootId, '');
+    if (_center != null) unawaited(_toNewest());
   }
 
   Future<void> _delete(PostRow post) async {
@@ -250,6 +309,7 @@ class _ConversationState extends State<Conversation> {
   @override
   void dispose() {
     _failures.cancel();
+    _commands.dispose();
     _core.places.value = [..._core.places.value]..remove(_place);
     _close(_core, widget.channel, widget.rootId);
     super.dispose();
@@ -351,7 +411,7 @@ class _ConversationState extends State<Conversation> {
               ),
               icon: const Icon(LucideIcons.info, size: 22),
             )
-          else if (posts.length > 1)
+          else if (posts.length > 1 && (core.me?.display.threads ?? true))
             TextButton(
               onPressed: () =>
                   rust.followThread(rootId: widget.rootId, follow: !posts.first.following),
@@ -362,33 +422,46 @@ class _ConversationState extends State<Conversation> {
       ),
       body: Column(
         children: [
+          if (_hasBookmarks!) BookmarksBar(channel.id),
           Expanded(
-            child: deleted
-                ? const EmptyNote('This thread was deleted.')
-                : _posts == null
-                ? core.notLoaded.contains(channel.id)
-                      ? const EmptyNote('This could not be loaded. Go back and try again.')
-                      : const Center(child: CircularProgressIndicator.adaptive())
-                : posts.isEmpty
-                ? const EmptyNote('No messages yet.')
-                : center >= 0
-                ? _around(posts, center)
-                : Align(
-                    alignment: _isThread ? .topCenter : .bottomCenter,
-                    // Reversed, so it opens at the newest message and stays there.
-                    child: ListView.builder(
-                      reverse: true,
-                      shrinkWrap: true,
-                      keyboardDismissBehavior: .onDrag,
-                      padding: const .symmetric(vertical: 8),
-                      itemCount: posts.length,
-                      itemBuilder: (context, index) {
-                        final at = posts.length - 1 - index;
-                        if (at == 0) _loadOlder(posts.first);
-                        return _row(posts, at);
-                      },
-                    ),
+            child: Stack(
+              fit: .expand,
+              children: [
+                deleted
+                    ? const EmptyNote('This thread was deleted.')
+                    : _posts == null
+                    ? core.notLoaded.contains(channel.id)
+                          ? const EmptyNote('This could not be loaded. Go back and try again.')
+                          : const Center(child: CircularProgressIndicator.adaptive())
+                    : posts.isEmpty
+                    ? const EmptyNote('No messages yet.')
+                    : center >= 0
+                    ? _around(posts, center)
+                    : Align(
+                        alignment: _isThread ? .topCenter : .bottomCenter,
+                        // Reversed, so it opens at the newest message and stays there.
+                        child: ListView.builder(
+                          reverse: true,
+                          shrinkWrap: true,
+                          keyboardDismissBehavior: .onDrag,
+                          padding: const .symmetric(vertical: 8),
+                          itemCount: posts.length,
+                          itemBuilder: (context, index) {
+                            final at = posts.length - 1 - index;
+                            if (at == 0) _loadOlder(posts.first);
+                            return _row(posts, at);
+                          },
+                        ),
+                      ),
+                Align(
+                  alignment: .bottomCenter,
+                  child: CommandList(
+                    _commands.rows,
+                    onPick: (line) => _composer.currentState?.write('$line '),
                   ),
+                ),
+              ],
+            ),
           ),
           const OfflineNote(),
           if (archived)
@@ -409,28 +482,22 @@ class _ConversationState extends State<Conversation> {
               )
             else
               Composer(
+                key: _composer,
                 longest: core.longestMessage,
-                draft: core.drafts
-                    .where((d) => d.channel.id == channel.id && d.rootId == widget.rootId)
-                    .firstOrNull
-                    ?.text,
-                onLeave: (text) =>
-                    rust.saveDraft(channelId: widget.channel.id, rootId: widget.rootId, text: text),
+                draft: core.draft(channel.id, widget.rootId)?.text,
+                onLeave: (text) {
+                  if (_isOpen) core.saveDraft(channel.id, widget.rootId, text);
+                },
                 onTyping: () => rust.typing(channelId: channel.id, rootId: widget.rootId),
                 hint: _isThread ? 'Reply' : 'Message ${widget.channel.name}',
                 files: core.attached(channel.id, widget.rootId),
                 onAttach: () => attachFiles(context, channel.id, widget.rootId),
                 onRetry: (file) => core.upload(channel.id, file),
                 onDetach: (file) => core.detach(channel.id, widget.rootId, file),
-                onSend: (message) {
-                  rust.sendMessage(
-                    channelId: channel.id,
-                    rootId: widget.rootId,
-                    message: message,
-                    fileIds: core.takeAttached(channel.id, widget.rootId),
-                  );
-                  if (_center != null) unawaited(_toNewest());
-                },
+                onChanged: _commands.typed,
+                busy: _commands.running,
+                problem: _commands.problem,
+                onSend: (text) => _isOpen && _commands.send(context, text, _post),
               ),
         ],
       ),
@@ -503,12 +570,18 @@ class _ConversationState extends State<Conversation> {
     final post = posts[at];
     final moment = Moment(post.createdAt);
     final newDay = at == 0 || !moment.sameDay(Moment(posts[at - 1].createdAt));
+    // Whether older replies could not be loaded, when there are any.
+    final failed = _isThread && at == 1 ? _core.olderReplies[widget.rootId] : null;
     final message = Message(
       post,
       showsAuthor: !post.continues || newDay || (_isThread && at == 1),
       onOpenThread: _isThread
           ? null
-          : () => openConversation(context, widget.channel, rootId: post.id),
+          : () => openConversation(
+              context,
+              widget.channel,
+              rootId: post.rootId.isEmpty ? post.id : post.rootId,
+            ),
       onEdit: () => setState(() {
         _stopEditing();
         _editing = post;
@@ -519,9 +592,19 @@ class _ConversationState extends State<Conversation> {
       key: ValueKey(post.id),
       crossAxisAlignment: .stretch,
       children: [
-        if (_isThread && at == 1)
-          LabeledLine(posts.length == 2 ? '1 reply' : '${posts.length - 1} replies')
-        else if (newDay)
+        if (_isThread && at == 1) ...[
+          LabeledLine(switch (failed == null
+              ? posts.length - 1
+              : max(posts.length - 1, posts.first.replies)) {
+            1 => '1 reply',
+            final replies => '$replies replies',
+          }),
+          if (failed != null)
+            MoreRow(
+              failed: failed,
+              onMore: () => rust.loadOlderReplies(rootId: widget.rootId),
+            ),
+        ] else if (newDay)
           LabeledLine(moment.day(context)),
         if (post.firstUnread) LabeledLine('New messages', color: ColorScheme.of(context).error),
         if (post.id == _lit)
@@ -591,12 +674,21 @@ class const Composer({
   /// What was written here before and not sent.
   required final String? draft,
 
-  /// Told what is written when the screen closes.
+  /// Told what is written when the screen closes or the app is left.
   required final ValueChanged<String> onLeave,
 
   /// Told with every change the user makes.
   final VoidCallback? onTyping,
-  required final ValueChanged<String> onSend,
+
+  /// Told what is in the box with every change, and null when the user leaves
+  /// the box.
+  final ValueChanged<String?>? onChanged,
+
+  /// Whether the box empties, as what was in it is on its way.
+  required final bool Function(String text) onSend,
+
+  /// Why the server refused what is written.
+  final String? problem,
 
   /// What goes with it, and what to do with each.
   final List<Attachment> files = const [],
@@ -643,19 +735,43 @@ class const _Counter({required final int length, required final int longest})
 }
 
 class _ComposerState extends State<Composer> {
-  late final _text = TextEditingController(text: widget.draft);
+  late final TextEditingController _text = TextEditingController(text: widget.draft)
+    ..addListener(() => widget.onChanged?.call(_text.text));
+
+  /// The phone may close an app that is not on screen.
+  late final AppLifecycleListener _app;
+  late final StreamSubscription<void> _leaving;
+
+  @override
+  void initState() {
+    super.initState();
+    _app = AppLifecycleListener(onHide: () => widget.onLeave(_text.text));
+    _leaving = Core.read(context).leaving.stream.listen((_) => widget.onLeave(_text.text));
+  }
 
   @override
   void dispose() {
-    if (_text.text != (widget.draft ?? '')) widget.onLeave(_text.text);
+    _app.dispose();
+    _leaving.cancel();
+    widget.onLeave(_text.text);
     _text.dispose();
     super.dispose();
   }
 
   void _send() {
-    widget.onSend(_text.text);
-    // The new text of a message stays until the server has it.
-    if (widget.onCancelEdit == null) _text.clear();
+    if (widget.onSend(_text.text)) _text.clear();
+  }
+
+  void write(String text) => _text.value = TextEditingValue(
+    text: text,
+    selection: .collapsed(offset: text.length),
+  );
+
+  /// Empties the box, if [line] is still all there is in it.
+  bool clear(String line) {
+    if (_text.text.trim() != line) return false;
+    _text.clear();
+    return true;
   }
 
   /// Something is written or attached, the server takes that much, and all that
@@ -701,6 +817,17 @@ class _ComposerState extends State<Composer> {
               builder: (context, value, _) =>
                   _Counter(length: _length(value.text), longest: widget.longest),
             ),
+            if (widget.problem case final problem?)
+              Container(
+                padding: const .fromLTRB(10, 2, 10, 8),
+                // The server can say a lot, and the box has to stay on screen.
+                constraints: const BoxConstraints(maxHeight: 96),
+                child: Align(
+                  alignment: .centerLeft,
+                  heightFactor: 1,
+                  child: SingleChildScrollView(child: Problem(problem)),
+                ),
+              ),
             Row(
               crossAxisAlignment: .end,
               children: [
@@ -711,18 +838,24 @@ class _ComposerState extends State<Composer> {
                     icon: const Icon(LucideIcons.plus),
                   ),
                 Expanded(
-                  child: TextField(
-                    controller: _text,
-                    onChanged: (text) {
-                      if (text.isNotEmpty) widget.onTyping?.call();
-                    },
-                    minLines: 1,
-                    maxLines: 6,
-                    autofocus: widget.onCancelEdit != null,
-                    readOnly: widget.busy,
-                    textCapitalization: .sentences,
-                    enableInlinePrediction: true,
-                    decoration: InputDecoration(hintText: widget.hint),
+                  child: Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onFocusChange: (inside) => widget.onChanged?.call(inside ? _text.text : null),
+                    child: TextField(
+                      controller: _text,
+                      onChanged: (text) {
+                        if (text.isNotEmpty) widget.onTyping?.call();
+                      },
+                      minLines: 1,
+                      maxLines: 6,
+                      autofocus: widget.onCancelEdit != null,
+                      // Only while a changed message is saved: this closes the keyboard.
+                      readOnly: widget.busy && widget.onCancelEdit != null,
+                      textCapitalization: .sentences,
+                      enableInlinePrediction: true,
+                      decoration: InputDecoration(hintText: widget.hint),
+                    ),
                   ),
                 ),
                 ValueListenableBuilder(
@@ -730,9 +863,14 @@ class _ComposerState extends State<Composer> {
                   builder: (context, value, _) => IconButton(
                     tooltip: widget.onCancelEdit == null ? 'Send' : 'Save',
                     onPressed: widget.busy || !_ready(value.text) ? null : _send,
-                    icon: Icon(
-                      widget.onCancelEdit == null ? LucideIcons.arrowUp : LucideIcons.check,
-                    ),
+                    icon: widget.busy
+                        ? const SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator.adaptive(semanticsLabel: 'Sending'),
+                          )
+                        : Icon(
+                            widget.onCancelEdit == null ? LucideIcons.arrowUp : LucideIcons.check,
+                          ),
                   ),
                 ),
               ],

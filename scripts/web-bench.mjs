@@ -35,7 +35,7 @@ if (!/^https?:/.test(target)) {
     } catch { res.writeHead(404); res.end(); }
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  // scripts/web builds the app into dist/matty, as it is served.
+  // scripts/web builds the app into dist/matty/app and copies it to dist/matty for the demo.
   const sub = await stat(join(root, 'matty', 'index.html')).then(() => 'matty/', () => '');
   base = `http://127.0.0.1:${server.address().port}/${sub}`;
 }

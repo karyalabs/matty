@@ -5,11 +5,14 @@ import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'about.dart';
 import 'core.dart';
 import 'dates.dart';
+import 'display.dart';
 import 'emoji.dart';
 import 'files.dart';
 import 'form.dart';
+import 'my_notify.dart';
 import 'parts.dart';
 import 'servers.dart';
 import 'sign_in.dart';
@@ -59,20 +62,39 @@ class const YouTab({super.key}) extends StatelessWidget {
             ),
             const Divider(),
             if (me.hasStatuses) _StatusRow(me.status, onTap: () => open(StatusScreen(me.status))),
-            _Row(
+            SettingRow(
               LucideIcons.circleDot,
               'Availability',
               value: presenceWord(me.presence),
               onTap: () => _pickPresence(context, me.presence),
             ),
             const Divider(),
-            _Row(LucideIcons.userRoundPen, 'Edit profile', onTap: () => open(ProfileScreen(me))),
-            // The demo has neither a password nor devices.
-            if (core.accounts.current != null)
-              _Row(LucideIcons.shieldCheck, 'Security', onTap: () => open(const SecurityScreen())),
+            SettingRow(
+              LucideIcons.userRoundPen,
+              'Edit profile',
+              onTap: () => open(ProfileScreen(me)),
+            ),
+            // The demo has no server to keep these.
+            if (core.accounts.current != null) ...[
+              SettingRow(
+                LucideIcons.bell,
+                'Notifications',
+                onTap: () => open(const MyNotifyScreen()),
+              ),
+              SettingRow(
+                LucideIcons.slidersHorizontal,
+                'Display',
+                onTap: () => open(const DisplayScreen()),
+              ),
+              SettingRow(
+                LucideIcons.shieldCheck,
+                'Security',
+                onTap: () => open(const SecurityScreen()),
+              ),
+            ],
             ValueListenableBuilder(
               valueListenable: core.appearance,
-              builder: (context, appearance, _) => _Row(
+              builder: (context, appearance, _) => SettingRow(
                 LucideIcons.sunMoon,
                 'Appearance',
                 value: _appearances.firstWhere((choice) => choice.$1 == appearance).$2,
@@ -80,13 +102,14 @@ class const YouTab({super.key}) extends StatelessWidget {
               ),
             ),
             const Divider(),
-            _Row(
+            SettingRow(
               LucideIcons.server,
               'Server',
               value: me.server,
               // The demo has none.
               onTap: core.accounts.current == null ? null : () => open(const ServersScreen()),
             ),
+            SettingRow(LucideIcons.info, 'About Matty', onTap: () => open(const AboutScreen())),
             const SignOutRow(),
           ],
         ),
@@ -136,49 +159,23 @@ Future<void> _pickPresence(BuildContext context, Presence? now) async {
   );
 }
 
-/// A line of the You tab: what it is, and how it is set.
-class const _Row(
-  final IconData icon,
-  final String label, {
-  final String? value,
-  final VoidCallback? onTap,
-}) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    final quiet = ColorScheme.of(context).onSurfaceVariant;
-    final text = TextTheme.of(context);
-    return Semantics(
-      container: true,
-      button: onTap != null,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 52),
-          padding: const .symmetric(horizontal: 16, vertical: 8),
-          child: Row(
-            spacing: 12,
-            children: [
-              Icon(icon, size: 20, color: quiet),
-              Expanded(
-                // The value goes below its label when both do not fit.
-                child: Wrap(
-                  alignment: .spaceBetween,
-                  crossAxisAlignment: .center,
-                  spacing: 12,
-                  children: [
-                    Text(label, style: text.bodyLarge),
-                    if (value case final value?)
-                      Text(value, style: text.bodyMedium!.copyWith(color: quiet)),
-                  ],
-                ),
-              ),
-              if (onTap != null) Icon(LucideIcons.chevronRight, size: 18, color: quiet),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+/// A status, unless it has ended since the server said it.
+StatusLine? _notEnded(StatusLine? status) => switch (status) {
+  StatusLine(:final until) when until > 0 && until < DateTime.now().millisecondsSinceEpoch => null,
+  final status => status,
+};
+
+/// Waits until [done], or until the server refuses what was sent to it. False
+/// when it did not happen.
+Future<bool> _answered(MattyCore core, bool Function() done, Duration patience) async {
+  var failed = false;
+  final failures = core.failures.stream.listen((_) {
+    failed = true;
+    core.look();
+  });
+  await core.until(() => failed || done(), patience);
+  unawaited(failures.cancel());
+  return done();
 }
 
 /// The custom status, or what sets one.
@@ -186,12 +183,8 @@ class const _StatusRow(final StatusLine? status, {required final VoidCallback on
     extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final status = switch (this.status) {
-      StatusLine(:final until) when until > 0 && until < DateTime.now().millisecondsSinceEpoch =>
-        null,
-      final status => status,
-    };
-    if (status == null) return _Row(LucideIcons.smilePlus, 'Set a status', onTap: onTap);
+    final status = _notEnded(this.status);
+    if (status == null) return SettingRow(LucideIcons.smilePlus, 'Set a status', onTap: onTap);
     final text = TextTheme.of(context);
     final quiet = ColorScheme.of(context).onSurfaceVariant;
     return Semantics(
@@ -255,6 +248,8 @@ DateTime? _end(ClearAfter clear) {
     .fourHours => now.add(const Duration(hours: 4)),
     .today => endOf(now.day),
     .week => endOf(now.day + DateTime.sunday - now.weekday),
+    // Only the status itself knows.
+    .moment => null,
   };
 }
 
@@ -274,14 +269,22 @@ class const StatusScreen(final StatusLine? now, {super.key}) extends StatefulWid
 }
 
 class _StatusScreenState extends State<StatusScreen> {
-  late final _text = TextEditingController(text: widget.now?.text);
+  late final StatusLine? _now = _notEnded(widget.now);
+  late final _text = TextEditingController(text: _now?.text);
 
   /// The emoji's name and character.
-  late (String, String) _emoji = switch (widget.now) {
+  late (String, String) _emoji = switch (_now) {
     StatusLine(:final name, :final emoji) => (name, emoji),
     null => ('speech_balloon', '💬'),
   };
-  ClearAfter _clear = .today;
+
+  /// The status already set ends when it did, until the user says otherwise.
+  late ClearAfter _clear = switch (_now) {
+    null => .today,
+    StatusLine(until: 0) => .never,
+    _ => .moment,
+  };
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -296,18 +299,37 @@ class _StatusScreenState extends State<StatusScreen> {
     }
   }
 
+  /// The usual times, after the one the status already has.
+  List<(ClearAfter, String)> get _choices => [
+    if (_now case StatusLine(:final until) when until > 0)
+      (.moment, 'Until ${Moment(until).end(context)}'),
+    ..._clears,
+  ];
+
   Future<void> _pickClear() async {
-    final clear = await pickOne(context, title: 'Clear after', choices: _clears, chosen: _clear);
+    final clear = await pickOne(context, title: 'Clear after', choices: _choices, chosen: _clear);
     if (clear != null && mounted) setState(() => _clear = clear);
   }
 
-  void _save() {
-    rust.setStatus(
-      emoji: _emoji.$1,
-      text: _text.text,
-      clear: _clear,
-      until: _end(_clear)?.millisecondsSinceEpoch,
-    );
+  Future<void> _save() async {
+    final core = Core.read(context);
+    // What was wrong the last time.
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    final (name, emoji) = _emoji;
+    final until = _clear == .moment ? _now!.until : _end(_clear)?.millisecondsSinceEpoch;
+    final before = core.me?.status;
+    final wanted = StatusLine(name: name, emoji: emoji, text: _text.text.trim(), until: until ?? 0);
+    if (wanted != before) {
+      setState(() => _saving = true);
+      unawaited(rust.setStatus(emoji: name, text: wanted.text, clear: _clear, until: until));
+      final saved = await _answered(
+        core,
+        () => core.me?.status != before,
+        const Duration(seconds: 30),
+      );
+      if (!mounted) return;
+      if (!saved) return setState(() => _saving = false);
+    }
     Navigator.pop(context);
   }
 
@@ -323,7 +345,7 @@ class _StatusScreenState extends State<StatusScreen> {
           ValueListenableBuilder(
             valueListenable: _text,
             builder: (context, value, _) =>
-                BarButton('Save', onPressed: value.text.trim().isEmpty ? null : _save),
+                BarButton('Save', onPressed: _saving || value.text.trim().isEmpty ? null : _save),
           ),
         ],
       ),
@@ -367,10 +389,10 @@ class _StatusScreenState extends State<StatusScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          _Row(
+          SettingRow(
             LucideIcons.clock,
             'Clear after',
-            value: _clears.firstWhere((choice) => choice.$1 == _clear).$2,
+            value: _choices.firstWhere((choice) => choice.$1 == _clear).$2,
             onTap: _pickClear,
           ),
           const Divider(),
@@ -432,6 +454,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   /// A new picture is on its way.
   bool _sending = false;
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -441,14 +464,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
     super.dispose();
   }
 
-  void _save() {
-    final profile = Profile(
-      firstName: _firstName.text,
-      lastName: _lastName.text,
-      nickname: _nickname.text,
-      position: _position.text,
+  Future<void> _save() async {
+    final core = Core.read(context);
+    // What was wrong the last time.
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    final before = core.me?.profile;
+    final wanted = Profile(
+      firstName: _firstName.text.trim(),
+      lastName: _lastName.text.trim(),
+      nickname: _nickname.text.trim(),
+      position: _position.text.trim(),
     );
-    if (profile != _before) rust.setProfile(profile: profile);
+    if (wanted != before) {
+      setState(() => _saving = true);
+      unawaited(rust.setProfile(profile: wanted));
+      final saved = await _answered(
+        core,
+        () => core.me?.profile != before,
+        const Duration(seconds: 30),
+      );
+      if (!mounted) return;
+      if (!saved) return setState(() => _saving = false);
+    }
     Navigator.pop(context);
   }
 
@@ -489,16 +526,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
     if (!mounted) return;
     setState(() => _sending = true);
-    var failed = false;
-    final failures = core.failures.stream.listen((_) {
-      failed = true;
-      core.look();
-    });
-    await core.until(
-      () => failed || !identical(core.avatars[me.id], before),
+    await _answered(
+      core,
+      () => !identical(core.avatars[me.id], before),
       const Duration(seconds: 20),
     );
-    unawaited(failures.cancel());
     if (mounted) setState(() => _sending = false);
   }
 
@@ -549,7 +581,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         bottom: const BarLine(),
         actions: [
           if (!(locks.name && locks.nickname && locks.position))
-            BarButton('Save', onPressed: _save),
+            BarButton('Save', onPressed: _saving ? null : _save),
         ],
       ),
       body: ListView(

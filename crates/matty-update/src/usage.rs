@@ -53,8 +53,9 @@ pub fn browser_signal(
     }
 }
 
-/// What an install remembers about its own counting: two dates and two
-/// flags, nothing else. Days are counted from 1970-01-01 in UTC.
+/// What an install remembers about its own counting: two dates, a flag and
+/// the time from which a count may go out, nothing else. Days are counted
+/// from 1970-01-01 in UTC.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UsageState {

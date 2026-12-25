@@ -1,9 +1,12 @@
 //! What the signed-in user can change about themselves. What changed arrives
 //! in the next `CoreEvent::Home`, or as said here.
 
-use super::rows::{ClearAfter, PasswordProblem, PasswordRules, Presence, Profile};
-use crate::session::session;
+use super::rows::{
+    ClearAfter, DisplayChange, MyNotifyChange, PasswordProblem, PasswordRules, Presence, Profile,
+};
+use crate::session::{self, session};
 use flutter_rust_bridge::frb;
+use matty_sync::Request;
 
 /// Shows others whether the user is here. `Busy` can end by itself at
 /// `busy_until`, in milliseconds since 1970.
@@ -37,6 +40,16 @@ pub fn remove_picture() {
     session().set_picture(None);
 }
 
+/// Changes what notifies the user.
+pub fn change_my_notify(change: MyNotifyChange) {
+    session().change_my_notify(change);
+}
+
+/// Changes how the user wants things shown, on their other devices too.
+pub fn change_display(change: DisplayChange) {
+    session::send(crate::display::command(change));
+}
+
 /// What the server asks of a new password.
 #[frb(sync)]
 pub fn password_rules() -> PasswordRules {
@@ -64,4 +77,40 @@ pub fn load_devices() {
 /// one it ends as when the server ends the session.
 pub fn sign_out_device(id: String) {
     session().sign_out_device(id);
+}
+
+/// Asks for a new key for an authenticator app, which `CoreEvent::MfaKey`
+/// answers. It counts once `set_mfa` confirms it with a code.
+pub fn new_mfa_key() {
+    session::send(Request::MfaSecret);
+}
+
+/// Turns multi-factor authentication on, with a code from the app that has the
+/// new key, or off. `CoreEvent::MfaChanged` answers.
+pub fn set_mfa(on: bool, code: String) {
+    session::send(Request::SetMfa { activate: on, code });
+}
+
+/// Asks for the user's personal access tokens, which `CoreEvent::Tokens`
+/// answers, as it does the changes to them.
+pub fn load_tokens() {
+    session::send(Request::AccessTokens);
+}
+
+/// Makes a token. `description` says what it is for.
+pub fn create_token(description: String) {
+    session::send(Request::CreateAccessToken { description });
+}
+
+/// Turns a token on or off.
+pub fn set_token_active(id: String, active: bool) {
+    session::send(Request::SetAccessTokenActive {
+        token_id: id,
+        active,
+    });
+}
+
+/// Deletes a token.
+pub fn delete_token(id: String) {
+    session::send(Request::RevokeAccessToken { token_id: id });
 }
