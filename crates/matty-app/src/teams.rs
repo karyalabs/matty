@@ -1097,14 +1097,28 @@ fn initials_tile(theme: &UiTheme) -> gpui_kit::Div {
 
 /// A team's 24px square: its icon, or its initials.
 pub(crate) fn team_icon(team: &Team, cx: &mut App) -> AnyElement {
-    let theme = UiTheme::read(cx).clone();
-    let square = initials_tile(&theme).rounded(theme.radius.md);
+    team_tile(team, 24., 11., UiTheme::read(cx).radius.md, cx)
+}
+
+/// A team's square of `side`: its icon, or its initials in `text` size.
+pub(crate) fn team_tile(
+    team: &Team,
+    side: f32,
+    text: f32,
+    radius: gpui_kit::Pixels,
+    cx: &App,
+) -> AnyElement {
+    let theme = UiTheme::read(cx);
+    let square = initials_tile(theme)
+        .size(px(side))
+        .text_size(theme.text(text))
+        .rounded(radius);
     match team.icon_image(cx) {
         Some(icon) => square
             .child(
                 gpui_kit::img(icon)
                     .size_full()
-                    .rounded(theme.radius.md)
+                    .rounded(radius)
                     .object_fit(gpui_kit::ObjectFit::Cover),
             )
             .into_any_element(),

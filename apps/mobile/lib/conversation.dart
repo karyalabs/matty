@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:flutter/rendering.dart' show RenderSliver;
+import 'package:flutter/rendering.dart'
+    show CustomSemanticsAction, RenderSliver, RenderViewportBase, SliverMultiBoxAdaptorParentData;
+import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -12,36 +14,41 @@ import 'core.dart';
 import 'dates.dart';
 import 'files.dart';
 import 'form.dart';
+import 'later.dart';
 import 'links.dart';
 import 'message.dart';
 import 'parts.dart';
+import 'priority.dart';
 import 'src/rust/api/actions.dart' as rust;
+import 'src/rust/api/commands.dart' show isCommand;
 import 'src/rust/api/rows.dart';
+import 'src/rust/api/suggestions.dart' show Question, askBeforeSending;
+import 'suggestions.dart';
 import 'transitions.dart';
-
-bool _opening = false;
 
 /// Opens a channel, or the thread [rootId] starts. Its messages come from the
 /// phone in a few milliseconds, so it waits for them: the screen slides in
 /// whole and nothing on it moves afterwards. What the phone does not have
 /// shows up when it arrives.
 ///
-/// With [showing] it opens at that message, which can take the server a
-/// moment.
+/// A channel opens at its first unread message, unless all of those fit on the
+/// screen. With [showing] it opens at that message, which can take the server a
+/// moment. [ready] runs right before it shows, and can still keep it closed.
 Future<void> openConversation(
   BuildContext context,
   ChannelRow channel, {
   String rootId = '',
   String showing = '',
   bool replace = false,
+  Future<bool> Function()? ready,
 }) async {
-  if (_opening) return;
-  _opening = true;
+  final core = Core.read(context);
+  if (core.opening) return;
+  core.opening = true;
   // Reading a channel can move the row that was tapped to another section, so
   // what goes on is up to the screen, not the row.
   final from = ModalRoute.of(context);
   if (from != null) context = Navigator.of(context).context;
-  final core = Core.read(context);
   final workspace = core.workspace;
   // Another account can open meanwhile, and this channel is not there.
   bool goesOn() => context.mounted && (from?.isActive ?? true) && core.workspace == workspace;
@@ -57,7 +64,11 @@ Future<void> openConversation(
       core.look();
       await WidgetsBinding.instance.endOfFrame;
     }
-    bool answered() => posts() != null || core.notLoaded.contains(id);
+    // The phone can still lack the unread ones.
+    final waits = !isThread && showing.isEmpty && open == 1 && core.latest(channel).unread;
+    bool answered() =>
+        (waits ? posts()?.any((post) => post.firstUnread) ?? false : posts() != null) ||
+        core.notLoaded.contains(id);
     await core.until(answered, const Duration(milliseconds: 250));
     if (showing.isNotEmpty && !isThread) {
       bool there() => posts()?.any((post) => post.id == showing) ?? false;
@@ -77,7 +88,7 @@ Future<void> openConversation(
       if (!there()) {
         // Its thread is the one place that can still show it.
         _close(core, channel, '');
-        _opening = false;
+        core.opening = false;
         if (goesOn() && context.mounted) {
           final rootId = core.inThread[showing] ?? showing;
           await openConversation(context, channel, rootId: rootId, replace: replace);
@@ -87,8 +98,14 @@ Future<void> openConversation(
     }
     // The pictures on its first screen, so none of them blinks.
     final all = posts() ?? const <PostRow>[];
+    final unread = isThread || showing.isNotEmpty ? -1 : all.indexWhere((post) => post.firstUnread);
     final at = all.indexWhere((post) => post.id == showing);
-    final first = (at < 0 ? all : all.take(at + 8)).toList().reversed.take(16).toList();
+    final first =
+        (unread >= 0
+                ? all.skip(max(0, min(unread - 2, all.length - 16)))
+                : (at < 0 ? all : all.take(at + 8)).toList().reversed)
+            .take(16)
+            .toList();
     final files = [
       for (final post in first) ...[
         ...post.images,
@@ -100,8 +117,13 @@ Future<void> openConversation(
         },
       ],
     ];
+    final icons = [
+      for (final post in first)
+        if (post.webhook case final webhook? when webhook.icon != null) webhook,
+    ];
     bool loaded() =>
-        first.every((post) => core.avatars.containsKey(post.userId)) &&
+        first.every((post) => post.webhook != null || core.avatars.containsKey(post.userId)) &&
+        icons.map(core.icon).every((bytes) => bytes != null) &&
         files.map(core.image).every((bytes) => bytes != null);
     await core.until(loaded, const Duration(milliseconds: 100));
     if (context.mounted) {
@@ -109,6 +131,8 @@ Future<void> openConversation(
         for (final picture in [
           for (final bytes in {for (final post in first) core.avatars[post.userId]})
             if (bytes != null) MemoryImage(bytes),
+          for (final webhook in icons)
+            if (core.icon(webhook) case final bytes?) inMessage(bytes),
           for (final file in files)
             if (core.image(file) case final bytes?) inMessage(bytes),
         ])
@@ -116,9 +140,11 @@ Future<void> openConversation(
       ]).timeout(const Duration(milliseconds: 100), onTimeout: () => const []);
     }
   } finally {
-    _opening = false;
+    core.opening = false;
   }
-  if (!goesOn() || !context.mounted) return _close(core, channel, rootId);
+  if (!goesOn() || !(await ready?.call() ?? true) || !goesOn() || !context.mounted) {
+    return _close(core, channel, rootId);
+  }
   final route = BuiltFirstRoute(
     builder: (_) => Conversation(channel: channel, rootId: rootId, showing: showing),
   );
@@ -140,6 +166,7 @@ void _close(MattyCore core, ChannelRow channel, String rootId) {
     rust.closeChannel(channelId: channel.id);
   } else {
     core.threads.remove(rootId);
+    core.notLoaded.remove(rootId);
     rust.closeThread(rootId: rootId);
   }
 }
@@ -158,20 +185,36 @@ class const Conversation({
   State<Conversation> createState() => _ConversationState();
 }
 
-class _ConversationState extends State<Conversation> {
+class _ConversationState extends State<Conversation> with ForAccount {
   /// The oldest message when older ones were last asked for.
   String? _askedBefore;
 
   bool get _isThread => widget.rootId.isNotEmpty;
 
+  /// The messages stop short of the newest.
+  bool get _away => !_isThread && _core.away.contains(widget.channel.id);
+
   /// The message the list keeps in its place while more come on both sides of
   /// it. Without one the list keeps to the newest.
   late String? _center = _isThread || widget.showing.isEmpty ? null : widget.showing;
 
+  /// It has not yet gone to the first unread message.
+  late bool _seeksUnread = !_isThread && widget.showing.isEmpty && _level == 1;
+
+  /// Whether the newest messages are out of sight, and how many came meanwhile.
+  late bool _up = _center != null;
+  int _missed = 0;
+
   /// How far up the screen that message is, from 0 to 1.
   double _anchor = .5;
-  final _older = GlobalKey();
-  final _newer = GlobalKey();
+  var _older = GlobalKey();
+  var _newer = GlobalKey();
+  final _list = GlobalKey();
+
+  /// The message at the bottom of the screen and how far up it is, while the
+  /// list is laid out with others than before.
+  (String, double)? _kept;
+
   String? _askedAfter;
   late String _lit = widget.showing;
 
@@ -180,6 +223,9 @@ class _ConversationState extends State<Conversation> {
 
   /// The new text is on its way to the server.
   bool _saving = false;
+
+  /// A message is on its way there, to be sent later.
+  bool _scheduling = false;
 
   /// There were messages once. A thread that has none after that was deleted.
   bool _shown = false;
@@ -194,12 +240,50 @@ class _ConversationState extends State<Conversation> {
   /// The workspace this is in. Another can open while this screen closes.
   late final int _workspace;
   bool get _isOpen => _core.workspace == _workspace;
+
+  /// What was in the box when another account opened.
+  String? _left;
+
+  /// Keeps what is in the box for the account this is in. [text] is null when
+  /// the user wrote nothing.
+  void _keep(String? text) {
+    final Conversation(:channel, :rootId) = widget;
+    if (_isOpen) {
+      _left = text;
+      _core.saveDraft(channel.id, rootId, text);
+    } else if (text != null && text != _left) {
+      _core.keepFor(account, channel.id, rootId, text);
+    }
+  }
+
   late final Place _place = (channel: widget.channel.id, root: widget.rootId);
   late final StreamSubscription<String> _failures;
   final _composer = GlobalKey<_ComposerState>();
   late final Commands _commands;
+  late final Suggestions _suggestions;
+
+  /// The last page asked for did not come. Scrolling asks for it again.
+  bool _pageFailed = false;
+  late final StreamSubscription<String> _pageFailures;
 
   List<PostRow>? _posts;
+
+  /// The newest message at the last look.
+  String? _newest;
+
+  /// Whether the line about messages sent later shows. One that is there when
+  /// this opens does. One that comes while messages are read would push them
+  /// up, so it waits for what moves them anyway: a new one, or the user writing.
+  bool? _showsScheduled;
+
+  bool get _hasScheduled => _core.scheduledIn(widget.channel.id, widget.rootId).isNotEmpty;
+
+  void _placeScheduled(List<PostRow> posts) {
+    final newest = posts.lastOrNull?.id;
+    final still = newest != null && (newest == _newest || _center != null);
+    _newest = newest;
+    _showsScheduled = _hasScheduled && ((_showsScheduled ?? true) || !still);
+  }
 
   /// How many screens showed this conversation with this one. A link can open
   /// another over it, at an older message.
@@ -222,47 +306,115 @@ class _ConversationState extends State<Conversation> {
     _workspace = _core.workspace;
     _level = _core.screens[_isThread ? widget.rootId : widget.channel.id] ?? 1;
     _core.places.value = [..._core.places.value, _place];
+    _look();
+    _seekUnread(_posts ?? const []);
     if (_center != null) WidgetsBinding.instance.addPostFrameCallback((_) => _settle());
     _commands = Commands(_core, widget.channel, widget.rootId, onTaken: _taken)
+      ..addListener(() => setState(() {}));
+    _suggestions = Suggestions(_core, widget.channel, widget.rootId)
       ..addListener(() => setState(() {}));
     // Something asked of the server failed. The new text stays, to try again.
     _failures = _core.failures.stream.listen((_) {
       if (_saving) setState(() => _saving = false);
     });
+    _pageFailures = _core.notShown.stream.listen((id) => _pageFailed |= id == widget.channel.id);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     Core.of(context);
+    final before = _posts;
     _look();
+    if (before != null && !identical(before, _posts)) {
+      _countMissed(before);
+      final late = _posts!.length - _posts!.indexWhere((post) => post.firstUnread);
+      // Fewer fit on the screen most likely, and the list goes to the newest.
+      if (_seeksUnread && !_up && late <= _posts!.length && late > 8) {
+        _seekUnread(_posts!);
+        WidgetsBinding.instance.addPostFrameCallback((_) => _settle());
+      }
+      _keepPlace();
+    }
     if (_hasBookmarks == null || _center == null) {
       _hasBookmarks =
           !_isThread && (_core.about[widget.channel.id]?.bookmarks.rows.isNotEmpty ?? false);
     }
-    final posts = _posts ?? const [];
+    final posts = _posts ?? const <PostRow>[];
     _shown |= posts.isNotEmpty;
+    _tell(posts);
+    _placeScheduled(posts);
     if (_editing case final old?) {
       final now = posts.where((post) => post.id == old.id).firstOrNull;
       if (now == null || _saving && now.source != old.source) _stopEditing();
     }
   }
 
+  /// Puts the line above the first unread message near the top.
+  void _seekUnread(List<PostRow> posts) {
+    if (!_seeksUnread) return;
+    final at = posts.indexWhere((post) => post.firstUnread);
+    if (at < 0) return;
+    _seeksUnread = false;
+    _center = posts[max(0, at - 1)].id;
+    _anchor = .85;
+    _up = true;
+    _older = GlobalKey();
+    _newer = GlobalKey();
+  }
+
+  void _countMissed(List<PostRow> before) {
+    final newest = before.lastOrNull;
+    if (!_up || _away || newest == null) return;
+    final at = _posts!.indexWhere((post) => post.id == newest.id);
+    if (at >= 0) _missed += _posts!.skip(at + 1).where((post) => !post.mine).length;
+  }
+
+  /// When the last message a screen reader need not say was written. Those that
+  /// were here when this opened are read from the list.
+  int? _heard;
+  String? _toSay;
+  Timer? _saying;
+
+  /// Has a screen reader say a new message by someone else. Of many at once it
+  /// says the last.
+  void _tell(List<PostRow> posts) {
+    final onScreen = ModalRoute.isCurrentOf(context) ?? true;
+    if (!_isThread && _core.away.contains(widget.channel.id)) return;
+    if (_posts == null) return;
+    final post = posts.where((post) => !post.mine).lastOrNull;
+    final heard = _heard;
+    if (heard == null) _heard = posts.lastOrNull?.createdAt ?? 0;
+    if (heard == null || post == null || post.createdAt <= heard) return;
+    _heard = post.createdAt;
+    if (!onScreen || !MediaQuery.supportsAnnounceOf(context)) return;
+    _toSay = '${post.author}: ${post.source.isEmpty ? 'New message' : post.source}';
+    if (_saying?.isActive ?? false) return;
+    final view = View.of(context);
+    final direction = Directionality.of(context);
+    _saying = Timer(
+      const Duration(seconds: 1),
+      () => SemanticsService.sendAnnouncement(view, _toSay!, direction),
+    );
+  }
+
+  /// Another box takes the place of the one there is.
   void _stopEditing() {
+    _suggestions.close();
     _editing = null;
     _saving = false;
   }
 
   /// The new text stays in the box until the server has it.
   bool _saveEdit(String text) {
-    if (!_isOpen) return false;
+    if (!mayGo('Edit it again.')) return false;
     final post = _editing!;
     if (text.trim() == post.source.trim()) {
       setState(_stopEditing);
       return false;
     }
-    rust.editMessage(postId: post.id, message: text);
-    setState(() => _saving = true);
+    final sent = rust.editMessage(account: account, postId: post.id, message: text);
+    if (sent) setState(() => _saving = true);
     return false;
   }
 
@@ -272,21 +424,71 @@ class _ConversationState extends State<Conversation> {
     if (_composer.currentState?.clear(line) ?? false) {
       _core.saveDraft(widget.channel.id, widget.rootId, '');
     }
-    if (_center != null) unawaited(_toNewest());
+    unawaited(_toNewest());
     if (goto.isNotEmpty && (ModalRoute.isCurrentOf(context) ?? false)) {
       unawaited(followLink(context, goto, disguise: null));
     }
   }
 
-  void _post(String message) {
-    rust.sendMessage(
+  /// Sends a message, unless there is something to ask first.
+  bool _post(String message) {
+    final question = askBeforeSending(channelId: widget.channel.id, text: message);
+    if (question != null) {
+      unawaited(_ask(question, message));
+      return false;
+    }
+    return _send(message);
+  }
+
+  Future<bool> _confirm(Question question) =>
+      confirm(context, title: question.title, text: question.text, action: 'Send', danger: false);
+
+  Future<void> _ask(Question question, String message) async {
+    final sure = await _confirm(question);
+    if (!sure || !mayGo('Send it again.') || !mounted) return;
+    if (_send(message)) _composer.currentState?._text.clear();
+  }
+
+  bool _send(String message) {
+    final sent = rust.sendMessage(
+      account: account,
       channelId: widget.channel.id,
       rootId: widget.rootId,
       message: message,
       fileIds: _core.takeAttached(widget.channel.id, widget.rootId),
+      priority: _isThread ? null : _core.priorities[widget.channel.id],
     );
+    // The session ended just now.
+    if (!sent) return false;
+    if (!_isThread) _core.prioritize(widget.channel.id, null);
     _core.saveDraft(widget.channel.id, widget.rootId, '');
-    if (_center != null) unawaited(_toNewest());
+    unawaited(_toNewest());
+    return true;
+  }
+
+  Future<void> _sendLater(String text) async {
+    final at = await pickSendTime(context);
+    if (at == null || !mayGo('Send it again.') || !mounted) return;
+    final question = askBeforeSending(channelId: widget.channel.id, text: text);
+    final sure = question == null || await _confirm(question);
+    if (!sure || !mayGo('Send it again.') || !mounted) return;
+    // What was wrong the last time.
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    setState(() => _scheduling = true);
+    final taken = await _core.schedule(widget.channel.id, widget.rootId, text, at);
+    if (!mounted) return;
+    if (taken) _composer.currentState?.clear(text.trim());
+    setState(() {
+      _scheduling = false;
+      if (taken) _showsScheduled = true;
+    });
+  }
+
+  void _typed(String? text) {
+    if (text != null && _showsScheduled == false && _hasScheduled) {
+      setState(() => _showsScheduled = true);
+    }
+    _commands.typed(text);
   }
 
   Future<void> _delete(PostRow post) async {
@@ -309,10 +511,90 @@ class _ConversationState extends State<Conversation> {
   @override
   void dispose() {
     _failures.cancel();
+    _pageFailures.cancel();
+    _saying?.cancel();
     _commands.dispose();
+    _suggestions.dispose();
     _core.places.value = [..._core.places.value]..remove(_place);
     _close(_core, widget.channel, widget.rootId);
     super.dispose();
+  }
+
+  RenderViewportBase? _view() {
+    RenderViewportBase? found;
+    void visit(RenderObject child) =>
+        child is RenderViewportBase ? found ??= child : child.visitChildren(visit);
+    _list.currentContext?.findRenderObject()?.visitChildren(visit);
+    return found;
+  }
+
+  /// Keeps what the user reads where it is, now that there are other messages.
+  void _keepPlace() {
+    final posts = _posts ?? const [];
+    if (posts.any((post) => post.id == _center)) return;
+    final view = _view();
+    if (view == null) return;
+    final pixels = view.offset.pixels;
+    if (_center == null && !_away && pixels < 1) return;
+    final rows = _rows();
+    final indexes = {for (final (at, post) in posts.indexed) post.id: posts.length - 1 - at};
+    // The lowest one with its lower edge on screen, or the one that fills it.
+    double bottom(RenderBox row) =>
+        view.size.height - row.localToGlobal(Offset(0, row.size.height), ancestor: view).dy;
+    final left = [
+      for (final row in rows)
+        if (indexes.containsKey(row.id)) (row, bottom(row.box)),
+    ]..sort((a, b) => a.$2.compareTo(b.$2));
+    final (row, up) =
+        left.where((row) => row.$2 >= 0).firstOrNull ?? left.lastOrNull ?? (null, 0.0);
+    if (_center == null && !_away) {
+      if (row == null) return;
+      // The list only knows where a row went when it had one there before.
+      if (rows.any((other) => other.index == indexes[row.id])) {
+        _kept = (row.id, row.inList - pixels);
+        WidgetsBinding.instance.addPostFrameCallback((_) => _kept = null);
+        return;
+      }
+    }
+    _center = row?.id ?? (_away ? posts.lastOrNull?.id : null);
+    _anchor = (up / view.size.height).clamp(0, 1);
+    // A list of its own, as places are counted from the message in the middle.
+    _older = GlobalKey();
+    _newer = GlobalKey();
+  }
+
+  /// Where the list has to be for the message in [_kept] to stay.
+  double? _keptPlace() {
+    final (id, above) = _kept ?? ('', 0);
+    if (id.isEmpty) return null;
+    final row = _rows().where((row) => row.id == id).firstOrNull;
+    return row == null ? null : row.inList - above;
+  }
+
+  /// The rows there are now, and how far up its list each one is.
+  List<({String id, int index, double inList, RenderBox box})> _rows() {
+    final rows = <({String id, int index, double inList, RenderBox box})>[];
+    void visit(Element element) {
+      if (element.widget.key case ValueKey<String>(value: final id)) {
+        final box = element.renderObject! as RenderBox;
+        RenderObject? child = box;
+        while (child != null && child.parentData is! SliverMultiBoxAdaptorParentData) {
+          child = child.parent;
+        }
+        if (child?.parentData case SliverMultiBoxAdaptorParentData(
+          :final index?,
+          layoutOffset: final inList?,
+          keptAlive: false,
+        )) {
+          rows.add((id: id, index: index, inList: inList, box: box));
+        }
+      } else {
+        element.visitChildren(visit);
+      }
+    }
+
+    (_list.currentContext as Element?)?.visitChildren(visit);
+    return rows;
   }
 
   /// Moves the message in the middle up or down when there is not enough on one
@@ -326,24 +608,31 @@ class _ConversationState extends State<Conversation> {
     final below = newer!.geometry!.scrollExtent / height;
     final above = older.geometry!.scrollExtent / height;
     setState(() {
-      if (below < _anchor && !_core.away.contains(widget.channel.id)) {
+      if (below < _anchor && !_away) {
         _center = null;
-      } else if (above < 1 - _anchor) {
-        _anchor = 1 - above;
+        _up = false;
+      } else if (above < 1 - _anchor || _center == _posts?.firstOrNull?.id) {
+        _anchor = max(0, 1 - above);
       }
     });
   }
 
   Future<void> _toNewest() async {
-    if (_core.away.contains(widget.channel.id)) {
+    if (_away) {
       rust.showNewest(channelId: widget.channel.id);
-      await _core.until(() => !_core.away.contains(widget.channel.id), const Duration(seconds: 1));
+      await _core.until(() => !_away, const Duration(seconds: 1));
     }
-    if (mounted) setState(() => _center = null);
+    if (!mounted || _center == null && (_view()?.offset.pixels ?? 0) < 1) return;
+    setState(() {
+      _center = null;
+      _older = GlobalKey();
+      _up = false;
+      _missed = 0;
+    });
   }
 
   void _loadNewer(PostRow newest) {
-    if (_askedAfter == newest.id || !_core.away.contains(widget.channel.id)) return;
+    if (_covered || _askedAfter == newest.id || !_away) return;
     _askedAfter = newest.id;
     rust.loadNewer(channelId: widget.channel.id);
   }
@@ -352,6 +641,32 @@ class _ConversationState extends State<Conversation> {
     if (_isThread || _askedBefore == oldest.id) return;
     _askedBefore = oldest.id;
     rust.loadOlder(channelId: widget.channel.id);
+  }
+
+  /// Whether there is a way back to the newest messages.
+  bool _onMove(ScrollUpdateNotification move) {
+    if (move.depth > 0) return false;
+    final metrics = move.metrics;
+    final atEnd = !_away && metrics.extentBefore < 1;
+    final up = !atEnd && (_up || metrics.extentBefore > metrics.viewportDimension / 2);
+    if (up != _up) {
+      setState(() {
+        _up = up;
+        if (atEnd) _missed = 0;
+      });
+    }
+    return false;
+  }
+
+  /// Not when the list only comes to rest, so that it never asks on its own.
+  bool _onScroll(ScrollStartNotification start) {
+    if (_pageFailed && start.dragDetails != null) {
+      setState(() {
+        _pageFailed = false;
+        _askedBefore = _askedAfter = null;
+      });
+    }
+    return false;
   }
 
   @override
@@ -382,8 +697,9 @@ class _ConversationState extends State<Conversation> {
               });
     final posts = _posts ?? const <PostRow>[];
     final deleted = _isThread && _shown && posts.isEmpty;
+    final writes = !archived && (about?.canPost ?? true) && !deleted;
     final center = _center == null ? -1 : posts.indexWhere((post) => post.id == _center);
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: Column(
@@ -422,53 +738,95 @@ class _ConversationState extends State<Conversation> {
       ),
       body: Column(
         children: [
-          if (_hasBookmarks!) BookmarksBar(channel.id),
           Expanded(
             child: Stack(
               fit: .expand,
               children: [
-                deleted
-                    ? const EmptyNote('This thread was deleted.')
-                    : _posts == null
-                    ? core.notLoaded.contains(channel.id)
-                          ? const EmptyNote('This could not be loaded. Go back and try again.')
-                          : const Center(child: CircularProgressIndicator.adaptive())
-                    : posts.isEmpty
-                    ? const EmptyNote('No messages yet.')
-                    : center >= 0
-                    ? _around(posts, center)
-                    : Align(
-                        alignment: _isThread ? .topCenter : .bottomCenter,
-                        // Reversed, so it opens at the newest message and stays there.
-                        child: ListView.builder(
-                          reverse: true,
-                          shrinkWrap: true,
-                          keyboardDismissBehavior: .onDrag,
-                          padding: const .symmetric(vertical: 8),
-                          itemCount: posts.length,
-                          itemBuilder: (context, index) {
-                            final at = posts.length - 1 - index;
-                            if (at == 0) _loadOlder(posts.first);
-                            return _row(posts, at);
-                          },
-                        ),
+                Column(
+                  children: [
+                    if (_hasBookmarks!) BookmarksBar(channel.id),
+                    Expanded(
+                      child: Stack(
+                        fit: .expand,
+                        children: [
+                          NotificationListener(
+                            key: _list,
+                            onNotification: _onScroll,
+                            child: NotificationListener(
+                              onNotification: _onMove,
+                              child: deleted
+                                  ? const EmptyNote('This thread was deleted.')
+                                  : _posts == null
+                                  ? core.notLoaded.contains(_isThread ? widget.rootId : channel.id)
+                                        ? const EmptyNote(
+                                            'This could not be loaded. Go back and try again.',
+                                          )
+                                        : const Center(child: CircularProgressIndicator.adaptive())
+                                  : posts.isEmpty
+                                  ? const EmptyNote('No messages yet.')
+                                  : center >= 0
+                                  ? _around(posts, center)
+                                  : Align(
+                                      alignment: _isThread ? .topCenter : .bottomCenter,
+                                      // Reversed, so it opens at the newest message and stays there.
+                                      child: ListView.builder(
+                                        key: ObjectKey(_older),
+                                        reverse: true,
+                                        shrinkWrap: true,
+                                        physics: _KeepsPlace(
+                                          _keptPlace,
+                                          parent: const AlwaysScrollableScrollPhysics(),
+                                        ),
+                                        keyboardDismissBehavior: .onDrag,
+                                        padding: const .symmetric(vertical: 8),
+                                        itemCount: posts.length,
+                                        // A row keeps its state when a newer one moves it up.
+                                        findChildIndexCallback: (key) {
+                                          final at = posts.indexWhere(
+                                            (post) => ValueKey(post.id) == key,
+                                          );
+                                          return at < 0 ? null : posts.length - 1 - at;
+                                        },
+                                        itemBuilder: (context, index) {
+                                          final at = posts.length - 1 - index;
+                                          return _row(posts, at);
+                                        },
+                                      ),
+                                    ),
+                            ),
+                          ),
+                          if (_up && posts.isNotEmpty)
+                            Align(alignment: .bottomRight, child: _wayDown()),
+                        ],
                       ),
-                Align(
-                  alignment: .bottomCenter,
-                  child: CommandList(
-                    _commands.rows,
-                    onPick: (line) => _composer.currentState?.write('$line '),
-                  ),
+                    ),
+                    const OfflineNote(),
+                    if (_showsScheduled ?? false)
+                      ScheduledLine(
+                        core.scheduledIn(channel.id, widget.rootId),
+                        isThread: _isThread,
+                      ),
+                  ],
                 ),
+                // Over all of it, as a small screen has little room for it.
+                if (writes)
+                  Align(
+                    alignment: .bottomCenter,
+                    child: _suggestions.rows.isNotEmpty
+                        ? SuggestionList(_suggestions.rows, onPick: _suggestions.pick)
+                        : CommandList(
+                            _commands.rows,
+                            onPick: (line) => _composer.currentState?.write('$line '),
+                          ),
+                  ),
               ],
             ),
           ),
-          const OfflineNote(),
           if (archived)
             ArchivedNote(channel)
           else if (!(about?.canPost ?? true))
             const ReadOnlyNote()
-          else if (!deleted)
+          else if (writes)
             if (_editing case final editing?)
               Composer(
                 key: ValueKey(editing.id),
@@ -476,6 +834,7 @@ class _ConversationState extends State<Conversation> {
                 hint: 'Message',
                 longest: core.longestMessage,
                 onLeave: (_) {},
+                onChanged: _suggestions.typed,
                 onSend: _saveEdit,
                 onCancelEdit: () => setState(_stopEditing),
                 busy: _saving,
@@ -485,19 +844,32 @@ class _ConversationState extends State<Conversation> {
                 key: _composer,
                 longest: core.longestMessage,
                 draft: core.draft(channel.id, widget.rootId)?.text,
-                onLeave: (text) {
-                  if (_isOpen) core.saveDraft(channel.id, widget.rootId, text);
-                },
+                onLeave: _keep,
                 onTyping: () => rust.typing(channelId: channel.id, rootId: widget.rootId),
                 hint: _isThread ? 'Reply' : 'Message ${widget.channel.name}',
+                tag: switch (core.priorities[channel.id]) {
+                  final priority? when !_isThread => ChosenPriority(channel.id, priority),
+                  _ => null,
+                },
                 files: core.attached(channel.id, widget.rootId),
-                onAttach: () => attachFiles(context, channel.id, widget.rootId),
+                onAttach:
+                    (core.me?.takesFiles ?? true) || !_isThread && (core.me?.canPrioritize ?? false)
+                    ? () {
+                        if (mayGo('Attach it again.')) {
+                          unawaited(attachFiles(context, channel.id, widget.rootId));
+                        }
+                      }
+                    : null,
                 onRetry: (file) => core.upload(channel.id, file),
                 onDetach: (file) => core.detach(channel.id, widget.rootId, file),
-                onChanged: _commands.typed,
-                busy: _commands.running,
+                onChanged: (box) {
+                  _typed(box?.text);
+                  _suggestions.typed(box);
+                },
+                busy: _commands.running || _scheduling,
                 problem: _commands.problem,
-                onSend: (text) => _isOpen && _commands.send(context, text, _post),
+                onSendLater: core.me?.canSchedule ?? false ? _sendLater : null,
+                onSend: (text) => mayGo('Send it again.') && _commands.send(context, text, _post),
               ),
         ],
       ),
@@ -505,68 +877,71 @@ class _ConversationState extends State<Conversation> {
   }
 
   /// The messages on both sides of the one it opened at.
-  Widget _around(List<PostRow> posts, int center) => Stack(
-    alignment: .bottomRight,
-    children: [
-      NotificationListener<ScrollEndNotification>(
-        onNotification: (end) {
-          // At the newest, so it keeps to them again. It looks the same.
-          if (end.metrics.extentBefore < 1 && !_core.away.contains(widget.channel.id)) {
-            setState(() => _center = null);
-          }
-          return false;
-        },
-        child: CustomScrollView(
-          reverse: true,
-          center: _older,
-          anchor: _anchor,
-          keyboardDismissBehavior: .onDrag,
-          slivers: [
-            SliverPadding(
-              key: _newer,
-              padding: const .only(bottom: 8),
-              sliver: SliverList.builder(
-                itemCount: posts.length - 1 - center,
-                itemBuilder: (context, index) {
-                  final at = center + 1 + index;
-                  if (at == posts.length - 1) _loadNewer(posts.last);
-                  return _row(posts, at);
-                },
-              ),
-            ),
-            SliverPadding(
-              key: _older,
-              padding: const .only(top: 8),
-              sliver: SliverList.builder(
-                itemCount: center + 1,
-                itemBuilder: (context, index) {
-                  if (index == center) _loadOlder(posts.first);
-                  return _row(posts, center - index);
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-      Padding(
-        padding: const .all(8),
-        child: IconButton.outlined(
-          tooltip: 'Newest messages',
-          onPressed: _toNewest,
-          style: IconButton.styleFrom(
-            backgroundColor: ColorScheme.of(context).surface,
-            foregroundColor: ColorScheme.of(context).primary,
-            side: BorderSide(color: ColorScheme.of(context).outlineVariant),
-            fixedSize: const Size.square(44),
+  Widget _around(List<PostRow> posts, int center) => NotificationListener<ScrollEndNotification>(
+    onNotification: (end) {
+      // At the newest, so it keeps to them again. It looks the same.
+      if (end.depth == 0 && end.metrics.extentBefore < 1 && !_away) {
+        setState(() => _center = null);
+      }
+      return false;
+    },
+    child: CustomScrollView(
+      key: ObjectKey(_older),
+      reverse: true,
+      center: _older,
+      anchor: _anchor,
+      keyboardDismissBehavior: .onDrag,
+      slivers: [
+        SliverPadding(
+          key: _newer,
+          padding: const .only(bottom: 8),
+          sliver: SliverList.builder(
+            itemCount: posts.length - 1 - center,
+            itemBuilder: (context, index) => _row(posts, center + 1 + index),
           ),
-          icon: const Icon(LucideIcons.arrowDown, size: 20),
         ),
-      ),
-    ],
+        SliverPadding(
+          key: _older,
+          padding: const .only(top: 8),
+          sliver: SliverList.builder(
+            itemCount: center + 1,
+            itemBuilder: (context, index) => _row(posts, center - index),
+          ),
+        ),
+      ],
+    ),
   );
+
+  Widget _wayDown() {
+    final colors = ColorScheme.of(context);
+    const arrow = Icon(LucideIcons.arrowDown, size: 20);
+    return Padding(
+      padding: const .all(8),
+      child: _missed > 0
+          ? FilledButton.icon(
+              onPressed: _toNewest,
+              style: FilledButton.styleFrom(shape: const StadiumBorder()),
+              icon: arrow,
+              label: Text('$_missed new'),
+            )
+          : IconButton.outlined(
+              tooltip: 'Newest messages',
+              onPressed: _toNewest,
+              style: IconButton.styleFrom(
+                backgroundColor: colors.surface,
+                foregroundColor: colors.primary,
+                side: BorderSide(color: colors.outlineVariant),
+                fixedSize: const .square(44),
+              ),
+              icon: arrow,
+            ),
+    );
+  }
 
   /// A message under whatever line belongs above it.
   Widget _row(List<PostRow> posts, int at) {
+    if (at == 0) _loadOlder(posts.first);
+    if (at == posts.length - 1) _loadNewer(posts.last);
     final post = posts[at];
     final moment = Moment(post.createdAt);
     final newDay = at == 0 || !moment.sameDay(Moment(posts[at - 1].createdAt));
@@ -627,6 +1002,29 @@ class _ConversationState extends State<Conversation> {
   }
 }
 
+/// Scrolls to where [_place] says when what is in the list changed, before
+/// anyone sees it.
+class const _KeepsPlace(final double? Function() _place, {super.parent}) extends ScrollPhysics {
+  @override
+  _KeepsPlace applyTo(ScrollPhysics? ancestor) =>
+      _KeepsPlace(_place, parent: buildParent(ancestor));
+
+  @override
+  double adjustPositionForNewDimensions({
+    required ScrollMetrics oldPosition,
+    required ScrollMetrics newPosition,
+    required bool isScrolling,
+    required double velocity,
+  }) =>
+      _place()?.clamp(newPosition.minScrollExtent, newPosition.maxScrollExtent) ??
+      super.adjustPositionForNewDimensions(
+        oldPosition: oldPosition,
+        newPosition: newPosition,
+        isScrolling: isScrolling,
+        velocity: velocity,
+      );
+}
+
 /// In place of the box to write in, where the user may not write.
 class const ReadOnlyNote({super.key}) extends StatelessWidget {
   @override
@@ -674,21 +1072,29 @@ class const Composer({
   /// What was written here before and not sent.
   required final String? draft,
 
-  /// Told what is written when the screen closes or the app is left.
-  required final ValueChanged<String> onLeave,
+  /// Told what is written when the screen closes or the app is left, or null
+  /// when the user has not changed [draft].
+  required final ValueChanged<String?> onLeave,
 
   /// Told with every change the user makes.
   final VoidCallback? onTyping,
 
-  /// Told what is in the box with every change, and null when the user leaves
-  /// the box.
-  final ValueChanged<String?>? onChanged,
+  /// Told with every change of the text or the cursor, and null when the user
+  /// leaves the box.
+  final ValueChanged<TextEditingController?>? onChanged,
 
   /// Whether the box empties, as what was in it is on its way.
   required final bool Function(String text) onSend,
 
   /// Why the server refused what is written.
   final String? problem,
+
+  /// Has the server send it later. It stays in the box until the server has
+  /// it. Null where it cannot.
+  final ValueChanged<String>? onSendLater,
+
+  /// How it is marked, above it.
+  final Widget? tag,
 
   /// What goes with it, and what to do with each.
   final List<Attachment> files = const [],
@@ -709,8 +1115,38 @@ class const Composer({
   State<Composer> createState() => _ComposerState();
 }
 
+/// Sends what is written, or saves it. Holding it down sends it later.
+class const _SendButton({
+  required final bool saves,
+  required final bool busy,
+  required final VoidCallback? onSend,
+  required final VoidCallback? onLater,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+    child: Semantics(
+      customSemanticsActions: {const CustomSemanticsAction(label: 'Send later'): ?onLater},
+      // Its words show when it is held, unless that does something.
+      child: TooltipTheme(
+        data: TooltipThemeData(triggerMode: onLater == null ? null : .manual),
+        child: IconButton(
+          tooltip: saves ? 'Save' : 'Send',
+          onPressed: onSend,
+          onLongPress: onLater,
+          icon: busy
+              ? const SizedBox.square(
+                  dimension: 20,
+                  child: CircularProgressIndicator.adaptive(semanticsLabel: 'Sending'),
+                )
+              : Icon(saves ? LucideIcons.check : LucideIcons.arrowUp),
+        ),
+      ),
+    ),
+  );
+}
+
 /// How long a message is, once it is close to all that the server takes.
-class const _Counter({required final int length, required final int longest})
+class const LengthCounter({super.key, required final int length, required final int longest})
     extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -734,9 +1170,22 @@ class const _Counter({required final int length, required final int longest})
   }
 }
 
+/// How long a message is as the server counts, for which an emoji is one.
+int messageLength(String text) => text.trim().runes.length;
+
 class _ComposerState extends State<Composer> {
   late final TextEditingController _text = TextEditingController(text: widget.draft)
-    ..addListener(() => widget.onChanged?.call(_text.text));
+    ..addListener(() {
+      if (_inside) widget.onChanged?.call(_text);
+    });
+
+  /// The user is in the box.
+  bool _inside = false;
+
+  /// The draft that was put in the box, and what was last to become the draft
+  /// while that has not happened yet.
+  late String _loaded;
+  String? _left;
 
   /// The phone may close an app that is not on screen.
   late final AppLifecycleListener _app;
@@ -745,15 +1194,43 @@ class _ComposerState extends State<Composer> {
   @override
   void initState() {
     super.initState();
-    _app = AppLifecycleListener(onHide: () => widget.onLeave(_text.text));
-    _leaving = Core.read(context).leaving.stream.listen((_) => widget.onLeave(_text.text));
+    _loaded = widget.draft ?? '';
+    _app = AppLifecycleListener(onHide: _leave);
+    _leaving = Core.read(context).leaving.stream.listen((_) => _leave());
+  }
+
+  bool get _untouched => _left == null && _text.text == _loaded;
+
+  void _leave() {
+    if (_untouched) return widget.onLeave(null);
+    if (_text.text != (widget.draft ?? '')) _left = _text.text;
+    widget.onLeave(_text.text);
+  }
+
+  /// Takes in a draft that was changed on another device, while the user has
+  /// not written anything here.
+  @override
+  void didUpdateWidget(Composer old) {
+    super.didUpdateWidget(old);
+    final draft = widget.draft ?? '';
+    if (draft == (old.draft ?? '')) return;
+    if (draft == _left || draft == _text.text) {
+      _left = null;
+      _loaded = draft;
+    } else if (_untouched) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_untouched) return;
+        _loaded = draft;
+        write(draft);
+      });
+    }
   }
 
   @override
   void dispose() {
     _app.dispose();
     _leaving.cancel();
-    widget.onLeave(_text.text);
+    _leave();
     _text.dispose();
     super.dispose();
   }
@@ -778,11 +1255,8 @@ class _ComposerState extends State<Composer> {
   /// is attached is there.
   bool _ready(String text) =>
       (text.trim().isNotEmpty || widget.files.isNotEmpty) &&
-      _length(text) <= widget.longest &&
+      messageLength(text) <= widget.longest &&
       widget.files.every((file) => file.state is Transfer_Done);
-
-  /// As the server counts, for which an emoji is one.
-  int _length(String text) => text.trim().runes.length;
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
@@ -795,6 +1269,7 @@ class _ComposerState extends State<Composer> {
         padding: .fromLTRB(widget.onAttach == null ? 16 : 6, 8, 6, 8),
         child: Column(
           children: [
+            ?widget.tag,
             if (widget.files.isNotEmpty)
               AttachedFiles(widget.files, onRetry: widget.onRetry!, onDetach: widget.onDetach!),
             if (widget.onCancelEdit case final cancel?)
@@ -815,7 +1290,7 @@ class _ComposerState extends State<Composer> {
             ValueListenableBuilder(
               valueListenable: _text,
               builder: (context, value, _) =>
-                  _Counter(length: _length(value.text), longest: widget.longest),
+                  LengthCounter(length: messageLength(value.text), longest: widget.longest),
             ),
             if (widget.problem case final problem?)
               Container(
@@ -833,7 +1308,7 @@ class _ComposerState extends State<Composer> {
               children: [
                 if (widget.onAttach case final attach?)
                   IconButton(
-                    tooltip: 'Attach',
+                    tooltip: 'Add to message',
                     onPressed: attach,
                     icon: const Icon(LucideIcons.plus),
                   ),
@@ -841,7 +1316,10 @@ class _ComposerState extends State<Composer> {
                   child: Focus(
                     canRequestFocus: false,
                     skipTraversal: true,
-                    onFocusChange: (inside) => widget.onChanged?.call(inside ? _text.text : null),
+                    onFocusChange: (inside) {
+                      _inside = inside;
+                      widget.onChanged?.call(inside ? _text : null);
+                    },
                     child: TextField(
                       controller: _text,
                       onChanged: (text) {
@@ -854,24 +1332,23 @@ class _ComposerState extends State<Composer> {
                       readOnly: widget.busy && widget.onCancelEdit != null,
                       textCapitalization: .sentences,
                       enableInlinePrediction: true,
-                      decoration: InputDecoration(hintText: widget.hint),
+                      decoration: InputDecoration(hintText: widget.hint, hintMaxLines: 1),
                     ),
                   ),
                 ),
                 ValueListenableBuilder(
                   valueListenable: _text,
-                  builder: (context, value, _) => IconButton(
-                    tooltip: widget.onCancelEdit == null ? 'Send' : 'Save',
-                    onPressed: widget.busy || !_ready(value.text) ? null : _send,
-                    icon: widget.busy
-                        ? const SizedBox.square(
-                            dimension: 20,
-                            child: CircularProgressIndicator.adaptive(semanticsLabel: 'Sending'),
-                          )
-                        : Icon(
-                            widget.onCancelEdit == null ? LucideIcons.arrowUp : LucideIcons.check,
-                          ),
-                  ),
+                  builder: (context, value, _) {
+                    final ready = !widget.busy && _ready(value.text);
+                    return _SendButton(
+                      saves: widget.onCancelEdit != null,
+                      busy: widget.busy,
+                      onSend: ready ? _send : null,
+                      onLater: ready && widget.onSendLater != null && !isCommand(text: value.text)
+                          ? () => widget.onSendLater!(value.text)
+                          : null,
+                    );
+                  },
                 ),
               ],
             ),

@@ -907,7 +907,7 @@ impl MainWindow {
         // rest) reaches the window until a click on a field. The window
         // takes focus back instead, as Zed's workspace does.
         cx.on_focus_lost(window, |this: &mut Self, window, cx| {
-            window.focus(&this.focus, cx);
+            crate::dialog_layer::focus_lost(&this.focus, window, cx);
         })
         .detach();
         #[cfg(target_family = "wasm")]
@@ -4089,6 +4089,12 @@ impl MainWindow {
                     .update(cx, |pane, cx| pane.set_thread(thread, cx));
             }
         }
+        if let Some(root) = update.thread_failed.take()
+            && !self.threads_open
+        {
+            self.right_pane
+                .update(cx, |pane, cx| pane.thread_failed(root, cx));
+        }
         if let Some(model) = update.threads.take() {
             let (unread, mentions) = (model.unread(), model.mentions());
             let my_id: SharedString = self
@@ -4096,8 +4102,11 @@ impl MainWindow {
                 .as_ref()
                 .map(|live| live.my_id().to_string().into())
                 .unwrap_or_default();
+            let team = self.live.as_ref().and_then(|live| live.team());
+            let team = team.unwrap_or_default().to_owned();
             self.threads.update(cx, |view, cx| {
                 view.set_my_id(my_id);
+                view.set_team(team);
                 view.set_model(model, cx)
             });
             self.sidebar.update(cx, |sidebar, cx| {
@@ -5807,24 +5816,22 @@ impl MainWindow {
         if !query.trim().is_empty() {
             settings::change(cx, |settings| settings.remember_search(&query));
         }
-        // With the network gone, search does not run: the pane says it
-        // needs the server. With no server at all (`matty --offline`, the
-        // web demo) the cache answers it.
-        let offline = self.connection == ConnectionState::Offline && !crate::offline();
+        // With the network gone it runs too: the messages on this computer
+        // answer it.
         if let Some(live) = self.live.as_mut()
             && !query.is_empty()
-            && !offline
         {
             live.search(&query);
         }
         let preview = preview::enabled();
         let model = SearchModel {
-            results: if preview && !offline && !query.is_empty() {
+            results: if preview && !query.is_empty() {
                 preview::search(&query)
             } else {
                 vec![]
             },
-            searching: !preview && !offline && !query.is_empty(),
+            searching: !preview && !query.is_empty(),
+            this_computer: preview && self.connection == ConnectionState::Offline,
             all_teams: self.live.as_ref().and_then(|live| live.search_scope()),
             query,
             ..Default::default()
@@ -6261,11 +6268,25 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn close_thread_detail(&mut self, cx: &mut Context<Self>) {
+    fn close_thread_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.threads
-            .update(cx, |threads, cx| threads.clear_selection(cx));
+            .update(cx, |threads, cx| threads.close_detail(window, cx));
         self.leave_thread();
         cx.notify();
+    }
+
+    fn right_pane_focused(&self, window: &Window, cx: &App) -> bool {
+        gpui_kit::Focusable::focus_handle(self.right_pane.read(cx), cx).contains_focused(window, cx)
+    }
+
+    /// The right pane closes with focus in it: the keys go back to the
+    /// channel beside it, not nowhere.
+    fn focus_beside_right_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.second_focused() {
+            return self.focus_composer_in_pane(window, cx);
+        }
+        self.channel
+            .update(cx, |channel, cx| channel.take_focus_back(window, cx));
     }
 
     /// Expand in the right pane's header, or Cmd/Ctrl+Shift+.: the open
@@ -9959,11 +9980,14 @@ impl Render for MainWindow {
                 this.palette
                     .update(cx, |palette, cx| palette.open(first, groups, window, cx))
             }))
-            .on_action(cx.listener(|this, _: &ToggleRightPane, _, cx| {
+            .on_action(cx.listener(|this, _: &ToggleRightPane, window, cx| {
                 this.focus_saved = None;
                 if this.threads_open {
-                    this.close_thread_detail(cx);
+                    this.close_thread_detail(window, cx);
                 } else {
+                    if this.right_pane_open && this.right_pane_focused(window, cx) {
+                        this.focus_beside_right_pane(window, cx);
+                    }
                     this.right_pane_open = !this.right_pane_open;
                     cx.notify();
                 }

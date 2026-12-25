@@ -34,21 +34,28 @@ Future<void> dismiss({required String postId}) =>
 
 /// Sends a form, unless something is wrong that the phone can tell. What the
 /// integration says comes as `CoreEvent::FormAnswered`, or as the next form.
+/// Nothing is sent when the open account is not the one with the key
+/// `account`.
 List<FormProblem> sendForm({
+  required String account,
   required int number,
   required List<Filled> filled,
 }) => RustLib.instance.api.crateApiIntegrationsSendForm(
+  account: account,
   number: number,
   filled: filled,
 );
 
 /// Tells the integration that a field that `refreshes` has another value. It
-/// may answer with another form. False when there is nothing to wait for.
+/// may answer with another form. False when there is nothing to wait for, or
+/// the open account is not the one with the key `account`.
 bool formChanged({
+  required String account,
   required int number,
   required String name,
   required List<Filled> filled,
 }) => RustLib.instance.api.crateApiIntegrationsFormChanged(
+  account: account,
   number: number,
   name: name,
   filled: filled,

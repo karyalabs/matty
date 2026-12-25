@@ -239,7 +239,7 @@ fn names_a_file(label: &str, shown: &str, url: &str, real: &str) -> bool {
 }
 
 /// The host of an `http(s)` address, without `www.`.
-fn web_host(url: &str) -> Option<String> {
+pub fn web_host(url: &str) -> Option<String> {
     let url = url::Url::parse(url).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
         return None;

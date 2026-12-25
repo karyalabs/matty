@@ -7,6 +7,7 @@
 //! Preferences shows (message display, clock, name format, send key) are
 //! mirrored here too, so they apply before sync connects (#156, #157).
 
+pub use matty_notify::add_words;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::{Arc, Mutex};
 use std::{
@@ -512,13 +513,7 @@ pub fn on_site(host: &str, site: &str) -> bool {
 /// The lowercase host of a web link, without a leading `www.`, which
 /// names the site its previews are muted by.
 pub fn preview_host(url: &str) -> Option<String> {
-    let url = url::Url::parse(url).ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return None;
-    }
-    let host = url.host_str()?.trim_end_matches('.').to_lowercase();
-    let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
-    (!host.is_empty()).then_some(host)
+    matty_sync::links::web_host(url).filter(|host| !host.is_empty())
 }
 
 impl LinkRule {
@@ -726,9 +721,11 @@ settings! {
     /// Runs of bot and integration posts fold into one line with Show
     /// (#1724). Off, each of them shows on its own.
     fold_bot_posts: bool;
-    /// Once a day, read threads quiet for a month are unfollowed (#1899).
+    /// Once a day in each team, read threads quiet for a month are
+    /// unfollowed (#1899).
     auto_unfollow_quiet: bool;
-    /// The day that last happened, as `YYYY-MM-DD`.
+    /// The day that last happened, as `YYYY-MM-DD`, then the ids of the teams
+    /// it happened in that day.
     quiet_unfollowed_on: String;
     /// Threads brought back with Undo, never unfollowed by themselves
     /// again, newest last.
@@ -1144,17 +1141,6 @@ pub(crate) fn keep_newest<T>(list: &mut Vec<T>, most: usize) {
     list.drain(..list.len().saturating_sub(most));
 }
 
-/// Adds the words `typed` holds, separated by commas, to `words`; blanks
-/// and repeats in any case are left out.
-pub fn add_words(words: &mut Vec<String>, typed: &str) {
-    for word in typed.split(',').map(str::trim) {
-        let same = |kept: &String| kept.to_lowercase() == word.to_lowercase();
-        if !word.is_empty() && !words.iter().any(same) {
-            words.push(word.to_owned());
-        }
-    }
-}
-
 fn chosen<'a, T>(choices: &'a [(String, T)], id: &str) -> Option<&'a T> {
     let mut choices = choices.iter();
     choices.find_map(|(kept, choice)| (kept == id).then_some(choice))
@@ -1265,6 +1251,20 @@ impl Settings {
         listed(&self.keep_unread, channel_id)
     }
 
+    /// Whether quiet threads were unfollowed in `team` on `day`.
+    pub fn quiet_unfollowed(&self, day: &str, team: &str) -> bool {
+        let mut done = self.quiet_unfollowed_on.split(' ');
+        done.next() == Some(day) && done.any(|id| id == team)
+    }
+
+    /// Notes that quiet threads were unfollowed in `team` on `day`.
+    pub fn set_quiet_unfollowed(&mut self, day: &str, team: &str) {
+        if self.quiet_unfollowed_on.split(' ').next() != Some(day) {
+            self.quiet_unfollowed_on = day.to_owned();
+        }
+        self.quiet_unfollowed_on = format!("{} {team}", self.quiet_unfollowed_on);
+    }
+
     /// Keeps `channel_id` unread when opened, or stops (#1852).
     pub fn set_keep_unread(&mut self, channel_id: &str, keep: bool) {
         list(&mut self.keep_unread, channel_id, keep);
@@ -1357,8 +1357,7 @@ impl Settings {
     /// what the field holds: separated by commas, blanks and repeats
     /// left out.
     pub fn set_channel_words(&mut self, channel_id: &str, typed: &str) {
-        let mut words = Vec::new();
-        add_words(&mut words, typed);
+        let words = matty_notify::typed_words(typed);
         let words = (!words.is_empty()).then_some(words);
         choose(&mut self.channel_keywords, channel_id, words);
     }
@@ -2058,7 +2057,7 @@ const KEEP_FOLLOWED: usize = 200;
 impl Settings {
     /// Notes the people `text` mentions on `account` as the newest (#1892).
     pub fn note_mentions(&mut self, account: &str, text: &str) {
-        for name in crate::priority::mentioned_usernames(text) {
+        for name in matty_sync::acknowledgements::mentioned_usernames(text) {
             if matches!(name.as_str(), "here" | "channel" | "all") {
                 continue;
             }

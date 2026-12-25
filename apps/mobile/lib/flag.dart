@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'core.dart';
 import 'form.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
@@ -15,7 +16,7 @@ class const FlagScreen(final PostRow post, final FlagForm form, {super.key})
   State<FlagScreen> createState() => _FlagScreenState();
 }
 
-class _FlagScreenState extends State<FlagScreen> {
+class _FlagScreenState extends State<FlagScreen> with ForAccount {
   final _comment = TextEditingController();
   String? _reason;
 
@@ -50,7 +51,13 @@ class _FlagScreenState extends State<FlagScreen> {
   void _send() {
     final reason = _reason;
     if (reason == null || _needsComment) return setState(() => _tried = true);
-    unawaited(rust.flagMessage(postId: widget.post.id, reason: reason, comment: _comment.text));
+    if (!mayGo('Report it again.')) return;
+    rust.flagMessage(
+      account: account,
+      postId: widget.post.id,
+      reason: reason,
+      comment: _comment.text,
+    );
     ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text('Message sent to Content Reviewers.')));
     Navigator.pop(context);
@@ -60,7 +67,7 @@ class _FlagScreenState extends State<FlagScreen> {
   Widget build(BuildContext context) {
     final text = TextTheme.of(context);
     final post = widget.post;
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Quarantine for Review', overflow: .ellipsis),
@@ -83,7 +90,15 @@ class _FlagScreenState extends State<FlagScreen> {
               child: Column(
                 crossAxisAlignment: .stretch,
                 children: [
-                  Text(post.author, style: text.bodyLarge!.copyWith(fontWeight: .w600)),
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        if (post.bot) BotTag.span,
+                        TextSpan(text: post.author),
+                      ],
+                    ),
+                    style: text.bodyLarge!.copyWith(fontWeight: .w600),
+                  ),
                   if (post.source.isNotEmpty)
                     Text(post.source, maxLines: 4, overflow: .ellipsis, style: text.bodyLarge),
                 ],

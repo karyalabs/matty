@@ -73,7 +73,7 @@ impl MainWindow {
             .iter()
             .filter_map(|thread| {
                 let name = match &self.live {
-                    Some(live) => live.row(&thread.channel)?.name,
+                    Some(live) => live.row_on_any_team(&thread.channel).0?.name,
                     None => SharedString::default(),
                 };
                 (!thread.excerpt.is_empty()).then(|| crate::switcher::RecentThread {

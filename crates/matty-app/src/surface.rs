@@ -490,7 +490,7 @@ impl Surface {
         channel::register_copy_host(H::shown_post, cx);
         let composer = Self::composer(rows, window, cx);
         let menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
-        let picker = cx.new(|cx| EmojiPickerState::new(crate::emoji::categories(), window, cx));
+        let picker = cx.new(|cx| crate::emoji::new_picker(window, cx));
         let gifs = cx.new(|cx| ComposerGifs::new(window, cx));
         let file_rename = cx.new(|cx| FileRename::new(window, cx));
         let links_dialog = cx.new(|cx| links_dialog::LinksDialog::new(window, cx));
@@ -1698,7 +1698,12 @@ pub(crate) trait PostHost:
                 Some(editing) if edits => &editing.composer,
                 _ => &self.composer,
             };
-            composer.update(cx, |composer, cx| composer.focus(window, cx));
+            // Opened from the picked message, it goes back to the message.
+            if self.selection.is_some() && !edits {
+                window.focus(&self.list_focus, cx);
+            } else {
+                composer.update(cx, |composer, cx| composer.focus(window, cx));
+            }
             cx.notify();
         }
     }
@@ -1749,6 +1754,13 @@ pub(crate) trait PostHost:
     /// Puts post `id` in its in-place editor, when the user may still edit
     /// it or it waits to send (#195).
     fn start_edit(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        // Its editor is open already and keeps what was typed.
+        if let Some(editing) = self.editing.as_ref().filter(|edit| edit.post == id) {
+            let composer = editing.composer.clone();
+            composer.update(cx, |composer, cx| composer.focus(window, cx));
+            self.edit_opened(&id, cx);
+            return;
+        }
         let Some(post) = self.shown_post(&id).filter(|post| {
             post.mine
                 && post.kind == PostKind::Regular
@@ -1798,6 +1810,14 @@ pub(crate) trait PostHost:
         });
         self.remeasure(cx);
         self.edit_opened(&id, cx);
+    }
+
+    /// Up in an empty composer: the edit still open, else the last own post.
+    fn edit_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.editing.as_ref().map(|editing| editing.post.clone());
+        if let Some(id) = open.or_else(|| self.last_own_post()) {
+            self.start_edit(id, window, cx);
+        }
     }
 
     /// Leaves the inline editor without saving.
@@ -2036,6 +2056,11 @@ pub(crate) trait PostHost:
         if let Some(editing) = self.editing.as_mut().filter(|edit| edit.added.has(id)) {
             editing.added.set_queued(id);
             self.notify_posts(cx);
+            return;
+        }
+        if !self.tray.has(id) {
+            // A file in another place's draft.
+            self.set_upload_status(id, AttachmentStatus::Ready, window, cx);
             return;
         }
         if self.tray.set_queued(id) {
@@ -2315,10 +2340,7 @@ pub(crate) trait PostHost:
         if mods.shift {
             return self.reply_to_newest(cx);
         }
-        // Up in an empty composer edits the last own post.
-        if let Some(id) = self.last_own_post() {
-            self.start_edit(id, window, cx);
-        }
+        self.edit_last(window, cx);
         true
     }
 
@@ -2782,9 +2804,7 @@ pub(crate) trait PostHost:
             .key_context(key)
             .on_action(
                 cx.listener(|this, _: &actions::EditLastMessage, window, cx| {
-                    if let Some(id) = this.last_own_post() {
-                        this.start_edit(id, window, cx);
-                    }
+                    this.edit_last(window, cx)
                 }),
             )
             .on_action(cx.listener(|this, _: &actions::UndoEdit, window, cx| {

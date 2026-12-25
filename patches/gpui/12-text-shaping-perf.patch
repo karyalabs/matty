@@ -48,7 +48,7 @@ index 0a6e8b8f7a1777386ef5c83346052875738ed10a..26c54bff9c914b50f4d351ca2139ad7b
 +                let ascii_single_line = text.is_ascii() && !text.contains('\n');
 +                let approx_width = f32::from(font_size) * (text.len() as f32);
 +                let clearly_overflows = ascii_single_line
-+                    && approx_width * 0.45 > f32::from(truncate_width) * 1.25;
++                    && approx_width * 0.25 > f32::from(truncate_width) * 1.25;
 +                if !clearly_overflows
 +                    && let Some(unclipped) = window
 +                        .text_system()

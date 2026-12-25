@@ -5,12 +5,16 @@
 
 import '../frb_generated.dart';
 import 'commands.dart';
+import 'groups.dart';
 import 'integrations.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 
 import 'rows.dart';
+import 'sections.dart';
+import 'suggestions.dart';
+import 'teams.dart';
 part 'account.freezed.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
@@ -103,21 +107,30 @@ Future<bool> forgetAccount({
   cache: cache,
 );
 
+/// A number for `open_account` or `open_demo`, to ask for right before. Of
+/// two that open at once, the one with the higher number stays.
+int nextOpening() => RustLib.instance.api.crateApiAccountNextOpening();
+
 /// Opens an account someone signed in to. What the phone has of it shows at
 /// once, then what the server says. `files` and `cache` are the app's folders
 /// for its data and for what it can load again. The stream ends when the
 /// account is signed out or another workspace opens. When `account` or what
 /// the phone has of it cannot be read, the user has to sign in again.
+/// `channel_words` are what `set_channel_words` answered, by channel.
 Stream<CoreEvent> openAccount({
+  required int opening,
   required String account,
   required String teamId,
   required String files,
   required String cache,
+  required Map<String, List<String>> channelWords,
 }) => RustLib.instance.api.crateApiAccountOpenAccount(
+  opening: opening,
   account: account,
   teamId: teamId,
   files: files,
   cache: cache,
+  channelWords: channelWords,
 );
 
 /// Ends the session here and on the server, and deletes what the phone has of

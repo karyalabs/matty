@@ -34,7 +34,7 @@ class const ChannelNotifyScreen(final ChannelRow channel, {super.key}) extends S
         ? null
         : (value) => rust.changeChannelNotify(channelId: row.id, change: to(value));
 
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Notifications'), bottom: const BarLine()),
       body: ListView(
         padding: const .symmetric(vertical: 16),
@@ -91,6 +91,18 @@ class const ChannelNotifyScreen(final ChannelRow channel, {super.key}) extends S
               value: notify?.followThreads ?? false,
               onChanged: change(NotifyChange.followThreads),
             ),
+          SettingRow(
+            LucideIcons.highlighter,
+            'Words to highlight here',
+            value: switch (core.about[row.id]?.words) {
+              null || [] => 'None',
+              final words => words.join(', '),
+            },
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => ChannelWordsScreen(row)),
+            ),
+          ),
           // Last, so that nothing moves when it comes or goes.
           if (threads && (notify?.level ?? notify?.usual) == .mentions)
             Setting(
@@ -99,6 +111,83 @@ class const ChannelNotifyScreen(final ChannelRow channel, {super.key}) extends S
               value: notify!.replies,
               onChanged: change(NotifyChange.replies),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Words that are marked in one channel's messages.
+class const ChannelWordsScreen(final ChannelRow channel, {super.key}) extends StatefulWidget {
+  @override
+  State<ChannelWordsScreen> createState() => _ChannelWordsScreenState();
+}
+
+class _ChannelWordsScreenState extends State<ChannelWordsScreen> {
+  final _word = TextEditingController();
+
+  @override
+  void dispose() {
+    _word.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final core = Core.of(context);
+    final id = widget.channel.id;
+    final words = core.about[id]?.words ?? const [];
+    void add() {
+      if (_word.text.trim().isEmpty) return;
+      core.setChannelWords(id, [...words, _word.text]);
+      _word.clear();
+    }
+
+    return Screen(
+      appBar: AppBar(
+        titleSpacing: 0,
+        title: const Text('Words to highlight'),
+        bottom: const BarLine(),
+      ),
+      body: ListView(
+        keyboardDismissBehavior: .onDrag,
+        padding: const .symmetric(vertical: 16),
+        children: [
+          const Padding(
+            padding: .symmetric(horizontal: 16),
+            child: Note(
+              'They stand out in messages here, on this phone only. They do not notify you: add a '
+              'keyword under You, Notifications for that.',
+            ),
+          ),
+          for (final word in words)
+            ListTile(
+              minTileHeight: 52,
+              contentPadding: const .only(left: 16, right: 4),
+              title: Text(word),
+              trailing: IconButton(
+                tooltip: 'Remove $word',
+                onPressed: () => core.setChannelWords(id, [
+                  for (final other in words)
+                    if (other != word) other,
+                ]),
+                icon: const Icon(LucideIcons.x, size: 20),
+              ),
+            ),
+          Padding(
+            padding: const .fromLTRB(16, 12, 16, 0),
+            child: LabeledField(
+              label: 'Add a word',
+              controller: _word,
+              action: .done,
+              onSubmitted: add,
+              end: IconButton(
+                tooltip: 'Add word',
+                onPressed: add,
+                icon: const Icon(LucideIcons.plus, size: 20),
+              ),
+            ),
+          ),
         ],
       ),
     );

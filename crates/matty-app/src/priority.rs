@@ -11,7 +11,9 @@ use gpui_kit::{
     AnyElement, App, Global, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
     div, prelude::FluentBuilder as _,
 };
+use matty_api::Gates;
 use matty_api::models::{PostMetadata, PostPriority};
+use matty_sync::acknowledgements::UNDO_WINDOW_MS;
 
 use crate::menu_commands;
 use crate::style::{self, TypeStyleExt as _, ghost_icon, glyph, id, metrics, one_line, row};
@@ -24,53 +26,13 @@ use crate::ui::{
     theme::UiTheme,
 };
 
-/// How long after acknowledging the server lets the user take it back, as
-/// the web app offers "Remove acknowledgement".
-pub const UNDO_WINDOW_MS: i64 = 5 * 60 * 1000;
-
 /// What the server allows, from its config and license (#220). An app
 /// global, so every view hides what the server has off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Features {
-    /// Important and Urgent labels (`PostPriority`).
-    pub labels: bool,
-    /// "Request acknowledgement" and the Acknowledge bar.
-    pub acks: bool,
-    /// "Send persistent notifications" on urgent posts.
-    pub persistent: bool,
-    /// ... for a guest, who needs `AllowPersistentNotificationsForGuests`
-    /// instead; see [`Features::for_user`].
-    pub persistent_guests: bool,
+    pub gates: Gates,
     /// Scheduled messages.
     pub scheduled: bool,
-    /// How often a persistent notification repeats, in minutes.
-    pub interval_minutes: u64,
-    /// How many times it repeats at most.
-    pub max_count: u64,
-    /// How many people one post may notify persistently
-    /// (`PersistentNotificationMaxRecipients`).
-    pub max_recipients: u64,
-    /// Ask before @all, @channel or @here notifies a big channel
-    /// (`EnableConfirmNotificationsToChannel`, #960).
-    pub confirm_channel_wide: bool,
-    /// Email notification settings (`SendEmailNotifications`, #970).
-    pub email: bool,
-    /// Email notifications can be batched (#999).
-    pub email_batching: bool,
-    /// Mobile push settings (`SendPushNotifications`, #970).
-    pub push: bool,
-    /// Automatic replies (`ExperimentalEnableAutomaticReplies`, #969).
-    pub automatic_replies: bool,
-    /// Multi-factor authentication can be set up
-    /// (`EnableMultifactorAuthentication`, #1049).
-    pub mfa: bool,
-    /// ... and must stay on (`EnforceMultifactorAuthentication`).
-    pub mfa_required: bool,
-    /// Personal access tokens (`EnableUserAccessTokens`).
-    pub access_tokens: bool,
-    /// Profiles say when someone was last online, and users may stop
-    /// sharing theirs (`EnableLastActiveTime`, #1052).
-    pub last_active: bool,
     /// The composer's emoji picker has a GIFs tab (`EnableGifPicker` with
     /// a `GiphySdkKey`, #958).
     pub gifs: bool,
@@ -78,22 +40,6 @@ pub struct Features {
     /// (`EnableIncomingWebhooks`) or custom slash commands
     /// (`EnableCommands`), #1071.
     pub integrations: bool,
-    /// Incoming webhooks are on (#1071).
-    pub incoming_webhooks: bool,
-    /// Outgoing webhooks are on (#1073).
-    pub outgoing_webhooks: bool,
-    /// Custom slash commands are on (#1071).
-    pub custom_commands: bool,
-    /// Bot accounts can be made (#1075).
-    pub bot_accounts: bool,
-    /// OAuth 2.0 applications can be made.
-    pub oauth_apps: bool,
-    /// Outgoing OAuth connections can be made (#1317).
-    pub outgoing_oauth_connections: bool,
-    /// Files can be shared by a public link (`EnablePublicLink`).
-    pub public_links: bool,
-    /// Security offers Deactivate account (`EnableUserDeactivation`).
-    pub deactivation: bool,
     /// Seconds after posting that the author may still edit
     /// (`PostEditTimeLimit`); `None` for no limit.
     pub edit_limit_secs: Option<u64>,
@@ -105,9 +51,6 @@ pub struct Features {
     /// How names show for an account that never chose
     /// (`TeammateNameDisplay`).
     pub names: Option<crate::settings::NameFormat>,
-    /// The server holds every account to `names`
-    /// (`LockTeammateNameDisplay`).
-    pub names_locked: bool,
     /// The server turned the emoji picker off (`EnableEmojiPicker`): no
     /// picker in the composers and no Add reaction, as in the web app.
     pub no_emoji_picker: bool,
@@ -115,56 +58,28 @@ pub struct Features {
     /// (`ExperimentalViewArchivedChannels`): Browse has no Archived list,
     /// as in the web app.
     pub no_archived_channels: bool,
-    /// How many different emoji a post can carry
-    /// (`UniqueEmojiReactionLimitPerPost`).
-    pub reaction_limit: Option<u64>,
-    /// Invite people takes email addresses (`EnableEmailInvitations`).
-    pub email_invites: bool,
-    /// Direct messages stay within a team (`RestrictDirectMessage`).
-    pub dms_within_team: bool,
-    /// What Change password asks of a new password.
-    pub password: matty_api::PasswordRules,
-    /// How long a revealed burn-on-read message lasts, in seconds, on a
-    /// server that has them.
-    pub burn_on_read: Option<u32>,
-    /// SVG files show as pictures (`EnableSVGs`).
-    pub svgs: bool,
-    /// People may make their own user groups (`EnableCustomGroups`).
-    pub custom_groups: bool,
-    /// People can be invited as guests (#1275).
-    pub guest_invites: bool,
     /// Join and leave messages are hidden for an account that never
     /// chose (`EnableJoinLeaveMessageByDefault` off). Off until the server
     /// says, so they show by default.
     pub join_leave_hidden_by_default: bool,
-    /// Unread channels gather in an Unreads section for an account that
-    /// never chose (`ExperimentalGroupUnreadChannels` is `default_on`).
-    pub unread_section_by_default: bool,
 }
 
 impl Global for Features {}
+
+impl std::ops::Deref for Features {
+    type Target = Gates;
+
+    fn deref(&self) -> &Gates {
+        &self.gates
+    }
+}
 
 impl Features {
     /// What `capabilities` allow.
     pub fn of(capabilities: &matty_api::ServerCapabilities) -> Self {
         Self {
-            labels: capabilities.post_priority,
-            acks: capabilities.post_acknowledgements,
-            persistent: capabilities.persistent_notifications,
-            persistent_guests: capabilities.persistent_notifications_for_guests,
+            gates: capabilities.gates,
             scheduled: capabilities.scheduled_posts,
-            interval_minutes: capabilities.persistent_notification_interval_minutes,
-            max_count: capabilities.persistent_notification_max_count,
-            max_recipients: capabilities.persistent_notification_max_recipients,
-            confirm_channel_wide: capabilities.confirm_notifications_to_channel,
-            email: capabilities.email_notifications,
-            email_batching: capabilities.email_batching,
-            push: capabilities.push_notifications,
-            automatic_replies: capabilities.automatic_replies,
-            mfa: capabilities.mfa,
-            mfa_required: capabilities.mfa_required,
-            access_tokens: capabilities.access_tokens,
-            last_active: capabilities.last_active_time,
             gifs: capabilities.giphy_key.is_some(),
             integrations: capabilities.incoming_webhooks
                 || capabilities.custom_commands
@@ -172,14 +87,6 @@ impl Features {
                 || capabilities.bot_accounts
                 || capabilities.oauth_apps
                 || capabilities.outgoing_oauth_connections,
-            incoming_webhooks: capabilities.incoming_webhooks,
-            outgoing_webhooks: capabilities.outgoing_webhooks,
-            custom_commands: capabilities.custom_commands,
-            bot_accounts: capabilities.bot_accounts,
-            oauth_apps: capabilities.oauth_apps,
-            outgoing_oauth_connections: capabilities.outgoing_oauth_connections,
-            public_links: capabilities.public_links,
-            deactivation: capabilities.user_deactivation,
             edit_limit_secs: capabilities.post_edit_time_limit,
             no_attachments: !capabilities.file_attachments,
             no_custom_status: !capabilities.custom_statuses,
@@ -187,19 +94,9 @@ impl Features {
                 .teammate_name_display
                 .as_deref()
                 .and_then(crate::settings::NameFormat::from_server),
-            names_locked: capabilities.teammate_name_display_locked,
             no_emoji_picker: !capabilities.emoji_picker,
             no_archived_channels: !capabilities.view_archived_channels,
-            reaction_limit: capabilities.reaction_limit,
-            email_invites: capabilities.email_invitations,
-            dms_within_team: capabilities.dms_within_team,
-            password: capabilities.password_rules,
-            burn_on_read: capabilities.burn_on_read,
-            svgs: capabilities.svgs,
-            custom_groups: capabilities.custom_groups,
-            guest_invites: capabilities.guest_invites,
             join_leave_hidden_by_default: !capabilities.join_leave_default,
-            unread_section_by_default: capabilities.unread_section_default,
         }
     }
 
@@ -207,7 +104,7 @@ impl Features {
     /// where the server allows guests to, as in the web app.
     pub fn for_user(mut self, guest: bool) -> Self {
         if guest {
-            self.persistent = self.persistent_guests;
+            self.gates.persistent = self.persistent_guests;
         }
         self
     }
@@ -215,39 +112,42 @@ impl Features {
     /// Everything on, for the preview fixtures.
     pub fn all() -> Self {
         Self {
-            labels: true,
-            acks: true,
-            persistent: true,
-            persistent_guests: true,
+            gates: Gates {
+                labels: true,
+                acks: true,
+                persistent: true,
+                persistent_guests: true,
+                persistent_interval_minutes: 5,
+                persistent_max_count: 6,
+                persistent_max_recipients: 5,
+                confirm_channel_wide: true,
+                email_notifications: true,
+                email_batching: true,
+                push_notifications: true,
+                automatic_replies: true,
+                mfa: true,
+                access_tokens: true,
+                last_active: true,
+                incoming_webhooks: true,
+                outgoing_webhooks: true,
+                custom_commands: true,
+                bot_accounts: true,
+                oauth_apps: true,
+                outgoing_oauth_connections: true,
+                // Preview has no server to make the link.
+                public_links: false,
+                deactivation: true,
+                email_invites: true,
+                burn_on_read: Some(600),
+                svgs: true,
+                custom_groups: true,
+                guest_invites: true,
+                ..Gates::default()
+            },
             scheduled: true,
-            interval_minutes: 5,
-            max_count: 6,
-            max_recipients: 5,
-            confirm_channel_wide: true,
-            email: true,
-            email_batching: true,
-            push: true,
-            automatic_replies: true,
-            mfa: true,
-            access_tokens: true,
-            last_active: true,
             // Preview has no GIPHY to ask.
             gifs: false,
             integrations: true,
-            incoming_webhooks: true,
-            outgoing_webhooks: true,
-            custom_commands: true,
-            bot_accounts: true,
-            oauth_apps: true,
-            outgoing_oauth_connections: true,
-            // Preview has no server to make the link.
-            public_links: false,
-            deactivation: true,
-            email_invites: true,
-            burn_on_read: Some(600),
-            svgs: true,
-            custom_groups: true,
-            guest_invites: true,
             ..Self::default()
         }
     }
@@ -473,30 +373,6 @@ pub fn label(shown: Option<&Shown>, cx: &App) -> Option<AnyElement> {
     )
 }
 
-/// The usernames `text` mentions with `@name`, lowercase, in order, once
-/// each (#1756). A trailing dot or colon is the sentence's, not the name's.
-pub fn mentioned_usernames(text: &str) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    // Code notifies nobody.
-    let text = matty_notify::mention::without_code(text);
-    let mut rest = text.as_ref();
-    while let Some(at) = rest.find('@') {
-        let before = rest[..at].chars().next_back();
-        rest = &rest[at + 1..];
-        if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
-            continue;
-        }
-        let end = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':')))
-            .unwrap_or(rest.len());
-        let name = rest[..end].trim_end_matches(['.', ':']).to_lowercase();
-        if !name.is_empty() && !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    names
-}
-
 /// What "Waiting on" says (#1756): up to three names, then how many more.
 fn waiting_text(names: &[SharedString]) -> SharedString {
     let shown: Vec<&str> = names.iter().take(3).map(|name| name.as_ref()).collect();
@@ -718,24 +594,6 @@ pub fn choice_tag(
 mod tests {
     use super::*;
 
-    #[test]
-    fn mentions_are_read_by_username() {
-        assert_eq!(
-            mentioned_usernames("@Ana and @raj.k, see a@b.c and @ana. Thanks @team-x."),
-            ["ana", "raj.k", "team-x"]
-        );
-        // Someone from a connected server, and a name before a colon.
-        assert_eq!(
-            mentioned_usernames("@ana:org: hello, @raj: too"),
-            ["ana:org", "raj"]
-        );
-    }
-
-    #[test]
-    fn a_name_in_code_mentions_nobody() {
-        let text = "run `@ada` for @raj\n```\n@grace\n```";
-        assert_eq!(mentioned_usernames(text), ["raj"]);
-    }
     use matty_api::models::PostAcknowledgement;
 
     #[test]
@@ -748,10 +606,8 @@ mod tests {
         let sent = urgent.to_api(Features::all()).unwrap();
         assert!(sent.is_urgent() && sent.requested_ack && sent.persistent_notifications);
         // Each gate off drops its part.
-        let labels_only = Features {
-            labels: true,
-            ..Features::default()
-        };
+        let mut labels_only = Features::default();
+        labels_only.gates.labels = true;
         let sent = urgent.to_api(labels_only).unwrap();
         assert!(sent.is_urgent() && !sent.requested_ack && !sent.persistent_notifications);
         assert_eq!(urgent.to_api(Features::default()), None);
@@ -804,17 +660,11 @@ mod tests {
 
     #[test]
     fn guests_send_persistent_notifications_only_where_allowed() {
-        let features = Features {
-            persistent: true,
-            persistent_guests: false,
-            ..Features::default()
-        };
+        let mut features = Features::default();
+        features.gates.persistent = true;
         assert!(features.for_user(false).persistent);
         assert!(!features.for_user(true).persistent);
-        let open = Features {
-            persistent_guests: true,
-            ..features
-        };
-        assert!(open.for_user(true).persistent);
+        features.gates.persistent_guests = true;
+        assert!(features.for_user(true).persistent);
     }
 }

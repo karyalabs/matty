@@ -18,6 +18,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use matty_sync::search_terms::{self, DatePreset, Naming, with_date};
+
 use crate::actions::{self, CloseRightPane};
 use crate::attachments::SendGate;
 use crate::channel::{
@@ -361,8 +363,12 @@ pub struct SearchModel {
     pub files: Vec<FoundFile>,
     pub query: SharedString,
     pub results: Vec<ListedPost>,
-    /// True while sync runs the query.
+    /// True until the server answers. `results` may already hold the
+    /// matches this computer has.
     pub searching: bool,
+    /// The results are only what this computer has: the server did not
+    /// answer, or there is none.
+    pub this_computer: bool,
     /// Another page of results may follow.
     pub more: bool,
     /// The next page is on its way.
@@ -419,9 +425,6 @@ fn step(at: Option<usize>, count: usize, down: bool) -> Option<usize> {
 
 /// At most this many suggestions show at once.
 const SUGGESTIONS: usize = 6;
-
-/// The date modifiers search takes, as the server reads them (#207).
-const DATE_MODIFIERS: [&str; 3] = ["on:", "before:", "after:"];
 
 /// A weekday's name in the user's language.
 pub(crate) fn weekday(day: jiff::civil::Weekday) -> SharedString {
@@ -524,124 +527,48 @@ impl SearchWith {
     }
 }
 
-/// A date preset under the search field (#1710).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DatePreset {
-    Today,
-    Week,
-    Month,
-}
-
-impl DatePreset {
-    const ALL: [Self; 3] = [Self::Today, Self::Week, Self::Month];
-
-    /// The term it adds, as the server reads it: `after:` leaves its own
-    /// day out, so a week that starts on Monday is after the Sunday. The
-    /// week starts `first` days after Sunday (#1752).
-    fn term(self, today: jiff::civil::Date, first: u8) -> Option<String> {
-        let day = |date: jiff::civil::Date| date.strftime("%Y-%m-%d").to_string();
-        Some(match self {
-            Self::Today => format!("on:{}", day(today)),
-            Self::Week => {
-                let since = (i64::from(today.weekday().to_sunday_zero_offset()) - i64::from(first))
-                    .rem_euclid(7);
-                let back = since + 1;
-                format!(
-                    "after:{}",
-                    day(today.checked_sub(jiff::Span::new().days(back)).ok()?)
-                )
-            }
-            Self::Month => format!("after:{}", day(today.first_of_month().yesterday().ok()?)),
-        })
+/// What a date preset under the search field says (#1710).
+fn preset_label(preset: DatePreset) -> SharedString {
+    match preset {
+        DatePreset::Today => t!("pane-today"),
+        DatePreset::Week => t!("pane-search-this-week"),
+        DatePreset::Month => t!("pane-search-this-month"),
     }
-
-    fn label(self) -> SharedString {
-        match self {
-            Self::Today => t!("pane-today"),
-            Self::Week => t!("pane-search-this-week"),
-            Self::Month => t!("pane-search-this-month"),
-        }
-    }
-}
-
-/// `query` with its date terms swapped for `term`, so a preset replaces
-/// the date it had rather than stacking a second one.
-fn with_date(query: &str, term: &str) -> String {
-    query
-        .split_whitespace()
-        .filter(|word| {
-            !DATE_MODIFIERS
-                .iter()
-                .any(|modifier| word.starts_with(modifier))
-        })
-        .chain(std::iter::once(term))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// The suggestions for `query`'s last word when it starts with `from:` or
 /// `in:` (#129), or a date modifier (#207).
 fn suggestions(query: &str, hints: &SearchHints) -> Vec<Suggestion> {
-    if query.ends_with(char::is_whitespace) {
+    let Some(typed) = search_terms::typed(query) else {
         return Vec::new();
-    }
-    let word = query.rsplit(char::is_whitespace).next().unwrap_or("");
-    if let Some(today) = hints.today
-        && let Some((prefix, typed)) = DATE_MODIFIERS
-            .iter()
-            .find_map(|prefix| Some((*prefix, word.strip_prefix(prefix)?)))
-    {
-        return date_suggestions(prefix, typed, today);
-    }
+    };
     // `-from:` and `-in:` leave a person or a channel out, and suggest the
     // same names.
-    let (minus, word) = match word.strip_prefix('-') {
-        Some(rest) => ("-", rest),
-        None => ("", word),
+    let (mark, options): (_, Vec<_>) = match typed.naming {
+        Naming::Day => {
+            return hints.today.map_or_else(Vec::new, |today| {
+                date_suggestions(typed.term, typed.name, today)
+            });
+        }
+        Naming::Person => {
+            let people = hints.people.iter();
+            let people = people.map(|(handle, shown, id)| (handle, shown, Some(id)));
+            ('@', people.collect())
+        }
+        Naming::Channel => {
+            let channels = hints.channels.iter();
+            let channels = channels.map(|(handle, shown)| (handle, shown, None));
+            ('~', channels.collect())
+        }
     };
-    let (prefix, typed, options): (_, _, Vec<_>) = if let Some(typed) = word.strip_prefix("from:") {
-        (
-            "from:",
-            typed.trim_start_matches('@'),
-            hints
-                .people
-                .iter()
-                .map(|(handle, shown, id)| (handle, shown, Some(id)))
-                .collect(),
-        )
-    } else if let Some(typed) = word.strip_prefix("in:") {
-        (
-            "in:",
-            typed.trim_start_matches(['~', '#']),
-            hints
-                .channels
-                .iter()
-                .map(|(handle, shown)| (handle, shown, None))
-                .collect(),
-        )
-    } else {
-        return Vec::new();
-    };
-    let typed = typed.to_lowercase();
     options
         .into_iter()
-        .filter(|(handle, shown, _)| {
-            handle.to_lowercase().starts_with(&typed)
-                || shown
-                    .to_lowercase()
-                    .split_whitespace()
-                    .any(|part| part.starts_with(&typed))
-        })
-        .filter(|(handle, _, _)| handle.as_ref() != typed)
+        .filter(|(handle, shown, _)| typed.suggests(handle, shown).is_some())
         .take(SUGGESTIONS)
         .map(|(handle, shown, user_id)| Suggestion {
-            insert: format!("{minus}{prefix}{handle}").into(),
+            insert: format!("{}{handle}", typed.term).into(),
             label: shown.clone(),
-            detail: if prefix == "from:" {
-                format!("@{handle}").into()
-            } else {
-                format!("~{handle}").into()
-            },
+            detail: format!("{mark}{handle}").into(),
             user_id: user_id.cloned(),
         })
         .collect()
@@ -650,12 +577,8 @@ fn suggestions(query: &str, hints: &SearchHints) -> Vec<Suggestion> {
 /// The name typed after `from:` in `query`'s last word, which the server
 /// can suggest more people for than Matty has seen.
 fn typed_author(query: &str) -> Option<&str> {
-    if query.ends_with(char::is_whitespace) {
-        return None;
-    }
-    let word = query.rsplit(char::is_whitespace).next()?;
-    let word = word.strip_prefix('-').unwrap_or(word);
-    Some(word.strip_prefix("from:")?.trim_start_matches('@'))
+    let typed = search_terms::typed(query)?;
+    (typed.naming == Naming::Person).then_some(typed.name)
 }
 
 /// Search results to save as a file (#1868): the query, how many the
@@ -926,6 +849,8 @@ pub enum RightPaneEvent {
     /// The thread transcript reached its oldest loaded reply under `root`;
     /// sync pages in the replies before it (#122).
     LoadOlderReplies(SharedString),
+    /// The user asked again for the thread under `root`, which did not load.
+    RetryThread(SharedString),
     /// "Open in new window" on the thread under `root` (#222).
     PopOut(SharedString),
     /// "Open in new window" on Saved messages, Recent mentions, pinned
@@ -1285,8 +1210,11 @@ pub struct RightPaneView {
     /// The root of the thread whose files show in place of its
     /// conversation (#1723).
     thread_files: Option<SharedString>,
-    /// The saved, pinned or mentions listing has yet to come from sync.
+    /// The saved, pinned or mentions listing has yet to come from sync, or
+    /// a thread asked for again.
     loading: bool,
+    /// The root of the thread that did not load, while the pane is empty.
+    failed_thread: Option<SharedString>,
     /// The reply box takes the caret once the thread is on screen: a thread
     /// opened to reply arrives from sync after the pane opens.
     focus_reply: bool,
@@ -1360,6 +1288,11 @@ pub struct RightPaneView {
     clock_cache: std::cell::RefCell<Option<ClockCacheEntry>>,
     /// Virtualized list states for listings, files, and channel info.
     listing_state: std::cell::RefCell<(ListingKey, gpui_kit::ListState)>,
+    /// The posts of the listing last drawn, and where to put them back at
+    /// the next draw: the posts from the top one on, and how far the top one
+    /// was scrolled.
+    listing_ids: std::cell::RefCell<Vec<SharedString>>,
+    listing_place: std::cell::RefCell<Option<(Vec<SharedString>, gpui_kit::Pixels)>>,
     files_state: std::cell::RefCell<(FilesKey, gpui_kit::ListState)>,
     info_state: std::cell::RefCell<(InfoKey, gpui_kit::ListState)>,
     /// The command palette's Insert a date.
@@ -1482,8 +1415,11 @@ impl PostHost for RightPaneView {
         if rows == 0 {
             return;
         }
-        self.selection = Some(if rows > THREAD_HEAD { rows - 1 } else { 0 });
+        let newest = if rows > THREAD_HEAD { rows - 1 } else { 0 };
+        self.selection = Some(newest);
         window.focus(&self.list_focus, cx);
+        self.list
+            .update(cx, |list, cx| list.scroll_to_item(newest, cx));
         self.notify_posts(cx);
     }
 
@@ -1961,9 +1897,14 @@ impl RightPaneView {
         cx.subscribe(
             &between,
             |this: &mut Self, _, event: &crate::search_between::SearchBetweenEvent, cx| {
-                let terms = crate::search_between::between_terms(event.from, event.to);
-                let query = with_date(&this.between_query, &terms);
-                cx.emit(RightPaneEvent::Search(query.into()));
+                let day = |day: crate::ui::calendar::CalendarDate| day.to_string().parse().ok();
+                let terms = day(event.from)
+                    .zip(day(event.to))
+                    .and_then(|(from, to)| search_terms::between(from, to));
+                if let Some(terms) = terms {
+                    let query = with_date(&this.between_query, &terms);
+                    cx.emit(RightPaneEvent::Search(query.into()));
+                }
             },
         )
         .detach();
@@ -2084,6 +2025,7 @@ impl RightPaneView {
             back: None,
             thread_files: None,
             loading: false,
+            failed_thread: None,
             focus_reply: false,
             reply_with: None,
             saved_in: None,
@@ -2120,6 +2062,8 @@ impl RightPaneView {
                 ("", None),
                 gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(500.)),
             )),
+            listing_ids: Default::default(),
+            listing_place: Default::default(),
             files_state: std::cell::RefCell::new((
                 (false, None, None),
                 gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(500.)),
@@ -2322,6 +2266,14 @@ impl RightPaneView {
             Some(PostStatus::Ephemeral) => PostEvent::DismissEphemeral(id),
             _ => PostEvent::Discard(id),
         }));
+    }
+
+    pub(crate) fn is_offline(&self) -> bool {
+        self.offline
+    }
+
+    pub(crate) fn is_away(&self) -> bool {
+        self.away
     }
 
     /// The banner went to or from "You're offline" (#163).
@@ -2559,6 +2511,16 @@ impl RightPaneView {
         });
     }
 
+    /// The thread under `root` did not load and there is nothing of it to
+    /// show: says so, with Retry.
+    pub fn thread_failed(&mut self, root: SharedString, cx: &mut Context<Self>) {
+        if self.content.is_none() {
+            self.loading = false;
+            self.failed_thread = Some(root);
+            self.notify_posts(cx);
+        }
+    }
+
     /// Marks the listing on screen as still loading, so an empty one reads
     /// "Loading…" rather than its empty state.
     pub fn set_loading(&mut self, loading: bool, cx: &mut Context<Self>) {
@@ -2586,12 +2548,25 @@ impl RightPaneView {
     }
 
     /// Shows a search: the field takes the query and focus, the listing the
-    /// results. Sync calls this again when results arrive.
+    /// results. Sync calls this again when results arrive: this computer's
+    /// first, then the server's in their place.
     pub fn set_search(&mut self, model: SearchModel, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = model.query.is_empty() || model.searching;
+        let starts = model.searching && model.results.is_empty();
+        let focus = model.query.is_empty() || starts;
+        let same = matches!(
+            &self.content,
+            Some(RightPaneContent::Search(shown)) if shown.query == model.query
+        );
+        *self.listing_place.borrow_mut() = None;
+        if same && !starts {
+            self.keep_listing_place();
+        }
         // A new search starts on its messages, or on its files when only
         // files matched.
-        if model.searching {
+        if starts {
+            // From the top, even where it finds what the last one did.
+            self.listing_state.borrow_mut().0 = ("", None);
+            self.listing_ids.borrow_mut().clear();
             self.search_files_tab = false;
             self.search_channel = None;
             self.search_with = SearchWith::remembered(cx);
@@ -2599,15 +2574,52 @@ impl RightPaneView {
         } else if model.results.is_empty() && !model.files.is_empty() {
             self.search_files_tab = true;
         }
-        self.search.update(cx, |input, cx| {
-            if input.value() != model.query {
-                input.set_value(model.query.clone(), window, cx);
-            }
-        });
+        // Results leave alone what the user has typed since.
+        if starts || !same {
+            self.search.update(cx, |input, cx| {
+                if input.value() != model.query {
+                    input.set_value(model.query.clone(), window, cx);
+                }
+            });
+        }
         self.set_content(Some(RightPaneContent::Search(model)), cx);
         if focus {
             self.search.focus_soon(window, cx);
         }
+    }
+
+    /// Results for the search the pane shows, or for the one Back returns to
+    /// from a thread opened from it.
+    pub fn answer_search(
+        &mut self,
+        model: SearchModel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match (&self.content, &mut self.back) {
+            (Some(RightPaneContent::Search(shown)), _) => {
+                if shown.query == model.query {
+                    self.set_search(model, window, cx);
+                }
+            }
+            (_, Some((_, RightPaneContent::Search(kept)))) if kept.query == model.query => {
+                *kept = model;
+                self.keep_listing_place();
+            }
+            _ => {}
+        }
+    }
+
+    /// Results that take the place of others leave the post at the top of
+    /// the pane where it is, unless that is the first one.
+    fn keep_listing_place(&self) {
+        let top = self.listing_state.borrow().1.logical_scroll_top();
+        if top.item_ix == 0 && top.offset_in_item <= px(0.) {
+            return;
+        }
+        let ids = self.listing_ids.borrow();
+        let from_top = ids.get(top.item_ix..).unwrap_or_default();
+        *self.listing_place.borrow_mut() = Some((from_top.to_vec(), top.offset_in_item));
     }
 
     /// Types `text` into the search field, caret at its end, and focuses
@@ -2626,6 +2638,7 @@ impl RightPaneView {
         if let Some(RightPaneContent::Search(model)) = self.content.as_mut() {
             model.query = query.clone();
             model.searching = true;
+            model.results.clear();
             cx.notify();
         }
         cx.emit(RightPaneEvent::Search(query));
@@ -2647,6 +2660,7 @@ impl RightPaneView {
     /// Replaces what the pane shows and resets the transcript to its end.
     pub fn set_content(&mut self, content: Option<RightPaneContent>, cx: &mut Context<Self>) {
         self.loading = false;
+        self.failed_thread = None;
         // The link the pointer was on may go with what the pane showed.
         crate::link_status::clear(&self.link_status, cx);
         // Back stays while the thread opened from a listing loads and
@@ -3513,7 +3527,10 @@ impl RightPaneView {
     pub fn set_profiles(&mut self, profiles: Vec<UserProfile>, cx: &mut Context<Self>) {
         if self.profiles != profiles {
             self.profiles = profiles.clone();
-            self.notify_posts(cx);
+            // An empty pane shows nobody, so the window isn't drawn for it.
+            if self.content.is_some() {
+                self.notify_posts(cx);
+            }
         }
         self.mutate_info(|channel| channel.profiles = profiles, cx);
     }
@@ -4230,6 +4247,34 @@ impl RightPaneView {
         )
     }
 
+    /// The thread under `root` did not load.
+    fn thread_failure(root: SharedString, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let retry = outline_sm("right-pane.thread.retry", t!("pane-older-retry")).on_click(
+            cx.listener(move |this, _, _, cx| {
+                this.failed_thread = None;
+                this.loading = true;
+                cx.emit(RightPaneEvent::RetryThread(root.clone()));
+                this.notify_posts(cx);
+            }),
+        );
+        let retry = div()
+            .debug_selector(|| "right-pane.thread.retry".into())
+            .child(retry);
+        div()
+            .fill_h()
+            .centered()
+            .child(
+                style::empty_state(
+                    LucideIcon::MessageSquareReply,
+                    t!("pane-thread-failed"),
+                    t!("pane-thread-failed-detail"),
+                    cx,
+                )
+                .content(gpuicn::empty::EmptyContent::new().child(retry)),
+            )
+            .into_any_element()
+    }
+
     /// The search's message results: a count, then the listing.
     fn search_messages(
         &self,
@@ -4271,20 +4316,27 @@ impl RightPaneView {
             .iter()
             .filter(|item| model.muted.contains(&item.channel_id))
             .count();
+        // Offline, the server's answer may never come.
+        let this_computer = model.this_computer || (model.searching && self.offline);
+        let searching = model.searching && !this_computer;
         body.when(
             !model.results.is_empty() && model.files.is_empty(),
             |body| {
-                let count = one_line(t!(
-                    "pane-search-count",
-                    count = shown.len(),
-                    query = model.query.to_string(),
-                ));
+                let query = model.query.to_string();
+                let count = one_line(if searching {
+                    t!("pane-searching", query = query)
+                } else {
+                    t!("pane-search-count", count = shown.len(), query = query)
+                });
                 body.child(
                     style::row(&theme, 2.)
                         .px(theme.space(4.))
                         .pt(theme.space(2.))
                         .flex_wrap()
                         .justify_between()
+                        .when(searching, |row| {
+                            row.debug_selector(|| "right-pane.search.searching".into())
+                        })
                         .child(count.muted(&theme))
                         .when(!shown.is_empty(), |row| {
                             row.child(Self::export_buttons(model, &shown, cx))
@@ -4292,6 +4344,21 @@ impl RightPaneView {
                 )
             },
         )
+        .when(!model.results.is_empty() && this_computer, |body| {
+            body.child(
+                style::row(&theme, 1.5)
+                    .px(theme.space(4.))
+                    .pt(theme.space(1.))
+                    .debug_selector(|| "right-pane.search.this-computer".into())
+                    .child(muted_icon(LucideIcon::WifiOff, 14., &theme))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .muted(&theme)
+                            .child(t!("pane-search-this-computer")),
+                    ),
+            )
+        })
         .when(self.filters_open && in_muted > 0, |body| {
             body.child(
                 style::row(&theme, 2.)
@@ -4336,6 +4403,12 @@ impl RightPaneView {
                     LucideIcon::BellOff,
                     t!("pane-search-all-muted"),
                     t!("pane-search-all-muted-detail"),
+                )
+            } else if model.this_computer {
+                (
+                    LucideIcon::SearchX,
+                    t!("pane-search-nothing-here"),
+                    t!("pane-search-nothing-here-detail"),
                 )
             } else {
                 (
@@ -5168,6 +5241,20 @@ impl RightPaneView {
         let total = items.len() + usize::from(more.is_some());
         let listing_key: ListingKey = (id, items.first().map(|item| item.post.id.clone()));
         let list = list_for(&self.listing_state, listing_key, total);
+        if let Some((ids, offset)) = self.listing_place.take() {
+            let place = ids.iter().enumerate().find_map(|(ix, id)| {
+                let item_ix = items.iter().position(|item| item.post.id == *id)?;
+                let offset_in_item = if ix == 0 { offset } else { px(0.) };
+                Some(gpui_kit::ListOffset {
+                    item_ix,
+                    offset_in_item,
+                })
+            });
+            if let Some(place) = place {
+                list.scroll_to(place);
+            }
+        }
+        *self.listing_ids.borrow_mut() = items.iter().map(|item| item.post.id.clone()).collect();
         let items = items.to_vec();
         let pad_y = theme.space(2.);
         let rows = cx.processor(move |this, index, _, cx| {
@@ -5388,7 +5475,7 @@ impl RightPaneView {
                 cx,
             )
             .into_any_element()
-        } else if model.searching {
+        } else if model.searching && model.results.is_empty() && !self.offline {
             waiting_note(
                 t!("pane-searching", query = model.query.to_string()),
                 &theme,
@@ -5869,8 +5956,11 @@ impl RightPaneView {
                         .size(ButtonSize::Sm)
                         // The date in use shows a tick as well as its fill (#2169).
                         .when(on, |chip| chip.child(date_tick(&theme)))
-                        .label(preset.label())
-                        .aria_label(t!("pane-search-date", date = preset.label().to_string()))
+                        .label(preset_label(preset))
+                        .aria_label(t!(
+                            "pane-search-date",
+                            date = preset_label(preset).to_string()
+                        ))
                         .on_click(sends(RightPaneEvent::Search(run.clone().into()), cx)),
                 )
             }))
@@ -7451,12 +7541,15 @@ impl Render for RightPaneView {
             ))
             .key_context(actions::RIGHT_PANE)
             .track_focus(&self.focus)
-            // Escape closes find in the thread before the pane.
+            // Escape closes find in the thread, or leaves a picked reply for
+            // the reply box, before it closes the pane.
             .on_action(cx.listener(|this, _: &CloseRightPane, window, cx| {
                 if this.picking.is_some() {
                     this.stop_picking(window, cx);
                 } else if this.find.is_some() {
                     this.close_find(window, cx);
+                } else if this.selection.is_some() && this.list_focus.is_focused(window) {
+                    this.select_row(None, window, cx);
                 } else {
                     cx.emit(RightPaneEvent::Close)
                 }
@@ -7729,9 +7822,18 @@ impl Render for RightPaneView {
                 root.child(self.chromed_header(window, t!("pane-thread"), None, cx))
                     .child(style::centered_empty(LucideIcon::WifiOff, title, text, cx))
             }
-            None => root
-                .child(self.chromed_header(window, t!("pane-thread"), None, cx))
-                .child(Self::empty(cx)),
+            None => {
+                let theme = UiTheme::read(cx).clone();
+                let body = if self.loading {
+                    loading_note(&theme)
+                } else if let Some(failed) = self.failed_thread.clone() {
+                    Self::thread_failure(failed, cx)
+                } else {
+                    Self::empty(cx).into_any_element()
+                };
+                root.child(self.chromed_header(window, t!("pane-thread"), None, cx))
+                    .child(body)
+            }
         }
     }
 }
@@ -7864,7 +7966,7 @@ fn without_muted(
 /// A mention list name from a channel's name (#1751): lowercase
 /// letters, digits and dashes, as Settings takes them.
 fn list_name(channel: &str) -> String {
-    let mut name = crate::user_groups::handle_for(&channel.replace(['.', '_'], "-"));
+    let mut name = matty_sync::groups::handle_for(&channel.replace(['.', '_'], "-"));
     name.truncate(22);
     match name.trim_end_matches('-') {
         "" => "people".to_string(), // i18n-ignore
@@ -8231,44 +8333,6 @@ mod tests {
     use crate::attachments::UploadSource;
     use gpui_kit::{TestAppContext, VisualTestContext};
 
-    #[test]
-    fn a_date_preset_replaces_the_date_already_in_the_query() {
-        let today = jiff::civil::date(2026, 12, 10); // a Thursday
-        assert_eq!(
-            DatePreset::Today.term(today, 1).as_deref(),
-            Some("on:2026-12-10")
-        );
-        assert_eq!(
-            DatePreset::Week.term(today, 1).as_deref(),
-            Some("after:2026-12-06")
-        );
-        assert_eq!(
-            DatePreset::Week.term(today, 0).as_deref(),
-            Some("after:2026-12-05")
-        );
-        assert_eq!(
-            DatePreset::Week
-                .term(jiff::civil::date(2026, 12, 6), 1)
-                .as_deref(),
-            Some("after:2026-11-29")
-        );
-        assert_eq!(
-            DatePreset::Month.term(today, 1).as_deref(),
-            Some("after:2026-11-30")
-        );
-        let monday = jiff::civil::date(2026, 12, 7);
-        assert_eq!(
-            DatePreset::Week.term(monday, 1).as_deref(),
-            Some("after:2026-12-06")
-        );
-        assert_eq!(
-            with_date(
-                "deploy before:2026-01-01 from:ada on:2025-05-05",
-                "on:2026-12-10"
-            ),
-            "deploy from:ada on:2026-12-10"
-        );
-    }
     use crate::channel::queued;
 
     #[test]
@@ -8634,6 +8698,118 @@ mod tests {
         );
     }
 
+    /// A search for "lunch" that found `results`.
+    fn found(results: &[&str], searching: bool, this_computer: bool) -> SearchModel {
+        SearchModel {
+            files: Vec::new(),
+            query: "lunch".into(),
+            results: results.iter().map(|id| listed("town", id)).collect(),
+            searching,
+            this_computer,
+            more: false,
+            loading_more: false,
+            all_teams: None,
+            muted: Default::default(),
+            channel_names: Default::default(),
+            channel_handles: Default::default(),
+        }
+    }
+
+    /// #2118: the server's results take the place of this computer's under
+    /// the reader: the post at the top of the pane, the filters and what was
+    /// typed since stay. A new search starts over.
+    #[gpui_kit::test]
+    fn the_servers_results_come_in_without_moving_the_reader(cx: &mut TestAppContext) {
+        let (view, _, cx) = pane(cx);
+        cx.simulate_resize(gpui_kit::size(px(400.), px(300.)));
+        let set = |model: SearchModel, cx: &mut VisualTestContext| {
+            view.update_in(cx, |pane, window, cx| pane.set_search(model, window, cx));
+            draw(cx);
+        };
+        let top = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |pane, _| {
+                let top = pane.listing_state.borrow().1.logical_scroll_top();
+                let id = pane.listing_ids.borrow().get(top.item_ix).cloned();
+                (id.unwrap_or_default().to_string(), top.offset_in_item)
+            })
+        };
+        let cached = ["p8", "p7", "p6", "p5", "p4", "p3", "p2", "p1"];
+        set(found(&[], true, false), cx);
+        set(found(&cached, true, false), cx);
+        assert!(cx.debug_bounds("right-pane.search.searching").is_some());
+        assert!(
+            cx.debug_bounds("right-pane.search.this-computer").is_none(),
+            "the server is still to answer"
+        );
+        view.update_in(cx, |pane, window, cx| {
+            pane.filters_open = true;
+            pane.search
+                .update(cx, |input, cx| input.set_value("lunch today", window, cx));
+            let list = pane.listing_state.borrow().1.clone();
+            list.scroll_to(gpui_kit::ListOffset {
+                item_ix: 3,
+                offset_in_item: px(5.),
+            });
+        });
+        draw(cx);
+        assert_eq!(top(cx), ("p5".into(), px(5.)));
+        // Two the server alone had, and one it does not count.
+        let served = [
+            "p9", "p8", "p7", "p6b", "p6", "p5", "p4", "p2", "p1", "p0", "o9", "o8",
+        ];
+        set(found(&served, false, false), cx);
+        assert_eq!(top(cx), ("p5".into(), px(5.)));
+        assert!(cx.debug_bounds("right-pane.search.searching").is_none());
+        view.read_with(cx, |pane, cx| {
+            assert!(pane.filters_open);
+            assert_eq!(pane.search.read(cx).value(), "lunch today");
+        });
+        // The same search again is a new one, from its top.
+        set(found(&[], true, false), cx);
+        set(found(&served[..9], true, false), cx);
+        assert_eq!(top(cx), ("p9".into(), px(0.)));
+        // A reader at the top stays there, on the newest.
+        set(found(&cached, true, false), cx);
+        set(found(&served, false, false), cx);
+        assert_eq!(top(cx), ("p9".into(), px(0.)));
+    }
+
+    /// #2118: matches from this computer alone say so, also while offline
+    /// before the server's silence is certain, and a search opened from
+    /// Back has the answer that came meanwhile.
+    #[gpui_kit::test]
+    fn results_from_this_computer_alone_say_so(cx: &mut TestAppContext) {
+        let (view, _, cx) = pane(cx);
+        let note = "right-pane.search.this-computer";
+        let set = |model: SearchModel, cx: &mut VisualTestContext| {
+            view.update_in(cx, |pane, window, cx| pane.answer_search(model, window, cx));
+            draw(cx);
+        };
+        view.update_in(cx, |pane, window, cx| {
+            pane.set_search(found(&[], true, false), window, cx)
+        });
+        set(found(&["p1"], false, true), cx);
+        assert!(cx.debug_bounds(note).is_some());
+        set(found(&["p1"], true, false), cx);
+        assert!(cx.debug_bounds(note).is_none());
+        view.update(cx, |pane, cx| pane.set_offline(true, cx));
+        draw(cx);
+        assert!(cx.debug_bounds(note).is_some());
+
+        view.update_in(cx, |pane, window, cx| {
+            pane.open_listed_thread("root".into(), cx);
+            pane.set_thread(thread(0..2, false, false), cx);
+            pane.answer_search(found(&["p2", "p1"], false, false), window, cx);
+            pane.go_back(cx);
+        });
+        view.read_with(cx, |pane, _| {
+            let Some(RightPaneContent::Search(model)) = pane.content() else {
+                panic!("back to the search");
+            };
+            assert!(!model.searching && model.results.len() == 2);
+        });
+    }
+
     /// A thread too short to fill the pane sits at its bottom, its last
     /// reply right above the reply box, from the first frame; a long one
     /// opens at its newest reply, as before.
@@ -8712,6 +8888,9 @@ mod tests {
     fn a_thread_post_can_be_reacted_to_from_its_hover_toolbar(cx: &mut TestAppContext) {
         let (view, _, cx) = pane(cx);
         show(&view, thread(0..2, false, false), cx);
+        let listed =
+            |pane: &RightPaneView, cx: &gpui_kit::App| pane.picker.read(cx).visible_count();
+        assert_eq!(view.read_with(cx, listed), 0, "filled as it opens");
         let row = cx.debug_bounds("thread.r1").expect("the reply is drawn");
         cx.simulate_mouse_move(row.center(), None, Default::default());
         draw(cx);
@@ -8720,6 +8899,7 @@ mod tests {
             .expect("hovering shows the add-reaction button");
         cx.simulate_click(react.center(), Default::default());
         assert!(view.read_with(cx, |pane, _| pane.picker_open));
+        assert!(view.read_with(cx, listed) > 1_000, "every emoji");
     }
 
     /// The thread's avatar and name open the author's profile card, as in
@@ -8933,6 +9113,33 @@ mod tests {
             *events.borrow(),
             [RightPaneEvent::LoadOlderReplies("root".into())]
         );
+    }
+
+    /// A thread that did not load says so and is asked for again.
+    #[gpui_kit::test]
+    fn a_thread_that_did_not_load_offers_retry(cx: &mut TestAppContext) {
+        let (view, events, cx) = pane(cx);
+        view.update(cx, |pane, cx| {
+            pane.set_content(None, cx);
+            pane.thread_failed("root".into(), cx);
+        });
+        draw(cx);
+        let retry = |cx: &mut VisualTestContext| cx.debug_bounds("right-pane.thread.retry");
+        let button = retry(cx).expect("Retry shows");
+        cx.simulate_click(button.center(), Default::default());
+        draw(cx);
+        assert_eq!(
+            *events.borrow(),
+            [RightPaneEvent::RetryThread("root".into())]
+        );
+        assert!(retry(cx).is_none(), "it is loading");
+
+        view.update(cx, |pane, cx| {
+            pane.set_thread(thread(0..2, false, false), cx)
+        });
+        view.update(cx, |pane, cx| pane.thread_failed("root".into(), cx));
+        draw(cx);
+        assert!(retry(cx).is_none(), "the thread on screen stays");
     }
 
     /// #122, with S1's measurement: a 500-reply thread opens on its newest

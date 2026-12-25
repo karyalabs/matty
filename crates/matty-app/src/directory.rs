@@ -1610,19 +1610,6 @@ pub struct AddMembersView {
 
 impl EventEmitter<AddMembersEvent> for AddMembersView {}
 
-/// The addresses in a comma or space separated list that look like email
-/// addresses.
-fn email_list(text: &str) -> Vec<String> {
-    text.split(|c: char| c == ',' || c == ';' || c.is_whitespace())
-        .map(str::trim)
-        .filter(|part| {
-            part.split_once('@')
-                .is_some_and(|(user, host)| !user.is_empty() && host.contains('.'))
-        })
-        .map(str::to_owned)
-        .collect()
-}
-
 /// A pasted list of people such as `@ada, @grace bob` (#1862): the ids of
 /// the `profiles` it names, in the list's order, and the names nobody
 /// matches. A search is a list only when it names two or more people by
@@ -2441,6 +2428,8 @@ impl Render for AddMembersView {
     }
 }
 
+pub use matty_sync::invites::{InviteLink, email_list, invite_link};
+
 /// A team the user may join (#745).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinableTeam {
@@ -2491,53 +2480,6 @@ pub fn team_handle(display_name: &str) -> String {
     }
     handle.truncate(64);
     handle.trim_end_matches('-').to_owned()
-}
-
-/// What an invite link the user pasted names.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InviteLink {
-    /// An invite for this server: its `id`.
-    Invite(String),
-    /// A link to another server, by host.
-    OtherServer(String),
-    /// Not an invite link.
-    Invalid,
-}
-
-/// Reads a pasted invite link, such as
-/// `https://chat.example.com/signup_user_complete/?id=…`, against the
-/// shown server's address and its `SiteURL`, which it makes such links with.
-/// A bare invite id is taken as it is.
-pub fn invite_link(text: &str, server: &str, site_url: Option<&str>) -> InviteLink {
-    let text = text.trim();
-    let bare = |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric());
-    if bare(text) {
-        return InviteLink::Invite(text.to_owned());
-    }
-    let Ok(link) = url::Url::parse(text) else {
-        return InviteLink::Invalid;
-    };
-    let id = link.query_pairs().find(|(key, _)| key == "id");
-    let Some((_, id)) = id.filter(|(_, id)| bare(id)) else {
-        return InviteLink::Invalid;
-    };
-    // The host, and the port when it isn't the scheme's usual one.
-    let place = |url: &url::Url| {
-        let host = url.host_str()?.to_owned();
-        Some(
-            url.port()
-                .map_or(host.clone(), |port| format!("{host}:{port}")),
-        )
-    };
-    let host = place(&link).unwrap_or_default();
-    let of = |address: &str| url::Url::parse(address).ok().as_ref().and_then(place);
-    let is_link = |address: String| address.eq_ignore_ascii_case(&host);
-    let is_here = of(server).is_none_or(is_link) || site_url.and_then(of).is_some_and(is_link);
-    if is_here {
-        InviteLink::Invite(id.into_owned())
-    } else {
-        InviteLink::OtherServer(host)
-    }
 }
 
 /// The Join a team dialog body (#745): the server's open teams with
@@ -2975,14 +2917,6 @@ mod tests {
         assert_eq!(BrowseKind::of_id(BrowseKind::Stale.id()), BrowseKind::Stale);
     }
 
-    #[test]
-    fn email_invites_take_only_addresses() {
-        assert_eq!(
-            super::email_list("ada@example.com, sam@example.org;bad, @x.y lena@host"),
-            ["ada@example.com", "sam@example.org"]
-        );
-    }
-
     use matty_api::channel_handle;
 
     #[test]
@@ -3010,38 +2944,6 @@ mod tests {
         assert_eq!(t!("add-members-add", count = 1), "Add 1 person");
         assert_eq!(t!("add-members-add", count = 3), "Add 3 people");
         assert_eq!(t!("browse-members", count = 1), "1 member");
-    }
-
-    #[test]
-    fn invite_links_name_their_invite_on_this_server() {
-        use super::{InviteLink, invite_link};
-        let server = "https://chat.example.com";
-        assert_eq!(
-            invite_link(
-                "https://chat.example.com/signup_user_complete/?id=abc123XYZ",
-                server,
-                None
-            ),
-            InviteLink::Invite("abc123XYZ".into())
-        );
-        assert_eq!(
-            invite_link("  abc123  ", server, None),
-            InviteLink::Invite("abc123".into()),
-            "a bare invite id works too"
-        );
-        assert_eq!(
-            invite_link(
-                "https://other.example.org/signup_user_complete/?id=abc",
-                server,
-                None
-            ),
-            InviteLink::OtherServer("other.example.org".into())
-        );
-        assert_eq!(
-            invite_link("https://chat.example.com/town-square", server, None),
-            InviteLink::Invalid
-        );
-        assert_eq!(invite_link("not a link", server, None), InviteLink::Invalid);
     }
 
     #[test]
@@ -3130,31 +3032,5 @@ mod tests {
         cx.simulate_click(button.center(), Default::default());
         cx.run_until_parked();
         assert_eq!(*asked.borrow(), 1);
-    }
-
-    #[test]
-    fn an_invite_link_on_another_port_is_for_another_server() {
-        use super::{InviteLink, invite_link};
-        let id = |host: &str| format!("{host}/signup_user_complete/?id=abc123");
-        let here = "https://chat.example.com:8443";
-        assert_eq!(
-            invite_link(&id("https://chat.example.com:9443"), here, None),
-            InviteLink::OtherServer("chat.example.com:9443".into())
-        );
-        assert_eq!(
-            invite_link(&id("https://chat.example.com"), here, None),
-            InviteLink::OtherServer("chat.example.com".into())
-        );
-        assert_eq!(
-            invite_link(&id(here), here, None),
-            InviteLink::Invite("abc123".into())
-        );
-        // The usual port, written out or not, and with or without https.
-        for link in ["https://chat.example.com:443", "http://chat.example.com"] {
-            assert_eq!(
-                invite_link(&id(link), "https://chat.example.com", None),
-                InviteLink::Invite("abc123".into())
-            );
-        }
     }
 }

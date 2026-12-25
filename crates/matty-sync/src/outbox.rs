@@ -1,7 +1,7 @@
 //! Sending posts through the outbox (#38, PLAN §6.5).
 
 use matty_api::models::Post;
-use matty_api::{ApiError, Client, NewPost};
+use matty_api::{ApiError, Client, NewPost, PostsQuery};
 use matty_store::outbox::{self, Outgoing};
 use matty_store::sidebar::{self, NewPost as Counted};
 use matty_store::{StoreError, posts};
@@ -10,6 +10,19 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::engine::Dirty;
 use crate::load::Loaded;
+
+/// An id for a send made at `now`, moved on past the ids of sends made in the
+/// same millisecond.
+pub(crate) fn pending_id(conn: &Connection, me: &str, now: i64) -> Result<String, StoreError> {
+    let mut at = now;
+    loop {
+        let id = format!("{me}:{at}");
+        if outbox::get(conn, &id)?.is_none() {
+            return Ok(id);
+        }
+        at += 1;
+    }
+}
 
 /// Queues a send and writes its optimistic row, just after the channel's
 /// newest post so it shows at the bottom.
@@ -84,13 +97,9 @@ pub(crate) fn confirm(
             )?;
         }
     }
-    dirty.channels.insert(post.channel_id.clone());
     dirty.outbox.insert(post.channel_id.clone());
-    crate::events::touch_channel(conn, &post.channel_id, dirty)?;
-    if !post.root_id.is_empty() {
-        dirty.threads.insert(post.root_id.clone());
-    }
-    Ok(())
+    crate::events::touch_posts(post, dirty);
+    crate::events::touch_channel(conn, &post.channel_id, dirty)
 }
 
 /// Marks a send failed; its row and text stay for a retry.
@@ -133,10 +142,64 @@ pub(crate) fn touch(outgoing: &Outgoing, dirty: &mut Dirty) {
     }
 }
 
+/// What tells whether an earlier try of a send reached the server.
+pub(crate) struct Earlier {
+    pub(crate) user_id: String,
+    /// The oldest the post can be, on the server's clock.
+    pub(crate) since: i64,
+    /// Posts that are other sends, though the text may be the same.
+    pub(crate) not: Vec<String>,
+}
+
+impl Earlier {
+    /// The post an earlier try made. The server forgets a send's own id soon
+    /// after it answers, and channel fetches don't carry it, so the post is
+    /// known by its author, thread, text and files.
+    async fn post(&self, client: &Client, sent: &Outgoing) -> Result<Option<Post>, ApiError> {
+        let query = PostsQuery::since(self.since);
+        let page = client.channel_posts(&sent.channel_id, &query).await?;
+        Ok(page
+            .posts
+            .into_values()
+            .filter(|post| {
+                post.user_id == self.user_id
+                    && post.create_at >= self.since
+                    && post.delete_at == 0
+                    && post.root_id == sent.root_id
+                    && post.message == sent.message
+                    && post.file_ids == sent.file_ids
+                    && !self.not.contains(&post.id)
+            })
+            .min_by_key(|post| post.create_at))
+    }
+}
+
 /// Sends one queued post: first its offline files, one by one, each
 /// reported as it lands so a retry skips it (#194), then the post with
 /// every file id.
-pub(crate) async fn send(client: Client, mut outgoing: Outgoing, results: UnboundedSender<Loaded>) {
+pub(crate) async fn send(
+    client: Client,
+    mut outgoing: Outgoing,
+    earlier: Option<Earlier>,
+    results: UnboundedSender<Loaded>,
+) {
+    if let Some(earlier) = earlier {
+        match earlier.post(&client, &outgoing).await {
+            Ok(Some(post)) => {
+                let _ = results.send(Loaded::Sent {
+                    pending_post_id: outgoing.pending_post_id,
+                    post: Box::new(post),
+                });
+                return;
+            }
+            Err(error) if transient(&error) => {
+                let _ = results.send(NotSent::by_server(&error).of(outgoing.pending_post_id));
+                return;
+            }
+            // Not there, or the server doesn't let the user look.
+            Ok(None) | Err(_) => {}
+        }
+    }
     for path in std::mem::take(&mut outgoing.local_files) {
         match upload_local(&client, &outgoing, &path).await {
             Ok(file_id) => {
@@ -216,32 +279,16 @@ impl NotSent {
     }
 }
 
-/// Reads and uploads one file attached while offline. A file no longer on
+/// Uploads one file attached while offline. A file no longer on
 /// disk, or one the server refuses, fails the send for the user to see;
 /// a network or server failure is transient.
 async fn upload_local(client: &Client, outgoing: &Outgoing, path: &str) -> Result<String, NotSent> {
     let file_name = local_file_name(path);
-    let unreadable = format!("Matty couldn't read {file_name}.");
-    let read = {
-        let path = path.to_owned();
-        tokio::task::spawn_blocking(move || std::fs::read(path)).await
-    };
-    let bytes = match read {
-        Ok(Ok(bytes)) => bytes,
-        Ok(Err(error)) => {
-            tracing::warn!(%error, "could not read a file to upload");
-            return Err(NotSent::here(unreadable, false));
-        }
-        Err(error) => {
-            tracing::error!(%error, "reading a file to upload stopped");
-            return Err(NotSent::here(unreadable, true));
-        }
-    };
     let upload = matty_api::Upload {
         channel_id: outgoing.channel_id.clone(),
         client_id: format!("{}:{path}", outgoing.pending_post_id),
-        file_name,
-        bytes,
+        file_name: file_name.clone(),
+        contents: matty_api::Contents::Path(path.into()),
     };
     let progress: matty_api::Progress = std::sync::Arc::new(|_, _| {});
     match client.upload_file(upload, progress).await {
@@ -252,6 +299,13 @@ async fn upload_local(client: &Client, outgoing: &Outgoing, path: &str) -> Resul
                 false,
             )),
         },
+        Err(ApiError::Unreadable(error)) => {
+            tracing::warn!(%error, "could not read a file to upload");
+            Err(NotSent::here(
+                format!("Matty couldn't read {file_name}."),
+                false,
+            ))
+        }
         Err(error) => Err(NotSent::by_server(&error)),
     }
 }
@@ -325,9 +379,12 @@ pub(crate) async fn upload(
     let state = match client.upload_file(upload, progress).await {
         Ok(uploaded) => match uploaded.file_infos.into_iter().next() {
             Some(file) => UploadState::Done { file_id: file.id },
-            None => UploadState::Failed("the server kept no file".into()),
+            None => UploadState::Failed("The server didn't keep the file.".into()),
         },
-        Err(error) => UploadState::Failed(error.to_string()),
+        Err(error) => {
+            tracing::warn!(%error, "an upload failed");
+            UploadState::Failed(error.user_reason())
+        }
     };
     let _ = results.send(Loaded::Upload { upload_id, state });
 }
@@ -408,7 +465,7 @@ mod tests {
         let mut dirty = Dirty::default();
         confirm(store.conn(), "me:1", &server_post(), Some(ME), &mut dirty).unwrap();
         assert!(dirty.teams.iter().eq(["t"]) && !dirty.all_teams);
-        assert!(dirty.unreads);
+        assert!(dirty.unreads && dirty.channels.contains("c") && dirty.outbox.contains("c"));
     }
 
     /// A reply confirmed before its event still moves the root's reply

@@ -5,6 +5,7 @@ import 'core.dart';
 import 'dates.dart';
 import 'message.dart';
 import 'parts.dart';
+import 'priority.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
 
@@ -20,22 +21,50 @@ enum const _Filter(final String label, final String none) {
   };
 }
 
-/// Mentions and threads, newest first. Its end asks for [older] ones.
-class const ActivityList(final List<ActivityRow> rows, {super.key, final bool older = false})
+/// Mentions and threads, newest first, with [more] at the end while there are
+/// older ones.
+class const ActivityList(final List<ActivityRow> rows, {super.key, final MoreRow? more})
     extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListView.separated(
-    itemCount: rows.length + (older ? 1 : 0),
+    itemCount: rows.length + (more == null ? 0 : 1),
     separatorBuilder: (_, _) => const Divider(),
-    itemBuilder: (context, index) => index < rows.length
-        ? ActivityTile(rows[index])
-        : MoreRow(
-            key: ValueKey(rows.length),
-            failed: Core.of(context).olderThreadsFailed,
-            onMore: rust.loadOlderThreads,
-          ),
+    itemBuilder: (context, index) => index < rows.length ? ActivityTile(rows[index]) : more,
   );
 }
+
+/// Asks for older threads, while there are any.
+MoreRow? olderThreads(MattyCore core) => core.olderThreads
+    ? MoreRow(
+        key: ValueKey(core.activity.where((row) => row.inThread).length),
+        failed: core.olderThreadsFailed,
+        onMore: rust.loadOlderThreads,
+      )
+    : null;
+
+/// Asks for older mentions, while there are any. Not every message found is
+/// listed, so its key is the moment they end.
+MoreRow? _olderMentions(MattyCore core) => switch (core.mentionsFrom) {
+  null => null,
+  final from => MoreRow(
+    key: ValueKey(from),
+    failed: core.olderMentionsFailed,
+    onMore: rust.loadOlderMentions,
+  ),
+};
+
+/// Asks for both.
+MoreRow? _olderOfAll(MattyCore core) => switch (core.allFrom) {
+  null => null,
+  final from => MoreRow(
+    key: ValueKey(from),
+    failed: core.olderThreadsFailed || core.olderMentionsFailed,
+    onMore: () {
+      if (core.olderThreads) rust.loadOlderThreads();
+      if (core.mentionsFrom != null) rust.loadOlderMentions();
+    },
+  ),
+};
 
 /// Mentions of the user, and the threads they follow.
 class const ActivityTab({super.key}) extends StatefulWidget {
@@ -53,8 +82,19 @@ class _ActivityTabState extends State<ActivityTab> {
     // There is nothing to narrow without threads.
     final threads = core.me?.display.threads ?? true;
     final filter = threads ? _filter : _Filter.mentions;
-    final rows = core.activity.where(filter.shows).toList();
-    return Scaffold(
+    // Until both are loaded further back, a row from before that would have
+    // others come above it.
+    final from = filter == .all ? core.allFrom ?? 0 : 0;
+    final rows = [
+      for (final row in core.activity)
+        if (filter.shows(row) && row.at >= from) row,
+    ];
+    final more = switch (filter) {
+      .all => _olderOfAll(core),
+      .mentions => _olderMentions(core),
+      .threads => olderThreads(core),
+    };
+    return Screen(
       appBar: AppBar(title: Text('Activity', style: text.headlineMedium)),
       body: Column(
         children: [
@@ -69,13 +109,13 @@ class _ActivityTabState extends State<ActivityTab> {
             ),
           const Divider(),
           Expanded(
-            child: rows.isEmpty
+            child: rows.isEmpty && more == null
                 ? EmptyNote(filter.none)
                 : ActivityList(
                     rows,
                     // Each filter starts at its own top.
                     key: ValueKey(filter),
-                    older: filter != .mentions && core.olderThreads,
+                    more: more,
                   ),
           ),
         ],
@@ -108,7 +148,7 @@ class const ActivityTile(final ActivityRow row, {super.key}) extends StatelessWi
     final quiet = text.bodySmall!.copyWith(color: colors.onSurfaceVariant);
     return Semantics(
       button: true,
-      hint: row.unread ? 'Unread' : null,
+      label: row.unread ? 'Unread' : null,
       child: InkWell(
         onTap: () => openConversation(
           context,
@@ -125,7 +165,7 @@ class const ActivityTile(final ActivityRow row, {super.key}) extends StatelessWi
             crossAxisAlignment: .start,
             spacing: 12,
             children: [
-              Avatar(userId: row.userId, name: row.author, size: 40),
+              Avatar(userId: row.userId, name: row.author, webhook: row.webhook, size: 40),
               Expanded(
                 child: Column(
                   crossAxisAlignment: .start,
@@ -136,8 +176,13 @@ class const ActivityTile(final ActivityRow row, {super.key}) extends StatelessWi
                       spacing: 8,
                       children: [
                         Expanded(
-                          child: Text(
-                            _what,
+                          child: Text.rich(
+                            TextSpan(
+                              children: [
+                                if (row.bot) BotTag.span,
+                                TextSpan(text: _what),
+                              ],
+                            ),
                             maxLines: 2,
                             overflow: .ellipsis,
                             style: text.labelLarge!.copyWith(
@@ -153,6 +198,9 @@ class const ActivityTile(final ActivityRow row, {super.key}) extends StatelessWi
                         ),
                       ],
                     ),
+                    if (row.autoReply) const AutoReplyTag(),
+                    if (row.priority case SendPriority(:final level, :final ack))
+                      PriorityTag(level, ack: ack),
                     if (row.spans.isEmpty)
                       Text('Attachment', style: text.bodyLarge)
                     else

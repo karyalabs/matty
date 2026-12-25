@@ -290,7 +290,7 @@ async fn run(
                     channel_id: channel_id.clone(),
                     client_id: "bookmark".into(),
                     file_name,
-                    bytes: bytes.to_vec(),
+                    contents: matty_api::Contents::Bytes(bytes.to_vec()),
                 };
                 let file = client
                     .upload_bookmark_file(upload, Arc::new(|_, _| {}))

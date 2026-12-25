@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use web_time::Instant;
@@ -21,8 +22,8 @@ use matty_api::models::{
 };
 use matty_api::{AccessToken, ApiError, Client, ProbeError, ServerCapabilities, SignedIn};
 use matty_sync::{
-    ChangeSet, Command, CommandError, Connection, ImageSize, Listing, Outgoing, Picture, Request,
-    SidebarChannel, SidebarSection, SyncHandle, TeamWithUnreads, UploadState,
+    Answered, ChangeSet, Command, CommandError, Connection, ImageSize, Listing, Outgoing, Picture,
+    Request, SidebarChannel, SidebarSection, SyncHandle, TeamWithUnreads, UploadState,
 };
 
 use crate::about::ServerAbout;
@@ -44,7 +45,9 @@ use crate::profile::{AdminRole, AuthorTag, UserProfile};
 use crate::remote_images::RemoteImages;
 use crate::right_pane::{FoundFile, ListedPost, SearchHints, SearchModel, ThreadModel};
 use crate::settings::{self, NameFormat, SavedAccount, Settings};
-use crate::sidebar::{Category, CategoryKind, ChannelKind, ChannelRow, DEFAULT_CHANNEL, Presence};
+use crate::sidebar::{
+    Category, CategoryKind, ChannelKind, ChannelRow, DEFAULT_CHANNEL, Presence, Sorting,
+};
 use crate::team_members::TeamPerson;
 use crate::team_settings::TeamSettings;
 use crate::teams::TeamRights;
@@ -339,6 +342,9 @@ struct View {
     ready: Option<String>,
     /// The search on screen and its results once they come.
     search: Option<(String, Option<Arc<[ServerPost]>>)>,
+    /// Which search that is, and who found the results it has.
+    search_id: u64,
+    search_by: Option<Answered>,
     /// The search's last page asked for, whether another may follow, and
     /// whether it is on its way.
     search_page: (u32, bool, bool),
@@ -642,6 +648,8 @@ pub struct Update {
     pub own_status: Option<(Option<StatusLine>, Vec<StatusLine>)>,
     /// The open thread, for the right pane.
     pub thread: Option<ThreadModel>,
+    /// The open thread did not load and nothing of it is cached: its root.
+    pub thread_failed: Option<SharedString>,
     /// The shown team's followed threads, for the Threads view (#124).
     pub threads: Option<ThreadsModel>,
     /// A link's preview for the composer, or `None` when it has none
@@ -807,10 +815,7 @@ impl Arrival {
                 message: post.message.clone(),
                 preview: notification_preview(&post.message, post.file_ids.len()),
                 system: post.kind.starts_with("system_") && !added(post, me),
-                from_webhook: post
-                    .props
-                    .get("from_webhook")
-                    .is_some_and(|value| value.as_str() == Some("true")),
+                from_webhook: matty_sync::authors::from_webhook(post),
                 from_bot: post.props.get("from_bot").is_some_and(truthy),
                 silent: post
                     .props
@@ -835,7 +840,7 @@ impl Arrival {
                 post.kind.as_str(),
                 "system_join_channel" | "system_add_to_channel"
             ) && !added(post, me),
-            auto_reply: post.kind == "system_auto_responder"
+            auto_reply: post.kind == matty_sync::authors::AUTO_REPLY
                 || post.props.contains_key(crate::dnd::AUTO_REPLY_PROP)
                 || post.props.get("from_auto_responder").is_some_and(truthy),
         }
@@ -2824,6 +2829,11 @@ impl Live {
         let Some(team_id) = self.team.clone() else {
             return;
         };
+        // The windows share sync, which answers them all: no two searches
+        // have the same number.
+        static SEARCHES: AtomicU64 = AtomicU64::new(1);
+        self.view.search_id = SEARCHES.fetch_add(1, Ordering::Relaxed);
+        self.view.search_by = None;
         self.view.search = Some((terms.to_owned(), None));
         self.view.search_page = (0, false, false);
         self.view.search_files = Arc::from(Vec::new());
@@ -2832,11 +2842,13 @@ impl Live {
 
     fn ask_search(&self, team_id: String, terms: &str, page: u32) {
         self.send(Command::Search {
+            id: self.view.search_id,
             team_id,
             terms: terms.to_owned(),
             time_zone_offset: self.zone.to_offset(Timestamp::now()).seconds(),
             page,
             all_teams: self.view.search_all_teams,
+            cached_first: true,
         });
     }
 
@@ -2943,6 +2955,7 @@ impl Live {
         self.show_listing(Listing::Mentions {
             team_id,
             terms: self.prefs.keys.search_terms(),
+            page: 0,
         });
     }
 
@@ -3522,6 +3535,15 @@ impl Live {
         }
     }
 
+    /// Asks again for the open thread, whose first load failed.
+    pub fn retry_thread(&self, root_id: &str) {
+        if self.open_thread_root() == Some(root_id) {
+            self.send(Command::OpenThread {
+                root_id: root_id.to_owned(),
+            });
+        }
+    }
+
     /// The thread pane reached its oldest loaded reply (#122).
     pub fn load_older_replies(&self, root_id: &str) {
         if self.open_thread_root() == Some(root_id) {
@@ -3568,7 +3590,7 @@ impl Live {
     /// The shown team's followed threads as the Threads view lists them;
     /// a thread whose root is not cached yet waits for it.
     fn threads_model(&self) -> ThreadsModel {
-        let Some((threads, roots, more, failed)) = &self.view.thread_list else {
+        let Some((threads, roots, more, failed, answered)) = &self.view.thread_list else {
             return ThreadsModel::default();
         };
         let viewer = self.viewer(&self.prefs.keys);
@@ -3586,7 +3608,7 @@ impl Live {
             .collect();
         ThreadsModel {
             threads: rows,
-            loading: false,
+            loading: !answered,
             more: *more,
             failed: *failed,
         }
@@ -3804,7 +3826,8 @@ impl Live {
         let mut model = SearchModel {
             files,
             query: terms.clone().into(),
-            searching: posts.is_none(),
+            searching: posts.is_none() || self.view.search_by == Some(Answered::CacheFirst),
+            this_computer: self.view.search_by == Some(Answered::Cache),
             more: self.view.search_page.1,
             loading_more: self.view.search_page.2,
             all_teams: self.search_scope(),
@@ -4056,12 +4079,12 @@ impl Live {
     /// the name the sidebar shows; or as the user placed them (`manual`).
     fn sorted<'a>(&self, section: &'a SidebarSection) -> Vec<&'a SidebarChannel> {
         let mut channels: Vec<&SidebarChannel> = section.channels.iter().collect();
-        match effective_sorting(section) {
-            "recent" => channels.sort_by_key(|channel| Reverse(channel.active_at)),
-            "alpha" => {
+        match Sorting::of(section) {
+            Sorting::Recent => channels.sort_by_key(|channel| Reverse(channel.active_at)),
+            Sorting::Alphabetical => {
                 channels.sort_by_cached_key(|channel| self.sidebar_name(channel).to_lowercase())
             }
-            _ => {}
+            Sorting::Manual => {}
         }
         channels
     }
@@ -4762,7 +4785,7 @@ impl Live {
                 self.my_groups = groups
                     .iter()
                     .filter(|group| {
-                        mine.contains(&group.id) && !group.name.is_empty() && group.delete_at == 0
+                        mine.contains(&group.id) && matty_sync::groups::is_mentionable(group)
                     })
                     .map(|group| group.name.clone())
                     .collect();
@@ -4831,7 +4854,7 @@ impl Live {
                     update.upload = Some((upload_id.as_str().into(), status));
                 }
             }
-            ChangeSet::Suggested { term, users } => {
+            ChangeSet::Suggested { term, users, .. } => {
                 update.suggested = Some((term.clone(), self.active_profiles(users)));
             }
             ChangeSet::Draft {
@@ -4848,12 +4871,15 @@ impl Live {
                 update.draft = Some((key, draft.clone()));
             }
             ChangeSet::Search {
-                terms,
+                id,
+                by,
+                terms: _,
                 page,
                 posts,
                 more,
                 files,
                 archived,
+                ..
             } => {
                 // Results from an archived channel open it to read, as
                 // Browse's do (#965).
@@ -4861,8 +4887,8 @@ impl Live {
                     self.archived
                         .insert(channel.id.clone(), archived_row(channel));
                 }
-                if let Some((asked, results)) = self.view.search.as_mut()
-                    && asked == terms
+                if let Some((_, results)) = self.view.search.as_mut()
+                    && *id == self.view.search_id
                     && *page == self.view.search_page.0
                 {
                     *results = Some(match (results.take(), page) {
@@ -4878,6 +4904,7 @@ impl Live {
                             .collect(),
                         _ => posts.clone(),
                     });
+                    self.view.search_by = Some(*by);
                     self.view.search_page = (*page, *more, false);
                     if *page == 0 {
                         self.view.search_files = files.clone();
@@ -4954,12 +4981,18 @@ impl Live {
                     update.listing = self.listing_content();
                 }
             }
-            ChangeSet::Failed(failure) if failure.action() == Some("search") => {
-                // Shown as no results rather than searching forever; a
-                // later page that failed keeps what came before.
-                if let Some((_, results)) = self.view.search.as_mut() {
+            ChangeSet::SearchFailed { id, .. } => {
+                // This computer's matches stay, or none, rather than
+                // searching forever; a later page that failed keeps what
+                // came before.
+                if let Some((_, results)) = self.view.search.as_mut()
+                    && *id == self.view.search_id
+                {
                     if results.is_none() {
                         *results = Some(Arc::from(Vec::new()));
+                    }
+                    if self.view.search_by != Some(Answered::Server) {
+                        self.view.search_by = Some(Answered::Cache);
                     }
                     self.view.search_page = (self.view.search_page.0, false, false);
                     update.search = self.search_model();
@@ -5069,6 +5102,22 @@ impl Live {
             }) if RefusedIn::of(action).is_none() => {
                 update.refused = offline::refused(action, error);
                 match *action {
+                    // Everyone else is in; whoever is not is known by name
+                    // from the dialog that offered them.
+                    "add members" => {
+                        let known = target.split(',').map(|id| self.users.get(id));
+                        if let Some(people) = known.collect::<Option<Vec<_>>>() {
+                            let names: Vec<_> = people
+                                .into_iter()
+                                .map(|user| transcript::display_name_as(user, self.names))
+                                .collect();
+                            update.refused = Some(t!(
+                                "refused-add-members",
+                                names = transcript::name_list(&names),
+                                reason = error.as_str()
+                            ));
+                        }
+                    }
                     "join channel" => update.join_failed = Some(target.clone().into()),
                     // Such as an address another channel has: the sidebar,
                     // header and Rename dialog go back to what the server
@@ -5450,6 +5499,9 @@ impl Live {
                         update.thread_typing = Some(self.thread_typing_names());
                     }
                     update.thread = self.thread_model();
+                    if *failed && posts.is_empty() {
+                        update.thread_failed = Some(root_id.clone().into());
+                    }
                 }
             }
             ChangeSet::ReplyRoots { channel_id, roots } => {
@@ -5463,9 +5515,11 @@ impl Live {
                 roots,
                 more,
                 failed,
+                answered,
                 ..
             } if self.team.as_ref() == Some(team_id) => {
-                self.view.thread_list = Some((threads.clone(), roots.clone(), *more, *failed));
+                self.view.thread_list =
+                    Some((threads.clone(), roots.clone(), *more, *failed, *answered));
                 let seen = self.view.seen_thread.take();
                 if self.line_new_replies(seen.as_deref()) {
                     update.thread = self.thread_model();
@@ -5990,7 +6044,7 @@ impl Live {
                     Category::new(section.id.clone(), section.display_name.clone(), rows);
                 category.collapsed = section.collapsed;
                 category.kind = CategoryKind::from_server(&section.kind);
-                category.sorting = crate::sidebar::Sorting::from_server(effective_sorting(section));
+                category.sorting = Sorting::of(section);
                 category.muted = section.muted;
                 category
             })
@@ -6155,7 +6209,7 @@ pub async fn check_server(url: String) -> Result<(ServerCapabilities, Option<Arc
                     content_type,
                     ..
                 }) => image_format(&bytes, content_type.as_deref().unwrap_or_default())
-                    .map(|format| Arc::new(Image::from_bytes(format, bytes))),
+                    .map(|format| Arc::new(Image::from_bytes(format, bytes.into()))),
                 _ => None,
             },
             None => None,
@@ -6242,10 +6296,12 @@ pub async fn sign_in_with_desktop_token(
 
 /// A team's followed threads and their cached root posts, as sync sent
 /// them, then whether more are on the server and whether the last page of
-/// them failed (#122).
+/// them failed (#122), and whether the server has answered since the
+/// connection came up.
 type ThreadList = (
     Arc<[matty_sync::ThreadSummary]>,
     Arc<[ServerPost]>,
+    bool,
     bool,
     bool,
 );
@@ -6529,17 +6585,6 @@ fn sign_in_error(url: &str, with: SignInWith, error: &ApiError) -> SignInFailure
     SignInFailure::Message(message.into())
 }
 
-/// The sorting a category's channels follow. The server's default (an
-/// empty `sorting`) reads as the web app reads it: newest first for direct
-/// messages, A to Z for every other category.
-fn effective_sorting(section: &SidebarSection) -> &str {
-    match section.sorting.as_str() {
-        "" if section.kind == "direct_messages" => "recent",
-        "" => "alpha",
-        sorting => sorting,
-    }
-}
-
 /// An archived channel's row, to open it and read from Browse or search.
 fn archived_row(channel: &Channel) -> ChannelRow {
     let kind = if channel.kind == "P" {
@@ -6703,7 +6748,7 @@ pub(crate) mod tests {
             ChangeSet::Roles(roles.into())
         }
 
-        pub(super) fn stats(channel_id: &str, members: i64, pinned: i64) -> ChangeSet {
+        pub(crate) fn stats(channel_id: &str, members: i64, pinned: i64) -> ChangeSet {
             ChangeSet::Stats(Arc::new(ChannelStats {
                 channel_id: channel_id.into(),
                 member_count: members,
@@ -6712,15 +6757,18 @@ pub(crate) mod tests {
             }))
         }
 
-        /// A page of what a search found, with no files.
-        pub(super) fn search(
-            terms: &str,
+        /// A page of what the server found for the search on screen in
+        /// `live`, with no files.
+        pub(crate) fn search(
+            live: &Live,
             page: u32,
             posts: impl Into<Arc<[ServerPost]>>,
             more: bool,
         ) -> ChangeSet {
             ChangeSet::Search {
-                terms: terms.into(),
+                id: live.view.search_id,
+                by: Answered::Server,
+                terms: String::new(),
                 page,
                 posts: posts.into(),
                 more,
@@ -6734,7 +6782,7 @@ pub(crate) mod tests {
             ChangeSet::Image {
                 file_id: file_id.into(),
                 size,
-                bytes: Arc::from(bytes),
+                bytes: bytes.to_vec().into(),
                 content_type: "image/png".into(),
             }
         }
@@ -7619,11 +7667,11 @@ pub(crate) mod tests {
             let categories = live.categories(&[section]);
             assert_eq!(
                 categories[0].sorting,
-                crate::sidebar::Sorting::from_server(if sorting.is_empty() {
-                    "recent"
-                } else {
-                    sorting
-                })
+                match sorting {
+                    "alpha" => Sorting::Alphabetical,
+                    "manual" => Sorting::Manual,
+                    _ => Sorting::Recent,
+                }
             );
             categories[0]
                 .rows
@@ -7879,6 +7927,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn only_groups_that_can_be_mentioned_are_mention_keys() {
+        let mut live = live();
+        let group = |name: &str, allow_reference: bool| matty_api::models::Group {
+            id: name.into(),
+            name: name.into(),
+            allow_reference,
+            ..Default::default()
+        };
+        live.apply(&ChangeSet::Groups {
+            groups: vec![group("design-team", true), group("payroll", false)].into(),
+            mine: vec!["design-team".to_owned(), "payroll".to_owned()].into(),
+        });
+        assert_eq!(live.prefs.keys.groups, ["design-team"]);
+    }
+
+    #[test]
     fn an_arriving_post_notifies_with_the_users_keywords() {
         let mut live = live();
         let me = User {
@@ -8045,6 +8109,36 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn a_refusal_to_add_people_names_them() {
+        let mut live = live();
+        let user = |id: &str, name: &str| User {
+            id: id.into(),
+            username: id.into(),
+            first_name: name.into(),
+            ..User::default()
+        };
+        live.apply(&change::users([user("ada", "Ada"), user("sam", "Sam")]));
+        live.set_names(NameFormat::NicknameFullName);
+        let mut refused = |ids| {
+            live.apply(&change::refused(
+                "add members",
+                ids,
+                "They're not on the team.",
+            ))
+            .refused
+            .unwrap()
+        };
+        assert_eq!(
+            refused("ada,sam"),
+            "Couldn't add Ada and Sam. They're not on the team."
+        );
+        assert_eq!(
+            refused("ada,gone"),
+            "Couldn't add the members. They're not on the team."
+        );
+    }
+
     /// The view shows an edit, a pin or a delete at once; a refusal puts
     /// back the row sync holds.
     #[test]
@@ -8142,7 +8236,13 @@ pub(crate) mod tests {
 
         live.apply(&change::unreads(&["t1"]));
         live.search("lunch");
-        let update = live.apply(&refused("search"));
+        let failed = |id| ChangeSet::SearchFailed {
+            id,
+            error: matty_sync::CommandError::Offline { action: "search" },
+        };
+        let id = live.view.search_id;
+        assert_eq!(live.apply(&failed(id - 1)).search, None, "an earlier one");
+        let update = live.apply(&failed(id));
         let search = update.search.expect("the search stops");
         assert!(!search.searching && search.results.is_empty());
         assert_eq!(update.offline_refused, None, "the pane says it");
@@ -8605,6 +8705,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_thread_that_did_not_load_can_be_asked_for_again() {
+        let mut live = live();
+        live.open_thread("root");
+        let nothing = |failed| ChangeSet::Thread {
+            root_id: "root".into(),
+            posts: Arc::from(vec![]),
+            older: false,
+            failed,
+        };
+        assert_eq!(live.apply(&nothing(false)).thread_failed, None);
+        let failed = live.apply(&nothing(true)).thread_failed;
+        assert_eq!(failed.as_deref(), Some("root"));
+        live.sent.borrow_mut().clear();
+        live.retry_thread("root");
+        assert!(matches!(
+            &live.sent.borrow()[..],
+            [Command::OpenThread { root_id }] if root_id == "root"
+        ));
+    }
+
+    #[test]
     fn turning_link_previews_off_drops_the_cards_in_place() {
         let mut live = live();
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
@@ -8660,6 +8781,7 @@ pub(crate) mod tests {
             newest: Arc::from(vec![]),
             more: true,
             failed: false,
+            answered: true,
         };
         assert_eq!(live.apply(&list("t2")).threads, None, "another team");
         let model = live.apply(&list("t1")).threads.unwrap();
@@ -9895,6 +10017,8 @@ pub(crate) mod tests {
         );
         let first = live
             .apply(&ChangeSet::Search {
+                id: live.view.search_id,
+                by: Answered::Server,
                 terms: "lunch".into(),
                 page: 0,
                 posts: Arc::from(vec![hit("p1"), hit("p2")]),
@@ -9926,7 +10050,7 @@ pub(crate) mod tests {
         assert!(asked.loading_more);
         assert!(live.search_more().is_none(), "one page at a time");
         let model = live
-            .apply(&change::search("lunch", 1, [hit("p2"), hit("p3")], false))
+            .apply(&change::search(&live, 1, [hit("p2"), hit("p3")], false))
             .search
             .unwrap();
         assert_eq!(
@@ -9940,6 +10064,53 @@ pub(crate) mod tests {
         assert!(!model.more && !model.loading_more);
     }
 
+    /// #2118: this computer's matches show while the server searches. Its
+    /// answer takes their place; without one they stay, and say what they
+    /// are.
+    #[test]
+    fn this_computers_matches_hold_until_the_server_answers() {
+        let mut live = live();
+        live.apply(&change::unreads(&["t1"]));
+        let ids = |model: &SearchModel| {
+            let ids = model.results.iter().map(|r| r.post.id.to_string());
+            ids.collect::<Vec<_>>()
+        };
+        let hit = |id: &str| written(id, "town", "ada", "lunch?");
+        let ahead = |live: &Live| ChangeSet::Search {
+            id: live.view.search_id,
+            by: Answered::CacheFirst,
+            terms: "lunch".into(),
+            page: 0,
+            posts: Arc::from(vec![hit("p1"), hit("p2")]),
+            more: false,
+            files: Arc::default(),
+            archived: Arc::default(),
+        };
+        live.search("lunch");
+        let model = live.apply(&ahead(&live)).search.unwrap();
+        assert_eq!(ids(&model), ["p1", "p2"]);
+        assert!(model.searching && !model.this_computer);
+        assert!(live.search_more().is_none(), "the server's page 0 is due");
+        let answer = change::search(&live, 0, [hit("p3"), hit("p1")], true);
+        let model = live.apply(&answer).search.unwrap();
+        assert_eq!(ids(&model), ["p3", "p1"]);
+        assert!(!model.searching && !model.this_computer && model.more);
+        // A further page that fails leaves the server's results as they are.
+        live.search_more().unwrap();
+        let failed = |live: &Live| ChangeSet::SearchFailed {
+            id: live.view.search_id,
+            error: matty_sync::CommandError::Offline { action: "search" },
+        };
+        let model = live.apply(&failed(&live)).search.unwrap();
+        assert!(!model.this_computer && !model.loading_more);
+
+        live.search("lunch");
+        live.apply(&ahead(&live));
+        let model = live.apply(&failed(&live)).search.unwrap();
+        assert_eq!(ids(&model), ["p1", "p2"]);
+        assert!(!model.searching && model.this_computer);
+    }
+
     #[test]
     fn search_results_name_their_channel_and_ignore_older_searches() {
         let mut live = live();
@@ -9948,13 +10119,16 @@ pub(crate) mod tests {
             [section("c", vec![channel("town", "O", 0, 0)])],
         ));
         live.apply(&change::unreads(&["t1"]));
-        live.search("lunch");
         let hit = |id: &str, channel: &str| written(id, channel, "ada", "lunch?");
-        let stale = live.apply(&change::search("lunc", 0, [hit("p0", "town")], false));
+        live.search("lunch");
+        let late = change::search(&live, 0, [hit("p0", "town")], false);
+        // The same words again, as with All teams: not the same search.
+        live.search("lunch");
+        let stale = live.apply(&late);
         assert_eq!(stale.search, None);
         let model = live
             .apply(&change::search(
-                "lunch",
+                &live,
                 0,
                 [hit("p1", "town"), hit("p2", "elsewhere")],
                 false,
@@ -9986,12 +10160,7 @@ pub(crate) mod tests {
             ..hit("p3", "town")
         };
         let model = live
-            .apply(&change::search(
-                "lunch",
-                0,
-                [hit("p1", "town"), reply],
-                false,
-            ))
+            .apply(&change::search(&live, 0, [hit("p1", "town"), reply], false))
             .search
             .unwrap();
         assert_eq!(
@@ -10482,7 +10651,7 @@ pub(crate) mod tests {
         assert!(live.remote_images.asked("https://example.com/og.png"));
         let update = live.apply(&ChangeSet::RemoteImage {
             url: "https://example.com/og.png".into(),
-            bytes: Arc::from(&b"\x89PNG\r\n\x1a\n"[..]),
+            bytes: (&b"\x89PNG\r\n\x1a\n"[..]).into(),
             content_type: "image/png".into(),
         });
         let updated = patched(update);
@@ -10527,7 +10696,7 @@ pub(crate) mod tests {
             picture: matty_sync::Picture::Avatar,
             id: user_id.into(),
             version: 5,
-            image: image.map(|bytes| (Arc::from(bytes), "image/png".to_owned())),
+            image: image.map(|bytes| (bytes.to_vec().into(), "image/png".to_owned())),
         };
         let update = live.apply(&answer("ada", Some(b"\x89PNG\r\n\x1a\nface")));
         assert!(update.avatars, "the windows redraw");
@@ -10538,7 +10707,7 @@ pub(crate) mod tests {
             picture: matty_sync::Picture::Avatar,
             id: "eve".into(),
             version: 5,
-            image: Some((Arc::from(&b"<html>"[..]), "text/html".to_owned())),
+            image: Some(((&b"<html>"[..]).into(), "text/html".to_owned())),
         };
         assert!(!live.apply(&page).avatars);
         assert!(avatars.image("bob").is_none());
@@ -10560,7 +10729,7 @@ pub(crate) mod tests {
         assert_eq!(live.custom_emoji.id("shipit").as_deref(), Some("e1"));
         assert!(!live.custom_emoji.contains("tada"));
         let png = Some((
-            Arc::from(&b"\x89PNG\r\n\x1a\nimg"[..]),
+            (&b"\x89PNG\r\n\x1a\nimg"[..]).into(),
             "image/png".to_owned(),
         ));
         let landed = |picture, id: &str| ChangeSet::Picture {
@@ -10671,7 +10840,7 @@ pub(crate) mod tests {
         let update = live.apply(&ChangeSet::Image {
             file_id: "f1".into(),
             size: ImageSize::Preview,
-            bytes: Arc::from(&b"\x89PNG...."[..]),
+            bytes: (&b"\x89PNG...."[..]).into(),
             content_type: "image/jpeg".into(),
         });
         let (id, image) = update.full_image.unwrap();

@@ -70,8 +70,30 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid token pattern")
 });
 
+/// Whether [`FIELD`] or [`TOKEN`] could match `line`: both need one of these
+/// words. Most lines have none, so they skip the patterns: compiling them
+/// for the first line took over ten milliseconds of each launch in the
+/// browser.
+fn may_need_redacting(line: &str) -> bool {
+    // The patterns also match a few letters outside ASCII, such as `ſ` for `s`.
+    if !line.is_ascii() {
+        return true;
+    }
+    let line = line.to_lowercase();
+    ["authorization", "token", "bearer"]
+        .iter()
+        .any(|word| line.contains(word))
+        || SENSITIVE_FIELDS.iter().any(|field| {
+            line.match_indices(field)
+                .any(|(at, _)| line[at + field.len()..].starts_with('='))
+        })
+}
+
 /// Removes tokens and user content from one formatted log line.
 pub fn redact(line: &str) -> Cow<'_, str> {
+    if !may_need_redacting(line) {
+        return Cow::Borrowed(line);
+    }
     let line = TOKEN.replace_all(line, |caps: &regex::Captures<'_>| {
         format!("{}{REDACTED}", &caps[1])
     });
@@ -410,6 +432,35 @@ mod tests {
     fn keeps_ordinary_fields_and_the_event_message() {
         let line = "2026-11-03T10:00:00Z  INFO matty: connected server=\"https://x\" attempt=3";
         assert_eq!(redact(line), line);
+    }
+
+    #[test]
+    fn a_line_that_skips_the_patterns_has_nothing_they_would_redact() {
+        for field in SENSITIVE_FIELDS {
+            for line in [
+                format!("INFO post {field}=\"secret\" id=1"),
+                format!("INFO post last_{field}=secret id=1"),
+                format!("INFO post {}=secret id=1", field.to_uppercase()),
+            ] {
+                assert!(!redact(&line).contains("secret"), "{line}");
+            }
+        }
+        for line in [
+            "Authorization: secret",
+            "TOKEN = secret",
+            "Bearer secret",
+            "INFO post me\u{17f}\u{17f}age=secret",
+            "GET /api?access_token=secret",
+        ] {
+            assert!(!redact(line).contains("secret"), "{line}");
+        }
+        // Words that name a field, but hold no value.
+        for line in [
+            "INFO matty: message sent id=1",
+            "INFO matty: text drawn context_menu=1",
+        ] {
+            assert!(!may_need_redacting(line), "{line}");
+        }
     }
 
     #[test]

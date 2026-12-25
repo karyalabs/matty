@@ -8,7 +8,10 @@ use gpui_kit::{
     AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
-use matty_markdown::SPECIAL_MENTIONS;
+use matty_sync::mentions::{
+    ASK_ABOVE, CHANNEL_WIDE, group_named, groups_to_ask_about, mentioned_handles,
+    mentions_channel_wide,
+};
 
 use super::{
     ChannelCommand, ChannelEvent, ChannelView, Post, PostKind, PostStatus, format_bar, jump_date,
@@ -24,19 +27,6 @@ use crate::ui::menu::MenuItem;
 use crate::ui::theme::UiTheme;
 use crate::ui::tooltip::{AnchoredTooltip as _, text_tooltip};
 use crate::user_groups::UserGroups;
-
-/// Mattermost asks before a channel-wide mention in a channel with more
-/// members than this (`Constants.NOTIFY_ALL_MEMBERS`).
-const CHANNEL_WIDE_ASK_ABOVE: usize = 5;
-
-fn group_named<'a>(
-    handle: &str,
-    groups: &'a [matty_api::models::Group],
-) -> Option<&'a matty_api::models::Group> {
-    groups
-        .iter()
-        .find(|group| group.name.eq_ignore_ascii_case(handle))
-}
 
 /// A quiet line above the composer: `icon`, then `text`.
 pub(crate) fn hint(icon: LucideIcon, text: impl IntoElement, theme: &UiTheme) -> Div {
@@ -55,63 +45,6 @@ pub(crate) fn hint_link(id: &'static str, label: SharedString, theme: &UiTheme) 
         .cursor_pointer()
         .hover(|link| link.underline())
         .child(label)
-}
-
-/// Whether `text` says @all, @channel or @here outside code, as the web
-/// app's `containsAtChannel` reads it.
-pub(crate) fn mentions_channel_wide(text: &str) -> bool {
-    outside_code(text).any(channel_wide_in)
-}
-
-/// The parts of `text` outside code fences and code spans.
-fn outside_code(text: &str) -> impl Iterator<Item = &str> {
-    let mut fences = matty_markdown::Fences::new();
-    text.lines()
-        .filter(move |line| !fences.code_line(line))
-        .flat_map(|line| line.split('`').step_by(2))
-}
-
-/// The `@handles` in `text` outside code, lowercase and each once, as
-/// group mentions are written: letters, digits, `.`, `-` and `_`, and the
-/// `:` before a connected server's name, less a sentence's dot or colon.
-fn mentioned_handles(text: &str) -> Vec<String> {
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    let handle = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':');
-    let mut found: Vec<String> = Vec::new();
-    for part in outside_code(text) {
-        for (at, _) in part.match_indices('@') {
-            // A word or path runs into it: mail@host, medium.com/@name.
-            if part[..at]
-                .chars()
-                .next_back()
-                .is_some_and(|c| word(c) || c == '/')
-            {
-                continue;
-            }
-            let rest = &part[at + 1..];
-            let end = rest.find(|c: char| !handle(c)).unwrap_or(rest.len());
-            let name = rest[..end].trim_end_matches(['.', ':']).to_lowercase();
-            if !name.is_empty() && !found.contains(&name) {
-                found.push(name);
-            }
-        }
-    }
-    found
-}
-
-/// The groups `text` mentions, and how many people they have between
-/// them, when that is more than Mattermost sends without asking.
-fn groups_to_ask_about(
-    text: &str,
-    groups: &[matty_api::models::Group],
-) -> Option<(Vec<String>, i64)> {
-    let mentioned: Vec<&matty_api::models::Group> = mentioned_handles(text)
-        .iter()
-        .filter_map(|handle| group_named(handle, groups))
-        .collect();
-    let members: i64 = mentioned.iter().map(|group| group.member_count).sum();
-    let names = mentioned.iter().map(|group| format!("@{}", group.name));
-    (members > CHANNEL_WIDE_ASK_ABOVE as i64).then(|| (names.collect(), members))
 }
 
 /// Whom sending `text` reaches (#1531), for the line above the composer:
@@ -236,7 +169,7 @@ pub(super) enum PersistentAsk {
 fn persistent_recipients(text: &str, groups: &[matty_api::models::Group]) -> u64 {
     mentioned_handles(text)
         .iter()
-        .filter(|handle| !SPECIAL_MENTIONS.contains(&handle.as_str()))
+        .filter(|handle| !CHANNEL_WIDE.contains(&handle.as_str()))
         .map(|handle| {
             group_named(handle, groups)
                 .map_or(1, |group| u64::try_from(group.member_count).unwrap_or(0))
@@ -269,24 +202,8 @@ pub(super) fn persistent_ask(
 fn first_channel_wide(text: &str) -> Option<String> {
     mentioned_handles(text)
         .into_iter()
-        .find(|handle| SPECIAL_MENTIONS.contains(&handle.as_str()))
+        .find(|handle| CHANNEL_WIDE.contains(&handle.as_str()))
         .map(|handle| format!("@{handle}"))
-}
-
-fn channel_wide_in(text: &str) -> bool {
-    // `\B@(all|channel|here)\b` in the web app.
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    text.match_indices('@').any(|(at, _)| {
-        if text[..at].chars().next_back().is_some_and(word) {
-            return false;
-        }
-        let rest = &text[at + 1..];
-        SPECIAL_MENTIONS.iter().any(|name| {
-            rest.get(..name.len())
-                .is_some_and(|head| head.eq_ignore_ascii_case(name))
-                && !rest[name.len()..].chars().next().is_some_and(word)
-        })
-    })
 }
 
 /// `s/old/new/` (#1501): the text to find and its replacement, when the
@@ -447,7 +364,7 @@ pub(crate) fn mistyped_mention(
 ) -> Option<(String, String)> {
     for (_, typed) in typed_handles(text) {
         let lower = typed.to_lowercase();
-        if SPECIAL_MENTIONS.contains(&lower.as_str())
+        if CHANNEL_WIDE.contains(&lower.as_str())
             || names
                 .iter()
                 .chain(others)
@@ -534,7 +451,7 @@ impl ChannelView {
             return self
                 .model
                 .as_ref()
-                .is_some_and(|channel| channel.members > CHANNEL_WIDE_ASK_ABOVE);
+                .is_some_and(|channel| channel.members > ASK_ABOVE);
         }
         !rights.no_group_mentions && groups_to_ask_about(text, UserGroups::read(cx)).is_some()
     }
@@ -556,7 +473,7 @@ impl ChannelView {
         Some(persistent_ask(
             text,
             person,
-            features.max_recipients,
+            features.persistent_max_recipients,
             UserGroups::read(cx),
         ))
     }
@@ -566,7 +483,7 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let interval = Features::read(cx).interval_minutes;
+        let interval = Features::read(cx).persistent_interval_minutes;
         let ask = self.persistent_ask.clone().unwrap_or(PersistentAsk::TooFew);
         let (title, detail) = match &ask {
             PersistentAsk::Confirm { person } => {
@@ -779,6 +696,7 @@ impl ChannelView {
         }
     }
 
+    /// The composer's priority button.
     pub(super) fn priority_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         crate::priority::composer_button(
             "composer.priority",
@@ -1802,25 +1720,6 @@ mod tests {
     }
 
     #[test]
-    fn channel_wide_mentions_outside_code_only() {
-        assert!(mentions_channel_wide("@channel lunch is here"));
-        // Code that shows fences, in a longer fence, mentions no one.
-        assert!(!mentions_channel_wide(
-            "````\n```\n@channel\n```\n@all\n````"
-        ));
-        assert!(mentions_channel_wide("````\n```\n````\n@here"));
-        assert!(!mentions_channel_wide(
-            "- a\n  - b\n    ```\n    @channel\n    ```"
-        ));
-        assert!(mentions_channel_wide("heads up @HERE."));
-        assert!(mentions_channel_wide("ping @all, thanks"));
-        assert!(!mentions_channel_wide("@channels and @hereford"));
-        assert!(!mentions_channel_wide("mail ada@all.example"));
-        assert!(!mentions_channel_wide("run `@channel` here"));
-        assert!(!mentions_channel_wide("```\n@all\n```"));
-    }
-
-    #[test]
     fn reach_names_whom_the_draft_notifies() {
         let ada = crate::profile::UserProfile {
             user_id: "u1".into(),
@@ -1883,29 +1782,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn group_mentions_ask_past_five_people() {
-        let group = |name: &str, member_count| matty_api::models::Group {
-            name: name.into(),
-            member_count,
-            allow_reference: true,
-            ..Default::default()
-        };
-        let groups = [group("design-team", 4), group("qa.leads", 3)];
-        assert_eq!(groups_to_ask_about("hi @design-team", &groups), None);
-        assert_eq!(
-            groups_to_ask_about("@Design-Team and @qa.leads.", &groups),
-            Some((vec!["@design-team".into(), "@qa.leads".into()], 7))
-        );
-        assert_eq!(
-            groups_to_ask_about("`@design-team` @qa.leads @qa.leads", &groups),
-            None
-        );
-        assert_eq!(
-            groups_to_ask_about("ada@design-team.example", &groups),
-            None
-        );
-    }
     use super::*;
     use gpui_kit::{AppContext as _, Entity};
 

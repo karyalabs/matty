@@ -13,6 +13,7 @@ use gpui_kit::{
     div, px,
 };
 use matty_sync::Command;
+pub use matty_sync::sections::{CategoryKind, Sorting};
 
 use crate::menu_commands;
 use crate::style::{self, Palette, TypeStyleExt as _, glyph, id, metrics, outline_sm, scaled};
@@ -359,76 +360,6 @@ impl ChannelRow {
 }
 
 /// A server-side category (Favorites, Channels, Direct messages, custom).
-/// Mattermost's category types: which channels each may hold.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CategoryKind {
-    Favorites,
-    /// Public and private channels only.
-    #[default]
-    Channels,
-    /// Direct and group messages only.
-    Direct,
-    /// Made by the user; holds anything.
-    Custom,
-    /// Unread channels gathered at the top (#966): made by Matty, not the
-    /// server, so nothing moves into, out of or around it.
-    Unreads,
-}
-
-impl CategoryKind {
-    /// The kind for the server's `type`.
-    pub fn from_server(kind: &str) -> Self {
-        match kind {
-            "favorites" => Self::Favorites,
-            "direct_messages" => Self::Direct,
-            "custom" => Self::Custom,
-            _ => Self::Channels,
-        }
-    }
-
-    /// Whether a row of `kind` may move into a category of this kind.
-    pub fn takes(self, kind: &ChannelKind) -> bool {
-        match self {
-            Self::Favorites | Self::Custom => true,
-            Self::Channels => !kind.is_direct(),
-            Self::Direct => kind.is_direct(),
-            Self::Unreads => false,
-        }
-    }
-}
-
-/// How a category orders its channels, as its Sort menu picks.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Sorting {
-    /// By name.
-    Alphabetical,
-    /// By recent activity, newest first.
-    Recent,
-    /// As the user placed them; the server's default.
-    #[default]
-    Manual,
-}
-
-impl Sorting {
-    /// A category's `sorting` as the server sends it.
-    pub fn from_server(sorting: &str) -> Self {
-        match sorting {
-            "alpha" => Self::Alphabetical,
-            "recent" => Self::Recent,
-            _ => Self::Manual,
-        }
-    }
-
-    /// The server's name for it.
-    pub fn server_name(self) -> &'static str {
-        match self {
-            Self::Alphabetical => "alpha",
-            Self::Recent => "recent",
-            Self::Manual => "manual",
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Category {
     pub id: SharedString,
@@ -1344,8 +1275,6 @@ impl SidebarView {
             "sidebar.row.pop-out" => LucideIcon::AppWindow,
             "sidebar.row.close" => LucideIcon::X,
             "sidebar.row.leave" => LucideIcon::LogOut,
-            "sidebar.category.up" => LucideIcon::ArrowUp,
-            "sidebar.category.down" => LucideIcon::ArrowDown,
             "sidebar.row.move.new" | "sidebar.category.new" => LucideIcon::FolderPlus,
             "sidebar.category.close-read" => LucideIcon::X,
             "sidebar.category.copy-list" => LucideIcon::Copy,
@@ -1605,7 +1534,7 @@ impl SidebarView {
                 .categories
                 .iter()
                 .filter(|category| {
-                    category.kind.takes(&row.kind)
+                    category.kind.takes(row.kind.is_direct())
                         && !category.rows.iter().any(|other| other.id == row.id)
                 })
                 .map(|category| {
@@ -1856,9 +1785,17 @@ impl SidebarView {
                 last,
             ),
         ] {
-            let category_id = id.to_string();
-            let moved = SidebarEvent::Sync(Command::MoveCategory { category_id, up });
-            items.push(emit(item, label, moved).disabled(end));
+            let id = id.clone();
+            items.push(
+                MenuItem::new(item, label)
+                    .icon(if up {
+                        LucideIcon::ArrowUp
+                    } else {
+                        LucideIcon::ArrowDown
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.step_category(&id, up, cx)))
+                    .disabled(end),
+            );
         }
         if custom {
             items.push(MenuItem::separator());
@@ -1996,7 +1933,8 @@ impl SidebarView {
             .categories
             .iter()
             .filter(|category| {
-                rows.iter().all(|row| category.kind.takes(&row.kind))
+                rows.iter()
+                    .all(|row| category.kind.takes(row.kind.is_direct()))
                     && !rows
                         .iter()
                         .all(|row| category.rows.iter().any(|other| other.id == row.id))
@@ -3609,7 +3547,9 @@ impl SidebarView {
         else {
             return;
         };
-        if from.kind == CategoryKind::Unreads || (from.id != to.id && !to.kind.takes(&row.kind)) {
+        if from.kind == CategoryKind::Unreads
+            || (from.id != to.id && !to.kind.takes(row.kind.is_direct()))
+        {
             return;
         }
         let full: Vec<SharedString> = to
@@ -3646,7 +3586,20 @@ impl SidebarView {
         cx.notify();
     }
 
-    /// Applies a dragged or Alt+Shift-moved category header.
+    /// Moves category `id` past the next one drawn above or below it.
+    fn step_category(&mut self, id: &SharedString, up: bool, cx: &mut Context<Self>) {
+        let categories = &self.model.categories;
+        let drawn: Vec<usize> = self.model.drawn_categories().collect();
+        let Some(at) = drawn.iter().position(|&index| &categories[index].id == id) else {
+            return;
+        };
+        let to = if up { at.checked_sub(1) } else { Some(at + 1) };
+        if let Some(&to) = to.and_then(|to| drawn.get(to)) {
+            self.place_category(drawn[at], to, cx);
+        }
+    }
+
+    /// Applies a dragged, Alt+Shift-moved or stepped category header.
     fn place_category(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
         if from >= self.model.categories.len() {
             return;
@@ -4607,7 +4560,7 @@ mod tests {
             let (view, cx) = shown_in_a_view(model, cx);
             let moves = cx.update(|_, cx| {
                 crate::surface::heard(&view, cx, |event: &SidebarEvent| match event {
-                    SidebarEvent::Sync(Command::MoveCategory { category_id, .. }) => {
+                    SidebarEvent::Sync(Command::PlaceCategory { category_id, .. }) => {
                         Some(category_id.clone())
                     }
                     _ => None,
@@ -4626,6 +4579,51 @@ mod tests {
                 cx.run_until_parked();
             }
             assert_eq!(*moves.borrow(), ["ch"], "{before:?}");
+        }
+    }
+
+    /// Move up and Move down step past an empty Favorites, which has no
+    /// heading, in one go.
+    #[gpui_kit::test]
+    fn a_category_moves_past_an_empty_favorites(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        let row = |id: &str| ChannelRow::new(id.to_string(), id.to_string(), ChannelKind::Public);
+        for (id, label, order, place) in [
+            ("two", t!("sidebar-category-up"), ["two", "one", "fav"], 0),
+            ("one", t!("sidebar-category-down"), ["fav", "two", "one"], 2),
+        ] {
+            let mut favorites = Category::new("fav", "Favorites", Vec::new());
+            favorites.kind = CategoryKind::Favorites;
+            let model = SidebarModel {
+                categories: vec![
+                    Category::new("one", "One", vec![row("a")]),
+                    favorites,
+                    Category::new("two", "Two", vec![row("b")]),
+                ],
+                ..SidebarModel::default()
+            };
+            let (view, cx) = shown_in_a_view(model, cx);
+            let placed = cx.update(|_, cx| {
+                crate::surface::heard(&view, cx, |event: &SidebarEvent| match event {
+                    SidebarEvent::Sync(Command::PlaceCategory { index, .. }) => Some(*index),
+                    _ => None,
+                })
+            });
+            view.update_in(cx, |view, window, cx| {
+                let at = gpui_kit::point(px(20.), px(20.));
+                view.open_category_menu(&id.into(), at, window, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let item = cx.update(|window, _| window.find_by_label(label.as_ref()).bounds());
+            cx.simulate_click(item.center(), Default::default());
+            cx.run_until_parked();
+            let shown: Vec<_> = view.read_with(cx, |view, _| {
+                let categories = view.model.categories.iter();
+                categories.map(|category| category.id.clone()).collect()
+            });
+            assert_eq!(shown, order);
+            assert_eq!(*placed.borrow(), [place]);
         }
     }
 
@@ -4684,26 +4682,5 @@ mod tests {
         cx.update(|_, cx| crate::user_notes::set(&key, hidden, cx));
         assert!(!heading(cx));
         assert!(view.read_with(cx, |view, _| view.shown().caught_up()));
-    }
-
-    #[test]
-    fn categories_take_only_the_rows_mattermost_allows() {
-        let channel = ChannelKind::Public;
-        let direct = ChannelKind::Direct {
-            presence: Presence::Online,
-        };
-        let group = ChannelKind::Group { members: 3 };
-        assert!(CategoryKind::Channels.takes(&channel));
-        assert!(!CategoryKind::Channels.takes(&direct));
-        assert!(CategoryKind::Direct.takes(&group));
-        assert!(!CategoryKind::Direct.takes(&ChannelKind::Private));
-        for any in [CategoryKind::Favorites, CategoryKind::Custom] {
-            assert!(any.takes(&channel) && any.takes(&direct));
-        }
-        assert_eq!(CategoryKind::from_server("custom"), CategoryKind::Custom);
-        assert_eq!(
-            CategoryKind::from_server("direct_messages"),
-            CategoryKind::Direct
-        );
     }
 }

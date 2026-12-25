@@ -105,19 +105,14 @@ pub(crate) fn show_files(
     });
 }
 
-/// Fills the search `pane` shows, while it still shows that one.
+/// Fills the search `pane` shows or goes Back to, while it is still that one.
 pub(crate) fn show_search(
     pane: &Entity<RightPaneView>,
     model: crate::right_pane::SearchModel,
     window: &mut Window,
     cx: &mut App,
 ) {
-    pane.update(cx, |pane, cx| {
-        if matches!(pane.content(), Some(RightPaneContent::Search(shown)) if shown.query == model.query)
-        {
-            pane.set_search(model, window, cx);
-        }
-    });
+    pane.update(cx, |pane, cx| pane.answer_search(model, window, cx));
 }
 
 /// A window with its own sync, toasts, and a channel or thread.
@@ -534,8 +529,8 @@ pub(crate) trait WindowHost: Sized + 'static {
         }
     }
 
-    /// Reads a tray file off the UI thread and hands its bytes to sync,
-    /// which reports progress back through [`Live`].
+    /// Hands a tray file to sync, which reports progress back through
+    /// [`Live`].
     fn start_upload(
         &mut self,
         id: SharedString,
@@ -551,46 +546,71 @@ pub(crate) trait WindowHost: Sized + 'static {
         if live.is_offline() {
             // Offline: the file waits here and goes with its post through
             // the outbox, or uploads when the connection is back (#194).
-            match crate::attachments::keep_for_outbox(
-                outbox.as_deref(),
-                &id,
-                &job.name,
-                &job.source,
-            ) {
-                Ok(path) => {
-                    live.queue_upload(&id, path);
-                    self.set_upload_queued(&id, window, cx);
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "could not keep a file to upload later");
-                    self.set_upload_status(&id, AttachmentStatus::Failed, window, cx);
-                }
-            }
+            // Keeping it can copy the whole file, so not on this thread.
+            cx.spawn_in(window, async move |this, cx| {
+                let (dir, file, copied) = (outbox.clone(), id.clone(), job.clone());
+                let kept = cx
+                    .background_executor()
+                    .spawn(async move {
+                        crate::attachments::keep_for_outbox(
+                            dir.as_deref(),
+                            &file,
+                            &copied.name,
+                            &copied.source,
+                        )
+                    })
+                    .await;
+                this.update_in(cx, |this, window, cx| {
+                    let live = this.live_mut();
+                    let Some((live, now)) =
+                        live.and_then(|live| live.upload_job(&id).map(|now| (live, now)))
+                    else {
+                        // Removed from the tray while it was being copied.
+                        crate::attachments::drop_kept(outbox.as_deref(), &id);
+                        return;
+                    };
+                    // Renamed meanwhile: that name is being kept too.
+                    if now.name != job.name {
+                        return;
+                    }
+                    if !live.is_offline() {
+                        this.start_upload(id, job, window, cx);
+                        return;
+                    }
+                    match kept {
+                        Ok(path) => {
+                            live.queue_upload(&id, path);
+                            this.set_upload_queued(&id, window, cx);
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "could not keep a file to upload later");
+                            this.set_upload_status(&id, AttachmentStatus::Failed, window, cx);
+                        }
+                    }
+                })
+                .ok();
+            })
+            .detach();
             return;
         }
         crate::attachments::drop_kept(outbox.as_deref(), &id);
-        cx.spawn_in(window, async move |this, cx| {
-            let bytes = cx
+        cx.spawn(async move |this, cx| {
+            // A pasted picture's bytes are copied, so off the UI thread.
+            let contents = cx
                 .background_executor()
-                .spawn(async move { job.source.read() })
+                .spawn(async move { job.source.contents() })
                 .await;
-            this.update_in(cx, |this, window, cx| {
-                // Removed from the tray while it was being read.
+            this.update(cx, |this, _| {
+                // Removed from the tray meanwhile.
                 let Some(live) = this.live().filter(|live| live.upload_job(&id).is_some()) else {
                     return;
                 };
-                match bytes {
-                    Ok(bytes) => live.send(Command::Upload {
-                        upload_id: id.to_string(),
-                        channel_id: job.channel_id,
-                        file_name: job.name,
-                        bytes,
-                    }),
-                    Err(error) => {
-                        tracing::warn!(%error, "could not read a file to upload");
-                        this.set_upload_status(&id, AttachmentStatus::Failed, window, cx);
-                    }
-                }
+                live.send(Command::Upload {
+                    upload_id: id.to_string(),
+                    channel_id: job.channel_id,
+                    file_name: job.name,
+                    contents,
+                });
             })
             .ok();
         })
@@ -1318,6 +1338,7 @@ pub(crate) trait WindowHost: Sized + 'static {
             RightPaneEvent::LoadOlderReplies(root) => {
                 self.with_live(|live| live.load_older_replies(root))
             }
+            RightPaneEvent::RetryThread(root) => self.with_live(|live| live.retry_thread(root)),
             RightPaneEvent::SearchMore => {
                 if let Some(model) = self.live_mut().and_then(Live::search_more) {
                     pane.update(cx, |pane, cx| pane.set_search(model, window, cx));
