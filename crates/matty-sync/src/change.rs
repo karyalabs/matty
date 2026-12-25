@@ -73,7 +73,7 @@ pub enum ChangeSet {
         /// [`Command::LoadOlderReplies`](crate::Command::LoadOlderReplies)
         /// pages them in (#122).
         older: bool,
-        /// The last older page failed.
+        /// The last older page failed, or with no `posts`, the first one.
         failed: bool,
     },
     /// A team's followed threads changed: the Threads view's list.

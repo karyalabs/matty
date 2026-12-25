@@ -133,6 +133,7 @@ void _close(MattyCore core, ChannelRow channel, String rootId) {
     rust.closeChannel(channelId: channel.id);
   } else {
     core.threads.remove(rootId);
+    core.notLoaded.remove(rootId);
     rust.closeThread(rootId: rootId);
   }
 }
@@ -489,7 +490,7 @@ class _ConversationState extends State<Conversation> {
               child: deleted
                   ? const EmptyNote('This thread was deleted.')
                   : _posts == null
-                  ? core.notLoaded.contains(channel.id)
+                  ? core.notLoaded.contains(_isThread ? widget.rootId : channel.id)
                         ? const EmptyNote('This could not be loaded. Go back and try again.')
                         : const Center(child: CircularProgressIndicator.adaptive())
                   : posts.isEmpty

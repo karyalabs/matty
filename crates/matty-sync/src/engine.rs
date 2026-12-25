@@ -3678,8 +3678,18 @@ impl Engine {
                 }
                 let Some(list) = list else {
                     // A failed first page leaves the cached thread as it
-                    // is; a failed older page offers Retry.
-                    if let Some(pages) = self.thread_pages.get_mut(&root_id).filter(|_| older) {
+                    // is, and says so when there is none; a failed older
+                    // page offers Retry.
+                    let first = !older && open && !self.thread_pages.contains_key(&root_id);
+                    if first {
+                        self.thread_pages
+                            .insert(root_id.clone(), ThreadPages::default());
+                    }
+                    if let Some(pages) = self
+                        .thread_pages
+                        .get_mut(&root_id)
+                        .filter(|_| older || first)
+                    {
                         pages.loading = false;
                         pages.failed = true;
                         dirty.threads.insert(root_id);
@@ -3689,6 +3699,7 @@ impl Engine {
                 if open {
                     let pages = self.thread_pages.entry(root_id.clone()).or_default();
                     pages.loading = false;
+                    pages.failed = false;
                     pages.at_start = !list.has_next;
                     let oldest = list
                         .posts
@@ -4586,11 +4597,12 @@ impl Engine {
                             post.id == root_id || (post.create_at, &post.id) >= (*at, id)
                         });
                     }
+                    let tells = older.is_some() || thread.is_empty();
                     changes.push(ChangeSet::Thread {
                         root_id,
                         posts: Arc::from(thread),
                         older: older.is_some(),
-                        failed: pages.is_some_and(|pages| pages.failed),
+                        failed: tells && pages.is_some_and(|pages| pages.failed),
                     });
                 }
                 Err(error) => tracing::error!(%error, "could not read a thread snapshot"),

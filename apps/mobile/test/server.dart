@@ -1171,9 +1171,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         return (200, _channel(id));
       }(),
       ('GET', ['channels', final id, 'pinned']) => (200, _list(_pinned(id))),
-      ('GET', ['posts', final id, 'thread'])
-          when !refusesReplies && _posts.any((post) => post['id'] == id) =>
-        (200, _replies(id, request.uri.queryParameters)),
+      ('GET', ['posts', _, 'thread']) when refusesReplies => refused(501, 'none', 'Not now.'),
+      ('GET', ['posts', final id, 'thread']) when _posts.any((post) => post['id'] == id) => (
+        200,
+        _replies(id, request.uri.queryParameters),
+      ),
       ('POST', ['posts', final id, 'pin']) => () {
         _change(id, 'post_edited', {'is_pinned': true});
         return (200, done);

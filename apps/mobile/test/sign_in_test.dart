@@ -1290,6 +1290,27 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('a thread says that it could not be loaded', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    final design = core.sections
+        .expand((section) => section.channels)
+        .firstWhere((channel) => channel.id == 'design');
+    server.refusesReplies = true;
+    Future<void> open() =>
+        openConversation(tester.element(find.byType(Shell)), design, rootId: 'post3');
+    unawaited(open());
+    await waitFor(tester, () => shows('This could not be loaded. Go back and try again.'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    server.refusesReplies = false;
+    unawaited(open());
+    await waitFor(tester, () => find.byType(Message).evaluate().isNotEmpty);
+    core.dispose();
+  });
+
   testWidgets('older messages load after a page of them failed', (tester) async {
     await begin(tester);
     await findServer(tester);

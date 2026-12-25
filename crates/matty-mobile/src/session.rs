@@ -1936,6 +1936,12 @@ impl State {
                     older,
                     failed,
                 } => {
+                    if failed && posts.is_empty() && !self.shown_threads.contains(&root_id) {
+                        // A thread goes by its first message's id here.
+                        events.push(CoreEvent::NotLoaded {
+                            channel_id: root_id.clone(),
+                        });
+                    }
                     self.threads.insert(root_id.clone(), posts);
                     if older {
                         self.older_replies.insert(root_id.clone(), failed);
