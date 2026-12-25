@@ -1132,7 +1132,7 @@ impl Request {
                     None => client.clear_custom_status(user_id).await?,
                 }
                 // The user's props now hold it, and the recent statuses.
-                Some(Loaded::Users(vec![client.me().await?]))
+                reloaded(|| me(client)).await
             }
             Self::SetUserProp { key, value } => {
                 // The server replaces `props` whole, so start from its copy
@@ -1159,7 +1159,7 @@ impl Request {
                     None => client.reset_profile_image(user_id).await?,
                 }
                 // The new `last_picture_update` refetches the picture.
-                Some(Loaded::Users(vec![client.me().await?]))
+                reloaded(|| me(client)).await
             }
             Self::AddEmoji {
                 name,
@@ -1441,7 +1441,7 @@ impl Request {
                 client
                     .set_channel_admin(&channel_id, &user_id, admin)
                     .await?;
-                Some(channel_members(client, channel_id).await?)
+                reloaded(|| channel_members(client, channel_id.clone())).await
             }
             Self::PatchChannel { channel_id, patch } => {
                 let channel = client.patch_channel(&channel_id, &patch).await?;
@@ -1451,9 +1451,12 @@ impl Request {
                 client
                     .update_channel_notify_props(&channel_id, user_id, &props)
                     .await?;
-                let member = client.my_channel_member(&channel_id).await?;
-                let channel = client.channel(&channel_id).await?;
-                Some(Loaded::channel(channel, Some(member)))
+                reloaded(|| async {
+                    let member = client.my_channel_member(&channel_id).await?;
+                    let channel = client.channel(&channel_id).await?;
+                    Ok(Loaded::channel(channel, Some(member)))
+                })
+                .await
             }
             Self::SendTestNotification => {
                 client.send_test_notification().await?;
@@ -1613,11 +1616,11 @@ impl Request {
                 admin,
             } => {
                 client.set_team_admin(&team_id, &user_id, admin).await?;
-                Some(team_people(client, team_id).await?)
+                reloaded(|| team_people(client, team_id.clone())).await
             }
             Self::RemoveFromTeam { team_id, user_id } => {
                 client.remove_team_member(&team_id, &user_id).await?;
-                Some(team_people(client, team_id).await?)
+                reloaded(|| team_people(client, team_id.clone())).await
             }
             Self::TeamSettings { team_id } => {
                 Some(Loaded::TeamSettings(Box::new(client.team(&team_id).await?)))
@@ -1633,7 +1636,11 @@ impl Request {
                     None => client.remove_team_icon(&team_id).await?,
                 }
                 // The new `last_team_icon_update` refetches the icon.
-                Some(Loaded::TeamSettings(Box::new(client.team(&team_id).await?)))
+                reloaded(|| async {
+                    let team = client.team(&team_id).await?;
+                    Ok(Loaded::TeamSettings(Box::new(team)))
+                })
+                .await
             }
             Self::MoveThread {
                 post_id,
@@ -1645,9 +1652,7 @@ impl Request {
             Self::RegenerateInvite { team_id } => Some(Loaded::TeamSettings(Box::new(
                 client.regenerate_invite_id(&team_id).await?,
             ))),
-            Self::Sessions => Some(Loaded::change(ChangeSet::Sessions(
-                sessions(client, user_id).await?.into(),
-            ))),
+            Self::Sessions => Some(sessions(client, user_id).await?),
             Self::CheckTerms { re_acceptance_days } => {
                 let terms = client.terms_of_service().await?;
                 let accepted = client.user_terms_of_service(user_id).await?;
@@ -1665,18 +1670,12 @@ impl Request {
             }
             Self::RevokeSession { session_id } => {
                 client.revoke_session(user_id, &session_id).await?;
-                Some(Loaded::change(ChangeSet::Sessions(
-                    sessions(client, user_id).await?.into(),
-                )))
+                reloaded(|| sessions(client, user_id)).await
             }
-            Self::AuthorizedApps => Some(Loaded::change(ChangeSet::AuthorizedApps(
-                client.authorized_oauth_apps(user_id).await?.into(),
-            ))),
+            Self::AuthorizedApps => Some(authorized_apps(client, user_id).await?),
             Self::DeauthorizeApp { client_id } => {
                 client.deauthorize_oauth_app(&client_id).await?;
-                Some(Loaded::change(ChangeSet::AuthorizedApps(
-                    client.authorized_oauth_apps(user_id).await?.into(),
-                )))
+                reloaded(|| authorized_apps(client, user_id)).await
             }
             Self::ChangePassword { current, new } => {
                 client.change_password(user_id, &current, &new).await?;
@@ -1889,11 +1888,13 @@ impl Request {
             }
             Self::SetAccessTokenActive { token_id, active } => {
                 client.set_access_token_active(&token_id, active).await?;
-                Some(access_tokens(client, user_id, None).await?)
+                // The dialog waits for the list.
+                Some(settled(|| access_tokens(client, user_id, None)).await?)
             }
             Self::RevokeAccessToken { token_id } => {
                 client.revoke_access_token(&token_id).await?;
-                Some(access_tokens(client, user_id, None).await?)
+                // The dialog waits for the list.
+                Some(settled(|| access_tokens(client, user_id, None)).await?)
             }
             Self::AddTeamMembers { team_id, user_ids } => {
                 let outcomes = client.add_team_members(&team_id, &user_ids).await?;
@@ -1926,24 +1927,30 @@ impl Request {
             } => {
                 // One the server refuses does not keep the others out.
                 let mut refused = None;
-                for id in &user_ids {
+                let mut left_out = Vec::new();
+                for (at, id) in user_ids.iter().enumerate() {
                     if let Err(error) = client.add_channel_member(&channel_id, id).await {
-                        tracing::warn!(%error, "could not add a member");
                         let stop = passing(&error);
                         refused = Some(error);
                         if stop {
+                            left_out.extend_from_slice(&user_ids[at..]);
                             break;
                         }
+                        left_out.push(id.clone());
                     }
                 }
                 let stats = recount(client, &channel_id).await;
-                if let Some(error) = refused {
-                    if let Some(stats) = stats {
-                        results.send(stats).ok();
-                    }
-                    return Err(error);
+                let Some(error) = refused else {
+                    return Ok(stats);
+                };
+                if let Some(stats) = stats {
+                    results.send(stats).ok();
                 }
-                stats
+                Some(Loaded::WriteFailed {
+                    action: "add members",
+                    target: left_out.join(","),
+                    error: crate::commands::told("add members", &error),
+                })
             }
             Self::CreateChannel {
                 team_id,
@@ -2196,13 +2203,21 @@ fn is_channel_admin(member: &matty_api::models::ChannelMember) -> bool {
 }
 
 /// The user's sessions, most recently active first.
-async fn sessions(
-    client: &matty_api::Client,
-    user_id: &str,
-) -> Result<Vec<matty_api::models::Session>, matty_api::ApiError> {
+async fn sessions(client: &Client, user_id: &str) -> Result<Loaded, ApiError> {
     let mut sessions = client.sessions(user_id).await?;
     sessions.sort_by_key(|session| std::cmp::Reverse(session.last_activity_at));
-    Ok(sessions)
+    Ok(Loaded::change(ChangeSet::Sessions(sessions.into())))
+}
+
+/// The apps the user let use their account.
+async fn authorized_apps(client: &Client, user_id: &str) -> Result<Loaded, ApiError> {
+    let apps = client.authorized_oauth_apps(user_id).await?;
+    Ok(Loaded::change(ChangeSet::AuthorizedApps(apps.into())))
+}
+
+/// The user, after a change to them.
+async fn me(client: &Client) -> Result<Loaded, ApiError> {
+    Ok(Loaded::Users(vec![client.me().await?]))
 }
 
 /// Whether an error may pass: the server could not be reached or had a
@@ -2232,6 +2247,18 @@ where
             answer => return answer,
         }
     }
+}
+
+/// What the server has after a change, asked again while the error may pass.
+/// The change is made, so a list that does not load is not its failure.
+async fn reloaded<F>(load: impl Fn() -> F) -> Option<Loaded>
+where
+    F: Future<Output = Result<Loaded, ApiError>>,
+{
+    settled(load)
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "could not reload after a change"))
+        .ok()
 }
 
 /// A channel's counts after its members changed. The change is made, so

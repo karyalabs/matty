@@ -734,7 +734,7 @@ where
 /// Why the server refused `action`, in words for the user (the whole error
 /// goes to the log), or `None` when it could not be reached: the app says
 /// the user is offline (#163).
-fn told(action: &str, error: &ApiError) -> Option<String> {
+pub(crate) fn told(action: &str, error: &ApiError) -> Option<String> {
     tracing::warn!(%error, action, "the server did not do what was asked");
     (!unreachable(error)).then(|| error.user_reason())
 }

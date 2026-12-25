@@ -684,7 +684,7 @@ impl Activity {
 }
 
 /// "Ada", "Ada and Sam", "Ada, Sam and Lena", "Ada, Sam and 3 others".
-fn name_list(names: &[String]) -> String {
+pub(crate) fn name_list(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),

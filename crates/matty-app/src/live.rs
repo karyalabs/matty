@@ -5142,6 +5142,22 @@ impl Live {
             }) if RefusedIn::of(action).is_none() => {
                 update.refused = offline::refused(action, error);
                 match *action {
+                    // Everyone else is in; whoever is not is known by name
+                    // from the dialog that offered them.
+                    "add members" => {
+                        let known = target.split(',').map(|id| self.users.get(id));
+                        if let Some(people) = known.collect::<Option<Vec<_>>>() {
+                            let names: Vec<_> = people
+                                .into_iter()
+                                .map(|user| transcript::display_name_as(user, self.names))
+                                .collect();
+                            update.refused = Some(t!(
+                                "refused-add-members",
+                                names = transcript::name_list(&names),
+                                reason = error.as_str()
+                            ));
+                        }
+                    }
                     "join channel" => update.join_failed = Some(target.clone().into()),
                     // Such as an address another channel has: the sidebar,
                     // header and Rename dialog go back to what the server
@@ -8119,6 +8135,36 @@ pub(crate) mod tests {
         ] {
             assert_eq!(refused(quiet), None, "{quiet}");
         }
+    }
+
+    #[test]
+    fn a_refusal_to_add_people_names_them() {
+        let mut live = live();
+        let user = |id: &str, name: &str| User {
+            id: id.into(),
+            username: id.into(),
+            first_name: name.into(),
+            ..User::default()
+        };
+        live.apply(&change::users([user("ada", "Ada"), user("sam", "Sam")]));
+        live.set_names(NameFormat::NicknameFullName);
+        let mut refused = |ids| {
+            live.apply(&change::refused(
+                "add members",
+                ids,
+                "They're not on the team.",
+            ))
+            .refused
+            .unwrap()
+        };
+        assert_eq!(
+            refused("ada,sam"),
+            "Couldn't add Ada and Sam. They're not on the team."
+        );
+        assert_eq!(
+            refused("ada,gone"),
+            "Couldn't add the members. They're not on the team."
+        );
     }
 
     /// The view shows an edit, a pin or a delete at once; a refusal puts

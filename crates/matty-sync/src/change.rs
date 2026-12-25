@@ -962,7 +962,8 @@ pub enum CommandError {
     Server {
         /// What was asked, such as `edit`.
         action: &'static str,
-        /// The post, channel or user it was about.
+        /// The post, channel or user it was about; for `add members`, the
+        /// people who were not added, comma-separated.
         target: String,
         /// Why, in words for the user (`ApiError::user_reason`).
         error: String,
