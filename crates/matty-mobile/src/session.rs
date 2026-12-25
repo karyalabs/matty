@@ -37,6 +37,7 @@ use matty_sync::authors::{
 };
 use matty_sync::ephemeral::{is_ephemeral, take_ephemeral, with_ephemeral, with_thread_ephemeral};
 use matty_sync::links::{self, LinkTarget, Opening};
+use matty_sync::sections::NameOrder;
 use matty_sync::slash::{self, Builtin, Line, Local, Slash};
 use matty_sync::{
     ChangeSet, Command, CommandError, Connection, DownloadState, LinkAnswer, LinkQuery, Listing,
@@ -3355,7 +3356,7 @@ impl State {
                 row.channel.members = *count as i32;
             }
         }
-        rows.sort_by_key(|row| row.channel.name.to_lowercase());
+        rows.sort_by_cached_key(|row| NameOrder::of(&row.channel.name));
         rows
     }
 
@@ -3417,7 +3418,7 @@ impl State {
             .filter(|user| user.delete_at == 0 && (with_me || user.id != self.me.id))
             .map(|user| self.person(user))
             .collect();
-        rows.sort_by_key(|row| row.name.to_lowercase());
+        rows.sort_by_cached_key(|row| NameOrder::of(&row.name));
         for row in &rows {
             self.ask_avatar(&row.id);
         }

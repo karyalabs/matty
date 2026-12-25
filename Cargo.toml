@@ -50,6 +50,7 @@ dirs = "6"
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 base64 = "0.22"
 semver = "1"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 jiff = "0.2"
 tempfile = "3"
 tracing = "0.1"

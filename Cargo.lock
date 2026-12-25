@@ -5269,6 +5269,7 @@ dependencies = [
  "block2 0.6.2",
  "bytes",
  "futures-util",
+ "icu_normalizer",
  "if-watch",
  "jiff 0.2.39",
  "js-sys",

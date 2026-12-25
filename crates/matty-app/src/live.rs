@@ -21,6 +21,7 @@ use matty_api::models::{
     ScheduledPost, TeamMember, User,
 };
 use matty_api::{AccessToken, ApiError, Client, ProbeError, ServerCapabilities, SignedIn};
+use matty_sync::sections::NameOrder;
 use matty_sync::{
     Answered, ChangeSet, Command, CommandError, Connection, ImageSize, Listing, Outgoing, Picture,
     Request, SidebarChannel, SidebarSection, SyncHandle, TeamWithUnreads, UploadState,
@@ -4101,7 +4102,7 @@ impl Live {
         match Sorting::of(section) {
             Sorting::Recent => channels.sort_by_key(|channel| Reverse(channel.active_at)),
             Sorting::Alphabetical => {
-                channels.sort_by_cached_key(|channel| self.sidebar_name(channel).to_lowercase())
+                channels.sort_by_cached_key(|channel| NameOrder::of(&self.sidebar_name(channel)))
             }
             Sorting::Manual => {}
         }
@@ -4655,7 +4656,7 @@ impl Live {
                         last_post_at: channel.last_post_at,
                     })
                     .collect();
-                rows.sort_by_key(|row| row.name.to_lowercase());
+                rows.sort_by_cached_key(|row| NameOrder::of(&row.name));
                 update.directory = Some(rows);
             }
             ChangeSet::ChannelFiles { channel_id, files } => {
