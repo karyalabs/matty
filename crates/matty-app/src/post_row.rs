@@ -1306,66 +1306,6 @@ fn png_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(png.into_inner())
 }
 
-/// What one of [`LightboxMenu`]'s entries does.
-pub(crate) type MenuAction = Rc<dyn Fn(&mut App)>;
-
-/// What a right-click on a lightbox image offers, as its toolbar and the
-/// file's own menu do: Copy image, then saving it, its public link, and
-/// for a linked image its address and the page in the browser.
-pub(crate) struct LightboxMenu {
-    pub copy: Option<MenuAction>,
-    pub download: Option<MenuAction>,
-    pub public_link: Option<MenuAction>,
-    pub address: Option<SharedString>,
-}
-
-impl LightboxMenu {
-    pub(crate) fn items(self, prefix: &str) -> Vec<MenuItem> {
-        let id = |part: &str| id!("{prefix}.lightbox.{part}");
-        let mut items = Vec::new();
-        if let Some(copy) = self.copy {
-            items.push(
-                MenuItem::new(id("copy-image"), t!("chan-copy-image"))
-                    .icon(LucideIcon::Image)
-                    .on_click(move |_, _, cx| copy(cx)),
-            );
-        }
-        if let Some(address) = self.address.clone() {
-            items.push(
-                MenuItem::new(id("copy-address"), t!("chan-copy-image-address"))
-                    .icon(LucideIcon::Link)
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                            address.to_string(),
-                        ))
-                    }),
-            );
-        }
-        if let Some(public_link) = self.public_link {
-            items.push(
-                MenuItem::new(id("public-link"), t!("chan-copy-public-link"))
-                    .icon(LucideIcon::Link)
-                    .on_click(move |_, _, cx| public_link(cx)),
-            );
-        }
-        if let Some(download) = self.download {
-            items.push(
-                MenuItem::new(id("download"), t!("chan-download"))
-                    .icon(LucideIcon::Download)
-                    .on_click(move |_, _, cx| download(cx)),
-            );
-        }
-        if let Some(address) = self.address {
-            items.push(
-                MenuItem::new(id("open"), t!("chan-open-in-browser"))
-                    .icon(LucideIcon::ExternalLink)
-                    .on_click(move |_, _, cx| cx.open_url(&address)),
-            );
-        }
-        items
-    }
-}
-
 /// Where a press `event` was, or `None` for a key press, which has no
 /// pointer to open a picker beside.
 pub(crate) fn pointer(event: &gpui_kit::ClickEvent) -> Option<Point<Pixels>> {

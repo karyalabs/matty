@@ -1274,8 +1274,6 @@ pub struct RightPaneView {
     mention_date: Entity<crate::ui::select::SelectState>,
     /// Why the mentions Recent mentions shows mention the user.
     mention_type: Entity<crate::ui::select::SelectState>,
-    /// Recent mentions leave out bots and integrations (#1778).
-    mention_no_bots: bool,
     /// The Unreads list keeps to messages that mention the user (#1859).
     unreads_mentions: bool,
     suggestions: Vec<Suggestion>,
@@ -2026,7 +2024,6 @@ impl RightPaneView {
             file_author: None,
             mention_date,
             mention_type,
-            mention_no_bots: SearchWith::remembered(cx).no_bots,
             unreads_mentions: false,
             suggestions: Vec::new(),
             suggestion_at: None,
@@ -3454,7 +3451,7 @@ impl RightPaneView {
     }
 
     /// A post's avatar, with the author's presence dot when the author is
-    /// a known person (#135), and in the author's profile card when their
+    /// a known person (#135) and the user didn't turn it off, and in the author's profile card when their
     /// profile is: resting on it opens the card, a click pins it, as in
     /// the channel.
     fn avatar(
@@ -3478,17 +3475,15 @@ impl RightPaneView {
             cx,
         );
         let presence = style::transcript_presence(presence);
-        let avatar = match presence {
-            Some(presence) => style::with_presence(
-                avatar.aria_label(post.author.clone()),
-                32.,
-                Some(presence),
-                UiTheme::read(cx).colors.background,
-                cx,
-            )
-            .into_any_element(),
-            None => avatar.aria_label(post.author.clone()).into_any_element(),
-        };
+        let shows_status = crate::settings::get(cx).avatar_status;
+        let avatar = style::with_presence(
+            avatar.aria_label(post.author.clone()),
+            32.,
+            presence.filter(|_| shows_status),
+            UiTheme::read(cx).colors.background,
+            cx,
+        )
+        .into_any_element();
         let Some((profile, card)) = profile else {
             return avatar;
         };
@@ -4916,18 +4911,20 @@ impl RightPaneView {
             .and_then(|id| MentionType::of_id(id))
             .unwrap_or(MentionType::All);
         let since = date.since(&crate::clock::now());
+        // Bots and integrations are left out (#1778).
+        let no_bots = crate::settings::get(cx).search_no_bots;
         let shown = posts
             .iter()
             .filter(|item| since.is_none_or(|since| item.post.created_ms >= since))
             .filter(|item| kind == MentionType::All || MentionType::of(&item.post) == kind)
-            .filter(|item| !self.mention_no_bots || !by_bot(&item.post))
+            .filter(|item| !no_bots || !by_bot(&item.post))
             .cloned()
             .collect::<Vec<_>>();
         // Typed words narrow them too (#1800).
         let (shown, typed) = self.filtered_listing(&shown, cx);
         (
             shown,
-            typed || date != MentionDate::Any || kind != MentionType::All || self.mention_no_bots,
+            typed || date != MentionDate::Any || kind != MentionType::All || no_bots,
         )
     }
 
@@ -4939,13 +4936,13 @@ impl RightPaneView {
             "right-pane.mentions.no-bots",
             t!("pane-search-no-bots"),
             LucideIcon::BotOff,
-            self.mention_no_bots,
+            crate::settings::get(cx).search_no_bots,
             &theme,
         )
-        .on_change(cx.listener(move |this, _, _, cx| {
-            this.mention_no_bots = !this.mention_no_bots;
-            let no_bots = this.mention_no_bots;
-            crate::settings::change(cx, |settings| settings.search_no_bots = no_bots);
+        .on_change(cx.listener(|_, _, _, cx| {
+            crate::settings::change(cx, |settings| {
+                settings.search_no_bots = !settings.search_no_bots
+            });
             cx.notify();
         }));
         div()
@@ -5538,19 +5535,10 @@ impl RightPaneView {
             crate::thread_snooze::mention_until(&post.id, now.timestamp().as_millisecond(), cx);
         let view = cx.entity().downgrade();
         let post_id = post.id.to_string();
-        let label = match until.and_then(|until| {
-            crate::timed_mute::until_label(until, &now, crate::settings::ClockFormat::current(cx))
-        }) {
-            // "until tomorrow, 09:00" reads as a description; as a
-            // button it starts with a capital.
-            Some(until) => {
-                let mut chars = until.chars();
-                chars
-                    .next()
-                    .map(|first| first.to_uppercase().chain(chars).collect::<String>().into())
-                    .unwrap_or(until)
-            }
-            None if until.is_some() => t!("pane-mentions-wake"),
+        let clock = crate::settings::ClockFormat::current(cx);
+        let label = match until {
+            Some(until) => crate::custom_status::until_label(until / 1000, &now, clock)
+                .unwrap_or_else(|| t!("pane-mentions-wake")),
             None => t!("pane-mentions-later"),
         };
         link_xs(id!("{id}.{}.later", post.id), label)
@@ -6399,12 +6387,9 @@ impl RightPaneView {
             Button::new(id)
                 .variant(variant)
                 .size(ButtonSize::Sm)
-                .aria_label(text.clone())
-                .child(
-                    row(&theme, 1.5)
-                        .child(glyph(icon, metrics::ICON_SMALL, color, &theme))
-                        .child(text),
-                )
+                .gap(theme.space(1.5))
+                .child(glyph(icon, metrics::ICON_SMALL, color, &theme))
+                .label(text)
         };
         let (favorite, muted) = (channel.favorite, channel.muted);
         let favorite_label = if favorite {
@@ -6488,12 +6473,10 @@ impl RightPaneView {
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Sm)
                 .aria_label(t!("pane-leave-channel"))
-                .child(
-                    row(&theme, 1.5)
-                        .text_color(color)
-                        .child(glyph(icon, metrics::ICON_SMALL, color, &theme))
-                        .child(t!("pane-leave")),
-                )
+                .gap(theme.space(1.5))
+                .child(glyph(icon, metrics::ICON_SMALL, color, &theme))
+                // On the words, as hovering resets the button's own color.
+                .child(div().text_color(color).child(t!("pane-leave")))
                 .on_click(move |_, window, cx| leave.open(window, cx))
         });
         // Leaving sits on its own line, away from the toggles.
@@ -6527,14 +6510,12 @@ impl RightPaneView {
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)
                     .aria_label(label.clone())
-                    .child(
-                        row(theme, 1.5)
-                            .text_color(color)
-                            .children(task.icon().map(|glyph| {
-                                style::glyph(glyph, metrics::ICON_SMALL, color, theme)
-                            }))
-                            .child(label),
+                    .gap(theme.space(1.5))
+                    .children(
+                        task.icon()
+                            .map(|icon| glyph(icon, metrics::ICON_SMALL, color, theme)),
                     )
+                    .child(div().text_color(color).child(label))
                     .on_click(sends(RightPaneEvent::ChannelTask(id.clone(), task), cx))
             })
             .collect()
@@ -7798,20 +7779,11 @@ fn without_muted(
 /// A mention list name from a channel's name (#1751): lowercase
 /// letters, digits and dashes, as Settings takes them.
 fn list_name(channel: &str) -> String {
-    let mut name = String::new();
-    for c in channel.chars().flat_map(char::to_lowercase) {
-        if c.is_ascii_alphanumeric() {
-            name.push(c);
-        } else if !name.is_empty() && !name.ends_with('-') {
-            name.push('-');
-        }
-    }
-    let name: String = name.trim_end_matches('-').chars().take(22).collect();
-    let name = name.trim_end_matches('-');
-    if name.is_empty() {
-        "people".to_string() // i18n-ignore
-    } else {
-        name.to_string()
+    let mut name = crate::user_groups::handle_for(&channel.replace(['.', '_'], "-"));
+    name.truncate(22);
+    match name.trim_end_matches('-') {
+        "" => "people".to_string(), // i18n-ignore
+        name => name.to_string(),
     }
 }
 
@@ -8081,6 +8053,17 @@ mod tests {
         assert_eq!(place_label("ada", true).as_ref(), "ada");
         assert_eq!(place_label("Ada Lovelace", true).as_ref(), "Ada Lovelace");
         assert_eq!(place_label("", false).as_ref(), "");
+    }
+
+    #[test]
+    fn a_mention_lists_name_comes_from_the_channels() {
+        use super::list_name;
+        assert_eq!(list_name("_Release.notes__2026 "), "release-notes-2026");
+        assert_eq!(
+            list_name("customer-success-team-emea"),
+            "customer-success-team"
+        );
+        assert_eq!(list_name("設計"), "people");
     }
 
     #[test]
