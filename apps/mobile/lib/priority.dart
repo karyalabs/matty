@@ -131,7 +131,7 @@ class _PrioritySheetState extends State<_PrioritySheet> {
                     : null,
                 title: const Text('Keep notifying'),
                 subtitle: Text(
-                  'Only for urgent messages. Those you mention are notified every '
+                  'For urgent messages. Notifies people every '
                   '${every == 1 ? 'minute' : '$every minutes'} until they acknowledge it or reply.',
                 ),
               ),

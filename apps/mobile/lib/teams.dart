@@ -738,7 +738,7 @@ class _InviteScreenState extends State<InviteScreen> with Waits {
             ),
           if (found?.guests ?? false)
             SettingRow(
-              LucideIcons.userRoundPlus,
+              LucideIcons.userPlus,
               'Invite guests by email',
               onTap: () => _push(context, InviteByEmailScreen(widget.team, guests: true)),
             ),
@@ -887,7 +887,7 @@ class _InviteByEmailScreenState extends State<InviteByEmailScreen> with Waits, F
             controller: _message,
             long: true,
             sentences: true,
-            note: 'It is in their email.',
+            note: 'Added to their email.',
           ),
         ],
         const SizedBox(height: 16),
