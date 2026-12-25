@@ -2099,6 +2099,20 @@ impl State {
         }
     }
 
+    /// A section's channels in the order its sorting asks for, as on the
+    /// desktop: A to Z unless the user chose otherwise.
+    fn sorted(&mut self, section: &SidebarSection) -> Vec<ChannelRow> {
+        let mut channels: Vec<&SidebarChannel> = section.channels.iter().collect();
+        if section.sorting == "recent" {
+            channels.sort_by_key(|channel| std::cmp::Reverse(channel.active_at));
+        }
+        let mut rows: Vec<ChannelRow> = channels.iter().map(|c| self.channel_row(c)).collect();
+        if matches!(section.sorting.as_str(), "" | "alpha") {
+            rows.sort_by_cached_key(|row| row.name.to_lowercase());
+        }
+        rows
+    }
+
     fn home(&mut self) -> CoreEvent {
         let me = self.me.id.clone();
         self.ask_avatar(&me);
@@ -2127,11 +2141,7 @@ impl State {
             .map(|section| ChannelSection {
                 id: section.id.clone(),
                 title: section.display_name.clone(),
-                channels: section
-                    .channels
-                    .iter()
-                    .map(|c| self.channel_row(c))
-                    .collect(),
+                channels: self.sorted(section),
             })
             .collect();
         CoreEvent::Home {

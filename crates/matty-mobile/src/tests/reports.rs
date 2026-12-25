@@ -26,6 +26,54 @@ fn quiet(app: &App) -> Vec<CoreEvent> {
     std::iter::from_fn(|| app.events.recv_timeout(Duration::from_millis(300)).ok()).collect()
 }
 
+fn channel(id: &str, kind: &str, last_post_at: i64, active_at: i64) -> SidebarChannel {
+    SidebarChannel {
+        id: id.to_lowercase(),
+        kind: kind.into(),
+        name: id.to_lowercase(),
+        display_name: id.into(),
+        dm_user_id: None,
+        dm_user: None,
+        unreads: Unreads::default(),
+        muted: false,
+        last_post_at,
+        active_at,
+        last_viewed_at: 0,
+        shared: false,
+        purpose: String::new(),
+    }
+}
+
+fn section(kind: &str, sorting: &str, channels: Vec<SidebarChannel>) -> SidebarSection {
+    SidebarSection {
+        id: format!("{kind}-{sorting}"),
+        kind: kind.into(),
+        display_name: kind.into(),
+        sorting: sorting.into(),
+        collapsed: false,
+        muted: false,
+        channels,
+    }
+}
+
+/// The names in each section, and the direct messages.
+fn home(events: Vec<CoreEvent>) -> (Vec<String>, Vec<ChannelRow>) {
+    let names = |rows: &[ChannelRow]| {
+        let names: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
+        names.join(" ")
+    };
+    let home = events.into_iter().find_map(|event| match event {
+        CoreEvent::Home {
+            sections, messages, ..
+        } => Some((
+            sections.iter().map(|s| names(&s.channels)).collect(),
+            messages,
+        )),
+        _ => None,
+    });
+    home.expect("a home screen")
+}
+
 #[test]
 fn mentions_from_while_the_phone_was_away_are_looked_for() {
     let (app, _) = settled();
@@ -35,5 +83,26 @@ fn mentions_from_while_the_phone_was_away_are_looked_for() {
         asked
             .iter()
             .any(|event| matches!(event, CoreEvent::Activity { .. }))
+    );
+}
+
+#[test]
+fn sections_are_in_the_desktops_order() {
+    let _app = settled();
+    let team_id = session().team();
+    let shared = |id: &str, active_at| channel(id, "O", 0, active_at);
+    let three = || vec![shared("Zoo", 2), shared("Ant", 1), shared("bee", 3)];
+    let (sections, _) = home(session().apply(ChangeSet::Sidebar {
+        team_id,
+        sections: Arc::new([
+            section("channels", "", three()),
+            section("custom", "alpha", three()),
+            section("custom", "recent", three()),
+            section("custom", "manual", three()),
+        ]),
+    }));
+    assert_eq!(
+        sections,
+        ["Ant bee Zoo", "Ant bee Zoo", "bee Zoo Ant", "Zoo Ant bee"]
     );
 }
