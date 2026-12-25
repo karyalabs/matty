@@ -31,3 +31,15 @@ jobs:
         with: { name: windows, path: out }
       - uses: actions/upload-artifact@v4
         with: { name: windows-exe, path: target/release/matty.exe }
+  pixels:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+      - run: python scripts/prepare-gpui.py
+      - run: |
+          cp -r vendor/gpui ../gpuiw && cd ../gpuiw
+          cargo test -p gpui_renderer_d3d11 --features test-support --lib -- --nocapture
