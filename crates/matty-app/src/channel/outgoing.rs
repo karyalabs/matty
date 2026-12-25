@@ -8,6 +8,7 @@ use gpui_kit::{
     AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
+use matty_markdown::SPECIAL_MENTIONS;
 
 use super::{
     ChannelCommand, ChannelEvent, ChannelView, Post, PostKind, PostStatus, format_bar, jump_date,
@@ -28,10 +29,6 @@ use crate::user_groups::UserGroups;
 /// members than this (`Constants.NOTIFY_ALL_MEMBERS`).
 const CHANNEL_WIDE_ASK_ABOVE: usize = 5;
 
-/// The mentions that reach a whole channel.
-const CHANNEL_WIDE: [&str; 3] = ["all", "channel", "here"];
-
-/// The group `handle` names.
 fn group_named<'a>(
     handle: &str,
     groups: &'a [matty_api::models::Group],
@@ -239,7 +236,7 @@ pub(super) enum PersistentAsk {
 fn persistent_recipients(text: &str, groups: &[matty_api::models::Group]) -> u64 {
     mentioned_handles(text)
         .iter()
-        .filter(|handle| !CHANNEL_WIDE.contains(&handle.as_str()))
+        .filter(|handle| !SPECIAL_MENTIONS.contains(&handle.as_str()))
         .map(|handle| {
             group_named(handle, groups)
                 .map_or(1, |group| u64::try_from(group.member_count).unwrap_or(0))
@@ -272,7 +269,7 @@ pub(super) fn persistent_ask(
 fn first_channel_wide(text: &str) -> Option<String> {
     mentioned_handles(text)
         .into_iter()
-        .find(|handle| CHANNEL_WIDE.contains(&handle.as_str()))
+        .find(|handle| SPECIAL_MENTIONS.contains(&handle.as_str()))
         .map(|handle| format!("@{handle}"))
 }
 
@@ -284,7 +281,7 @@ fn channel_wide_in(text: &str) -> bool {
             return false;
         }
         let rest = &text[at + 1..];
-        CHANNEL_WIDE.iter().any(|name| {
+        SPECIAL_MENTIONS.iter().any(|name| {
             rest.get(..name.len())
                 .is_some_and(|head| head.eq_ignore_ascii_case(name))
                 && !rest[name.len()..].chars().next().is_some_and(word)
@@ -450,7 +447,7 @@ pub(crate) fn mistyped_mention(
 ) -> Option<(String, String)> {
     for (_, typed) in typed_handles(text) {
         let lower = typed.to_lowercase();
-        if CHANNEL_WIDE.contains(&lower.as_str())
+        if SPECIAL_MENTIONS.contains(&lower.as_str())
             || names
                 .iter()
                 .chain(others)
@@ -782,7 +779,6 @@ impl ChannelView {
         }
     }
 
-    /// The composer's priority button.
     pub(super) fn priority_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         crate::priority::composer_button(
             "composer.priority",

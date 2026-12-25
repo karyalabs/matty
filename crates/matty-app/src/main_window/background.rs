@@ -140,7 +140,7 @@ impl MainWindow {
         let started = watch.started();
         let replay = if started { watch.replay() } else { Vec::new() };
         let sync = watch.sync();
-        self.run_live(account, Ok(Live::start_with(sync, account)), window, cx);
+        self.run_live(account, Live::start_with(sync, account), window, cx);
         if started {
             for change in &replay {
                 self.apply(change, window, cx);
@@ -393,10 +393,7 @@ impl MainWindow {
 
     /// Whether `data_key` names the server the window shows.
     pub(super) fn is_shown(&self, data_key: &str, cx: &Context<Self>) -> bool {
-        settings::get(cx)
-            .account
-            .as_ref()
-            .is_some_and(|account| account.data_key() == data_key)
+        self.account_key(cx).as_deref() == Some(data_key)
     }
 
     pub(super) fn heard(&mut self, data_key: &str, change: &ChangeSet, cx: &mut Context<Self>) {

@@ -1140,12 +1140,8 @@ fn set_quiet(user_id: &str, on: bool, cx: &mut App) {
     if on && Vips::has(user_id, cx) {
         Vips::set(user_id, false, cx);
     }
-    let id = user_id.to_string();
     settings::change(cx, |settings| {
-        settings.quiet_people.retain(|other| *other != id);
-        if on {
-            settings.quiet_people.push(id);
-        }
+        settings::list(&mut settings.quiet_people, user_id, on);
     });
 }
 

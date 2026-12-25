@@ -72,6 +72,14 @@ pub fn toggle<T: PartialEq>(picked: &mut Vec<T>, item: T) {
     }
 }
 
+/// Focuses `field` soon, once, when `wanted` is set: a dialog takes the
+/// focus itself as it mounts, so its field asks from render.
+pub fn focus_once(wanted: &mut bool, field: &impl FocusSoon, window: &mut Window, cx: &App) {
+    if std::mem::take(wanted) {
+        field.focus_soon(window, cx);
+    }
+}
+
 pub trait FocusSoon {
     /// Takes the focus on the next frame, once the dialog or panel around
     /// it has drawn and taken focus for itself.

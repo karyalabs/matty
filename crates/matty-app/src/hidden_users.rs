@@ -72,7 +72,6 @@ pub fn parse_words(value: &str) -> Vec<String> {
     words
 }
 
-/// The preference that holds `words`.
 pub fn words_preference(words: &[String]) -> Preference {
     preference(WORDS_CATEGORY, "list", words.join("\n"))
 }
@@ -164,7 +163,6 @@ pub fn show_all_posts(cx: &mut App) {
     }
 }
 
-/// Whether `user_id` is hidden.
 pub fn hidden(user_id: &str, cx: &App) -> bool {
     !user_id.is_empty()
         && cx

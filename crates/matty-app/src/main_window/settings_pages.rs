@@ -1039,7 +1039,6 @@ fn synced_row(
     }
 }
 
-/// A switch for a local setting.
 fn local_switch(
     id: impl Into<gpui_kit::ElementId>,
     label: SharedString,
@@ -1114,7 +1113,6 @@ pub(super) fn pick_path(
     async move { picked.await?.into_iter().next() }
 }
 
-/// The server preference for a message display.
 pub(crate) fn display_preference(display: MessageDisplay) -> Vec<Preference> {
     let value = match display {
         MessageDisplay::Standard => "clean",
@@ -1133,7 +1131,6 @@ pub(crate) fn visible_dms_preference(limit: usize) -> Vec<Preference> {
     vec![preference(SIDEBAR, "limit_visible_dms_gms", limit)]
 }
 
-/// The server preference for a clock.
 pub(crate) fn clock_preference(clock: ClockFormat) -> Vec<Preference> {
     let value = match clock {
         ClockFormat::TwelveHour => "false",
@@ -1142,7 +1139,6 @@ pub(crate) fn clock_preference(clock: ClockFormat) -> Vec<Preference> {
     vec![preference(DISPLAY, "use_military_time", value)]
 }
 
-/// The server preference for a name format.
 pub(crate) fn name_format_preference(format: NameFormat) -> Vec<Preference> {
     let value = match format {
         NameFormat::Username => "username",
@@ -1410,7 +1406,6 @@ impl MainWindow {
         }
     }
 
-    /// The page for `section`, in Settings.
     pub(super) fn settings_page(
         &mut self,
         section: Section,
@@ -1559,7 +1554,6 @@ impl MainWindow {
         (rows, folded, unfound)
     }
 
-    /// The groups of `section`, as data.
     pub(super) fn settings_groups(
         &mut self,
         section: Section,
@@ -1708,11 +1702,7 @@ impl MainWindow {
     /// waiting.
     fn reply_reminders_group(&self, cx: &mut Context<Self>) -> Group {
         let settings = settings::get(cx).clone();
-        let account = settings
-            .account
-            .as_ref()
-            .map(|account| account.data_key())
-            .unwrap_or_default();
+        let account = self.shown_server(cx);
         let now = clock::now();
         let clock = ClockFormat::current(cx);
         let theme = UiTheme::read(cx).clone();

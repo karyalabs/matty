@@ -18,7 +18,7 @@ use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView, ThreadM
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
 use crate::style::{
     self, TypeStyleExt as _, col, ghost_sm, glyph, id, link_sm, link_xs, metrics, muted_icon,
-    one_line, outline_sm, scaled,
+    one_line, outline_sm, primary_sm, scaled,
 };
 use crate::surface::{PostEvent, PostHost as _};
 use crate::t;
@@ -551,7 +551,6 @@ impl ThreadsView {
         self.items = std::rc::Rc::new(items);
     }
 
-    /// Row `index` of the list.
     fn list_entry(&mut self, index: usize, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let theme = UiTheme::read(cx).clone();
         let items = self.items.clone();
@@ -1157,14 +1156,12 @@ impl ThreadsView {
                 .find(|row| row.summary.unread())
                 .map(|row| row.id().clone());
             let open = first.map(|root| {
-                Button::new("threads.open-first-unread")
-                    .variant(ButtonVariant::Default)
-                    .size(ButtonSize::Sm)
-                    .label(t!("threads-open-first-unread"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                primary_sm("threads.open-first-unread", t!("threads-open-first-unread")).on_click(
+                    cx.listener(move |this, _, _, cx| {
                         this.left_unread = false;
                         this.select(Some(root.clone()), cx);
-                    }))
+                    }),
+                )
             });
             let show = (!self.unread_only).then(|| {
                 outline_sm("threads.show-unread", t!("threads-show-unread")).on_click(cx.listener(

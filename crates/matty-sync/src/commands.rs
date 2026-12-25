@@ -137,7 +137,6 @@ pub(crate) enum Write {
     DeleteScheduled {
         id: String,
     },
-    /// What the app asked for, as it asked.
     Asked(Request),
 }
 
@@ -395,11 +394,8 @@ pub(crate) async fn run(
                 };
                 let mut first = None;
                 if after_ms > 0 {
-                    let query = matty_api::PostsQuery {
-                        since: Some(after_ms),
-                        collapsed_threads,
-                        ..matty_api::PostsQuery::default()
-                    };
+                    let query =
+                        matty_api::PostsQuery::since(after_ms).collapsed_threads(collapsed_threads);
                     let page = client.channel_posts(&channel_id, &query).await?;
                     first = page
                         .posts

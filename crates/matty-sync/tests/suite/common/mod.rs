@@ -130,7 +130,6 @@ pub fn opened(server: &MockServer) -> (SyncHandle, async_channel::Receiver<Chang
     opened_over(Store::open_in_memory().unwrap(), server)
 }
 
-/// [`opened`] over `store`.
 pub fn opened_over(
     store: Store,
     server: &MockServer,
@@ -245,7 +244,6 @@ pub async fn sent(server: &MockServer, verb: &str, path: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The preferences saved to `server`.
 pub async fn saved_preferences(server: &MockServer) -> Vec<Value> {
     let bodies = sent(server, "PUT", &format!("/users/{ME}/preferences")).await;
     let lists = bodies.iter().map(|body| body.as_array().unwrap().clone());

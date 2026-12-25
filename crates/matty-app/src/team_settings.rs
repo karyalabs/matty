@@ -8,7 +8,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
 };
 
-use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
+use crate::fields::{TextEntity as _, focus_once, save_on_enter};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, cancel, col, ghost, ghost_sm, outline, outline_sm,
     primary, row,
@@ -308,9 +308,7 @@ impl TeamSettingsView {
 impl Render for TeamSettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_name) {
-            self.name.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_name, &self.name, window, cx);
         let name_len = self.name.typed(cx).chars().count();
         let description_len = self.description.typed(cx).chars().count();
         let mut name = Field::new("team-settings.name", &self.name).label(t!("team-settings-name"));

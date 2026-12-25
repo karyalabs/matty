@@ -1269,16 +1269,7 @@ impl IntegrationsView {
             .id("integrations.list")
             .overflow_y_scroll()
             .max_h(scaled(&theme, (metrics::ROW_HEIGHT + 12.) * 7.))
-            .when_some(empty, |list, empty| {
-                list.child(
-                    div()
-                        .w_full()
-                        .py(theme.space(6.))
-                        .text_center()
-                        .text(style::UI, theme.colors.muted_foreground, &theme)
-                        .child(empty),
-                )
-            })
+            .children(empty.map(|text| style::empty_list(text, &theme)))
             .children(
                 rows.into_iter()
                     .map(|(id, title, detail, off)| self.row(id, title, detail, off, cx)),

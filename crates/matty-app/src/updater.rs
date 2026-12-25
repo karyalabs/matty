@@ -253,7 +253,6 @@ pub(crate) struct UpdatePrompt {
     channel: crate::settings::UpdateChannel,
     /// Checks repeat on their own; off, only "Check for updates" checks.
     automatic: bool,
-    /// A check is running.
     checking: bool,
     /// The person asked for the running check, so its outcome is shown.
     report: bool,

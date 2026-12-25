@@ -383,7 +383,6 @@ fn a_full_list_of_held_messages_refuses_one_more(cx: &mut TestAppContext) {
     });
 }
 
-/// A saved reply picked in the second pane goes along to its thread.
 #[gpui_kit::test]
 fn a_saved_reply_in_the_second_pane_reaches_the_thread(cx: &mut TestAppContext) {
     let (main, cx) = in_town(cx);

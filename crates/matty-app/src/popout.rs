@@ -55,7 +55,6 @@ use crate::{decoded_images, main_window, preview, settings, t};
 use matty_notify::AppState;
 use matty_sync::{ChangeSet, Command, DownloadState};
 
-/// A new pop-out's size.
 const DEFAULT_SIZE: (f32, f32) = (720., 760.);
 /// The smallest a pop-out gets: one column of messages and a composer.
 const MIN_SIZE: (f32, f32) = (400., 360.);
@@ -67,7 +66,6 @@ const VIEW_DEBOUNCE: Duration = Duration::from_secs(1);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Channel(SharedString),
-    /// The thread under `root`, in `channel`.
     Thread {
         root: SharedString,
         channel: SharedString,
@@ -675,9 +673,6 @@ fn first_content(target: &Target, preview: bool, live: Option<&Live>) -> Option<
 fn searching(query: &SharedString, live: Option<&Live>) -> SearchModel {
     let preview = preview::enabled();
     SearchModel {
-        files: Vec::new(),
-        more: false,
-        loading_more: false,
         results: if preview {
             preview::search(query)
         } else {
@@ -686,9 +681,7 @@ fn searching(query: &SharedString, live: Option<&Live>) -> SearchModel {
         searching: !preview,
         all_teams: live.and_then(Live::search_scope),
         query: query.clone(),
-        muted: Default::default(),
-        channel_names: Default::default(),
-        channel_handles: Default::default(),
+        ..Default::default()
     }
 }
 
@@ -1189,7 +1182,6 @@ impl PopOutView {
         }
     }
 
-    /// Opens find in the channel shown here.
     pub fn open_find(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Content::Channel(view) = &self.content {
             view.update(cx, |view, cx| view.open_find(window, cx));
@@ -1529,7 +1521,7 @@ impl PopOutView {
     /// A dialog of this pane blocks its transcript (#2164).
     pub fn any_dialog_open(&self, cx: &App) -> bool {
         self.interactive_dialog.read(cx).is_open()
-            || self.messaging_help.read(cx).handle().is_open()
+            || self.messaging_help.read(cx).handle.is_open()
             || match &self.content {
                 Content::Channel(view) => view.read(cx).any_dialog_open(cx),
                 Content::Thread(pane) => pane.read(cx).any_dialog_open(cx),
@@ -1569,7 +1561,7 @@ impl Render for PopOutView {
         }
         let theme = UiTheme::read(cx).clone();
         let content = match &self.content {
-            Content::Channel(view) => main_window::channel_pane(view),
+            Content::Channel(view) => main_window::cached_pane(view),
             Content::Thread(pane) => main_window::cached_pane(pane),
         };
         if self.host == Host::Split {

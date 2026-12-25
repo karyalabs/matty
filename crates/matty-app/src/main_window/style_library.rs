@@ -55,10 +55,7 @@ fn replace_toast(id: &'static str, notice: Notice, cx: &mut App) {
         .try_global::<StyleToasts>()
         .and_then(|toasts| toasts.0.upgrade())
     {
-        toasts.update(cx, |toasts, cx| {
-            toasts.dismiss(&id.into(), cx);
-            toasts.push(id, notice, cx);
-        });
+        toasts.update(cx, |toasts, cx| toasts.push(id, notice, cx));
     }
 }
 

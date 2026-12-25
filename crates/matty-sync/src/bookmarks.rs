@@ -141,7 +141,6 @@ pub(crate) enum BookmarksLoaded {
     Saved(Box<ChannelBookmark>),
     /// An edit, which may have replaced the bookmark.
     Updated(Box<BookmarkUpdate>),
-    /// A deleted bookmark.
     Deleted(Box<ChannelBookmark>),
     /// Bookmarks whose place changed.
     Sorted {

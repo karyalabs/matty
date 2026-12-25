@@ -193,7 +193,6 @@ pub fn detail(sources: &[Source], team: Option<&str>) -> String {
     lines.join("\n")
 }
 
-/// The sources as one log field.
 pub fn log_line(sources: &[Source]) -> String {
     sources
         .iter()

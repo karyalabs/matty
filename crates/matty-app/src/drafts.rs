@@ -62,8 +62,7 @@ pub const ASIDE_DRAFTS: usize = 50;
 /// Sets `draft` aside, newest last, keeping at most [`ASIDE_DRAFTS`].
 pub fn set_aside(aside: &mut Vec<AsideDraft>, draft: AsideDraft) {
     aside.push(draft);
-    let over = aside.len().saturating_sub(ASIDE_DRAFTS);
-    aside.drain(..over);
+    crate::settings::keep_newest(aside, ASIDE_DRAFTS);
 }
 
 /// Sets `message` aside in the settings, for `channel_id` on `account`.

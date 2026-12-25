@@ -178,7 +178,6 @@ fn with<H: PostHost>(view: &WeakEntity<H>, cx: &mut App, f: impl FnOnce(&mut H, 
     view.update(cx, f).ok();
 }
 
-/// Sends `event` from the host behind `view`.
 fn send<H: PostHost>(view: &WeakEntity<H>, cx: &mut App, event: PostEvent) {
     with(view, cx, |_, cx| cx.emit(event.into()))
 }

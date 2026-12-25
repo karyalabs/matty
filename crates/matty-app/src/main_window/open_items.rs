@@ -48,11 +48,7 @@ impl MainWindow {
                 .unwrap_or_default()
         };
         let settings = crate::settings::get(cx).clone();
-        let account = settings
-            .account
-            .as_ref()
-            .map(|account| account.data_key())
-            .unwrap_or_default();
+        let account = self.shown_server(cx);
         let mut sections: Vec<(SharedString, Vec<String>)> = Vec::new();
 
         let waiting: Vec<String> = settings

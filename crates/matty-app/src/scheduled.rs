@@ -349,7 +349,6 @@ pub fn composer_hint(
     )
 }
 
-/// What the schedule dialog decided.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScheduleDialogEvent {
     /// Schedule for `at` (ms since the epoch), with the message changed to

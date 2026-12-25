@@ -86,7 +86,7 @@ pub(super) fn launch_over<'a>(
         this.login = None;
         let (live, engine) = crate::live::Live::start(path, &account).unwrap();
         published = Some(engine);
-        this.run_live(&account, Ok((live, changes)), window, cx);
+        this.run_live(&account, (live, changes), window, cx);
         for change in first {
             this.apply(change, window, cx);
         }

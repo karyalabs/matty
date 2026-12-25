@@ -878,7 +878,6 @@ pub(crate) trait PostHost:
     /// The people `@` can name without asking the server, for their
     /// avatars beside the suggestions.
     fn known_people(&self) -> impl Iterator<Item = &UserProfile>;
-    /// What the composer offers for `query` after `trigger`.
     fn suggestions(&self, trigger: char, query: &str, cx: &App) -> Vec<ComposerSuggestion>;
     /// The composer's text is now `text`, typed or set.
     fn composer_changed(&mut self, text: &str, cx: &mut Context<Self>);
@@ -3080,7 +3079,7 @@ pub(crate) trait PostHost:
             || self.ticks.is_open()
             || self.delete.is_open()
             || self.file_rename.read(cx).handle().is_open()
-            || self.reply_editor.read(cx).handle().is_open()
+            || self.reply_editor.read(cx).handle.is_open()
             || self.schedule_dialog.read(cx).is_open()
             || self.remind_dialog.read(cx).is_open()
             || self.links_dialog.read(cx).is_open()
@@ -3102,7 +3101,7 @@ pub(crate) trait PostHost:
             cx,
         )
         .child(self.file_rename.clone());
-        let reply_editor = self.reply_editor.read(cx).handle().clone();
+        let reply_editor = self.reply_editor.read(cx).handle.clone();
         let reply_popup = dialog_popup(
             "saved-replies.editor.popup",
             t!("saved-replies-edit-title"),
@@ -3114,7 +3113,6 @@ pub(crate) trait PostHost:
             self.link_check
                 .dialog(
                     &format!("{}.link-check", Self::VIEW),
-                    cx.entity().downgrade(),
                     |this| &mut this.link_check,
                     Self::open_post_link,
                     window,
@@ -3365,7 +3363,6 @@ pub(crate) trait PostHost:
         self.copy_picked(true, window, cx);
     }
 
-    /// Copies the picked messages as text, or as Markdown.
     fn copy_picked(&mut self, markdown: bool, window: &mut Window, cx: &mut Context<Self>) {
         let posts: Vec<Post> = self.picked_posts().into_iter().cloned().collect();
         let text = channel::picked_text(&posts, markdown, cx);

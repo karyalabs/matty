@@ -58,7 +58,6 @@ pub enum Request {
     CollapsePreviews(bool),
     /// Search for the text, or open search.
     Search(String),
-    /// Sign out of the server.
     SignOut,
 }
 

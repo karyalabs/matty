@@ -18,7 +18,7 @@ use gpui_kit::{
 };
 use matty_api::models::Preference;
 
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{TextEntity as _, focus_once};
 use crate::menu_commands::act_in;
 use crate::people_lists::Save;
 use crate::style::{self, TypeStyleExt as _, actions_row, cancel, col, id, primary};
@@ -37,7 +37,6 @@ pub const CATEGORY: &str = "matty_saved_replies";
 /// preference's value, in characters).
 pub const MAX_CHARS: usize = 2000;
 
-/// One saved reply.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reply {
     /// When it was saved (ms since the epoch), the preference's name.
@@ -740,7 +739,7 @@ pub fn reply_with_menu(
 pub struct ReplyEditor {
     name: Entity<InputState>,
     text: Entity<TextareaState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     slot: Option<i64>,
     focus_text: bool,
 }
@@ -761,12 +760,6 @@ impl ReplyEditor {
         }
     }
 
-    /// The dialog's open state, for the host's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
-    }
-
-    /// Opens the dialog on the reply in `slot`.
     pub fn open(&mut self, slot: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(reply) = replies(cx).iter().find(|reply| reply.slot == slot).cloned() else {
             return;
@@ -805,9 +798,7 @@ impl ReplyEditor {
 impl Render for ReplyEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_text) {
-            self.text.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_text, &self.text, window, cx);
         let (name, text) = self.typed(cx);
         let problem = problem(self.slot, &name, &text, &replies(cx));
         col(&theme, 2.)

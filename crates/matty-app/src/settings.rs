@@ -27,7 +27,6 @@ pub const SIDEBAR_DEFAULT: f32 = 240.;
 pub const RIGHT_PANE_MIN: f32 = 320.;
 pub const RIGHT_PANE_MAX: f32 = 640.;
 pub const RIGHT_PANE_DEFAULT: f32 = 400.;
-/// Zoom limits and step.
 pub const ZOOM_MIN: f32 = 0.5;
 pub const ZOOM_MAX: f32 = 2.;
 pub const ZOOM_STEP: f32 = 0.1;
@@ -428,7 +427,6 @@ pub struct MentionList {
 /// How many mention lists a computer keeps.
 pub const MENTION_LISTS_MAX: usize = 20;
 
-/// How many people one mention list holds.
 pub const MENTION_LIST_PEOPLE_MAX: usize = 50;
 
 impl MentionList {
@@ -1136,18 +1134,17 @@ pub(crate) fn list(list: &mut Vec<String>, id: &str, on: bool) {
 }
 
 /// Drops the oldest of `list`, its first, past `most`.
-fn keep_newest<T>(list: &mut Vec<T>, most: usize) {
+pub(crate) fn keep_newest<T>(list: &mut Vec<T>, most: usize) {
     list.drain(..list.len().saturating_sub(most));
 }
 
-/// What `choices` holds for `id`.
 fn chosen<'a, T>(choices: &'a [(String, T)], id: &str) -> Option<&'a T> {
     let mut choices = choices.iter();
     choices.find_map(|(kept, choice)| (kept == id).then_some(choice))
 }
 
 /// Sets what `choices` holds for `id`, or forgets it.
-fn choose<T>(choices: &mut Vec<(String, T)>, id: &str, choice: Option<T>) {
+pub(crate) fn choose<T>(choices: &mut Vec<(String, T)>, id: &str, choice: Option<T>) {
     choices.retain(|(kept, _)| kept != id);
     choices.extend(choice.map(|choice| (id.to_owned(), choice)));
 }
@@ -1284,7 +1281,6 @@ impl Settings {
             .unwrap_or_default()
     }
 
-    /// Pins the reply in `slot` to `channel_id`, or unpins it.
     pub fn pin_reply(&mut self, channel_id: &str, slot: i64, pin: bool) {
         let pins = self.reply_pins.entry(channel_id.to_owned()).or_default();
         pins.retain(|pinned| *pinned != slot);
@@ -1619,7 +1615,6 @@ pub fn default_path() -> Option<PathBuf> {
 /// is not taken for one (a `Settings` reads any object, filling defaults).
 const EXPORT_KEY: &str = "matty_settings";
 
-/// A settings export file's text.
 pub fn export_text(settings: &Settings) -> String {
     let file = serde_json::json!({ EXPORT_KEY: 1, "settings": settings.portable() });
     serde_json::to_string_pretty(&file).unwrap_or_default()
@@ -2062,8 +2057,7 @@ impl Settings {
                 .retain(|(owner, other)| !(owner == account && *other == name));
             self.recent_mentions.push((account.to_string(), name));
         }
-        let over = self.recent_mentions.len().saturating_sub(RECENT_MENTIONS);
-        self.recent_mentions.drain(..over);
+        keep_newest(&mut self.recent_mentions, RECENT_MENTIONS);
     }
 
     /// Who the user mentioned lately on `account`, newest first.

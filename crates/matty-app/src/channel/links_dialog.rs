@@ -12,10 +12,9 @@ use gpui_kit::{
 
 use super::{Burn, ChannelView, Post, PostStatus};
 use crate::style::{self, TypeStyleExt as _, ghost_sm, id};
-use crate::surface::PostEvent;
+use crate::surface::{PostEvent, ghost_xs};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonSize, ButtonVariant},
     command::{CommandEvent, CommandItem, CommandState, command_dialog_popup},
     dialog::{DialogHandle, dialog},
     theme::UiTheme,
@@ -181,10 +180,7 @@ impl LinksDialog {
                         .clone();
                     let (view, handle) = (view.clone(), handle.clone());
                     Some(
-                        Button::new(id!("links.jump.{post}"))
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Xs)
-                            .label(t!("chan-links-jump"))
+                        ghost_xs(id!("links.jump.{post}"), t!("chan-links-jump"))
                             .on_click(move |_, window, cx| {
                                 handle.close(window, cx);
                                 view.update(cx, |this, cx| {

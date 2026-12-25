@@ -35,7 +35,6 @@ const FILE_PREFIX: &str = "matty";
 #[cfg(not(target_family = "wasm"))]
 const FILE_SUFFIX: &str = "log";
 
-/// What replaces a redacted value.
 pub const REDACTED: &str = "[redacted]";
 
 /// Fields whose values are user content or secrets. A field whose name ends

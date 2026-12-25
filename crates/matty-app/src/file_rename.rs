@@ -9,7 +9,7 @@ use gpui_kit::{
     SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
-use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
+use crate::fields::{TextEntity as _, focus_once, save_on_enter};
 use crate::style::{TypeStyleExt as _, actions_row, cancel, col, outline_sm, primary, row};
 use crate::t;
 use crate::ui::{
@@ -145,9 +145,7 @@ impl Render for FileRename {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let (at, count) = self.place;
-        if std::mem::take(&mut self.focus_input) {
-            self.input.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_input, &self.input, window, cx);
         col(&theme, 2.)
             .child(dialog_title("file-rename.title", cx).child(t!("file-rename-title")))
             .child(

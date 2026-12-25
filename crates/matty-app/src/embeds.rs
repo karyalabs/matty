@@ -164,7 +164,6 @@ pub struct AttachmentCard {
     pub actions: Vec<crate::interactive::ActionCard>,
 }
 
-/// One field of an attachment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttachmentFieldCard {
     pub title: SharedString,

@@ -47,12 +47,8 @@ pub use change::{
     LinkAnswer, LinkQuery, Listing, POSTS_WINDOW, Picture, Reacted, UploadState,
 };
 pub use engine::Command;
-/// Where an account's database lives.
-pub use matty_store::default_path as database_path;
 /// Deletes an account's database and media cache after sign out.
 pub use matty_store::forget as forget_account;
-/// Where an account's media cache lives.
-pub use matty_store::media::default_dir as media_dir;
 pub use matty_store::outbox::Outgoing;
 /// Where an account's copies of files attached while offline live.
 pub use matty_store::outbox::copies_dir as outbox_dir;

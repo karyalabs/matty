@@ -8,7 +8,7 @@ use gpui_kit::{
 
 pub use matty_sync::forward::message;
 
-use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
+use crate::fields::{TextEntity as _, focus_once, save_on_enter};
 use crate::style::{actions_row, cancel, col, primary};
 use crate::t;
 use crate::ui::{
@@ -159,9 +159,7 @@ impl ForwardView {
 impl Render for ForwardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_comment) {
-            self.comment.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_comment, &self.comment, window, cx);
         let title = self.target.as_ref().map_or_else(
             || t!("forward-title-unknown"),
             |target| match target.more.len() {

@@ -355,7 +355,7 @@ pub struct FoundFile {
 }
 
 /// A message search and what came back (PLAN §3 M1 "Search").
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchModel {
     /// The files that matched, from the first page (#207).
     pub files: Vec<FoundFile>,
@@ -3147,7 +3147,6 @@ impl RightPaneView {
             .map_or(0, |thread| thread.replies.len() + THREAD_HEAD)
     }
 
-    /// The thread row that shows post `id`.
     fn row_of(&self, id: &str) -> Option<usize> {
         let at = self.posts().position(|post| post.id == id)?;
         Some(if at == 0 { 0 } else { at - 1 + THREAD_HEAD })
@@ -4690,13 +4689,7 @@ impl RightPaneView {
         if shown.is_empty() {
             return pane
                 .pb(theme.space(2.))
-                .child(
-                    div()
-                        .py(theme.space(6.))
-                        .text_center()
-                        .text(style::UI, theme.colors.muted_foreground, &theme)
-                        .child(t!("pane-file-kind-none")),
-                )
+                .child(style::empty_list(t!("pane-file-kind-none"), &theme))
                 .into_any_element();
         }
         let total = shown.len();
@@ -5598,11 +5591,8 @@ impl RightPaneView {
         };
         let late = due.is_some_and(|date| date < today);
         let post = post_id.to_string();
-        Button::new(id!("{id}.{post_id}.due"))
-            .variant(ButtonVariant::Link)
-            .size(ButtonSize::Xs)
+        link_xs(id!("{id}.{post_id}.due"), label)
             .when(late, |button| button.text_color(theme.colors.warning))
-            .label(label)
             .opens_menu()
             .on_click(
                 cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
