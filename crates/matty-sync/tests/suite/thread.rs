@@ -144,3 +144,24 @@ async fn replies_come_with_roots_the_window_leaves_out() {
     assert!(posts.iter().all(|p| p.id != "old"));
     assert_eq!(posts.last().map(|p| p.id.as_str()), Some("reply"));
 }
+
+/// An admin turning collapsed reply threads off brings the replies the open
+/// channel was fetched without.
+#[tokio::test(flavor = "multi_thread")]
+async fn replies_come_when_the_server_turns_collapsed_threads_off() {
+    let server = common::server_with_config(json!({"CollapsedThreads": "always_on"})).await;
+    let (sync, changes) = connected(&server).await;
+    let mut config = common::recorded("config_client");
+    config["CollapsedThreads"] = json!("disabled");
+    on(&server, "GET", "config/client").instead(config).await;
+    on(&server, "GET", "channels/c1/posts")
+        .answer(json!({
+            "order": ["r1", "root1"],
+            "posts": {"root1": post("root1", "", 100), "r1": post("r1", "root1", 200)},
+        }))
+        .await;
+    sync.send(Command::Event(Box::new(
+        matty_api::ws::WsEvent::ConfigChanged(Default::default()),
+    )));
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.len() == 2);
+}

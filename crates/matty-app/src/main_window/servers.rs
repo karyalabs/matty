@@ -77,6 +77,7 @@ impl MainWindow {
         self._view_task = None;
         cx.set_global(crate::avatars::Avatars::default());
         cx.set_global(crate::composer_draft::DraftBook::default());
+        cx.set_global(crate::scheduled::Scheduled::default());
         self.forget_server_about(cx);
         self.selected_channel = None;
         self.history.clear();

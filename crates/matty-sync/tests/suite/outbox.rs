@@ -530,3 +530,33 @@ fn send_with(id: &str, local_files: Vec<std::path::PathBuf>) -> Command {
         priority: None,
     }
 }
+
+/// While the database cannot take a message, it waits and is stored and sent
+/// once it can: the composer it came from is already empty.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_the_database_could_not_store_is_tried_again() {
+    let server = server().await;
+    on(&server, "POST", "posts").answer(created()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("account.sqlite");
+    let other = Store::open(&path).unwrap();
+    let (sync, changes) = spawned_over(Store::open(&path).unwrap(), &server);
+    wait_for!(
+        changes,
+        ChangeSet::Connection(matty_sync::Connection::Loaded)
+    );
+    other
+        .conn()
+        .execute_batch(
+            "CREATE TRIGGER full BEFORE INSERT ON outbox
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+        )
+        .unwrap();
+    // Without an id, as the composer often sends.
+    sync.send(post_in("c1", "", "hello"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    other.conn().execute_batch("DROP TRIGGER full").unwrap();
+    wait_for!(changes, ChangeSet::Outbox { sends, .. } if !sends.is_empty());
+    let posted = async || common::times_asked(&server, "/api/v4/posts").await == 1;
+    assert!(common::until(posted).await);
+}

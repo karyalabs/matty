@@ -294,6 +294,60 @@ impl fmt::Debug for Client {
     }
 }
 
+/// The image `response` answers with: an `image/*`, untyped or octet-stream
+/// body of at most [`MAX_OUTSIDE_IMAGE`] bytes.
+pub(crate) async fn image_body(response: reqwest::Response) -> Result<Fetched> {
+    let content_type = text(response.headers(), "content-type");
+    // Some hosts serve images untyped or as `binary/octet-stream`, as
+    // the S3 bucket behind Figma's previews does (#756); a browser
+    // sniffs those, and so does the app. Anything else typed, such as
+    // a page, is refused.
+    if !content_type
+        .as_deref()
+        .is_none_or(|kind| kind.starts_with("image/") || kind.contains("octet-stream"))
+    {
+        return Err(ApiError::Decode(format!(
+            "not an image: {}",
+            content_type.unwrap_or_default()
+        )));
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_OUTSIDE_IMAGE)
+    {
+        return Err(ApiError::Decode("image too large".into()));
+    }
+    // Read in chunks and stop at the cap: a gzip answer has no length
+    // to check first, and a few kilobytes of it can inflate to
+    // gigabytes, from any host a message links to.
+    #[cfg(not(target_family = "wasm"))]
+    let bytes = {
+        let mut response = response;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(ApiError::from_transport)? {
+            if (bytes.len() + chunk.len()) as u64 > MAX_OUTSIDE_IMAGE {
+                return Err(ApiError::Decode("image too large".into()));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        bytes
+    };
+    #[cfg(target_family = "wasm")]
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(ApiError::from_transport)?
+        .to_vec();
+    if bytes.len() as u64 > MAX_OUTSIDE_IMAGE {
+        return Err(ApiError::Decode("image too large".into()));
+    }
+    Ok(Fetched::Fresh {
+        bytes,
+        etag: None,
+        content_type,
+    })
+}
+
 impl Client {
     /// Starts configuring a client for the server at `base_url`.
     pub fn builder(base_url: impl Into<String>) -> ClientBuilder {
@@ -659,55 +713,7 @@ impl Client {
                 checked => break checked?,
             }
         };
-        let content_type = text(response.headers(), "content-type");
-        // Some hosts serve images untyped or as `binary/octet-stream`, as
-        // the S3 bucket behind Figma's previews does (#756); a browser
-        // sniffs those, and so does the app. Anything else typed, such as
-        // a page, is refused.
-        if !content_type
-            .as_deref()
-            .is_none_or(|kind| kind.starts_with("image/") || kind.contains("octet-stream"))
-        {
-            return Err(ApiError::Decode(format!(
-                "not an image: {}",
-                content_type.unwrap_or_default()
-            )));
-        }
-        if response
-            .content_length()
-            .is_some_and(|length| length > MAX_OUTSIDE_IMAGE)
-        {
-            return Err(ApiError::Decode("image too large".into()));
-        }
-        // Read in chunks and stop at the cap: a gzip answer has no length
-        // to check first, and a few kilobytes of it can inflate to
-        // gigabytes, from any host a message links to.
-        #[cfg(not(target_family = "wasm"))]
-        let bytes = {
-            let mut response = response;
-            let mut bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(ApiError::from_transport)? {
-                if (bytes.len() + chunk.len()) as u64 > MAX_OUTSIDE_IMAGE {
-                    return Err(ApiError::Decode("image too large".into()));
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            bytes
-        };
-        #[cfg(target_family = "wasm")]
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(ApiError::from_transport)?
-            .to_vec();
-        if bytes.len() as u64 > MAX_OUTSIDE_IMAGE {
-            return Err(ApiError::Decode("image too large".into()));
-        }
-        Ok(Fetched::Fresh {
-            bytes,
-            etag: None,
-            content_type,
-        })
+        image_body(response).await
     }
 
     pub(crate) async fn send_with(
