@@ -489,7 +489,7 @@ async fn a_custom_status_is_set_then_cleared_and_the_user_reloads() {
         status: Some(matty_api::models::CustomStatus {
             emoji: "calendar".into(),
             text: "In a meeting".into(),
-            duration: "dont_clear".into(),
+            duration: String::new(),
             expires_at: String::new(),
         }),
     });
@@ -505,7 +505,9 @@ async fn a_custom_status_is_set_then_cleared_and_the_user_reloads() {
     assert!(cleared, "the status was never cleared");
     let status = &requests("PUT").await[0];
     assert_eq!(status["emoji"], "calendar");
-    assert_eq!(status["duration"], "dont_clear");
+    // The server refuses an end that is not a time, so none is sent.
+    assert_eq!(status["duration"], "");
+    assert!(status.get("expires_at").is_none(), "{status}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

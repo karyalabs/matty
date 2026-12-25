@@ -147,6 +147,11 @@ impl Settings {
         let removed = self.servers.remove(index);
         self.opens_on.remove(data_key);
         self.last_places.remove(data_key);
+        // What the user wrote there and has not sent goes with it.
+        self.drafts_aside.retain(|draft| draft.account != data_key);
+        self.held_for_online.retain(|held| held.account != data_key);
+        self.nudges.retain(|nudge| nudge.account != data_key);
+        self.recent_mentions.retain(|(owner, _)| owner != data_key);
         if self
             .account
             .as_ref()
@@ -371,6 +376,60 @@ mod tests {
         settings.migrate_servers();
         assert_eq!(settings.servers[1].display_name, "New name");
         assert_eq!(settings.servers.len(), 2);
+    }
+
+    /// Signing out and removing a server leave nothing the user wrote on
+    /// it in the settings file.
+    #[test]
+    fn removing_a_server_forgets_what_was_written_there() {
+        let mut settings = Settings::default();
+        settings.sign_in_server(account("https://a.example.com", "u1"));
+        settings.sign_in_server(account("https://b.example.com", "u2"));
+        let [stays, goes] = [0, 1].map(|index| settings.servers[index].data_key());
+        for key in [&stays, &goes] {
+            settings.drafts_aside.push(crate::drafts::AsideDraft {
+                account: key.clone(),
+                channel_id: "c1".into(),
+                message: "a draft".into(),
+                at: 1,
+            });
+            settings
+                .held_for_online
+                .push(crate::send_online::HeldMessage {
+                    account: key.clone(),
+                    channel_id: "c1".into(),
+                    user_id: "ada".into(),
+                    message: "a message".into(),
+                    held_ms: 1,
+                    due_ms: None,
+                });
+            settings.nudges.push(crate::nudges::Nudge {
+                post_id: "p1".into(),
+                channel_id: "c1".into(),
+                account: key.clone(),
+                thread: "p1".into(),
+                direct: false,
+                excerpt: "a message".into(),
+                armed_ms: 1,
+                due_ms: 2,
+                awaited: Vec::new(),
+            });
+        }
+        settings.remove_server(&goes).unwrap();
+        let left = [
+            settings
+                .drafts_aside
+                .iter()
+                .map(|one| &one.account)
+                .collect::<Vec<_>>(),
+            settings
+                .held_for_online
+                .iter()
+                .map(|one| &one.account)
+                .collect(),
+            settings.nudges.iter().map(|one| &one.account).collect(),
+        ];
+        assert_eq!(left, [[&stays], [&stays], [&stays]]);
     }
 
     #[test]

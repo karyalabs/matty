@@ -359,19 +359,15 @@ impl MainWindow {
             self.mention_timer = None;
             return;
         };
-        let wait = (next - channel::now_ms()).clamp(0, 20_000) as u64;
-        self.mention_timer = Some(cx.after(
-            std::time::Duration::from_millis(wait),
-            move |this, cx| {
-                this.remind_mentions(cx);
-                this.time_mentions(cx);
-            },
-        ));
+        self.mention_timer = Some(cx.after(super::look_again(next), move |this, cx| {
+            this.remind_mentions(cx);
+            this.time_mentions(cx);
+        }));
     }
 
     /// One notification for every mention still unanswered, pointing at
     /// the oldest. Held, not dropped, while notifications are held.
-    fn remind_mentions(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn remind_mentions(&mut self, cx: &mut Context<Self>) {
         let hours = settings::get(cx).mention_reminder_hours;
         let now = channel::now_ms();
         // Handled ones need no reminder, now or later.
@@ -384,7 +380,7 @@ impl MainWindow {
             }
         }
         let due = due_unanswered(&self.unanswered, hours, now, |_| false);
-        if due.is_empty() || self.live.is_none() || self.holding_notifications(cx) {
+        if due.is_empty() || self.live.is_none() || self.holds_back(cx) {
             return;
         }
         for index in &due {
@@ -393,7 +389,7 @@ impl MainWindow {
         let Some(oldest) = due.first().map(|index| self.unanswered[*index].clone()) else {
             return;
         };
-        let body = if settings::get(cx).notification_text {
+        let body = if super::shows_text(cx) {
             oldest.body.clone()
         } else {
             String::new()

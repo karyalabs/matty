@@ -399,11 +399,22 @@ fn field<T: DeserializeOwned + Default>(data: &Value, key: &str) -> Result<T, St
 /// Like [`field`], for values that must be present.
 fn required<T: DeserializeOwned>(data: &Value, key: &str) -> Result<T, String> {
     let value = data.get(key).ok_or_else(|| format!("missing {key}"))?;
-    match value {
+    let read = match value {
+        // Not JSON inside: the string itself may be the value.
         Value::String(text) => serde_json::from_str(text)
-            .or_else(|_| serde_json::from_value(value.clone()))
-            .map_err(|e| format!("{key}: {e}")),
-        _ => serde_json::from_value(value.clone()).map_err(|e| format!("{key}: {e}")),
+            .or_else(|error| serde_json::from_value(value.clone()).map_err(|_| error)),
+        _ => serde_json::from_value(value.clone()),
+    };
+    read.map_err(|e| format!("{key}: {}", reason(&e)))
+}
+
+/// What is wrong with a value, for the log: serde's "invalid type: string
+/// "...", expected ..." without the value, which may be someone's message.
+fn reason(error: &serde_json::Error) -> String {
+    let text = error.to_string();
+    match text.rsplit_once(", expected ") {
+        Some((_, expected)) => format!("expected {expected}"),
+        None => text,
     }
 }
 
@@ -429,7 +440,7 @@ fn or_text(own: &str, fallback: &str) -> String {
 }
 
 fn whole<T: for<'de> Deserialize<'de>>(data: &Value) -> Result<T, String> {
-    serde_json::from_value(data.clone()).map_err(|e| e.to_string())
+    serde_json::from_value(data.clone()).map_err(|e| reason(&e))
 }
 
 fn decode_known(raw: &RawEvent) -> Result<Option<WsEvent>, String> {

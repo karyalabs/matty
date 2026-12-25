@@ -27,7 +27,9 @@ slice() {
 	if [[ -z "$prebuilt" ]]; then
 		local args=(build --release --locked -p matty --target "$target")
 		[[ -z "$features" ]] || args+=(--features "$features")
-		cargo "${args[@]}" >&2
+		# `set -e` does not reach into the `$(slice ...)` below, so without
+		# the exit a failed build would bundle the binary of an older one.
+		cargo "${args[@]}" >&2 || exit 1
 		prebuilt="target/$target/release/matty"
 	fi
 	[[ -x "$prebuilt" ]] || { echo "no binary at $prebuilt" >&2; exit 1; }
