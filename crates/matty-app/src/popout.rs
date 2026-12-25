@@ -762,6 +762,8 @@ pub struct PopOutView {
     /// The file whose public link this window asked for, to copy when it
     /// comes.
     asked_public_link: Option<SharedString>,
+    /// The panes waiting on a PDF this window fetches for its viewer.
+    pdf_waiters: Vec<crate::window_host::PdfWaiter>,
     /// The connection is down for good; actions that need it are refused.
     offline: bool,
     _changes: Option<Task<()>>,
@@ -950,6 +952,7 @@ impl PopOutView {
             thread_seen: None,
             was_covered: false,
             asked_public_link: None,
+            pdf_waiters: Vec::new(),
             offline: false,
             _changes: None,
             _typing_task: None,

@@ -13738,6 +13738,126 @@ mod tests {
         });
     }
 
+    /// A PDF's card opens it over the window, on `bytes`, once the view has
+    /// said what it is (pages, a password asked for, or a refusal).
+    #[cfg(pdf)]
+    fn open_pdf(view: &Entity<ChannelView>, bytes: &'static [u8], cx: &mut VisualTestContext) {
+        use crate::surface::PostHost as _;
+        // The PDF is read and drawn on threads of its own.
+        cx.executor().allow_parking();
+        // What a click on the card runs, and what the window then does.
+        view.update_in(cx, |view, window, cx| {
+            view.view_post_file("f-notes".into(), window, cx);
+            view.set_pdf(&"f-notes".into(), Some(bytes.into()), window, cx);
+        });
+        settle_pdf(cx);
+    }
+
+    /// Draws until the PDF's threads have had time to answer.
+    #[cfg(pdf)]
+    fn settle_pdf(cx: &mut VisualTestContext) {
+        for _ in 0..40 {
+            draw(cx);
+            // A field takes the focus on the next frame.
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// #2086: a PDF opens inside Matty. The pages have the focus, so keys
+    /// scroll them; the window's own Find and zoom shortcuts work on the
+    /// document; Escape first closes the search, then the viewer.
+    #[cfg(pdf)]
+    #[gpui_kit::test]
+    fn a_pdf_opens_over_the_window_and_takes_the_keys(cx: &mut TestAppContext) {
+        let (view, cx) = general_view(cx);
+        cx.update(|_, cx| crate::actions::bind(cx));
+        cx.simulate_resize(gpui_kit::size(px(900.), px(700.)));
+        open_pdf(&view, crate::preview::PDF_FIXTURE, cx);
+        let pdf = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, cx| {
+                view.pdf
+                    .as_ref()
+                    .map(|(viewer, _)| viewer.read(cx).state(cx))
+            })
+        };
+        let opened = pdf(cx).expect("the viewer is open");
+        assert_eq!((opened.page, opened.pages, opened.finding), (0, 12, false));
+
+        cx.simulate_keystrokes("end");
+        settle_pdf(cx);
+        assert_eq!(pdf(cx).unwrap().page, 11, "End goes to the last page");
+
+        cx.dispatch_action(crate::actions::ZoomIn);
+        settle_pdf(cx);
+        assert!(pdf(cx).unwrap().zoom > opened.zoom);
+
+        cx.dispatch_action(crate::actions::FocusSearch);
+        settle_pdf(cx);
+        cx.simulate_input("review");
+        settle_pdf(cx);
+        let found = pdf(cx).unwrap();
+        assert!(
+            found.finding && found.summary.ends_with("of 27"),
+            "{found:?}"
+        );
+
+        cx.simulate_keystrokes("escape");
+        settle_pdf(cx);
+        assert!(!pdf(cx).expect("still open").finding);
+        cx.simulate_keystrokes("escape");
+        settle_pdf(cx);
+        assert!(pdf(cx).is_none(), "the document is let go");
+        assert!(!view.read_with(cx, |view, _| view.lightbox_handle.is_open()));
+    }
+
+    /// A PDF that can't be shown says why, and Download still works.
+    #[cfg(pdf)]
+    #[gpui_kit::test]
+    fn a_pdf_that_cannot_show_can_still_be_downloaded(cx: &mut TestAppContext) {
+        let (view, cx) = general_view(cx);
+        let saved = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event: &ChannelEvent| match event {
+                ChannelEvent::Post(PostEvent::SaveFile(file)) => Some(file.clone()),
+                _ => None,
+            })
+        });
+        open_pdf(&view, b"not a PDF", cx);
+        let download = cx.debug_bounds("pdf-download").expect("Download");
+        cx.simulate_click(download.center(), Default::default());
+        draw(cx);
+        assert_eq!(*saved.borrow(), [SharedString::from("f-notes")]);
+        assert_eq!(
+            view.read_with(cx, |view, cx| {
+                let (viewer, _) = view.pdf.as_ref().expect("still open");
+                viewer.read(cx).state(cx).notice
+            }),
+            Some(t!("pdf-unreadable"))
+        );
+    }
+
+    /// A locked PDF asks for its password, with the focus in its field.
+    #[cfg(pdf)]
+    #[gpui_kit::test]
+    fn a_locked_pdf_asks_for_its_password(cx: &mut TestAppContext) {
+        let (view, cx) = general_view(cx);
+        open_pdf(&view, include_bytes!("pdf_viewer/locked.pdf"), cx);
+        let notice = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, cx| {
+                let (viewer, _) = view.pdf.as_ref().expect("open");
+                viewer.read(cx).state(cx).notice
+            })
+        };
+        assert_eq!(notice(cx), Some(t!("pdf-locked")));
+        for (password, opens) in [("wrong", false), ("matty", true)] {
+            cx.simulate_input(password);
+            cx.simulate_keystrokes("enter");
+            settle_pdf(cx);
+            assert_eq!(notice(cx).is_none(), opens, "{password}");
+            cx.simulate_keystrokes("ctrl-a");
+        }
+    }
+
     /// #152: the keyboard journey. Enter on a post with images opens the
     /// lightbox on its first, Left and Right move between the post's
     /// images, and Escape closes it with focus back on the same post.

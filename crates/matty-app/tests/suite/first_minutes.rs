@@ -799,3 +799,47 @@ fn the_image_viewers_menu_opens_from_the_keyboard(cx: &mut TestAppContext) {
     cx.press_and_settle("escape");
     assert!(cx.find("Close").is_none(), "Escape closes the viewer");
 }
+
+/// A click on a PDF's card opens it (#2086). With the focus on its pages,
+/// the window's own Find shortcut finds in the document and its zoom keys
+/// zoom it; Escape closes the search first, then the viewer.
+#[cfg(pdf)]
+#[gpui_kit::test]
+fn a_pdf_opens_with_a_click_and_takes_the_windows_keys(cx: &mut TestAppContext) {
+    // The PDF is read and drawn on threads of its own.
+    cx.executor().allow_parking();
+    let mut cx = open(cx);
+    let wait = |cx: &mut VisualTestContext| {
+        for _ in 0..30 {
+            cx.settle();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    // The card is the part beside its Download button.
+    let download = cx.bounds("Download");
+    cx.click_at(point(download.left() - px(60.), download.center().y));
+    wait(&mut cx);
+    assert!(cx.find("Pages and outline").is_some(), "the PDF opened");
+    let zoom = |cx: &mut VisualTestContext, percent: u32| {
+        cx.find(&format!("Zoom {percent}%, fit to width")).is_some()
+    };
+    assert!(zoom(&mut cx, 125));
+    // This one has no links, so Tab goes past its last. The keys still go to
+    // the document, not to the channel behind it.
+    cx.press_and_settle("tab");
+    wait(&mut cx);
+    cx.press_and_settle("secondary--");
+    wait(&mut cx);
+    assert!(!zoom(&mut cx, 125), "the key zooms the document");
+
+    cx.press_and_settle("secondary-f");
+    wait(&mut cx);
+    assert!(cx.find("Close the search").is_some());
+    cx.press_and_settle("escape");
+    wait(&mut cx);
+    assert!(cx.find("Close the search").is_none());
+    assert!(cx.find("Pages and outline").is_some(), "still open");
+    cx.press_and_settle("escape");
+    wait(&mut cx);
+    assert!(cx.find("Pages and outline").is_none(), "Escape closes it");
+}

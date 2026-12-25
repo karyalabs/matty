@@ -115,6 +115,13 @@ pub(crate) fn show_search(
     pane.update(cx, |pane, cx| pane.answer_search(model, window, cx));
 }
 
+/// A pane waiting on a PDF's bytes: the file, and what hands them over
+/// (`None` when they can't be had).
+pub(crate) type PdfWaiter = (
+    SharedString,
+    Box<dyn FnOnce(Option<Arc<[u8]>>, &mut Window, &mut App)>,
+);
+
 /// A window with its own sync, toasts, and a channel or thread.
 pub(crate) trait WindowHost: Sized + 'static {
     /// This window's sync; `None` before sign-in and in the preview.
@@ -129,6 +136,8 @@ pub(crate) trait WindowHost: Sized + 'static {
     fn fallback_channel(&self) -> Option<SharedString>;
     /// The file whose public link this window asked for.
     fn asked_public_link(&mut self) -> &mut Option<SharedString>;
+    /// The panes waiting on a PDF this window fetches for its viewer.
+    fn pdf_waiters(&mut self) -> &mut Vec<PdfWaiter>;
 
     /// Offline, refuses an action that needs the server and says so; `true`
     /// when refused (#163).
@@ -458,6 +467,32 @@ pub(crate) trait WindowHost: Sized + 'static {
         self.send(Request::FileLink {
             file_id: file_id.to_string(),
         });
+    }
+
+    /// Fetches a PDF for `view`'s viewer through sync's authenticated file
+    /// path (as the lightbox's full-size images come), and hands it to
+    /// `view` when it comes. The preview hands over its fixture.
+    fn load_pdf<V: PostHost>(
+        &mut self,
+        view: &Entity<V>,
+        file_id: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let waiting = view.downgrade();
+        let file = file_id.clone();
+        let give = move |bytes: Option<Arc<[u8]>>, window: &mut Window, cx: &mut App| {
+            waiting
+                .update(cx, |view, cx| view.set_pdf(&file, bytes, window, cx))
+                .ok();
+        };
+        match self.live_mut() {
+            Some(live) => {
+                live.load_pdf(file_id);
+                self.pdf_waiters().push((file_id.clone(), Box::new(give)));
+            }
+            None => give(crate::preview::pdf(file_id), window, cx),
+        }
     }
 
     /// Saves a post's file to the download folder, or opens it when it is
@@ -826,6 +861,15 @@ pub(crate) trait WindowHost: Sized + 'static {
                 .0
                 .insert(channel, names);
         }
+        for (file, bytes) in std::mem::take(&mut update.pdfs) {
+            let (now, later) = std::mem::take(self.pdf_waiters())
+                .into_iter()
+                .partition::<Vec<_>, _>(|(waits_for, _)| *waits_for == file);
+            *self.pdf_waiters() = later;
+            for (_, give) in now {
+                give(bytes.clone(), window, cx);
+            }
+        }
         if let Some(image) = update.copy_image.take() {
             self.copy_image(&image, cx);
         }
@@ -899,6 +943,8 @@ pub(crate) trait WindowHost: Sized + 'static {
                 self.with_live(|live| live.want_profile_attributes(user_id))
             }
             PostEvent::OpenFile(id) => self.download_file(id, cx),
+            PostEvent::SaveFile(id) => self.save_file(id, cx),
+            PostEvent::ViewPdf(id) => self.load_pdf(view, id, window, cx),
             PostEvent::CopyPublicLink(id) => self.copy_public_link(id, cx),
             PostEvent::CopyImage { file, preview } => {
                 self.copy_file_image(file, preview.clone(), cx)

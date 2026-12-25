@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Materialize Matty's pinned GPUI in one shallow fetch, and the crates.io
-crates Matty patches (gpui-base, syntect and onig_sys). Warm runs work offline."""
+crates Matty patches (gpui-base, syntect and onig_sys), and unpack Blood PDF,
+which shows PDFs. Warm runs work offline."""
 import hashlib
 import io
 import json
@@ -30,6 +31,13 @@ CRATES = {
     "syntect": {
         "5.3.0": "656b45c05d95a5704399aeef6bd0ddec7b2b3531b7c9e900abbf7c4d2190c925",
     },
+}
+# Blood PDF's Rust crates with its engine ready-built for the desktops, since
+# building it takes the Blood compiler. Cargo.toml depends on it by path.
+BLOOD_PDF = {
+    "version": "0.0.4",
+    "url": "https://github.com/karyalabs/blood-pdf/releases/download/rust-v0.0.4/blood-pdf-rust-0.0.4.tar.xz",
+    "sha256": "59a32c7ed57be51f8eab6b0e7f2b872a8a4959cf03b598f9e471f9546ca79e9b",
 }
 
 
@@ -100,6 +108,34 @@ def prepare():
     print("GPUI", tree)
 
 
+def extract(data, folder):
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        try:
+            archive.extractall(folder, filter="data")
+        except TypeError:  # Python before 3.12
+            archive.extractall(folder)
+
+
+def prepare_blood_pdf():
+    """Unpack Blood PDF as pinned above, unless it is there already."""
+    target = ROOT / "vendor/blood-pdf"
+    stamp_file = target / ".matty-stamp"
+    version, stamp = BLOOD_PDF["version"], BLOOD_PDF["sha256"]
+    if not (stamp_file.exists() and stamp_file.read_text() == stamp):
+        data = urllib.request.urlopen(BLOOD_PDF["url"]).read()
+        if hashlib.sha256(data).hexdigest() != stamp:
+            raise SystemExit(f"Blood PDF {version} does not match its pinned checksum")
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            extract(data, tmp)
+            source = Path(tmp) / f"blood-pdf-{version}"
+            (source / ".matty-stamp").write_text(stamp)
+            if target.exists():
+                shutil.rmtree(target)
+            keep_times(source, "blood-pdf", stamp)
+            source.rename(target)
+    print("Blood PDF", version)
+
+
 def prepare_crate(name, checksums):
     """Unpack crate `name` at the version Cargo.lock pins, check it, then
     apply patches/`name` in order. A stamp of the crate and the patches
@@ -122,11 +158,7 @@ def prepare_crate(name, checksums):
         raise SystemExit(f"{name} {version} does not match its pinned checksum")
     target.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
-        with tarfile.open(fileobj=io.BytesIO(data)) as crate:
-            try:
-                crate.extractall(tmp, filter="data")
-            except TypeError:  # Python before 3.12
-                crate.extractall(tmp)
+        extract(data, tmp)
         source = Path(tmp) / f"{name}-{version}"
         # Outside any repository: inside Matty's, `git apply` would read the
         # paths as the repository's and skip them without an error.
@@ -152,3 +184,4 @@ if __name__ == "__main__":
     prepare()
     for name, checksums in CRATES.items():
         prepare_crate(name, checksums)
+    prepare_blood_pdf()
