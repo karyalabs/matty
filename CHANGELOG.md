@@ -9,10 +9,6 @@ Fixed, Removed.
 
 ## [Unreleased]
 
-### Changed
-
-- Matty's web app downloads about 30% less on a first visit when you host it yourself with the Docker image: 7 MB instead of 10. The [guide](https://github.com/karyalabs/matty/blob/master/docs/self-hosting.md#without-docker) has the line to change if you serve the files with Caddy or nginx.
-
 ## [1.3.0] - 2026-12-24
 
 You can drag text into the message box, and move or copy it out of messages. The picture viewer zooms smoothly, and 100% is now a picture's actual size.
