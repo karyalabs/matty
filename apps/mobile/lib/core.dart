@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'accounts.dart';
+import 'pictures.dart';
 import 'src/rust/api/account.dart' as rust;
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/integrations.dart' as rust;
@@ -35,7 +36,7 @@ typedef Place = ({String channel, String root});
 /// The latest of everything Rust sent. It decides nothing: rows arrive ready
 /// to draw, and any screen that reads this is drawn again when they change.
 class MattyCore extends ChangeNotifier {
-  MattyCore() {
+  MattyCore({Pictures? pictures}) : _images = pictures ?? Pictures() {
     places.addListener(_lookAt);
   }
 
@@ -205,7 +206,7 @@ class MattyCore extends ChangeNotifier {
   /// Pictures, as encoded images: by user id, by emoji name, by file id.
   final avatars = <String, Uint8List>{};
   final customEmoji = <String, Uint8List>{};
-  final _images = <String, Uint8List>{};
+  final Pictures _images;
   final _imagesAsked = <String>{};
 
   /// The files and addresses that gave no picture.
@@ -472,9 +473,10 @@ class MattyCore extends ChangeNotifier {
     files.clear();
     inThread.clear();
     addable.clear();
-    for (final kept in [channels, threads, avatars, customEmoji, _images]) {
+    for (final kept in [channels, threads, avatars, customEmoji]) {
       kept.clear();
     }
+    _images.clear();
     olderReplies.clear();
     _imagesAsked.clear();
     noImage.clear();
@@ -644,7 +646,7 @@ class MattyCore extends ChangeNotifier {
       case CoreEvent_Image(:final fileId, :final bytes?) when fileId.contains('://'):
         unawaited(_takeFromWeb(fileId, bytes));
       case CoreEvent_Image(:final fileId, :final bytes?):
-        _images[fileId] = bytes;
+        _keepImage(fileId, bytes);
       case CoreEvent_Upload():
         for (final file in _attached.values.expand((files) => files)) {
           if (file.id == event.id) file.state = event.state;
@@ -655,13 +657,16 @@ class MattyCore extends ChangeNotifier {
     }
   }
 
+  /// Those that go to make room are loaded again when they are looked at.
+  void _keepImage(String id, Uint8List bytes) => _imagesAsked.removeAll(_images.add(id, bytes));
+
   /// Keeps a picture from the web, unless opening it would take too much of the
   /// phone's memory. The server checks the pictures people upload.
   Future<void> _takeFromWeb(String url, Uint8List bytes) async {
     final fits = await fitsInMemory(bytes);
     if (_disposed) return;
     if (fits) {
-      _images[url] = bytes;
+      _keepImage(url, bytes);
     } else {
       noImage.add(url);
     }

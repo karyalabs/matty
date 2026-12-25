@@ -14,6 +14,8 @@ import 'package:matty/home.dart';
 import 'package:matty/main.dart';
 import 'package:matty/message.dart';
 import 'package:matty/parts.dart';
+import 'package:matty/pictures.dart';
+import 'package:matty/src/rust/api/actions.dart' as rust;
 import 'package:matty/src/rust/api/rows.dart';
 import 'package:matty/src/rust/api/you.dart';
 
@@ -48,8 +50,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> open(WidgetTester tester) async {
-    core = MattyCore();
+  Future<void> open(WidgetTester tester, {Pictures? pictures}) async {
+    core = MattyCore(pictures: pictures);
     addTearDown(core.dispose);
     await tester.runAsync(() async => core.openDemo());
     await tester.pumpWidget(Core(core: core, child: const MattyApp()));
@@ -496,6 +498,42 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     }
   }, variant: _phones);
+
+  testWidgets('a picture that made room for others loads again', (tester) async {
+    await open(tester, pictures: Pictures(most: 1, least: 1, moment: .zero));
+    final ids = [for (final section in core.sections) ...section.channels.map((c) => c.id)];
+    for (final id in ids) {
+      rust.openChannel(channelId: id);
+    }
+    List<ImageTile> images() => {
+      for (final post in core.channels.values.expand((posts) => posts))
+        for (final image in post.images) image.fileId: image,
+    }.values.toList();
+    await waitFor(tester, () => images().length > 1);
+    final [first, second, ...] = images();
+    await waitFor(tester, () => core.image(first) != null);
+    await waitFor(tester, () => core.image(second) != null);
+    expect(core.image(first), isNull);
+    await waitFor(tester, () => core.image(first) != null);
+  });
+
+  test('pictures not looked at go first, and those on screen stay', () {
+    final picture = Uint8List(10);
+    final pictures = Pictures(most: 30, least: 2, moment: .zero);
+    for (final id in ['a', 'b', 'c']) {
+      expect(pictures.add(id, picture), isEmpty);
+    }
+    expect(pictures['a'], picture);
+    expect(pictures.add('d', picture), ['b']);
+    expect(pictures['b'], isNull);
+    // However large, the newest stay.
+    expect(pictures.add('e', Uint8List(100)), ['c', 'a']);
+    expect(pictures['d'], picture);
+
+    // Else two on screen that do not fit would load each other for ever.
+    final shown = Pictures(most: 1, least: 1);
+    expect([...shown.add('a', picture), ...shown.add('b', picture)], isEmpty);
+  });
 
   test('a small file that says it is a huge picture is not opened', () async {
     Uint8List png(int side) {
