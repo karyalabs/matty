@@ -5,7 +5,7 @@ use gpui_icons::LucideIcon;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
@@ -627,42 +627,71 @@ fn directory_virtual_list(
     }
     // As the unvirtualized list was: rows reach into the dialog's padding
     // (their hover fills it, clipped at the list's edge) and stand apart.
-    let (count, gap) = (state.item_count(), theme.space(0.5));
-    div().id(id).overflow_hidden().child(
+    short_list(id, state, max_h, theme.space(0.5), row).mx(theme.space(-2.))
+}
+
+/// A dialog's list, as tall as its rows, `gap` apart, and at most `max_h`. It
+/// builds only the rows in sight, however many there are.
+pub(crate) fn short_list(
+    id: &'static str,
+    state: &gpui_kit::ListState,
+    max_h: Pixels,
+    gap: Pixels,
+    row: impl Fn(usize, &mut Window, &mut App) -> Option<gpui_kit::AnyElement> + 'static,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let list = state.clone();
+    // A row that scrolls away takes its focused control along: the list has
+    // focus then, and Tab goes on from here.
+    div().id(id).focusable().overflow_hidden().child(
         gpui_kit::list(state.clone(), move |ix, window, cx| {
+            let focus = window
+                .use_keyed_state((id, ix), cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone();
+            if window.last_input_was_keyboard() && focus.contains_focused(window, cx) {
+                let list = list.clone();
+                window.defer(cx, move |window, _| reveal_around(&list, ix, window));
+            }
             div()
-                .when(ix + 1 < count, |row| row.pb(gap))
+                .track_focus(&focus)
+                .when(ix > 0, |item| item.pt(gap))
                 .children(row(ix, window, cx))
                 .into_any_element()
         })
         .with_sizing_behavior(gpui_kit::ListSizingBehavior::Infer)
-        .max_h(max_h)
-        .mx(theme.space(-2.)),
+        .max_h(max_h),
     )
 }
 
-/// A dialog's list of `rows`, eight of them in sight.
-fn short_list(
-    id: &'static str,
-    state: &gpui_kit::ListState,
-    theme: &UiTheme,
-    row: impl Fn(usize, &mut Window, &mut App) -> Option<gpui_kit::AnyElement> + 'static,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let row_gap = theme.space(0.5);
-    div().id(id).child(
-        gpui_kit::list(state.clone(), move |ix, window, cx| {
-            let row = row(ix, window, cx).map(|row| div().pb(row_gap).child(row));
-            row.unwrap_or_else(div).into_any_element()
-        })
-        .with_sizing_behavior(gpui_kit::ListSizingBehavior::Infer)
-        .max_h(scaled(theme, metrics::ROW_HEIGHT * 8.)),
-    )
+/// How tall each of `count` rows is in a [`short_list`] of at most `max_h`:
+/// `height`, or their share of `max_h` where they don't all fit. Taken as the
+/// least a row is, a long list's rows are as tall as what they hold.
+pub(crate) fn row_height(height: Pixels, count: usize, max_h: Pixels, gap: Pixels) -> Pixels {
+    let share = (max_h + gap) / count.max(1) as f32 - gap;
+    share.clamp(Pixels::ZERO, height)
+}
+
+/// Scrolls until row `ix`, where the keyboard is, and the rows beside it are
+/// in sight. Only those are built, so without them Tab and Shift+Tab would
+/// leave the list instead of going on to the next row.
+fn reveal_around(list: &gpui_kit::ListState, ix: usize, window: &mut Window) {
+    let last = list.item_count().saturating_sub(1);
+    for ix in [ix.saturating_sub(1), (ix + 1).min(last)] {
+        let view = list.viewport_bounds();
+        let in_sight = list
+            .bounds_for_item(ix)
+            .is_some_and(|row| row.top() >= view.top() && row.bottom() <= view.bottom());
+        if !in_sight {
+            list.scroll_to_reveal_item(ix);
+            window.refresh();
+        }
+    }
 }
 
 /// A list and what it shows, for [`list_for`].
-type KeptList<K> = std::cell::RefCell<(K, gpui_kit::ListState)>;
+pub(crate) type KeptList<K> = std::cell::RefCell<(K, gpui_kit::ListState)>;
 
-fn kept_list<K: Default>() -> KeptList<K> {
+pub(crate) fn kept_list<K: Default>() -> KeptList<K> {
     let list = gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.));
     (K::default(), list).into()
 }
@@ -2365,7 +2394,13 @@ impl Render for AddMembersView {
                         }
                     })
                 });
-                short_list("add-members.list", &list, &theme, row)
+                short_list(
+                    "add-members.list",
+                    &list,
+                    scaled(&theme, metrics::ROW_HEIGHT * 8.),
+                    theme.space(0.5),
+                    row,
+                )
             })
             .when_some(
                 team.as_ref().and_then(|team| team.emails.clone()),
@@ -2801,7 +2836,13 @@ impl Render for JoinTeamView {
                     let team = shown_teams.get(index)?;
                     Some(this.row(team, cx).into_any_element())
                 });
-                short_list("join-team.list", &list, &theme, row)
+                short_list(
+                    "join-team.list",
+                    &list,
+                    scaled(&theme, metrics::ROW_HEIGHT * 8.),
+                    theme.space(0.5),
+                    row,
+                )
             })
             .child(
                 Self::section(

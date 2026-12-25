@@ -1095,7 +1095,10 @@ pub(crate) fn list_for<K: PartialEq>(
 /// A new query or kind of list resets it instead.
 pub(crate) fn fit_list(list: &gpui_kit::ListState, count: usize) {
     let old = list.item_count();
-    if count > old {
+    if old == 0 && count > 0 {
+        // Rows added at the place an empty list is at would go above it.
+        list.reset(count);
+    } else if count > old {
         list.splice(old..old, count - old);
     } else if count < old {
         list.splice(count..old, 0);
@@ -1124,6 +1127,18 @@ mod fit_list_tests {
         assert_eq!(
             (list.item_count(), list.logical_scroll_top().item_ix),
             (12, 6)
+        );
+    }
+
+    /// Rows that load after an empty list was drawn show from their top.
+    #[test]
+    fn a_list_that_was_empty_starts_at_its_top() {
+        let list = ListState::new(0, ListAlignment::Top, px(500.));
+        list.scroll_to(ListOffset::default());
+        super::fit_list(&list, 1000);
+        assert_eq!(
+            (list.item_count(), list.logical_scroll_top().item_ix),
+            (1000, 0)
         );
     }
 }

@@ -489,6 +489,10 @@ class const SheetAction(
   }
 }
 
+/// A context for what a sheet starts, when a row in a list opens it. The row can
+/// be gone by the time the user has chosen.
+BuildContext lasting(BuildContext row) => Navigator.of(row).context;
+
 /// Shows [rows] on a sheet from the bottom, which scrolls when they do not
 /// fit. What they do starts with `close`, which takes the sheet away first.
 Future<void> showSheet(

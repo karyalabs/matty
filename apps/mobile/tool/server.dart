@@ -1401,6 +1401,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
               'name': 'name_format',
               'value': format,
             },
+          for (final id in _saved)
+            {'user_id': 'ada', 'category': 'flagged_post', 'name': id, 'value': 'true'},
           for (final MapEntry(key: (category, name), :value) in preferences.entries)
             {'user_id': 'ada', 'category': category, 'name': name, 'value': value},
         ],

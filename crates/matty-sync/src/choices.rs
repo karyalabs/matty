@@ -16,6 +16,34 @@ pub const MUTED_WORDS: &str = "matty_muted_words";
 /// value. 0 is a mute that ended or was changed by hand.
 pub const MUTE_UNTIL: &str = "matty_mute_until";
 
+/// When a snoozed thread comes back: its first message's id as name, Unix
+/// milliseconds as value.
+pub const THREAD_SNOOZE: &str = "matty_thread_snooze";
+
+/// When a thread was pinned to the top of the list, the same way.
+pub const THREAD_PIN: &str = "matty_thread_pin";
+
+/// When a snoozed mention comes back, by the message's id.
+pub const MENTION_SNOOZE: &str = "matty_mention_snooze";
+
+/// The mentions marked done: the message's id as name, "true" as value.
+pub const MENTION_DONE: &str = "matty_mention_done";
+
+/// The saved messages marked done, the same way.
+pub const SAVED_DONE: &str = "matty_saved_done";
+
+/// Private notes on people, by their id.
+pub const PERSON_NOTES: &str = "matty_user_notes";
+
+/// Private notes on channels, by their id.
+pub const CHANNEL_NOTES: &str = "matty_channel_notes";
+
+/// Private notes on saved messages, by their id.
+pub const SAVED_NOTES: &str = "matty_saved_notes";
+
+/// The longest private note, in characters.
+pub const NOTE_MAX: usize = 300;
+
 /// One of the user's own preferences, as saved and as compared.
 pub fn preference(category: &str, name: &str, value: impl ToString) -> Preference {
     Preference {
@@ -24,6 +52,13 @@ pub fn preference(category: &str, name: &str, value: impl ToString) -> Preferenc
         name: name.to_string(),
         value: value.to_string(),
     }
+}
+
+/// A private note as it is kept: on one line, at most [`NOTE_MAX`]
+/// characters.
+pub fn one_line(note: &str) -> String {
+    let line = note.split_whitespace().collect::<Vec<_>>().join(" ");
+    line.chars().take(NOTE_MAX).collect()
 }
 
 /// The names set to "true" in `category`.

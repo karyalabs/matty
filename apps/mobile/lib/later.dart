@@ -149,93 +149,96 @@ String _place(ScheduledRow row) => switch (row) {
 };
 
 /// What can be done with a scheduled message.
-Future<void> _showActions(BuildContext screen, ScheduledRow row) => showModalBottomSheet<void>(
-  context: screen,
-  isScrollControlled: true,
-  useSafeArea: true,
-  sheetAnimationStyle: MediaQuery.reduceMotionOf(screen) ? .noAnimation : null,
-  builder: (sheet) {
-    // Another account can open before the user is done.
-    final core = Core.read(screen);
-    final account = core.account;
-    SheetAction action(
-      IconData icon,
-      String label,
-      FutureOr<void> Function() then, {
-      bool danger = false,
-    }) => SheetAction(
-      icon,
-      label,
-      danger: danger,
-      onTap: () {
-        Navigator.pop(sheet);
-        then();
-      },
-    );
+Future<void> _showActions(BuildContext context, ScheduledRow row) {
+  final screen = lasting(context);
+  return showModalBottomSheet<void>(
+    context: screen,
+    isScrollControlled: true,
+    useSafeArea: true,
+    sheetAnimationStyle: MediaQuery.reduceMotionOf(screen) ? .noAnimation : null,
+    builder: (sheet) {
+      // Another account can open before the user is done.
+      final core = Core.read(screen);
+      final account = core.account;
+      SheetAction action(
+        IconData icon,
+        String label,
+        FutureOr<void> Function() then, {
+        bool danger = false,
+      }) => SheetAction(
+        icon,
+        label,
+        danger: danger,
+        onTap: () {
+          Navigator.pop(sheet);
+          then();
+        },
+      );
 
-    return SafeArea(
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: .min,
-          children: [
-            const SheetHandle(),
-            if (row.channel case final channel?) ...[
-              action(
-                LucideIcons.pencil,
-                'Edit',
-                () => Navigator.push(
-                  screen,
-                  MaterialPageRoute<void>(builder: (_) => EditScheduledScreen(row)),
+      return SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: .min,
+            children: [
+              const SheetHandle(),
+              if (row.channel case final channel?) ...[
+                action(
+                  LucideIcons.pencil,
+                  'Edit',
+                  () => Navigator.push(
+                    screen,
+                    MaterialPageRoute<void>(builder: (_) => EditScheduledScreen(row)),
+                  ),
                 ),
-              ),
-              action(LucideIcons.calendarClock, 'Change time', () async {
-                final at = await pickSendTime(screen, start: _start(row));
-                if (at == null || !core.goesTo(account, 'Change it again.')) return;
-                rust.changeScheduled(
-                  account: account,
-                  id: row.id,
-                  message: row.text,
-                  at: at.millisecondsSinceEpoch,
-                );
+                action(LucideIcons.calendarClock, 'Change time', () async {
+                  final at = await pickSendTime(screen, start: _start(row));
+                  if (at == null || !core.goesTo(account, 'Change it again.')) return;
+                  rust.changeScheduled(
+                    account: account,
+                    id: row.id,
+                    message: row.text,
+                    at: at.millisecondsSinceEpoch,
+                  );
+                }),
+                action(LucideIcons.send, 'Send now', () async {
+                  final sure = await confirm(
+                    screen,
+                    title: 'Send now?',
+                    text: 'It goes to ${channel.name}.',
+                    action: 'Send',
+                    danger: false,
+                  );
+                  if (!sure || !core.goesTo(account, 'Send it again.')) return;
+                  rust.sendScheduledNow(account: account, id: row.id);
+                }),
+                action(
+                  LucideIcons.messageCircle,
+                  'Open conversation',
+                  () => openConversation(screen, channel, rootId: row.rootId),
+                ),
+              ],
+              action(LucideIcons.copy, 'Copy text', () {
+                Clipboard.setData(ClipboardData(text: row.text));
+                ScaffoldMessenger.of(screen)
+                    .showSnackBar(const SnackBar(content: Text('Text copied')));
               }),
-              action(LucideIcons.send, 'Send now', () async {
+              action(LucideIcons.trash2, 'Delete', () async {
                 final sure = await confirm(
                   screen,
-                  title: 'Send now?',
-                  text: 'It goes to ${channel.name}.',
-                  action: 'Send',
-                  danger: false,
+                  title: 'Delete scheduled message?',
+                  text: 'It will not be sent.',
+                  action: 'Delete',
                 );
-                if (!sure || !core.goesTo(account, 'Send it again.')) return;
-                rust.sendScheduledNow(account: account, id: row.id);
-              }),
-              action(
-                LucideIcons.messageCircle,
-                'Open conversation',
-                () => openConversation(screen, channel, rootId: row.rootId),
-              ),
+                if (!sure || !core.goesTo(account, 'Delete it again.')) return;
+                rust.deleteScheduled(account: account, id: row.id);
+              }, danger: true),
             ],
-            action(LucideIcons.copy, 'Copy text', () {
-              Clipboard.setData(ClipboardData(text: row.text));
-              ScaffoldMessenger.of(screen)
-                  .showSnackBar(const SnackBar(content: Text('Text copied')));
-            }),
-            action(LucideIcons.trash2, 'Delete', () async {
-              final sure = await confirm(
-                screen,
-                title: 'Delete scheduled message?',
-                text: 'It will not be sent.',
-                action: 'Delete',
-              );
-              if (!sure || !core.goesTo(account, 'Delete it again.')) return;
-              rust.deleteScheduled(account: account, id: row.id);
-            }, danger: true),
-          ],
+          ),
         ),
-      ),
-    );
-  },
-);
+      );
+    },
+  );
+}
 
 DateTime _start(ScheduledRow row) => .fromMillisecondsSinceEpoch(row.at);
 

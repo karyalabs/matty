@@ -6,6 +6,7 @@
 import 'api/account.dart';
 import 'api/actions.dart';
 import 'api/attachments.dart';
+import 'api/choices.dart';
 import 'api/commands.dart';
 import 'api/groups.dart';
 import 'api/integrations.dart';
@@ -70,6 +71,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Arrival dco_decode_arrival(dynamic raw);
+
+  @protected
+  Aside dco_decode_aside(dynamic raw);
 
   @protected
   AuthorizedApp dco_decode_authorized_app(dynamic raw);
@@ -467,6 +471,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<Reply> dco_decode_list_reply(dynamic raw);
+
+  @protected
   List<RichBlock> dco_decode_list_rich_block(dynamic raw);
 
   @protected
@@ -507,6 +514,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NewFile dco_decode_new_file(dynamic raw);
+
+  @protected
+  Noted dco_decode_noted(dynamic raw);
 
   @protected
   NotifyChange dco_decode_notify_change(dynamic raw);
@@ -644,6 +654,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (String, List<String>) dco_decode_record_string_list_string(dynamic raw);
 
   @protected
+  Reply dco_decode_reply(dynamic raw);
+
+  @protected
   ReplyTo dco_decode_reply_to(dynamic raw);
 
   @protected
@@ -765,6 +778,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Arrival sse_decode_arrival(SseDeserializer deserializer);
+
+  @protected
+  Aside sse_decode_aside(SseDeserializer deserializer);
 
   @protected
   AuthorizedApp sse_decode_authorized_app(SseDeserializer deserializer);
@@ -1190,6 +1206,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<Reply> sse_decode_list_reply(SseDeserializer deserializer);
+
+  @protected
   List<RichBlock> sse_decode_list_rich_block(SseDeserializer deserializer);
 
   @protected
@@ -1234,6 +1253,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NewFile sse_decode_new_file(SseDeserializer deserializer);
+
+  @protected
+  Noted sse_decode_noted(SseDeserializer deserializer);
 
   @protected
   NotifyChange sse_decode_notify_change(SseDeserializer deserializer);
@@ -1397,6 +1419,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Reply sse_decode_reply(SseDeserializer deserializer);
+
+  @protected
   ReplyTo sse_decode_reply_to(SseDeserializer deserializer);
 
   @protected
@@ -1527,6 +1552,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_arrival(Arrival self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_aside(Aside self, SseSerializer serializer);
 
   @protected
   void sse_encode_authorized_app(AuthorizedApp self, SseSerializer serializer);
@@ -2069,6 +2097,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_reply(List<Reply> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_rich_block(
     List<RichBlock> self,
     SseSerializer serializer,
@@ -2127,6 +2158,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_new_file(NewFile self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_noted(Noted self, SseSerializer serializer);
 
   @protected
   void sse_encode_notify_change(NotifyChange self, SseSerializer serializer);
@@ -2343,6 +2377,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     (String, List<String>) self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_reply(Reply self, SseSerializer serializer);
 
   @protected
   void sse_encode_reply_to(ReplyTo self, SseSerializer serializer);

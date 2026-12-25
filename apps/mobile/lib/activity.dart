@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show mergeSort;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'conversation.dart';
@@ -7,6 +9,8 @@ import 'message.dart';
 import 'parts.dart';
 import 'priority.dart';
 import 'src/rust/api/actions.dart' as rust;
+import 'src/rust/api/choices.dart' as choices;
+import 'src/rust/api/choices.dart' show Aside;
 import 'src/rust/api/rows.dart';
 
 enum const _Filter(final String label, final String none) {
@@ -15,22 +19,132 @@ enum const _Filter(final String label, final String none) {
   threads('Threads', 'Threads you follow will be listed here.');
 
   bool shows(ActivityRow row) => switch (this) {
-    all => true,
+    all => !row.done,
     mentions => row.kind == .mention,
     threads => row.inThread,
   };
 }
 
-/// Mentions and threads, newest first, with [more] at the end while there are
-/// older ones.
-class const ActivityList(final List<ActivityRow> rows, {super.key, final MoreRow? more})
-    extends StatelessWidget {
+/// Mentions and threads, newest first but for pinned [threads], with [more] at
+/// the end while there are older ones. Those put aside or done wait behind a
+/// line.
+class const ActivityList(
+  final List<ActivityRow> rows, {
+  super.key,
+  final MoreRow? more,
+  final bool threads = false,
+}) extends StatefulWidget {
   @override
-  Widget build(BuildContext context) => ListView.separated(
-    itemCount: rows.length + (more == null ? 0 : 1),
-    separatorBuilder: (_, _) => const Divider(),
-    itemBuilder: (context, index) => index < rows.length ? ActivityTile(rows[index]) : more,
-  );
+  State<ActivityList> createState() => _ActivityListState();
+}
+
+class _ActivityListState extends State<ActivityList> {
+  final _open = <_Fold>{};
+
+  @override
+  Widget build(BuildContext context) {
+    final folds = [
+      for (final fold in _Fold.values)
+        if (widget.rows.where(fold.has).length case final count when count > 0) (fold, count),
+    ];
+    final rows = [
+      for (final row in widget.rows)
+        if (_Fold.values.every((fold) => _open.contains(fold) || !fold.has(row))) row,
+    ];
+    if (widget.threads) {
+      mergeSort(rows, compare: (a, b) => (b.pinnedAt ?? 0).compareTo(a.pinnedAt ?? 0));
+    }
+    return ListView.separated(
+      itemCount: folds.length + rows.length + (widget.more == null ? 0 : 1),
+      separatorBuilder: (_, _) => const Divider(),
+      itemBuilder: (context, index) => switch (index - folds.length) {
+        < 0 => _fold(folds[index]),
+        final at when at < rows.length => ActivityTile(
+          rows[at],
+          onHold: () => _showMenu(context, rows[at]),
+        ),
+        _ => widget.more,
+      },
+    );
+  }
+
+  Widget _fold((_Fold, int) line) {
+    final (fold, count) = line;
+    final open = _open.contains(fold);
+    return SheetAction(
+      fold.icon,
+      '$count ${fold.label}',
+      trailing: Icon(open ? LucideIcons.chevronUp : LucideIcons.chevronDown, size: 20),
+      onTap: () => setState(() => open ? _open.remove(fold) : _open.add(fold)),
+    );
+  }
+}
+
+/// What is not in the way of the rest until the user asks for it.
+enum const _Fold(final IconData icon, final String label) {
+  snoozed(LucideIcons.alarmClock, 'snoozed'),
+  done(LucideIcons.check, 'done');
+
+  bool has(ActivityRow row) => switch (this) {
+    snoozed => row.snoozedUntil != null,
+    done => row.done,
+  };
+}
+
+/// What can be done with a mention or a thread, besides opening it.
+Future<void> _showMenu(BuildContext context, ActivityRow row) {
+  context = lasting(context);
+  final mention = row.kind == .mention;
+  final core = Core.read(context);
+  final account = core.account;
+  final (what, id) = mention ? (Aside.mention, row.postId) : (Aside.thread, row.rootId);
+
+  Future<void> snooze() async {
+    final until = await pickLater(context, title: 'Snooze until');
+    // Another account can open while this shows.
+    if (until != null && core.account == account) {
+      await choices.snooze(what: what, id: id, until: until.millisecondsSinceEpoch);
+    }
+  }
+
+  void finish() {
+    choices.finishMention(postId: id, done: true);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('Marked as done'),
+          persist: false,
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () {
+              if (core.account == account) choices.finishMention(postId: id, done: false);
+            },
+          ),
+        ),
+      );
+  }
+
+  final pinned = row.pinnedAt != null;
+  return showActions(context, mention ? 'Mention' : 'Thread', [
+    if (row.done)
+      (LucideIcons.undo2, 'Mark as to do', () => choices.finishMention(postId: id, done: false))
+    else ...[
+      if (mention) (LucideIcons.check, 'Mark as done', finish),
+      if (row.snoozedUntil == null)
+        (LucideIcons.alarmClock, 'Snooze', snooze)
+      else
+        (LucideIcons.alarmClockOff, 'Bring back now', () => choices.snooze(what: what, id: id)),
+    ],
+    if (!mention) ...[
+      (
+        pinned ? LucideIcons.pinOff : LucideIcons.pin,
+        pinned ? 'Unpin' : 'Pin to top',
+        () => choices.pinThread(rootId: id, pin: !pinned),
+      ),
+      (LucideIcons.bellOff, 'Unfollow thread', () => rust.followThread(rootId: id, follow: false)),
+    ],
+  ]);
 }
 
 /// Asks for older threads, while there are any.
@@ -116,6 +230,7 @@ class _ActivityTabState extends State<ActivityTab> {
                     // Each filter starts at its own top.
                     key: ValueKey(filter),
                     more: more,
+                    threads: filter == .threads,
                   ),
           ),
         ],
@@ -124,7 +239,8 @@ class _ActivityTabState extends State<ActivityTab> {
   }
 }
 
-class const ActivityTile(final ActivityRow row, {super.key}) extends StatelessWidget {
+class const ActivityTile(final ActivityRow row, {super.key, final VoidCallback? onHold})
+    extends StatelessWidget {
   String get _what {
     final who = row.mine ? 'You' : row.firstName;
     final where = switch (row.channel.kind) {
@@ -150,6 +266,7 @@ class const ActivityTile(final ActivityRow row, {super.key}) extends StatelessWi
       button: true,
       label: row.unread ? 'Unread' : null,
       child: InkWell(
+        onLongPress: onHold,
         onTap: () => openConversation(
           context,
           row.channel,
@@ -198,6 +315,10 @@ class const ActivityTile(final ActivityRow row, {super.key}) extends StatelessWi
                         ),
                       ],
                     ),
+                    if (row.done && row.kind == .mention) const _Mark(LucideIcons.check, 'Done'),
+                    if (row.snoozedUntil case final until?)
+                      _Mark(LucideIcons.alarmClock, 'Until ${Moment(until).until(context)}'),
+                    if (row.pinnedAt != null) const _Mark(LucideIcons.pin, 'Pinned to top'),
                     if (row.autoReply) const AutoReplyTag(),
                     if (row.priority case SendPriority(:final level, :final ack))
                       PriorityTag(level, ack: ack),
@@ -208,12 +329,36 @@ class const ActivityTile(final ActivityRow row, {super.key}) extends StatelessWi
                         style: text.bodyLarge,
                         child: SpanText(row.spans, maxLines: 3),
                       ),
+                    if (row.note.isNotEmpty) _Mark(LucideIcons.stickyNote, row.note),
                   ],
                 ),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Something of the user's own about a row, in small print.
+class const _Mark(final IconData icon, final String label) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final quiet = TextTheme.of(context).bodySmall!
+        .copyWith(color: ColorScheme.of(context).onSurfaceVariant);
+    return Padding(
+      padding: const .only(top: 2),
+      child: Row(
+        crossAxisAlignment: .start,
+        spacing: 6,
+        children: [
+          Padding(
+            padding: const .only(top: 2),
+            child: Icon(icon, size: 14, color: quiet.color),
+          ),
+          Expanded(child: Text(label, style: quiet)),
+        ],
       ),
     );
   }

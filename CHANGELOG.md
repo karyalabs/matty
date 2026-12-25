@@ -9,26 +9,89 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-25
+
+Matty is faster where it was slowest: long member lists, dialogs, code blocks and files with very long lines. Messages no longer go out twice or get lost on a bad connection, search works offline, and several hundred smaller bugs are fixed.
+
 ### Added
 
-- Go places with two keys: press G, then T for Threads, D for Drafts, M for mentions, S for saved messages or U for unreads. It's off until you turn on Settings › Keyboard › Go places with G, and in a text field G is still just a letter.
+- Go places with two keys: press G, then T for Threads, D for Drafts, M for mentions, S for saved messages or U for unreads. It's off until you turn on **Settings › Keyboard › Go places with G**, and in a text field G is still just a letter.
 - Let urgent messages through Do not disturb and quiet hours. In **Settings › Notifications**, under Quiet time's **More options**, add words to **Let urgent messages through**: a direct message, or a message that names you, notifies anyway when it has one of them. Bots never get through and muted channels stay muted. **Why did this notify me?** says when a word was the reason.
+- Search works while you're offline or the server doesn't answer. It finds the messages on this computer, and says that the server may have more.
 
 ### Changed
 
-- The quick switcher, Settings and other dialogs open and close faster, most of all with many channels in the sidebar.
 - Search shows the matches on this computer at once, and the server's results take their place when they arrive.
-- Search works while you're offline or the server doesn't answer. It finds the messages on this computer, and says that the server may have more.
+- The quick switcher, Settings and other dialogs open and close faster, most of all with many channels in the sidebar.
+- Team members, User groups and Integrations scroll and filter smoothly however long they are. In a team of 1,000 people, drawing the member list takes about a hundredth of the time it did.
+- The first code block in a language no longer makes the window stutter, and coloring code takes far less memory.
+- Matty uses less memory. Sending large files no longer loads them into memory first, attached photos are read at thumbnail size, and on Linux the memory of pictures you scrolled past goes back to the system.
+- The web app starts sooner, and an update usually downloads about 1 MB instead of the whole app. Copies you host yourself are about a third smaller to download.
+- The web app now needs Chrome or Edge 91, Firefox 89, or Safari 16.4, or later. An older browser says so.
+- Pictures in messages load only from public addresses and from your Mattermost server. A picture on another private address, such as an intranet site, no longer shows unless your server loads it through its image proxy.
+- Links that aren't web, mail or phone links, or links to a page in Matty, ask before another app opens them.
 
 ### Fixed
 
-- A slow search no longer replaces the results of a newer one for the same words, such as after you switch from **This team** to **All teams**.
+Sending and staying in step
+
+- A message whose answer from the server was lost is no longer posted twice.
+- After you change Wi-Fi or a VPN, channels open and messages send at once. Matty waited up to 30 seconds on the old connections.
+- A message you send while the local database is busy or full is kept instead of disappearing.
+- When 20 messages already wait to be sent, a new one stays in the message box with a notice. It pushed out the oldest one waiting.
+- After a long time offline, a channel shows its latest messages instead of going blank, and an old message no longer sits right above today's.
+- An edited message, a deleted message and a renamed channel no longer go back to how they were when an older answer arrives late.
+- A message deleted while Matty was closed goes away, and settings you changed on another device are changed here at the next start.
+- A new favorite moves to Favorites at once.
+
+Freezes and crashes
+
+- A comment that ends a line of JavaScript in a code block could freeze Matty for good.
+- Scrolling a file with one very long line, such as minified JavaScript, no longer freezes the window.
+- Pressing Up in the message box while you edit a message goes back to that edit. It could crash.
+- Adding a large file while offline no longer freezes the window while it is copied.
+
+Threads, drafts and channels
+
+- A thread's reply count no longer goes missing after a restart.
+- A draft you send or delete in Drafts also leaves split view and pop-out windows, so it can't be sent twice. In split view's second pane, a draft goes out with its files.
+- A thread reply that is too long stays in the box and shows the count. It could be scheduled and then lost.
+- A thread or a list that can't be loaded says so and offers Retry, instead of looking empty.
+- Forwarding from search, saved, pinned, mentions or Threads to another server works.
+- A held message goes out with its priority, and a weekly message goes out every week on every server. Taking one back takes back every week.
+- Deleting or dismissing a message leaves you where you were reading.
+- Alt+Up and Alt+Down skip channels the sidebar doesn't show, and the next unread passes a team whose only unread channel you hid.
+- Others see that you are typing when you write a thread reply.
+
+Notifications, status and privacy
+
+- Unmuting a channel with /mute or in its Notifications dialog unmutes it on the server too.
+- Messages from a server you aren't looking at stay quiet when they come from teams, threads or people you muted there.
+- Clearing a status that paused notifications turns Do not disturb off again.
+- A status set to "Don't clear" is accepted by the server.
+- Screen sharing mode also covers reminders, mention nudges, reactions and messages from your other servers.
+- With the question before sending where guests can read turned on, thread replies ask too.
+- Removing a server also removes the drafts, held messages and reminders kept for it.
+
+Keyboard focus
+
 - Without a mouse, focus no longer gets lost. Closing the right pane goes back to the message box, or to the message you opened the thread from. Closing a dialog goes back to where you were, and closing the emoji picker goes back to the message you picked.
 - Shift+Tab in the message box scrolls to the newest message, which it picks. If you had scrolled up, it picked a message you couldn't see.
 - With a reply picked in a thread, Escape goes back to the reply box. It closed the whole thread.
 - Pressing Enter on Jump in search results, mentions or saved messages takes you to the message, ready for the arrow keys and its shortcuts. Focus stayed in the list.
 - In Threads, Tab goes to each thread, Enter opens it and Escape goes back to it. Tab skipped the whole list, so opening a thread needed the mouse.
+- In Team members, Add members and other long lists, Tab scrolls the next row into sight, and Escape still closes the dialog when the focused row is gone.
 - In a narrow window, closing the sidebar with Escape shows at once that its button has the focus again.
+
+Everything else
+
+- Editing a webhook, slash command or OAuth app keeps the settings Matty doesn't show.
+- Offline, creating a team, saving a user group and similar actions say why they can't be done and keep what you typed.
+- A slow search no longer replaces the results of a newer one for the same words, such as after you switch from **This team** to **All teams**.
+- Pasted pictures survive being offline, and Matty says so when the system can't open its file dialog.
+- You can sign in to a server with a one-word address when you type http:// or https://.
+- Clicking a link named after the file it opens on a code site, such as `main.rs`, no longer warns about another site.
+- On Windows, Matty reconnects within a few seconds of the computer waking, a pop-out window reopens where it was, and an update that didn't install says so.
 
 ## [1.3.0] - 2026-12-24
 
@@ -1446,7 +1509,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/karyalabs/matty/releases/tag/v1.3.1
 [1.3.0]: https://github.com/karyalabs/matty/releases/tag/v1.3.0
 [1.2.0]: https://github.com/karyalabs/matty/releases/tag/v1.2.0
 [1.1.0]: https://github.com/karyalabs/matty/releases/tag/v1.1.0

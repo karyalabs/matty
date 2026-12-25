@@ -1,49 +1,85 @@
 //! What the user chose in Matty that Mattermost has no setting for: people
-//! whose messages they hid, words they muted, and mutes that end by
-//! themselves. The desktop app keeps the same choices.
+//! whose messages they hid, words they muted, mutes that end by themselves,
+//! what they put aside or marked done, private notes and saved replies. The
+//! desktop app keeps the same choices.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use matty_api::models::{Post, Preference};
-use matty_sync::choices::{self, HIDDEN_PEOPLE, holds_word, mute_ends, muted_words, names_in};
-use matty_sync::{Command, Request};
+use matty_sync::choices::{
+    self, CHANNEL_NOTES, HIDDEN_PEOPLE, MENTION_DONE, MENTION_SNOOZE, MUTE_UNTIL, PERSON_NOTES,
+    SAVED_DONE, SAVED_NOTES, THREAD_PIN, THREAD_SNOOZE, holds_word,
+};
+use matty_sync::{Command, Request, replies};
 
 use super::{Session, State, lock, with_session};
+use crate::api::choices::{Aside, Noted, Reply};
 use crate::api::rows::Hidden;
+
+/// The categories that hold one choice for each person, channel or message.
+const KEPT: [&str; 10] = [
+    HIDDEN_PEOPLE,
+    MUTE_UNTIL,
+    THREAD_SNOOZE,
+    THREAD_PIN,
+    MENTION_SNOOZE,
+    MENTION_DONE,
+    SAVED_DONE,
+    PERSON_NOTES,
+    CHANNEL_NOTES,
+    SAVED_NOTES,
+];
+
+type Kept = HashMap<&'static str, HashMap<String, String>>;
 
 #[derive(Default)]
 pub struct Choices {
-    people: HashSet<String>,
+    /// What is chosen in each category, by the id of what it is about.
+    kept: Kept,
     words: Vec<String>,
+    replies: Vec<replies::SavedReply>,
     /// Hidden messages the user looked at anyway.
     shown: HashSet<String>,
-    mute_ends: HashMap<String, i64>,
-    /// The end that a thread waits for.
+    /// The next moment that changes something, which a thread waits for.
     waits_for: Option<i64>,
 }
 
 impl Choices {
-    /// Whether other messages are hidden now, and whether mutes end at other
-    /// times.
-    pub fn know(&mut self, preferences: &[Preference]) -> (bool, bool) {
-        let (people, words) = (
-            names_in(preferences, HIDDEN_PEOPLE),
-            muted_words(preferences),
-        );
-        let hidden = people != self.people || words != self.words;
-        (self.people, self.words) = (people, words);
-        let ends = mute_ends(preferences);
-        let moved = ends != self.mute_ends;
-        self.mute_ends = ends;
-        (hidden, moved)
+    /// Whether anything is chosen otherwise now.
+    pub fn know(&mut self, preferences: &[Preference]) -> bool {
+        let mut kept = Kept::new();
+        for one in preferences.iter().filter(|one| !one.value.is_empty()) {
+            if let Some(category) = KEPT.iter().find(|category| **category == one.category) {
+                let choices = kept.entry(category).or_default();
+                choices.insert(one.name.clone(), one.value.clone());
+            }
+        }
+        let words = choices::muted_words(preferences);
+        let replies = replies::from_preferences(preferences);
+        let changed = kept != self.kept || words != self.words || replies != self.replies;
+        (self.kept, self.words, self.replies) = (kept, words, replies);
+        changed
+    }
+
+    fn get(&self, category: &str, id: &str) -> Option<&str> {
+        self.kept.get(category)?.get(id).map(String::as_str)
+    }
+
+    fn is(&self, category: &str, id: &str) -> bool {
+        self.get(category, id) == Some("true")
+    }
+
+    fn time(&self, category: &str, id: &str) -> Option<i64> {
+        let at = self.get(category, id)?.parse().ok();
+        at.filter(|at| *at > 0)
     }
 
     /// Why a message of someone else is hidden, if it is.
     pub fn hides(&self, post: &Post) -> Option<Hidden> {
         if self.shown.contains(&post.id) {
             None
-        } else if self.people.contains(&post.user_id) {
+        } else if self.is(HIDDEN_PEOPLE, &post.user_id) {
             Some(Hidden::Person)
         } else {
             holds_word(&post.message, &self.words).then_some(Hidden::Word)
@@ -51,26 +87,83 @@ impl Choices {
     }
 
     pub fn mute_end(&self, channel_id: &str) -> Option<i64> {
-        self.mute_ends.get(channel_id).copied()
+        self.time(MUTE_UNTIL, channel_id)
+    }
+
+    /// When a thread or a mention comes back, while it is still away.
+    pub fn away_until(&self, what: Aside, id: &str) -> Option<i64> {
+        let until = self.time(what.snoozes(), id);
+        until.filter(|until| *until > now())
+    }
+
+    pub fn pinned_at(&self, root_id: &str) -> Option<i64> {
+        self.time(THREAD_PIN, root_id)
+    }
+
+    pub fn mention_done(&self, post_id: &str) -> bool {
+        self.is(MENTION_DONE, post_id)
+    }
+
+    pub fn saved_done(&self, post_id: &str) -> bool {
+        self.is(SAVED_DONE, post_id)
+    }
+
+    pub fn note(&self, on: Noted, id: &str) -> String {
+        self.get(on.category(), id).unwrap_or_default().to_owned()
     }
 }
 
+impl Aside {
+    const fn snoozes(self) -> &'static str {
+        match self {
+            Self::Thread => THREAD_SNOOZE,
+            Self::Mention => MENTION_SNOOZE,
+        }
+    }
+}
+
+impl Noted {
+    const fn category(self) -> &'static str {
+        match self {
+            Self::Person => PERSON_NOTES,
+            Self::Channel => CHANNEL_NOTES,
+            Self::Saved => SAVED_NOTES,
+        }
+    }
+}
+
+fn now() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
+}
+
 impl Session {
+    /// Keeps a choice about `id`, or forgets it.
+    fn choose(&self, category: &str, id: &str, value: Option<String>) {
+        let preferences = |value| vec![choices::preference(category, id, value)];
+        self.send(match value {
+            Some(value) => Command::SetPreferences {
+                preferences: preferences(value),
+            },
+            None => Command::DeletePreferences {
+                preferences: preferences(String::new()),
+            },
+        });
+    }
+
+    fn mark(&self, category: &str, id: &str, on: bool) {
+        self.choose(category, id, on.then(|| true.to_string()));
+    }
+
     pub fn mute_channel(&self, channel_id: &str, mute: bool, until: Option<i64>) {
         lock(&self.state).mute(channel_id, mute, until);
     }
 
     pub fn hides_person(&self, user_id: &str) -> bool {
-        lock(&self.state).choices.people.contains(user_id)
+        lock(&self.state).choices.is(HIDDEN_PEOPLE, user_id)
     }
 
     pub fn hide_person(&self, user_id: &str, hide: bool) {
-        let preferences = vec![choices::preference(HIDDEN_PEOPLE, user_id, true)];
-        self.send(if hide {
-            Command::SetPreferences { preferences }
-        } else {
-            Command::DeletePreferences { preferences }
-        });
+        self.mark(HIDDEN_PEOPLE, user_id, hide);
     }
 
     pub fn show_hidden(&self, post_id: String) {
@@ -79,13 +172,95 @@ impl Session {
         state.new_words = true;
         self.send(Command::ShowCache);
     }
+
+    pub fn snooze(&self, what: Aside, id: &str, until: Option<i64>) {
+        self.choose(what.snoozes(), id, until.map(|until| until.to_string()));
+    }
+
+    pub fn pin_thread(&self, root_id: &str, pin: bool) {
+        self.choose(THREAD_PIN, root_id, pin.then(|| now().to_string()));
+    }
+
+    pub fn finish_mention(&self, post_id: &str, done: bool) {
+        self.mark(MENTION_DONE, post_id, done);
+    }
+
+    pub fn finish_saved(&self, post_id: &str, done: bool) {
+        self.mark(SAVED_DONE, post_id, done);
+    }
+
+    pub fn note(&self, on: Noted, id: &str) -> String {
+        lock(&self.state).choices.note(on, id)
+    }
+
+    pub fn set_note(&self, on: Noted, id: &str, note: &str) {
+        let note = choices::one_line(note);
+        self.choose(on.category(), id, (!note.is_empty()).then_some(note));
+    }
+
+    /// The saved replies, filled in for where they would go.
+    pub fn replies(&self, channel_id: &str, root_id: &str, date: &str) -> Vec<Reply> {
+        let state = lock(&self.state);
+        let (channel, person) = state.place(channel_id, root_id);
+        let kept = state.choices.replies.iter();
+        kept.map(|reply| Reply {
+            slot: reply.slot,
+            name: reply.name.clone().unwrap_or_default(),
+            title: replies::title(reply.name.as_deref(), &reply.text),
+            text: reply.text.clone(),
+            filled: replies::fill(&reply.text, &channel, person.as_deref(), date),
+        })
+        .collect()
+    }
+
+    pub fn save_reply(&self, slot: Option<i64>, name: &str, text: &str) -> Option<String> {
+        let text = text.trim();
+        let value = replies::encode(name, text);
+        if value.chars().count() > replies::MAX_CHARS {
+            return Some(format!("Use at most {} characters.", replies::MAX_CHARS));
+        }
+        let slot = {
+            let kept = &lock(&self.state).choices.replies;
+            let mut others = kept.iter().filter(|reply| Some(reply.slot) != slot);
+            if others.any(|reply| reply.text.trim() == text) {
+                return Some("You already have a reply with this text.".to_owned());
+            }
+            slot.unwrap_or_else(|| replies::new_slot(kept.iter().map(|reply| reply.slot), now()))
+        };
+        self.choose(replies::CATEGORY, &slot.to_string(), Some(value));
+        None
+    }
+
+    pub fn delete_reply(&self, slot: i64) {
+        self.choose(replies::CATEGORY, &slot.to_string(), None);
+    }
 }
 
 impl State {
+    /// The name of a channel, and of whom a message there is for: the other
+    /// person in a direct message, or who started the thread.
+    fn place(&self, channel_id: &str, root_id: &str) -> (String, Option<String>) {
+        let channel = self.channel(channel_id);
+        let name = channel.map_or_else(String::new, |channel| channel.display_name.clone());
+        let person = if root_id.is_empty() {
+            let other = channel.and_then(|channel| channel.dm_user_id.as_deref());
+            other
+                .and_then(|id| self.users.get(id))
+                .map(|user| self.names.of(user))
+        } else {
+            let root = self.shown_post(root_id);
+            root.filter(|root| !self.wrote(root))
+                .map(|root| self.author(root))
+        };
+        (name, person)
+    }
+
     /// Mutes a channel, until a moment or until the user ends it, or ends that.
     fn mute(&mut self, channel_id: &str, mute: bool, until: Option<i64>) {
         // One by hand takes the place of one that ends by itself.
-        if until.is_some() || self.choices.mute_ends.remove(channel_id).is_some() {
+        let ends = self.choices.kept.get_mut(MUTE_UNTIL);
+        let ended = ends.and_then(|ends| ends.remove(channel_id));
+        if until.is_some() || ended.is_some() {
             self.sync.send(Command::SetPreferences {
                 preferences: vec![choices::mute_until(channel_id, until)],
             });
@@ -97,35 +272,38 @@ impl State {
         });
     }
 
-    /// Ends the mutes whose time has come, and waits for the next one. Whichever
-    /// Matty runs then does it: the server does not know when they end.
-    pub fn end_mutes(&mut self) {
-        // The server would not hear of it.
-        if !self.online || !self.loaded {
-            return;
-        }
-        let now = jiff::Timestamp::now().as_millisecond();
-        let ends = &self.choices.mute_ends;
-        let over: Vec<String> = ends
-            .iter()
-            .filter(|(_, until)| **until <= now)
-            .map(|(channel_id, _)| channel_id.clone())
-            .collect();
-        for channel_id in over {
-            self.mute(&channel_id, false, None);
-        }
-        let next = self.choices.mute_ends.values().min().copied();
-        if next != self.choices.waits_for {
-            self.choices.waits_for = next;
-            if let Some(next) = next {
-                let wait = Duration::from_millis((next - now).max(0) as u64);
-                // The phone can stop this for a while. The first news after
-                // that ends the mute too.
-                std::thread::spawn(move || {
-                    std::thread::sleep(wait);
-                    with_session(|session| lock(&session.state).end_mutes());
-                });
+    /// Ends the mutes whose time has come, and waits for the next moment that
+    /// changes something. Whichever Matty runs then does it: the server does
+    /// not know. Whether something that was put aside may be back.
+    pub fn keep_time(&mut self) -> bool {
+        let now = now();
+        // The server would not hear of it otherwise.
+        if self.online && self.loaded {
+            let ends = self.choices.kept.get(MUTE_UNTIL).into_iter().flatten();
+            let over: Vec<String> = ends
+                .filter(|(_, until)| (1..=now).contains(&until.parse().unwrap_or(0)))
+                .map(|(channel_id, _)| channel_id.clone())
+                .collect();
+            for channel_id in over {
+                self.mute(&channel_id, false, None);
             }
         }
+        let times = [MUTE_UNTIL, THREAD_SNOOZE, MENTION_SNOOZE]
+            .into_iter()
+            .filter_map(|category| self.choices.kept.get(category))
+            .flat_map(HashMap::values)
+            .filter_map(|until| until.parse::<i64>().ok());
+        let next = times.filter(|until| *until > now).min();
+        let before = std::mem::replace(&mut self.choices.waits_for, next);
+        if let Some(next) = next.filter(|_| next != before) {
+            let wait = Duration::from_millis((next - now) as u64);
+            // The phone can stop this for a while. The first news after that
+            // does the same.
+            std::thread::spawn(move || {
+                std::thread::sleep(wait);
+                with_session(|session| session.send(Command::ShowCache));
+            });
+        }
+        before.is_some_and(|before| before <= now)
     }
 }

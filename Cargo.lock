@@ -5069,7 +5069,7 @@ dependencies = [
 
 [[package]]
 name = "matty"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "embed-resource",
  "matty-app",
@@ -5078,7 +5078,7 @@ dependencies = [
 
 [[package]]
 name = "matty-api"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "bytes",
  "flate2",
@@ -5108,7 +5108,7 @@ dependencies = [
 
 [[package]]
 name = "matty-app"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "apple-native-keyring-store",
  "async-channel",
@@ -5138,12 +5138,14 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-ui-kit",
  "objc2-uniform-type-identifiers",
+ "onig_sys",
  "raw-window-handle",
  "regex",
  "rustix",
  "serde",
  "serde_json",
  "skrifa 0.44.0",
+ "syntect",
  "sys-locale",
  "tempfile",
  "tokio",
@@ -5151,6 +5153,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "tray-icon",
+ "two-face",
  "unic-langid",
  "url",
  "wasm-bindgen",
@@ -5166,7 +5169,7 @@ dependencies = [
 
 [[package]]
 name = "matty-demo"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "async-channel",
  "matty-api",
@@ -5179,7 +5182,7 @@ dependencies = [
 
 [[package]]
 name = "matty-markdown"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "insta",
  "markdown",
@@ -5190,7 +5193,7 @@ dependencies = [
 
 [[package]]
 name = "matty-mobile"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "async-channel",
  "flutter_rust_bridge",
@@ -5210,7 +5213,7 @@ dependencies = [
 
 [[package]]
 name = "matty-notify"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "async-channel",
  "async-io",
@@ -5232,7 +5235,7 @@ dependencies = [
 
 [[package]]
 name = "matty-spell"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "encoding_rs",
  "matty-markdown",
@@ -5244,7 +5247,7 @@ dependencies = [
 
 [[package]]
 name = "matty-store"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "dirs 6.0.0",
  "matty-api",
@@ -5260,7 +5263,7 @@ dependencies = [
 
 [[package]]
 name = "matty-sync"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "async-channel",
  "block2 0.6.2",
@@ -5294,7 +5297,7 @@ dependencies = [
 
 [[package]]
 name = "matty-update"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -5313,7 +5316,7 @@ dependencies = [
 
 [[package]]
 name = "matty-web"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "js-sys",
  "matty-app",
@@ -6165,6 +6168,28 @@ name = "once_cell_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
+
+[[package]]
+name = "onig"
+version = "6.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0cc3cbf698f9438986c11a880c90a6d04b9de27575afd28bbf45b154b6c709e2"
+dependencies = [
+ "bitflags 2.13.2",
+ "libc",
+ "once_cell",
+ "onig_sys",
+]
+
+[[package]]
+name = "onig_sys"
+version = "69.9.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e68317604e77e53b85896388e1a803c1d21b74c899ec9e5e1112db90735edd7"
+dependencies = [
+ "cc",
+ "pkg-config",
+]
 
 [[package]]
 name = "oo7"
@@ -8297,14 +8322,13 @@ dependencies = [
 [[package]]
 name = "syntect"
 version = "5.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "656b45c05d95a5704399aeef6bd0ddec7b2b3531b7c9e900abbf7c4d2190c925"
 dependencies = [
  "bincode",
  "fancy-regex",
  "flate2",
  "fnv",
  "once_cell",
+ "onig",
  "regex-syntax",
  "serde",
  "serde_derive",
