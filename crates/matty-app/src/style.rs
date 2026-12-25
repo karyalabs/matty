@@ -790,6 +790,16 @@ pub fn more_row(theme: &UiTheme) -> gpui_kit::Div {
         .text_color(theme.colors.muted_foreground)
 }
 
+/// A name at most `width` wide, which keeps its room when what follows gives way.
+pub fn kept_name(name: impl Into<SharedString>, width: f32, theme: &UiTheme) -> gpui_kit::Div {
+    div()
+        .flex_shrink_0()
+        .max_w(scaled(theme, width))
+        .truncate()
+        .text(UI, theme.colors.foreground, theme)
+        .child(name.into())
+}
+
 /// Wraps `child` so hovering it shows `tip` (DESIGN.md §5: every icon-only
 /// button has a tooltip, with its shortcut when there is one). The wrapper
 /// sizes to its child.

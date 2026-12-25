@@ -248,7 +248,7 @@ fn a_private_message_found_by_search_forwards_into_its_channel(cx: &mut TestAppC
     cx.executor().advance_clock(super::MENU_CLOSED);
     cx.run_until_parked();
     view.update(cx, |this, cx| {
-        assert!(this.forward.read(cx).handle().is_open());
+        assert!(this.forward.read(cx).handle.is_open());
     });
 }
 

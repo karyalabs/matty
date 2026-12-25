@@ -520,7 +520,7 @@ pub fn set(user_id: &str, note: &str, cx: &mut App) {
 /// The note editor's body; the window wraps it in `dialog`.
 pub struct NoteEditor {
     input: Entity<InputState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     person: Option<(SharedString, SharedString)>,
     focus_input: bool,
     _subscription: gpui_kit::Subscription,
@@ -537,11 +537,6 @@ impl NoteEditor {
             focus_input: false,
             _subscription: subscription,
         }
-    }
-
-    /// The dialog's open state, for the window's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// Opens the editor on the note about `user_id`, called `name`.

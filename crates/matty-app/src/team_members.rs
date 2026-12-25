@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use crate::directory::{KeptList, kept_list, row_height, short_list};
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{TextEntity as _, focus_once};
 use crate::profile::UserProfile;
 use crate::right_pane::list_for;
 use crate::style::{
@@ -60,7 +60,7 @@ pub struct TeamMembersView {
     /// refuses to remove anyone else (#958).
     group_synced: bool,
     search: Entity<InputState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     focus_search: bool,
     list: KeptList<(SharedString, String)>,
     _subscription: gpui_kit::Subscription,
@@ -107,10 +107,6 @@ impl TeamMembersView {
     pub fn set_group_synced(&mut self, group_synced: bool, cx: &mut Context<Self>) {
         self.group_synced = group_synced;
         cx.notify();
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// Opens the dialog for a team; [`Self::set_people`] fills it.
@@ -239,14 +235,7 @@ impl TeamMembersView {
                 cx,
             ))
             // The handle gives way first, so the name stays readable.
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .max_w(scaled(&theme, 160.))
-                    .truncate()
-                    .text(style::UI, theme.colors.foreground, &theme)
-                    .child(profile.display_name.clone()),
-            )
+            .child(style::kept_name(profile.display_name.clone(), 160., &theme))
             .child(one_line(format!("@{username}")).muted(&theme))
             .when(person.admin, |row| {
                 row.child(
@@ -315,9 +304,7 @@ impl TeamMembersView {
 impl Render for TeamMembersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_search) {
-            self.search.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_search, &self.search, window, cx);
         let query = self.search.typed(cx);
         let matches = self.matches(cx);
         let shown = matches.len();

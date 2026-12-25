@@ -46,7 +46,7 @@ struct Target {
 /// The forward dialog's body; the window wraps it in `dialog`.
 pub struct ForwardView {
     comment: Entity<InputState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     target: Option<Target>,
     focus_comment: bool,
     _subscription: gpui_kit::Subscription,
@@ -66,11 +66,6 @@ impl ForwardView {
             focus_comment: false,
             _subscription: subscription,
         }
-    }
-
-    /// The dialog's open state, for the window's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// Opens the dialog for forwarding `post` to the channel `to`, called

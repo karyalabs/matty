@@ -286,7 +286,7 @@ pub struct IntegrationsView {
     making_token: bool,
     /// Checking the connection in the form with its token service.
     check: Check,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     focus_first: bool,
     /// The dialog itself, focused when the focused control goes away (a
     /// deleted row, a finished form), so Escape still closes it.
@@ -447,10 +447,6 @@ impl IntegrationsView {
             list: kept_list(),
             _subscriptions: subscriptions,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     #[cfg(test)]

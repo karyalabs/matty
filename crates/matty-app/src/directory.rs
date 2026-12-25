@@ -228,7 +228,7 @@ pub struct BrowseView {
     ticked: Vec<SharedString>,
     /// Leave was pressed: the footer asks once for the whole batch.
     confirm_leave: bool,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     focus_search: bool,
     sort: BrowseSort,
     sort_select: Entity<SelectState>,
@@ -286,10 +286,6 @@ impl BrowseView {
     pub fn set_can_create(&mut self, can_create: bool, cx: &mut Context<Self>) {
         self.can_create = can_create;
         cx.notify();
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     pub fn set_channels(&mut self, channels: Vec<DirectoryChannel>, cx: &mut Context<Self>) {
@@ -706,7 +702,7 @@ fn finds_person(query: &str, person: &UserProfile) -> bool {
 
 /// The tick box of a row that itself takes clicks: one on the box must not
 /// reach the row, or the box toggles twice.
-fn tick_cell(id: impl Into<gpui_kit::ElementId>, tick: Checkbox) -> impl IntoElement {
+pub(crate) fn tick_cell(id: impl Into<gpui_kit::ElementId>, tick: Checkbox) -> impl IntoElement {
     div()
         .id(id)
         .on_click(|_, _, cx| cx.stop_propagation())
@@ -945,7 +941,7 @@ pub struct NewMessageView {
     selected: Vec<UserProfile>,
     search: Entity<InputState>,
     list: KeptList<String>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     focus_search: bool,
     _subscription: gpui_kit::Subscription,
 }
@@ -982,10 +978,6 @@ impl NewMessageView {
             focus_search: false,
             _subscription: subscription,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     pub fn set_profiles(&mut self, profiles: Vec<UserProfile>, cx: &mut Context<Self>) {
@@ -1290,7 +1282,7 @@ pub struct CreateChannelView {
     private: bool,
     /// Which kinds the team's roles let the user make (#1282).
     rights: crate::teams::TeamRights,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     focus_name: bool,
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
@@ -1324,10 +1316,6 @@ impl CreateChannelView {
             focus_name: false,
             _subscriptions: subscriptions,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// Opens the dialog empty; `prefix` is the address up to the handle,
@@ -1623,7 +1611,7 @@ pub struct AddMembersView {
     loading: bool,
     selected: Vec<SharedString>,
     search: Entity<InputState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     focus_search: bool,
     /// Set while the dialog invites people to a team instead.
     team: Option<TeamInvite>,
@@ -1876,11 +1864,6 @@ impl AddMembersView {
             .unwrap_or_default()
     }
 
-    /// The dialog's open state, for the window's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
-    }
-
     /// Opens the dialog for `channel` with `profiles` to choose from:
     /// people not yet in it, or `None` while the server finds them.
     pub fn open(
@@ -2060,14 +2043,7 @@ impl AddMembersView {
                     .centered()
                     .child(muted_icon(LucideIcon::Users, 14., &theme)),
             )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .max_w(scaled(&theme, 180.))
-                    .truncate()
-                    .text(style::UI, theme.colors.foreground, &theme)
-                    .child(group.display_name.clone()),
-            )
+            .child(style::kept_name(group.display_name.clone(), 180., &theme))
             .child(one_line(format!("@{}", group.name)).muted(&theme))
             .child(div().flex_1())
             .child(div().flex_shrink_0().muted(&theme).child(if pending {
@@ -2532,7 +2508,7 @@ pub struct JoinTeamView {
     /// A new team's name (#971).
     create: Entity<InputState>,
     list: KeptList<String>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     focus_search: bool,
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
@@ -2575,11 +2551,6 @@ impl JoinTeamView {
             focus_search: false,
             _subscriptions: subscriptions,
         }
-    }
-
-    /// The dialog's open state, for the window's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     pub fn teams(&self) -> &JoinableTeams {

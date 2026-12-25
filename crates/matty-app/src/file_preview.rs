@@ -300,7 +300,7 @@ pub struct FilePreviewView {
     text: SharedString,
     /// Copy was pressed since the preview opened.
     copied: bool,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     /// Opens on the next render, which has the window.
     pending: bool,
 }
@@ -331,10 +331,6 @@ impl FilePreviewView {
             handle: DialogHandle::new(false),
             pending: false,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// Shows `text`, read from `path`, on the next frame.

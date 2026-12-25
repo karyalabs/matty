@@ -54,7 +54,7 @@ fn missing(reason: Option<&str>, comment: &str, comment_required: bool) -> Missi
 pub struct FlagView {
     reason: Entity<SelectState>,
     comment: Entity<TextareaState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     target: Option<FlagTarget>,
     comment_required: bool,
     /// The user tried to send, so what is [`missing`] shows.
@@ -89,11 +89,6 @@ impl FlagView {
                 }),
             ],
         }
-    }
-
-    /// The dialog's open state, for the window's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// Opens the dialog for `target`, with the server's reasons and no

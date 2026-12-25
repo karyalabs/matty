@@ -122,7 +122,7 @@ pub struct MemosChanged;
 
 pub struct MemoDialog {
     input: Entity<InputState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     /// The wait chosen, in minutes.
     wait: i64,
     /// Whether it comes back, and how (#1741).
@@ -161,11 +161,6 @@ impl MemoDialog {
             _subscription: subscription,
             _when_subscription: when_subscription,
         }
-    }
-
-    /// The dialog's open state, for the window's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {

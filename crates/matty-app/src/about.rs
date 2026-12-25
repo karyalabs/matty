@@ -225,7 +225,7 @@ fn plan_name(sku: &str) -> SharedString {
 }
 
 pub struct AboutView {
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     app: AppAbout,
     servers: Vec<ServerAbout>,
     copied: bool,
@@ -245,10 +245,6 @@ impl AboutView {
             servers: Vec::new(),
             copied: false,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// The servers the dialog lists.

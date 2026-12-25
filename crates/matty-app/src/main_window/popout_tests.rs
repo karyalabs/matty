@@ -1015,7 +1015,7 @@ fn a_direct_message_is_forwarded_back_into_it(cx: &mut TestAppContext) {
         cx.executor().advance_clock(super::MENU_CLOSED);
         cx.run_until_parked();
         main.update_in(cx, |this, window, cx| {
-            let handle = this.forward.read(cx).handle().clone();
+            let handle = this.forward.read(cx).handle.clone();
             let open = handle.is_open();
             handle.close(window, cx);
             open

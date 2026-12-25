@@ -66,5 +66,5 @@ fn escape_closes_a_dialog_whose_focused_row_scrolled_away(cx: &mut TestAppContex
 
     cx.simulate_keystrokes("escape");
     draw(cx);
-    assert!(!members.read_with(cx, |members, _| members.handle().is_open()));
+    assert!(!members.read_with(cx, |members, _| members.handle.is_open()));
 }

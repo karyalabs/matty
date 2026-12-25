@@ -14,7 +14,7 @@ use gpui_kit::{
 use matty_api::models::Group;
 
 use crate::directory::{KeptList, kept_list, row_height, short_list};
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{TextEntity as _, focus_once};
 use crate::profile::UserProfile;
 use crate::right_pane::list_for;
 use crate::style::{
@@ -150,7 +150,7 @@ pub enum UserGroupsEvent {
 pub struct UserGroupsView {
     search: Entity<InputState>,
     showing: Showing,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     focus_search: bool,
     list: KeptList<(String, Showing)>,
     _subscription: gpui_kit::Subscription,
@@ -182,10 +182,6 @@ impl UserGroupsView {
             list: kept_list(),
             _subscription: subscription,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -311,9 +307,7 @@ impl UserGroupsView {
 impl Render for UserGroupsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_search) {
-            self.search.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_search, &self.search, window, cx);
         let query = self.search.typed(cx);
         let matches = self.matches(cx);
         let shown = matches.len();
@@ -420,12 +414,10 @@ pub struct GroupEditorView {
     search: Entity<InputState>,
     /// The user typed an `@name`, so the name no longer suggests one.
     handle_typed: bool,
-    /// The editor itself is setting the `@name`.
-    setting_handle: bool,
     /// Save was pressed with something wrong, so problems show.
     tried: bool,
     confirm_archive: bool,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     focus_name: bool,
     list: KeptList<String>,
     _subscriptions: Vec<gpui_kit::Subscription>,
@@ -453,9 +445,7 @@ impl GroupEditorView {
                     }
                     if !this.handle_typed {
                         let suggested = handle_for(this.name.read(cx).value().as_ref());
-                        this.setting_handle = true;
                         this.handle_input.set_text(suggested, window, cx);
-                        this.setting_handle = false;
                     }
                     cx.notify();
                 },
@@ -468,7 +458,7 @@ impl GroupEditorView {
                         this.save(window, cx);
                         return;
                     }
-                    if !this.setting_handle && matches!(event, InputEvent::Change) {
+                    if matches!(event, InputEvent::Change) {
                         this.handle_typed = true;
                     }
                     cx.notify();
@@ -500,7 +490,6 @@ impl GroupEditorView {
             handle_input,
             search,
             handle_typed: false,
-            setting_handle: false,
             tried: false,
             confirm_archive: false,
             handle: DialogHandle::new(false),
@@ -508,10 +497,6 @@ impl GroupEditorView {
             list: kept_list(),
             _subscriptions: subscriptions,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// The people the picker offers, from the team's.
@@ -533,10 +518,8 @@ impl GroupEditorView {
             .map(|group| (group.display_name.clone(), group.name.clone()))
             .unwrap_or_default();
         self.handle_typed = group.is_some();
-        self.setting_handle = true;
         self.name.set_text(name, window, cx);
         self.handle_input.set_text(handle, window, cx);
-        self.setting_handle = false;
         self.search.set_text("", window, cx);
         self.list = kept_list();
         self.original = members
@@ -709,33 +692,20 @@ impl GroupEditorView {
             .mx(theme.space(-2.))
             .pressable(&theme)
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(clicked.clone(), cx)))
-            .child(
-                div()
-                    .id(id!("group-editor.{username}.tick"))
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(
-                        Checkbox::new(id!("group-editor.{username}.checkbox"))
-                            .checked(checked)
-                            .aria_label(person.display_name.clone())
-                            .on_change(
-                                cx.listener(move |this, _, _, cx| this.toggle(ticked.clone(), cx)),
-                            ),
-                    ),
-            )
+            .child(crate::directory::tick_cell(
+                id!("group-editor.{username}.tick"),
+                Checkbox::new(id!("group-editor.{username}.checkbox"))
+                    .checked(checked)
+                    .aria_label(person.display_name.clone())
+                    .on_change(cx.listener(move |this, _, _, cx| this.toggle(ticked.clone(), cx))),
+            ))
             .child(div().flex_shrink_0().child(crate::avatars::small(
                 id!("group-editor.{username}.avatar"),
                 &person.display_name,
                 &person.user_id,
                 cx,
             )))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .max_w(scaled(&theme, 180.))
-                    .truncate()
-                    .text(style::UI, theme.colors.foreground, &theme)
-                    .child(person.display_name.clone()),
-            )
+            .child(style::kept_name(person.display_name.clone(), 180., &theme))
             .child(one_line(format!("@{username}")).muted(&theme))
     }
 }
@@ -743,9 +713,7 @@ impl GroupEditorView {
 impl Render for GroupEditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_name) {
-            self.name.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_name, &self.name, window, cx);
         let editing = self.group.is_some();
         let description = if self.confirm_archive {
             t!("group-editor-archive-hint")

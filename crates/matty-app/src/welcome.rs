@@ -39,7 +39,7 @@ pub fn init(cx: &mut App) {
 }
 
 pub struct WelcomeView {
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
 }
 
 impl Default for WelcomeView {
@@ -53,10 +53,6 @@ impl WelcomeView {
         Self {
             handle: DialogHandle::new(false),
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {

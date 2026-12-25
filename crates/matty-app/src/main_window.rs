@@ -1093,7 +1093,7 @@ impl MainWindow {
                     _ => "change a group", // i18n-ignore
                 };
                 if this.refused_offline(action, cx) {
-                    let handle = editor.read(cx).handle().clone();
+                    let handle = editor.read(cx).handle.clone();
                     return handle.open(window, cx);
                 }
                 this.send(request.clone());
@@ -9587,7 +9587,7 @@ impl MainWindow {
                 [$(ViewDialog {
                     id: $id,
                     label: || $label.into(),
-                    handle: self.$view.read(cx).handle().clone(),
+                    handle: self.$view.read(cx).handle.clone(),
                     view: self.$view.clone().into(),
                     width: $width,
                 }),+]

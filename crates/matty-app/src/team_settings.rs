@@ -56,7 +56,7 @@ pub struct TeamSettingsView {
     copied: bool,
     /// Why the last picked icon was refused.
     icon_error: Option<SharedString>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     focus_name: bool,
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
@@ -91,10 +91,6 @@ impl TeamSettingsView {
             focus_name: false,
             _subscriptions: subscriptions,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// The team the dialog is open for.

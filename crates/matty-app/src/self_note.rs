@@ -39,7 +39,7 @@ pub enum Held {
 /// The dialog's body; the window wraps it in `dialog`.
 pub struct SelfNote {
     input: Entity<InputState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     held: Option<Held>,
     /// The server's longest post, given on each open.
     max_chars: usize,
@@ -71,11 +71,6 @@ impl SelfNote {
             focus_input: false,
             _subscription: subscription,
         }
-    }
-
-    /// The dialog's open state, for the window's `dialog` wrapper.
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// Opens the dialog, keeping a note that was not sent. `max_chars` is
