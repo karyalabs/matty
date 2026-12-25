@@ -201,6 +201,11 @@ Launch, with nothing cached in the browser:
   the kept page when the host doesn't answer within 1.5 s or at all. A
   copy that fails to start unregisters it. `?sw=1` tries it on a local
   build.
+- `index.html` starts every download at once: the `.js`, the `.wasm` and the
+  fonts wait neither for each other nor for a self-hosted copy's
+  `config.json`, which is asked for first. It also opens the connection to
+  the server the account is on (`preconnect`), so the app's first requests
+  don't wait for DNS, TCP and TLS.
 - Sync loads drafts, scheduled messages and emoji beside the teams, and
   fetches the channel last shown on the server with the account
   (`Command::Prefetch`, `Settings::opens_on`), so the first channel doesn't

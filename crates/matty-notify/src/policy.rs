@@ -172,6 +172,9 @@ pub struct AppState {
     /// People, and channels (#1767), whose messages notify even during
     /// Do not disturb.
     pub dnd_allowed: Vec<String>,
+    /// Words that let a person's direct message, or a message of theirs
+    /// that names the user, notify even during Do not disturb (#2047).
+    pub urgent_words: Vec<String>,
     /// A Matty window has focus.
     pub focused: bool,
     /// The channel the focused window shows.
@@ -243,10 +246,28 @@ fn channel_keyword(message: &str, channel_id: &str, app: &AppState) -> bool {
     else {
         return false;
     };
+    has_any_word(message, words)
+}
+
+/// Whether `message` has one of `words` as a whole word, in any case and
+/// outside code.
+fn has_any_word(message: &str, words: &[String]) -> bool {
     let message = crate::mention::without_code(message);
     words
         .iter()
         .any(|word| crate::mention::has_word(&message, word))
+}
+
+/// Whether `event` gets through Do not disturb for what it says (#2047):
+/// a person's direct message, or their message naming the user, with one
+/// of the user's urgent words. `@channel` and the user's keywords don't
+/// name them here, or a busy channel would get through.
+fn urgent(event: &Event, user: &UserPrefs, app: &AppState) -> bool {
+    !app.urgent_words.is_empty()
+        && !event.from_bot
+        && !event.from_webhook
+        && (event.channel_kind == ChannelKind::Direct || user.keys.named(&event.message))
+        && has_any_word(&event.message, &app.urgent_words)
 }
 
 /// Why a post notified or stayed quiet (#1875), in the order [`decide`]
@@ -277,6 +298,8 @@ pub enum Why {
     NotMentioned,
     /// The author made it notify through mute and Do not disturb.
     Forced,
+    /// One of the user's urgent words let it through Do not disturb.
+    Urgent,
     /// A direct message.
     Direct,
     /// It named the user, a keyword of theirs, or `@channel`.
@@ -292,7 +315,12 @@ impl Why {
     pub fn notifies(self) -> bool {
         matches!(
             self,
-            Why::Forced | Why::Direct | Why::Mentioned | Why::FollowedThread | Why::AllActivity
+            Why::Forced
+                | Why::Urgent
+                | Why::Direct
+                | Why::Mentioned
+                | Why::FollowedThread
+                | Why::AllActivity
         )
     }
 }
@@ -315,10 +343,11 @@ pub fn why(event: &Event, user: &UserPrefs, channel: &ChannelPrefs, app: &AppSta
     let held_by_dnd = app.dnd
         && !app.dnd_allowed.contains(&event.author_id)
         && !app.dnd_allowed.contains(&event.channel_id);
+    let urgent = held_by_dnd && urgent(event, user, app);
     if !event.forced && channel.muted {
         return (Why::Muted, false);
     }
-    if !event.forced && held_by_dnd {
+    if !event.forced && held_by_dnd && !urgent {
         return (Why::DoNotDisturb, false);
     }
     let reply = !event.root_id.is_empty();
@@ -366,6 +395,8 @@ pub fn why(event: &Event, user: &UserPrefs, channel: &ChannelPrefs, app: &AppSta
         Why::Forced
     } else if level == Level::None {
         Why::LevelNone
+    } else if urgent {
+        Why::Urgent
     } else if direct {
         Why::Direct
     } else if mentioned {
@@ -524,6 +555,15 @@ mod tests {
         }
     }
 
+    /// The app on Do not disturb, with urgent words.
+    fn urgent_dnd() -> AppState {
+        AppState {
+            dnd: true,
+            urgent_words: vec!["Urgent".into(), "prod is down".into()],
+            ..app()
+        }
+    }
+
     /// The app with collapsed reply threads on.
     fn threads() -> AppState {
         AppState {
@@ -569,6 +609,20 @@ mod tests {
         assert_eq!(
             reason(event("hi @arya"), user(Level::Mention), &quiet, busy),
             Why::DoNotDisturb
+        );
+        // The word is the reason only while it is what let it through.
+        let urgent = || in_kind(ChannelKind::Direct, "urgent!");
+        assert_eq!(
+            reason(urgent(), user(Level::Mention), &quiet, urgent_dnd()),
+            Why::Urgent
+        );
+        let around = AppState {
+            dnd: false,
+            ..urgent_dnd()
+        };
+        assert_eq!(
+            reason(urgent(), user(Level::Mention), &quiet, around),
+            Why::Direct
         );
         let looking = AppState {
             focused: true,
@@ -755,6 +809,92 @@ mod tests {
                     ..app()
                 },
                 ..case("do not disturb, in a channel let through", true)
+            },
+            // Urgent words during Do not disturb.
+            Case {
+                event: in_kind(ChannelKind::Direct, "URGENT: call me"),
+                app: urgent_dnd(),
+                ..case("urgent word in a direct message", true)
+            },
+            Case {
+                event: event("@arya prod is down!"),
+                app: urgent_dnd(),
+                ..case("urgent phrase in a mention", true)
+            },
+            Case {
+                event: in_kind(ChannelKind::Group, "@arya it's urgent"),
+                app: urgent_dnd(),
+                ..case("urgent word in a group mention", true)
+            },
+            Case {
+                event: in_kind(ChannelKind::Group, "it's urgent"),
+                app: urgent_dnd(),
+                ..case("urgent word in a group message", false)
+            },
+            Case {
+                event: in_kind(ChannelKind::Direct, "lunch?"),
+                app: urgent_dnd(),
+                ..case("direct message without an urgent word", false)
+            },
+            Case {
+                event: in_kind(ChannelKind::Direct, "I come insurgently"),
+                app: urgent_dnd(),
+                ..case("urgent word inside a longer one", false)
+            },
+            Case {
+                event: in_kind(ChannelKind::Direct, "set `urgent` to false"),
+                app: urgent_dnd(),
+                ..case("urgent word in code", false)
+            },
+            Case {
+                event: event("this is urgent"),
+                user: user(Level::All),
+                app: urgent_dnd(),
+                ..case("urgent word in a channel, naming no one", false)
+            },
+            Case {
+                event: Event {
+                    server_mentioned: true,
+                    ..event("@channel urgent deploy")
+                },
+                app: urgent_dnd(),
+                ..case("urgent @channel with a keyword", false)
+            },
+            Case {
+                event: Event {
+                    from_bot: true,
+                    ..in_kind(ChannelKind::Direct, "urgent")
+                },
+                app: urgent_dnd(),
+                ..case("urgent word from a bot", false)
+            },
+            Case {
+                event: Event {
+                    from_webhook: true,
+                    ..event("@arya urgent")
+                },
+                app: urgent_dnd(),
+                ..case("urgent word from a webhook", false)
+            },
+            Case {
+                event: event("@arya urgent"),
+                channel: ChannelPrefs {
+                    muted: true,
+                    ..Default::default()
+                },
+                app: urgent_dnd(),
+                ..case("urgent word in a muted channel", false)
+            },
+            Case {
+                event: in_kind(ChannelKind::Direct, "urgent"),
+                user: user(Level::None),
+                app: urgent_dnd(),
+                ..case("urgent word, level none", false)
+            },
+            Case {
+                event: in_kind(ChannelKind::Direct, "urgent"),
+                app: AppState { dnd: true, ..app() },
+                ..case("no urgent words set", false)
             },
             Case {
                 event: event("the build failed again"),

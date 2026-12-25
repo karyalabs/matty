@@ -104,6 +104,39 @@ async fn a_search_answers_with_its_posts_and_then_authors_not_in_the_cache() {
     assert_eq!(users[0].id, "ada");
 }
 
+/// `from:` with a first name asks the server for that person's username,
+/// which comes from the people already cached.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_from_a_first_name_asks_for_the_username() {
+    let server = server().await;
+    on(&server, "GET", "users?active=true")
+        .answer(json!([
+            {"id": "ada", "username": "ada.lovelace", "first_name": "Ada"}
+        ]))
+        .await;
+    on(&server, "POST", "teams/t1/posts/search").and(wiremock::matchers::body_partial_json(json!({"terms": "lunch from:ada.lovelace"}))).once(json!({
+            "order": ["p1"],
+            "posts": {
+                "p1": {"id": "p1", "channel_id": "c1", "user_id": "ada", "create_at": 1, "message": "lunch?"}
+            }
+        })).await;
+
+    let (sync, changes) = connected(&server).await;
+    sync.send(Command::FindPeople {
+        team_id: "t1".into(),
+    });
+    wait_for!(changes, ChangeSet::People { users, .. } => users);
+    sync.send(Command::Search {
+        team_id: "t1".into(),
+        terms: "lunch from:Ada".into(),
+        time_zone_offset: 0,
+        page: 0,
+        all_teams: false,
+    });
+    let posts = wait_for!(changes, ChangeSet::Search { posts, .. } => posts);
+    assert_eq!(posts[0].id, "p1");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_all_teams_search_asks_the_whole_server() {
     let server = server().await;
