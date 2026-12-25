@@ -5,6 +5,7 @@
 
 import '../frb_generated.dart';
 import 'commands.dart';
+import 'details.dart';
 import 'groups.dart';
 import 'integrations.dart';
 
@@ -1606,6 +1607,21 @@ sealed class CoreEvent with _$CoreEvent {
     required String link,
   }) = CoreEvent_PublicLink;
 
+  /// What an admin added to someone's profile.
+  const factory CoreEvent.details({
+    /// Whose it is.
+    required String userId,
+
+    /// What it says, in the admin's order.
+    required List<Detail> rows,
+  }) = CoreEvent_Details;
+
+  /// What an admin added to the user's own profile.
+  const factory CoreEvent.ownDetails({
+    /// All of it, in the admin's order.
+    required List<OwnDetail> rows,
+  }) = CoreEvent_OwnDetails;
+
   /// The server's terms of service, which the user has to accept before
   /// going on, or nothing once they did.
   const factory CoreEvent.terms({
@@ -2255,6 +2271,9 @@ class Me {
   /// The server makes links to files that work without signing in.
   final bool hasPublicLinks;
 
+  /// Profiles have details an admin added.
+  final bool hasDetails;
+
   /// The server lets apps act for the people who allow it.
   final bool hasApps;
 
@@ -2317,6 +2336,7 @@ class Me {
     required this.mfa,
     required this.hasTokens,
     required this.hasPublicLinks,
+    required this.hasDetails,
     required this.hasApps,
     required this.notify,
     required this.display,
@@ -2349,6 +2369,7 @@ class Me {
       mfa.hashCode ^
       hasTokens.hashCode ^
       hasPublicLinks.hashCode ^
+      hasDetails.hashCode ^
       hasApps.hashCode ^
       notify.hashCode ^
       display.hashCode ^
@@ -2381,6 +2402,7 @@ class Me {
           mfa == other.mfa &&
           hasTokens == other.hasTokens &&
           hasPublicLinks == other.hasPublicLinks &&
+          hasDetails == other.hasDetails &&
           hasApps == other.hasApps &&
           notify == other.notify &&
           display == other.display &&

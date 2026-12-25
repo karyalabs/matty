@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'about.dart';
 import 'core.dart';
 import 'dates.dart';
+import 'details.dart';
 import 'display.dart';
 import 'emoji.dart';
 import 'files.dart';
@@ -16,6 +17,7 @@ import 'parts.dart';
 import 'servers.dart';
 import 'sign_in.dart';
 import 'security.dart';
+import 'src/rust/api/details.dart' show loadOwnDetails, setOwnDetails;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/you.dart' as rust;
 
@@ -446,9 +448,7 @@ class _StatusScreenState extends State<StatusScreen> with ForAccount {
   }
 }
 
-const _managed = 'Your sign-in service manages this. Change it there.';
-
-/// Changes the user's picture, name and title.
+/// Changes the user's picture, name, title and what an admin added.
 class const ProfileScreen(final Me me, {super.key}) extends StatefulWidget {
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -465,12 +465,30 @@ class _ProfileScreenState extends State<ProfileScreen> with ForAccount {
   bool _sending = false;
   bool _saving = false;
 
+  /// What an admin added, once the server told.
+  List<DetailField> _details = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.me.hasDetails) _loadDetails();
+  }
+
   @override
   void dispose() {
     for (final field in [_firstName, _lastName, _nickname, _position]) {
       field.dispose();
     }
+    for (final detail in _details) {
+      detail.dispose();
+    }
     super.dispose();
+  }
+
+  Future<void> _loadDetails() async {
+    final core = Core.read(context);
+    final own = await core.answer(core.ownDetails.stream, loadOwnDetails);
+    if (mounted && own != null) setState(() => _details = [...own.rows.map(DetailField.new)]);
   }
 
   Future<void> _save() async {
@@ -495,6 +513,17 @@ class _ProfileScreenState extends State<ProfileScreen> with ForAccount {
       );
       if (!mounted) return;
       if (!saved) return setState(() => _saving = false);
+    }
+    final changes = [for (final detail in _details) ?detail.change];
+    if (changes.isNotEmpty) {
+      if (!mayGo('Change it again.')) return;
+      setState(() => _saving = true);
+      final saved = await core.answer(
+        core.ownDetails.stream,
+        () => setOwnDetails(account: account, changes: changes),
+      );
+      if (!mounted) return;
+      if (saved == null) return setState(() => _saving = false);
     }
     Navigator.pop(context);
   }
@@ -552,7 +581,7 @@ class _ProfileScreenState extends State<ProfileScreen> with ForAccount {
         if (me.locks.picture)
           Padding(
             padding: const .only(top: 4),
-            child: DefaultTextStyle.merge(textAlign: .center, child: const Note(_managed)),
+            child: DefaultTextStyle.merge(textAlign: .center, child: const Note(managedElsewhere)),
           )
         else
           TextButton(
@@ -573,7 +602,8 @@ class _ProfileScreenState extends State<ProfileScreen> with ForAccount {
         title: const Text('Edit profile'),
         bottom: const BarLine(),
         actions: [
-          if (!(locks.name && locks.nickname && locks.position))
+          if (!(locks.name && locks.nickname && locks.position) ||
+              _details.any((detail) => !detail.locked))
             BarButton('Save', onPressed: _saving ? null : _save),
         ],
       ),
@@ -597,9 +627,10 @@ class _ProfileScreenState extends State<ProfileScreen> with ForAccount {
                   controller: field,
                   words: true,
                   locked: locked,
-                  note: locked && note ? _managed : null,
+                  note: locked && note ? managedElsewhere : null,
                   action: field == _position ? .done : .next,
                 ),
+              for (final detail in _details) DetailBox(detail, onChanged: () => setState(() {})),
             ],
           ),
         ],
