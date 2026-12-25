@@ -122,3 +122,43 @@ fn sections_and_direct_messages_are_in_the_desktops_order() {
     // With the time of the message that shows.
     assert_eq!(messages, [("started", 0), ("written", 5), ("replied", 1)]);
 }
+
+#[test]
+fn a_team_the_user_left_takes_its_channels_along() {
+    let _app = settled();
+    let team_id = session().team();
+    let drafts = |events: Vec<CoreEvent>| {
+        let drafts = events.into_iter().find_map(|event| match event {
+            CoreEvent::Drafts { rows } => Some(rows.len()),
+            _ => None,
+        });
+        drafts.unwrap()
+    };
+    session().apply(ChangeSet::Sidebar {
+        team_id: "left".into(),
+        sections: Arc::new([section("channels", "", vec![channel("c9", "O", 0, 0)])]),
+    });
+    let draft = Draft {
+        message: "Hello".into(),
+        ..Draft::default()
+    };
+    let before = drafts(session().apply(ChangeSet::Draft {
+        channel_id: "c9".into(),
+        root_id: String::new(),
+        draft: Some(Arc::new(draft)),
+        saved_here: true,
+    }));
+    let after = drafts(session().apply(ChangeSet::Unreads {
+        teams: Arc::new([TeamWithUnreads {
+            id: team_id,
+            name: String::new(),
+            display_name: String::new(),
+            has_unreads: false,
+            mentions: 0,
+            wide_mentions: 0,
+            icon: 0,
+            group_constrained: false,
+        }]),
+    }));
+    assert_eq!(before - after, 1);
+}

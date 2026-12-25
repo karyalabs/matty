@@ -1272,6 +1272,9 @@ impl State {
                             self.show_team(team.id.clone());
                         }
                     }
+                    // A team the user left takes its channels with it.
+                    self.sidebars
+                        .retain(|id, _| id.is_empty() || teams.iter().any(|team| team.id == *id));
                     self.team_names = teams
                         .iter()
                         .map(|team| (team.id.clone(), team.name.clone()))
