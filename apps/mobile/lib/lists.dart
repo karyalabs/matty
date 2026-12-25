@@ -35,10 +35,12 @@ class const ThreadsScreen({super.key}) extends StatelessWidget {
 /// Opens the messages the user saved, once they are there or it takes too long.
 Future<void> openSaved(BuildContext context) async {
   final core = Core.read(context);
-  unawaited(rust.loadSaved());
-  await core.until(() => core.saved != null, const Duration(milliseconds: 400));
-  if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const SavedScreen()));
+  await openList(
+    context,
+    load: rust.loadSaved,
+    ready: () => core.saved != null,
+    builder: (_) => const SavedScreen(),
+  );
 }
 
 /// Messages the user saved. [openSaved] opens it.
@@ -61,20 +63,29 @@ class const SavedScreen({super.key}) extends StatelessWidget {
 /// Opens a channel's pinned messages, once they are there or it takes too long.
 Future<void> openPinned(BuildContext context, ChannelRow channel) async {
   final core = Core.read(context);
-  core.pinned.remove(channel.id);
-  unawaited(rust.loadPinned(channelId: channel.id));
-  await core.until(() => core.pinned.containsKey(channel.id), const Duration(milliseconds: 400));
-  if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => PinnedScreen(channel)));
+  await openList(
+    context,
+    load: () {
+      core.pinned.remove(channel.id);
+      rust.loadPinned(channelId: channel.id);
+    },
+    ready: () => core.pinned.containsKey(channel.id),
+    builder: (_) => PinnedScreen(channel),
+  );
 }
 
 /// Messages pinned in a channel. [openPinned] opens it.
-class const PinnedScreen(final ChannelRow channel, {super.key}) extends StatelessWidget {
+class const PinnedScreen(final ChannelRow channel, {super.key}) extends StatefulWidget {
+  @override
+  State<PinnedScreen> createState() => _PinnedScreenState();
+}
+
+class _PinnedScreenState extends State<PinnedScreen> with Waits {
   @override
   Widget build(BuildContext context) => Screen(
     appBar: AppBar(titleSpacing: 0, title: const Text('Pinned messages'), bottom: const BarLine()),
-    body: switch (Core.of(context).pinned[channel.id]) {
-      null => const Center(child: CircularProgressIndicator.adaptive()),
+    body: switch (Core.of(context).pinned[widget.channel.id]) {
+      null => waiting(),
       [] => const EmptyNote(
         'Hold a message and choose Pin to channel to keep it here for everyone.',
       ),
@@ -90,11 +101,15 @@ class const PinnedScreen(final ChannelRow channel, {super.key}) extends Stateles
 /// Opens a channel's files, once they are there or it takes too long.
 Future<void> openChannelFiles(BuildContext context, ChannelRow channel) async {
   final core = Core.read(context);
-  core.files.remove(channel.id);
-  unawaited(rust.loadFiles(channelId: channel.id));
-  await core.until(() => core.files.containsKey(channel.id), const Duration(milliseconds: 400));
-  if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => FilesScreen(channel)));
+  await openList(
+    context,
+    load: () {
+      core.files.remove(channel.id);
+      rust.loadFiles(channelId: channel.id);
+    },
+    ready: () => core.files.containsKey(channel.id),
+    builder: (_) => FilesScreen(channel),
+  );
 }
 
 /// The newest files in a channel. [openChannelFiles] opens it.
@@ -103,7 +118,7 @@ class const FilesScreen(final ChannelRow channel, {super.key}) extends StatefulW
   State<FilesScreen> createState() => _FilesScreenState();
 }
 
-class _FilesScreenState extends State<FilesScreen> {
+class _FilesScreenState extends State<FilesScreen> with Waits {
   String _filter = '';
 
   @override
@@ -120,7 +135,7 @@ class _FilesScreenState extends State<FilesScreen> {
           ),
           Expanded(
             child: switch (shown) {
-              _ when files == null => const Center(child: CircularProgressIndicator.adaptive()),
+              _ when files == null => waiting(),
               [] when _filter.isEmpty => const EmptyNote(
                 'Files shared in this channel will be listed here.',
               ),
@@ -778,7 +793,7 @@ class const NewMessageScreen({super.key}) extends StatefulWidget {
   State<NewMessageScreen> createState() => _NewMessageScreenState();
 }
 
-class _NewMessageScreenState extends State<NewMessageScreen> {
+class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
   String _filter = '';
 
   @override
@@ -789,7 +804,8 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final people = Core.of(context).people.where((person) => person.matches(_filter)).toList();
+    final all = Core.of(context).people;
+    final people = [...?all?.where((person) => person.matches(_filter))];
     return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('New message')),
       body: Column(
@@ -800,7 +816,9 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
             onChanged: (text) => setState(() => _filter = text.toLowerCase()),
           ),
           Expanded(
-            child: people.isEmpty && _filter.isNotEmpty
+            child: all == null
+                ? waiting()
+                : people.isEmpty && _filter.isNotEmpty
                 ? const EmptyNote('Nobody has that name.')
                 : ListView.builder(
                     keyboardDismissBehavior: .onDrag,

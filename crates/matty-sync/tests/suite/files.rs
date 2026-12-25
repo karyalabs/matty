@@ -61,10 +61,11 @@ async fn an_upload_reports_progress_then_its_file_id() {
         file_name: "huge.bin".into(),
         contents: matty_api::Contents::Bytes(vec![0; 10]),
     });
-    wait_for!(
-        changes, ChangeSet::Upload { upload_id, state: UploadState::Failed(_) }
-            if upload_id == "u2"
+    let reason = wait_for!(
+        changes, ChangeSet::Upload { upload_id, state: UploadState::Failed(reason) }
+            if upload_id == "u2" => reason
     );
+    assert_eq!(reason, "The file is too big for this server.");
 }
 
 #[tokio::test(flavor = "multi_thread")]

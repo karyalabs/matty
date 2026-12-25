@@ -220,6 +220,10 @@ pub struct ThreadsView {
     items: std::rc::Rc<Vec<ListEntry>>,
     /// `items` by identity, to tell the list which rows changed.
     listed: Vec<SharedString>,
+    /// Each listed thread's row, for Tab to stop at.
+    row_focus: std::collections::HashMap<SharedString, gpui_kit::FocusHandle>,
+    /// The row the keys are on, scrolled into view as they reach it.
+    focused_row: Option<SharedString>,
     /// A page of threads is on its way (#122).
     loading_more: bool,
     /// A row's options, from its ⋯ button or a right click (#1014).
@@ -309,6 +313,8 @@ impl ThreadsView {
             },
             items: std::rc::Rc::default(),
             listed: Vec::new(),
+            row_focus: Default::default(),
+            focused_row: None,
             loading_more: false,
             row_menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
             middle_down: None,
@@ -413,6 +419,18 @@ impl ThreadsView {
     /// Arriving at Threads starts with no thread open, so nothing is read
     /// before the user picks one.
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.select(None, cx);
+    }
+
+    /// Closes the open thread. Keys that were in it go to its row.
+    pub fn close_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let detail = gpui_kit::Focusable::focus_handle(self.detail.read(cx), cx);
+        let row = self.selected.as_ref().and_then(|id| self.row_focus.get(id));
+        if let Some(row) = row
+            && detail.contains_focused(window, cx)
+        {
+            window.focus(row, cx);
+        }
         self.select(None, cx);
     }
 
@@ -542,7 +560,7 @@ impl ThreadsView {
     /// run between the rows that stayed at the start and those that stayed
     /// at the end. Rows paged in at the end, or one unfollowed, keep the
     /// rest measured and the list where it was.
-    fn sync_list(&mut self, items: Vec<ListEntry>) {
+    fn sync_list(&mut self, items: Vec<ListEntry>, window: &Window, cx: &mut Context<Self>) {
         let keys: Vec<SharedString> = items.iter().map(ListEntry::key).collect();
         if keys != self.listed {
             let old = &self.listed;
@@ -556,8 +574,44 @@ impl ThreadsView {
             self.list
                 .splice(start..old.len() - end, keys.len() - start - end);
             self.listed = keys;
+            let mut old = std::mem::take(&mut self.row_focus);
+            self.row_focus = items
+                .iter()
+                .filter_map(|item| match item {
+                    ListEntry::Thread(_, id) => Some(id.clone()),
+                    _ => None,
+                })
+                .map(|id| {
+                    let focus = old
+                        .remove(&id)
+                        .unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+                    (id, focus)
+                })
+                .collect();
         }
         self.items = std::rc::Rc::new(items);
+        let focused = self
+            .row_focus
+            .iter()
+            .find(|(_, focus)| focus.is_focused(window))
+            .map(|(id, _)| id.clone());
+        if focused != self.focused_row {
+            let place = |id: &Option<SharedString>| {
+                let id = id.as_ref()?;
+                self.listed.iter().position(|key| key == id)
+            };
+            if let Some(index) = place(&focused) {
+                // Tab only goes to a row that is drawn, so the next one the
+                // same way comes into view with this one.
+                let next = if place(&self.focused_row).is_some_and(|from| from > index) {
+                    index.saturating_sub(1)
+                } else {
+                    (index + 1).min(self.listed.len() - 1)
+                };
+                self.list.scroll_to_reveal_item(next);
+            }
+            self.focused_row = focused;
+        }
     }
 
     /// Row `index` of the list.
@@ -1404,6 +1458,7 @@ impl ThreadsView {
         });
         div()
             .id(id!("threads.{id}"))
+            .when_some(self.row_focus.get(&id), |row, focus| row.track_focus(focus))
             .role(gpui_kit::Role::Button)
             .aria_label(t!(
                 "threads-row-label",
@@ -1416,6 +1471,9 @@ impl ThreadsView {
             .px(theme.space(3.))
             .py(theme.space(2.5))
             .rounded(theme.radius.md)
+            .border_1()
+            .border_color(theme.colors.border.opacity(0.))
+            .focus_visible(|row| row.border_color(theme.colors.ring))
             .flex()
             .gap(theme.space(3.))
             .cursor_pointer()
@@ -1946,7 +2004,7 @@ impl Render for ThreadsView {
                 items.push(ListEntry::End);
             }
         }
-        self.sync_list(items);
+        self.sync_list(items, window, cx);
         self.request_more(filtered, window, cx);
         let list = div()
             .when(self.compact, |list| list.w_full())
@@ -2399,6 +2457,45 @@ mod tests {
             ..row.clone()
         };
         assert!(!matches_filter(&haystack(&concealed), "secret"));
+    }
+
+    /// Tab only goes to a row that is drawn, so the list scrolls ahead of it
+    /// in a window too short for every thread, both ways.
+    #[gpui_kit::test]
+    fn tab_goes_through_threads_past_the_edge(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let model = crate::preview::threads();
+        let (view, cx) = cx.add_window_view(|window, cx| ThreadsView::new(model, "me", window, cx));
+        draw(cx);
+        let rows = view.read_with(cx, |view, _| {
+            let rows = view.items.iter().filter_map(|item| match item {
+                ListEntry::Thread(_, id) => Some(id.clone()),
+                _ => None,
+            });
+            rows.collect::<Vec<_>>()
+        });
+        assert!(rows.len() > 3);
+        for height in (360..=600).step_by(20) {
+            cx.simulate_resize(gpui_kit::size(px(1000.), px(height as f32)));
+            draw(cx);
+            cx.update(|window, cx| {
+                let first = view.read(cx).row_focus[&rows[0]].clone();
+                window.focus(&first, cx);
+            });
+            let focused = |cx: &mut gpui_kit::VisualTestContext| {
+                draw(cx);
+                view.read_with(cx, |view, _| view.focused_row.clone())
+            };
+            assert_eq!(focused(cx).as_ref(), Some(&rows[0]));
+            for row in &rows[1..] {
+                cx.update(|window, cx| window.focus_next(cx));
+                assert_eq!(focused(cx).as_ref(), Some(row), "Tab at {height}");
+            }
+            for row in rows.iter().rev().skip(1) {
+                cx.update(|window, cx| window.focus_prev(cx));
+                assert_eq!(focused(cx).as_ref(), Some(row), "Shift+Tab at {height}");
+            }
+        }
     }
 
     /// #124: a row counts its unread replies, not all of them, and shows

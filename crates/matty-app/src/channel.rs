@@ -3508,6 +3508,9 @@ pub struct ChannelView {
     /// A jump whose post is not in the transcript yet; applied when it
     /// arrives with the channel or a later page.
     pending_jump: Option<SharedString>,
+    /// The post a jump made with the keyboard goes to: once it is shown,
+    /// it is picked and takes the keys.
+    pick_jump: Option<SharedString>,
     /// The post sync was asked to load for a jump, so a snapshot that still
     /// lacks it does not ask again.
     jump_asked: Option<SharedString>,
@@ -3633,6 +3636,10 @@ impl PostHost for ChannelView {
             .iter()
             .rposition(|row| matches!(row, Row::Post(_)));
         self.select_shown(newest, window, cx);
+        // The view may be on older messages, or on the first unread ones.
+        if let Some(row) = newest {
+            self.scroll_to_row(row, cx);
+        }
     }
 
     fn jump_to_shown(&mut self, id: SharedString, cx: &mut Context<Self>) {
@@ -4017,6 +4024,7 @@ impl PostHost for ChannelView {
         if self.find.take().is_some() {
             self.permalink = None;
             self.pending_jump = None;
+            self.pick_jump = None;
             self.jump_asked = None;
             self.focus_composer(window, cx);
             cx.notify();
@@ -4363,6 +4371,7 @@ impl ChannelView {
             unseen: 0,
             list_width: Rc::default(),
             pending_jump: None,
+            pick_jump: None,
             jump_asked: None,
             history: History::default(),
             first_load: FirstLoad::default(),
@@ -4418,10 +4427,20 @@ impl ChannelView {
         }
     }
 
-    /// Puts the caret in the composer (Ctrl+Shift+L).
-    pub fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer
-            .update(cx, |composer, cx| composer.focus(window, cx))
+    /// Puts the caret in the composer (Ctrl+Shift+L), leaving a picked
+    /// message.
+    pub fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_row(None, window, cx);
+    }
+
+    /// Takes the keys back when the pane beside the channel closes: the
+    /// picked message, or else the composer.
+    pub fn take_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selection.is_some() {
+            window.focus(&self.list_focus, cx);
+        } else {
+            self.focus_composer(window, cx);
+        }
     }
 
     /// Replaces the channel and resets the transcript to its end.
@@ -4919,6 +4938,32 @@ impl ChannelView {
         self.jump_asked = None;
         self.scroll_to_row(row, cx);
         self.tint(post, cx);
+    }
+
+    /// [`Self::jump_to`] with the keyboard: `post` is picked too, so its
+    /// keys and the arrows go on from it.
+    pub fn jump_to_and_pick(&mut self, post: SharedString, cx: &mut Context<Self>) {
+        self.pick_jump = Some(post.clone());
+        self.jump_to(post, cx);
+        cx.notify();
+    }
+
+    /// Picks the post of [`Self::jump_to_and_pick`] once the jump landed.
+    fn pick_jumped(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending_jump.is_some() {
+            return;
+        }
+        let Some(post) = self.pick_jump.take() else {
+            return;
+        };
+        // After this draw: the button focus leaves has to lose its ring.
+        let view = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            view.update(cx, |this, cx| {
+                this.select_shown(this.row_of(&post), window, cx)
+            })
+            .ok();
+        });
     }
 
     fn apply_pending_jump(&mut self, cx: &mut Context<Self>) {
@@ -9428,6 +9473,7 @@ impl Render for ChannelView {
         crate::perf::drew(crate::perf::Drawn::Channel);
         self.composer_cap = style::composer_cap(window, self.previewing);
         self.watch_relative_times(cx);
+        self.pick_jumped(window, cx);
         let theme = UiTheme::read(cx).clone();
         let root = v_flex()
             .key_context(actions::CHANNEL_VIEW)

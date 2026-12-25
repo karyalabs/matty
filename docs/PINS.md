@@ -11,7 +11,7 @@ silently**: a pin change is its own pull request that updates this table.
 | gpuicn | `=0.17.0` (tag `v0.17.0`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-24, release automation |
 | GPUI Kit | `gpui-kit =1.1.0` (`69b14e8`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-21, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
-| GPUI patches | Upstream v0.3.0 with Matty’s twenty-three local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-25, Claude for Arya |
+| GPUI patches | Upstream v0.3.0 with Matty’s twenty-five local patches | [Pinned commit, order and expected tree](../patches/gpui/series.json) | 2026-12-25, Claude for Arya |
 | GPUI Kit patches | `gpui-base` 1.1.0 from crates.io with Matty's local patches (no break right after a link's `https://`, #2151; dragging text into and out of a selection; a box saying that its text may be moved; text drawn for the first time redraws the whole window to learn the selection order only while a selection runs across texts; a scrollbar fades without the view around it being drawn again) | [patches/gpui-base](../patches/gpui-base) and the checksum in `scripts/prepare-gpui.py` | 2026-12-25, Claude for Arya |
 | gpui-icons | `=0.11.0` (Lucide 1.89.0) | gpuicn `release-pins.toml` `[gpui_icons]` | 2026-12-16, Claude for Arya |
 | IBM Plex Sans and Mono fonts | Google Fonts static instances (Plex Sans v23, Plex Mono v20; Mono Medium given the typographic family name "IBM Plex Mono" so it joins its family), `crates/matty-app/assets/fonts` | Google Fonts API, OFL | 2026-11-07, Claude for Arya |
@@ -120,6 +120,17 @@ again (`Window::paint_animated_quad`). The scene keeps how the quad looks over
 time, and the window applies that right before each present, as it already
 does for turning SVGs. `patches/gpui-base/07-scrollbar-fade.patch` fades
 scrollbars with it.
+The twenty-fourth gives back the memory of a frame much larger than those
+that follow it. The element arena and Taffy's node storage kept the size of
+the largest frame ever drawn. Now, every 128 frames, the arena frees the
+chunks none of them used, and the layout tree starts afresh (at the price of
+one frame laid out from scratch) when it has room for more than four times
+the nodes any of them had.
+The twenty-fifth limits the lines the ninth keeps by their memory instead of
+their number: about 1 MB of wrapped and 1 MB of unwrapped lines, the most
+recently used ones, besides those a view still holds. Each message has two
+invisible lines of about 150 characters for copying, so 4096 lines could hold
+far more memory than the text they were kept for.
 Cargo points all 19 GPUI packages at the
 same workspace because sibling crates use path dependencies. Mixing sources
 would give the same GPUI types separate identities. gpuicn builds against

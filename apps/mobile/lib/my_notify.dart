@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,21 +20,33 @@ class const MyNotifyScreen({super.key}) extends StatefulWidget {
 class _MyNotifyScreenState extends State<MyNotifyScreen> {
   final _word = TextEditingController();
 
+  /// As last known: when the session ends, this is still there to slide away.
+  late Me _me;
+
   @override
   void dispose() {
     _word.dispose();
     super.dispose();
   }
 
-  void _add() {
-    if (_word.text.trim().isEmpty) return;
-    rust.changeMyNotify(change: .addKeywords(_word.text));
+  Future<void> _add() async {
+    final typed = _word.text;
+    if (typed.trim().isEmpty) return;
+    final core = Core.read(context);
+    final before = core.me?.notify.keywords;
+    unawaited(rust.changeMyNotify(change: .addKeywords(typed)));
     _word.clear();
+    final refused = await core.refused(
+      () => !mounted || !listEquals(core.me?.notify.keywords, before),
+      const Duration(seconds: 30),
+    );
+    // What the server did not take is there to try again.
+    if (refused && mounted && _word.text.isEmpty) _word.text = typed;
   }
 
   @override
   Widget build(BuildContext context) {
-    final me = Core.of(context).me!;
+    final me = _me = Core.of(context).me ?? _me;
     final notify = me.notify;
     return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Notifications'), bottom: const BarLine()),

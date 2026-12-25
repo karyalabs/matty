@@ -664,7 +664,7 @@ pub enum Presence {
 }
 
 /// A message the user began and has not sent.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DraftRow {
     /// Where it goes.
     pub channel: ChannelRow,
@@ -688,7 +688,7 @@ pub struct SendPriority {
 }
 
 /// A message the server sends for the user later.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ScheduledRow {
     /// Which one, for `change_scheduled` and the like.
     pub id: String,
@@ -711,7 +711,7 @@ pub struct ScheduledRow {
 }
 
 /// A file that goes with a draft or a scheduled message.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DraftFile {
     /// Its id on the server, for `send_message` and `save_draft`.
     pub id: String,
@@ -771,7 +771,7 @@ pub struct ChannelSection {
 }
 
 /// A channel or a direct message.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChannelRow {
     /// Channel id.
     pub id: String,
@@ -1086,7 +1086,7 @@ pub enum ActivityKind {
 }
 
 /// One line in Activity.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ActivityRow {
     /// Why it is there.
     pub kind: ActivityKind,
@@ -1342,10 +1342,12 @@ pub struct WrittenPicture {
     pub image: ImageTile,
     /// What `follow_link` takes, when the picture is a link.
     pub url: Option<String>,
+    /// Its description names another site than it goes to.
+    pub disguise: Option<Disguise>,
 }
 
 /// A link that reads as one site and goes to another.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Disguise {
     /// The site its text names.
     pub shown: String,
@@ -1354,7 +1356,7 @@ pub struct Disguise {
 }
 
 /// A run of text in one style.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Span {
     /// What to show.
     pub text: String,
@@ -1396,7 +1398,7 @@ pub struct ReactionChip {
 }
 
 /// An attached image, or one on the web, before its picture is loaded.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ImageTile {
     /// What `load_image` takes: a file's id, or the address of one on the web.
     pub file_id: String,

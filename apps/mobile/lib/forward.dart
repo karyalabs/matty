@@ -60,7 +60,7 @@ class const PlaceScreen({
   State<PlaceScreen> createState() => _PlaceScreenState();
 }
 
-class _PlaceScreenState extends State<PlaceScreen> {
+class _PlaceScreenState extends State<PlaceScreen> with Waits {
   /// As they were when the screen opened, so that no row moves.
   late final List<ChannelRow> _channels;
   String _filter = '';
@@ -83,9 +83,10 @@ class _PlaceScreenState extends State<PlaceScreen> {
     final channels = _channels.where((row) => row.matches(_filter)).toList();
     final known = {for (final channel in _channels) ?channel.userId};
     // Those the user has not written with yet.
-    final people = _filter.isEmpty
+    final everyone = Core.of(context).people;
+    final people = _filter.isEmpty || everyone == null
         ? const <PersonRow>[]
-        : Core.of(context).people
+        : everyone
               .where((person) => !known.contains(person.id) && person.matches(_filter))
               .toList();
     return Screen(
@@ -110,7 +111,9 @@ class _PlaceScreenState extends State<PlaceScreen> {
             onChanged: (text) => setState(() => _filter = text.toLowerCase()),
           ),
           Expanded(
-            child: channels.isEmpty && people.isEmpty
+            child: channels.isEmpty && everyone == null
+                ? waiting()
+                : channels.isEmpty && people.isEmpty
                 ? const EmptyNote('No channel or person has that name.')
                 : ListView.builder(
                     keyboardDismissBehavior: .onDrag,

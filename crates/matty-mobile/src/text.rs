@@ -273,11 +273,16 @@ impl Reader<'_> {
                 if !alt.is_empty() {
                     image.name.clone_from(alt);
                 }
-                Some(WrittenPicture { image, url: None })
+                Some(WrittenPicture {
+                    image,
+                    url: None,
+                    disguise: None,
+                })
             }
             Inline::Link { url, children, .. } => match children.as_slice() {
-                [only @ Inline::Image { .. }] => Some(WrittenPicture {
+                [only @ Inline::Image { alt, .. }] => Some(WrittenPicture {
                     url: openable(url),
+                    disguise: disguise(alt, url),
                     ..self.written_picture(only)?
                 }),
                 _ => None,

@@ -19,8 +19,8 @@ typedef _Phone = ({String token, bool sandbox});
 class Notifications(final MattyCore _core, final GlobalKey<NavigatorState> _navigator) {
   static const _channel = MethodChannel('matty/notifications');
 
-  /// The accounts whose server was told about this phone, or does not want to
-  /// know, with the sessions they had then.
+  /// The accounts whose server was told about this phone, with the sessions
+  /// they had then.
   final _told = <String>{};
 
   /// Those it did not work for, to try once more.
@@ -101,7 +101,12 @@ class Notifications(final MattyCore _core, final GlobalKey<NavigatorState> _navi
     // Someone can sign out while the server or the user is still to answer.
     bool left() => !_on || !_core.accounts.all.contains(account);
     final can = await account_api.canNotify(account: session);
-    if (can == false || left()) return;
+    if (left()) return;
+    if (can == false) {
+      // Perhaps only until the plugin has reached Apple, or an admin adds it.
+      _again.add(session);
+      return;
+    }
     final phone = can == null ? null : await (_phone ??= _register());
     if (left()) return;
     if (phone != null) {

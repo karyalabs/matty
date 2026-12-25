@@ -379,9 +379,12 @@ pub(crate) async fn upload(
     let state = match client.upload_file(upload, progress).await {
         Ok(uploaded) => match uploaded.file_infos.into_iter().next() {
             Some(file) => UploadState::Done { file_id: file.id },
-            None => UploadState::Failed("the server kept no file".into()),
+            None => UploadState::Failed("The server didn't keep the file.".into()),
         },
-        Err(error) => UploadState::Failed(error.to_string()),
+        Err(error) => {
+            tracing::warn!(%error, "an upload failed");
+            UploadState::Failed(error.user_reason())
+        }
     };
     let _ = results.send(Loaded::Upload { upload_id, state });
 }

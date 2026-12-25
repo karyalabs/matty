@@ -110,7 +110,11 @@ impl Dialer for ClientDialer {
         Box::pin(async move {
             match WsConnection::resume(&client, config, resume.as_ref()).await {
                 Err(error) if in_doubt(&error) => Err(match client.me().await {
-                    Err(refused @ ApiError::Server { status: 401, .. }) => refused,
+                    Err(refused @ ApiError::Server { status: 401, .. })
+                        if refused.id().is_some() =>
+                    {
+                        refused
+                    }
                     _ => ApiError::Network(error.to_string()),
                 }),
                 dialed => dialed,
@@ -120,7 +124,8 @@ impl Dialer for ClientDialer {
 }
 
 /// Whether a failed dial may mean the session is over. A proxy or a server
-/// that restarts fails the same way, so only `users/me` settles it.
+/// that restarts fails the same way, so only Mattermost's own answer to
+/// `users/me` settles it.
 fn in_doubt(error: &ApiError) -> bool {
     match error {
         ApiError::Server { status: 401, .. } => true,

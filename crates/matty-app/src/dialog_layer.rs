@@ -3,9 +3,25 @@
 //! and changes to the owner or a child invalidate the cached layer normally.
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, Render, StyleRefinement,
-    Styled as _, Subscription, WeakEntity, Window, div,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, IntoElement, Render,
+    StyleRefinement, Styled as _, Subscription, WeakEntity, Window, div,
 };
+
+/// What a window does when GPUI says focus is lost: `window_focus` takes it,
+/// unless focus is on something that is on screen. A layer's dialog gives
+/// focus back as it closes, in the middle of a frame whose transcript and
+/// composer were laid out before it, so that frame has no focus of its own
+/// although the next one does.
+pub(crate) fn focus_lost(window_focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+    if window
+        .focused(cx)
+        .is_some_and(|focused| focused.is_rendered(window))
+    {
+        window.defer(cx, |window, _| window.refresh());
+    } else {
+        window.focus(window_focus, cx);
+    }
+}
 
 pub(crate) struct DialogLayer<T: 'static> {
     owner: WeakEntity<T>,

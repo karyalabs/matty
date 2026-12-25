@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
@@ -66,13 +67,18 @@ class Accounts {
   Future<void> load() async {
     Object? kept;
     try {
-      kept = jsonDecode(await keychain.read(key: _name) ?? '{}');
+      kept = jsonDecode(await _read() ?? '{}');
     } on PlatformException {
-      // Android cannot read what it kept after some restores and updates.
+      // Android cannot read what it kept after some restores and updates. It
+      // may also be a passing fault, so nothing is written over it until
+      // someone signs in.
+      _unread = true;
+      return;
     } on FormatException {
       // Nor can anyone read this.
     }
     if (kept case {'open': final String last}) open = last;
+    var complete = false;
     if (kept case {'accounts': final List<Object?> accounts}) {
       all = [
         for (final kept in accounts)
@@ -98,13 +104,31 @@ class Accounts {
                 expired: expired,
               ),
       ];
+      complete = all.length == accounts.length;
     }
     if (kept case {'ending': final Map<String, Object?> ending}) {
       for (final MapEntry(key: account, value: since) in ending.entries) {
         if (since is int) _ending[account] = .fromMillisecondsSinceEpoch(since);
       }
     }
+    if (complete) await _forgetStrays();
     await _finishLeaving();
+  }
+
+  /// The keychain would not say what it has.
+  bool _unread = false;
+
+  /// What the keychain has. One that is busy or still locked may answer a
+  /// moment later.
+  static Future<String?> _read() async {
+    for (var tries = 1; ; tries++) {
+      try {
+        return await keychain.read(key: _name);
+      } on PlatformException {
+        if (tries == 3) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+    }
   }
 
   /// Ends the sessions that go on because their server could not be reached.
@@ -122,6 +146,8 @@ class Accounts {
 
   /// Whether the phone kept it.
   Future<bool> save() async {
+    // Nobody is signed in only because the keychain could not be read.
+    if (_unread && all.isEmpty) return false;
     final accounts = [
       for (final SavedAccount(:account, :team, :searches, :pinned, :words, :expired) in all)
         {
@@ -147,6 +173,12 @@ class Accounts {
 
   /// Adds an account someone just signed in to, or its new session.
   Future<SavedAccount> add(String account) async {
+    // What could not be read before goes on beside it. If it still cannot be,
+    // it is lost, but the user is not shut out.
+    if (_unread) {
+      await load();
+      _unread = false;
+    }
     final info = rust.accountInfo(account: account)!;
     final mark = await _mark(info.key);
     if (mark.existsSync()) await mark.delete();
@@ -184,11 +216,30 @@ class Accounts {
   /// the keychain would not let go of.
   static Future<File> _mark(String key) async => File('${(await appFolders()).$1.path}/left/$key');
 
+  /// Deletes the messages that a backup brought an iPhone without the session
+  /// to go with them. Not what was in use this week: they hold drafts, for when
+  /// the phone lost a session and its owner signs in again.
+  Future<void> _forgetStrays() async {
+    final (files, cache) = await appFolders();
+    final folder = Directory('${files.path}/accounts');
+    if (defaultTargetPlatform != .iOS || !folder.existsSync()) return;
+    for (final file in folder.listSync().whereType<File>()) {
+      final [key, ...end] = file.uri.pathSegments.last.split('.sqlite');
+      if (end case [''] when all.every((account) => account.key != key)) {
+        if (DateTime.now().difference(file.lastModifiedSync()).inDays < 7) continue;
+        await rust.forgetAccount(key: key, files: files.path, cache: cache.path);
+      }
+    }
+  }
+
   Future<void> _finishLeaving() async {
     final (files, cache) = await appFolders();
     // iPhone keeps the keychain when an app is deleted. Whoever installs it
     // again expects to start over.
     if (all.isNotEmpty && !Directory('${files.path}/accounts').existsSync()) {
+      for (final account in all) {
+        _ending[account.account] = .now();
+      }
       all = const [];
       await save();
     }

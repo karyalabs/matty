@@ -49,9 +49,12 @@ class const ServersScreen({super.key}) extends StatelessWidget {
               minLeadingWidth: 20,
               contentPadding: const .only(left: 16, right: 4),
               leading: const Icon(LucideIcons.server, size: 20),
-              title: Text(
-                account.info.host,
-                style: TextStyle(fontWeight: core.isUnread(account) ? .w600 : .w400),
+              title: Semantics(
+                value: core.isUnread(account) ? 'Unread' : null,
+                child: Text(
+                  account.info.host,
+                  style: TextStyle(fontWeight: core.isUnread(account) ? .w600 : .w400),
+                ),
               ),
               subtitle: Text(account.expired ? 'Sign in again' : account.info.name),
               selected: account == accounts.current,

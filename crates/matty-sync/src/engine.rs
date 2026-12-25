@@ -10,7 +10,7 @@ use web_time::Instant;
 use bytes::Bytes;
 use matty_api::capabilities::CollapsedThreads;
 use matty_api::models::{
-    ChannelStats, Draft, Post, PostChange, Preference, Reaction, SidebarCategory, User,
+    Channel, ChannelStats, Draft, Post, PostChange, Preference, Reaction, SidebarCategory, User,
 };
 use matty_api::ws::{ConnectionState, WsClient, WsEvent, WsSignal};
 use matty_api::{Client, Fetched, PostsQuery, ServerCapabilities, ThreadQuery, ThreadsQuery};
@@ -1354,8 +1354,20 @@ impl Engine {
                     // One the sidebar never had, such as an archived
                     // channel opened from Browse (#965): its header and
                     // the user's rights come from the server.
-                    if sidebar::channel(&tx, &channel_id)?.is_none() {
-                        fetches.push(Fetch::Channel(channel_id.clone()));
+                    match (sidebar::channel(&tx, &channel_id)?, &self.me) {
+                        (None, _) => fetches.push(Fetch::Channel(channel_id.clone())),
+                        // As in the web app, opening a conversation the user
+                        // closed shows it again: a new message had brought
+                        // it back only until it is read.
+                        (Some(channel), Some(me)) if is_closed(&tx, &channel, me)? => {
+                            let shown = show_conversation(&tx, &channel, me, true)?;
+                            dirty.all_teams = true;
+                            // Offline it shows here, with nothing to report.
+                            if connected(self.session.as_ref()) {
+                                writes.extend(shown.map(|shown| Write::Preferences(vec![shown])));
+                            }
+                        }
+                        _ => {}
                     }
                     // Which of its rows failed to send, even from an
                     // earlier run.
@@ -1890,16 +1902,20 @@ impl Engine {
                 Command::CloseDirect { channel_id } => {
                     if let Some(me) = &self.me
                         && let Some(channel) = sidebar::channel(&tx, &channel_id)?
-                        && let Some((category, name)) =
-                            sidebar::show_preference(&channel.kind, &channel.id, &channel.name, me)
+                        && let Some(preference) = show_conversation(&tx, &channel, me, false)?
                     {
-                        let preference = Preference {
-                            user_id: me.clone(),
-                            category: category.into(),
-                            name,
-                            value: "false".into(),
-                        };
-                        sidebar::upsert_preferences(&tx, std::slice::from_ref(&preference))?;
+                        // An unread conversation shows although closed, so
+                        // closing one reads it.
+                        if let Some(member) = sidebar::channel_member(&tx, &channel_id, me)?
+                            && sidebar::unreads(&channel, &member, unread_mode(&tx)).is_unread()
+                        {
+                            sidebar::mark_viewed(&tx, &channel_id, me, posts::now_ms(), None)?;
+                            dirty.unreads = true;
+                            writes.push(Write::View {
+                                channel_id,
+                                prev_channel_id: String::new(),
+                            });
+                        }
                         dirty.all_teams = true;
                         writes.push(Write::Preferences(vec![preference]));
                     }
@@ -4095,18 +4111,8 @@ impl Engine {
             Loaded::Ready { channel, member } => {
                 let channel_id = channel.id.clone();
                 if let Some(me) = &self.me
-                    && let Some((category, name)) =
-                        sidebar::show_preference(&channel.kind, &channel.id, &channel.name, me)
+                    && show_conversation(self.store.conn(), &channel, me, true)?.is_some()
                 {
-                    sidebar::upsert_preferences(
-                        self.store.conn(),
-                        &[Preference {
-                            user_id: me.clone(),
-                            category: category.into(),
-                            name,
-                            value: "true".into(),
-                        }],
-                    )?;
                     dirty.all_teams = true;
                 }
                 self.write_loaded(
@@ -4673,10 +4679,7 @@ impl Engine {
         let conn = self.store.conn();
         let mut unexplained = Vec::new();
         let user_id = self.me.clone();
-        let mode = match cached_crt(conn) {
-            Ok(true) => UnreadMode::CollapsedThreads,
-            _ => UnreadMode::AllPosts,
-        };
+        let mode = unread_mode(conn);
         if let Some(user_id) = &user_id {
             let teams = if dirty.all_teams {
                 cached_team_ids(conn).unwrap_or_default()
@@ -4698,12 +4701,16 @@ impl Engine {
                 unexplained = muted::to_fetch(&split, &mut self.muted_tried);
             }
             for team_id in teams {
-                match sidebar::sidebar_snapshot(conn, &team_id, user_id, mode) {
-                    Ok(mut sections) => {
+                match sidebar::sidebar_and_closed(conn, &team_id, user_id, mode) {
+                    Ok((mut sections, closed)) => {
                         for channel in sections.iter_mut().flat_map(|s| s.channels.iter_mut()) {
                             channel.unreads.wide_mentions = split.wide_in(&channel.id);
                         }
                         if self.previews {
+                            changes.push(ChangeSet::Closed {
+                                team_id: team_id.clone(),
+                                channels: Arc::from(closed),
+                            });
                             let ids: Vec<&str> = sections
                                 .iter()
                                 .flat_map(|section| &section.channels)
@@ -4784,11 +4791,12 @@ impl Engine {
                             post.id == root_id || (post.create_at, &post.id) >= (*at, id)
                         });
                     }
+                    let tells = older.is_some() || thread.is_empty();
                     changes.push(ChangeSet::Thread {
                         root_id,
                         posts: Arc::from(thread),
                         older: older.is_some(),
-                        failed: pages.is_some_and(|pages| pages.failed),
+                        failed: tells && pages.is_some_and(|pages| pages.failed),
                     });
                 }
                 Err(error) => tracing::error!(%error, "could not read a thread snapshot"),
@@ -5616,6 +5624,46 @@ fn split_muted(
 
 pub(crate) fn cached_crt(conn: &Db) -> Result<bool, StoreError> {
     Ok(posts::cursor(conn, CRT_KEY)?.as_deref() == Some("1"))
+}
+
+fn unread_mode(conn: &Db) -> UnreadMode {
+    match cached_crt(conn) {
+        Ok(true) => UnreadMode::CollapsedThreads,
+        _ => UnreadMode::AllPosts,
+    }
+}
+
+/// Whether the user closed `channel`, a direct or group conversation.
+fn is_closed(conn: &Db, channel: &Channel, me: &str) -> Result<bool, StoreError> {
+    match sidebar::show_preference(&channel.kind, &channel.id, &channel.name, me) {
+        Some((category, name)) => {
+            Ok(sidebar::preference(conn, category, &name)?.as_deref() == Some("false"))
+        }
+        None => Ok(false),
+    }
+}
+
+/// Stores that a direct or group conversation is shown or closed, and
+/// returns the preference to save; `None` for another channel.
+fn show_conversation(
+    conn: &Db,
+    channel: &Channel,
+    me: &str,
+    show: bool,
+) -> Result<Option<Preference>, StoreError> {
+    let Some((category, name)) =
+        sidebar::show_preference(&channel.kind, &channel.id, &channel.name, me)
+    else {
+        return Ok(None);
+    };
+    let preference = Preference {
+        user_id: me.to_owned(),
+        category: category.into(),
+        name,
+        value: show.to_string(),
+    };
+    sidebar::upsert_preferences(conn, std::slice::from_ref(&preference))?;
+    Ok(Some(preference))
 }
 
 /// Where marking a cached reply unread leaves its thread: the team to send

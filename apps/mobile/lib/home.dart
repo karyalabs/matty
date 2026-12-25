@@ -18,6 +18,8 @@ import 'you.dart';
 
 /// The four tabs. Each keeps its place while another is open.
 class const Shell({super.key}) extends StatelessWidget {
+  static const _tabs = [ChannelsTab(), MessagesTab(), ActivityTab(), YouTab()];
+
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
@@ -26,7 +28,15 @@ class const Shell({super.key}) extends StatelessWidget {
     final shell = Scaffold(
       body: IndexedStack(
         index: core.tab,
-        children: const [ChannelsTab(), MessagesTab(), ActivityTab(), YouTab()],
+        children: [
+          // A tab out of sight is not drawn again, so a spinner left in one
+          // would turn for ever.
+          for (final (at, tab) in _tabs.indexed)
+            TickerMode(
+              enabled: at == core.tab,
+              child: Core(core: core, shown: at == core.tab, child: tab),
+            ),
+        ],
       ),
       bottomNavigationBar: Column(
         mainAxisSize: .min,
@@ -72,11 +82,15 @@ BottomNavigationBarItem _tabItem(String label, IconData icon, [int count = 0]) =
       // Keeps the icon and its badge clear of the line above the bar.
       icon: Padding(
         padding: const .only(top: 4),
-        child: Badge.count(
-          count: count,
-          isLabelVisible: count > 0,
-          offset: const Offset(8, -2),
-          child: Icon(icon),
+        child: Semantics(
+          value: count > 0 ? mentionWords(count) : null,
+          excludeSemantics: true,
+          child: Badge.count(
+            count: count,
+            isLabelVisible: count > 0,
+            offset: const Offset(8, -2),
+            child: Icon(icon),
+          ),
         ),
       ),
     );
@@ -262,6 +276,9 @@ class const HomeRow({
   final String? note,
   final bool strong = false,
   final Widget? badge,
+
+  /// What only its icon or its color shows, for a screen reader.
+  final List<String> about = const [],
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -272,6 +289,7 @@ class const HomeRow({
     return Semantics(
       button: true,
       label: strong ? 'Unread' : null,
+      value: about.join(', '),
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
@@ -429,6 +447,7 @@ class const ChannelTile(final ChannelRow row, {super.key}) extends StatelessWidg
         .direct => LucideIcons.userRound,
       },
       label: row.name,
+      about: [if (row.kind == .private) 'Private', if (row.muted) 'Muted'],
       strong: row.unread || row.mentions > 0,
       badge: row.mentions > 0 ? MentionBadge(row.mentions) : null,
       onTap: () => openConversation(context, row),
@@ -448,7 +467,8 @@ class _MessagesTabState extends State<MessagesTab> {
 
   @override
   Widget build(BuildContext context) {
-    final rows = Core.of(context).messages.where((row) => row.matches(_filter)).toList();
+    final core = Core.of(context);
+    final rows = core.messages.where((row) => row.matches(_filter)).toList();
     return Screen(
       appBar: AppBar(
         title: Text('Messages', style: TextTheme.of(context).headlineMedium),
@@ -461,7 +481,9 @@ class _MessagesTabState extends State<MessagesTab> {
             onChanged: (text) => setState(() => _filter = text.toLowerCase()),
           ),
           Expanded(
-            child: rows.isEmpty
+            child: core.messages.isEmpty && !core.loaded && !core.needsMfa
+                ? const Center(child: CircularProgressIndicator.adaptive())
+                : rows.isEmpty
                 ? EmptyNote(_filter.isEmpty ? 'No messages yet.' : 'Nobody here has that name.')
                 : ListView.builder(
                     keyboardDismissBehavior: .onDrag,

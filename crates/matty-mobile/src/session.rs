@@ -10,6 +10,7 @@ pub mod sections;
 mod teams;
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -20,7 +21,7 @@ use matty_api::capabilities::{SyncedProfile, service_name};
 use matty_api::models::{
     BookmarkKind, Channel, ChannelBookmark, ChannelMember, CommandResponse, CustomStatus, Draft,
     EmbedKind, FileInfo, FlagConfig, MessageAttachment, NameFormat, OpenDialogRequest, Post,
-    PostEmbed, PostPriority, ScheduledPost, Session as SignIn, User, display_name_as,
+    PostEmbed, PostImage, PostPriority, ScheduledPost, Session as SignIn, User, display_name_as,
 };
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
@@ -200,7 +201,13 @@ pub fn open_account(
         ..Me::default()
     };
     let server = account.server;
+    let watched = key.clone();
     let session = open(opening, key, sync, me, server, team_id, Some(files), emit)?;
+    // Again, for one that started meanwhile, unless another account is open by
+    // now: then this one is watched.
+    if is_open(&watched) {
+        watch::stop(&watched);
+    }
     // Not to the open workspace: that can be another one by now.
     session.send(Command::Connect { client });
     Ok(())
@@ -262,6 +269,11 @@ pub fn with_session(act: impl FnOnce(&Session)) {
     }
 }
 
+/// Whether the account with this `key` is the open one.
+pub fn is_open(key: &str) -> bool {
+    current().is_some_and(|open| open.key == key)
+}
+
 /// Where an account is kept on the phone.
 pub struct Files {
     database: PathBuf,
@@ -321,6 +333,8 @@ fn open(
         key,
         changes: changes.clone(),
         state: Mutex::new(State {
+            drawn: RefCell::default(),
+            drawn_room: 0,
             sync: sync.clone(),
             keys: MentionKeys {
                 channel_wide: true,
@@ -347,6 +361,7 @@ fn open(
             teams: Vec::new(),
             team_names: HashMap::new(),
             sidebars: HashMap::new(),
+            closed: HashMap::new(),
             team_rules: teams::TeamRules::default(),
             users: HashMap::new(),
             names: Names::kept_at(files.as_ref().map(|files| files.media.join("names"))),
@@ -354,6 +369,8 @@ fn open(
             threads: HashMap::new(),
             older_replies: HashMap::new(),
             read_until: HashMap::new(),
+            read_to: HashMap::new(),
+            seen: None,
             mentions: Mentioned::default(),
             followed: Followed::default(),
             custom_emoji: HashMap::new(),
@@ -385,6 +402,7 @@ fn open(
             saved_asked: false,
             away: HashSet::new(),
             answered: HashSet::new(),
+            replies_told: HashSet::new(),
             shown_threads: HashSet::new(),
             uploads: HashMap::new(),
             uploaded: HashMap::new(),
@@ -395,6 +413,9 @@ fn open(
             max_file_size: matty_sync::attachments::DEFAULT_MAX_FILE_SIZE,
             is_admin: false,
             avatars_asked: HashMap::new(),
+            sent_drafts: None,
+            sent_activity: None,
+            emoji_asked: HashMap::new(),
             lost_pictures: HashMap::new(),
             synced_profile: SyncedProfile::default(),
             needs_mfa: false,
@@ -417,6 +438,9 @@ fn open(
         opened,
         sync,
     });
+    // Dart opens the next workspace once this one has said something, which must
+    // not take this one's place before it has it.
+    let mut open = lock(&SESSION);
     std::thread::Builder::new()
         .name("matty-mobile".into())
         .spawn({
@@ -425,7 +449,11 @@ fn open(
                 let ended = draw(&session, &changes, &mut emit);
                 let leaving = session.leaving.load(Ordering::Relaxed);
                 let expired = ended == Some(true) && !leaving;
-                if ended.is_some() {
+                if expired {
+                    // It still takes the drafts being written, until another
+                    // opens.
+                    changes.close();
+                } else if ended.is_some() {
                     end(&session);
                 }
                 // What an expired session leaves is there again after signing
@@ -447,7 +475,6 @@ fn open(
         .map_err(|error| error.to_string())?;
     session.send(Command::ShowPreviews);
     session.send(Command::ShowCache);
-    let mut open = lock(&SESSION);
     let old = if is_passed(opening) {
         Some(session.clone())
     } else {
@@ -551,10 +578,12 @@ impl Session {
             let mut state = lock(&self.state);
             let channel = state.channel(&channel_id);
             let mine = channel.is_some();
+            let newest = channel.map_or(0, |channel| channel.active_at);
             let read_until = channel
                 .filter(|channel| channel.unreads.messages > 0)
                 .map_or(ALL_READ, |channel| channel.last_viewed_at);
             state.read_until.insert(channel_id.clone(), read_until);
+            state.read_to.insert(channel_id.clone(), newest);
             mine
         };
         self.send(Command::OpenChannel {
@@ -589,17 +618,16 @@ impl Session {
     }
 
     pub fn open_thread(&self, root_id: String) {
-        self.send(Command::OpenThread {
-            root_id: root_id.clone(),
-        });
-        let state = lock(&self.state);
-        let summary = state.followed.threads.iter().find(|t| t.id == root_id);
-        if summary.is_some_and(|thread| thread.unread_replies > 0) {
-            self.send(Command::ReadThread {
-                team_id: state.team.clone(),
-                root_id,
-            });
-        }
+        lock(&self.state).read_to.remove(&root_id);
+        self.send(Command::OpenThread { root_id });
+    }
+
+    /// The conversation the user looks at from now on, if any: a channel, or
+    /// the thread that a message starts there.
+    pub fn look_at(&self, place: Option<(String, String)>) {
+        let mut state = lock(&self.state);
+        state.seen = place;
+        state.read_seen();
     }
 
     pub fn close_thread(&self, root_id: String) {
@@ -674,8 +702,18 @@ impl Session {
 
     pub fn mark_unread(&self, post_id: String) {
         {
-            // The "New messages" line moves above it.
             let mut state = lock(&self.state);
+            // It stays unread while the user is still there.
+            let open = state.posts.values().chain(state.threads.values());
+            let place = open
+                .flat_map(|posts| posts.iter())
+                .find(|post| post.id == post_id)
+                .map(|post| match post.root_id.as_str() {
+                    "" => post.channel_id.clone(),
+                    root_id => root_id.to_owned(),
+                });
+            state.read_to.extend(place.map(|id| (id, ALL_READ)));
+            // The "New messages" line moves above it.
             let post = state.posts.values().flat_map(|posts| posts.iter());
             let found = post.clone().find(|post| post.id == post_id).cloned();
             if let Some(post) = found {
@@ -1343,7 +1381,25 @@ struct Joining {
     present: bool,
 }
 
+/// A text as the app draws it, with what else in its message decided that.
+struct Drawn {
+    text: String,
+    images: HashMap<String, PostImage>,
+    channels: Option<serde_json::Value>,
+    /// Marked in its channel only.
+    words: Option<Vec<String>>,
+    blocks: Vec<RichBlock>,
+}
+
+/// More texts than this under one id are from edits.
+const MOST_TEXTS: usize = 100;
+
 struct State {
+    /// Texts by the message they are in, or the channel. Emptied when what
+    /// their words mean changes; see [`text::Known`].
+    drawn: RefCell<HashMap<String, Vec<Drawn>>>,
+    /// How many there can be before those no longer held are dropped.
+    drawn_room: usize,
     /// The channel of the demo whose members were asked for.
     demo_members: Option<String>,
     /// Channels to open once the sidebar has them.
@@ -1399,6 +1455,8 @@ struct State {
     away: HashSet<String>,
     /// Channels whose messages came from the server, if there were any.
     answered: HashSet<String>,
+    /// Replies shown in their channel, whose thread the app knows.
+    replies_told: HashSet<String>,
     /// Open threads that had messages.
     shown_threads: HashSet<String>,
     /// Files on their way to the server by the app's id, and those there by
@@ -1430,6 +1488,8 @@ struct State {
     team_names: HashMap<String, String>,
     /// Each team's sections by team id.
     sidebars: HashMap<String, Arc<[SidebarSection]>>,
+    /// The conversations the user closed, which those leave out.
+    closed: HashMap<String, Arc<[SidebarChannel]>>,
     team_rules: teams::TeamRules,
     users: HashMap<String, User>,
     names: Names,
@@ -1443,6 +1503,11 @@ struct State {
     older_replies: HashMap<String, bool>,
     /// Where each open channel's "New messages" line goes.
     read_until: HashMap<String, i64>,
+    /// Up to when each open channel or thread was read on this visit, or
+    /// `ALL_READ` once the user marked it unread.
+    read_to: HashMap<String, i64>,
+    /// The channel on screen, or the thread that a message starts there.
+    seen: Option<(String, String)>,
     /// The open team's messages that mention the user, newest first.
     mentions: Mentioned,
     followed: Followed,
@@ -1452,6 +1517,10 @@ struct State {
     saved: HashSet<String>,
     /// The version of each picture that was asked for, when known.
     avatars_asked: HashMap<String, Option<i64>>,
+    /// The last `Drafts` and `Activity` the app was sent.
+    sent_drafts: Option<CoreEvent>,
+    sent_activity: Option<CoreEvent>,
+    emoji_asked: HashMap<String, i64>,
     /// The version of each picture that did not come, to ask again.
     lost_pictures: HashMap<(Picture, String), i64>,
     synced_profile: SyncedProfile,
@@ -1501,8 +1570,56 @@ impl State {
             .flat_map(|section| &section.channels)
     }
 
+    /// One of the user's channels, in the sidebar or closed.
     fn channel(&self, id: &str) -> Option<&SidebarChannel> {
-        self.channels().find(|channel| channel.id == id)
+        let closed = self.closed.values().flat_map(|channels| channels.iter());
+        self.channels()
+            .chain(closed)
+            .find(|channel| channel.id == id)
+    }
+
+    /// Reads what is new in the conversation on screen. Only when something came
+    /// since the last time: one marked unread on another device stays so.
+    fn read_seen(&mut self) {
+        let Some((channel_id, root_id)) = self.seen.clone() else {
+            return;
+        };
+        let (id, newest, command) = if root_id.is_empty() {
+            let channel = self.channel(&channel_id);
+            let unread = channel.filter(|channel| channel.unreads.is_unread());
+            let Some(channel) = unread.filter(|_| !self.away.contains(&channel_id)) else {
+                return;
+            };
+            let view = Command::ViewChannel {
+                channel_id: channel_id.clone(),
+                prev_channel_id: String::new(),
+            };
+            (channel_id, channel.active_at, view)
+        } else {
+            let listed = self.followed.threads.iter().find(|t| t.id == root_id);
+            let newest = match listed {
+                Some(thread) => (thread.unread_replies > 0).then_some(thread.last_reply_at),
+                // The list has not come, or does not go back that far. Only
+                // the server knows if one the user follows was read.
+                None => self
+                    .threads
+                    .get(&root_id)
+                    .filter(|posts| posts.iter().any(|post| post.is_following == Some(true)))
+                    .and_then(|posts| posts.iter().map(|post| post.create_at).max()),
+            };
+            let Some(newest) = newest else {
+                return;
+            };
+            let read = Command::ReadThread {
+                team_id: self.team_of(&channel_id),
+                root_id: root_id.clone(),
+            };
+            (root_id, newest, read)
+        };
+        if self.read_to.get(&id).is_none_or(|read| newest > *read) {
+            self.read_to.insert(id, newest);
+            self.sync.send(command);
+        }
     }
 
     /// A channel's team. Direct messages have none, so the open one stands for
@@ -1620,6 +1737,8 @@ impl State {
         self.mentions = Mentioned::default();
         self.followed = Followed::default();
         self.team = team_id;
+        // The names of its channels.
+        self.drawn.take();
         self.sync.send(Command::OpenThreadList {
             team_id: self.team.clone(),
         });
@@ -1640,6 +1759,9 @@ impl State {
     /// finds others.
     fn know_keys(&mut self, keys: MentionKeys) {
         let before = std::mem::replace(&mut self.keys, keys);
+        if before != self.keys {
+            self.drawn.take();
+        }
         let first = !std::mem::replace(&mut self.keys_known, true);
         if first || before.search_terms() != self.keys.search_terms() {
             // The older ones are for what mentioned the user before.
@@ -1678,7 +1800,17 @@ impl State {
         for change in burst {
             match change {
                 ChangeSet::Sidebar { team_id, sections } => {
-                    self.sidebars.insert(team_id, sections);
+                    let names = |sections: &[SidebarSection]| -> HashSet<(String, String)> {
+                        channels_by_name(sections)
+                            .map(|channel| (channel.name.clone(), channel.display_name.clone()))
+                            .collect()
+                    };
+                    let here = team_id == self.team;
+                    let now = here.then(|| names(&sections));
+                    let before = self.sidebars.insert(team_id, sections);
+                    if here && now != before.map(|before| names(&before)) {
+                        self.drawn.take();
+                    }
                     home = true;
                 }
                 ChangeSet::Unreads { teams } => {
@@ -1713,7 +1845,9 @@ impl State {
                             id: team.id.clone(),
                             name: team.display_name.clone(),
                             unread: team.has_unreads,
-                            mentions: team.mentions as i32,
+                            // Without `@channel` and the like in muted
+                            // channels, as in `watch`.
+                            mentions: (team.mentions - team.wide_mentions) as i32,
                         })
                         .collect();
                     home = true;
@@ -1804,13 +1938,21 @@ impl State {
                 }
                 ChangeSet::CustomEmoji(emoji) => {
                     for emoji in emoji.iter() {
-                        self.custom_emoji
+                        let before = self
+                            .custom_emoji
                             .insert(emoji.id.clone(), emoji.name.clone());
-                        self.sync.send(Command::LoadPicture {
-                            picture: Picture::Emoji,
-                            id: emoji.id.clone(),
-                            version: Some(emoji.update_at),
-                        });
+                        if before.as_ref() != Some(&emoji.name) {
+                            self.drawn.take();
+                        }
+                        let version = Some(emoji.update_at);
+                        let asked = self.emoji_asked.insert(emoji.id.clone(), emoji.update_at);
+                        if asked != version {
+                            self.sync.send(Command::LoadPicture {
+                                picture: Picture::Emoji,
+                                id: emoji.id.clone(),
+                                version,
+                            });
+                        }
                     }
                     names = true;
                 }
@@ -1885,11 +2027,49 @@ impl State {
                     }
                     home = true;
                 }
+                ChangeSet::Closed { team_id, channels } => {
+                    self.closed.insert(team_id, channels);
+                }
                 ChangeSet::Previews(posts) => {
                     for post in posts.iter() {
                         self.previews.insert(post.channel_id.clone(), post.clone());
                     }
                     home = true;
+                }
+                ChangeSet::PostChanged(post) => {
+                    if let Some(posts) = patched(&self.mentions.posts, &post) {
+                        self.mentions.posts = posts;
+                        activity = true;
+                    }
+                    if let Some(posts) = patched(&self.found.posts, &post) {
+                        self.found.posts = posts;
+                        found = true;
+                    }
+                    if let Some(listed) = &mut self.saved_posts
+                        && let Some(posts) = patched(listed, &post)
+                    {
+                        *listed = posts.into();
+                        saved_list = true;
+                    }
+                    if let Some((_, listed)) = &mut self.pinned_posts
+                        && let Some(mut posts) = patched(listed, &post)
+                    {
+                        posts.retain(|post| post.is_pinned);
+                        *listed = posts.into();
+                        pinned_list = true;
+                    }
+                    if let Some(preview) = self.previews.get_mut(&post.channel_id)
+                        && preview.id == post.id
+                    {
+                        if post.delete_at == 0 {
+                            *preview = (*post).clone();
+                        } else {
+                            self.previews.remove(&post.channel_id);
+                            // Brings the one before it.
+                            self.sync.send(Command::ShowCache);
+                        }
+                        home = true;
+                    }
                 }
                 ChangeSet::Draft {
                     channel_id,
@@ -1926,6 +2106,12 @@ impl State {
                         let channel_id = stats.channel_id.clone();
                         self.sync.send(Request::ChannelMembers { channel_id });
                     }
+                }
+                ChangeSet::PinCount { channel_id, delta } => {
+                    if let Some(pinned) = self.pinned.get_mut(&channel_id) {
+                        *pinned = (*pinned + delta).max(0);
+                    }
+                    about.insert(channel_id);
                 }
                 ChangeSet::People { team_id, users } => {
                     if let Some(channel_id) = self.demo_members.take() {
@@ -2411,13 +2597,7 @@ impl State {
                     };
                     activity = true;
                 }
-                ChangeSet::Arrived(arrived) if arrived.mentioned && !self.wrote(&arrived.post) => {
-                    self.ask_mentions();
-                }
                 ChangeSet::Posts { channel_id, posts } => {
-                    if self.count_pins(&channel_id, &posts) {
-                        about.insert(channel_id.clone());
-                    }
                     self.posts.insert(channel_id.clone(), posts);
                     channels.insert(channel_id);
                 }
@@ -2425,8 +2605,13 @@ impl State {
                     let failed = sends.iter().filter_map(|send| {
                         Some((send.pending_post_id.clone(), send.last_error.clone()?))
                     });
-                    self.failed.insert(channel_id, failed.collect());
-                    rows = true;
+                    self.failed.insert(channel_id.clone(), failed.collect());
+                    let here = |posts: &Arc<[Post]>| {
+                        posts.first().is_some_and(|p| p.channel_id == channel_id)
+                    };
+                    let in_it = self.threads.iter().filter(|(_, posts)| here(posts));
+                    threads.extend(in_it.map(|(root_id, _)| root_id.clone()));
+                    channels.insert(channel_id);
                 }
                 ChangeSet::Thread {
                     root_id,
@@ -2434,6 +2619,12 @@ impl State {
                     older,
                     failed,
                 } => {
+                    if failed && posts.is_empty() && !self.shown_threads.contains(&root_id) {
+                        // A thread goes by its first message's id here.
+                        events.push(CoreEvent::NotLoaded {
+                            channel_id: root_id.clone(),
+                        });
+                    }
                     self.threads.insert(root_id.clone(), posts);
                     if older {
                         self.older_replies.insert(root_id.clone(), failed);
@@ -2516,6 +2707,9 @@ impl State {
                         .push((channel_id, parent_id, user_id, Instant::now()));
                 }
                 ChangeSet::Arrived(arrived) => {
+                    if arrived.mentioned && !self.wrote(&arrived.post) {
+                        self.ask_mentions();
+                    }
                     let Post {
                         channel_id,
                         root_id,
@@ -2540,6 +2734,7 @@ impl State {
                 _ => {}
             }
         }
+        self.read_seen();
         events.extend(self.typing());
         if connection {
             events.push(CoreEvent::Connection {
@@ -2553,6 +2748,9 @@ impl State {
             && now != self.me.display
         {
             self.display.keep(&now);
+            if now.emoticons != self.me.display.emoticons {
+                self.drawn.take();
+            }
             self.me.display = now;
             names = true;
         }
@@ -2568,7 +2766,8 @@ impl State {
             events.push(self.home());
         }
         if home || drafts {
-            events.push(self.drafts());
+            let event = self.drafts();
+            push_changed(&mut self.sent_drafts, event, &mut events);
         }
         // Names of channels and files change these rows too.
         if scheduled || ((home || drafts) && !self.scheduled.is_empty()) {
@@ -2576,7 +2775,8 @@ impl State {
         }
         // Reading a channel or learning a name changes these rows too.
         if home || activity {
-            events.push(self.activity());
+            let event = self.activity();
+            push_changed(&mut self.sent_activity, event, &mut events);
         }
         if let Some(bytes) = self.demo_picture.take() {
             let user_id = self.me.id.clone();
@@ -2636,6 +2836,16 @@ impl State {
                 |posts: &Arc<[Post]>| self.demo || !posts.is_empty() || self.answered.contains(&id);
             if let Some(posts) = self.posts.get(&id).filter(|posts| known(posts)).cloned() {
                 let read_until = self.read_until.get(&id).copied().unwrap_or(ALL_READ);
+                // Replies are only here without collapsed reply threads. The
+                // app opens their thread, so it learns first which that is.
+                for reply in posts.iter().filter(|post| !post.root_id.is_empty()) {
+                    if self.replies_told.insert(reply.id.clone()) {
+                        events.push(CoreEvent::InThread {
+                            post_id: reply.id.clone(),
+                            root_id: reply.root_id.clone(),
+                        });
+                    }
+                }
                 let at_end = !self.away.contains(&id);
                 // What is answered in a thread shows here too, or a press here
                 // would seem to do nothing.
@@ -2679,6 +2889,7 @@ impl State {
                 });
             }
         }
+        self.forget_drawn();
         events
     }
 
@@ -2739,7 +2950,7 @@ impl State {
                 row.reply_to = Some(ReplyTo {
                     author: self.author(root),
                     bot: self.is_bot(root),
-                    text: text::one_line(self.blocks(&root.message))
+                    text: text::one_line(self.blocks(&root.id, &root.message))
                         .iter()
                         .map(|span| span.text.as_str())
                         .collect(),
@@ -2759,7 +2970,7 @@ impl State {
     }
 
     fn form(&self) -> Option<CoreEvent> {
-        let form = self.interactive.form(|text| self.blocks(text))?;
+        let form = self.interactive.form(|text| self.blocks("form", text))?;
         Some(CoreEvent::Form { form })
     }
 
@@ -2774,6 +2985,31 @@ impl State {
             done,
             problems,
         })
+    }
+
+    /// Drops the texts of messages that are gone, once there are many.
+    fn forget_drawn(&mut self) {
+        let drawn = self.drawn.get_mut();
+        if drawn.len() <= self.drawn_room {
+            return;
+        }
+        let found = [&self.found.posts[..], &self.mentions.posts];
+        let followed = [&self.followed.roots[..], &self.followed.newest];
+        let listed = self
+            .saved_posts
+            .iter()
+            .chain(self.pinned_posts.iter().map(|(_, posts)| posts));
+        let held: HashSet<&str> = (self.posts.values().chain(self.threads.values()))
+            .chain(listed)
+            .map(|posts| &posts[..])
+            .chain(found)
+            .chain(followed)
+            .flatten()
+            .chain(self.previews.values())
+            .map(|post| post.id.as_str())
+            .collect();
+        drawn.retain(|id, _| held.contains(id.as_str()));
+        self.drawn_room = 2 * drawn.len() + 256;
     }
 
     fn not_moved(&self, error: String) -> Transfer {
@@ -2837,13 +3073,13 @@ impl State {
         let me = self.me.id.clone();
         self.ask_avatar(&me);
         let listed = self.listed_sections();
-        let mut messages: Vec<ChannelRow> = listed
+        let mut direct: Vec<&SidebarChannel> = listed
             .iter()
             .flat_map(|section| &section.channels)
             .filter(|channel| matches!(channel.kind.as_str(), "D" | "G"))
-            .map(|channel| self.channel_row(channel))
             .collect();
-        messages.sort_by_key(|row| std::cmp::Reverse(row.last_post_at));
+        direct.sort_by_key(|channel| std::cmp::Reverse(channel.active_at));
+        let messages = direct.iter().map(|c| self.channel_row(c)).collect();
         let mut sections = self.drawn_sections(&listed);
         if self.me.display.group_unreads {
             display::group_unreads(&mut sections);
@@ -3173,24 +3409,33 @@ impl State {
         }
     }
 
-    /// `message` as the app draws it, with only the names of its pictures.
-    fn blocks(&self, message: &str) -> Vec<RichBlock> {
-        self.read(message, None, &|_, _| None)
+    /// `message` as the app draws it, with only the names of its pictures. `id`
+    /// is of what it is in.
+    fn blocks(&self, id: &str, message: &str) -> Vec<RichBlock> {
+        self.read(id, message, None)
     }
 
     /// The same for `message` in `post`, with its pictures.
     fn blocks_in(&self, post: &Post, message: &str) -> Vec<RichBlock> {
-        self.read(message, Some(post), &|url, asked| {
-            written_image(url, asked, post)
-        })
+        self.read(&post.id, message, Some(post))
     }
 
-    fn read(
-        &self,
-        message: &str,
-        post: Option<&Post>,
-        picture: &dyn Fn(&str, Option<&ImageDimensions>) -> Option<ImageTile>,
-    ) -> Vec<RichBlock> {
+    fn read(&self, id: &str, message: &str, post: Option<&Post>) -> Vec<RichBlock> {
+        // All that reading a message takes from it besides its text.
+        let images = post.map(|post| &post.metadata.images);
+        let channels = post.and_then(|post| post.props.get("channel_mentions"));
+        let words = post.and_then(|post| self.channel_words.get(&post.channel_id));
+        let same = |drawn: &&Drawn| {
+            drawn.text == message
+                && drawn.words.as_ref() == words
+                && drawn.channels.as_ref() == channels
+                && images.map_or(drawn.images.is_empty(), |images| drawn.images == *images)
+        };
+        let drawn = self.drawn.borrow();
+        if let Some(drawn) = drawn.get(id).and_then(|texts| texts.iter().find(same)) {
+            return drawn.blocks.clone();
+        }
+        drop(drawn);
         let is_custom = |name: &str| self.is_custom_emoji(name);
         let keys = match post {
             Some(post) => self.keys_in(&post.channel_id),
@@ -3199,23 +3444,35 @@ impl State {
         let known = text::Known {
             keys: &keys,
             is_custom: &is_custom,
-            channel: &|name| self.channel_called(name, post),
+            channel: &|name| self.channel_called(name, channels),
             emoticons: self.me.display.emoticons,
         };
-        text::blocks(message, &known, picture)
+        let blocks = text::blocks(message, &known, &|url, asked| {
+            written_image(url, asked, images?)
+        });
+        let mut drawn = self.drawn.borrow_mut();
+        let texts = drawn.entry(id.to_owned()).or_default();
+        if texts.len() >= MOST_TEXTS {
+            texts.clear();
+        }
+        texts.push(Drawn {
+            text: message.to_owned(),
+            images: images.cloned().unwrap_or_default(),
+            channels: channels.cloned(),
+            words: words.cloned(),
+            blocks: blocks.clone(),
+        });
+        blocks
     }
 
-    /// What the channel that `post` links to with `name` is called: one the
-    /// user is in, or one the server found when the message was sent.
-    fn channel_called(&self, name: &str, post: Option<&Post>) -> Option<String> {
+    /// What the channel that a message links to with `name` is called: one the
+    /// user is in, or one of those the server `found` when it was sent.
+    fn channel_called(&self, name: &str, found: Option<&serde_json::Value>) -> Option<String> {
         let here = self.sidebars.get(&self.team)?;
-        let mine = (here.iter())
-            .flat_map(|section| &section.channels)
-            .find(|channel| channel.name == name && !matches!(channel.kind.as_str(), "D" | "G"));
-        if let Some(channel) = mine {
+        if let Some(channel) = channels_by_name(here).find(|channel| channel.name == name) {
             return Some(channel.display_name.clone());
         }
-        let found = post?.props.get("channel_mentions")?.get(name)?;
+        let found = found?.get(name)?;
         let called = found
             .as_str()
             .or_else(|| found.get("display_name")?.as_str());
@@ -3243,7 +3500,7 @@ impl State {
         let Some(post) = self.previews.get(&channel.id) else {
             return Default::default();
         };
-        let blocks = self.blocks(&post.message);
+        let blocks = self.blocks(&post.id, &post.message);
         let mut line: String = text::one_line(blocks)
             .iter()
             .map(|span| span.text.as_str())
@@ -3306,7 +3563,14 @@ impl State {
         match error.action() {
             Some("view" | "mark thread read" | "save draft" | "delete draft") => true,
             Some("follow thread" | "unfollow thread") => self.demo,
-            Some("load channel members" | "load team members" | "load edit history") => false,
+            // A screen waits for these.
+            Some(
+                "load channel members"
+                | "load team members"
+                | "load channel files"
+                | "load pinned messages"
+                | "load edit history",
+            ) => false,
             Some(action) => action.starts_with("load "),
             None => false,
         }
@@ -3407,7 +3671,7 @@ impl State {
         unread: bool,
     ) -> ActivityRow {
         self.ask_avatar(&post.user_id);
-        let blocks = self.blocks(&post.message);
+        let blocks = self.blocks(&post.id, &post.message);
         ActivityRow {
             kind,
             post_id: post.id.clone(),
@@ -3428,29 +3692,6 @@ impl State {
             in_thread: !post.root_id.is_empty(),
             spans: text::one_line(blocks),
         }
-    }
-
-    /// Counts messages of an open channel that were pinned or unpinned since
-    /// `posts` last came, and says whether any were.
-    fn count_pins(&mut self, channel_id: &str, posts: &[Post]) -> bool {
-        let Some(before) = self.posts.get(channel_id) else {
-            return false;
-        };
-        let is_pinned = |post: &Post| post.is_pinned && post.delete_at == 0;
-        let before: HashMap<&str, bool> = before
-            .iter()
-            .map(|post| (post.id.as_str(), is_pinned(post)))
-            .collect();
-        let change: i64 = posts
-            .iter()
-            .filter_map(|post| {
-                Some(i64::from(is_pinned(post)) - i64::from(*before.get(post.id.as_str())?))
-            })
-            .sum();
-        if let Some(pinned) = self.pinned.get_mut(channel_id) {
-            *pinned = (*pinned + change).max(0);
-        }
-        change != 0
     }
 
     /// Asks again for what is asked for only once, now that the server answers.
@@ -3501,7 +3742,7 @@ impl State {
         let people = shared && may(&format!("manage_{kind}_channel_members"));
         Some(ChannelAbout {
             header: channel.header.clone(),
-            header_blocks: self.blocks(&channel.header),
+            header_blocks: self.blocks(channel_id, &channel.header),
             pinned: self.pinned.get(channel_id).copied().unwrap_or(0) as i32,
             can_post: !shared || may("create_post"),
             can_edit: shared && may(&format!("manage_{kind}_channel_properties")),
@@ -3607,7 +3848,8 @@ impl State {
             unread: channel.unreads.messages > 0 && !channel.muted,
             mentions: channel.unreads.mentions as i32,
             muted: channel.muted,
-            last_post_at: channel.last_post_at,
+            // The time of the message under it, not of a reply in a thread.
+            last_post_at: channel.last_post_at.min(channel.active_at),
             user_id: channel.dm_user_id.clone(),
             presence: channel
                 .dm_user
@@ -3863,6 +4105,7 @@ impl State {
             return None;
         }
         let embeds = &post.metadata.embeds;
+        let images = &post.metadata.images;
         if let Some(quote) = embeds.iter().find_map(|embed| self.quote(embed)) {
             return Some(quote);
         }
@@ -3874,7 +4117,7 @@ impl State {
         embeds.iter().find_map(|embed| match embed.kind {
             // Without its size there is no room to keep for it.
             EmbedKind::Image => {
-                web_image(&embed.url, post, (0, 0)).map(|image| Preview::Picture { image })
+                web_image(&embed.url, images, (0, 0)).map(|image| Preview::Picture { image })
             }
             EmbedKind::OpenGraph if is_web_page(&embed.url) => {
                 let page = embed.opengraph()?;
@@ -3883,8 +4126,8 @@ impl State {
                         "" => &image.url,
                         secure => secure,
                     };
-                    web_image(url, post, (image.width, image.height))
-                        .or_else(|| web_image(url, post, OPEN_GRAPH_SIZE))
+                    web_image(url, images, (image.width, image.height))
+                        .or_else(|| web_image(url, images, OPEN_GRAPH_SIZE))
                 });
                 Some(Preview::Page {
                     disguise: text::disguise(&page.title, &embed.url)
@@ -3911,7 +4154,7 @@ impl State {
         let data = embed.data.as_ref()?;
         let text = |key: &str| data.get(key).and_then(|value| value.as_str()).unwrap_or("");
         let post: Post = serde_json::from_value(data.get("post")?.clone()).ok()?;
-        let blocks = self.blocks(&post.message);
+        let blocks = self.blocks(&post.id, &post.message);
         Some(Preview::Quote {
             url: match embed.url.as_str() {
                 "" => self.link_to(text("post_id")),
@@ -3960,7 +4203,7 @@ impl State {
                 .collect(),
             actions: interactive::actions(&card.actions),
             footer: card.footer.clone(),
-            image: web_image(&card.image_url, post, (0, 0)),
+            image: web_image(&card.image_url, &post.metadata.images, (0, 0)),
         }
     }
 
@@ -3993,6 +4236,51 @@ impl State {
     fn is_custom_emoji(&self, name: &str) -> bool {
         self.custom_emoji.values().any(|custom| custom == name)
     }
+}
+
+/// Adds `event` to `events`, unless the app has the same list already.
+fn push_changed(sent: &mut Option<CoreEvent>, event: CoreEvent, events: &mut Vec<CoreEvent>) {
+    let same = match (&*sent, &event) {
+        (Some(CoreEvent::Drafts { rows: before }), CoreEvent::Drafts { rows }) => before == rows,
+        (
+            Some(CoreEvent::Activity {
+                rows: before,
+                mentions: a,
+                threads: b,
+                older: c,
+                older_failed: d,
+                mentions_from: e,
+                mentions_failed: f,
+                all_from: g,
+            }),
+            CoreEvent::Activity {
+                rows,
+                mentions,
+                threads,
+                older,
+                older_failed,
+                mentions_from,
+                mentions_failed,
+                all_from,
+            },
+        ) => {
+            (a, b, c, d) == (mentions, threads, older, older_failed)
+                && (e, f, g) == (mentions_from, mentions_failed, all_from)
+                && before == rows
+        }
+        _ => false,
+    };
+    if !same {
+        *sent = Some(event.clone());
+        events.push(event);
+    }
+}
+
+/// The channels that `~name` can mean.
+fn channels_by_name(sections: &[SidebarSection]) -> impl Iterator<Item = &SidebarChannel> {
+    (sections.iter())
+        .flat_map(|section| &section.channels)
+        .filter(|channel| !matches!(channel.kind.as_str(), "D" | "G"))
 }
 
 /// Adds `key` to an authenticator app, under the server and the user's name.
@@ -4105,8 +4393,12 @@ pub fn is_web_page(url: &str) -> bool {
 
 /// The picture at `url`, in the size the server measured or else `said`.
 /// `None` without either, as the message must keep room for it.
-fn web_image(url: &str, post: &Post, said: (i64, i64)) -> Option<ImageTile> {
-    let measured = post.metadata.images.get(url);
+fn web_image(
+    url: &str,
+    images: &HashMap<String, PostImage>,
+    said: (i64, i64),
+) -> Option<ImageTile> {
+    let measured = images.get(url);
     let (width, height) = measured.map_or(said, |image| (image.width, image.height));
     (is_web_page(url) && width > 0 && height > 0).then(|| ImageTile {
         file_id: url.to_owned(),
@@ -4117,11 +4409,15 @@ fn web_image(url: &str, post: &Post, said: (i64, i64)) -> Option<ImageTile> {
     })
 }
 
-/// The picture at `url` in the text of `post`, in the size the text asks for.
+/// The picture at `url` in a text, in the size the text asks for.
 /// Only a width or a height keeps its shape. Only one the server has measured:
 /// the size alone must not make phones fetch an address the server could not.
-pub fn written_image(url: &str, asked: Option<&ImageDimensions>, post: &Post) -> Option<ImageTile> {
-    let mut image = web_image(url, post, (0, 0))?;
+pub fn written_image(
+    url: &str,
+    asked: Option<&ImageDimensions>,
+    images: &HashMap<String, PostImage>,
+) -> Option<ImageTile> {
+    let mut image = web_image(url, images, (0, 0))?;
     let asked = |side: fn(&ImageDimensions) -> Option<u32>| asked.and_then(side).map(i64::from);
     let (w, h) = (i64::from(image.width), i64::from(image.height));
     let (width, height) = match (asked(|size| size.width), asked(|size| size.height)) {
@@ -4208,6 +4504,19 @@ fn file_kind(name: &str) -> FileKind {
         | "plist" | "html" | "htm" | "css" | "scss" | "lua" | "dart" => FileKind::Code,
         _ => FileKind::Other,
     }
+}
+
+/// `posts` with `changed` in place of the message it edits, or without it once
+/// deleted. Nothing when they don't have it.
+fn patched(posts: &[Post], changed: &Post) -> Option<Vec<Post>> {
+    let at = posts.iter().position(|post| post.id == changed.id)?;
+    let mut posts = posts.to_vec();
+    if changed.delete_at == 0 {
+        posts[at] = changed.clone();
+    } else {
+        posts.remove(at);
+    }
+    Some(posts)
 }
 
 /// What Mattermost calls it.
