@@ -1472,6 +1472,21 @@ class FakeServer._(final HttpServer _http, final bool _log) {
   /// A thread she follows that the list of them does not have.
   String followed = '';
 
+  /// Another device marks a channel's newest message unread.
+  void markUnread(String channel) {
+    final posts = _posts.where((post) => post['channel_id'] == channel).toList();
+    final roots = posts.where((post) => post['root_id'] == '').length;
+    _tell('post_unread', {
+      'post_id': posts.last['id'],
+      'last_viewed_at': (posts.last['create_at']! as int) - 1,
+      'msg_count': posts.length - 1,
+      'msg_count_root': roots - 1,
+      'mention_count': 0,
+      'mention_count_root': 0,
+      'urgent_mention_count': 0,
+    }, channel);
+  }
+
   /// Tells Ada of the replies she has not read in a thread she follows.
   void follow(String root, {required int unread}) {
     final post = _posts.firstWhere((post) => post['id'] == root);

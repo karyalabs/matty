@@ -32,7 +32,7 @@ class const ForwardPlaceScreen(final String postId, {super.key}) extends Statefu
   State<ForwardPlaceScreen> createState() => _ForwardPlaceScreenState();
 }
 
-class _ForwardPlaceScreenState extends State<ForwardPlaceScreen> {
+class _ForwardPlaceScreenState extends State<ForwardPlaceScreen> with Waits {
   /// As they were when the screen opened, so that no row moves.
   late final List<ChannelRow> _channels;
   String _filter = '';
@@ -81,7 +81,7 @@ class _ForwardPlaceScreenState extends State<ForwardPlaceScreen> {
           ),
           Expanded(
             child: channels.isEmpty && everyone == null
-                ? const Center(child: CircularProgressIndicator.adaptive())
+                ? waiting()
                 : channels.isEmpty && people.isEmpty
                 ? const EmptyNote('No channel or person has that name.')
                 : ListView.builder(

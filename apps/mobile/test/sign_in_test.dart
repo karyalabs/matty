@@ -1479,8 +1479,12 @@ void main() {
     await waitFor(tester, () => server.askedToNotify == 1);
     expect(asked(), isFalse);
     server.canNotify = true;
-    comeBack();
-    await waitFor(tester, () => server.phone != null);
+    // The first time it may still be hearing that the server cannot.
+    for (var tries = 0; server.phone == null && tries < 40; tries++) {
+      comeBack();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+    }
     expect(asked(), isTrue);
     core.dispose();
     debugDefaultTargetPlatformOverride = null;
@@ -1542,6 +1546,17 @@ void main() {
     expect((views(), design().unread), (covered, true));
     await tester.pageBack();
     await waitFor(tester, () => views() > covered && !design().unread);
+
+    // What another device marks unread stays so until there is more to read. A
+    // reply in a thread is not here.
+    final elsewhere = views();
+    server.markUnread('design');
+    await waitFor(tester, () => design().unread);
+    server.say('bea', 'design', 'And another', root: root);
+    await wait();
+    expect((views(), design().unread), (elsewhere, true));
+    await say('Something new');
+    await waitFor(tester, () => views() > elsewhere && !design().unread);
 
     // What the user marks unread stays so while they are there.
     final marked = views();

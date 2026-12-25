@@ -262,9 +262,9 @@ class _ConversationState extends State<Conversation> {
     }
   }
 
-  /// When the last message a screen reader need not say was written. Those from
-  /// before this opened are read from the list.
-  int _heard = DateTime.now().millisecondsSinceEpoch;
+  /// When the last message a screen reader need not say was written. Those that
+  /// were here when this opened are read from the list.
+  int? _heard;
   String? _toSay;
   Timer? _saying;
 
@@ -273,8 +273,11 @@ class _ConversationState extends State<Conversation> {
   void _tell(List<PostRow> posts) {
     final onScreen = ModalRoute.isCurrentOf(context) ?? true;
     if (!_isThread && _core.away.contains(widget.channel.id)) return;
+    if (_posts == null) return;
     final post = posts.where((post) => !post.mine).lastOrNull;
-    if (post == null || post.createdAt <= _heard) return;
+    final heard = _heard;
+    if (heard == null) _heard = posts.lastOrNull?.createdAt ?? 0;
+    if (heard == null || post == null || post.createdAt <= heard) return;
     _heard = post.createdAt;
     if (!onScreen || !MediaQuery.supportsAnnounceOf(context)) return;
     _toSay = '${post.author}: ${post.source.isEmpty ? 'New message' : post.source}';
@@ -465,7 +468,7 @@ class _ConversationState extends State<Conversation> {
   }
 
   void _loadNewer(PostRow newest) {
-    if (_askedAfter == newest.id || !_away) return;
+    if (_covered || _askedAfter == newest.id || !_away) return;
     _askedAfter = newest.id;
     rust.loadNewer(channelId: widget.channel.id);
   }

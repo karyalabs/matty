@@ -495,7 +495,7 @@ impl Session {
             let mut state = lock(&self.state);
             let channel = state.channel(&channel_id);
             let mine = channel.is_some();
-            let newest = channel.map_or(0, |channel| channel.last_post_at);
+            let newest = channel.map_or(0, |channel| channel.active_at);
             let read_until = channel
                 .filter(|channel| channel.unreads.messages > 0)
                 .map_or(ALL_READ, |channel| channel.last_viewed_at);
@@ -1455,7 +1455,7 @@ impl State {
                 channel_id: channel_id.clone(),
                 prev_channel_id: String::new(),
             };
-            (channel_id, channel.last_post_at, view)
+            (channel_id, channel.active_at, view)
         } else {
             let listed = self.followed.threads.iter().find(|t| t.id == root_id);
             let newest = match listed {
@@ -1472,7 +1472,7 @@ impl State {
                 return;
             };
             let read = Command::ReadThread {
-                team_id: self.team.clone(),
+                team_id: self.team_of(&channel_id),
                 root_id: root_id.clone(),
             };
             (root_id, newest, read)
@@ -3940,7 +3940,6 @@ fn file_kind(name: &str) -> FileKind {
     }
 }
 
-/// What Mattermost calls it.
 /// `posts` with `changed` in place of the message it edits, or without it once
 /// deleted. Nothing when they don't have it.
 fn patched(posts: &[Post], changed: &Post) -> Option<Vec<Post>> {
@@ -3954,6 +3953,7 @@ fn patched(posts: &[Post], changed: &Post) -> Option<Vec<Post>> {
     Some(posts)
 }
 
+/// What Mattermost calls it.
 fn level_name(level: NotifyLevel) -> &'static str {
     match level {
         NotifyLevel::All => "all",
