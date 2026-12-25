@@ -12,7 +12,7 @@ use matty_store::{StoreError, outbox, posts};
 use rusqlite::Connection;
 
 use crate::change::{Arrived, ChangeSet, Reacted};
-use crate::engine::Dirty;
+use crate::engine::{Dirty, cached_team_ids};
 
 /// What an event needs from the server before the cache is right again.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -327,6 +327,7 @@ pub(crate) fn apply(
             sidebar::upsert_preferences(conn, &preferences)?;
             dirty.preferences = true;
             dirty.all_teams |= preferences.iter().any(shows_conversation);
+            favorites(conn, &preferences, fetches)?;
             if let Some(order) = preferences.iter().find(|p| p.category == "teams_order") {
                 let ids: Vec<String> = order
                     .value
@@ -342,6 +343,7 @@ pub(crate) fn apply(
             sidebar::delete_preferences(conn, &preferences)?;
             dirty.preferences = true;
             dirty.all_teams |= preferences.iter().any(shows_conversation);
+            favorites(conn, &preferences, fetches)?;
         }
         WsEvent::UpdateTeam(team) => {
             sidebar::upsert_teams(conn, std::slice::from_ref(&*team))?;
@@ -615,6 +617,31 @@ fn shows_conversation(preference: &matty_api::models::Preference) -> bool {
         preference.category.as_str(),
         "direct_channel_show" | "group_channel_show"
     )
+}
+
+/// Asks for the categories of the teams where a favorite changed: the server
+/// moved the channel, and its event for that names no category.
+fn favorites(
+    conn: &Connection,
+    preferences: &[matty_api::models::Preference],
+    fetches: &mut Vec<Fetch>,
+) -> Result<(), StoreError> {
+    for favorite in preferences
+        .iter()
+        .filter(|p| p.category == "favorite_channel")
+    {
+        // A direct or group message is a favorite in every team.
+        let teams = match sidebar::channel_team_id(conn, &favorite.name)? {
+            Some(team_id) if !team_id.is_empty() => vec![team_id],
+            _ => cached_team_ids(conn)?,
+        };
+        for fetch in teams.into_iter().map(Fetch::Categories) {
+            if !fetches.contains(&fetch) {
+                fetches.push(fetch);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether `post` is one only this user sees, which is never stored.

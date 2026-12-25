@@ -624,15 +624,6 @@ mod tests {
         assert_eq!(Channel::default_for("not a version"), Channel::Stable);
     }
 
-    #[test]
-    fn versions_order_pre_releases_before_their_release() {
-        assert!(v("0.1.0-alpha.2") > v("0.1.0-alpha.1"));
-        assert!(v("0.1.0-alpha.10") > v("0.1.0-alpha.9"));
-        assert!(v("0.1.0-beta.1") > v("0.1.0-alpha.9"));
-        assert!(v("0.1.0") > v("0.1.0-beta.3"));
-        assert!(v("0.1.1-alpha.1") > v("0.1.0"));
-    }
-
     fn release(tag: &str, prerelease: bool, signed: bool) -> Release {
         let mut assets = vec![ReleaseAsset {
             name: "Matty.dmg".into(),

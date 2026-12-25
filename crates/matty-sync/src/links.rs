@@ -54,6 +54,13 @@ pub fn route(url: &str, server: Option<&str>, teams: &[&str]) -> LinkTarget {
         .unwrap_or_else(|| LinkTarget::External(url.to_owned()))
 }
 
+/// Whether the system opens `url` without asking: a web page, or an address
+/// to write to or call. Anything else may start a program.
+pub fn opens_directly(url: &str) -> bool {
+    url::Url::parse(url)
+        .is_ok_and(|url| matches!(url.scheme(), "http" | "https" | "mailto" | "tel"))
+}
+
 /// `matty://user/ana` and the rest of `matty-markdown`'s entity links.
 fn entity_target(entity: &str) -> LinkTarget {
     let (kind, value) = entity.split_once('/').unwrap_or((entity, ""));

@@ -205,29 +205,6 @@ async fn a_self_signed_certificate_is_a_tls_error() {
     assert!(message.contains("certificate"), "{message}");
 }
 
-#[tokio::test]
-async fn reads_capabilities_with_format_old() {
-    let server = MockServer::start().await;
-    let fixture = |name: &str| -> Value {
-        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
-    };
-    on(&server, "GET", "system/ping")
-        .answer(json!({"status": "OK"}))
-        .await;
-    on(&server, "GET", "config/client?format=old")
-        .answer(ok(fixture("config_client_team.json")))
-        .await;
-    on(&server, "GET", "license/client?format=old")
-        .answer(ok(fixture("license_client_unlicensed.json")))
-        .await;
-    let client = Client::new(server.uri()).unwrap();
-    assert!(client.ping().await.unwrap().is_ok());
-    let caps = client.capabilities().await.unwrap();
-    assert_eq!(caps.version, matty_api::Version::new(10, 5, 0));
-    assert!(caps.minimum_supported().is_ok());
-}
-
 /// Mounts a server whose ping answers `ping` and whose config and license
 /// are the team fixtures.
 async fn probed(ping: ResponseTemplate) -> MockServer {
@@ -237,10 +214,10 @@ async fn probed(ping: ResponseTemplate) -> MockServer {
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
     };
     on(&server, "GET", "system/ping").answer(ping).await;
-    on(&server, "GET", "config/client")
+    on(&server, "GET", "config/client?format=old")
         .answer(ok(fixture("config_client_team.json")))
         .await;
-    on(&server, "GET", "license/client")
+    on(&server, "GET", "license/client?format=old")
         .answer(ok(fixture("license_client_unlicensed.json")))
         .await;
     server

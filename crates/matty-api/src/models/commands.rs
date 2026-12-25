@@ -71,6 +71,12 @@ pub struct CustomCommand {
     /// Who made it.
     #[serde(deserialize_with = "null_as_default")]
     pub creator_id: String,
+    /// Name its posts show instead of the user's; Matty only sends it back.
+    #[serde(deserialize_with = "null_as_default")]
+    pub username: String,
+    /// Picture its posts show; Matty only sends it back.
+    #[serde(deserialize_with = "null_as_default")]
+    pub icon_url: String,
     /// Created, in epoch milliseconds.
     pub create_at: i64,
     /// Deleted, in epoch milliseconds, or 0.
@@ -96,6 +102,15 @@ pub struct IncomingWebhook {
     /// Who made it.
     #[serde(deserialize_with = "null_as_default")]
     pub user_id: String,
+    /// Name its posts show instead of the user's; Matty only sends it back.
+    #[serde(deserialize_with = "null_as_default")]
+    pub username: String,
+    /// Picture its posts show; Matty only sends it back.
+    #[serde(deserialize_with = "null_as_default")]
+    pub icon_url: String,
+    /// Posts go to its channel only, whatever a request names; Matty only
+    /// sends it back.
+    pub channel_locked: bool,
     /// Created, in epoch milliseconds.
     pub create_at: i64,
     /// Deleted, in epoch milliseconds, or 0.
@@ -137,6 +152,12 @@ pub struct OutgoingWebhook {
     /// `application/x-www-form-urlencoded` or `application/json`.
     #[serde(deserialize_with = "null_as_default")]
     pub content_type: String,
+    /// Name its posts show instead of the user's; Matty only sends it back.
+    #[serde(deserialize_with = "null_as_default")]
+    pub username: String,
+    /// Picture its posts show; Matty only sends it back.
+    #[serde(deserialize_with = "null_as_default")]
+    pub icon_url: String,
     /// Created, in epoch milliseconds.
     pub create_at: i64,
     /// Deleted, in epoch milliseconds, or 0.
@@ -198,6 +219,9 @@ pub struct OAuthApp {
     pub homepage: String,
     /// Trusted apps sign people in without asking them first.
     pub is_trusted: bool,
+    /// The Mattermost app it belongs to; Matty only sends it back.
+    #[serde(deserialize_with = "null_as_default")]
+    pub mattermost_app_id: String,
 }
 
 /// An outgoing OAuth connection (`oauth/outgoing_connections`): the

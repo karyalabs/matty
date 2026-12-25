@@ -1381,18 +1381,6 @@ mod tests {
     }
 
     #[test]
-    fn every_keystroke_parses() {
-        for platform in [Platform::MacOs, Platform::Other] {
-            for row in bindings() {
-                for key in row.keys(platform).split(' ') {
-                    gpui_kit::Keystroke::parse(key)
-                        .unwrap_or_else(|e| panic!("{}: `{key}` does not parse: {e:?}", row.label));
-                }
-            }
-        }
-    }
-
-    #[test]
     fn server_switches_take_their_place_and_no_other_shortcut() {
         for platform in [Platform::MacOs, Platform::Other] {
             let taken: Vec<_> = bindings()

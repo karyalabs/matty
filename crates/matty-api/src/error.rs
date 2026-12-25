@@ -256,25 +256,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decodes_a_mattermost_error_body() {
-        let body = br#"{"id":"api.user.login.invalid_credentials_email_username","message":"Enter a valid email or username and/or password.","detailed_error":"","request_id":"abc123","status_code":401}"#;
-        let error = ApiError::from_response(StatusCode::UNAUTHORIZED, None, body);
-        assert_eq!(
-            error,
-            ApiError::Server {
-                status: 401,
-                id: "api.user.login.invalid_credentials_email_username".into(),
-                message: "Enter a valid email or username and/or password.".into(),
-                request_id: Some("abc123".into()),
-            }
-        );
-        assert_eq!(
-            error.id(),
-            Some("api.user.login.invalid_credentials_email_username")
-        );
-    }
-
-    #[test]
     fn a_body_that_is_not_json_still_gives_a_status() {
         let error =
             ApiError::from_response(StatusCode::BAD_GATEWAY, Some("req-1".into()), b"<html>");

@@ -3028,6 +3028,7 @@ impl Engine {
             return Ok(());
         }
         let mut fetches = Vec::new();
+        let caught_up = self.caught_up(dirty);
         // A fetched muted post that changed is the store's to tell now.
         for event in &events {
             if let WsEvent::PostEdited(post) | WsEvent::PostDeleted(post) = event {
@@ -3038,6 +3039,11 @@ impl Engine {
         }
         let tx = self.store.write()?;
         for event in events {
+            if caught_up && let WsEvent::PostEdited(post) | WsEvent::PostDeleted(post) = &event {
+                posts::note_seen(&tx, post)?;
+            } else if caught_up && let WsEvent::Posted(posted) = &event {
+                posts::note_seen(&tx, &posted.post)?;
+            }
             events::apply(&tx, event, self.me.as_deref(), dirty, &mut fetches)?;
         }
         tx.commit()?;
@@ -3046,6 +3052,28 @@ impl Engine {
             self.fetch(what);
         }
         Ok(())
+    }
+
+    /// Whether an open thread is in the channel.
+    fn replying_in(&self, channel_id: &str) -> Result<bool, StoreError> {
+        for root_id in &self.open_threads {
+            let root = posts::post(self.store.conn(), root_id)?;
+            if root.is_some_and(|root| root.channel_id == channel_id) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether nothing was missed that a catch-up still has to bring, so a
+    /// live event is all that changed since the last one. Until then a
+    /// channel's `since` cursor waits: moved by an event, the catch-up
+    /// would start after what was missed.
+    fn caught_up(&self, dirty: &Dirty) -> bool {
+        !dirty.resync
+            && self.session.as_ref().is_none_or(|session| {
+                !session.catch_up_cache && !session.resyncing && !session.resync_again
+            })
     }
 
     /// Starts a catch-up, or queues one behind the running one. Needs the
@@ -3560,6 +3588,19 @@ impl Engine {
                     posts::insert_posts(&tx, &fetched)?;
                     tx.commit()?;
                     dirty.threads.insert(root_id);
+                    // Its reply box says when guests read the channel,
+                    // whose counts come only when it opens (#1812).
+                    let channel_id = &fetched[0].channel_id;
+                    if open
+                        && !self.member_counts.contains_key(channel_id)
+                        && let Some(session) = &self.session
+                    {
+                        matty_api::rt::spawn(load::channel_stats(
+                            session.client.clone(),
+                            channel_id.clone(),
+                            self.loaded.clone(),
+                        ));
+                    }
                 }
             }
             Loaded::Posts {
@@ -3579,6 +3620,14 @@ impl Engine {
                     *floor = (*floor).max(oldest - 1);
                 }
                 self.store_posts(&fetched, dirty)?;
+                // The first page of a channel the cache never held is where
+                // its catch-ups start.
+                let conn = self.store.conn();
+                if posts::cursor(conn, &posts::channel_since_key(&channel_id))?.is_none() {
+                    for post in &fetched {
+                        posts::note_seen(conn, post)?;
+                    }
+                }
                 // A prefetched channel (Command::Prefetch) is not open yet:
                 // its authors are asked for now, so they are in when it is.
                 if !self.open_channels.contains(&channel_id) {
@@ -3913,8 +3962,12 @@ impl Engine {
                         PostChange::Upsert(post) => {
                             events::touch_thread_list(&tx, &post.id, &post.root_id, dirty)?;
                             posts::insert_posts(&tx, std::slice::from_ref(post))?;
+                            posts::note_seen(&tx, post)?;
                         }
                         PostChange::Deleted { id, root_id, .. } => {
+                            if let Some(post) = list.posts.get(id) {
+                                posts::note_seen(&tx, post)?;
+                            }
                             events::touch_thread_list(&tx, id, root_id, dirty)?;
                             let delete_at = list.posts.get(id).map_or(1, |p| p.delete_at);
                             posts::mark_deleted(&tx, id, delete_at)?;
@@ -3944,6 +3997,9 @@ impl Engine {
                 posts::clear_channel(&tx, &channel_id)?;
                 let fresh: Vec<_> = list.posts.into_values().collect();
                 posts::insert_posts(&tx, &fresh)?;
+                for post in &fresh {
+                    posts::note_seen(&tx, post)?;
+                }
                 tx.commit()?;
                 dirty.channels.insert(channel_id);
                 dirty.threads.extend(self.open_threads.iter().cloned());
@@ -4192,7 +4248,9 @@ impl Engine {
             Loaded::Stats(stats) => {
                 self.member_counts
                     .insert(stats.channel_id.clone(), stats.member_count);
-                if self.open_channels.contains(&stats.channel_id) {
+                if self.open_channels.contains(&stats.channel_id)
+                    || self.replying_in(&stats.channel_id)?
+                {
                     dirty.direct.push(ChangeSet::Stats(Arc::new(stats)));
                 } else {
                     self.early_stats
@@ -5100,7 +5158,7 @@ fn reply_unread_point(
     Ok(Some((team_id, post.root_id, post.create_at - 1, unread)))
 }
 
-fn cached_team_ids(conn: &Db) -> Result<Vec<String>, StoreError> {
+pub(crate) fn cached_team_ids(conn: &Db) -> Result<Vec<String>, StoreError> {
     let mut statement = conn.prepare_cached("SELECT id FROM teams WHERE delete_at = 0")?;
     let ids = statement
         .query_map([], |row| row.get(0))?

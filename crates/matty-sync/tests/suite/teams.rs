@@ -119,8 +119,6 @@ async fn the_threads_list_follows_the_team_on_screen() {
     assert_eq!(threads[0].id, "r2");
     assert_eq!(threads[0].channel_id, "c2");
     assert_eq!(roots[0].id, "r2");
-    // Let the server calls land before the mocks check their counts.
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
