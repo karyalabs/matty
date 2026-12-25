@@ -8330,6 +8330,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AdminNote dco_decode_admin_note(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return AdminNote(
+      spans: dco_decode_list_span(arr[0]),
+      color: dco_decode_u_32(arr[1]),
+      textColor: dco_decode_u_32(arr[2]),
+      canClose: dco_decode_bool(arr[3]),
+    );
+  }
+
+  @protected
   Admitted dco_decode_admitted(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -8433,6 +8447,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Acknowledgements dco_decode_box_autoadd_acknowledgements(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_acknowledgements(raw);
+  }
+
+  @protected
+  AdminNote dco_decode_box_autoadd_admin_note(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_admin_note(raw);
   }
 
   @protected
@@ -8776,24 +8796,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChannelAbout dco_decode_channel_about(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 15)
-      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return ChannelAbout(
-      header: dco_decode_String(arr[0]),
-      headerBlocks: dco_decode_list_rich_block(arr[1]),
-      pinned: dco_decode_i_32(arr[2]),
-      canPost: dco_decode_bool(arr[3]),
-      canEdit: dco_decode_bool(arr[4]),
-      canAdd: dco_decode_bool(arr[5]),
-      canRemove: dco_decode_bool(arr[6]),
-      canSetAdmins: dco_decode_bool(arr[7]),
-      canArchive: dco_decode_bool(arr[8]),
-      archived: dco_decode_bool(arr[9]),
-      canUnarchive: dco_decode_bool(arr[10]),
-      canConvert: dco_decode_bool(arr[11]),
-      notify: dco_decode_channel_notify(arr[12]),
-      words: dco_decode_list_String(arr[13]),
-      bookmarks: dco_decode_bookmarks(arr[14]),
+      banner: dco_decode_opt_box_autoadd_admin_note(arr[0]),
+      header: dco_decode_String(arr[1]),
+      headerBlocks: dco_decode_list_rich_block(arr[2]),
+      pinned: dco_decode_i_32(arr[3]),
+      canPost: dco_decode_bool(arr[4]),
+      canEdit: dco_decode_bool(arr[5]),
+      canAdd: dco_decode_bool(arr[6]),
+      canRemove: dco_decode_bool(arr[7]),
+      canSetAdmins: dco_decode_bool(arr[8]),
+      canArchive: dco_decode_bool(arr[9]),
+      archived: dco_decode_bool(arr[10]),
+      canUnarchive: dco_decode_bool(arr[11]),
+      canConvert: dco_decode_bool(arr[12]),
+      notify: dco_decode_channel_notify(arr[13]),
+      words: dco_decode_list_String(arr[14]),
+      bookmarks: dco_decode_bookmarks(arr[15]),
     );
   }
 
@@ -9986,8 +10007,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Me dco_decode_me(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 23)
-      throw Exception('unexpected arr length: expect 23 but see ${arr.length}');
+    if (arr.length != 24)
+      throw Exception('unexpected arr length: expect 24 but see ${arr.length}');
     return Me(
       id: dco_decode_String(arr[0]),
       username: dco_decode_String(arr[1]),
@@ -10011,7 +10032,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       longestMessage: dco_decode_i_32(arr[19]),
       takesFiles: dco_decode_bool(arr[20]),
       hasGifs: dco_decode_bool(arr[21]),
-      server: dco_decode_String(arr[22]),
+      announcement: dco_decode_opt_box_autoadd_admin_note(arr[22]),
+      server: dco_decode_String(arr[23]),
     );
   }
 
@@ -10156,6 +10178,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Acknowledgements? dco_decode_opt_box_autoadd_acknowledgements(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_acknowledgements(raw);
+  }
+
+  @protected
+  AdminNote? dco_decode_opt_box_autoadd_admin_note(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_admin_note(raw);
   }
 
   @protected
@@ -11150,6 +11178,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AdminNote sse_decode_admin_note(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_spans = sse_decode_list_span(deserializer);
+    var var_color = sse_decode_u_32(deserializer);
+    var var_textColor = sse_decode_u_32(deserializer);
+    var var_canClose = sse_decode_bool(deserializer);
+    return AdminNote(
+      spans: var_spans,
+      color: var_color,
+      textColor: var_textColor,
+      canClose: var_canClose,
+    );
+  }
+
+  @protected
   Admitted sse_decode_admitted(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_taken = sse_decode_list_bool(deserializer);
@@ -11263,6 +11306,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_acknowledgements(deserializer));
+  }
+
+  @protected
+  AdminNote sse_decode_box_autoadd_admin_note(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_admin_note(deserializer));
   }
 
   @protected
@@ -11623,6 +11672,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   ChannelAbout sse_decode_channel_about(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_banner = sse_decode_opt_box_autoadd_admin_note(deserializer);
     var var_header = sse_decode_String(deserializer);
     var var_headerBlocks = sse_decode_list_rich_block(deserializer);
     var var_pinned = sse_decode_i_32(deserializer);
@@ -11639,6 +11689,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_words = sse_decode_list_String(deserializer);
     var var_bookmarks = sse_decode_bookmarks(deserializer);
     return ChannelAbout(
+      banner: var_banner,
       header: var_header,
       headerBlocks: var_headerBlocks,
       pinned: var_pinned,
@@ -13235,6 +13286,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_longestMessage = sse_decode_i_32(deserializer);
     var var_takesFiles = sse_decode_bool(deserializer);
     var var_hasGifs = sse_decode_bool(deserializer);
+    var var_announcement = sse_decode_opt_box_autoadd_admin_note(deserializer);
     var var_server = sse_decode_String(deserializer);
     return Me(
       id: var_id,
@@ -13259,6 +13311,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       longestMessage: var_longestMessage,
       takesFiles: var_takesFiles,
       hasGifs: var_hasGifs,
+      announcement: var_announcement,
       server: var_server,
     );
   }
@@ -13430,6 +13483,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_acknowledgements(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  AdminNote? sse_decode_opt_box_autoadd_admin_note(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_admin_note(deserializer));
     } else {
       return null;
     }
@@ -14689,6 +14755,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_admin_note(AdminNote self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_span(self.spans, serializer);
+    sse_encode_u_32(self.color, serializer);
+    sse_encode_u_32(self.textColor, serializer);
+    sse_encode_bool(self.canClose, serializer);
+  }
+
+  @protected
   void sse_encode_admitted(Admitted self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_bool(self.taken, serializer);
@@ -14778,6 +14853,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_acknowledgements(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_admin_note(
+    AdminNote self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_admin_note(self, serializer);
   }
 
   @protected
@@ -15191,6 +15275,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_channel_about(ChannelAbout self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_admin_note(self.banner, serializer);
     sse_encode_String(self.header, serializer);
     sse_encode_list_rich_block(self.headerBlocks, serializer);
     sse_encode_i_32(self.pinned, serializer);
@@ -16564,6 +16649,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.longestMessage, serializer);
     sse_encode_bool(self.takesFiles, serializer);
     sse_encode_bool(self.hasGifs, serializer);
+    sse_encode_opt_box_autoadd_admin_note(self.announcement, serializer);
     sse_encode_String(self.server, serializer);
   }
 
@@ -16713,6 +16799,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_acknowledgements(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_admin_note(
+    AdminNote? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_admin_note(self, serializer);
     }
   }
 

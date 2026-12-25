@@ -67,6 +67,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ActivityRow dco_decode_activity_row(dynamic raw);
 
   @protected
+  AdminNote dco_decode_admin_note(dynamic raw);
+
+  @protected
   Admitted dco_decode_admitted(dynamic raw);
 
   @protected
@@ -95,6 +98,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Acknowledgements dco_decode_box_autoadd_acknowledgements(dynamic raw);
+
+  @protected
+  AdminNote dco_decode_box_autoadd_admin_note(dynamic raw);
 
   @protected
   BookmarkProblem dco_decode_box_autoadd_bookmark_problem(dynamic raw);
@@ -582,6 +588,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Acknowledgements? dco_decode_opt_box_autoadd_acknowledgements(dynamic raw);
 
   @protected
+  AdminNote? dco_decode_opt_box_autoadd_admin_note(dynamic raw);
+
+  @protected
   BookmarkProblem? dco_decode_opt_box_autoadd_bookmark_problem(dynamic raw);
 
   @protected
@@ -840,6 +849,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ActivityRow sse_decode_activity_row(SseDeserializer deserializer);
 
   @protected
+  AdminNote sse_decode_admin_note(SseDeserializer deserializer);
+
+  @protected
   Admitted sse_decode_admitted(SseDeserializer deserializer);
 
   @protected
@@ -870,6 +882,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Acknowledgements sse_decode_box_autoadd_acknowledgements(
     SseDeserializer deserializer,
   );
+
+  @protected
+  AdminNote sse_decode_box_autoadd_admin_note(SseDeserializer deserializer);
 
   @protected
   BookmarkProblem sse_decode_box_autoadd_bookmark_problem(
@@ -1391,6 +1406,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AdminNote? sse_decode_opt_box_autoadd_admin_note(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   BookmarkProblem? sse_decode_opt_box_autoadd_bookmark_problem(
     SseDeserializer deserializer,
   );
@@ -1684,6 +1704,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_activity_row(ActivityRow self, SseSerializer serializer);
 
   @protected
+  void sse_encode_admin_note(AdminNote self, SseSerializer serializer);
+
+  @protected
   void sse_encode_admitted(Admitted self, SseSerializer serializer);
 
   @protected
@@ -1719,6 +1742,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_acknowledgements(
     Acknowledgements self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_admin_note(
+    AdminNote self,
     SseSerializer serializer,
   );
 
@@ -2382,6 +2411,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_acknowledgements(
     Acknowledgements? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_admin_note(
+    AdminNote? self,
     SseSerializer serializer,
   );
 

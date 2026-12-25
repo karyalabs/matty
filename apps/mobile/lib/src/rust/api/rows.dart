@@ -16,7 +16,7 @@ import 'suggestions.dart';
 import 'teams.dart';
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Lets a script act as the user.
 class AccessToken {
@@ -267,6 +267,42 @@ class ActivityRow {
           hasLinks == other.hasLinks &&
           priority == other.priority &&
           spans == other.spans;
+}
+
+/// A line that stands out at the top of a screen.
+class AdminNote {
+  /// What it says.
+  final List<Span> spans;
+
+  /// What is behind it, as `0xRRGGBB`.
+  final int color;
+
+  /// The color of its words, as `0xRRGGBB`.
+  final int textColor;
+
+  /// The user may close it.
+  final bool canClose;
+
+  const AdminNote({
+    required this.spans,
+    required this.color,
+    required this.textColor,
+    required this.canClose,
+  });
+
+  @override
+  int get hashCode =>
+      spans.hashCode ^ color.hashCode ^ textColor.hashCode ^ canClose.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AdminNote &&
+          runtimeType == other.runtimeType &&
+          spans == other.spans &&
+          color == other.color &&
+          textColor == other.textColor &&
+          canClose == other.canClose;
 }
 
 /// An app the user let act for them.
@@ -529,6 +565,9 @@ class CardField {
 
 /// More about an open channel, and what the user may do in it.
 class ChannelAbout {
+  /// What its admins put at its top.
+  final AdminNote? banner;
+
   /// Its header as written, or empty.
   final String header;
 
@@ -575,6 +614,7 @@ class ChannelAbout {
   final Bookmarks bookmarks;
 
   const ChannelAbout({
+    this.banner,
     required this.header,
     required this.headerBlocks,
     required this.pinned,
@@ -597,6 +637,7 @@ class ChannelAbout {
 
   @override
   int get hashCode =>
+      banner.hashCode ^
       header.hashCode ^
       headerBlocks.hashCode ^
       pinned.hashCode ^
@@ -618,6 +659,7 @@ class ChannelAbout {
       identical(this, other) ||
       other is ChannelAbout &&
           runtimeType == other.runtimeType &&
+          banner == other.banner &&
           header == other.header &&
           headerBlocks == other.headerBlocks &&
           pinned == other.pinned &&
@@ -2164,6 +2206,9 @@ class Me {
   /// The server offers GIFs for messages.
   final bool hasGifs;
 
+  /// What the server's admin tells everyone.
+  final AdminNote? announcement;
+
   /// The server's address without `https://`.
   final String server;
 
@@ -2190,6 +2235,7 @@ class Me {
     required this.longestMessage,
     required this.takesFiles,
     required this.hasGifs,
+    this.announcement,
     required this.server,
   });
 
@@ -2219,6 +2265,7 @@ class Me {
       longestMessage.hashCode ^
       takesFiles.hashCode ^
       hasGifs.hashCode ^
+      announcement.hashCode ^
       server.hashCode;
 
   @override
@@ -2248,6 +2295,7 @@ class Me {
           longestMessage == other.longestMessage &&
           takesFiles == other.takesFiles &&
           hasGifs == other.hasGifs &&
+          announcement == other.announcement &&
           server == other.server;
 }
 

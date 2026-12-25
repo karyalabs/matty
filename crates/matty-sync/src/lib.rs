@@ -19,6 +19,7 @@ mod bridge;
 mod catch_up;
 mod change;
 pub mod choices;
+pub mod colors;
 mod commands;
 pub mod deeplink;
 pub mod dialogs;
