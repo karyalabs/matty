@@ -28,8 +28,9 @@
 //!
 //! The encoded bytes of what sync fetched (file images, outside images) do
 //! not stay with the app either (#789): [`hold`] keeps them in a cache of
-//! [`ENCODED_BUDGET`], least recently used first out, and hands back a
-//! handle without bytes for the models and views to carry. When a picture
+//! [`ENCODED_BUDGET`], least recently used first out, lets go of those not
+//! used for [`ENCODED_IDLE`] once their pixels are gone too, and hands back
+//! a handle without bytes for the models and views to carry. When a picture
 //! must decode again after its bytes left, it asks for them once more, and
 //! sync reads them from its media cache on disk.
 //!
@@ -59,9 +60,12 @@ pub const IDLE: Duration = Duration::from_secs(60);
 /// Encoded bytes [`hold`] keeps, so a picture scrolled back to decodes
 /// without asking sync for its bytes again.
 pub const ENCODED_BUDGET: usize = 48 << 20;
+/// Encoded bytes not used for this long go at the next idle check, once
+/// their picture is no longer decoded.
+pub const ENCODED_IDLE: Duration = Duration::from_secs(180);
 /// The largest file [`file_source`] reads, as GPUI's own limit.
 const MAX_FILE_BYTES: u64 = 128 << 20;
-/// How often idle passes run while pictures are kept.
+/// How often idle passes run while pictures or their bytes are kept.
 const IDLE_PASS: Duration = Duration::from_secs(30);
 /// How long a pass waits after redrawing for the windows to draw.
 const SETTLE: Duration = Duration::from_millis(250);
@@ -242,18 +246,28 @@ pub fn hold(image: Arc<Image>, refetch: Refetch) -> Arc<Image> {
     if image.format == ImageFormat::Svg || image.bytes.is_empty() {
         return image;
     }
-    let handle = Arc::new(Image {
-        format: image.format,
-        bytes: Vec::new(),
-        id: image.id,
-    });
-    let woken = STORE.with(|store| {
+    let (handle, woken) = STORE.with(|store| {
         let mut store = store.borrow_mut();
+        // One handle for each picture, so its count says whether anyone
+        // may still draw it.
+        let handle = store
+            .refetch
+            .get(&image.id)
+            .and_then(|(handle, _)| handle.upgrade())
+            .unwrap_or_else(|| {
+                Arc::new(Image {
+                    format: image.format,
+                    bytes: Vec::new(),
+                    id: image.id,
+                })
+            });
         // A fallback that brought the very same bytes leaves nothing more
         // to try: the picture has failed for good.
         store.fell_back.remove(&image.id);
-        store.refetch.insert(image.id, refetch);
-        store.hold(image)
+        store
+            .refetch
+            .insert(image.id, (Arc::downgrade(&handle), refetch));
+        (handle, store.hold(image))
     });
     if let Some(woken) = woken {
         let _ = woken.try_send(());
@@ -287,8 +301,8 @@ struct Store {
     held: HashMap<u64, (Arc<Image>, Instant)>,
     /// Their size in bytes.
     held_size: usize,
-    /// How to ask for each held picture's bytes again.
-    refetch: HashMap<u64, Refetch>,
+    /// Each held picture's handle, and how to ask for its bytes again.
+    refetch: HashMap<u64, (Weak<Image>, Refetch)>,
     /// What to ask for instead when a picture will not decode.
     fallback: HashMap<u64, Refetch>,
     /// The picture each one is a better version of.
@@ -372,12 +386,37 @@ impl Store {
         }
         // Handles nobody holds any more need no way back.
         if self.refetch.len() > 4 * self.held.len().max(256) {
-            let live: HashSet<u64> = self.entries.keys().map(|(id, _)| *id).collect();
-            let held = &self.held;
             self.refetch
-                .retain(|id, _| held.contains_key(id) || live.contains(id));
+                .retain(|_, (handle, _)| handle.strong_count() > 0);
         }
         self.awaited.remove(&id)
+    }
+
+    /// Lets go of encoded bytes not used for [`ENCODED_IDLE`] before `now`.
+    /// Those of a picture still decoded stay: Copy image wants them.
+    /// Returns whether others are left that will go later.
+    fn drop_idle_bytes(&mut self, now: Instant) -> bool {
+        let decoded: HashSet<u64> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| matches!(entry.state, State::Ready(..)))
+            .map(|((id, _), _)| *id)
+            .collect();
+        let mut waiting = false;
+        let size = &mut self.held_size;
+        self.held.retain(|id, (image, used)| {
+            if decoded.contains(id) {
+                return true;
+            }
+            let keep = now.saturating_duration_since(*used) < ENCODED_IDLE;
+            if keep {
+                waiting = true;
+            } else {
+                *size -= image.bytes.len();
+            }
+            keep
+        });
+        waiting
     }
 
     /// What to show while `key` decodes: the same picture at another fit,
@@ -411,7 +450,7 @@ impl Store {
             Some(encoded) => Sharper::Decode(encoded),
             None if self.awaited.contains_key(&key.0) => return None,
             None => {
-                let refetch = self.refetch.get(&key.0).cloned()?;
+                let (_, refetch) = self.refetch.get(&key.0).cloned()?;
                 let (woken, wake) = async_channel::bounded(1);
                 self.awaited.insert(key.0, woken);
                 Sharper::Fetch(refetch, wake)
@@ -537,7 +576,7 @@ fn load(
             store.entries.get_mut(&key)?.state = State::Decoding;
             return Some(Err(Start::Decode(Encoded::Image(held), side)));
         }
-        let Some(refetch) = store.refetch.get(&key.0).cloned() else {
+        let Some((_, refetch)) = store.refetch.get(&key.0).cloned() else {
             store.entries.get_mut(&key)?.state = State::Failed;
             return None;
         };
@@ -903,11 +942,12 @@ fn oldest_candidate(store: &Store) -> Option<Instant> {
         .min()
 }
 
-/// Sleep between checks only while some image could be off screen.
+/// Sleep between checks only while some image could be off screen, or
+/// encoded bytes wait to go.
 fn start_idling(cx: &mut App) {
     let start = STORE.with(|store| {
         let mut store = store.borrow_mut();
-        store.kept > 0 && !std::mem::replace(&mut store.idling, true)
+        (store.kept > 0 || store.held_size > 0) && !std::mem::replace(&mut store.idling, true)
     });
     if !start {
         return;
@@ -915,15 +955,18 @@ fn start_idling(cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(IDLE_PASS).await;
-            let oldest = STORE.with(|store| {
+            let (oldest, idling) = STORE.with(|store| {
                 let mut store = store.borrow_mut();
+                let bytes_waiting = store.drop_idle_bytes(Instant::now());
                 let oldest = oldest_candidate(&store);
-                store.idling = oldest.is_some();
-                oldest
+                store.idling = oldest.is_some() || bytes_waiting;
+                (oldest, store.idling)
             });
-            let Some(oldest) = oldest else { break };
-            if oldest.elapsed() >= IDLE {
+            if oldest.is_some_and(|oldest| oldest.elapsed() >= IDLE) {
                 cx.update(start_pass);
+            }
+            if !idling {
+                break;
             }
         }
     })
@@ -1329,6 +1372,43 @@ mod tests {
         assert!(store.held_bytes(b.id).is_none());
         assert!(store.held_bytes(a.id).is_some());
         assert!(store.held_bytes(c.id).is_some());
+    }
+
+    #[test]
+    fn a_picture_never_drawn_can_ask_for_bytes_let_go_when_idle() {
+        let again = || -> Refetch { std::rc::Rc::new(|| {}) };
+        let picture = |n: u32| {
+            let bytes = n.to_le_bytes().to_vec();
+            Arc::new(Image::from_bytes(ImageFormat::Png, bytes))
+        };
+        let first = hold(picture(0), again());
+        assert!(Arc::ptr_eq(&first, &hold(picture(0), again())));
+        STORE.with(|store| {
+            let mut store = store.borrow_mut();
+            let now = Instant::now();
+            let later = now + ENCODED_IDLE * 2;
+            assert!(store.drop_idle_bytes(now), "just used");
+            ready(&mut store, first.id, 1, now, &first);
+            assert!(!store.drop_idle_bytes(later), "nothing to wake up for");
+            assert!(store.held.contains_key(&first.id), "still decoded");
+            store.entries.clear();
+            store.drop_idle_bytes(later);
+            assert!(store.held.is_empty());
+            assert_eq!(store.held_size, 0);
+        });
+        // Many more come and go; only what a post still holds stays known.
+        for n in 1..=2000 {
+            hold(picture(n), again());
+            STORE.with(|store| {
+                let later = Instant::now() + ENCODED_IDLE;
+                store.borrow_mut().drop_idle_bytes(later);
+            });
+        }
+        STORE.with(|store| {
+            let store = store.borrow();
+            assert!(store.refetch.contains_key(&first.id));
+            assert!(store.refetch.len() <= 1025);
+        });
     }
 
     #[test]
