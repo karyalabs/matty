@@ -242,7 +242,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Search for “candidate”'));
     await waitFor(tester, () => find.byType(ActivityTile).evaluate().isNotEmpty);
-    expect(shows('Cyd Moreau in Hiring') || shows('Bea Ortiz in Hiring'), isTrue);
+    await waitFor(tester, () => shows('Cyd Moreau in Hiring') || shows('Bea Ortiz in Hiring'));
     await tester.tap(find.byType(ActivityTile));
     await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
 

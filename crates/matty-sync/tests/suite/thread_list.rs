@@ -2,7 +2,9 @@
 //! server, and reading or unfollowing one shows at once and reaches the
 //! server.
 
-use crate::common::{self, ME, connected, next, ok, on, refused, server, wait_for};
+use crate::common::{
+    self, ME, asked, connected, next, ok, on, refused, requested, server, until, wait_for,
+};
 use matty_sync::{ChangeSet, Command};
 use serde_json::json;
 use wiremock::Mock;
@@ -69,8 +71,13 @@ async fn the_thread_list_loads_reads_and_unfollows() {
         follow: false,
     });
     wait_for!(changes, ChangeSet::ThreadList { threads, .. } if threads.is_empty());
-    // Let the server calls land before the mocks check their counts.
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    // Both calls reach the server; the mocks check there was one of each.
+    let read = async || {
+        let paths = requested(&server).await;
+        paths.iter().any(|path| path.contains("/root1/read/"))
+    };
+    assert!(until(read).await);
+    assert!(until(async || asked(&server, "/root1/following").await).await);
 }
 
 /// With this computer's clock behind the server's, a thread is still read
@@ -107,8 +114,7 @@ async fn a_thread_is_read_up_to_its_newest_reply_whatever_the_clock_says() {
         team_id: "t1".into(),
         root_id: "root1".into(),
     });
-    // Let the server call land before the mock checks its count.
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(until(async || asked(&server, &format!("/root1/read/{newest}")).await).await);
 }
 
 /// An unfollow the server refuses puts the thread back in the list.
@@ -190,7 +196,7 @@ async fn mark_as_unread_reads_up_to_before_the_newest_reply() {
         changes, ChangeSet::ThreadList { threads, .. }
             if threads.len() == 1 && threads[0].unread_replies == 1
     );
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(until(async || asked(&server, "/root1/read/299").await).await);
 }
 
 /// The Threads list pages past the server's first page (#122): it says

@@ -5,7 +5,10 @@
 use crate::common::{ok, on};
 use matty_api::{
     ApiError, Client,
-    models::{CommandResponse, CommandSuggestion, ExecuteCommand, SlashCommand},
+    models::{
+        CommandResponse, CommandSuggestion, CustomCommand, ExecuteCommand, IncomingWebhook,
+        OAuthApp, OutgoingWebhook, SlashCommand,
+    },
 };
 use serde_json::{Value, json};
 use wiremock::matchers::{body_json, query_param, query_param_is_missing};
@@ -15,6 +18,29 @@ fn fixture(name: &str) -> Value {
     let path = format!("{}/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
     serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// An edit sends the whole integration back, and the server takes a field
+/// that is missing as empty: a webhook would lose its channel lock.
+#[test]
+fn an_integration_keeps_the_settings_matty_does_not_show() {
+    fn sent_back<T: serde::Serialize + serde::de::DeserializeOwned>(server: Value) -> Value {
+        serde_json::to_value(serde_json::from_value::<T>(server).unwrap()).unwrap()
+    }
+    let look = json!({"username": "robot", "icon_url": "https://example.com/robot.png"});
+    let mut hook = look.clone();
+    hook["channel_locked"] = json!(true);
+    let app = json!({"mattermost_app_id": "app1"});
+    for (sent, kept) in [
+        (sent_back::<IncomingWebhook>(hook.clone()), hook),
+        (sent_back::<OutgoingWebhook>(look.clone()), look.clone()),
+        (sent_back::<CustomCommand>(look.clone()), look),
+        (sent_back::<OAuthApp>(app.clone()), app),
+    ] {
+        for (key, value) in kept.as_object().unwrap() {
+            assert_eq!(&sent[key], value, "{key} in {sent}");
+        }
+    }
 }
 
 #[test]

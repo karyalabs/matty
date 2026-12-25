@@ -38,14 +38,14 @@ fn threads(unread: i64) -> ChangeSet {
     }
 }
 
-type Window<'a> = (
+pub(super) type Window<'a> = (
     gpui_kit::Entity<MainWindow>,
     async_channel::Receiver<ChangeSet>,
     &'a mut gpui_kit::VisualTestContext,
 );
 
 /// A focused window with Threads open on the thread "root", all read.
-fn in_thread(cx: &mut gpui_kit::TestAppContext) -> Window<'_> {
+pub(super) fn in_thread(cx: &mut gpui_kit::TestAppContext) -> Window<'_> {
     let (view, _, engine, cx) = launch_with_engine(cx);
     cx.update(|window, _| window.activate_window());
     view.update_in(cx, |this, window, cx| {
@@ -229,4 +229,37 @@ fn a_thread_marked_unread_beside_the_channel_stays_unread(cx: &mut gpui_kit::Tes
     view.update_in(cx, |this, _, cx| this.open_thread("root".into(), cx));
     cx.run_until_parked();
     assert_eq!(counted(&view, cx), (0, 0));
+}
+
+/// "Ask before sending where guests or other organizations can read"
+/// covers replies as it does the channel's own composer (#1812).
+#[gpui_kit::test]
+fn a_reply_guests_would_read_asks_first(cx: &mut gpui_kit::TestAppContext) {
+    use crate::live::tests::{change, written};
+    use crate::surface::PostHost as _;
+    let (view, _engine, cx) = in_thread(cx);
+    let asks = |view: &gpui_kit::Entity<MainWindow>, cx: &mut gpui_kit::VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |this, cx| {
+            let detail = this.threads.read(cx).detail().read(cx);
+            assert!(detail.content().is_some(), "the thread shows");
+            detail.guard_question(cx).is_some()
+        })
+    };
+    let posts = vec![written("root", "general", "ada", "Plan?")];
+    view.update_in(cx, |this, window, cx| {
+        crate::settings::change(cx, |settings| settings.guard_outside = true);
+        this.apply(&change::thread("root", posts), window, cx);
+    });
+    assert!(!asks(&view, cx));
+    let stats = matty_api::models::ChannelStats {
+        channel_id: "general".into(),
+        member_count: 5,
+        guest_count: 2,
+        ..Default::default()
+    };
+    view.update_in(cx, |this, window, cx| {
+        this.apply(&ChangeSet::Stats(Arc::new(stats)), window, cx)
+    });
+    assert!(asks(&view, cx));
 }

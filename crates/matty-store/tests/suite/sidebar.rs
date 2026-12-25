@@ -642,6 +642,37 @@ fn custom_emoji_lists_the_live_ones_by_name() {
 }
 
 #[test]
+fn an_older_version_of_a_channel_does_not_replace_it() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let old = Channel {
+        update_at: 1,
+        ..channel("c1", "t1", "O")
+    };
+    let renamed = Channel {
+        display_name: "Renamed".into(),
+        update_at: 2,
+        ..old.clone()
+    };
+    let posted = Channel {
+        total_msg_count: 5,
+        ..renamed.clone()
+    };
+    for (version, now) in [
+        (&old, &old),
+        (&renamed, &renamed),
+        (&old, &renamed),
+        // A message leaves the version as it is.
+        (&posted, &posted),
+    ] {
+        sidebar::upsert_channels(conn, std::slice::from_ref(version)).unwrap();
+        let kept = sidebar::channel(conn, "c1").unwrap().unwrap();
+        assert_eq!(kept.display_name, now.display_name);
+        assert_eq!(kept.total_msg_count, now.total_msg_count);
+    }
+}
+
+#[test]
 fn a_group_message_made_a_channel_leaves_the_messages_sections() {
     let store = Store::open_in_memory().unwrap();
     let conn = store.conn();

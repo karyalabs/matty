@@ -119,21 +119,31 @@ impl TeamSettingsView {
         cx.notify();
     }
 
-    /// The server's answer for the open team: its fields, unless the user
-    /// started typing, and its invite link.
+    /// The server's answer for the open team: its invite link, and the
+    /// fields the user has not changed.
     pub fn set_team(&mut self, team: TeamSettings, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(shown_link) = self
-            .team
-            .as_ref()
-            .filter(|shown| shown.id == team.id)
-            .map(|shown| shown.link.clone())
-        else {
+        let Some(shown) = self.team.clone().filter(|shown| shown.id == team.id) else {
             return;
         };
-        if !self.edited(cx) {
-            self.fill(&team, window, cx);
+        if self.name(cx) == shown.name.as_ref() {
+            self.name.update(cx, |input, cx| {
+                input.set_value(team.name.as_ref(), window, cx)
+            });
         }
-        if shown_link != team.link {
+        if self.description(cx) == shown.description.as_ref() {
+            self.description.update(cx, |input, cx| {
+                input.set_value(team.description.as_ref(), window, cx)
+            });
+        }
+        if self.domains(cx) == normalize_domains(&shown.domains) {
+            self.domains.update(cx, |input, cx| {
+                input.set_value(team.domains.as_ref(), window, cx)
+            });
+        }
+        if self.open == shown.open {
+            self.open = team.open;
+        }
+        if shown.link != team.link {
             self.copied = false;
         }
         self.team = Some(team);
@@ -453,7 +463,7 @@ fn normalize_domains(domains: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{TeamSettingsView, normalize_domains};
+    use super::{TeamSettings, TeamSettingsView, normalize_domains};
     use gpui_kit::{AppContext as _, Entity, ParentElement as _, Styled as _, div, px};
 
     /// The dialog's content box, at its 480 px width less its padding.
@@ -489,6 +499,49 @@ mod tests {
             hint.right()
         );
         assert!(hint.size.height > px(20.), "it wraps onto a second line");
+    }
+
+    /// The dialog opens on the name alone and the rest comes from the
+    /// server: typing before it is there must not save the team without a
+    /// description and closed to everyone.
+    #[gpui_kit::test]
+    fn typing_before_the_team_loads_keeps_its_other_settings(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let window =
+            cx.add_window(|window, cx| Dialog(cx.new(|cx| TeamSettingsView::new(window, cx))));
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let view = window
+            .read_with(&cx.cx, |dialog, _| dialog.0.clone())
+            .unwrap();
+        let known = TeamSettings {
+            id: "t1".into(),
+            name: "Design".into(),
+            description: "".into(),
+            open: false,
+            domains: "".into(),
+            icon: 0,
+            link: None,
+            group_synced: false,
+        };
+        view.update_in(&mut cx, |view, window, cx| {
+            view.open(known.clone(), window, cx);
+            view.name
+                .update(cx, |input, cx| input.set_value("Design crew", window, cx));
+            view.set_team(
+                TeamSettings {
+                    description: "Where design happens".into(),
+                    open: true,
+                    domains: "example.com".into(),
+                    ..known
+                },
+                window,
+                cx,
+            );
+            assert_eq!(view.name(cx), "Design crew");
+            assert_eq!(view.description(cx), "Where design happens");
+            assert_eq!(view.domains(cx), "example.com");
+            assert!(view.open);
+        });
     }
 
     #[test]
