@@ -6,8 +6,9 @@
 //! preview is 8 MB of pixels twice over, for a tile drawn 360 points wide.
 //!
 //! The pictures messages show (file tiles, link previews, inline Markdown
-//! images and the lightbox) come through [`source`] instead. It decodes each
-//! one off the main thread, scaled down to the size its [`Fit`] draws it at,
+//! images and the lightbox) and those in a composer's tray come through
+//! [`source`], or [`file_source`] for a file on this computer, instead. They
+//! decode each one off the main thread, scaled down to the size its [`Fit`] draws it at,
 //! and keeps the pixels here, where they can be let go:
 //!
 //! - over [`BUDGET`], the least recently drawn pictures go until the cache
@@ -27,8 +28,9 @@
 //!
 //! The encoded bytes of what sync fetched (file images, outside images) do
 //! not stay with the app either (#789): [`hold`] keeps them in a cache of
-//! [`ENCODED_BUDGET`], least recently used first out, and hands back a
-//! handle without bytes for the models and views to carry. When a picture
+//! [`ENCODED_BUDGET`], least recently used first out, lets go of those not
+//! used for [`ENCODED_IDLE`] once their pixels are gone too, and hands back
+//! a handle without bytes for the models and views to carry. When a picture
 //! must decode again after its bytes left, it asks for them once more, and
 //! sync reads them from its media cache on disk.
 //!
@@ -39,7 +41,9 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::io::Cursor;
+use std::path::Path;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -62,7 +66,12 @@ const ICON_BUDGET: usize = 8 << 20;
 /// Encoded bytes [`hold`] keeps, so a picture scrolled back to decodes
 /// without asking sync for its bytes again.
 pub const ENCODED_BUDGET: usize = 48 << 20;
-/// How often idle passes run while pictures are kept.
+/// Encoded bytes not used for this long go at the next idle check, once
+/// their picture is no longer decoded.
+pub const ENCODED_IDLE: Duration = Duration::from_secs(180);
+/// The largest file [`file_source`] reads, as GPUI's own limit.
+const MAX_FILE_BYTES: u64 = 128 << 20;
+/// How often idle passes run while pictures or their bytes are kept.
 const IDLE_PASS: Duration = Duration::from_secs(30);
 /// How long bytes asked for again may take. After that they are asked for
 /// once more: a fetch that failed, as while offline, says nothing.
@@ -74,6 +83,9 @@ const SETTLE: Duration = Duration::from_millis(250);
 /// pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Fit {
+    /// A composer tray's thumbnail: a square of 64 points at zoom 1 that
+    /// the picture fills, so up to 128 points long for one twice as wide.
+    Chip,
     /// A face or a custom emoji: at most 40 points at zoom 1.
     Icon,
     /// A file tile or a small icon: at most 360 by 240 points at zoom 1.
@@ -107,10 +119,11 @@ const ZOOMED_MAX_SIDE: u32 = 4096;
 const MAX_PIXELS: u64 = 24_000_000;
 
 impl Fit {
-    /// The longest side, in pixels: for a tile and a card at zoom 1 on a
+    /// The longest side, in pixels: for a chip, a tile and a card at zoom 1 on a
     /// 2x screen, for the others at most.
     pub fn max_side(self) -> u32 {
         match self {
+            Fit::Chip => 256,
             Fit::Icon => 80,
             Fit::Tile => 768,
             Fit::Card => 1024,
@@ -122,7 +135,7 @@ impl Fit {
     /// The longest side to decode at for drawing in `window`: the
     /// lightbox's is the window's longest side in pixels, so a 1440 by
     /// 900 window at 2x decodes at 3,072 rather than 4,096 (about half
-    /// the memory). A tile and a card grow with the app's zoom and the
+    /// the memory). A chip, a tile and a card grow with the app's zoom and the
     /// screen's scale past the size that is sharp at 2x.
     fn side_in(self, window: &Window, cx: &App) -> u32 {
         // The spacing unit is 4 points at zoom 1.
@@ -135,13 +148,14 @@ impl Fit {
                 return full_side(points * window.scale_factor());
             }
             Fit::Inline => return self.max_side(),
+            Fit::Chip => 128.,
             Fit::Tile => 360.,
             Fit::Card => 480.,
         };
         self.scaled_side(points * zoom * window.scale_factor())
     }
 
-    /// A tile's or card's side when it is drawn `pixels` long.
+    /// A chip's, tile's or card's side when it is drawn `pixels` long.
     fn scaled_side(self, pixels: f32) -> u32 {
         (pixels.ceil() as u32)
             .div_ceil(FULL_STEP)
@@ -178,27 +192,51 @@ pub fn source(image: &Arc<Image>, fit: Fit) -> ImageSource {
     let key = (image.id, fit);
     STORE.with(|store| {
         let mut store = store.borrow_mut();
-        let entry = store.entries.entry(key).or_insert_with(|| Entry {
-            loader: ImageSource::Custom(Arc::new(move |window, cx| load(key, window, cx))),
-            image: Weak::new(),
-            state: State::Idle,
-            side: 0,
-            whole: false,
-            drawn_side: 0,
-            sharpening: false,
-            window: None,
-            touched: Instant::now(),
-            waiting: HashSet::new(),
-            views: HashSet::new(),
-        });
-        if entry.image.strong_count() == 0 {
-            entry.image = Arc::downgrade(image);
+        let entry = store.entry(key, || Origin::Image(Arc::downgrade(image)));
+        if matches!(&entry.origin, Origin::Image(image) if image.strong_count() == 0) {
+            entry.origin = Origin::Image(Arc::downgrade(image));
             if matches!(entry.state, State::Failed) {
                 entry.state = State::Idle;
             }
         }
         entry.loader.clone()
     })
+}
+
+/// [`source`] for a picture in a file on this computer: read when it
+/// decodes, so only its scaled pixels are kept. Not for SVGs.
+pub fn file_source(path: &Path, fit: Fit) -> ImageSource {
+    let mut id = DefaultHasher::new();
+    path.hash(&mut id);
+    let key = (id.finish(), fit);
+    STORE.with(|store| {
+        store
+            .borrow_mut()
+            .entry(key, || Origin::File(path.into()))
+            .loader
+            .clone()
+    })
+}
+
+/// Reads the picture in the file at `path` again when it is next drawn: it
+/// may have changed since it was last attached, or been unfinished then.
+pub fn file_attached(path: &Path) {
+    STORE.with(|store| {
+        let store = &mut *store.borrow_mut();
+        let attached =
+            |entry: &&mut Entry| matches!(&entry.origin, Origin::File(file) if **file == *path);
+        for entry in store.entries.values_mut().filter(attached) {
+            // One that is being decoded is new enough.
+            if matches!(entry.state, State::Decoding) {
+                continue;
+            }
+            if let State::Ready(_, bytes) = std::mem::replace(&mut entry.state, State::Idle) {
+                entry.side = 0;
+                entry.whole = false;
+                store.kept -= bytes;
+            }
+        }
+    });
 }
 
 /// How a picture's decode went, for a caller that says when it failed
@@ -249,18 +287,28 @@ pub fn hold(image: Arc<Image>, refetch: Refetch) -> Arc<Image> {
     if image.format == ImageFormat::Svg || image.bytes.is_empty() {
         return image;
     }
-    let handle = Arc::new(Image {
-        format: image.format,
-        bytes: Vec::new(),
-        id: image.id,
-    });
-    let woken = STORE.with(|store| {
+    let (handle, woken) = STORE.with(|store| {
         let mut store = store.borrow_mut();
+        // One handle for each picture, so its count says whether anyone
+        // may still draw it.
+        let handle = store
+            .refetch
+            .get(&image.id)
+            .and_then(|(handle, _)| handle.upgrade())
+            .unwrap_or_else(|| {
+                Arc::new(Image {
+                    format: image.format,
+                    bytes: Vec::new(),
+                    id: image.id,
+                })
+            });
         // A fallback that brought the very same bytes leaves nothing more
         // to try: the picture has failed for good.
         store.fell_back.remove(&image.id);
-        store.refetch.insert(image.id, refetch);
-        store.hold(image)
+        store
+            .refetch
+            .insert(image.id, (Arc::downgrade(&handle), refetch));
+        (handle, store.hold(image))
     });
     if let Some(woken) = woken {
         let _ = woken.try_send(());
@@ -294,8 +342,8 @@ struct Store {
     held: HashMap<u64, (Arc<Image>, Instant)>,
     /// Their size in bytes.
     held_size: usize,
-    /// How to ask for each held picture's bytes again.
-    refetch: HashMap<u64, Refetch>,
+    /// Each held picture's handle, and how to ask for its bytes again.
+    refetch: HashMap<u64, (Weak<Image>, Refetch)>,
     /// What to ask for instead when a picture will not decode.
     fallback: HashMap<u64, Refetch>,
     /// The picture each one is a better version of.
@@ -335,6 +383,23 @@ pub fn window_closed(window: WindowId, cx: &mut App) {
 }
 
 impl Store {
+    /// `key`'s entry, made from `origin` when it is new.
+    fn entry(&mut self, key: Key, origin: impl FnOnce() -> Origin) -> &mut Entry {
+        self.entries.entry(key).or_insert_with(|| Entry {
+            loader: ImageSource::Custom(Arc::new(move |window, cx| load(key, window, cx))),
+            origin: origin(),
+            state: State::Idle,
+            side: 0,
+            whole: false,
+            drawn_side: 0,
+            sharpening: false,
+            window: None,
+            touched: Instant::now(),
+            waiting: HashSet::new(),
+            views: HashSet::new(),
+        })
+    }
+
     /// Keeps `image`'s bytes, letting the least recently used go past
     /// [`ENCODED_BUDGET`]. Returns who waits for them.
     fn hold(&mut self, image: Arc<Image>) -> Option<async_channel::Sender<()>> {
@@ -362,15 +427,44 @@ impl Store {
         }
         // Handles nobody holds any more need no way back.
         if self.refetch.len() > 4 * self.held.len().max(256) {
+            self.refetch
+                .retain(|_, (handle, _)| handle.strong_count() > 0);
             let live: HashSet<u64> = self.entries.keys().map(|(id, _)| *id).collect();
-            let held = &self.held;
-            let wanted = |id: &u64| held.contains_key(id) || live.contains(id);
-            self.refetch.retain(|id, _| wanted(id));
+            let (held, refetch) = (&self.held, &self.refetch);
+            let wanted =
+                |id: &u64| held.contains_key(id) || live.contains(id) || refetch.contains_key(id);
             self.fallback.retain(|id, _| wanted(id));
             self.replaced.retain(|id, _| wanted(id));
             self.fell_back.retain(wanted);
         }
         self.awaited.remove(&id)
+    }
+
+    /// Lets go of encoded bytes not used for [`ENCODED_IDLE`] before `now`.
+    /// Those of a picture still decoded stay: Copy image wants them.
+    /// Returns whether others are left that will go later.
+    fn drop_idle_bytes(&mut self, now: Instant) -> bool {
+        let decoded: HashSet<u64> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| matches!(entry.state, State::Ready(..)))
+            .map(|((id, _), _)| *id)
+            .collect();
+        let mut waiting = false;
+        let size = &mut self.held_size;
+        self.held.retain(|id, (image, used)| {
+            if decoded.contains(id) {
+                return true;
+            }
+            let keep = now.saturating_duration_since(*used) < ENCODED_IDLE;
+            if keep {
+                waiting = true;
+            } else {
+                *size -= image.bytes.len();
+            }
+            keep
+        });
+        waiting
     }
 
     /// What to show while `key` decodes: the same picture at another fit,
@@ -403,17 +497,17 @@ impl Store {
     /// gone for good or already asked for.
     fn bytes_for(&mut self, key: Key) -> Option<Bytes> {
         let entry = self.entries.get(&key)?;
-        let own = entry
-            .image
-            .upgrade()
-            .filter(|image| !image.bytes.is_empty());
-        if let Some(image) = own.or_else(|| self.held_bytes(key.0)) {
-            return Some(Bytes::Decode(image));
+        let own = match entry.origin.encoded() {
+            Some(Encoded::Image(image)) if image.bytes.is_empty() => None,
+            own => own,
+        };
+        if let Some(encoded) = own.or_else(|| self.held_bytes(key.0).map(Encoded::Image)) {
+            return Some(Bytes::Decode(encoded));
         }
         if self.awaited.contains_key(&key.0) {
             return None;
         }
-        let refetch = self.refetch.get(&key.0).cloned()?;
+        let (_, refetch) = self.refetch.get(&key.0).cloned()?;
         let (woken, wake) = async_channel::bounded(1);
         self.awaited.insert(key.0, woken);
         Some(Bytes::Fetch(refetch, wake))
@@ -443,11 +537,43 @@ impl Store {
     }
 }
 
+/// Where a picture's encoded bytes come from.
+enum Origin {
+    /// An image, held by whoever showed the picture.
+    Image(Weak<Image>),
+    /// A file, read each time the picture decodes.
+    File(Arc<Path>),
+}
+
+/// A picture on its way to be decoded.
+enum Encoded {
+    Image(Arc<Image>),
+    File(Arc<Path>),
+}
+
+impl Origin {
+    /// `None` once nobody holds the image.
+    fn encoded(&self) -> Option<Encoded> {
+        match self {
+            Origin::Image(image) => image.upgrade().map(Encoded::Image),
+            Origin::File(path) => Some(Encoded::File(path.clone())),
+        }
+    }
+
+    /// Whether pixels let go now can come back. Not those of a file that was
+    /// moved or deleted after it was attached, as temporary ones are.
+    fn can_decode_again(&self) -> bool {
+        match self {
+            Origin::Image(_) => true,
+            Origin::File(path) => path.exists(),
+        }
+    }
+}
+
 struct Entry {
     /// The source views draw; it asks [`load`] each layout.
     loader: ImageSource,
-    /// The encoded bytes, held by whoever showed the picture.
-    image: Weak<Image>,
+    origin: Origin,
     state: State,
     /// The longest side the picture was last decoded for.
     side: u32,
@@ -516,7 +642,7 @@ fn load(
             }
             State::Idle => {}
         }
-        if entry.image.strong_count() == 0 {
+        if entry.origin.encoded().is_none() {
             entry.state = State::Failed;
             return None;
         }
@@ -536,7 +662,7 @@ fn load(
         // `shown` stays up while it decodes again at a larger side.
         Err((bytes, side, shown)) => {
             match bytes {
-                Bytes::Decode(image) => decode_in_background(key, image, side, cx),
+                Bytes::Decode(encoded) => decode_in_background(key, encoded, side, cx),
                 Bytes::Fetch(refetch, wake) => fetch(key.0, refetch, wake, cx),
             }
             shown
@@ -568,7 +694,7 @@ fn fetch(id: u64, refetch: Refetch, wake: async_channel::Receiver<()>, cx: &mut 
 
 /// Where a decode gets a picture's bytes.
 enum Bytes {
-    Decode(Arc<Image>),
+    Decode(Encoded),
     Fetch(Refetch, async_channel::Receiver<()>),
 }
 
@@ -643,11 +769,12 @@ fn fetched(id: u64, cx: &mut App) {
     }
 }
 
-fn decode_in_background(key: Key, image: Arc<Image>, side: u32, cx: &mut App) {
+fn decode_in_background(key: Key, encoded: Encoded, side: u32, cx: &mut App) {
     // In the browser "background" is the page's only thread: the browser's
     // own decoder, on a worker, keeps scrolling smooth.
     #[cfg(target_family = "wasm")]
-    if crate::browser_decode::handles(image.format)
+    if let Encoded::Image(image) = &encoded
+        && crate::browser_decode::handles(image.format)
         && let Some(answer) = crate::browser_decode::decode(&image.bytes, image.format, side)
     {
         cx.spawn(async move |cx| {
@@ -664,9 +791,12 @@ fn decode_in_background(key: Key, image: Arc<Image>, side: u32, cx: &mut App) {
         .detach();
         return;
     }
-    let decoding = cx
-        .background_executor()
-        .spawn(async move { decode(&image, side) });
+    let decoding = cx.background_executor().spawn(async move {
+        match encoded {
+            Encoded::Image(image) => decode(&image, side),
+            Encoded::File(path) => decode_file(&path, side),
+        }
+    });
     cx.spawn(async move |cx| {
         let decoded = decoding.await;
         cx.update(|cx| landed(key, decoded, side, cx));
@@ -839,7 +969,11 @@ fn evict(
     let floor = if store.pressed { 0 } else { LOW_WATER };
     let mut icon_bytes = store.icon_bytes();
     for (touched, key) in stale {
-        let idle = now.saturating_duration_since(touched) >= IDLE;
+        let Some(entry) = store.entries.get_mut(&key) else {
+            continue;
+        };
+        let idle =
+            now.saturating_duration_since(touched) >= IDLE && entry.origin.can_decode_again();
         let is_icon = key.1 == Fit::Icon;
         let goes = if is_icon {
             store.pressed || (idle && icon_bytes > ICON_BUDGET)
@@ -849,9 +983,6 @@ fn evict(
         if !goes {
             continue;
         }
-        let Some(entry) = store.entries.get_mut(&key) else {
-            continue;
-        };
         if let State::Ready(image, bytes) = std::mem::replace(&mut entry.state, State::Idle) {
             entry.side = 0;
             entry.whole = false;
@@ -864,7 +995,13 @@ fn evict(
         }
     }
     store.entries.retain(|_, entry| {
-        !(matches!(entry.state, State::Idle | State::Failed) && entry.image.strong_count() == 0)
+        let in_use = match (&entry.origin, &entry.loader) {
+            (Origin::Image(image), _) => image.strong_count() > 0,
+            // Nothing owns a file's picture but the sources handed out.
+            (Origin::File(_), ImageSource::Custom(loader)) => Arc::strong_count(loader) > 1,
+            _ => false,
+        };
+        in_use || !matches!(entry.state, State::Idle | State::Failed)
     });
     (dropped, evicted_views)
 }
@@ -884,16 +1021,18 @@ fn oldest_candidate(store: &Store) -> Option<Instant> {
                     .window
                     .and_then(|id| store.drawn.get(&id))
                     .is_none_or(|frame| entry.touched < *frame)
+                && entry.origin.can_decode_again()
         })
         .map(|(_, entry)| entry.touched)
         .min()
 }
 
-/// Sleep between checks only while some image could be off screen.
+/// Sleep between checks only while some image could be off screen, or
+/// encoded bytes wait to go.
 fn start_idling(cx: &mut App) {
     let start = STORE.with(|store| {
         let mut store = store.borrow_mut();
-        store.kept > 0 && !std::mem::replace(&mut store.idling, true)
+        (store.kept > 0 || store.held_size > 0) && !std::mem::replace(&mut store.idling, true)
     });
     if !start {
         return;
@@ -901,15 +1040,18 @@ fn start_idling(cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(IDLE_PASS).await;
-            let oldest = STORE.with(|store| {
+            let (oldest, idling) = STORE.with(|store| {
                 let mut store = store.borrow_mut();
+                let bytes_waiting = store.drop_idle_bytes(Instant::now());
                 let oldest = oldest_candidate(&store);
-                store.idling = oldest.is_some();
-                oldest
+                store.idling = oldest.is_some() || bytes_waiting;
+                (oldest, store.idling)
             });
-            let Some(oldest) = oldest else { break };
-            if oldest.elapsed() >= IDLE {
+            if oldest.is_some_and(|oldest| oldest.elapsed() >= IDLE) {
                 cx.update(start_pass);
+            }
+            if !idling {
+                break;
             }
         }
     })
@@ -949,11 +1091,30 @@ fn decode(image: &Image, max_side: u32) -> Result<RenderImage, String> {
         ImageFormat::Pnm => image::ImageFormat::Pnm,
         ImageFormat::Svg => return Err("SVGs are not decoded here".into()), // i18n-ignore: a log message
     };
+    decode_bytes(&image.bytes, format, max_side)
+}
+
+/// [`decode`] for a file, whose format its content says, not its name.
+fn decode_file(path: &Path, max_side: u32) -> Result<RenderImage, String> {
+    // Opening a named pipe can block for ever, so look first.
+    let file = std::fs::metadata(path).map_err(err)?;
+    if !file.is_file() || file.len() > MAX_FILE_BYTES {
+        return Err("not a file, or too large a one".into()); // i18n-ignore: a log message
+    }
+    let bytes = std::fs::read(path).map_err(err)?;
+    let format = image::guess_format(&bytes).map_err(err)?;
+    decode_bytes(&bytes, format, max_side)
+}
+
+fn decode_bytes(
+    bytes: &[u8],
+    format: image::ImageFormat,
+    max_side: u32,
+) -> Result<RenderImage, String> {
     let frames = if format == image::ImageFormat::Gif {
         // Every frame is kept, so zooming in does not grow them all.
         let max_side = max_side.min(Fit::Full.max_side());
-        let decoder =
-            image::codecs::gif::GifDecoder::new(Cursor::new(&image.bytes)).map_err(err)?;
+        let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).map_err(err)?;
         let frames: Vec<Frame> = decoder
             .into_frames()
             .filter_map(Result::ok)
@@ -969,7 +1130,7 @@ fn decode(image: &Image, max_side: u32) -> Result<RenderImage, String> {
         }
         frames
     } else {
-        let mut decoder = image::ImageReader::with_format(Cursor::new(&image.bytes), format)
+        let mut decoder = image::ImageReader::with_format(Cursor::new(bytes), format)
             .into_decoder()
             .map_err(err)?;
         let orientation = decoder.orientation().map_err(err)?;
@@ -1195,7 +1356,7 @@ mod tests {
             key,
             Entry {
                 loader: ImageSource::Render(Arc::new(RenderImage::new(Vec::new()))),
-                image: Arc::downgrade(image),
+                origin: Origin::Image(Arc::downgrade(image)),
                 state: State::Ready(Arc::new(RenderImage::new(Vec::new())), bytes),
                 side: 768,
                 whole: false,
@@ -1362,6 +1523,43 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_never_drawn_can_ask_for_bytes_let_go_when_idle() {
+        let again = || -> Refetch { std::rc::Rc::new(|| {}) };
+        let picture = |n: u32| {
+            let bytes = n.to_le_bytes().to_vec();
+            Arc::new(Image::from_bytes(ImageFormat::Png, bytes))
+        };
+        let first = hold(picture(0), again());
+        assert!(Arc::ptr_eq(&first, &hold(picture(0), again())));
+        STORE.with(|store| {
+            let mut store = store.borrow_mut();
+            let now = Instant::now();
+            let later = now + ENCODED_IDLE * 2;
+            assert!(store.drop_idle_bytes(now), "just used");
+            ready(&mut store, first.id, 1, now, &first);
+            assert!(!store.drop_idle_bytes(later), "nothing to wake up for");
+            assert!(store.held.contains_key(&first.id), "still decoded");
+            store.entries.clear();
+            store.drop_idle_bytes(later);
+            assert!(store.held.is_empty());
+            assert_eq!(store.held_size, 0);
+        });
+        // Many more come and go; only what a post still holds stays known.
+        for n in 1..=2000 {
+            hold(picture(n), again());
+            STORE.with(|store| {
+                let later = Instant::now() + ENCODED_IDLE;
+                store.borrow_mut().drop_idle_bytes(later);
+            });
+        }
+        STORE.with(|store| {
+            let store = store.borrow();
+            assert!(store.refetch.contains_key(&first.id));
+            assert!(store.refetch.len() <= 1025);
+        });
+    }
+
+    #[test]
     fn bytes_asked_for_again_wake_who_waits() {
         let mut store = Store::default();
         let image = png(2, 2);
@@ -1402,7 +1600,9 @@ mod tests {
     fn pictures_long_gone_leave_nothing_behind() {
         let mut store = Store::default();
         for id in 0..2000 {
-            store.refetch.insert(id, std::rc::Rc::new(|| {}));
+            store
+                .refetch
+                .insert(id, (Weak::new(), std::rc::Rc::new(|| {})));
             store.fallback.insert(id, std::rc::Rc::new(|| {}));
             store.replaced.insert(id, id + 1);
             store.fell_back.insert(id);
@@ -1424,6 +1624,47 @@ mod tests {
         let now = start + IDLE;
         evict(&mut store, now, now);
         assert!(store.entries.is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_file_on_this_computer_decodes_small_and_is_let_go(cx: &mut gpui_kit::TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        // The content says the format, whatever the name.
+        let path = folder.path().join("photo.jpg");
+        std::fs::write(&path, &png(1200, 900).bytes).unwrap();
+        let shown = file_source(&path, Fit::Chip);
+        let entries = || STORE.with(|store| store.borrow().entries.len());
+        let key = STORE.with(|store| *store.borrow().entries.keys().next().unwrap());
+
+        let picture = decode_file(&path, Fit::Chip.max_side());
+        cx.update(|cx| landed(key, picture, Fit::Chip.max_side(), cx));
+        assert_eq!(kept_bytes(), 256 * 192 * 4);
+
+        let let_go = || {
+            let later = Instant::now() + IDLE;
+            STORE.with(|store| evict(&mut store.borrow_mut(), later, later).0.len())
+        };
+        assert_eq!(let_go(), 1);
+        assert_eq!(kept_bytes(), 0);
+        assert_eq!(entries(), 1, "a view may still draw it");
+
+        let decode_again = |cx: &mut gpui_kit::TestAppContext| {
+            let picture = decode_file(&path, Fit::Chip.max_side());
+            cx.update(|cx| landed(key, picture, Fit::Chip.max_side(), cx));
+        };
+        decode_again(cx);
+        file_attached(&path);
+        assert_eq!(kept_bytes(), 0, "attached again, it is read again");
+
+        decode_again(cx);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(let_go(), 0, "it could not come back");
+        file_attached(&path);
+        drop(shown);
+        let_go();
+        assert_eq!(entries(), 0);
+
+        assert!(decode_file(folder.path(), 256).is_err(), "not a file");
     }
 
     #[test]

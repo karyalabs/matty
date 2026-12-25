@@ -349,7 +349,17 @@ pub fn set_channel_admin(channel_id: String, user_id: String, admin: bool) {
     });
 }
 
-/// Starts sending a thread's messages, and marks it read.
+/// Says which conversation the user looks at, so that what arrives there is
+/// read: a channel, or the thread that `root_id` starts in it. Both are empty
+/// when there is none, or the app is not on screen.
+#[frb(sync)]
+pub fn look_at(channel_id: String, root_id: String) {
+    if let Some(session) = session::current() {
+        session.look_at((!channel_id.is_empty()).then_some((channel_id, root_id)));
+    }
+}
+
+/// Starts sending a thread's messages.
 pub fn open_thread(root_id: String) {
     session().open_thread(root_id);
 }

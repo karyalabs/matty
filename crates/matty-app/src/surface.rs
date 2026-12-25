@@ -490,7 +490,7 @@ impl Surface {
         channel::register_copy_host(H::shown_post, cx);
         let composer = Self::composer(rows, window, cx);
         let menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
-        let picker = cx.new(|cx| EmojiPickerState::new(crate::emoji::categories(), window, cx));
+        let picker = cx.new(|cx| crate::emoji::new_picker(window, cx));
         let gifs = cx.new(|cx| ComposerGifs::new(window, cx));
         let file_rename = cx.new(|cx| FileRename::new(window, cx));
         let links_dialog = cx.new(|cx| links_dialog::LinksDialog::new(window, cx));
@@ -1699,7 +1699,12 @@ pub(crate) trait PostHost:
                 Some(editing) if edits => &editing.composer,
                 _ => &self.composer,
             };
-            composer.update(cx, |composer, cx| composer.focus(window, cx));
+            // Opened from the picked message, it goes back to the message.
+            if self.selection.is_some() && !edits {
+                window.focus(&self.list_focus, cx);
+            } else {
+                composer.update(cx, |composer, cx| composer.focus(window, cx));
+            }
             cx.notify();
         }
     }

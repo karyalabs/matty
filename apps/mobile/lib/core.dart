@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'accounts.dart';
+import 'pictures.dart';
 import 'src/rust/api/account.dart' as rust;
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/groups.dart' show GroupRow;
@@ -46,6 +47,10 @@ typedef Place = ({String channel, String root});
 /// The latest of everything Rust sent. It decides nothing: rows arrive ready
 /// to draw, and any screen that reads this is drawn again when they change.
 class MattyCore extends ChangeNotifier {
+  MattyCore({Pictures? pictures}) : _images = pictures ?? Pictures() {
+    places.addListener(_lookAt);
+  }
+
   Stage stage = .starting;
   final accounts = Accounts();
 
@@ -222,17 +227,34 @@ class MattyCore extends ChangeNotifier {
   /// Where links into Matty lead.
   final linked = StreamController<CoreEvent_Linked>.broadcast();
 
+  /// A screen is about to open, so nothing else does.
+  bool opening = false;
+
   /// How many screens show each channel or thread, by its id.
   final screens = <String, int>{};
 
   /// The same in the order they were opened. The last one is on top.
   final places = ValueNotifier(const <Place>[]);
 
+  /// Whether the app is on screen.
+  bool _visible = true;
+
+  set visible(bool now) {
+    _visible = now;
+    _lookAt();
+  }
+
+  /// Tells Rust which conversation the user looks at.
+  void _lookAt() {
+    final place = _visible ? places.value.lastOrNull : null;
+    rust.lookAt(channelId: place?.channel ?? '', rootId: place?.root ?? '');
+  }
+
   /// Channels that could not show the message asked for.
   final notShown = StreamController<String>.broadcast();
 
   /// Everyone to write to, once `loadPeople` has them.
-  List<PersonRow> people = const [];
+  List<PersonRow>? people;
 
   /// Conversations ready to open, and what to say about what went wrong.
   final opened = StreamController<ChannelRow>.broadcast();
@@ -250,7 +272,7 @@ class MattyCore extends ChangeNotifier {
   /// Pictures, as encoded images: by user id, by emoji name, by file id.
   final avatars = <String, Uint8List>{};
   final customEmoji = <String, Uint8List>{};
-  final _images = <String, Uint8List>{};
+  final Pictures _images;
   final _imagesAsked = <String>{};
 
   /// The files and addresses that gave no picture.
@@ -314,8 +336,17 @@ class MattyCore extends ChangeNotifier {
     await until(() => sections.isNotEmpty || loaded || needsMfa, const Duration(seconds: 2));
   }
 
+  /// Done once Rust has the workspace asked for last. It opens each on a thread
+  /// of its own, so of two at once either could end up the open one.
+  Future<void>? _opening;
+
   Future<void> _open(SavedAccount account) async {
     final (files, cache) = await appFolders();
+    // Another may be next in line by the time this one is.
+    for (Future<void>? before; before != _opening;) {
+      await (before = _opening);
+    }
+    if (_disposed) return;
     leaving.add(null);
     accounts.open = account.key;
     _unwatch(account);
@@ -329,8 +360,11 @@ class MattyCore extends ChangeNotifier {
         channelWords: account.words,
       ),
     );
+    // Not before Rust has closed the ones to watch.
+    await _opening;
+    if (_disposed) return;
     for (final other in accounts.all) {
-      if (other == account || other.expired || _watched.containsKey(other.key)) continue;
+      if (other.key == accounts.open || other.expired || _watched.containsKey(other.key)) continue;
       _watched[other.key] = rust
           .watchAccount(account: other.account, files: files.path, cache: cache.path)
           .listen((now) {
@@ -437,7 +471,16 @@ class MattyCore extends ChangeNotifier {
   void _listen(Stream<CoreEvent> events) {
     _events?.cancel();
     _forget();
-    _events = events.listen(_take);
+    final opened = Completer<void>();
+    _opening = opened.future;
+    void open() {
+      if (!opened.isCompleted) opened.complete();
+    }
+
+    _events = events.listen((event) {
+      open();
+      _take(event);
+    }, onDone: open);
     _show(.open);
   }
 
@@ -554,7 +597,7 @@ class MattyCore extends ChangeNotifier {
     drafts = const [];
     scheduled = const [];
     priorities.clear();
-    people = const [];
+    people = null;
     found = null;
     saved = null;
     rights = _everything;
@@ -573,9 +616,10 @@ class MattyCore extends ChangeNotifier {
     files.clear();
     inThread.clear();
     addable.clear();
-    for (final kept in [channels, threads, avatars, customEmoji, _images]) {
+    for (final kept in [channels, threads, avatars, customEmoji]) {
       kept.clear();
     }
+    _images.clear();
     olderReplies.clear();
     _imagesAsked.clear();
     noImage.clear();
@@ -639,6 +683,7 @@ class MattyCore extends ChangeNotifier {
   void _apply(CoreEvent event) {
     switch (event) {
       case CoreEvent_SignedOut():
+        if (event.expired) leaving.add(null);
         _forget();
         _leaving = false;
         if (event.expired) accounts.current?.expired = true;
@@ -657,7 +702,7 @@ class MattyCore extends ChangeNotifier {
         me = event.me;
         teams = event.teams;
         // Some servers only let people of one team write to each other.
-        if (teamId != event.teamId) people = const [];
+        if (teamId != event.teamId) people = null;
         teamId = event.teamId;
         sections = event.sections;
         messages = event.messages;
@@ -773,7 +818,7 @@ class MattyCore extends ChangeNotifier {
       case CoreEvent_Image(:final fileId, :final bytes?) when fileId.contains('://'):
         unawaited(_takeFromWeb(fileId, bytes));
       case CoreEvent_Image(:final fileId, :final bytes?):
-        _images[fileId] = bytes;
+        _keepImage(fileId, bytes);
       case CoreEvent_Upload():
         for (final file in _attached.values.expand((files) => files)) {
           if (file.id == event.id) file.state = event.state;
@@ -784,13 +829,16 @@ class MattyCore extends ChangeNotifier {
     }
   }
 
+  /// Those that go to make room are loaded again when they are looked at.
+  void _keepImage(String id, Uint8List bytes) => _imagesAsked.removeAll(_images.add(id, bytes));
+
   /// Keeps a picture from the web, unless opening it would take too much of the
   /// phone's memory. The server checks the pictures people upload.
   Future<void> _takeFromWeb(String url, Uint8List bytes) async {
     final fits = await fitsInMemory(bytes);
     if (_disposed) return;
     if (fits) {
-      _images[url] = bytes;
+      _keepImage(url, bytes);
     } else {
       noImage.add(url);
     }
@@ -904,6 +952,19 @@ class MattyCore extends ChangeNotifier {
     await done.future;
     timer.cancel();
     if (!_disposed) removeListener(check);
+  }
+
+  /// The same for what the server may refuse. Whether anything failed before it
+  /// was [ready].
+  Future<bool> refused(bool Function() ready, Duration limit) async {
+    var failed = false;
+    final hearing = failures.stream.listen((_) {
+      failed = true;
+      look();
+    });
+    await until(() => failed || ready(), limit);
+    unawaited(hearing.cancel());
+    return failed && !ready();
   }
 
   /// Has [until] check again.
@@ -1149,15 +1210,21 @@ class MattyCore extends ChangeNotifier {
   /// Where files the user opened are, by file id.
   final downloads = <String, Transfer>{};
 
+  /// Who asked for each last.
+  final _downloadFor = <String, Object>{};
+
   /// Fetches a file unless the phone has it, and gives its place. Null when it
-  /// could not be had.
+  /// could not be had, or was asked for again meanwhile: only the last tap
+  /// opens it.
   Future<String?> download(String fileId, String name) async {
+    final asked = _downloadFor[fileId] = Object();
     if (downloads[fileId] is! Transfer_Done && downloads[fileId] is! Transfer_Moving) {
       downloads[fileId] = const .moving(progress: 0);
       notifyListeners();
       await rust.download(fileId: fileId, name: name);
     }
     await until(() => downloads[fileId] is! Transfer_Moving, const Duration(hours: 1));
+    if (_downloadFor[fileId] != asked) return null;
     switch (downloads[fileId]) {
       case Transfer_Done(:final result):
         return result;
@@ -1224,17 +1291,22 @@ class Attachment({
   };
 }
 
-/// Hands [MattyCore] to every screen below it: `Core.of(context)`.
-class const Core({super.key, required MattyCore core, required super.child})
-    extends InheritedNotifier<MattyCore> {
-  this : super(notifier: core);
+/// Hands [MattyCore] to every screen below it: `Core.of(context)`. Those that
+/// are not [shown] are drawn again once they are.
+class const Core({
+  super.key,
+  required final MattyCore core,
+  final bool shown = true,
+  required super.child,
+}) extends InheritedNotifier<MattyCore> {
+  this : super(notifier: shown ? core : null);
 
   static MattyCore of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<Core>()!.notifier!;
+      context.dependOnInheritedWidgetOfExactType<Core>()!.core;
 
   /// The same, for code that runs once and need not hear of changes.
   static MattyCore read(BuildContext context) =>
-      context.getInheritedWidgetOfExactType<Core>()!.notifier!;
+      context.getInheritedWidgetOfExactType<Core>()!.core;
 }
 
 /// For a screen whose text is meant for the account that is open when it opens.

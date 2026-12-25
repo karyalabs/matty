@@ -1410,8 +1410,11 @@ impl PostHost for RightPaneView {
         if rows == 0 {
             return;
         }
-        self.selection = Some(if rows > THREAD_HEAD { rows - 1 } else { 0 });
+        let newest = if rows > THREAD_HEAD { rows - 1 } else { 0 };
+        self.selection = Some(newest);
         window.focus(&self.list_focus, cx);
+        self.list
+            .update(cx, |list, cx| list.scroll_to_item(newest, cx));
         self.notify_posts(cx);
     }
 
@@ -7495,12 +7498,15 @@ impl Render for RightPaneView {
             ))
             .key_context(actions::RIGHT_PANE)
             .track_focus(&self.focus)
-            // Escape closes find in the thread before the pane.
+            // Escape closes find in the thread, or leaves a picked reply for
+            // the reply box, before it closes the pane.
             .on_action(cx.listener(|this, _: &CloseRightPane, window, cx| {
                 if this.picking.is_some() {
                     this.stop_picking(window, cx);
                 } else if this.find.is_some() {
                     this.close_find(window, cx);
+                } else if this.selection.is_some() && this.list_focus.is_focused(window) {
+                    this.select_row(None, window, cx);
                 } else {
                     cx.emit(RightPaneEvent::Close)
                 }
@@ -8830,6 +8836,9 @@ mod tests {
     fn a_thread_post_can_be_reacted_to_from_its_hover_toolbar(cx: &mut TestAppContext) {
         let (view, _, cx) = pane(cx);
         show(&view, thread(0..2, false, false), cx);
+        let listed =
+            |pane: &RightPaneView, cx: &gpui_kit::App| pane.picker.read(cx).visible_count();
+        assert_eq!(view.read_with(cx, listed), 0, "filled as it opens");
         let row = cx.debug_bounds("thread.r1").expect("the reply is drawn");
         cx.simulate_mouse_move(row.center(), None, Default::default());
         draw(cx);
@@ -8838,6 +8847,7 @@ mod tests {
             .expect("hovering shows the add-reaction button");
         cx.simulate_click(react.center(), Default::default());
         assert!(view.read_with(cx, |pane, _| pane.picker_open));
+        assert!(view.read_with(cx, listed) > 1_000, "every emoji");
     }
 
     /// The thread's avatar and name open the author's profile card, as in

@@ -438,7 +438,9 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
     );
     let (me, capabilities, preferences, teams) = match account {
         Ok(account) => account,
-        Err(matty_api::ApiError::Server { status: 401, .. }) => {
+        // A refusal with no id comes from a proxy in front of the server, which
+        // cannot end a session.
+        Err(ref error @ ApiError::Server { status: 401, .. }) if error.id().is_some() => {
             let _ = results.send(Loaded::Expired);
             return;
         }

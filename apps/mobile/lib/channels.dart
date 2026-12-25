@@ -15,17 +15,18 @@ import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
 import 'src/rust/api/search.dart';
 
-/// How long a list may take before its screen opens without it.
-const _patience = Duration(milliseconds: 400);
-
 /// Opens the list of the team's channels, once they are there or it takes too long.
 Future<void> openBrowse(BuildContext context) async {
   final core = Core.read(context);
-  core.directory = null;
-  unawaited(rust.browseChannels());
-  await core.until(() => core.directory != null, _patience);
-  if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const BrowseScreen()));
+  await openList(
+    context,
+    load: () {
+      core.directory = null;
+      rust.browseChannels();
+    },
+    ready: () => core.directory != null,
+    builder: (_) => const BrowseScreen(),
+  );
 }
 
 /// The team's channels, to join or open. [openBrowse] opens it.
@@ -155,6 +156,7 @@ class const _OpenChannelTile(
     return MergeSemantics(
       child: Semantics(
         button: true,
+        value: channel.kind == .private ? 'Private' : null,
         child: InkWell(
           onTap: joining ? null : onTap,
           child: Container(
@@ -632,10 +634,12 @@ class _EditChannelScreenState extends State<EditChannelScreen> with ForAccount {
 
 Future<void> _openMembers(BuildContext context, ChannelRow channel) async {
   final core = Core.read(context);
-  unawaited(rust.loadMembers(channelId: channel.id));
-  await core.until(() => core.members.containsKey(channel.id), _patience);
-  if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => MembersScreen(channel)));
+  await openList(
+    context,
+    load: () => rust.loadMembers(channelId: channel.id),
+    ready: () => core.members.containsKey(channel.id),
+    builder: (_) => MembersScreen(channel),
+  );
 }
 
 /// Everyone in a channel.
@@ -649,13 +653,14 @@ class _MembersScreenState extends State<MembersScreen> with Waits {
 
   Future<void> _add() async {
     final core = Core.read(context);
-    core.addable.remove(widget.channel.id);
-    unawaited(rust.findAddable(channelId: widget.channel.id));
-    await core.until(() => core.addable.containsKey(widget.channel.id), _patience);
-    if (!mounted) return;
-    await Navigator.push(
+    await openList(
       context,
-      MaterialPageRoute<void>(builder: (_) => AddPeopleScreen(widget.channel)),
+      load: () {
+        core.addable.remove(widget.channel.id);
+        rust.findAddable(channelId: widget.channel.id);
+      },
+      ready: () => core.addable.containsKey(widget.channel.id),
+      builder: (_) => AddPeopleScreen(widget.channel),
     );
   }
 
@@ -723,10 +728,25 @@ class const AddPeopleScreen(final ChannelRow channel, {super.key}) extends State
 class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits {
   final _chosen = <String>{};
   String _filter = '';
+  bool _adding = false;
 
-  void _add() {
-    rust.addMembers(channelId: widget.channel.id, userIds: _chosen.toList());
-    Navigator.pop(context);
+  Future<void> _add() async {
+    final core = Core.read(context);
+    final channel = widget.channel;
+    final ids = _chosen.toList();
+    final count = core.latest(channel).members + ids.length;
+    // The list of a very large channel stops short, but the count does not.
+    bool there() =>
+        core.latest(channel).members >= count ||
+        {...?core.members[channel.id]?.map((person) => person.id)}.containsAll(ids);
+    // What was wrong the last time.
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    unawaited(rust.addMembers(channelId: channel.id, userIds: ids));
+    setState(() => _adding = true);
+    await core.refused(() => !mounted || there(), const Duration(seconds: 30));
+    if (!mounted) return;
+    if (there()) return Navigator.pop(context);
+    setState(() => _adding = false);
   }
 
   @override
@@ -737,7 +757,7 @@ class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits {
       actions: [
         BarButton(
           _chosen.isEmpty ? 'Add' : 'Add ${_chosen.length}',
-          onPressed: _chosen.isEmpty ? null : _add,
+          onPressed: _adding || _chosen.isEmpty ? null : _add,
         ),
       ],
     ),
@@ -819,6 +839,7 @@ class const PersonTile(
     final colors = ColorScheme.of(context);
     return Semantics(
       checked: chosen,
+      value: presenceWord(presence),
       child: ListTile(
         minTileHeight: 60,
         leading: PresenceAvatar(userId: id, name: name, presence: presence, size: 40),

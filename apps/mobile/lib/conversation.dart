@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:flutter/rendering.dart' show CustomSemanticsAction, RenderSliver;
+import 'package:flutter/rendering.dart'
+    show CustomSemanticsAction, RenderSliver, RenderViewportBase, SliverMultiBoxAdaptorParentData;
+import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -24,8 +26,6 @@ import 'src/rust/api/suggestions.dart' show Question, askBeforeSending;
 import 'suggestions.dart';
 import 'transitions.dart';
 
-bool _opening = false;
-
 /// Opens a channel, or the thread [rootId] starts. Its messages come from the
 /// phone in a few milliseconds, so it waits for them: the screen slides in
 /// whole and nothing on it moves afterwards. What the phone does not have
@@ -41,13 +41,13 @@ Future<void> openConversation(
   bool replace = false,
   Future<bool> Function()? ready,
 }) async {
-  if (_opening) return;
-  _opening = true;
+  final core = Core.read(context);
+  if (core.opening) return;
+  core.opening = true;
   // Reading a channel can move the row that was tapped to another section, so
   // what goes on is up to the screen, not the row.
   final from = ModalRoute.of(context);
   if (from != null) context = Navigator.of(context).context;
-  final core = Core.read(context);
   final workspace = core.workspace;
   // Another account can open meanwhile, and this channel is not there.
   bool goesOn() => context.mounted && (from?.isActive ?? true) && core.workspace == workspace;
@@ -83,7 +83,7 @@ Future<void> openConversation(
       if (!there()) {
         // Its thread is the one place that can still show it.
         _close(core, channel, '');
-        _opening = false;
+        core.opening = false;
         if (goesOn() && context.mounted) {
           final rootId = core.inThread[showing] ?? showing;
           await openConversation(context, channel, rootId: rootId, replace: replace);
@@ -129,7 +129,7 @@ Future<void> openConversation(
       ]).timeout(const Duration(milliseconds: 100), onTimeout: () => const []);
     }
   } finally {
-    _opening = false;
+    core.opening = false;
   }
   if (!goesOn() || !(await ready?.call() ?? true) || !goesOn() || !context.mounted) {
     return _close(core, channel, rootId);
@@ -155,6 +155,7 @@ void _close(MattyCore core, ChannelRow channel, String rootId) {
     rust.closeChannel(channelId: channel.id);
   } else {
     core.threads.remove(rootId);
+    core.notLoaded.remove(rootId);
     rust.closeThread(rootId: rootId);
   }
 }
@@ -179,14 +180,23 @@ class _ConversationState extends State<Conversation> with ForAccount {
 
   bool get _isThread => widget.rootId.isNotEmpty;
 
+  /// The messages stop short of the newest.
+  bool get _away => !_isThread && _core.away.contains(widget.channel.id);
+
   /// The message the list keeps in its place while more come on both sides of
   /// it. Without one the list keeps to the newest.
   late String? _center = _isThread || widget.showing.isEmpty ? null : widget.showing;
 
   /// How far up the screen that message is, from 0 to 1.
   double _anchor = .5;
-  final _older = GlobalKey();
-  final _newer = GlobalKey();
+  var _older = GlobalKey();
+  var _newer = GlobalKey();
+  final _list = GlobalKey();
+
+  /// The message at the bottom of the screen and how far up it is, while the
+  /// list is laid out with others than before.
+  (String, double)? _kept;
+
   String? _askedAfter;
   late String _lit = widget.showing;
 
@@ -233,6 +243,10 @@ class _ConversationState extends State<Conversation> with ForAccount {
   final _composer = GlobalKey<_ComposerState>();
   late final Commands _commands;
   late final Suggestions _suggestions;
+
+  /// The last page asked for did not come. Scrolling asks for it again.
+  bool _pageFailed = false;
+  late final StreamSubscription<String> _pageFailures;
 
   List<PostRow>? _posts;
 
@@ -283,24 +297,56 @@ class _ConversationState extends State<Conversation> with ForAccount {
     _failures = _core.failures.stream.listen((_) {
       if (_saving) setState(() => _saving = false);
     });
+    _pageFailures = _core.notShown.stream.listen((id) => _pageFailed |= id == widget.channel.id);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     Core.of(context);
+    final before = _posts;
     _look();
+    if (before != null && !identical(before, _posts)) _keepPlace();
     if (_hasBookmarks == null || _center == null) {
       _hasBookmarks =
           !_isThread && (_core.about[widget.channel.id]?.bookmarks.rows.isNotEmpty ?? false);
     }
-    final posts = _posts ?? const [];
+    final posts = _posts ?? const <PostRow>[];
     _shown |= posts.isNotEmpty;
+    _tell(posts);
     _placeScheduled(posts);
     if (_editing case final old?) {
       final now = posts.where((post) => post.id == old.id).firstOrNull;
       if (now == null || _saving && now.source != old.source) _stopEditing();
     }
+  }
+
+  /// When the last message a screen reader need not say was written. Those that
+  /// were here when this opened are read from the list.
+  int? _heard;
+  String? _toSay;
+  Timer? _saying;
+
+  /// Has a screen reader say a new message by someone else. Of many at once it
+  /// says the last.
+  void _tell(List<PostRow> posts) {
+    final onScreen = ModalRoute.isCurrentOf(context) ?? true;
+    if (!_isThread && _core.away.contains(widget.channel.id)) return;
+    if (_posts == null) return;
+    final post = posts.where((post) => !post.mine).lastOrNull;
+    final heard = _heard;
+    if (heard == null) _heard = posts.lastOrNull?.createdAt ?? 0;
+    if (heard == null || post == null || post.createdAt <= heard) return;
+    _heard = post.createdAt;
+    if (!onScreen || !MediaQuery.supportsAnnounceOf(context)) return;
+    _toSay = '${post.author}: ${post.source.isEmpty ? 'New message' : post.source}';
+    if (_saying?.isActive ?? false) return;
+    final view = View.of(context);
+    final direction = Directionality.of(context);
+    _saying = Timer(
+      const Duration(seconds: 1),
+      () => SemanticsService.sendAnnouncement(view, _toSay!, direction),
+    );
   }
 
   /// Another box takes the place of the one there is.
@@ -329,7 +375,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
     if (_composer.currentState?.clear(line) ?? false) {
       _core.saveDraft(widget.channel.id, widget.rootId, '');
     }
-    if (_center != null) unawaited(_toNewest());
+    unawaited(_toNewest());
     if (goto.isNotEmpty && (ModalRoute.isCurrentOf(context) ?? false)) {
       unawaited(followLink(context, goto, disguise: null));
     }
@@ -367,7 +413,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
     if (!sent) return false;
     if (!_isThread) _core.prioritize(widget.channel.id, null);
     _core.saveDraft(widget.channel.id, widget.rootId, '');
-    if (_center != null) unawaited(_toNewest());
+    unawaited(_toNewest());
     return true;
   }
 
@@ -416,11 +462,90 @@ class _ConversationState extends State<Conversation> with ForAccount {
   @override
   void dispose() {
     _failures.cancel();
+    _pageFailures.cancel();
+    _saying?.cancel();
     _commands.dispose();
     _suggestions.dispose();
     _core.places.value = [..._core.places.value]..remove(_place);
     _close(_core, widget.channel, widget.rootId);
     super.dispose();
+  }
+
+  RenderViewportBase? _view() {
+    RenderViewportBase? found;
+    void visit(RenderObject child) =>
+        child is RenderViewportBase ? found ??= child : child.visitChildren(visit);
+    _list.currentContext?.findRenderObject()?.visitChildren(visit);
+    return found;
+  }
+
+  /// Keeps what the user reads where it is, now that there are other messages.
+  void _keepPlace() {
+    final posts = _posts ?? const [];
+    if (posts.any((post) => post.id == _center)) return;
+    final view = _view();
+    if (view == null) return;
+    final pixels = view.offset.pixels;
+    if (_center == null && !_away && pixels < 1) return;
+    final rows = _rows();
+    final indexes = {for (final (at, post) in posts.indexed) post.id: posts.length - 1 - at};
+    // The lowest one with its lower edge on screen, or the one that fills it.
+    double bottom(RenderBox row) =>
+        view.size.height - row.localToGlobal(Offset(0, row.size.height), ancestor: view).dy;
+    final left = [
+      for (final row in rows)
+        if (indexes.containsKey(row.id)) (row, bottom(row.box)),
+    ]..sort((a, b) => a.$2.compareTo(b.$2));
+    final (row, up) =
+        left.where((row) => row.$2 >= 0).firstOrNull ?? left.lastOrNull ?? (null, 0.0);
+    if (_center == null && !_away) {
+      if (row == null) return;
+      // The list only knows where a row went when it had one there before.
+      if (rows.any((other) => other.index == indexes[row.id])) {
+        _kept = (row.id, row.inList - pixels);
+        WidgetsBinding.instance.addPostFrameCallback((_) => _kept = null);
+        return;
+      }
+    }
+    _center = row?.id ?? (_away ? posts.lastOrNull?.id : null);
+    _anchor = (up / view.size.height).clamp(0, 1);
+    // A list of its own, as places are counted from the message in the middle.
+    _older = GlobalKey();
+    _newer = GlobalKey();
+  }
+
+  /// Where the list has to be for the message in [_kept] to stay.
+  double? _keptPlace() {
+    final (id, above) = _kept ?? ('', 0);
+    if (id.isEmpty) return null;
+    final row = _rows().where((row) => row.id == id).firstOrNull;
+    return row == null ? null : row.inList - above;
+  }
+
+  /// The rows there are now, and how far up its list each one is.
+  List<({String id, int index, double inList, RenderBox box})> _rows() {
+    final rows = <({String id, int index, double inList, RenderBox box})>[];
+    void visit(Element element) {
+      if (element.widget.key case ValueKey<String>(value: final id)) {
+        final box = element.renderObject! as RenderBox;
+        RenderObject? child = box;
+        while (child != null && child.parentData is! SliverMultiBoxAdaptorParentData) {
+          child = child.parent;
+        }
+        if (child?.parentData case SliverMultiBoxAdaptorParentData(
+          :final index?,
+          layoutOffset: final inList?,
+          keptAlive: false,
+        )) {
+          rows.add((id: id, index: index, inList: inList, box: box));
+        }
+      } else {
+        element.visitChildren(visit);
+      }
+    }
+
+    (_list.currentContext as Element?)?.visitChildren(visit);
+    return rows;
   }
 
   /// Moves the message in the middle up or down when there is not enough on one
@@ -434,7 +559,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
     final below = newer!.geometry!.scrollExtent / height;
     final above = older.geometry!.scrollExtent / height;
     setState(() {
-      if (below < _anchor && !_core.away.contains(widget.channel.id)) {
+      if (below < _anchor && !_away) {
         _center = null;
       } else if (above < 1 - _anchor) {
         _anchor = 1 - above;
@@ -443,15 +568,19 @@ class _ConversationState extends State<Conversation> with ForAccount {
   }
 
   Future<void> _toNewest() async {
-    if (_core.away.contains(widget.channel.id)) {
+    if (_away) {
       rust.showNewest(channelId: widget.channel.id);
-      await _core.until(() => !_core.away.contains(widget.channel.id), const Duration(seconds: 1));
+      await _core.until(() => !_away, const Duration(seconds: 1));
     }
-    if (mounted) setState(() => _center = null);
+    if (!mounted || _center == null && (_view()?.offset.pixels ?? 0) < 1) return;
+    setState(() {
+      _center = null;
+      _older = GlobalKey();
+    });
   }
 
   void _loadNewer(PostRow newest) {
-    if (_askedAfter == newest.id || !_core.away.contains(widget.channel.id)) return;
+    if (_covered || _askedAfter == newest.id || !_away) return;
     _askedAfter = newest.id;
     rust.loadNewer(channelId: widget.channel.id);
   }
@@ -460,6 +589,17 @@ class _ConversationState extends State<Conversation> with ForAccount {
     if (_isThread || _askedBefore == oldest.id) return;
     _askedBefore = oldest.id;
     rust.loadOlder(channelId: widget.channel.id);
+  }
+
+  /// Not when the list only comes to rest, so that it never asks on its own.
+  bool _onScroll(ScrollStartNotification start) {
+    if (_pageFailed && start.dragDetails != null) {
+      setState(() {
+        _pageFailed = false;
+        _askedBefore = _askedAfter = null;
+      });
+    }
+    return false;
   }
 
   @override
@@ -539,34 +679,47 @@ class _ConversationState extends State<Conversation> with ForAccount {
                   children: [
                     if (_hasBookmarks!) BookmarksBar(channel.id),
                     Expanded(
-                      child: deleted
-                          ? const EmptyNote('This thread was deleted.')
-                          : _posts == null
-                          ? core.notLoaded.contains(channel.id)
-                                ? const EmptyNote(
-                                    'This could not be loaded. Go back and try again.',
-                                  )
-                                : const Center(child: CircularProgressIndicator.adaptive())
-                          : posts.isEmpty
-                          ? const EmptyNote('No messages yet.')
-                          : center >= 0
-                          ? _around(posts, center)
-                          : Align(
-                              alignment: _isThread ? .topCenter : .bottomCenter,
-                              // Reversed, so it opens at the newest message and stays there.
-                              child: ListView.builder(
-                                reverse: true,
-                                shrinkWrap: true,
-                                keyboardDismissBehavior: .onDrag,
-                                padding: const .symmetric(vertical: 8),
-                                itemCount: posts.length,
-                                itemBuilder: (context, index) {
-                                  final at = posts.length - 1 - index;
-                                  if (at == 0) _loadOlder(posts.first);
-                                  return _row(posts, at);
-                                },
+                      child: NotificationListener(
+                        key: _list,
+                        onNotification: _onScroll,
+                        child: deleted
+                            ? const EmptyNote('This thread was deleted.')
+                            : _posts == null
+                            ? core.notLoaded.contains(_isThread ? widget.rootId : channel.id)
+                                  ? const EmptyNote(
+                                      'This could not be loaded. Go back and try again.',
+                                    )
+                                  : const Center(child: CircularProgressIndicator.adaptive())
+                            : posts.isEmpty
+                            ? const EmptyNote('No messages yet.')
+                            : center >= 0
+                            ? _around(posts, center)
+                            : Align(
+                                alignment: _isThread ? .topCenter : .bottomCenter,
+                                // Reversed, so it opens at the newest message and stays there.
+                                child: ListView.builder(
+                                  key: ObjectKey(_older),
+                                  reverse: true,
+                                  shrinkWrap: true,
+                                  physics: _KeepsPlace(
+                                    _keptPlace,
+                                    parent: const AlwaysScrollableScrollPhysics(),
+                                  ),
+                                  keyboardDismissBehavior: .onDrag,
+                                  padding: const .symmetric(vertical: 8),
+                                  itemCount: posts.length,
+                                  // A row keeps its state when a newer one moves it up.
+                                  findChildIndexCallback: (key) {
+                                    final at = posts.indexWhere((post) => ValueKey(post.id) == key);
+                                    return at < 0 ? null : posts.length - 1 - at;
+                                  },
+                                  itemBuilder: (context, index) {
+                                    final at = posts.length - 1 - index;
+                                    return _row(posts, at);
+                                  },
+                                ),
                               ),
-                            ),
+                      ),
                     ),
                     const OfflineNote(),
                     if (_showsScheduled ?? false)
@@ -651,12 +804,13 @@ class _ConversationState extends State<Conversation> with ForAccount {
       NotificationListener<ScrollEndNotification>(
         onNotification: (end) {
           // At the newest, so it keeps to them again. It looks the same.
-          if (end.metrics.extentBefore < 1 && !_core.away.contains(widget.channel.id)) {
+          if (end.depth == 0 && end.metrics.extentBefore < 1 && !_away) {
             setState(() => _center = null);
           }
           return false;
         },
         child: CustomScrollView(
+          key: ObjectKey(_older),
           reverse: true,
           center: _older,
           anchor: _anchor,
@@ -669,7 +823,6 @@ class _ConversationState extends State<Conversation> with ForAccount {
                 itemCount: posts.length - 1 - center,
                 itemBuilder: (context, index) {
                   final at = center + 1 + index;
-                  if (at == posts.length - 1) _loadNewer(posts.last);
                   return _row(posts, at);
                 },
               ),
@@ -680,7 +833,6 @@ class _ConversationState extends State<Conversation> with ForAccount {
               sliver: SliverList.builder(
                 itemCount: center + 1,
                 itemBuilder: (context, index) {
-                  if (index == center) _loadOlder(posts.first);
                   return _row(posts, center - index);
                 },
               ),
@@ -688,25 +840,28 @@ class _ConversationState extends State<Conversation> with ForAccount {
           ],
         ),
       ),
-      Padding(
-        padding: const .all(8),
-        child: IconButton.outlined(
-          tooltip: 'Newest messages',
-          onPressed: _toNewest,
-          style: IconButton.styleFrom(
-            backgroundColor: ColorScheme.of(context).surface,
-            foregroundColor: ColorScheme.of(context).primary,
-            side: BorderSide(color: ColorScheme.of(context).outlineVariant),
-            fixedSize: const Size.square(44),
+      if (_away || widget.showing.isNotEmpty)
+        Padding(
+          padding: const .all(8),
+          child: IconButton.outlined(
+            tooltip: 'Newest messages',
+            onPressed: _toNewest,
+            style: IconButton.styleFrom(
+              backgroundColor: ColorScheme.of(context).surface,
+              foregroundColor: ColorScheme.of(context).primary,
+              side: BorderSide(color: ColorScheme.of(context).outlineVariant),
+              fixedSize: const Size.square(44),
+            ),
+            icon: const Icon(LucideIcons.arrowDown, size: 20),
           ),
-          icon: const Icon(LucideIcons.arrowDown, size: 20),
         ),
-      ),
     ],
   );
 
   /// A message under whatever line belongs above it.
   Widget _row(List<PostRow> posts, int at) {
+    if (at == 0) _loadOlder(posts.first);
+    if (at == posts.length - 1) _loadNewer(posts.last);
     final post = posts[at];
     final moment = Moment(post.createdAt);
     final newDay = at == 0 || !moment.sameDay(Moment(posts[at - 1].createdAt));
@@ -765,6 +920,29 @@ class _ConversationState extends State<Conversation> with ForAccount {
       ],
     );
   }
+}
+
+/// Scrolls to where [_place] says when what is in the list changed, before
+/// anyone sees it.
+class const _KeepsPlace(final double? Function() _place, {super.parent}) extends ScrollPhysics {
+  @override
+  _KeepsPlace applyTo(ScrollPhysics? ancestor) =>
+      _KeepsPlace(_place, parent: buildParent(ancestor));
+
+  @override
+  double adjustPositionForNewDimensions({
+    required ScrollMetrics oldPosition,
+    required ScrollMetrics newPosition,
+    required bool isScrolling,
+    required double velocity,
+  }) =>
+      _place()?.clamp(newPosition.minScrollExtent, newPosition.maxScrollExtent) ??
+      super.adjustPositionForNewDimensions(
+        oldPosition: oldPosition,
+        newPosition: newPosition,
+        isScrolling: isScrolling,
+        velocity: velocity,
+      );
 }
 
 /// In place of the box to write in, where the user may not write.

@@ -304,7 +304,15 @@ Future<void> setChannelAdmin({
   admin: admin,
 );
 
-/// Starts sending a thread's messages, and marks it read.
+/// Says which conversation the user looks at, so that what arrives there is
+/// read: a channel, or the thread that `root_id` starts in it. Both are empty
+/// when there is none, or the app is not on screen.
+void lookAt({required String channelId, required String rootId}) => RustLib
+    .instance
+    .api
+    .crateApiActionsLookAt(channelId: channelId, rootId: rootId);
+
+/// Starts sending a thread's messages.
 Future<void> openThread({required String rootId}) =>
     RustLib.instance.api.crateApiActionsOpenThread(rootId: rootId);
 

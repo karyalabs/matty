@@ -299,7 +299,7 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
           presence: me.presence,
           admin: false,
         ),
-      for (final person in others)
+      for (final person in others ?? const <PersonRow>[])
         if (!known.contains(person.id)) person,
     ].where((person) => person.matches(_filter)).toList();
     return Screen(

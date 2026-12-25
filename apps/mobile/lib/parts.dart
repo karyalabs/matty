@@ -392,14 +392,21 @@ String listedName(ChannelRow channel) =>
 String initials(String name) =>
     name.split(' ').where((word) => word.isNotEmpty).take(2).map((w) => w.characters.first).join();
 
+/// A count of mentions, for a screen reader.
+String mentionWords(int count) => count == 1 ? '1 mention' : '$count mentions';
+
 /// How many messages mention the user.
 class const MentionBadge(final int count, {super.key}) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => Badge.count(
-    count: count,
-    largeSize: 20,
-    padding: const .symmetric(horizontal: 6),
-    textStyle: const TextStyle(fontSize: 13, fontWeight: .w600),
+  Widget build(BuildContext context) => Semantics(
+    label: mentionWords(count),
+    excludeSemantics: true,
+    child: Badge.count(
+      count: count,
+      largeSize: 20,
+      padding: const .symmetric(horizontal: 6),
+      textStyle: const TextStyle(fontSize: 13, fontWeight: .w600),
+    ),
   );
 }
 
@@ -458,6 +465,8 @@ class const SheetAction(
   super.key,
   required final VoidCallback onTap,
   final Widget? trailing,
+
+  /// Something in it is unread.
   final bool strong = false,
   final bool danger = false,
 }) extends StatelessWidget {
@@ -470,6 +479,7 @@ class const SheetAction(
       leading: Icon(icon, size: 22, color: danger ? colors.error : colors.onSurfaceVariant),
       title: Text(
         label,
+        semanticsLabel: strong ? 'Unread, $label' : null,
         style: TextTheme.of(context).bodyLarge!
             .copyWith(color: danger ? colors.error : null, fontWeight: strong ? .w600 : null),
       ),
@@ -808,6 +818,38 @@ Future<bool> confirm(
     ) ??
     false;
 
+/// Asks for a list and opens its screen once it is [ready], or takes too long,
+/// or could not be loaded. [Waits] tells the last two apart. A second tap
+/// meanwhile does nothing.
+Future<void> openList(
+  BuildContext context, {
+  required VoidCallback load,
+  required bool Function() ready,
+  required WidgetBuilder builder,
+}) async {
+  final core = Core.read(context);
+  if (core.opening) return;
+  core.opening = true;
+  final bool failed;
+  try {
+    load();
+    failed = await core.refused(ready, const Duration(milliseconds: 400));
+  } finally {
+    core.opening = false;
+  }
+  if (!context.mounted) return;
+  await Navigator.push(
+    context,
+    MaterialPageRoute<void>(
+      settings: RouteSettings(arguments: _Opened(failed)),
+      builder: builder,
+    ),
+  );
+}
+
+/// How [openList] opened a screen.
+class const _Opened(final bool failed);
+
 /// What the server could not do shows at the bottom. A screen that waits for
 /// it stops waiting.
 mixin Waits<T extends StatefulWidget> on State<T> {
@@ -826,7 +868,13 @@ mixin Waits<T extends StatefulWidget> on State<T> {
     super.dispose();
   }
 
-  Widget waiting() => failed
+  /// Failed, or did before this screen was there.
+  bool get _gaveUp => switch (ModalRoute.settingsOf(context)?.arguments) {
+    _Opened(failed: true) => true,
+    _ => failed,
+  };
+
+  Widget waiting() => _gaveUp
       ? const EmptyNote('This could not be loaded. Go back and try again.')
       : const Center(child: CircularProgressIndicator.adaptive());
 }

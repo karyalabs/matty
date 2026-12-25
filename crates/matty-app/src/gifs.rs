@@ -553,7 +553,7 @@ mod tests {
             })
         });
         let (popup, cx) = cx.add_window_view(|window, cx| {
-            let emoji = cx.new(|cx| EmojiPickerState::new(crate::emoji::categories(), window, cx));
+            let emoji = cx.new(|cx| crate::emoji::new_picker(window, cx));
             let gifs = cx.new(|cx| ComposerGifs::new(window, cx));
             gifs.update(cx, |gifs, cx| gifs.show(true, &emoji, window, cx));
             Popup(gifs, emoji)

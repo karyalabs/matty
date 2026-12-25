@@ -50,7 +50,9 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
     _workspace = _core.workspace;
     // The phone closes connections while the app is away.
     _lifecycle = AppLifecycleListener(
+      onHide: () => _core.visible = false,
       onShow: () {
+        _core.visible = true;
         rust.resumed();
         _notifications?.resumed();
         unawaited(_sharing.look());
