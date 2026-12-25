@@ -195,18 +195,6 @@ impl MediaCache {
         Ok(())
     }
 
-    /// The item under `key`, marking it used. A missing or damaged file
-    /// (wrong size) drops the entry and returns `None`, so the caller fetches
-    /// it again.
-    pub fn get(&self, conn: &Connection, key: &str) -> Result<Option<Media>> {
-        let media = self.get_untouched(conn, key)?;
-        if media.is_some() {
-            conn.prepare_cached("UPDATE media SET accessed_at = ?2 WHERE key = ?1")?
-                .execute(params![key, next_access(conn)?])?;
-        }
-        Ok(media)
-    }
-
     /// The item under `key`, without updating `accessed_at` so callers can
     /// flush LRU touches in batches via [`Self::touch_batch`]. A missing or
     /// damaged file drops the entry and returns `None`.
@@ -254,13 +242,6 @@ impl MediaCache {
             }
             Ok(())
         })
-    }
-
-    /// Whether `key` is indexed, without reading or touching it.
-    pub fn contains(&self, conn: &Connection, key: &str) -> Result<bool> {
-        Ok(conn
-            .prepare_cached("SELECT EXISTS (SELECT 1 FROM media WHERE key = ?1)")?
-            .query_row([key], |row| row.get(0))?)
     }
 
     /// Drops `key` and its file.
@@ -360,14 +341,8 @@ fn relative_path(key: &str) -> String {
     format!("{kind}/{name}")
 }
 
-/// Where an account's media lives: `<cache>/Matty/media/<account>`, named
-/// like its database.
-pub fn default_dir(server: &url::Url, user_id: &str) -> Option<PathBuf> {
-    dir_for_key(&crate::account_key(server, user_id))
-}
-
-/// Where the media for the account `key` lives, as [`default_dir`] puts
-/// it; `None` for a key [`crate::account_key`] could not have made.
+/// Where the media for the account `key` lives,
+/// `<cache>/Matty/media/<account>`; `None` for a key [`crate::account_key`] could not have made.
 pub fn dir_for_key(key: &str) -> Option<PathBuf> {
     if !crate::is_account_key(key) {
         return None;

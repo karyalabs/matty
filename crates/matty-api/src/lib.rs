@@ -13,20 +13,22 @@ mod endpoints;
 pub(crate) mod error;
 pub mod giphy;
 pub mod models;
+#[cfg(not(target_family = "wasm"))]
+mod public;
 pub mod rt;
 #[cfg(not(target_family = "wasm"))]
 mod tls;
 pub mod ws;
 
 pub use capabilities::{
-    CustomBrand, HelpLinks, PasswordRules, ServerCapabilities, UnsupportedVersion, Version,
+    CustomBrand, Gates, HelpLinks, PasswordRules, ServerCapabilities, UnsupportedVersion, Version,
 };
 pub use client::{
     Client, ClientBuilder, Fetched, MAX_OUTSIDE_IMAGE, RateLimit, Sleeper, TokioSleeper, USER_AGENT,
 };
 pub use endpoints::apps::USER_AGENT as APPS_USER_AGENT;
 pub use endpoints::browse::{ChannelPatch, NewChannel, ProfilePatch, SearchQuery, channel_handle};
-pub use endpoints::files::{Progress, Upload, Uploaded};
+pub use endpoints::files::{Contents, Progress, Upload, Uploaded};
 pub use endpoints::posts::{Direction, NewPost, PostPatch, PostsQuery, ThreadQuery, ThreadsQuery};
 pub use endpoints::push::PushDevice;
 pub use endpoints::system::ProbeError;

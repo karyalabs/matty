@@ -72,7 +72,6 @@ pub fn parse_words(value: &str) -> Vec<String> {
     words
 }
 
-/// The preference that holds `words`.
 pub fn words_preference(words: &[String]) -> Preference {
     preference(WORDS_CATEGORY, "list", words.join("\n"))
 }
@@ -90,6 +89,13 @@ pub fn holds_word(text: &str, words: &[String]) -> bool {
             !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
         })
     })
+}
+
+/// Whether `preferences`, another server's, hide a post by `author_id`
+/// saying `text`.
+pub fn hides(preferences: &[Preference], author_id: &str, text: &str) -> bool {
+    names_in(preferences, CATEGORY).contains(author_id)
+        || holds_word(text, &words_from_preferences(preferences))
 }
 
 /// Takes the lists from the user's preferences.
@@ -157,7 +163,6 @@ pub fn show_all_posts(cx: &mut App) {
     }
 }
 
-/// Whether `user_id` is hidden.
 pub fn hidden(user_id: &str, cx: &App) -> bool {
     !user_id.is_empty()
         && cx

@@ -30,6 +30,9 @@ pub struct PostsQuery {
     pub per_page: u32,
     /// Leave thread replies out (Collapsed Reply Threads).
     pub collapsed_threads: bool,
+    /// Count each thread's replies. A query that keeps replies in otherwise
+    /// says that every thread has none.
+    pub reply_counts: bool,
 }
 
 impl PostsQuery {
@@ -73,6 +76,12 @@ impl PostsQuery {
         self
     }
 
+    /// Sets [`PostsQuery::reply_counts`].
+    pub fn reply_counts(mut self) -> Self {
+        self.reply_counts = true;
+        self
+    }
+
     fn params(&self) -> Vec<(&'static str, String)> {
         let mut params = Vec::new();
         if let Some(since) = self.since {
@@ -89,6 +98,9 @@ impl PostsQuery {
         }
         if self.collapsed_threads {
             params.push(("collapsedThreads", "true".into()));
+        }
+        if self.reply_counts {
+            params.push(("skipFetchThreads", "true".into()));
         }
         params
     }
@@ -176,7 +188,7 @@ pub struct ThreadsQuery {
     pub since: Option<i64>,
     /// Threads older than this thread id.
     pub before: Option<String>,
-    /// Threads per page; 0 for the server's default (25).
+    /// Threads per page; 0 for the server's default (60).
     pub per_page: u32,
     /// Include threads whose root post was deleted.
     pub deleted: bool,
@@ -188,7 +200,7 @@ impl ThreadsQuery {
             ("since", self.since.map(|since| since.to_string())),
             ("before", self.before.clone()),
             (
-                "pageSize",
+                "per_page",
                 (self.per_page > 0).then(|| self.per_page.to_string()),
             ),
             ("deleted", self.deleted.then(|| "true".to_owned())),

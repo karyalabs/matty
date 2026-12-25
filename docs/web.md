@@ -61,6 +61,11 @@ atomics (`-Z build-std`). The page must be cross-origin isolated (the
 `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers in
 `crates/matty-web/web/_headers`) for the browser to allow that memory.
 
+Browsers: Chrome and Edge 91, Firefox 89 and Safari 16.4 (March 2023) are
+the oldest that run it, because the app is built with WebAssembly SIMD, which
+makes it about half a megabyte smaller. `index.html` checks for SIMD first
+and tells an older browser to update.
+
 ## The demo workspace
 
 On demo.karyalabs.dev (any `demo.` host) and locally, with no account
@@ -122,9 +127,10 @@ scripts/web deploy
 ```
 
 It builds the release, checks every file is under Cloudflare's 25 MiB limit,
-packs the app's files with Brotli (`crates/matty-web/compress.mjs`) and
-runs `npx wrangler@4 deploy`. The first run opens a browser to sign in
-to Cloudflare; on a machine without one, set `CLOUDFLARE_API_TOKEN` and
+makes [patches](#updates) from the version it replaces
+(`crates/matty-web/patch.mjs`), packs the app's files with Brotli
+(`crates/matty-web/compress.mjs`) and runs `npx wrangler@4 deploy`. The
+first run opens a browser to sign in to Cloudflare; on a machine without one, set `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID`.
 
 The after-merge web build is stricter: with `MATTY_WEB_MARGIN=102400` it
@@ -154,6 +160,30 @@ Cloudflare compresses files by itself, but only as well as it can while
 answering (9.2 MB), so `worker.js` answers for the app's own files
 (`matty-web*`) and sends the copy `compress.mjs` made. A browser that doesn't
 take Brotli, or a deploy without the copies, gets the plain file.
+`scripts/web package` makes the same copies for people who host their own
+([self-hosting.md](self-hosting.md)), and the Docker image's nginx sends them.
+
+### Updates
+
+A browser that has an earlier version downloads a patch of 1 to 1.5 MB
+instead of the whole app. `patch.mjs` makes one from the version served now
+and, in the release workflow, from each of the last releases, and names them
+in `index.html`. `sw.js` makes the new app from the one it keeps
+(`sw-patch.js`, about 50 ms, in the service worker) and checks its SHA-256.
+If there is no patch for its version, or anything goes wrong, it downloads
+the whole app as before. A new `sw.js` starts with the next
+update, so the release that first has it is still a whole download.
+
+`patch.mjs` skips a version whose patch would be more than a third of the
+whole app: a change of compiler settings moves nearly all of the code, as
+between 1.1.0 and 1.2.0. The deploy must not depend on patches, so a failure
+to make them doesn't stop it. After a change to any of this, run
+`node --test crates/matty-web/patch.test.mjs`.
+
+The patches need nothing of the host but plain files. The browser's own way,
+Compression Dictionary Transport, works only in Chrome and Edge, needs the
+server to choose an answer for each version, and its Brotli patch between
+1.2.0 and 1.3.0 is 1.5 MB instead of 1.05.
 
 ## Performance
 
@@ -169,6 +199,10 @@ where slow frames show first. What keeps it smooth:
   `main_window.rs`): scrolling or hovering the channel doesn't lay them out
   again. A view that reads a global must be refreshed when it changes
   (`apply_theme` refreshes the windows).
+- The channel's header and composer are views of their own too
+  (`pane_part.rs`), so scrolling or hovering the messages keeps their last
+  frame. They follow the channel view's `notify`: something they show that
+  changes without one stays as it was.
 - Transcript rows read posts from the shared channel model instead of a
   copy per frame, and only the hovered or selected row builds the hover
   toolbar.
@@ -197,10 +231,20 @@ Launch, with nothing cached in the browser:
   the kept page when the host doesn't answer within 1.5 s or at all. A
   copy that fails to start unregisters it. `?sw=1` tries it on a local
   build.
+- `index.html` starts every download at once: the `.js`, the `.wasm` and the
+  fonts wait neither for each other nor for a self-hosted copy's
+  `config.json`, which is asked for first. It also opens the connection to
+  the server the account is on (`preconnect`), so the app's first requests
+  don't wait for DNS, TCP and TLS.
 - Sync loads drafts, scheduled messages and emoji beside the teams, and
   fetches the channel last shown on the server with the account
   (`Command::Prefetch`, `Settings::opens_on`), so the first channel doesn't
   wait for the sidebar (#816).
+- `index.html` asks the server for the account and the channel last shown
+  while the app still downloads and compiles (`askEarly`), with the saved
+  session. The app's own requests get those answers, each once and for 15
+  seconds, so a launch normally sends no more requests. A request the app adds to or
+  drops from the start of `load::run` belongs in that list too.
 
 To measure, `node scripts/web-bench.mjs <label> <dist dir or URL> --headed`
 drives Chrome (through Playwright) over a build or the live site: startup,

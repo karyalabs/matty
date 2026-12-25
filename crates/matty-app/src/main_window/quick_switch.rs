@@ -73,7 +73,7 @@ impl MainWindow {
             .iter()
             .filter_map(|thread| {
                 let name = match &self.live {
-                    Some(live) => live.row(&thread.channel)?.name,
+                    Some(live) => live.row_on_any_team(&thread.channel).0?.name,
                     None => SharedString::default(),
                 };
                 (!thread.excerpt.is_empty()).then(|| crate::switcher::RecentThread {
@@ -121,8 +121,7 @@ impl MainWindow {
             let name = row.own_name().clone();
             self.recently_closed.push((user.clone(), name));
         }
-        let extra = self.recently_closed.len().saturating_sub(CLOSED_KEPT);
-        self.recently_closed.drain(..extra);
+        crate::settings::keep_newest(&mut self.recently_closed, CLOSED_KEPT);
     }
 
     /// The copy of a message just sent, for "Send here and to…" (#1737):
@@ -240,7 +239,7 @@ impl MainWindow {
         match pick {
             Pick::Forward(post) => self.ask_forward(post, channel, None, window, cx),
             Pick::MoveThread { post, .. } => self.ask_move_thread(post, channel, window, cx),
-            Pick::MoveMine { post, .. } => self.move_mine(post, channel, cx),
+            Pick::MoveMine { post, .. } => self.repost_mine(post, channel, None, cx),
             Pick::MoveDraft(from) => self.move_draft(from, channel, window, cx),
             Pick::AddTo(user) => self.add_to_channel(&user, &channel, cx),
             Pick::AlsoSend(from) => {
@@ -266,6 +265,9 @@ impl MainWindow {
         channel: &SharedString,
         cx: &mut Context<Self>,
     ) {
+        if self.refused_offline("add members", cx) {
+            return;
+        }
         self.send(matty_sync::Request::AddMembers {
             channel_id: channel.to_string(),
             user_ids: vec![user.user_id.to_string()],
@@ -277,7 +279,7 @@ impl MainWindow {
             .row(channel)
             .map_or_else(|| "the channel".into(), |row| row.name.clone());
         self.show_notice(
-            format!("add-to.{}.{channel}", user.user_id),
+            "add-to-channel",
             crate::ui::toast::Notice::new(format!("Added {} to #{name}", user.display_name))
                 .timeout(std::time::Duration::from_secs(4)),
             cx,

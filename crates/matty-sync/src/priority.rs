@@ -53,7 +53,6 @@ impl Scheduled {
         before != self.posts
     }
 
-    /// One by id.
     pub(crate) fn get(&self, id: &str) -> Option<&ScheduledPost> {
         self.posts.get(id)
     }

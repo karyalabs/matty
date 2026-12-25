@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'bookmarks.dart';
 import 'channel_notify.dart';
 import 'conversation.dart';
 import 'core.dart';
@@ -12,18 +13,20 @@ import 'message.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
-
-/// How long a list may take before its screen opens without it.
-const _patience = Duration(milliseconds: 400);
+import 'src/rust/api/search.dart';
 
 /// Opens the list of the team's channels, once they are there or it takes too long.
 Future<void> openBrowse(BuildContext context) async {
   final core = Core.read(context);
-  core.directory = null;
-  unawaited(rust.browseChannels());
-  await core.until(() => core.directory != null, _patience);
-  if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const BrowseScreen()));
+  await openList(
+    context,
+    load: () {
+      core.directory = null;
+      rust.browseChannels();
+    },
+    ready: () => core.directory != null,
+    builder: (_) => const BrowseScreen(),
+  );
 }
 
 /// The team's channels, to join or open. [openBrowse] opens it.
@@ -81,7 +84,7 @@ class _BrowseScreenState extends State<BrowseScreen> with Waits {
             '${row.channel.name} ${row.channel.purpose}'.toLowerCase().contains(_filter))
           row,
     ];
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Browse channels'),
@@ -153,6 +156,7 @@ class const _OpenChannelTile(
     return MergeSemantics(
       child: Semantics(
         button: true,
+        value: channel.kind == .private ? 'Private' : null,
         child: InkWell(
           onTap: joining ? null : onTap,
           child: Container(
@@ -210,7 +214,7 @@ class const CreateChannelScreen({super.key}) extends StatefulWidget {
   State<CreateChannelScreen> createState() => _CreateChannelScreenState();
 }
 
-class _CreateChannelScreenState extends State<CreateChannelScreen> {
+class _CreateChannelScreenState extends State<CreateChannelScreen> with ForAccount {
   final _name = TextEditingController();
   final _purpose = TextEditingController();
   late final StreamSubscription<ChannelRow> _opened;
@@ -241,12 +245,18 @@ class _CreateChannelScreenState extends State<CreateChannelScreen> {
   void _create() {
     if (_creating || _name.text.trim().isEmpty) return;
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
-    rust.createChannel(name: _name.text, purpose: _purpose.text, private: _private);
+    if (!mayGo('Create it again.')) return;
+    rust.createChannel(
+      account: account,
+      name: _name.text,
+      purpose: _purpose.text,
+      private: _private,
+    );
     setState(() => _creating = true);
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
       title: const Text('Create channel'),
@@ -292,22 +302,23 @@ class _CreateChannelScreenState extends State<CreateChannelScreen> {
   );
 }
 
+/// Leaves a channel, once the user is sure.
+Future<void> leaveChannel(BuildContext context, ChannelRow channel) async {
+  final sure = await confirm(
+    context,
+    title: 'Leave ${channel.name}?',
+    text: channel.kind == .private
+        ? 'Someone in it has to add you before you can come back.'
+        : 'You can join again whenever you like.',
+    action: 'Leave',
+  );
+  if (!sure || !context.mounted) return;
+  unawaited(rust.leaveChannel(channelId: channel.id));
+  Navigator.popUntil(context, (route) => route.isFirst);
+}
+
 /// What a channel is for and who is in it.
 class const ChannelDetails(final ChannelRow channel, {super.key}) extends StatelessWidget {
-  Future<void> _leave(BuildContext context) async {
-    final sure = await confirm(
-      context,
-      title: 'Leave ${channel.name}?',
-      text: channel.kind == .private
-          ? 'Someone in it has to add you before you can come back.'
-          : 'You can join again whenever you like.',
-      action: 'Leave',
-    );
-    if (!sure || !context.mounted) return;
-    unawaited(rust.leaveChannel(channelId: channel.id));
-    Navigator.popUntil(context, (route) => route.isFirst);
-  }
-
   Future<void> _archive(BuildContext context) async {
     final sure = await confirm(
       context,
@@ -359,7 +370,7 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
         }),
       ),
     ];
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Details'),
@@ -415,12 +426,35 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               onTap: () => openChannelNotify(context, row),
             ),
           ],
+          // A group message has no name to search in.
+          if (row.kind != .group)
+            _More(
+              icon: LucideIcons.search,
+              title: 'Search messages and files',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => SearchScreen(searchInChannel(channelId: row.id), run: false),
+                ),
+              ),
+            ),
           _More(
             icon: LucideIcons.pin,
             title: 'Pinned messages',
             count: about?.pinned ?? 0,
             onTap: () => openPinned(context, row),
           ),
+          if (about?.bookmarks case final bookmarks?
+              when bookmarks.canAdd || bookmarks.rows.isNotEmpty)
+            _More(
+              icon: LucideIcons.bookmark,
+              title: 'Bookmarks',
+              count: bookmarks.rows.length,
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(builder: (_) => BookmarksScreen(row.id)),
+              ),
+            ),
           _More(
             icon: LucideIcons.paperclip,
             title: 'Files',
@@ -446,7 +480,7 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               icon: LucideIcons.logOut,
               title: 'Leave channel',
               danger: true,
-              onTap: () => _leave(context),
+              onTap: () => leaveChannel(context, row),
             ),
           if (about?.canArchive ?? false)
             _More(
@@ -511,7 +545,7 @@ class const EditChannelScreen(final ChannelRow channel, {super.key}) extends Sta
   State<EditChannelScreen> createState() => _EditChannelScreenState();
 }
 
-class _EditChannelScreenState extends State<EditChannelScreen> {
+class _EditChannelScreenState extends State<EditChannelScreen> with ForAccount {
   late final _name = TextEditingController(text: widget.channel.name);
   late final _purpose = TextEditingController(text: widget.channel.purpose);
   late final _header = TextEditingController(
@@ -551,13 +585,13 @@ class _EditChannelScreenState extends State<EditChannelScreen> {
     // What was wrong the last time.
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
     if (!_isSaved(core)) {
-      unawaited(
-        rust.changeChannel(
-          channelId: widget.channel.id,
-          name: _name.text,
-          purpose: _purpose.text,
-          header: _header.text,
-        ),
+      if (!mayGo('Change it again.')) return;
+      rust.changeChannel(
+        account: account,
+        channelId: widget.channel.id,
+        name: _name.text,
+        purpose: _purpose.text,
+        header: _header.text,
       );
       setState(() => _saving = true);
       await core.until(() => !mounted || !_saving || _isSaved(core), const Duration(seconds: 30));
@@ -571,7 +605,7 @@ class _EditChannelScreenState extends State<EditChannelScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
       title: const Text('Edit channel'),
@@ -600,10 +634,12 @@ class _EditChannelScreenState extends State<EditChannelScreen> {
 
 Future<void> _openMembers(BuildContext context, ChannelRow channel) async {
   final core = Core.read(context);
-  unawaited(rust.loadMembers(channelId: channel.id));
-  await core.until(() => core.members.containsKey(channel.id), _patience);
-  if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => MembersScreen(channel)));
+  await openList(
+    context,
+    load: () => rust.loadMembers(channelId: channel.id),
+    ready: () => core.members.containsKey(channel.id),
+    builder: (_) => MembersScreen(channel),
+  );
 }
 
 /// Everyone in a channel.
@@ -617,13 +653,14 @@ class _MembersScreenState extends State<MembersScreen> with Waits {
 
   Future<void> _add() async {
     final core = Core.read(context);
-    core.addable.remove(widget.channel.id);
-    unawaited(rust.findAddable(channelId: widget.channel.id));
-    await core.until(() => core.addable.containsKey(widget.channel.id), _patience);
-    if (!mounted) return;
-    await Navigator.push(
+    await openList(
       context,
-      MaterialPageRoute<void>(builder: (_) => AddPeopleScreen(widget.channel)),
+      load: () {
+        core.addable.remove(widget.channel.id);
+        rust.findAddable(channelId: widget.channel.id);
+      },
+      ready: () => core.addable.containsKey(widget.channel.id),
+      builder: (_) => AddPeopleScreen(widget.channel),
     );
   }
 
@@ -641,7 +678,7 @@ class _MembersScreenState extends State<MembersScreen> with Waits {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
       title: const Text('Members'),
@@ -654,7 +691,7 @@ class _MembersScreenState extends State<MembersScreen> with Waits {
           ),
       ],
     ),
-    body: _PeopleList(
+    body: PeopleList(
       Core.of(context).members[widget.channel.id],
       waiting: waiting,
       filter: _filter,
@@ -691,25 +728,40 @@ class const AddPeopleScreen(final ChannelRow channel, {super.key}) extends State
 class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits {
   final _chosen = <String>{};
   String _filter = '';
+  bool _adding = false;
 
-  void _add() {
-    rust.addMembers(channelId: widget.channel.id, userIds: _chosen.toList());
-    Navigator.pop(context);
+  Future<void> _add() async {
+    final core = Core.read(context);
+    final channel = widget.channel;
+    final ids = _chosen.toList();
+    final count = core.latest(channel).members + ids.length;
+    // The list of a very large channel stops short, but the count does not.
+    bool there() =>
+        core.latest(channel).members >= count ||
+        {...?core.members[channel.id]?.map((person) => person.id)}.containsAll(ids);
+    // What was wrong the last time.
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    unawaited(rust.addMembers(channelId: channel.id, userIds: ids));
+    setState(() => _adding = true);
+    await core.refused(() => !mounted || there(), const Duration(seconds: 30));
+    if (!mounted) return;
+    if (there()) return Navigator.pop(context);
+    setState(() => _adding = false);
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
       title: const Text('Add people'),
       actions: [
         BarButton(
           _chosen.isEmpty ? 'Add' : 'Add ${_chosen.length}',
-          onPressed: _chosen.isEmpty ? null : _add,
+          onPressed: _adding || _chosen.isEmpty ? null : _add,
         ),
       ],
     ),
-    body: _PeopleList(
+    body: PeopleList(
       Core.of(context).addable[widget.channel.id],
       waiting: waiting,
       filter: _filter,
@@ -727,8 +779,9 @@ class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits {
 }
 
 /// People with a box to find one.
-class const _PeopleList(
+class const PeopleList(
   final List<PersonRow>? people, {
+  super.key,
   required final Widget Function() waiting,
   required final String filter,
   required final ValueChanged<String> onFilter,
@@ -758,9 +811,20 @@ class const _PeopleList(
 }
 
 extension PersonSearch on PersonRow {
-  /// [filter] is in lower case.
-  bool matches(String filter) => name.toLowerCase().contains(filter) || username.contains(filter);
+  /// [filter] is in lower case, and can be an @username.
+  bool matches(String filter) {
+    final wanted = _withoutAt(filter);
+    return name.toLowerCase().contains(wanted) || username.contains(wanted);
+  }
 }
+
+extension ChannelSearch on ChannelRow {
+  /// The same for a channel, or for the person a direct message is with.
+  bool matches(String filter) =>
+      name.toLowerCase().contains(userId == null ? filter : _withoutAt(filter));
+}
+
+String _withoutAt(String filter) => filter.replaceFirst(RegExp('^@+'), '');
 
 /// One person in a list. With [chosen] it can be ticked.
 class const PersonTile(
@@ -768,6 +832,9 @@ class const PersonTile(
   super.key,
   final VoidCallback? onTap,
   final bool? chosen,
+
+  /// As large as a direct message, for a list that has those too.
+  final bool large = false,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -775,9 +842,10 @@ class const PersonTile(
     final colors = ColorScheme.of(context);
     return Semantics(
       checked: chosen,
+      value: presenceWord(presence),
       child: ListTile(
-        minTileHeight: 60,
-        leading: PresenceAvatar(userId: id, name: name, presence: presence, size: 40),
+        minTileHeight: large ? 72 : 60,
+        leading: PresenceAvatar(userId: id, name: name, presence: presence, size: large ? 46 : 40),
         title: Text(name, style: TextTheme.of(context).bodyLarge),
         subtitle: Text('@$username'),
         trailing: switch (chosen) {

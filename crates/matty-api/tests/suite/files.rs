@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use matty_api::{ApiError, Client, Fetched, Upload};
+use matty_api::{ApiError, Client, Contents, Fetched, Upload};
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -16,17 +16,27 @@ use tokio::{
 use wiremock::matchers::{header, method, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-fn upload(bytes: Vec<u8>) -> Upload {
+fn upload(contents: Contents) -> Upload {
     Upload {
         channel_id: "c1".into(),
         client_id: "local-1".into(),
         file_name: "photo.png".into(),
-        bytes,
+        contents,
     }
 }
 
 #[tokio::test]
 async fn upload_reports_rising_progress_to_the_total() {
+    let body: Vec<u8> = (0..5_000_000u32).map(|i| (i % 251) as u8).collect();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("on-disk.png");
+    std::fs::write(&path, &body).unwrap();
+    for contents in [Contents::Bytes(body.clone()), Contents::Path(path)] {
+        uploads_whole(contents, &body).await;
+    }
+}
+
+async fn uploads_whole(contents: Contents, body: &[u8]) {
     let server = MockServer::start().await;
     let received = Arc::new(Mutex::new(Vec::new()));
     let seen = received.clone();
@@ -41,10 +51,9 @@ async fn upload_reports_rising_progress_to_the_total() {
     let client = Client::new(server.uri()).unwrap().with_token("t");
     let reports = Arc::new(Mutex::new(Vec::new()));
     let log = reports.clone();
-    let body: Vec<u8> = (0..5_000_000u32).map(|i| (i % 251) as u8).collect();
     let uploaded = client
         .upload_file(
-            upload(body.clone()),
+            upload(contents),
             Arc::new(move |sent, total| log.lock().unwrap().push((sent, total))),
         )
         .await
@@ -65,7 +74,53 @@ async fn upload_reports_rising_progress_to_the_total() {
     let client_ids = text.find("name=\"client_ids\"").unwrap();
     let files = text.find("name=\"files\"; filename=\"photo.png\"").unwrap();
     assert!(channel < files && client_ids < files);
-    assert!(sent.windows(body.len()).any(|w| w == body.as_slice()));
+    assert!(sent.windows(body.len()).any(|w| w == body));
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_read_is_not_sent() {
+    let server = MockServer::start().await;
+    let client = Client::new(server.uri()).unwrap().with_token("t");
+    let folder = tempfile::tempdir().unwrap();
+    for path in [folder.path().join("gone.png"), folder.path().to_owned()] {
+        let refused = client
+            .upload_file(upload(Contents::Path(path)), Arc::new(|_, _| {}))
+            .await;
+        assert!(
+            matches!(refused, Err(ApiError::Unreadable(_))),
+            "{refused:?}"
+        );
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+/// The file is read as it is sent: one cut short meanwhile fails, rather
+/// than arriving in part or leaving the server waiting for the rest.
+#[tokio::test]
+async fn a_file_cut_short_while_it_uploads_fails() {
+    let server = MockServer::start().await;
+    on(&server, "POST", "files")
+        .answer(made(json!({ "file_infos": [{ "id": "f1" }] })))
+        .await;
+    let client = Client::new(server.uri()).unwrap().with_token("t");
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("log.txt");
+    std::fs::write(&path, vec![7u8; 50_000_000]).unwrap();
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    let cut_short = client
+        .upload_file(
+            upload(Contents::Path(path)),
+            Arc::new(move |sent, _| {
+                if sent >= 1_000_000 {
+                    file.set_len(1_000_000).unwrap();
+                }
+            }),
+        )
+        .await;
+    assert!(
+        matches!(cut_short, Err(ApiError::Network(_))),
+        "{cut_short:?}"
+    );
 }
 
 #[tokio::test]
@@ -109,7 +164,7 @@ async fn cancelling_an_upload_closes_the_connection_quickly() {
     let task = tokio::spawn(async move {
         client
             .upload_file(
-                upload(vec![7u8; 50_000_000]),
+                upload(Contents::Bytes(vec![7u8; 50_000_000])),
                 Arc::new(move |sent, _| {
                     if sent >= 1_000_000 {
                         notify.notify_one();
@@ -241,7 +296,7 @@ async fn redirects_stay_on_the_server() {
     let Fetched::Fresh { bytes, .. } = client.file("moved", None).await.unwrap() else {
         panic!("not modified")
     };
-    assert_eq!(bytes, b"same host");
+    assert_eq!(bytes, b"same host"[..]);
     let error = client
         .proxied_image("https://example.com/x.png")
         .await
@@ -282,7 +337,7 @@ async fn an_outside_image_goes_without_the_session_token() {
         panic!("not modified")
     };
     assert_eq!(
-        (bytes.as_slice(), content_type.as_deref()),
+        (&bytes[..], content_type.as_deref()),
         (&b"png"[..], Some("image/png"))
     );
     let requests = outside.received_requests().await.unwrap();
@@ -332,6 +387,102 @@ async fn an_outside_image_goes_without_the_session_token() {
     assert!(matches!(page, Err(ApiError::Decode(_))), "{page:?}");
     let script = client.outside_image("javascript:alert(1)").await;
     assert!(matches!(script, Err(ApiError::InvalidUrl(_))), "{script:?}");
+}
+
+/// An image a message links on the user's own server may need the session,
+/// as a file does; one anywhere else never gets it.
+#[tokio::test]
+async fn an_image_on_the_server_itself_is_asked_for_with_the_session() {
+    let server = MockServer::start().await;
+    let png = || {
+        ResponseTemplate::new(200)
+            .insert_header("content-type", "image/png")
+            .set_body_bytes(b"png".to_vec())
+    };
+    on(&server, "GET", "files/f1?download=0")
+        .and(header("authorization", "Bearer secret"))
+        .answer(png())
+        .await;
+    on(&server, "GET", "users/me")
+        .answer(json!({"id": "me"}))
+        .await;
+    on(&server, "GET", "/static/logo.png").answer(png()).await;
+    let client = Client::new(server.uri()).unwrap().with_token("secret");
+    for proxy in [true, false] {
+        let url = format!("{}/api/v4/files/f1?download=0", server.uri());
+        let image = client.remote_image(&url, proxy).await;
+        assert!(
+            matches!(&image, Ok(Fetched::Fresh { bytes, .. }) if &bytes[..] == b"png"),
+            "{image:?}"
+        );
+    }
+    // Only an image's own address gets the session, up to the usual size.
+    let get = |path: &str| {
+        let url = format!("{}/api/v4/{path}", server.uri());
+        let client = client.clone();
+        async move { client.remote_image(&url, false).await }
+    };
+    let page = get("users/me").await;
+    assert!(matches!(page, Err(ApiError::Decode(_))), "{page:?}");
+    on(&server, "GET", "files/big")
+        .answer(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "image/png")
+                .set_body_bytes(vec![0; 21 * 1024 * 1024]),
+        )
+        .await;
+    let big = get("files/big").await;
+    assert!(matches!(big, Err(ApiError::Decode(_))), "{big:?}");
+
+    // A path that names another host stays a path on this one.
+    let outside = MockServer::start().await;
+    on(&outside, "GET", "/a.png").answer(png()).await;
+    let odd = format!("{}/api/v4/{}/a.png", server.uri(), outside.uri());
+    assert!(client.remote_image(&odd, false).await.is_err());
+    let logo = format!("{}/static/logo.png", server.uri());
+    client.remote_image(&logo, false).await.unwrap();
+    assert!(outside.received_requests().await.unwrap().is_empty());
+    let requests = server.received_requests().await.unwrap();
+    let logo = requests.last().unwrap();
+    assert!(!logo.headers.contains_key("authorization"));
+}
+
+#[tokio::test]
+async fn a_public_image_is_never_from_this_network() {
+    let picture = || {
+        ResponseTemplate::new(200)
+            .insert_header("content-type", "image/png")
+            .set_body_bytes(b"png".to_vec())
+    };
+    let near = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(picture())
+        .expect(0)
+        .mount(&near)
+        .await;
+    let server = MockServer::start().await;
+    on(&server, "GET", "/own.png").answer(picture()).await;
+    let to = |url: String| ResponseTemplate::new(302).insert_header("location", url);
+    on(&server, "GET", "/moved.png")
+        .answer(to(format!("{}/a.png", near.uri())))
+        .await;
+    let client = Client::new(server.uri()).unwrap();
+
+    // The user chose their server, wherever it is.
+    let own = client
+        .public_image(&format!("{}/own.png", server.uri()))
+        .await;
+    assert!(matches!(own, Ok(Fetched::Fresh { .. })), "{own:?}");
+
+    let port = near.address().port();
+    for url in [
+        format!("{}/a.png", near.uri()),
+        format!("http://localhost:{port}/a.png"),
+        format!("{}/moved.png", server.uri()),
+    ] {
+        let refused = client.public_image(&url).await;
+        assert!(refused.is_err(), "{url}: {refused:?}");
+    }
 }
 
 #[tokio::test]

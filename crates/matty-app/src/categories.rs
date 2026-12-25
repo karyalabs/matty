@@ -17,8 +17,7 @@ use crate::ui::{
     theme::UiTheme,
 };
 
-/// Mattermost's limit on a category name.
-pub const MAX_NAME: usize = 22;
+pub use matty_sync::sections::MAX_NAME;
 
 /// What the user confirmed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +70,11 @@ impl CategoryDialogs {
             focus_input: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Whether either dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.name.is_open() || self.delete.is_open()
     }
 
     /// "Create new category", from the sidebar's plus menu or a row's

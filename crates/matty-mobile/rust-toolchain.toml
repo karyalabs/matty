@@ -12,7 +12,7 @@ targets = [
   "aarch64-linux-android",
   "armv7-linux-androideabi",
   "x86_64-linux-android",
-  # The computer itself, for `flutter test`.
+  # The computer itself, for tests once the app has them.
   "aarch64-apple-darwin",
   "x86_64-apple-darwin",
   "aarch64-unknown-linux-gnu",

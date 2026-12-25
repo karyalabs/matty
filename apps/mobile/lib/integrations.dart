@@ -265,7 +265,7 @@ class _ChoiceScreenState extends State<ChoiceScreen> {
     final List<Choice>? choices = widget.lookUp != null
         ? _found
         : widget.choices.where((choice) => choice.label.toLowerCase().contains(typed)).toList();
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: Text(widget.title),
@@ -367,7 +367,7 @@ DateTime? _moment(String text, {required bool withTime}) {
   return day == null ? null : DateTime(day.year, day.month, day.day, withTime ? 9 : 0);
 }
 
-class _FormScreenState extends State<FormScreen> {
+class _FormScreenState extends State<FormScreen> with ForAccount {
   late final _core = Core.read(context);
   final _scroll = ScrollController();
   late Form _form = widget.form;
@@ -445,7 +445,8 @@ class _FormScreenState extends State<FormScreen> {
 
   void _send() {
     FocusScope.of(context).unfocus();
-    final problems = sendForm(number: _form.number, filled: _filled);
+    if (!mayGo('Open the form again.')) return;
+    final problems = sendForm(account: account, number: _form.number, filled: _filled);
     _show(problems);
     if (problems.isEmpty) setState(() => _sent = true);
   }
@@ -456,7 +457,12 @@ class _FormScreenState extends State<FormScreen> {
       _problems = {..._problems}..remove(answer.field.name);
     });
     if (!answer.field.refreshes) return;
-    final waits = formChanged(number: _form.number, name: answer.field.name, filled: _filled);
+    final waits = formChanged(
+      account: account,
+      number: _form.number,
+      name: answer.field.name,
+      filled: _filled,
+    );
     if (waits) setState(() => _changing = true);
   }
 
@@ -467,7 +473,7 @@ class _FormScreenState extends State<FormScreen> {
       onPopInvokedWithResult: (popped, _) {
         if (popped) _core.closeForm(_form.number);
       },
-      child: Scaffold(
+      child: Screen(
         appBar: AppBar(titleSpacing: 0, title: Text(_form.title), bottom: const BarLine()),
         body: SingleChildScrollView(
           controller: _scroll,
@@ -542,7 +548,7 @@ class _FormScreenState extends State<FormScreen> {
           if (note != null) Note(note),
         ],
       ),
-      FieldKind_Radio(:final list) => _Labeled(
+      FieldKind_Radio(:final list) => Labeled(
         label: label,
         problem: problem,
         note: note,
@@ -569,11 +575,11 @@ class _FormScreenState extends State<FormScreen> {
           ),
         ),
       ),
-      FieldKind_Menu(:final list, :final many) => _Labeled(
+      FieldKind_Menu(:final list, :final many) => Labeled(
         label: label,
         problem: problem,
         note: note,
-        child: _Box(
+        child: ChoiceBox(
           answer.chosen.map((choice) => choice.label).join(', '),
           hint: hint ?? 'Choose',
           icon: LucideIcons.chevronDown,
@@ -595,11 +601,11 @@ class _FormScreenState extends State<FormScreen> {
           },
         ),
       ),
-      FieldKind_Day(:final withTime, :final first, :final last) => _Labeled(
+      FieldKind_Day(:final withTime, :final first, :final last) => Labeled(
         label: label,
         problem: problem,
         note: note,
-        child: _Box(
+        child: ChoiceBox(
           switch (answer.at) {
             final at? => _written(at, withTime: withTime),
             null => '',
@@ -664,85 +670,6 @@ class _FormScreenState extends State<FormScreen> {
           onDateTimeChanged: (value) => at = value,
         ),
         onDone: () => Navigator.pop(context, at),
-      ),
-    );
-  }
-}
-
-/// Something other than a box to type in, with its label above and what is
-/// wrong below.
-class const _Labeled({
-  required final String label,
-  required final String? problem,
-  required final String? note,
-  required final Widget child,
-}) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    explicitChildNodes: true,
-    label: label,
-    child: Column(
-      crossAxisAlignment: .stretch,
-      spacing: 6,
-      children: [
-        ExcludeSemantics(child: Text(label, style: TextTheme.of(context).labelLarge)),
-        child,
-        if (problem case final problem?) Problem(problem),
-        if (note case final note?) Note(note),
-      ],
-    ),
-  );
-}
-
-/// Looks like a box to type in. A tap opens what to choose from.
-class const _Box(
-  final String value, {
-  required final String hint,
-  required final IconData icon,
-  required final VoidCallback onTap,
-  final VoidCallback? onClear,
-}) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    final colors = ColorScheme.of(context);
-    return Material(
-      color: colors.surfaceContainer,
-      borderRadius: .circular(10),
-      clipBehavior: .antiAlias,
-      child: Row(
-        children: [
-          Expanded(
-            child: Semantics(
-              button: true,
-              child: InkWell(
-                onTap: onTap,
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 44),
-                  // As far in as what is typed in a box.
-                  padding: const .symmetric(horizontal: 16, vertical: 11),
-                  alignment: .centerLeft,
-                  child: Text(
-                    value.isEmpty ? hint : value,
-                    style: TextTheme.of(context).bodyLarge!
-                        .copyWith(color: value.isEmpty ? colors.onSurfaceVariant : null),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          if (value.isNotEmpty && onClear != null)
-            IconButton(
-              tooltip: 'Clear',
-              onPressed: onClear,
-              icon: Icon(LucideIcons.x, size: 18, color: colors.onSurfaceVariant),
-            )
-          else
-            Padding(
-              padding: const .only(right: 13),
-              child: Icon(icon, size: 18, color: colors.onSurfaceVariant),
-            ),
-        ],
       ),
     );
   }

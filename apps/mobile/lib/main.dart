@@ -3,10 +3,14 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'about.dart';
 import 'core.dart';
+import 'display.dart';
 import 'home.dart';
 import 'integrations.dart';
+import 'links.dart';
 import 'notifications.dart';
+import 'sharing.dart';
 import 'sign_in.dart';
 import 'src/rust/api/account.dart' as rust;
 import 'src/rust/frb_generated.dart';
@@ -15,6 +19,7 @@ import 'transitions.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(rustLicenses);
   await RustLib.init();
   runApp(Core(core: MattyCore()..start(), child: const MattyApp()));
 }
@@ -24,7 +29,7 @@ class const MattyApp({super.key}) extends StatefulWidget {
   State<MattyApp> createState() => _MattyAppState();
 }
 
-class _MattyAppState extends State<MattyApp> {
+class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   final _navigator = GlobalKey<NavigatorState>();
   late final _transitions = Transitions(_core);
@@ -32,7 +37,9 @@ class _MattyAppState extends State<MattyApp> {
   late final StreamSubscription<String> _failures;
   late final AppLifecycleListener _lifecycle;
   Notifications? _notifications;
+  late final Sharing _sharing;
   Stage? _stage;
+  late int _workspace;
 
   @override
   void initState() {
@@ -40,15 +47,27 @@ class _MattyAppState extends State<MattyApp> {
     _core = Core.read(context)
       ..addListener(_followStage)
       ..addListener(_openForm);
+    _workspace = _core.workspace;
     // The phone closes connections while the app is away.
     _lifecycle = AppLifecycleListener(
+      onHide: () => _core.visible = false,
       onShow: () {
+        _core.visible = true;
         rust.resumed();
         _notifications?.resumed();
+        unawaited(_sharing.look());
       },
     );
     if (defaultTargetPlatform == .iOS) {
       _notifications = Notifications(_core, _navigator)..start();
+    }
+    _sharing = Sharing(_core, _navigator)..start();
+    WidgetsBinding.instance.addObserver(this);
+    // Android names the link that started the app here. The iPhone sends it
+    // once the app is on screen.
+    final link = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
+    if (link != Navigator.defaultRouteName) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _arrive(link));
     }
     _failures = _core.failures.stream.listen(
       (message) => _messenger.currentState!
@@ -57,13 +76,42 @@ class _MattyAppState extends State<MattyApp> {
     );
   }
 
-  /// Signing out closes every screen that was open.
+  void _arrive(String link) => unawaited(
+    Sharing.opens(link) ? _sharing.look() : followFromOutside(_navigator.currentState!, link),
+  );
+
+  /// A link another app opened. Matty's own screens have no addresses.
+  @override
+  Future<bool> didPushRouteInformation(RouteInformation routeInformation) async {
+    _arrive('${routeInformation.uri}');
+    return true;
+  }
+
+  bool _keyboard = false;
+
+  /// Android's back puts the keyboard away and leaves the cursor, so it would
+  /// come back by itself when a sheet closes.
+  @override
+  void didChangeMetrics() {
+    if (defaultTargetPlatform != .android) return;
+    final wasOpen = _keyboard;
+    _keyboard = View.of(context).viewInsets.bottom > 0;
+    if (!wasOpen || _keyboard) return;
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus?.context?.findAncestorStateOfType<EditableTextState>() != null) focus!.unfocus();
+  }
+
+  /// Signing out closes every screen that was open. What a snack bar says or
+  /// offers is about the account it came up in, and goes when another opens.
   void _followStage() {
     if (_stage == .open && _core.stage != .open) {
       _navigator.currentState!.popUntil((route) => route.isFirst);
-      _messenger.currentState!.clearSnackBars();
     }
     _stage = _core.stage;
+    if (_workspace != _core.workspace) {
+      _workspace = _core.workspace;
+      _messenger.currentState?.clearSnackBars();
+    }
   }
 
   bool _formOpen = false;
@@ -86,8 +134,10 @@ class _MattyAppState extends State<MattyApp> {
     _core
       ..removeListener(_followStage)
       ..removeListener(_openForm);
+    WidgetsBinding.instance.removeObserver(this);
     _lifecycle.dispose();
     _notifications?.dispose();
+    _sharing.dispose();
     _failures.cancel();
     super.dispose();
   }
@@ -104,6 +154,7 @@ class _MattyAppState extends State<MattyApp> {
       theme: mattyTheme(lightColors),
       darkTheme: mattyTheme(darkColors),
       themeMode: appearance,
+      builder: (context, child) => ClockChoice(child: child!),
       home: const _Home(),
     ),
   );

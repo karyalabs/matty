@@ -58,6 +58,49 @@ impl Kind {
         }
     }
 
+    /// The titles for adding and changing one, what the form says, and what
+    /// shows once it is made.
+    fn words(self) -> [SharedString; 4] {
+        match self {
+            Self::Webhooks => [
+                t!("integrations-add-hook"),
+                t!("integrations-edit-hook"),
+                t!("integrations-add-hook-text"),
+                t!("integrations-hook-created-text"),
+            ],
+            Self::Outgoing => [
+                t!("integrations-add-outgoing"),
+                t!("integrations-edit-outgoing"),
+                t!("integrations-add-outgoing-text"),
+                t!("integrations-outgoing-created-text"),
+            ],
+            Self::Commands => [
+                t!("integrations-add-command"),
+                t!("integrations-edit-command"),
+                t!("integrations-add-command-text"),
+                t!("integrations-command-created-text"),
+            ],
+            Self::Bots => [
+                t!("integrations-add-bot"),
+                t!("integrations-edit-bot"),
+                t!("integrations-add-bot-text"),
+                t!("integrations-add-bot-text"),
+            ],
+            Self::Apps => [
+                t!("integrations-add-app"),
+                t!("integrations-edit-app"),
+                t!("integrations-add-app-text"),
+                t!("integrations-app-made-text"),
+            ],
+            Self::Connections => [
+                t!("integrations-add-connection"),
+                t!("integrations-edit-connection"),
+                t!("integrations-add-connection-text"),
+                t!("integrations-add-connection-text"),
+            ],
+        }
+    }
+
     /// The kinds the server has on, in the webapp's order.
     fn available(cx: &App) -> Vec<Self> {
         let features = Features::read(cx);
@@ -157,6 +200,13 @@ fn split_list(text: &str) -> Vec<String> {
 fn found<T: Clone + Default>(list: &[T], id: Option<&str>, of: fn(&T) -> &String) -> T {
     let one = id.and_then(|id| list.iter().find(|one| of(one) == id));
     one.cloned().unwrap_or_default()
+}
+
+/// Adds to `list` what `old` has and it does not.
+fn keep<T: Clone>(list: &mut Arc<[T]>, old: &[T], of: fn(&T) -> &String) {
+    let known = |one: &&T| list.iter().any(|new| of(new) == of(one));
+    let gone: Vec<T> = old.iter().filter(|one| !known(one)).cloned().collect();
+    *list = gone.into_iter().chain(list.iter().cloned()).collect();
 }
 
 /// `field` with its problem, or the hint it has without one.
@@ -398,6 +448,11 @@ impl IntegrationsView {
         &self.handle
     }
 
+    #[cfg(test)]
+    pub(crate) fn error_for_tests(&self) -> Option<&SharedString> {
+        self.error.as_ref()
+    }
+
     /// Opens on the team's lists, which sync is asked for; `channels` are
     /// the team's channels the user is in.
     pub fn open(
@@ -450,7 +505,7 @@ impl IntegrationsView {
     /// The server's answer; a list for another team is dropped.
     pub fn set(&mut self, result: Result<Arc<Integrations>, SharedString>, cx: &mut Context<Self>) {
         match result {
-            Ok(integrations) => {
+            Ok(mut integrations) => {
                 if integrations.team_id != self.team_id {
                     return;
                 }
@@ -474,7 +529,20 @@ impl IntegrationsView {
                         (None, None) => Mode::List,
                     };
                 }
-                self.error = None;
+                self.error = integrations
+                    .failed
+                    .as_ref()
+                    .map(|reason| t!("integrations-not-loaded", reason = reason.clone()));
+                // A list that did not load keeps what it had.
+                if let (Some(_), Some(old)) = (&self.error, &self.loaded) {
+                    let all = Arc::make_mut(&mut integrations);
+                    keep(&mut all.hooks, &old.hooks, |hook| &hook.id);
+                    keep(&mut all.outgoing, &old.outgoing, |hook| &hook.id);
+                    keep(&mut all.commands, &old.commands, |command| &command.id);
+                    keep(&mut all.bots, &old.bots, |bot| &bot.user_id);
+                    keep(&mut all.apps, &old.apps, |app| &app.id);
+                    keep(&mut all.connections, &old.connections, |one| &one.id);
+                }
                 self.loaded = Some(integrations);
             }
             Err(error) => {
@@ -765,7 +833,8 @@ impl IntegrationsView {
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
-        if self.mode != Mode::Form {
+        // The answer to a check reads as the answer to a save.
+        if self.mode != Mode::Form || self.check == Check::Checking {
             return;
         }
         if self.problems(cx) {
@@ -804,6 +873,16 @@ impl IntegrationsView {
                         String::new()
                     }
                 };
+                let saved = found(&loaded.commands, editing, |command| &command.id);
+                // The form does not show this one, so a text of its own, set
+                // elsewhere, stays. One that was the description follows it.
+                let own = saved.auto_complete_desc != saved.description
+                    && (saved.auto_complete || !saved.auto_complete_desc.is_empty());
+                let auto_complete_desc = if own {
+                    saved.auto_complete_desc.clone()
+                } else {
+                    description.clone()
+                };
                 let command = Box::new(CustomCommand {
                     team_id,
                     trigger: Self::value(&self.trigger, cx).to_lowercase(),
@@ -811,10 +890,10 @@ impl IntegrationsView {
                     method: Self::choice(&self.method, cx),
                     display_name,
                     auto_complete: self.autocomplete,
-                    auto_complete_desc: offered(description.clone()),
+                    auto_complete_desc: offered(auto_complete_desc),
                     auto_complete_hint: offered(Self::value(&self.hint, cx)),
                     description,
-                    ..found(&loaded.commands, editing, |command| &command.id)
+                    ..saved
                 });
                 if editing.is_some() {
                     IntegrationChange::UpdateCommand(command)
@@ -1228,8 +1307,10 @@ impl IntegrationsView {
                 .collect(),
         };
         let empty = match (&self.loaded, rows.is_empty(), self.kind) {
-            (None, ..) if self.error.is_none() => Some(t!("integrations-loading")),
-            (_, false, _) | (None, ..) => None,
+            // The error says why nothing shows.
+            _ if self.error.is_some() => None,
+            (None, ..) => Some(t!("integrations-loading")),
+            (_, false, _) => None,
             (Some(_), true, Kind::Webhooks) => Some(t!("integrations-no-hooks")),
             (Some(_), true, Kind::Outgoing) => Some(t!("integrations-no-outgoing")),
             (Some(_), true, Kind::Commands) => Some(t!("integrations-no-commands")),
@@ -1241,16 +1322,7 @@ impl IntegrationsView {
             .id("integrations.list")
             .overflow_y_scroll()
             .max_h(scaled(&theme, (metrics::ROW_HEIGHT + 12.) * 7.))
-            .when_some(empty, |list, empty| {
-                list.child(
-                    div()
-                        .w_full()
-                        .py(theme.space(6.))
-                        .text_center()
-                        .text(style::UI, theme.colors.muted_foreground, &theme)
-                        .child(empty),
-                )
-            })
+            .children(empty.map(|text| style::empty_list(text, &theme)))
             .children(
                 rows.into_iter()
                     .map(|(id, title, detail, off)| self.row(id, title, detail, off, cx)),
@@ -1614,77 +1686,21 @@ impl IntegrationsView {
     }
 
     fn title(&self) -> (SharedString, SharedString) {
-        let titled = |add, edit| if self.editing.is_some() { edit } else { add };
-        match (&self.mode, self.kind) {
-            (Mode::List, _) => (
+        let [add, edit, text, made] = self.kind.words();
+        match self.mode {
+            Mode::List => (
                 t!("integrations-title"),
                 t!("integrations-description-text"),
             ),
-            (Mode::Form | Mode::Saving, Kind::Webhooks) => (
-                titled(t!("integrations-add-hook"), t!("integrations-edit-hook")),
-                t!("integrations-add-hook-text"),
-            ),
-            (Mode::Form | Mode::Saving, Kind::Outgoing) => (
-                titled(
-                    t!("integrations-add-outgoing"),
-                    t!("integrations-edit-outgoing"),
-                ),
-                t!("integrations-add-outgoing-text"),
-            ),
-            (Mode::Form | Mode::Saving, Kind::Commands) => (
-                titled(
-                    t!("integrations-add-command"),
-                    t!("integrations-edit-command"),
-                ),
-                t!("integrations-add-command-text"),
-            ),
-            (Mode::Created(_), Kind::Webhooks) => (
-                t!("integrations-add-hook"),
-                t!("integrations-hook-created-text"),
-            ),
-            (Mode::Created(_), Kind::Outgoing) => (
-                t!("integrations-add-outgoing"),
-                t!("integrations-outgoing-created-text"),
-            ),
-            (Mode::Created(_), Kind::Commands) => (
-                t!("integrations-add-command"),
-                t!("integrations-command-created-text"),
-            ),
-            (Mode::Form | Mode::Saving, Kind::Bots) if self.making_token => {
-                (t!("integrations-add-token"), t!("integrations-token-text"))
+            Mode::Form | Mode::Saving if !self.making_token => {
+                (if self.editing.is_some() { edit } else { add }, text)
             }
-            (Mode::Form | Mode::Saving, Kind::Bots) => (
-                titled(t!("integrations-add-bot"), t!("integrations-edit-bot")),
-                t!("integrations-add-bot-text"),
-            ),
-            (Mode::Created(_), Kind::Bots) => {
-                (t!("integrations-add-bot"), t!("integrations-add-bot-text"))
-            }
-            (Mode::Form | Mode::Saving, Kind::Apps) if self.making_token => (
+            Mode::Created(_) | Mode::AppMade { .. } => (add, made),
+            _ if self.kind == Kind::Apps => (
                 t!("integrations-new-secret"),
                 t!("integrations-new-secret-text"),
             ),
-            (Mode::Form | Mode::Saving, Kind::Apps) => (
-                titled(t!("integrations-add-app"), t!("integrations-edit-app")),
-                t!("integrations-add-app-text"),
-            ),
-            (Mode::Created(_) | Mode::AppMade { .. }, Kind::Apps) => {
-                (t!("integrations-add-app"), t!("integrations-app-made-text"))
-            }
-            (Mode::Form | Mode::Saving | Mode::Created(_), Kind::Connections) => (
-                titled(
-                    t!("integrations-add-connection"),
-                    t!("integrations-edit-connection"),
-                ),
-                t!("integrations-add-connection-text"),
-            ),
-            (Mode::Secret(_), Kind::Apps) => (
-                t!("integrations-new-secret"),
-                t!("integrations-new-secret-text"),
-            ),
-            (Mode::AppMade { .. }, _) | (Mode::Secret(_), _) => {
-                (t!("integrations-add-token"), t!("integrations-token-text"))
-            }
+            _ => (t!("integrations-add-token"), t!("integrations-token-text")),
         }
     }
 }
@@ -1731,18 +1747,9 @@ impl Render for IntegrationsView {
         let footer = match &self.mode {
             Mode::List => footer
                 .child(
-                    outline(
-                        "integrations.add",
-                        match self.kind {
-                            Kind::Webhooks => t!("integrations-add-hook"),
-                            Kind::Outgoing => t!("integrations-add-outgoing"),
-                            Kind::Commands => t!("integrations-add-command"),
-                            Kind::Bots => t!("integrations-add-bot"),
-                            Kind::Apps => t!("integrations-add-app"),
-                            Kind::Connections => t!("integrations-add-connection"),
-                        },
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| this.start_form(None, window, cx))),
+                    outline("integrations.add", self.kind.words()[0].clone()).on_click(
+                        cx.listener(|this, _, window, cx| this.start_form(None, window, cx)),
+                    ),
                 )
                 .child(div().flex_1())
                 .child(
@@ -1763,7 +1770,7 @@ impl Render for IntegrationsView {
                 )
                 .child(
                     primary("integrations.save", t!("integrations-save"))
-                        .disabled(self.mode == Mode::Saving)
+                        .disabled(self.mode == Mode::Saving || self.check == Check::Checking)
                         .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                 ),
             Mode::Created(_) | Mode::Secret(_) | Mode::AppMade { .. } => {
@@ -1861,6 +1868,137 @@ mod tests {
         assert!(callbacks_problem(&split_list("")).is_some());
         assert!(callbacks_problem(&split_list("https://a.example https://b.example")).is_none());
         assert!(callbacks_problem(&split_list("https://a.example b.example")).is_some());
+    }
+
+    #[gpui_kit::test]
+    fn a_list_that_did_not_load_keeps_what_it_had(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let window = cx.add_window(IntegrationsView::new);
+        let view = window.root(cx).unwrap();
+        let command = |id: &str| CustomCommand {
+            id: id.into(),
+            ..CustomCommand::default()
+        };
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                let first = Integrations {
+                    commands: Arc::from([command("a")]),
+                    ..Integrations::default()
+                };
+                view.set(Ok(Arc::new(first.clone())), cx);
+                assert!(view.error.is_none());
+                let made = Integrations {
+                    commands: Arc::from([command("b")]),
+                    failed: Some("Busy.".into()),
+                    ..Integrations::default()
+                };
+                view.set(Ok(Arc::new(made)), cx);
+                assert!(view.error.as_ref().unwrap().contains("Busy."));
+                let commands = &view.loaded.as_ref().unwrap().commands;
+                let ids: Vec<_> = commands.iter().map(|one| one.id.as_str()).collect();
+                assert_eq!(ids, ["a", "b"]);
+                view.set(Ok(Arc::new(first)), cx);
+                assert!(view.error.is_none());
+                assert_eq!(view.loaded.as_ref().unwrap().commands.len(), 1);
+            })
+        });
+    }
+
+    /// The form has no field for the autocomplete description. One set
+    /// elsewhere stays; one that is the description follows it.
+    #[gpui_kit::test]
+    fn editing_a_command_keeps_its_own_autocomplete_description(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let window = cx.add_window(IntegrationsView::new);
+        let view = window.root(cx).unwrap();
+        let saved = std::rc::Rc::new(std::cell::RefCell::new(None));
+        cx.update(|cx| {
+            let saved = saved.clone();
+            cx.subscribe(&view, move |_, event: &Request, _| {
+                if let Request::ChangeIntegration(IntegrationChange::UpdateCommand(command)) = event
+                {
+                    saved.replace(Some(command.auto_complete_desc.clone()));
+                }
+            })
+            .detach();
+        });
+        for (offered, desc, expected) in [
+            (true, "Ship a branch", "Ship a branch"),
+            (true, "Deploys", "Deploys to staging"),
+            (false, "", "Deploys to staging"),
+        ] {
+            let command = CustomCommand {
+                id: "a".into(),
+                trigger: "deploy".into(),
+                url: "https://ci.example.com".into(),
+                description: "Deploys".into(),
+                auto_complete: offered,
+                auto_complete_desc: desc.into(),
+                ..CustomCommand::default()
+            };
+            window
+                .update(cx, |view, window, cx| {
+                    view.kind = Kind::Commands;
+                    view.loaded = Some(Arc::new(Integrations {
+                        commands: Arc::from([command]),
+                        ..Integrations::default()
+                    }));
+                    view.start_form(Some("a".into()), window, cx);
+                    view.description
+                        .set_text("Deploys to staging".to_owned(), window, cx);
+                    view.autocomplete = true;
+                    view.save(cx);
+                })
+                .unwrap();
+            assert_eq!(saved.take().as_deref(), Some(expected), "{desc:?}");
+        }
+    }
+
+    /// The answer to Validate could not be told from the answer to a save.
+    #[gpui_kit::test]
+    fn a_connection_is_not_saved_while_it_is_validated(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let window = cx.add_window(IntegrationsView::new);
+        let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+        window
+            .update(cx, |view, window, cx| {
+                let changes = changes.clone();
+                cx.subscribe_self(move |_, event: &Request, _| {
+                    if let Request::ChangeIntegration(_) = event {
+                        changes.set(changes.get() + 1);
+                    }
+                })
+                .detach();
+                view.kind = Kind::Connections;
+                view.start_form(None, window, cx);
+                for (input, text) in [
+                    (&view.name, "Tracker"),
+                    (&view.client_id, "matty"),
+                    (&view.client_secret, "secret"),
+                    (&view.token_url, "https://auth.example.com/token"),
+                    (&view.audiences, "https://tracker.example.com"),
+                ] {
+                    input.set_text(text, window, cx);
+                }
+                view.validate(cx);
+                assert!(view.check == Check::Checking);
+                view.save(cx);
+                assert!(view.mode == Mode::Form);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(changes.get(), 1, "only the check was asked for");
+        window
+            .update(cx, |view, _, cx| {
+                let checked = Integrations {
+                    validated: true,
+                    ..Default::default()
+                };
+                view.set(Ok(Arc::new(checked)), cx);
+                view.save(cx);
+                assert!(view.mode == Mode::Saving);
+            })
+            .unwrap();
     }
 
     /// New secret asks first: the old secret dies at once (#2145).

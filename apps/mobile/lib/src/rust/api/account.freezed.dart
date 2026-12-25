@@ -13,6 +13,308 @@ part of 'account.dart';
 // dart format off
 T _$identity<T>(T value) => value;
 /// @nodoc
+mixin _$Arrival {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is Arrival);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'Arrival()';
+}
+
+
+}
+
+/// @nodoc
+class $ArrivalCopyWith<$Res>  {
+$ArrivalCopyWith(Arrival _, $Res Function(Arrival) __);
+}
+
+
+/// Adds pattern-matching-related methods to [Arrival].
+extension ArrivalPatterns on Arrival {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( Arrival_Nothing value)?  nothing,TResult Function( Arrival_Elsewhere value)?  elsewhere,TResult Function( Arrival_Inside value)?  inside,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case Arrival_Nothing() when nothing != null:
+return nothing(_that);case Arrival_Elsewhere() when elsewhere != null:
+return elsewhere(_that);case Arrival_Inside() when inside != null:
+return inside(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( Arrival_Nothing value)  nothing,required TResult Function( Arrival_Elsewhere value)  elsewhere,required TResult Function( Arrival_Inside value)  inside,}){
+final _that = this;
+switch (_that) {
+case Arrival_Nothing():
+return nothing(_that);case Arrival_Elsewhere():
+return elsewhere(_that);case Arrival_Inside():
+return inside(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( Arrival_Nothing value)?  nothing,TResult? Function( Arrival_Elsewhere value)?  elsewhere,TResult? Function( Arrival_Inside value)?  inside,}){
+final _that = this;
+switch (_that) {
+case Arrival_Nothing() when nothing != null:
+return nothing(_that);case Arrival_Elsewhere() when elsewhere != null:
+return elsewhere(_that);case Arrival_Inside() when inside != null:
+return inside(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  nothing,TResult Function()?  elsewhere,TResult Function( int account,  String url)?  inside,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case Arrival_Nothing() when nothing != null:
+return nothing();case Arrival_Elsewhere() when elsewhere != null:
+return elsewhere();case Arrival_Inside() when inside != null:
+return inside(_that.account,_that.url);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  nothing,required TResult Function()  elsewhere,required TResult Function( int account,  String url)  inside,}) {final _that = this;
+switch (_that) {
+case Arrival_Nothing():
+return nothing();case Arrival_Elsewhere():
+return elsewhere();case Arrival_Inside():
+return inside(_that.account,_that.url);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  nothing,TResult? Function()?  elsewhere,TResult? Function( int account,  String url)?  inside,}) {final _that = this;
+switch (_that) {
+case Arrival_Nothing() when nothing != null:
+return nothing();case Arrival_Elsewhere() when elsewhere != null:
+return elsewhere();case Arrival_Inside() when inside != null:
+return inside(_that.account,_that.url);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class Arrival_Nothing extends Arrival {
+  const Arrival_Nothing(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is Arrival_Nothing);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'Arrival.nothing()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class Arrival_Elsewhere extends Arrival {
+  const Arrival_Elsewhere(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is Arrival_Elsewhere);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'Arrival.elsewhere()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class Arrival_Inside extends Arrival {
+  const Arrival_Inside({required this.account, required this.url}): super._();
+  
+
+/// Which of the accounts it is on.
+ final  int account;
+/// The link to follow there.
+ final  String url;
+
+/// Create a copy of Arrival
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$Arrival_InsideCopyWith<Arrival_Inside> get copyWith => _$Arrival_InsideCopyWithImpl<Arrival_Inside>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is Arrival_Inside&&(identical(other.account, account) || other.account == account)&&(identical(other.url, url) || other.url == url));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,account,url);
+}
+
+@override
+String toString() {
+    return 'Arrival.inside(account: $account, url: $url)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $Arrival_InsideCopyWith<$Res> implements $ArrivalCopyWith<$Res> {
+  factory $Arrival_InsideCopyWith(Arrival_Inside value, $Res Function(Arrival_Inside) _then) = _$Arrival_InsideCopyWithImpl;
+@useResult
+$Res call({
+ int account, String url
+});
+
+
+
+
+}
+/// @nodoc
+class _$Arrival_InsideCopyWithImpl<$Res>
+    implements $Arrival_InsideCopyWith<$Res> {
+  _$Arrival_InsideCopyWithImpl(this._self, this._then);
+
+  final Arrival_Inside _self;
+  final $Res Function(Arrival_Inside) _then;
+
+/// Create a copy of Arrival
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? account = null,Object? url = null,}) {
+  return _then(Arrival_Inside(
+account: null == account ? _self.account : account // ignore: cast_nullable_to_non_nullable
+as int,url: null == url ? _self.url : url // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$ServerAnswer {
 
 

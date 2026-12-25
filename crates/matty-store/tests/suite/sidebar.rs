@@ -550,6 +550,9 @@ fn a_closed_conversation_leaves_the_sidebar_until_shown_again() {
             .collect()
     };
     set("false");
+    // Its unread messages show it all the same, as in Mattermost.
+    assert_eq!(dms(), vec!["bob", "alice", "me"]);
+    sidebar::mark_viewed(conn, &format!("{ME}__u1"), ME, 0, None).unwrap();
     assert_eq!(dms(), vec!["bob", "me"]);
     set("true");
     assert_eq!(dms(), vec!["bob", "alice", "me"]);

@@ -25,14 +25,14 @@ use tokio_tungstenite::tungstenite::{self, Message, client::IntoClientRequest, h
 use crate::rt::{Instant, MaybeSend};
 #[cfg(not(target_family = "wasm"))]
 use crate::tls;
-use crate::{ApiError, Client, models::null_as_default};
+use crate::{ApiError, Client};
 
 #[cfg(target_family = "wasm")]
 mod browser;
 mod events;
 mod reconnect;
 mod seq;
-pub use events::{PostUnread, Posted, ThreadReadChanged, WsEvent};
+pub use events::{Posted, ThreadReadChanged, WsEvent};
 pub use reconnect::{
     Backoff, ClientDialer, ConnectionState, Dialed, Dialer, Jitter, WsClient, WsSignal,
 };
@@ -97,9 +97,6 @@ impl<T> Socket for T where
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Broadcast {
-    /// Users the event is not sent to, by id.
-    #[serde(deserialize_with = "null_as_default")]
-    pub omit_users: HashMap<String, bool>,
     /// Set when the event is for one user.
     pub user_id: String,
     /// Set when the event is for a channel's members.

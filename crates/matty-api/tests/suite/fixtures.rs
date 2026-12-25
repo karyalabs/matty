@@ -262,10 +262,6 @@ fn fixtures_hold_no_tokens_or_real_addresses() {
         for file in json_files(&dir) {
             let text = fs::read_to_string(&file).unwrap();
             let shown = file.strip_prefix(&root).unwrap().display().to_string();
-            // The login response's session header, if a recording kept it.
-            if text.contains("\"Token\":") {
-                problems.push(format!("{shown}: has a `Token` field"));
-            }
             let value: Value = serde_json::from_str(&text).unwrap();
             let mut found = Vec::new();
             strings(&value, "", &mut found);

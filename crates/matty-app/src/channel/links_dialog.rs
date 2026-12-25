@@ -6,18 +6,17 @@ use std::rc::Rc;
 
 use gpui_icons::LucideIcon;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, prelude::FluentBuilder as _,
+    Context, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Window, prelude::FluentBuilder as _,
 };
 
 use super::{Burn, ChannelView, Post, PostStatus};
-use crate::style::{self, TypeStyleExt as _, ghost_sm, id};
-use crate::surface::PostEvent;
+use crate::palette::CommandList;
+use crate::style::{self, ghost_sm, id};
+use crate::surface::{PostEvent, ghost_xs};
 use crate::t;
 use crate::ui::{
-    button::{Button, ButtonSize, ButtonVariant},
-    command::{CommandEvent, CommandItem, CommandState, command_dialog_popup},
-    dialog::{DialogHandle, dialog},
+    command::{CommandEvent, CommandItem},
     theme::UiTheme,
 };
 
@@ -97,44 +96,42 @@ pub enum LinksEvent {
 }
 
 pub struct LinksDialog {
-    handle: DialogHandle,
-    command: Entity<CommandState>,
+    list: CommandList,
     links: Rc<Vec<Link>>,
+    /// The field's placeholder, which names the dialog too.
+    label: SharedString,
     /// Copy all was pressed for the query shown (#1789).
     copied: Option<SharedString>,
-    focus_field: bool,
     _subscription: Subscription,
 }
 
 impl EventEmitter<LinksEvent> for LinksDialog {}
 
 impl LinksDialog {
+    pub fn is_open(&self) -> bool {
+        self.list.handle.is_open()
+    }
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let handle = DialogHandle::new(false);
-        let command = cx.new(|cx| CommandState::new(Vec::new(), window, cx));
-        let close = handle.clone();
+        let list = CommandList::new(t!("chan-links-placeholder"), window, cx);
         let subscription = cx.subscribe_in(
-            &command,
+            &list.command,
             window,
-            move |this: &mut Self, _, event, window, cx| match event {
+            |this: &mut Self, _, event, window, cx| match event {
                 CommandEvent::Confirm(url) => {
-                    close.close(window, cx);
-                    this.reset(window, cx);
+                    this.list.close(window, cx);
                     cx.emit(LinksEvent::Open(url.clone()));
                 }
                 CommandEvent::Cancel => {
-                    close.close(window, cx);
-                    this.reset(window, cx);
+                    this.list.close(window, cx);
                 }
                 CommandEvent::Query(_) => {}
             },
         );
         Self {
-            handle,
-            command,
+            list,
             links: Rc::default(),
+            label: SharedString::default(),
             copied: None,
-            focus_field: false,
             _subscription: subscription,
         }
     }
@@ -161,9 +158,9 @@ impl LinksDialog {
             .collect();
         self.links = Rc::new(links);
         self.copied = None;
-        let (links, view, handle) = (self.links.clone(), cx.weak_entity(), self.handle.clone());
-        self.command.update(cx, |state, cx| {
-            state.set_placeholder(placeholder, window, cx);
+        let (links, view) = (self.links.clone(), cx.weak_entity());
+        self.list.command.update(cx, |state, cx| {
+            state.set_placeholder(placeholder.clone(), window, cx);
             state.set_items(items, cx);
             // Jump to the message a link came from, beside each row.
             state.set_trailing(
@@ -173,16 +170,12 @@ impl LinksDialog {
                         .find(|link| link.url == item.value)?
                         .post
                         .clone();
-                    let (view, handle) = (view.clone(), handle.clone());
+                    let view = view.clone();
                     Some(
-                        Button::new(id!("links.jump.{post}"))
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Xs)
-                            .label(t!("chan-links-jump"))
+                        ghost_xs(id!("links.jump.{post}"), t!("chan-links-jump"))
                             .on_click(move |_, window, cx| {
-                                handle.close(window, cx);
                                 view.update(cx, |this, cx| {
-                                    this.reset(window, cx);
+                                    this.list.close(window, cx);
                                     cx.emit(LinksEvent::Jump(post.clone()));
                                 })
                                 .ok();
@@ -193,63 +186,56 @@ impl LinksDialog {
                 cx,
             );
         });
-        self.handle.open(window, cx);
-        self.focus_field = true;
+        self.label = placeholder;
+        self.list.open(window, cx);
         cx.notify();
-    }
-
-    fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.command
-            .update(cx, |state, cx| state.set_query("", window, cx));
     }
 }
 
 impl Render for LinksDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        let query = self.command.read(cx).query(cx);
-        let shown = self.command.read(cx).matched_count();
+        let query = self.list.command.read(cx).query(cx);
+        let shown = self.list.command.read(cx).matched_count();
         let copied = self.copied.as_ref() == Some(&query);
-        let popup = command_dialog_popup("links.popup", &self.command, cx)
-            .max_w(style::scaled(&theme, style::metrics::SWITCHER_MAX_WIDTH))
-            .type_style(style::UI, &theme)
-            .when(shown > 0, |popup| {
-                popup.child(
-                    gpui_kit::div()
-                        .flex()
-                        .justify_end()
-                        .px(theme.space(2.))
-                        .py(theme.space(1.5))
-                        .border_t(style::hairline())
-                        .border_color(theme.colors.border)
-                        .child(
-                            ghost_sm(
-                                "links.copy-all",
-                                if copied {
-                                    t!("chan-links-copied", count = shown)
-                                } else {
-                                    t!("chan-links-copy-all", count = shown)
-                                },
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    let query = this.command.read(cx).query(cx);
-                                    let clean = crate::settings::get(cx).clean_links;
-                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                        link_list(&this.links, &query, clean),
-                                    ));
-                                    this.copied = Some(query);
-                                    cx.notify();
-                                },
-                            )),
-                        ),
-                )
-            });
-        let element = dialog("links", &self.handle, popup, window, cx);
-        if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
-            self.command.update(cx, |state, cx| state.focus(window, cx));
+        let popup = self.list.popup("links.popup", cx).when(shown > 0, |popup| {
+            popup.child(
+                gpui_kit::div()
+                    .flex()
+                    .justify_end()
+                    .px(theme.space(2.))
+                    .py(theme.space(1.5))
+                    .border_t(style::hairline())
+                    .border_color(theme.colors.border)
+                    .child(
+                        ghost_sm(
+                            "links.copy-all",
+                            if copied {
+                                t!("chan-links-copied", count = shown)
+                            } else {
+                                t!("chan-links-copy-all", count = shown)
+                            },
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let query = this.list.command.read(cx).query(cx);
+                            let clean = crate::settings::get(cx).clean_links;
+                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(link_list(
+                                &this.links,
+                                &query,
+                                clean,
+                            )));
+                            this.copied = Some(query);
+                            cx.notify();
+                        })),
+                    ),
+            )
+        });
+        let element = self.list.element("links", popup, window, cx);
+        if self.list.handle.is_open() {
+            element.accessibility_label(self.label.clone())
+        } else {
+            element
         }
-        element
     }
 }
 

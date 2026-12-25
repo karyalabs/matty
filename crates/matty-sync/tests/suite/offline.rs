@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::common::{ME, connect, get, next, opened, server_unpooled, wait_for};
 use matty_store::demo::DemoAccount;
-use matty_sync::{ChangeSet, Command, CommandError, Listing, Request, SyncHandle};
+use matty_sync::{Answered, ChangeSet, Command, CommandError, Listing, Request, SyncHandle};
 use serde_json::json;
 use wiremock::MockServer;
 
@@ -16,9 +16,9 @@ async fn cached_server() -> MockServer {
         &format!("users/{ME}/channels/c1/posts/unread"),
         json!({"order": ["p2", "p1"], "posts": {
             "p1": {"id": "p1", "channel_id": "c1", "user_id": "u2", "create_at": 100,
-                   "update_at": 100, "message": "pinned", "is_pinned": true},
+                   "update_at": 100, "message": "pinned `saved`", "is_pinned": true},
             "p2": {"id": "p2", "channel_id": "c1", "user_id": "u2", "create_at": 200,
-                   "update_at": 200, "message": "saved"},
+                   "update_at": 200, "message": "saved-bot is up"},
         }}),
     )
     .with_priority(1)
@@ -88,24 +88,48 @@ async fn offline_the_cache_answers_and_server_commands_are_refused() {
     };
     sync.send(Command::LoadListing(pinned.clone()));
     assert_eq!(ids(&next(&changes, listed(pinned)).await), ["p1"]);
-    // Mentions are the cached posts that hold a mention key.
+    // Mentions are the cached posts that hold a mention key, read as the
+    // notifications read them: `saved-bot` has it, and code does not count.
     let mentions = Listing::Mentions {
         team_id: "t1".into(),
         terms: "@me saved".into(),
+        page: 0,
     };
     sync.send(Command::LoadListing(mentions.clone()));
     assert_eq!(ids(&next(&changes, listed(mentions)).await), ["p2"]);
+    // Older ones are the server's to tell.
+    sync.send(Command::LoadListing(Listing::Mentions {
+        team_id: "t1".into(),
+        terms: "@me saved".into(),
+        page: 1,
+    }));
+    next(&changes, |change| {
+        matches!(change, ChangeSet::Failed(error) if error.action() == Some("load recent mentions"))
+    })
+    .await;
 
     // Search is answered from the cache.
     sync.send(Command::Search {
+        id: 1,
         team_id: "t1".into(),
         terms: "pinned".into(),
         time_zone_offset: 0,
         page: 0,
         all_teams: true,
+        cached_first: true,
     });
     let found = next(&changes, |c| matches!(c, ChangeSet::Search { .. })).await;
     assert_eq!(ids(&found), ["p1"]);
+    assert!(
+        matches!(
+            found,
+            ChangeSet::Search {
+                by: Answered::Cache,
+                ..
+            }
+        ),
+        "it says it is only what this computer has"
+    );
 
     // Each command that needs the server says which it was, and changes
     // nothing here.
@@ -162,7 +186,7 @@ async fn offline_the_cache_answers_and_server_commands_are_refused() {
         unreachable!()
     };
     assert!(posts[0].metadata.reactions.is_empty());
-    assert_eq!(posts[0].message, "pinned");
+    assert_eq!(posts[0].message, "pinned `saved`");
     assert_eq!(
         server.received_requests().await.unwrap().len(),
         before,
@@ -346,11 +370,13 @@ async fn the_demo_searches_its_snapshot() {
         ("on:2026-01-01", 0),
     ] {
         sync.send(Command::Search {
+            id: 1,
             team_id: String::new(),
             terms: terms.into(),
             time_zone_offset: 0,
             page: 0,
             all_teams: true,
+            cached_first: true,
         });
         let (posts, more) = wait_for!(
             changes, ChangeSet::Search { posts, more, terms: asked, .. }
@@ -426,4 +452,54 @@ async fn the_demo_sends_reacts_and_saves_on_the_page() {
         _ => false,
     })
     .await;
+}
+
+/// A server shown again lists what still waits to be sent in every channel,
+/// not only in the one that opens.
+#[tokio::test]
+async fn showing_the_cache_lists_the_unsent_messages_of_every_channel() {
+    let store = matty_store::Store::open_in_memory().unwrap();
+    let waiting = matty_store::outbox::Outgoing {
+        pending_post_id: "me:1".into(),
+        channel_id: "c9".into(),
+        message: "hello".into(),
+        ..Default::default()
+    };
+    matty_store::outbox::push(store.conn(), &waiting).unwrap();
+    let sync = matty_sync::spawn(store).unwrap();
+    let changes = sync.subscribe();
+    sync.send(Command::ShowCache);
+    let sends = wait_for!(
+        changes, ChangeSet::Outbox { channel_id, sends } if channel_id == "c9" => sends
+    );
+    assert_eq!(sends[0].message, "hello");
+}
+
+/// Before the account has loaded, an unfollow is refused and the thread
+/// stays in the list.
+#[tokio::test]
+async fn an_unfollow_without_a_connection_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = matty_store::Store::open(&crate::events::cache(dir.path(), ME)).unwrap();
+    let thread: matty_api::models::UserThread = serde_json::from_value(json!({
+        "id": "root1", "reply_count": 1, "last_reply_at": 300, "last_viewed_at": 300,
+        "participants": [],
+        "post": {"id": "root1", "channel_id": "c1", "user_id": "ada", "create_at": 100,
+                 "update_at": 100, "message": "Plan?"}
+    }))
+    .unwrap();
+    matty_store::posts::upsert_threads(store.conn(), "t1", &[thread]).unwrap();
+    let sync = matty_sync::spawn(store).unwrap();
+    let changes = sync.subscribe();
+    sync.send(Command::FollowThread {
+        team_id: "t1".into(),
+        root_id: "root1".into(),
+        follow: false,
+    });
+    next(&changes, |c| refused(c) == Some("unfollow thread")).await;
+    sync.send(Command::OpenThreadList {
+        team_id: "t1".into(),
+    });
+    let threads = wait_for!(changes, ChangeSet::ThreadList { threads, .. } => threads);
+    assert_eq!(threads.len(), 1);
 }

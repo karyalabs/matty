@@ -106,6 +106,34 @@ async fn a_failed_older_page_is_reported_and_retried() {
     }
 }
 
+/// A thread nothing is cached of says that it did not load, and opens when
+/// asked for again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_that_did_not_load_says_so() {
+    let server = server().await;
+    request("GET", "posts/root1/thread")
+        .respond_with(ResponseTemplate::new(500))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    on(&server, "GET", "posts/root1/thread")
+        .answer(json!({
+            "order": ["root1"], "posts": {"root1": post("root1", "", 100)}, "has_next": false,
+        }))
+        .await;
+    let (sync, changes) = connected(&server).await;
+    let open = || {
+        sync.send(Command::OpenThread {
+            root_id: "root1".into(),
+        });
+    };
+    open();
+    wait_for!(changes, ChangeSet::Thread { failed: true, posts, .. } if posts.is_empty());
+    open();
+    wait_for!(changes, ChangeSet::Thread { failed: false, posts, .. } if posts.len() == 1);
+}
+
 /// With collapsed reply threads off, a reply whose root is older than the
 /// channel's window comes with that root, for the "Commented on" line
 /// (#123).
@@ -143,4 +171,25 @@ async fn replies_come_with_roots_the_window_leaves_out() {
     let posts = wait_for!(changes, ChangeSet::Posts { posts, .. } => posts);
     assert!(posts.iter().all(|p| p.id != "old"));
     assert_eq!(posts.last().map(|p| p.id.as_str()), Some("reply"));
+}
+
+/// An admin turning collapsed reply threads off brings the replies the open
+/// channel was fetched without.
+#[tokio::test(flavor = "multi_thread")]
+async fn replies_come_when_the_server_turns_collapsed_threads_off() {
+    let server = common::server_with_config(json!({"CollapsedThreads": "always_on"})).await;
+    let (sync, changes) = connected(&server).await;
+    let mut config = common::recorded("config_client");
+    config["CollapsedThreads"] = json!("disabled");
+    on(&server, "GET", "config/client").instead(config).await;
+    on(&server, "GET", "channels/c1/posts")
+        .answer(json!({
+            "order": ["r1", "root1"],
+            "posts": {"root1": post("root1", "", 100), "r1": post("r1", "root1", 200)},
+        }))
+        .await;
+    sync.send(Command::Event(Box::new(
+        matty_api::ws::WsEvent::ConfigChanged(Default::default()),
+    )));
+    wait_for!(changes, ChangeSet::Posts { posts, .. } if posts.len() == 2);
 }

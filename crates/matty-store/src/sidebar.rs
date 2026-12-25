@@ -647,9 +647,21 @@ pub fn sidebar_snapshot(
     user_id: &str,
     mode: UnreadMode,
 ) -> Result<Vec<SidebarSection>> {
+    Ok(sidebar_and_closed(conn, team_id, user_id, mode)?.0)
+}
+
+/// The team's sidebar as [`sidebar_snapshot`] gives it, and the direct and
+/// group conversations it leaves out because the user closed them.
+pub fn sidebar_and_closed(
+    conn: &Connection,
+    team_id: &str,
+    user_id: &str,
+    mode: UnreadMode,
+) -> Result<(Vec<SidebarSection>, Vec<SidebarChannel>)> {
     let mut statement = conn.prepare_cached(SNAPSHOT)?;
     let mut rows = statement.query(params![team_id, user_id])?;
     let mut sections: Vec<SidebarSection> = Vec::new();
+    let mut closed = Vec::new();
     while let Some(row) = rows.next()? {
         let category_id: String = row.get(0)?;
         if sections.last().map(|s| &s.id) != Some(&category_id) {
@@ -673,10 +685,6 @@ pub fn sidebar_snapshot(
         let Some(msg_count) = row.get::<_, Option<i64>>(13)? else {
             continue;
         };
-        // Closed by the user, until they open it again.
-        if row.get::<_, Option<String>>(28)?.as_deref() == Some("false") {
-            continue;
-        }
         let kind: String = row.get(7)?;
         let name: String = row.get(8)?;
         let data: String = row.get(24)?;
@@ -696,6 +704,12 @@ pub fn sidebar_snapshot(
             notify_props: serde_json::from_str(&notify_props).unwrap_or_default(),
             ..ChannelMember::default()
         };
+        let unreads = unreads(&channel, &member, mode);
+        let muted = section.muted || member.is_muted();
+        // Closed by the user, until they open it again. As in Mattermost, it
+        // shows while it is unread all the same.
+        let shows_unread = unreads.mentions > 0 || (!muted && unreads.messages > 0);
+        let hidden = row.get::<_, Option<String>>(28)?.as_deref() == Some("false") && !shows_unread;
         let dm_user_id = (kind == "D").then(|| dm_partner(&name, user_id)).flatten();
         let username = row.get::<_, Option<String>>(19)?;
         let dm_user = match (&dm_user_id, &username) {
@@ -723,10 +737,15 @@ pub fn sidebar_snapshot(
             UnreadMode::AllPosts => last_post_at,
         };
         let created = meta.create_at.unwrap_or(0);
-        section.channels.push(SidebarChannel {
+        let list = if hidden {
+            &mut closed
+        } else {
+            &mut section.channels
+        };
+        list.push(SidebarChannel {
             id: channel_id,
-            muted: section.muted || member.is_muted(),
-            unreads: unreads(&channel, &member, mode),
+            muted,
+            unreads,
             kind,
             name,
             display_name,
@@ -739,7 +758,7 @@ pub fn sidebar_snapshot(
             purpose: meta.purpose.unwrap_or_default(),
         });
     }
-    Ok(sections)
+    Ok((sections, closed))
 }
 
 /// A team in the rail with its badge.
@@ -987,6 +1006,16 @@ pub fn channel_by_name(conn: &Connection, team_id: &str, name: &str) -> Result<O
         Some(id) => channel(conn, &id),
         None => Ok(None),
     }
+}
+
+/// The ids of the cached channels with this handle, in one team or, for
+/// `None`, in any.
+pub fn channels_named(conn: &Connection, team_id: Option<&str>, name: &str) -> Result<Vec<String>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT id FROM channels WHERE name = ?2 AND (?1 IS NULL OR team_id = ?1)",
+    )?;
+    let ids = statement.query_map((team_id, name), |row| row.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
 
 /// A cached channel's team id (empty for direct and group messages).

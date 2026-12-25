@@ -578,7 +578,6 @@ impl MainWindow {
         }
     }
 
-    /// Closes Settings.
     pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_host.dialog.close(window, cx);
         if self.settings_host.view.take().is_some() {

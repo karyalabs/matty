@@ -27,8 +27,8 @@ impl MainWindow {
         self.persistent.start(
             notification,
             jiff::Timestamp::now().as_millisecond(),
-            features.interval_minutes,
-            features.max_count,
+            features.persistent_interval_minutes,
+            features.persistent_max_count,
         );
         if self._persistent_task.is_none() {
             self._persistent_task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -166,15 +166,14 @@ impl MainWindow {
             return;
         };
         live.schedule(&channel_id, &root_id, (text, files, at), priority);
-        let when = crate::scheduled::when_label(
+        let text = crate::scheduled::scheduled_label(
             at,
             &crate::clock::now(),
             crate::settings::ClockFormat::current(cx),
         );
         self.show_notice(
             "scheduled",
-            crate::ui::toast::Notice::new(format!("Message scheduled for {}", when.to_lowercase()))
-                .timeout(std::time::Duration::from_secs(4)),
+            crate::ui::toast::Notice::new(text).timeout(std::time::Duration::from_secs(4)),
             cx,
         );
     }

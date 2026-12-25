@@ -86,7 +86,7 @@ pub(super) fn launch_over<'a>(
         this.login = None;
         let (live, engine) = crate::live::Live::start(path, &account).unwrap();
         published = Some(engine);
-        this.run_live(&account, Ok((live, changes)), window, cx);
+        this.run_live(&account, (live, changes), window, cx);
         for change in first {
             this.apply(change, window, cx);
         }
@@ -469,4 +469,40 @@ fn a_channel_info_action_never_reaches_the_channel_switched_to(cx: &mut TestAppC
         targets.iter().all(|channel| channel == "town"),
         "{targets:?}"
     );
+}
+
+/// The line under the kept messages that says newer ones couldn't load
+/// goes when the same channel, opened again, loads.
+#[gpui_kit::test]
+fn a_channel_opened_again_drops_its_failed_load(cx: &mut TestAppContext) {
+    use matty_sync::Connection;
+    let (view, _sender, cx) = launch(cx);
+    in_town(&view, cx);
+    let history = |at_end| ChangeSet::History {
+        channel_id: "town".into(),
+        at_start: true,
+        at_end,
+        failed: false,
+    };
+    let retry = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.debug_bounds("channel.newer.retry").is_some()
+    };
+    comes(&view, history(true), cx);
+    let failed = Connection::ChannelFailed {
+        channel_id: "town".into(),
+        error: "500".into(),
+    };
+    comes(&view, ChangeSet::Connection(failed), cx);
+    assert!(retry(cx));
+    // Back at older messages, the channel's row opens it anew.
+    comes(&view, history(false), cx);
+    switch_to(&view, "town", cx);
+    comes(&view, posts("town"), cx);
+    comes(&view, history(true), cx);
+    let loaded = Connection::ChannelLoaded {
+        channel_id: "town".into(),
+    };
+    comes(&view, ChangeSet::Connection(loaded), cx);
+    assert!(!retry(cx));
 }

@@ -40,7 +40,6 @@ pub fn set(ids: &[String], cx: &mut App) -> bool {
     true
 }
 
-/// Whether `post`'s delete is held.
 pub fn held(post: &str, cx: &App) -> bool {
     cx.try_global::<HeldDeletes>()
         .is_some_and(|held| held.ids.contains(post))

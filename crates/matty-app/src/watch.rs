@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use matty_api::ServerCapabilities;
-use matty_api::models::{Status, User};
+use matty_api::models::{Preference, Status, User};
 use matty_api::ws::ConnectionState as Socket;
 use matty_sync::{ChangeSet, Connection, SidebarSection, SyncHandle, TeamWithUnreads};
 
@@ -91,6 +91,17 @@ impl ServerWatch {
             ChangeSet::Config(config) => Some(&**config),
             _ => None,
         })
+    }
+
+    /// The user's preferences on this server, once it said them.
+    pub fn account_preferences(&self) -> &[Preference] {
+        self.said
+            .values()
+            .find_map(|change| match change {
+                ChangeSet::AccountPreferences(preferences) => Some(&**preferences),
+                _ => None,
+            })
+            .unwrap_or_default()
     }
 
     /// The engine, for a window to show the server over.
@@ -290,6 +301,7 @@ fn replay_order(change: &ChangeSet) -> Option<u8> {
         ChangeSet::Preferences => 4,
         ChangeSet::AccountPreferences(_) => 5,
         ChangeSet::CustomEmoji(_) => 6,
+        ChangeSet::Groups { .. } => 7,
         _ => return None,
     })
 }
@@ -538,5 +550,16 @@ mod tests {
         }])));
         assert!(watch.dnd(99));
         assert!(!watch.dnd(100));
+    }
+
+    #[test]
+    fn the_servers_groups_replay_for_the_window() {
+        let mut watch = watch();
+        let groups = ChangeSet::Groups {
+            groups: Arc::from(Vec::new()),
+            mine: Arc::from(vec!["g1".to_owned()]),
+        };
+        watch.apply(&groups);
+        assert_eq!(watch.replay(), vec![groups]);
     }
 }

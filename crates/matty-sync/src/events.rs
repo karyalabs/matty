@@ -67,10 +67,7 @@ pub(crate) fn apply(
             new_post(conn, &post, me, mentions_me, dirty, fetches)?;
             // The user's own posts do not notify, except those an incoming
             // webhook posts under their name, as in the web app.
-            let from_webhook = post
-                .props
-                .get("from_webhook")
-                .is_some_and(|value| value.as_str() == Some("true"));
+            let from_webhook = crate::authors::from_webhook(&post);
             if me.is_some_and(|me| post.user_id == me) && !from_webhook {
                 dirty.direct.push(ChangeSet::Wrote {
                     channel_id: post.channel_id.clone(),
@@ -110,6 +107,12 @@ pub(crate) fn apply(
                 .direct
                 .push(ChangeSet::PostChanged(Arc::new((*post).clone())));
             let Some(stored) = posts::post(conn, &post.id)? else {
+                // An old post the cache does not hold, edited or pinned.
+                if sidebar::channel(conn, &post.channel_id)?
+                    .is_some_and(|channel| post.create_at <= channel.last_post_at)
+                {
+                    return Ok(());
+                }
                 // The edit outran `posted`: count it now, so the late
                 // `posted` is a no-op and nothing counts twice.
                 return new_post(conn, &post, me, false, dirty, fetches);
@@ -152,7 +155,7 @@ pub(crate) fn apply(
                 // An unsent reply to it learns that its thread is gone.
                 dirty.outbox.insert(stored.channel_id.clone());
                 dirty.unreads = true;
-            } else {
+            } else if stored.delete_at == 0 {
                 posts::add_replies(conn, &stored.root_id, -1)?;
             }
             touch_posts(&stored, dirty);

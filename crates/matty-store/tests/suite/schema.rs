@@ -83,6 +83,54 @@ fn migrating_from_an_empty_file_starts_at_zero() {
     assert_eq!(schema_version(store.conn()).unwrap(), LATEST_VERSION);
 }
 
+/// Everything in the database, as the statements that make it, in the order
+/// it was made.
+fn definitions(store: &Store) -> Vec<(String, String)> {
+    let mut statement = store
+        .conn()
+        .prepare("SELECT name, coalesce(sql, '') FROM sqlite_master ORDER BY rowid")
+        .unwrap();
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// `migrations/schema.sql` stands in for every migration on a new database.
+/// After adding a migration, run this test with `MATTY_WRITE_SCHEMA=1`.
+#[test]
+fn a_new_database_gets_the_schema_the_migrations_leave() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.sqlite");
+    // From version 1, so the rest run one by one.
+    drop(Store::open_at_version(&path, 1).unwrap());
+    let migrated = definitions(&Store::open(&path).unwrap());
+    if std::env::var_os("MATTY_WRITE_SCHEMA").is_some() {
+        let mut schema = String::from(
+            "-- What the migrations beside this file leave, for a new database.\n\
+             -- Written by a test (see SCHEMA in src/migrations.rs); not edited by hand.\n",
+        );
+        for (name, sql) in &migrated {
+            // SQLite makes its own tables, and `migrate_to` the version's.
+            if !sql.is_empty() && !name.starts_with("sqlite_") && name != "schema_version" {
+                schema.push_str(&format!("{sql};\n"));
+            }
+        }
+        std::fs::write(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/migrations/schema.sql"),
+            schema,
+        )
+        .unwrap();
+        return;
+    }
+    let new = definitions(&Store::open_in_memory().unwrap());
+    assert_eq!(
+        new, migrated,
+        "run this test again with MATTY_WRITE_SCHEMA=1 to update migrations/schema.sql"
+    );
+}
+
 #[test]
 fn the_planned_indexes_exist() {
     let store = Store::open_in_memory().unwrap();
@@ -220,7 +268,8 @@ fn account_keys_name_the_same_files_and_refuse_odd_ones() {
     assert!(is_account_key(&key));
     // A saved key finds the files the account always had.
     assert_eq!(path_for_key(&key), default_path(&server, "abc"));
-    assert_eq!(media::dir_for_key(&key), media::default_dir(&server, "abc"));
+    let media_dir = media::dir_for_key(&key).unwrap();
+    assert!(media_dir.ends_with("Matty/media/chat.example.com_8065-abc"));
     // A hand-edited key never names a file outside Matty's folders.
     for odd in ["", "..", "../x", "a/b", "a\\b", "x..y", "é"] {
         assert!(!is_account_key(odd), "{odd:?}");
