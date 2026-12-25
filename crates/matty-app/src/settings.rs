@@ -7,8 +7,8 @@
 //! Preferences shows (message display, clock, name format, send key) are
 //! mirrored here too, so they apply before sync connects (#156, #157).
 
-#[cfg(not(target_family = "wasm"))]
 pub use matty_notify::add_words;
+#[cfg(not(target_family = "wasm"))]
 use std::sync::{Arc, Mutex};
 use std::{
     io,
