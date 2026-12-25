@@ -216,6 +216,7 @@ PY
 
 deploy() {
     build
+    node "$crate/patch.mjs" https://karyalabs.dev/matty/app/
     node "$crate/compress.mjs"
     # Signs in through the browser the first time; CLOUDFLARE_API_TOKEN works too.
     (cd "$crate" && npx --yes wrangler@4 deploy)

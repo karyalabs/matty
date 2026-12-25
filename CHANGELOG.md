@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Changed
+
+- On the web, an update downloads about 1 MB instead of the whole app (6.5 MB) when your browser has one of the last versions, so Matty opens sooner after a release.
+
 ## [1.3.0] - 2026-12-24
 
 You can drag text into the message box, and move or copy it out of messages. The picture viewer zooms smoothly, and 100% is now a picture's actual size.
