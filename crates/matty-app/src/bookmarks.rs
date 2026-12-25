@@ -278,7 +278,6 @@ impl BookmarkEditor {
             name
         };
         self.handle.close(window, cx);
-        let file = self.file.take().map(|file| file.source);
         cx.emit(EditorSave {
             bookmark_id: self.editing.as_ref().map(|bookmark| bookmark.id.clone()),
             name: name.into(),
