@@ -1849,6 +1849,14 @@ pub fn change(cx: &mut App, change: impl FnOnce(&mut Settings)) {
     }
 }
 
+/// Applies `change` as [`SettingsStore::note`] does: written, but told to
+/// nobody, so nothing is redrawn for it.
+pub fn note(cx: &mut App, change: impl FnOnce(&mut Settings)) {
+    if let Some(store) = SettingsStore::try_global(cx) {
+        store.update(cx, |store, cx| store.note(cx, change));
+    }
+}
+
 impl SettingsStore {
     /// Loads settings from `path` (or keeps them in memory only when `None`)
     /// and installs the store as a global.

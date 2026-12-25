@@ -6575,7 +6575,10 @@ impl MainWindow {
             maximized,
             fullscreen: false,
         };
-        settings::change(cx, |s| s.window = Some(geometry));
+        // Only the next launch reads it. A window being dragged or resized sends
+        // one for each step, and `change` would set the theme and redraw every
+        // window each time.
+        settings::note(cx, |s| s.window = Some(geometry));
     }
 
     /// Names the window after what it shows, as the desktop app's title
