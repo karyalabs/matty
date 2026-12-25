@@ -9,6 +9,15 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Added
+
+- More links to your server open in Matty: a group message, a team's home or Threads page, the server's own page, and the link in a notification email. Links in a preview card or on a profile open here too, as they do in a message.
+- Matty can be built to take web links from other apps on macOS, so that a link to your server clicked in Mail opens in Matty and every other link goes on to the browser you pick. The downloads don't have this turned on; `docs/DESIGN.md` says how to build it (#2458).
+
+### Fixed
+
+- Adding a channel to Favorites takes it out of the folder it was in, as in the web app. It stayed in both, and the sidebar showed it twice.
+
 ## [1.3.2] - 2026-12-25
 
 Matty no longer freezes on code made to be slow to color, small pictures are sharp again, and the web app comes back when the browser's graphics crash. It is also much faster when you are in many channels or a message holds a big table.

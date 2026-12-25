@@ -6,7 +6,7 @@
 
 use gpui_kit::{Context, Window};
 
-use super::MainWindow;
+use super::{LinkOutcome, MainWindow};
 use crate::server_links::{self, PageServer};
 
 impl MainWindow {
@@ -18,30 +18,78 @@ impl MainWindow {
         path: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let shown = match &self.live {
-            Some(live) => Some(live.server().to_owned()),
-            None => crate::preview::enabled().then(|| super::PREVIEW_SERVER.to_owned()),
-        };
-        let saved = self.saved_addresses(cx);
-        let saved: Vec<&str> = saved.iter().map(String::as_str).collect();
-        match server_links::page_server(host, path, shown.as_deref(), &saved) {
+    ) -> LinkOutcome {
+        match self.page_server(host, path, cx) {
             PageServer::Shown(url) => self.go_to_link(&url, false, window, cx),
-            PageServer::Saved { index, url } => {
-                if self.show_saved_server(index, window, cx) {
-                    self.go_to_link(&url, false, window, cx);
-                }
-            }
+            PageServer::Saved { index, url } => match self.show_saved_server(index, window, cx) {
+                true => self.go_to_link(&url, false, window, cx),
+                false => self.saved_server_missing(cx),
+            },
             PageServer::Unsaved { address } => {
                 let offered = self.login.is_none();
                 self.offer_server(address, window, cx);
                 if offered && self.login.is_some() {
                     self.pending_page = Some(server_links::PendingPage::new(host, path));
                 }
+                LinkOutcome::Here
             }
         }
     }
 
+    /// Opens the web address `url` of the page at `path` on `host`:
+    /// as [`Self::open_page`] when `host` is the server shown or a saved
+    /// one, and in the browser otherwise, since a page of any other site
+    /// is not Matty's to show.
+    pub(super) fn open_web_page(
+        &mut self,
+        host: &str,
+        path: &str,
+        url: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.page_server(host, path, cx) {
+            PageServer::Shown(page) => {
+                let outcome = self.go_to_link(&page, false, window, cx);
+                super::link_line(url, outcome, "");
+            }
+            PageServer::Saved { index, url: page } => {
+                if self.show_saved_server(index, window, cx) {
+                    let outcome = self.go_to_link(&page, false, window, cx);
+                    super::link_line(url, outcome, ", on a saved server");
+                } else {
+                    let outcome = self.saved_server_missing(cx);
+                    super::link_line(url, outcome, ", on a saved server");
+                }
+            }
+            PageServer::Unsaved { address: _ } => {
+                // The browser's line says where the link went.
+                crate::browser::open(url, cx);
+            }
+        }
+    }
+    /// A saved server a link goes to that could not be shown, because it
+    /// asks for sign-in first: a notice says so, and the link does not
+    /// open (#206, #2458).
+    fn saved_server_missing(&mut self, cx: &mut Context<Self>) -> LinkOutcome {
+        self.push_error(
+            "That link is on a saved server you are signed out of. Sign in to it, then open the link again.",
+            cx,
+        );
+        LinkOutcome::Dropped("a saved server that needs sign-in")
+    }
+
+    /// Where the page at `path` on `host` opens: the server shown, a
+    /// saved one, or a server to add.
+    fn page_server(&self, host: &str, path: &str, cx: &Context<Self>) -> PageServer {
+        let shown = match &self.live {
+            Some(live) => Some(live.server().to_owned()),
+            None => crate::preview::enabled().then(|| super::PREVIEW_SERVER.to_owned()),
+        };
+        let saved = self.saved_addresses(cx);
+        let saved: Vec<&str> = saved.iter().map(String::as_str).collect();
+        server_links::page_server(host, path, shown.as_deref(), &saved)
+    }
     /// A link in a message that the shown server does not own: when it is
     /// another saved server's post, channel or direct message, shows that
     /// server and opens it there. `false` when the link is not one, so it
@@ -144,9 +192,34 @@ impl MainWindow {
         let Some(page) = self.pending_page.take() else {
             return;
         };
+        // The line for it comes from the window once it acted.
         match page.url_on(live.server()) {
-            Some(url) => self.go_to_link(&url, false, window, cx),
+            Some(url) => {
+                super::link_line(
+                    &url,
+                    self.go_to_link(&url, false, window, cx),
+                    ", on a server just added",
+                );
+            }
             None => tracing::info!("dropped a link to a server other than the one added"),
+        }
+    }
+
+    /// The link that came before the server's teams were known opens once
+    /// they are, after the default channel, so it lands where the first
+    /// frame shows (#2458). Waits while the Add server card is up.
+    pub(super) fn open_pending_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        if self.login.is_some() || live.team_names().is_empty() {
+            return;
+        }
+        if let Some((url, external)) = self.pending_link.take() {
+            let outcome = self.go_to_link(&url, external, window, cx);
+            if !external {
+                super::link_line(&url, outcome, "");
+            }
         }
     }
 }

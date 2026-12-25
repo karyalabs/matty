@@ -57,4 +57,10 @@ args=(--name Matty --id dev.arya.matty
 	--bin "$universal" --out "$dist")
 [[ -z "${MATTY_VERSION:-}" ]] || args+=(--version "$MATTY_VERSION")
 [[ -z "${MATTY_BUILD_NUMBER:-}" ]] || args+=(--build "$MATTY_BUILD_NUMBER")
+# MATTY_WEB_URLS=1 builds the app that takes links from other apps (#2458):
+# it registers http and https, so a Mattermost link clicked anywhere opens
+# here. Without it the build is the plain client. MATTY_ASSOCIATED_HOST adds
+# Universal Links for a host, with MATTY_SIGN_IDENTITY.
+[[ "${MATTY_WEB_URLS:-0}" == 1 ]] && args+=(--web-urls)
+[[ -z "${MATTY_ASSOCIATED_HOST:-}" ]] || args+=(--associated-host "$MATTY_ASSOCIATED_HOST")
 exec scripts/macos-bundle "${args[@]}"

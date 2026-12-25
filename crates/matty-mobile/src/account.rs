@@ -63,7 +63,9 @@ pub fn arrive(link: &str, accounts: &[String]) -> Arrival {
         Some(DeepLink::Entity(url)) if !servers.is_empty() && names_a_place(&url) => {
             Arrival::Inside { account: 0, url }
         }
-        Some(DeepLink::Page { host, path }) if !path.contains("/login/") => {
+        Some(DeepLink::Page { host, path })
+            if !path.trim_matches('/').is_empty() && !path.contains("/login/") =>
+        {
             match page_server(&host, &path, None, &servers) {
                 PageServer::Saved { index, url } if links::opens_on(&url, servers[index]) => {
                     Arrival::Inside {

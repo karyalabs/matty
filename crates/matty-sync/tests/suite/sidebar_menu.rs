@@ -1,5 +1,6 @@
-//! The sidebar's row menu: favorites and closing a conversation reach the
-//! server as preferences (PLAN §4.1).
+//! The sidebar's row menu: closing a conversation reaches the server as a
+//! preference, and favorites move the channel between its categories
+//! (PLAN §4.1).
 
 use crate::common::{
     self, ME, connected, made, next, on, saved_preferences, sent, server, until, wait_for,
@@ -59,26 +60,12 @@ async fn closing_a_conversation_hides_it_and_tells_the_server() {
         .unwrap();
     assert!(dms.channels.is_empty(), "{:?}", dms.channels);
 
-    sync.send(Command::SetFavorite {
-        channel_id: "c1".into(),
-        favorite: true,
-    });
-    until(async || saved_preferences(&server).await.len() == 2).await;
-    let saved: Vec<(String, String, String)> = saved_preferences(&server)
-        .await
-        .into_iter()
-        .map(|p| {
-            let text = |key: &str| p[key].as_str().unwrap().to_owned();
-            (text("category"), text("name"), text("value"))
-        })
-        .collect();
-    assert_eq!(
-        saved,
-        vec![
-            ("direct_channel_show".into(), "ada".into(), "false".into()),
-            ("favorite_channel".into(), "c1".into(), "true".into()),
-        ]
-    );
+    until(async || saved_preferences(&server).await.len() == 1).await;
+    let saved = saved_preferences(&server).await;
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert_eq!(saved[0]["category"], "direct_channel_show");
+    assert_eq!(saved[0]["name"], "ada");
+    assert_eq!(saved[0]["value"], "false");
 
     // A new message brings it back, unread.
     let listed = |sections: &[SidebarSection]| -> Vec<i64> {
@@ -112,8 +99,8 @@ async fn closing_a_conversation_hides_it_and_tells_the_server() {
         prev_channel_id: String::new(),
     });
     wait_for!(changes, ChangeSet::Sidebar { sections, .. } if listed(&sections) == [0]);
-    until(async || saved_preferences(&server).await.len() == 3).await;
-    let shown = &saved_preferences(&server).await[2];
+    until(async || saved_preferences(&server).await.len() == 2).await;
+    let shown = &saved_preferences(&server).await[1];
     assert_eq!(
         (&shown["category"], &shown["name"], &shown["value"]),
         (&json!("direct_channel_show"), &json!("ada"), &json!("true"))
@@ -176,6 +163,203 @@ async fn a_new_favorite_moves_to_the_favorites() {
     assert_eq!(sections[0].channels[0].id, "c1");
 }
 
+/// The server, with the team's categories replaced by `categories` in
+/// `order`, taking category writes.
+async fn server_with(categories: Value, order: Value) -> MockServer {
+    let server = server().await;
+    on(&server, "GET", "users/me/teams/t1/channels/categories")
+        .instead(json!({"categories": categories, "order": order}))
+        .await;
+    on(&server, "PUT", "users/me/teams/t1/channels/categories")
+        .answer(json!([]))
+        .await;
+    server
+}
+
+/// A category of the team, named by its id.
+fn category(id: &str, kind: &str, channel_ids: Value) -> Value {
+    json!({"id": id, "team_id": "t1", "type": kind, "display_name": id, "channel_ids": channel_ids})
+}
+
+/// The categories the PUT requests in `sent` carry, as (id, channel ids).
+fn updated(sent: &[(String, String, Value)]) -> Vec<(String, Value)> {
+    sent.iter()
+        .filter(|(method, _, _)| method == "PUT")
+        .flat_map(|(_, _, body)| {
+            body.as_array()
+                .map(|categories| categories.to_vec())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|category| {
+                    (
+                        category["id"].as_str().unwrap_or_default().to_owned(),
+                        category["channel_ids"].clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Favorites with `c2`, an empty Channels and a folder with `c1`, with the
+/// folder first.
+fn folder_fixture() -> (Value, Value) {
+    (
+        json!([
+            category("fav", "favorites", json!(["c2"])),
+            category("cat", "channels", json!([])),
+            category("mine", "custom", json!(["c1"]))
+        ]),
+        json!(["fav", "mine", "cat"]),
+    )
+}
+
+/// Favoriting moves the channel, as the web app does: first in Favorites
+/// and out of the folder it was in. A `favorite_channel` preference only
+/// makes the server add it to Favorites beside the folder (#2463).
+#[tokio::test(flavor = "multi_thread")]
+async fn favoriting_a_channel_in_a_folder_takes_it_out_of_the_folder() {
+    let (categories, order) = folder_fixture();
+    let server = server_with(categories, order).await;
+    let (sync, _changes) = connected(&server).await;
+
+    sync.send(Command::SetFavorite {
+        channel_id: "c1".into(),
+        favorite: true,
+    });
+    let updated = updated(&category_requests(&server, 2).await);
+    assert_eq!(updated.len(), 2, "{updated:?}");
+    assert!(
+        updated.contains(&("fav".into(), json!(["c1", "c2"]))),
+        "{updated:?}"
+    );
+    assert!(updated.contains(&("mine".into(), json!([]))), "{updated:?}");
+    // A preference is not what moves it.
+    assert!(sent(&server, "PUT", "preferences").await.is_empty());
+}
+
+/// A channel already first in Favorites and nowhere else is left alone:
+/// nothing is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn favoriting_a_favorite_writes_nothing() {
+    let server = server_with(
+        json!([category("fav", "favorites", json!(["c1"]))]),
+        json!(["fav"]),
+    )
+    .await;
+    let (sync, _changes) = connected(&server).await;
+
+    sync.send(Command::SetFavorite {
+        channel_id: "c1".into(),
+        favorite: true,
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let sent = category_requests(&server, 0).await;
+    assert!(sent.is_empty(), "{sent:?}");
+}
+
+/// Out of Favorites the channel goes to the end of the category its kind
+/// lives in, and Favorites is written without it.
+#[tokio::test(flavor = "multi_thread")]
+async fn unfavoriting_a_channel_puts_it_back_at_the_end_of_its_category() {
+    let server = server_with(
+        json!([
+            category("fav", "favorites", json!(["c1"])),
+            category("cat", "channels", json!(["c2"]))
+        ]),
+        json!(["fav", "cat"]),
+    )
+    .await;
+    let (sync, _changes) = connected(&server).await;
+
+    sync.send(Command::SetFavorite {
+        channel_id: "c1".into(),
+        favorite: false,
+    });
+    let updated = updated(&category_requests(&server, 2).await);
+    assert_eq!(updated.len(), 2, "{updated:?}");
+    assert!(updated.contains(&("fav".into(), json!([]))), "{updated:?}");
+    assert!(
+        updated.contains(&("cat".into(), json!(["c2", "c1"]))),
+        "{updated:?}"
+    );
+}
+
+/// A channel a folder holds as well, as favoriting used to leave it
+/// (#2463), leaves Favorites and stays in the folder: it is not put in
+/// Channels too, and the folder is not written. The folder comes first,
+/// so the first category holding it is not the one it leaves.
+#[tokio::test(flavor = "multi_thread")]
+async fn unfavoriting_a_channel_a_folder_holds_too_leaves_it_in_the_folder() {
+    let server = server_with(
+        json!([
+            category("mine", "custom", json!(["c1"])),
+            category("fav", "favorites", json!(["c1"])),
+            category("cat", "channels", json!(["c2"]))
+        ]),
+        json!(["mine", "fav", "cat"]),
+    )
+    .await;
+    let (sync, _changes) = connected(&server).await;
+
+    sync.send(Command::SetFavorite {
+        channel_id: "c1".into(),
+        favorite: false,
+    });
+    let sent = category_requests(&server, 1).await;
+    let updated = updated(&sent);
+    assert_eq!(updated, vec![("fav".into(), json!([]))], "{sent:?}");
+}
+
+/// A direct message has no team of its own: its team is the one of the
+/// category that holds it, and out of Favorites it goes back to Direct
+/// messages.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_direct_message_is_favorited_in_the_team_of_its_category() {
+    let server = server_with(
+        json!([
+            category("fav", "favorites", json!([])),
+            category("cat", "channels", json!(["c1"])),
+            category("dms", "direct_messages", json!(["d1"]))
+        ]),
+        json!(["fav", "cat", "dms"]),
+    )
+    .await;
+    // The message's other user, whom the sidebar looks up at load.
+    on(&server, "POST", "users/ids")
+        .answer(json!([{"id": "ada", "username": "ada"}]))
+        .await;
+    let dm = format!("{ME}__ada");
+    on(&server, "GET", "users/me/teams/t1/channels")
+        .instead(json!([
+            {"id": "c1", "team_id": "t1", "type": "O", "name": "c1", "display_name": "C1"},
+            {"id": "d1", "team_id": "", "type": "D", "name": dm, "display_name": ""}
+        ]))
+        .await;
+    on(
+        &server,
+        "GET",
+        format!("users/{ME}/teams/t1/channels/members"),
+    )
+    .instead(json!([
+        {"channel_id": "c1", "user_id": ME, "notify_props": {}},
+        {"channel_id": "d1", "user_id": ME, "notify_props": {}}
+    ]))
+    .await;
+    let (sync, _changes) = connected(&server).await;
+
+    sync.send(Command::SetFavorite {
+        channel_id: "d1".into(),
+        favorite: true,
+    });
+    let updated = updated(&category_requests(&server, 2).await);
+    assert_eq!(updated.len(), 2, "{updated:?}");
+    assert!(
+        updated.contains(&("fav".into(), json!(["d1"]))),
+        "{updated:?}"
+    );
+    assert!(updated.contains(&("dms".into(), json!([]))), "{updated:?}");
+}
 #[tokio::test(flavor = "multi_thread")]
 async fn choosing_collapsed_threads_tells_the_server_and_the_window() {
     let server = common::server_with_config(json!({"CollapsedThreads": "default_off"})).await;

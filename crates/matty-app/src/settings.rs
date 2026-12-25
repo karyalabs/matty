@@ -605,6 +605,14 @@ impl Default for HoverButtons {
     }
 }
 
+/// Where links that leave Matty go (#2458).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinksSettings {
+    /// The browser other links open in while Matty is the system's
+    /// default one, by bundle identifier; `None` picks one.
+    pub browser: Option<String>,
+}
+
 /// The settings, each declared once: its type, what a new install starts
 /// with where that isn't the type's own default, and `local` when it
 /// belongs to one computer ([`Settings::take_local`]).
@@ -1094,6 +1102,8 @@ settings! {
     popouts: Vec<PopOutPlace>, local;
     /// Split view's second pane, one per server (#222).
     splits: Vec<SplitPlace>, local;
+    /// Other links' browser, on this computer (#2458).
+    links: LinksSettings, local;
     /// Keys written by another Matty version, kept as they were.
     #[serde(flatten)]
     unknown: serde_json::Map<String, serde_json::Value>, local;

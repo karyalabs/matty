@@ -68,7 +68,9 @@ fn whats_new(toasts: &Entity<ToastState>, cx: &mut App) {
         let url = format!("{RELEASES_URL}/tag/v{}", crate::VERSION);
         let notice = Notice::new(t!("update-updated", version = crate::VERSION))
             .description(t!("update-updated-detail"))
-            .action(t!("update-whats-new"), move |_, cx| cx.open_url(&url))
+            .action(t!("update-whats-new"), move |_, cx| {
+                crate::browser::open(&url, cx)
+            })
             .cancel(t!("update-dismiss"))
             .persistent();
         toasts.update(cx, |toasts, cx| toasts.push(UPDATED_TOAST, notice, cx));
@@ -376,7 +378,7 @@ impl UpdatePrompt {
             let notice = Notice::new(t!("update-unsupported"))
                 .description(t!("update-unsupported-detail"))
                 .action(t!("update-open-releases"), |_, cx| {
-                    cx.open_url(RELEASES_URL)
+                    crate::browser::open(RELEASES_URL, cx)
                 })
                 .cancel(t!("update-dismiss"))
                 .timeout(Duration::from_secs(8));

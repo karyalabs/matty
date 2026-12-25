@@ -462,6 +462,31 @@ pub struct FindMessages(pub Option<Find>);
 
 impl Global for FindMessages {}
 
+/// How the signed-in window opens a link from a profile field, the way it
+/// opens a link in a message; `None` while signed out, when a link goes to
+/// the browser (#2458).
+#[derive(Default)]
+pub struct OpenLink(pub Option<OpenLinkHandler>);
+
+impl gpui_kit::Global for OpenLink {}
+
+/// Opens a link from a profile field.
+pub type OpenLinkHandler = Rc<dyn Fn(SharedString, &mut App)>;
+
+/// Opens a link a profile field holds: a phone number and an e-mail
+/// address always go to the system, a page goes through the window's link
+/// seam when there is one, and to the browser otherwise.
+fn open_field_link(link: SharedString, cx: &mut gpui_kit::App) {
+    let page = !link.starts_with("mailto:") && !link.starts_with("tel:");
+    let seam = page
+        .then(|| cx.try_global::<OpenLink>().and_then(|seam| seam.0.clone()))
+        .flatten();
+    match seam {
+        Some(open) => open(link, cx),
+        None => crate::browser::open(&link, cx),
+    }
+}
+
 /// When the user's direct message with each person last had a message,
 /// by their user id (#1860), from the sidebar; the profile card says it.
 #[derive(Default)]
@@ -817,7 +842,9 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
                         .role(Role::Link)
                         .aria_label(t!("profile-email-send", email = email.to_string()))
                         .cursor_pointer()
-                        .on_click(move |_, _, cx| cx.open_url(&format!("mailto:{address}")))
+                        .on_click(move |_, _, cx| {
+                            crate::browser::open(&format!("mailto:{address}"), cx)
+                        })
                         .child(detail(
                             style::muted_icon(LucideIcon::Mail, metrics::ICON_SMALL, &theme)
                                 .into_any_element(),
@@ -1336,7 +1363,7 @@ fn attributes(id: &SharedString, profile: &UserProfile, cx: &App) -> Option<Div>
                 .when_some(link, |row, link| {
                     row.role(Role::Link)
                         .cursor_pointer()
-                        .on_click(move |_, _, cx| cx.open_url(&link))
+                        .on_click(move |_, _, cx| open_field_link(link.clone().into(), cx))
                 })
         })),
     )
@@ -1416,6 +1443,30 @@ pub fn profile_pane(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2458: a page in a profile field goes through the window's link
+    /// seam, which opens a page of the server in Matty and sends a website
+    /// to the browser.
+    #[gpui_kit::test]
+    fn a_page_in_a_profile_field_takes_the_windows_seam(cx: &mut gpui_kit::TestAppContext) {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let into = seen.clone();
+        cx.update(|cx| {
+            crate::test_support::init(cx);
+            cx.set_global(OpenLink(Some(std::rc::Rc::new(
+                move |link: SharedString, _| into.borrow_mut().push(link.to_string()),
+            ))));
+            open_field_link("https://chat.example.com/matty/pl/p2".into(), cx);
+            open_field_link("https://example.com/a/page".into(), cx);
+        });
+        assert_eq!(
+            *seen.borrow(),
+            [
+                "https://chat.example.com/matty/pl/p2",
+                "https://example.com/a/page"
+            ]
+        );
+    }
 
     #[test]
     fn a_members_clock_shows_only_where_it_differs() {

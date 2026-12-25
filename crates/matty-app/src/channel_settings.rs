@@ -361,7 +361,7 @@ impl ChannelEditView {
                             "channel.edit.preview.body",
                             &value,
                             &[],
-                            |url, _, cx| cx.open_url(url),
+                            |url, _, cx| crate::browser::open(url, cx),
                             None,
                             cx,
                         )),

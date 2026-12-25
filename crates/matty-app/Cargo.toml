@@ -61,7 +61,7 @@ block2.workspace = true
 raw-window-handle = "0.6"
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = ["NSWorkspace", "NSView", "NSWindow", "block2"] }
-objc2-foundation = { workspace = true, features = ["NSURL", "NSNotification", "NSOperation", "block2"] }
+objc2-foundation = { workspace = true, features = ["NSBundle", "NSURL", "NSNotification", "NSOperation", "block2"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 rustix.workspace = true
