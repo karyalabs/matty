@@ -11,7 +11,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Lets a script act as the user.
 class AccessToken {
@@ -148,6 +148,125 @@ class ActivityRow {
           unread == other.unread &&
           inThread == other.inThread &&
           spans == other.spans;
+}
+
+/// A link or a file kept at the top of a channel.
+class Bookmark {
+  /// Its id, which changes when someone edits another's.
+  final String id;
+
+  /// The name to show.
+  final String name;
+
+  /// The name of the emoji that stands before it, or empty.
+  final String emojiName;
+
+  /// The character for that. Empty for a custom emoji, whose picture
+  /// `CoreEvent::CustomEmoji` has.
+  final String emoji;
+
+  /// What `follow_link` takes. Null for a file.
+  final String? link;
+
+  /// Its name is another site than its link goes to.
+  final Disguise? disguise;
+
+  /// The file. Null for a link.
+  final FileRow? file;
+
+  const Bookmark({
+    required this.id,
+    required this.name,
+    required this.emojiName,
+    required this.emoji,
+    this.link,
+    this.disguise,
+    this.file,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      emojiName.hashCode ^
+      emoji.hashCode ^
+      link.hashCode ^
+      disguise.hashCode ^
+      file.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Bookmark &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          emojiName == other.emojiName &&
+          emoji == other.emoji &&
+          link == other.link &&
+          disguise == other.disguise &&
+          file == other.file;
+}
+
+/// Why a bookmark cannot be saved.
+enum BookmarkProblem {
+  /// Its link is not a web address.
+  link,
+
+  /// A file's needs a name.
+  noName,
+
+  /// Its name is longer than 64 characters.
+  longName,
+}
+
+/// A channel's bookmarks, and what the user may do with them. All of it is
+/// false where the server has none.
+class Bookmarks {
+  /// The bookmarks, in their order.
+  final List<Bookmark> rows;
+
+  /// The user may add one, and there is room for it.
+  final bool canAdd;
+
+  /// The user may change them.
+  final bool canEdit;
+
+  /// The user may delete them.
+  final bool canDelete;
+
+  /// The user may change their order.
+  final bool canMove;
+
+  const Bookmarks({
+    required this.rows,
+    required this.canAdd,
+    required this.canEdit,
+    required this.canDelete,
+    required this.canMove,
+  });
+
+  static Future<Bookmarks> default_() =>
+      RustLib.instance.api.crateApiRowsBookmarksDefault();
+
+  @override
+  int get hashCode =>
+      rows.hashCode ^
+      canAdd.hashCode ^
+      canEdit.hashCode ^
+      canDelete.hashCode ^
+      canMove.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Bookmarks &&
+          runtimeType == other.runtimeType &&
+          rows == other.rows &&
+          canAdd == other.canAdd &&
+          canEdit == other.canEdit &&
+          canDelete == other.canDelete &&
+          canMove == other.canMove;
 }
 
 /// A box an integration puts under a message.
@@ -294,6 +413,9 @@ class ChannelAbout {
   /// What it notifies the user's phones about.
   final ChannelNotify notify;
 
+  /// The links and files kept at its top.
+  final Bookmarks bookmarks;
+
   const ChannelAbout({
     required this.header,
     required this.headerBlocks,
@@ -308,6 +430,7 @@ class ChannelAbout {
     required this.canUnarchive,
     required this.canConvert,
     required this.notify,
+    required this.bookmarks,
   });
 
   static Future<ChannelAbout> default_() =>
@@ -327,7 +450,8 @@ class ChannelAbout {
       archived.hashCode ^
       canUnarchive.hashCode ^
       canConvert.hashCode ^
-      notify.hashCode;
+      notify.hashCode ^
+      bookmarks.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -346,7 +470,8 @@ class ChannelAbout {
           archived == other.archived &&
           canUnarchive == other.canUnarchive &&
           canConvert == other.canConvert &&
-          notify == other.notify;
+          notify == other.notify &&
+          bookmarks == other.bookmarks;
 }
 
 /// What a channel is.
@@ -605,6 +730,15 @@ sealed class CoreEvent with _$CoreEvent {
     /// The messages.
     required List<ActivityRow> rows,
   }) = CoreEvent_Pinned;
+
+  /// What one of the user's messages said, after `load_versions`.
+  const factory CoreEvent.versions({
+    /// The message.
+    required String postId,
+
+    /// The message as it is, then each earlier version, newest first.
+    required List<Version> rows,
+  }) = CoreEvent_Versions;
 
   /// A channel's files, newest first, after `load_files`.
   const factory CoreEvent.files({
@@ -1180,6 +1314,51 @@ class FileRow {
           id == other.id &&
           name == other.name &&
           size == other.size;
+}
+
+/// What reporting a message to the content reviewers asks.
+class FlagForm {
+  /// The reasons to choose from.
+  final List<String> reasons;
+
+  /// A comment has to be written.
+  final bool commentRequired;
+
+  const FlagForm({required this.reasons, required this.commentRequired});
+
+  @override
+  int get hashCode => reasons.hashCode ^ commentRequired.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FlagForm &&
+          runtimeType == other.runtimeType &&
+          reasons == other.reasons &&
+          commentRequired == other.commentRequired;
+}
+
+/// The only place a message can be forwarded to, when it is not public: nobody
+/// else could open it.
+class ForwardHome {
+  /// Where the message is.
+  final ChannelRow channel;
+
+  /// Why it stays there.
+  final String reason;
+
+  const ForwardHome({required this.channel, required this.reason});
+
+  @override
+  int get hashCode => channel.hashCode ^ reason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ForwardHome &&
+          runtimeType == other.runtimeType &&
+          channel == other.channel &&
+          reason == other.reason;
 }
 
 /// A file out of its message, in a list of them.
@@ -1772,6 +1951,9 @@ class PostRow {
   /// It was edited.
   final bool edited;
 
+  /// The user may see what it said before.
+  final bool hasVersions;
+
   /// The server has not confirmed it yet.
   final bool sending;
 
@@ -1790,6 +1972,9 @@ class PostRow {
 
   /// It can be pinned: its channel is not archived.
   final bool canPin;
+
+  /// The user may report it to the team's content reviewers.
+  final bool canFlag;
 
   /// Mattermost wrote it, such as "Ada joined the channel".
   final bool system;
@@ -1842,12 +2027,14 @@ class PostRow {
     required this.continues,
     required this.firstUnread,
     required this.edited,
+    required this.hasVersions,
     required this.sending,
     this.failed,
     required this.canEdit,
     required this.canDelete,
     required this.canReact,
     required this.canPin,
+    required this.canFlag,
     required this.system,
     required this.private,
     required this.saved,
@@ -1874,12 +2061,14 @@ class PostRow {
       continues.hashCode ^
       firstUnread.hashCode ^
       edited.hashCode ^
+      hasVersions.hashCode ^
       sending.hashCode ^
       failed.hashCode ^
       canEdit.hashCode ^
       canDelete.hashCode ^
       canReact.hashCode ^
       canPin.hashCode ^
+      canFlag.hashCode ^
       system.hashCode ^
       private.hashCode ^
       saved.hashCode ^
@@ -1908,12 +2097,14 @@ class PostRow {
           continues == other.continues &&
           firstUnread == other.firstUnread &&
           edited == other.edited &&
+          hasVersions == other.hasVersions &&
           sending == other.sending &&
           failed == other.failed &&
           canEdit == other.canEdit &&
           canDelete == other.canDelete &&
           canReact == other.canReact &&
           canPin == other.canPin &&
+          canFlag == other.canFlag &&
           system == other.system &&
           private == other.private &&
           saved == other.saved &&
@@ -2393,6 +2584,32 @@ sealed class Transfer with _$Transfer {
     /// Why, in a sentence.
     required String reason,
   }) = Transfer_Failed;
+}
+
+/// What a message said before it was edited, or says now.
+class Version {
+  /// When it was written so, in milliseconds since 1970.
+  final PlatformInt64 at;
+
+  /// The text.
+  final List<RichBlock> blocks;
+
+  /// The text as it was written, in Markdown.
+  final String source;
+
+  const Version({required this.at, required this.blocks, required this.source});
+
+  @override
+  int get hashCode => at.hashCode ^ blocks.hashCode ^ source.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Version &&
+          runtimeType == other.runtimeType &&
+          at == other.at &&
+          blocks == other.blocks &&
+          source == other.source;
 }
 
 /// A picture written into a message.

@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 
 use matty_api::capabilities::{SyncedProfile, service_name};
 use matty_api::models::{
-    Channel, ChannelMember, CommandResponse, CustomStatus, Draft, EmbedKind, FileInfo,
-    MessageAttachment, NameFormat, OpenDialogRequest, Post, PostEmbed, Session as SignIn, User,
-    display_name_as,
+    BookmarkKind, Channel, ChannelBookmark, ChannelMember, CommandResponse, CustomStatus, Draft,
+    EmbedKind, FileInfo, FlagConfig, MessageAttachment, NameFormat, OpenDialogRequest, Post,
+    PostEmbed, Session as SignIn, User, display_name_as,
 };
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
@@ -36,12 +36,13 @@ use crate::account::{self, Account};
 use crate::api::commands::{CommandRow, SendStep};
 use crate::api::integrations::{Choice, ChoiceSource, Filled, FormProblem};
 use crate::api::rows::{
-    AccessToken, ActivityKind, ActivityRow, Card, CardField, ChannelAbout, ChannelKind,
-    ChannelNotify, ChannelRow, ChannelSection, ClearAfter, CoreEvent, Device, DraftFile, DraftRow,
-    EmojiChoice, FileKind, FileRow, FoundFile, ImageTile, LinkPlace, LinkStep, Me, Mfa, MyNotify,
-    MyNotifyChange, NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, PasswordProblem,
-    PasswordRules, PersonRow, PostRow, Presence, Preview, Profile, ProfileLocks, ReactionChip,
-    RichBlock, StatusLine, TeamRights, TeamTab, Transfer,
+    AccessToken, ActivityKind, ActivityRow, Bookmark, Bookmarks, Card, CardField, ChannelAbout,
+    ChannelKind, ChannelNotify, ChannelRow, ChannelSection, ClearAfter, CoreEvent, Device,
+    DraftFile, DraftRow, EmojiChoice, FileKind, FileRow, FlagForm, ForwardHome, FoundFile,
+    ImageTile, LinkPlace, LinkStep, Me, Mfa, MyNotify, MyNotifyChange, NotifyChange, NotifyLevel,
+    NotifyWhen, OpenChannel, PasswordProblem, PasswordRules, PersonRow, PostRow, Presence, Preview,
+    Profile, ProfileLocks, ReactionChip, RichBlock, StatusLine, TeamRights, TeamTab, Transfer,
+    Version,
 };
 use crate::interactive::{self, Answer, Interactive};
 use crate::rights::{DEFAULT_CHANNEL, Roles};
@@ -258,6 +259,7 @@ fn open(
             roles: Roles::default(),
             notify_props: HashMap::new(),
             pinned: HashMap::new(),
+            bookmarks: HashMap::new(),
             pinned_posts: None,
             interactive: Interactive::default(),
             commands: HashMap::new(),
@@ -284,6 +286,8 @@ fn open(
             offers_mfa: (false, false),
             offers_tokens: false,
             notifies_phones: false,
+            takes_flags: false,
+            flagging: HashMap::new(),
             password_rules: matty_api::PasswordRules::default(),
             presence: HashMap::new(),
             previews: HashMap::new(),
@@ -880,6 +884,37 @@ impl Session {
         lock(&self.state).link_to(post_id)
     }
 
+    /// Only a message in a public channel can go elsewhere, as in the official
+    /// client.
+    pub fn flag_form(&self) -> Option<FlagForm> {
+        let state = lock(&self.state);
+        let config = state.flagging.get(&state.team)?;
+        Some(FlagForm {
+            reasons: config.reasons.clone(),
+            comment_required: config.reporter_comment_required,
+        })
+    }
+
+    pub fn forward_home(&self, post_id: &str) -> Option<ForwardHome> {
+        let mut state = lock(&self.state);
+        let here = state.shown_post(post_id)?.channel_id.clone();
+        let channel = state.channel(&here)?.clone();
+        let reason = match channel.kind.as_str() {
+            "O" => return None,
+            "P" => format!(
+                "This message is from a private channel, so it can only be shared in {}.",
+                channel.display_name
+            ),
+            _ => "This message is from a private conversation, so it can only be shared with the \
+                  people in it."
+                .to_owned(),
+        };
+        Some(ForwardHome {
+            channel: state.channel_row(&channel),
+            reason,
+        })
+    }
+
     pub fn follow_link(&self, url: String) -> LinkStep {
         let mut state = lock(&self.state);
         let teams: Vec<&str> = state.team_names.values().map(String::as_str).collect();
@@ -1154,6 +1189,8 @@ struct State {
     notify_props: HashMap<String, String>,
     /// How many messages are pinned in each channel that was opened.
     pinned: HashMap<String, i64>,
+    /// The bookmarks of each channel that was opened, where the server has them.
+    bookmarks: HashMap<String, Arc<[ChannelBookmark]>>,
     /// The channel whose pinned messages were asked for last, with them.
     pinned_posts: Option<(String, Arc<[Post]>)>,
     interactive: Interactive,
@@ -1236,6 +1273,10 @@ struct State {
     offers_mfa: (bool, bool),
     offers_tokens: bool,
     notifies_phones: bool,
+    /// The server may take reports of messages.
+    takes_flags: bool,
+    /// What a report asks in each team that takes them.
+    flagging: HashMap<String, Arc<FlagConfig>>,
     password_rules: matty_api::PasswordRules,
     /// Statuses by user id.
     presence: HashMap<String, Presence>,
@@ -1384,6 +1425,15 @@ impl State {
         });
         self.ask_mentions();
         self.ask_roles();
+        self.ask_flagging();
+    }
+
+    fn ask_flagging(&self) {
+        if self.takes_flags && !self.team.is_empty() {
+            self.sync.send(Request::ContentFlagging {
+                team_id: self.team.clone(),
+            });
+        }
     }
 
     /// Looks for the user's mentions, once it is known what those are: a
@@ -1568,6 +1618,8 @@ impl State {
                     self.offers_mfa = (server.mfa, server.mfa_required);
                     self.offers_tokens = server.access_tokens;
                     self.notifies_phones = server.push_notifications;
+                    self.takes_flags = server.content_flagging;
+                    self.ask_flagging();
                     let me = self.users.get(&self.me.id);
                     self.me.locks = self.locks(me);
                     (self.me.mfa, self.me.has_tokens) = self.sign_in_choices(me);
@@ -1716,6 +1768,20 @@ impl State {
                     about.extend(self.open.keys().cloned());
                     rows = true;
                 }
+                ChangeSet::Bookmarks {
+                    channel_id,
+                    bookmarks,
+                } => {
+                    self.bookmarks.insert(channel_id.clone(), bookmarks);
+                    about.insert(channel_id);
+                }
+                ChangeSet::ContentFlagging { team_id, config } => {
+                    let before = self.flagging.remove(&team_id);
+                    rows |= before != config;
+                    if let Some(config) = config {
+                        self.flagging.insert(team_id, config);
+                    }
+                }
                 ChangeSet::ChannelFiles { channel_id, files } => {
                     self.channel_files = Some((channel_id, files));
                     files_list = true;
@@ -1729,6 +1795,20 @@ impl State {
                     self.pinned_posts = Some((channel_id, posts));
                     pinned_list = true;
                 }
+                ChangeSet::Listing {
+                    listing: Listing::EditHistory { post_id },
+                    posts,
+                } => events.push(CoreEvent::Versions {
+                    post_id,
+                    rows: posts
+                        .iter()
+                        .map(|post| Version {
+                            at: post.edit_at.max(post.create_at),
+                            blocks: self.blocks_in(post, &post.message),
+                            source: post.message.clone(),
+                        })
+                        .collect(),
+                }),
                 ChangeSet::Listing {
                     listing: Listing::Saved,
                     posts,
@@ -2711,7 +2791,7 @@ impl State {
         match error.action() {
             Some("view" | "mark thread read" | "save draft" | "delete draft") => true,
             Some("follow thread" | "unfollow thread") => self.demo,
-            Some("load channel members") => false,
+            Some("load channel members" | "load edit history") => false,
             Some(action) => action.starts_with("load "),
             None => false,
         }
@@ -2733,6 +2813,14 @@ impl State {
                 typing: true,
             })
             .collect()
+    }
+
+    /// A message of an open channel or thread.
+    fn shown_post(&self, post_id: &str) -> Option<&Post> {
+        let lists = self.posts.values().chain(self.threads.values());
+        lists
+            .flat_map(|posts| posts.iter())
+            .find(|post| post.id == post_id)
     }
 
     fn link_to(&self, post_id: &str) -> String {
@@ -2888,7 +2976,28 @@ impl State {
                     "convert_private_channel_to_public"
                 }),
             notify: self.notify(member.as_deref()),
+            bookmarks: self.bookmarks_of(channel_id, |what| {
+                if shared {
+                    may(&format!("{what}_bookmark_{kind}_channel"))
+                } else {
+                    !archived && !self.roles.own.iter().any(|role| role == "system_guest")
+                }
+            }),
         })
+    }
+
+    /// A channel's bookmarks. `may` says what the user's roles allow.
+    fn bookmarks_of(&self, channel_id: &str, may: impl Fn(&str) -> bool) -> Bookmarks {
+        let Some(list) = self.bookmarks.get(channel_id) else {
+            return Bookmarks::default();
+        };
+        Bookmarks {
+            can_add: list.len() < matty_sync::MAX_BOOKMARKS && may("add"),
+            can_edit: may("edit"),
+            can_delete: may("delete"),
+            can_move: may("order"),
+            rows: list.iter().map(bookmark).collect(),
+        }
     }
 
     /// What notifies the user, with Mattermost's defaults.
@@ -3039,6 +3148,8 @@ impl State {
                 continues,
                 first_unread,
                 edited: post.edit_at != 0,
+                // As the server allows: only one's own.
+                has_versions: mine && post.edit_at != 0 && !self.demo,
                 sending: unsent && failed.is_none(),
                 can_edit: mine
                     && may_edit
@@ -3054,6 +3165,11 @@ impl State {
                     && (mine && (may_delete || unsent) || self.is_admin && can_pin),
                 can_react: can_react && !private,
                 can_pin: can_pin && !private,
+                can_flag: !system
+                    && !private
+                    && !unsent
+                    && self.takes_flags
+                    && self.flagging.contains_key(&self.team),
                 failed,
                 system,
                 private,
@@ -3276,6 +3392,31 @@ fn device(session: &SignIn) -> Device {
             unnamed.to_owned()
         }),
         active_at: session.last_activity_at,
+    }
+}
+
+fn bookmark(bookmark: &ChannelBookmark) -> Bookmark {
+    let is_file = bookmark.kind == BookmarkKind::File;
+    let link = bookmark.link_url.as_str();
+    Bookmark {
+        id: bookmark.id.clone(),
+        name: [bookmark.display_name.as_str(), link, "Untitled"]
+            .into_iter()
+            .find(|name| !name.trim().is_empty())
+            .unwrap_or_default()
+            .to_owned(),
+        emoji: text::emoji(&bookmark.emoji).unwrap_or_default().to_owned(),
+        emoji_name: bookmark.emoji.clone(),
+        link: text::openable(link).filter(|_| !is_file),
+        disguise: text::disguise(&bookmark.display_name, link).filter(|_| !is_file),
+        file: is_file.then(|| FileRow {
+            id: bookmark.file_id.clone(),
+            name: match &bookmark.file {
+                Some(file) if !file.name.is_empty() => file.name.clone(),
+                _ => bookmark.display_name.clone(),
+            },
+            size: bookmark.file.as_ref().map_or(0, |file| file.size),
+        }),
     }
 }
 
