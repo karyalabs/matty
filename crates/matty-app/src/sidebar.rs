@@ -4043,6 +4043,332 @@ mod tests {
         }
     }
 
+    /// The same numbers for the same seed (xorshift).
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, end: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % end.max(1) as u64) as usize
+        }
+
+        fn one_in(&mut self, times: usize) -> bool {
+            self.below(times) == 0
+        }
+
+        /// A row of the model, as its category and its place in it.
+        fn row(&mut self, model: &SidebarModel) -> Option<(usize, usize)> {
+            let category = self.below(model.categories.len());
+            let rows = model.categories[category].rows.len();
+            (rows > 0).then(|| (category, self.below(rows)))
+        }
+    }
+
+    /// What a person can tell of the sidebar: the rows in view and where
+    /// they are, the one with the keyboard, how far it is scrolled, the open
+    /// channel, and the channels in order.
+    #[derive(Debug, PartialEq)]
+    struct Seen {
+        rows: Vec<(String, [i32; 4])>,
+        focused: Vec<String>,
+        scroll: i32,
+        unread: [Option<usize>; 2],
+        selected: Option<SharedString>,
+        order: Vec<Vec<SharedString>>,
+    }
+
+    fn seen(view: &Entity<SidebarView>, cx: &mut gpui_kit::VisualTestContext) -> Seen {
+        use gpui_kit::test::TestQueryExt as _;
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let viewport = view.read_with(cx, |view, _| view.scroll.bounds());
+        let (rows, focused) = cx.update(|window, _| {
+            let buttons = window.find_all_by_role(gpui_kit::Role::Button);
+            let name = |label: Option<&str>| label.unwrap_or_default().to_owned();
+            let focused = buttons
+                .iter()
+                .filter(|button| button.focused() == Some(true));
+            let focused = focused.map(|button| name(button.label())).collect();
+            let shown = buttons.iter().filter(|button| {
+                let bounds = button.bounds();
+                bounds.intersects(&viewport) && bounds.size.height > px(0.)
+            });
+            let place = |bounds: gpui_kit::Bounds<gpui_kit::Pixels>| {
+                [
+                    bounds.left(),
+                    bounds.top(),
+                    bounds.size.width,
+                    bounds.size.height,
+                ]
+                .map(|side| (f32::from(side) * 10.).round() as i32)
+            };
+            let mut rows: Vec<_> = shown
+                .map(|button| (name(button.label()), place(button.bounds())))
+                .collect();
+            rows.sort_by_key(|(_, [left, top, ..])| (*top, *left));
+            (rows, focused)
+        });
+        view.read_with(cx, |view, _| Seen {
+            rows,
+            focused,
+            scroll: (f32::from(view.scroll.offset().y) * 10.).round() as i32,
+            unread: {
+                let (above, below) = view.pills.get();
+                [above, below].map(|pill| pill.map(|pill| pill.count))
+            },
+            selected: view.model.selected.clone(),
+            order: view
+                .model
+                .categories
+                .iter()
+                .map(|category| category.rows.iter().map(|row| row.id.clone()).collect())
+                .collect(),
+        })
+    }
+
+    /// Only the rows in view are built, except for a screen reader, which
+    /// gets them all. Whatever a person does, with the pointer, the wheel or
+    /// the keyboard, and whatever arrives meanwhile, both show and do the same.
+    #[gpui_kit::test]
+    fn rows_left_out_change_nothing_a_person_can_tell(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Modifiers, MouseButton, point};
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+            crate::actions::bind(cx);
+        });
+        for seed in [5_u64, 7] {
+            let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let mut made = 0;
+            let mut row = |random: &mut Random| {
+                made += 1;
+                let mut row = ChannelRow::new(
+                    format!("c{made}"),
+                    format!("Row {made}"),
+                    ChannelKind::Public,
+                );
+                row.unread = random.one_in(6);
+                row.muted = random.one_in(9);
+                row
+            };
+            let categories = (0..2 + random.below(4)).map(|index| {
+                let count = match random.below(4) {
+                    0 => random.below(4),
+                    _ => 10 + random.below(10),
+                };
+                let rows = (0..count).map(|_| row(&mut random)).collect();
+                let mut category =
+                    Category::new(format!("g{index}"), format!("Group {index}"), rows);
+                category.kind = CategoryKind::Custom;
+                category
+            });
+            let mut model = SidebarModel {
+                categories: categories.collect(),
+                ..Default::default()
+            };
+            model.selected = random
+                .row(&model)
+                .map(|(category, row)| model.categories[category].rows[row].id.clone());
+            let mut sides: Vec<_> = [false, true]
+                .into_iter()
+                .map(|all| {
+                    let model = model.clone();
+                    let window = cx.add_window(|_, cx| SidebarView::new("Matty", model, cx));
+                    let view = window.root(cx).unwrap();
+                    let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+                    cx.simulate_resize(gpui_kit::size(px(260.), px(500.)));
+                    if all {
+                        cx.simulate_accessibility_activation();
+                    }
+                    (view, cx)
+                })
+                .collect();
+            let mut log = Vec::new();
+            for step in 0..15 {
+                let [now, all] = [0, 1].map(|side| {
+                    let (view, cx) = &mut sides[side];
+                    seen(view, cx)
+                });
+                assert_eq!(now, all, "seed {seed}, before step {step}: {log:#?}");
+                let model = sides[0].0.read_with(cx, |view, _| view.model.clone());
+                let channels: Vec<_> = now
+                    .rows
+                    .iter()
+                    .filter(|(name, _)| name.starts_with("Row "))
+                    .collect();
+                let place = |random: &mut Random| {
+                    let (_, [left, top, width, height]) =
+                        channels.get(random.below(channels.len()))?;
+                    let x = (*left as f32 + *width as f32 / 3.) / 10.;
+                    let y = (*top as f32 + *height as f32 * random.below(9) as f32 / 9.) / 10.;
+                    (y > 60. && y < 440.).then(|| point(px(x), px(y)))
+                };
+                let mut changed = model.clone();
+                match random.below(20) {
+                    0..7 => {
+                        let keys = [
+                            "tab",
+                            "shift-tab",
+                            "down",
+                            "down",
+                            "down",
+                            "up",
+                            "up",
+                            "home",
+                            "end",
+                            "pagedown",
+                            "pageup",
+                            "alt-shift-down",
+                            "alt-shift-up",
+                            "enter",
+                            "escape",
+                            "left",
+                            "right",
+                            "r",
+                        ];
+                        let key = keys[random.below(keys.len())];
+                        let mut times = 1 + random.below(6);
+                        if key.ends_with("tab") {
+                            // Out of the rows. Back in, it goes to the open
+                            // channel when the last row used is not drawn.
+                            let on_row = now.focused.iter().any(|name| name.starts_with("Row "));
+                            times = usize::from(on_row);
+                        }
+                        log.push(format!("{key} x{times}"));
+                        for (_, cx) in &mut sides {
+                            // Keys go to the active window only.
+                            cx.update(|window, _| window.activate_window());
+                            cx.run_until_parked();
+                            for _ in 0..times {
+                                cx.simulate_keystrokes(key);
+                            }
+                        }
+                    }
+                    7..10 => {
+                        let by = random.below(1600) as f32 - 800.;
+                        log.push(format!("wheel {by}"));
+                        for (_, cx) in &mut sides {
+                            cx.simulate_event(gpui_kit::ScrollEvent {
+                                position: point(px(100.), px(250.)),
+                                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(by))),
+                                ..Default::default()
+                            });
+                        }
+                    }
+                    10 => {
+                        let Some(at) = place(&mut random) else {
+                            continue;
+                        };
+                        log.push(format!("click {at:?}"));
+                        for (_, cx) in &mut sides {
+                            cx.simulate_click(at, Modifiers::none());
+                        }
+                    }
+                    11..13 => {
+                        // Dragged, over other rows and maybe with the wheel.
+                        let (Some(from), Some(to)) = (place(&mut random), place(&mut random))
+                        else {
+                            continue;
+                        };
+                        let wheel = random.one_in(2).then(|| random.below(1200) as f32 - 600.);
+                        log.push(format!("drag {from:?} to {to:?} wheel {wheel:?}"));
+                        for (_, cx) in &mut sides {
+                            let left = MouseButton::Left;
+                            cx.simulate_mouse_down(from, left, Modifiers::none());
+                            cx.simulate_mouse_move(
+                                from + point(px(0.), px(9.)),
+                                left,
+                                Modifiers::none(),
+                            );
+                            if let Some(by) = wheel {
+                                cx.simulate_event(gpui_kit::ScrollEvent {
+                                    position: to,
+                                    delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(by))),
+                                    ..Default::default()
+                                });
+                                cx.run_until_parked();
+                            }
+                            for _ in 0..2 {
+                                cx.simulate_mouse_move(to, left, Modifiers::none());
+                                cx.run_until_parked();
+                            }
+                            cx.simulate_mouse_up(to, left, Modifiers::none());
+                        }
+                    }
+                    13 => {
+                        let Some((category, at)) = random.row(&model) else {
+                            continue;
+                        };
+                        let id = model.categories[category].rows[at].id.clone();
+                        log.push(format!("open {id}"));
+                        for (view, cx) in &mut sides {
+                            view.update(cx, |view, cx| view.select(Some(id.clone()), cx));
+                        }
+                    }
+                    14 => {
+                        let on = random.one_in(2);
+                        log.push(format!("unreads only {on}"));
+                        for (view, cx) in &mut sides {
+                            // From its button, which takes the keyboard.
+                            cx.update(|window, cx| window.blur(cx));
+                            view.update(cx, |view, cx| view.set_unreads_only(on, cx));
+                        }
+                    }
+                    15 => {
+                        let height = 300. + random.below(500) as f32;
+                        log.push(format!("height {height}"));
+                        for (_, cx) in &mut sides {
+                            cx.simulate_resize(gpui_kit::size(px(260.), px(height)));
+                        }
+                    }
+                    what => {
+                        let Some((category, at)) = random.row(&model) else {
+                            continue;
+                        };
+                        let to = random.below(changed.categories.len());
+                        match what {
+                            16 => {
+                                let row = &mut changed.categories[category].rows[at];
+                                row.unread = !row.unread;
+                                log.push(format!("unread {}", row.id));
+                            }
+                            17 => {
+                                // A post moves it up, or it changes category.
+                                let row = changed.categories[category].rows.remove(at);
+                                log.push(format!("{} moves to {to}", row.id));
+                                if to != category && now.focused == [row.name.as_ref()] {
+                                    // Out of view it would lose the keyboard.
+                                    for (_, cx) in &mut sides {
+                                        cx.update(|window, cx| window.blur(cx));
+                                    }
+                                }
+                                let rows = &mut changed.categories[to].rows;
+                                rows.insert(random.below(rows.len() + 1), row);
+                            }
+                            18 => {
+                                let gone = changed.categories[category].rows.remove(at);
+                                log.push(format!("{} goes", gone.id));
+                                let rows = &mut changed.categories[to].rows;
+                                rows.insert(random.below(rows.len() + 1), row(&mut random));
+                            }
+                            _ => {
+                                let category = &mut changed.categories[to];
+                                category.collapsed = !category.collapsed;
+                                log.push(format!("fold {}", category.id));
+                            }
+                        }
+                        for (view, cx) in &mut sides {
+                            let changed = changed.clone();
+                            view.update(cx, |view, cx| view.set_model(changed, cx));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// The copy of a category's header that follows the pointer while it is
     /// dragged has no rows under it, so its unread ones count once.
     #[gpui_kit::test]

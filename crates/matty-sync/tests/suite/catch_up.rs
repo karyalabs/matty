@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -39,16 +39,49 @@ struct Town {
     asks: Arc<Mutex<Vec<(String, i64)>>>,
     /// How many latest pages were asked for.
     pages: Arc<AtomicUsize>,
+    /// How many times the team's channels were asked for.
+    teams: Arc<AtomicUsize>,
     /// Whether asking for posts fails.
     failing: Arc<AtomicBool>,
-    /// Whether posts take a while to come.
+    /// Whether posts and the team's channels take a while to come.
     slow: Arc<AtomicBool>,
+    /// The longest any answer takes, in milliseconds; each takes its own time.
+    jitter: Arc<AtomicU64>,
+    /// What the user has seen of each channel.
+    seen: Arc<Mutex<BTreeMap<String, Seen>>>,
     /// Whether the server resumes a socket that comes back.
     resumes: Arc<AtomicBool>,
     sockets: Arc<AtomicUsize>,
     /// What the connected sockets send.
     events: broadcast::Sender<Value>,
     dir: tempfile::TempDir,
+}
+
+/// How long an answer takes while [`Town::slow`].
+const SLOW: Duration = Duration::from_millis(500);
+
+/// The user's membership of a channel, as the server has it.
+#[derive(Clone, Default)]
+struct Seen {
+    messages: usize,
+    mentions: i64,
+    at: i64,
+}
+
+/// The same numbers for the same seed (xorshift).
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, end: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % end
+    }
+
+    fn one_in(&mut self, times: u64) -> bool {
+        self.below(times) == 0
+    }
 }
 
 fn post(id: &str, channel_id: &str, at: i64) -> Post {
@@ -87,6 +120,20 @@ fn channel_in(request: &Request) -> String {
     parts.next().unwrap().to_owned()
 }
 
+fn member(id: &str, seen: &Seen) -> Value {
+    json!({"channel_id": id, "user_id": ME, "msg_count": seen.messages,
+           "mention_count": seen.mentions, "last_viewed_at": seen.at,
+           "last_update_at": seen.at})
+}
+
+/// As on the server, a post or an edit moves a channel's time, a delete or a
+/// reaction does not.
+fn channel(id: &str, posts: &BTreeMap<String, Post>) -> Value {
+    let times = posts.values().map(|post| post.create_at.max(post.edit_at));
+    json!({"id": id, "team_id": "t1", "type": "O", "name": id, "display_name": id,
+           "last_post_at": times.max().unwrap_or(0), "total_msg_count": posts.len()})
+}
+
 impl Town {
     async fn new(count: usize) -> Self {
         let ids: Vec<String> = (0..count).map(name).collect();
@@ -106,10 +153,18 @@ impl Town {
             }
         }
         let api = MockServer::start().await;
-        let members: Vec<Value> = ids
-            .iter()
-            .map(|id| json!({"channel_id": id, "user_id": ME}))
-            .collect();
+        let jitter = Arc::<AtomicU64>::default();
+        let random = Arc::new(Mutex::new(Random(0x9E37_79B9)));
+        let pause = {
+            let jitter = jitter.clone();
+            move || {
+                let longest = jitter.load(Ordering::Relaxed);
+                Duration::from_millis(random.lock().unwrap().below(longest + 1))
+            }
+        };
+        let seen: Arc<Mutex<BTreeMap<_, _>>> = Arc::new(Mutex::new(
+            ids.iter().map(|id| (id.clone(), Seen::default())).collect(),
+        ));
         for mock in [
             get("users/me", json!({"id": ME, "username": "me"})),
             get("config/client", fixture("config_client")),
@@ -120,10 +175,6 @@ impl Town {
                 json!([{"id": "t1", "name": "one", "type": "O"}]),
             ),
             get(
-                &format!("users/{ME}/teams/t1/channels/members"),
-                json!(members),
-            ),
-            get(
                 "users/me/teams/t1/channels/categories",
                 json!({"categories": [], "order": []}),
             ),
@@ -131,28 +182,55 @@ impl Town {
         ] {
             mock.mount(&api).await;
         }
+        let (told, delay) = (seen.clone(), pause.clone());
+        Mock::given(method("GET"))
+            .and(path_regex("/teams/t1/channels/members$"))
+            .respond_with(move |_: &Request| {
+                let told = told.lock().unwrap();
+                let members = told.iter().map(|(id, seen)| member(id, seen));
+                ok(members.collect::<Vec<_>>()).set_delay(delay())
+            })
+            .mount(&api)
+            .await;
         let failing = Arc::new(AtomicBool::new(false));
-        let held = channels.clone();
+        let slow = Arc::new(AtomicBool::new(false));
+        let teams = Arc::<AtomicUsize>::default();
+        let (held, delay) = (channels.clone(), pause.clone());
+        let (delays, asked) = (slow.clone(), teams.clone());
         Mock::given(method("GET"))
             .and(path_regex("/users/me/teams/t1/channels$"))
             .respond_with(move |_: &Request| {
-                // As on the server, a post or an edit moves a channel's
-                // time, a delete or a reaction does not.
-                let time = |posts: &BTreeMap<String, Post>| {
-                    let times = posts.values().map(|post| post.create_at.max(post.edit_at));
-                    times.max().unwrap_or(0)
-                };
+                asked.fetch_add(1, Ordering::Relaxed);
                 let held = held.lock().unwrap();
-                let channels = held.iter().map(|(id, posts)| {
-                    json!({"id": id, "team_id": "t1", "type": "O", "name": id,
-                           "display_name": id, "last_post_at": time(posts)})
-                });
-                ok(channels.collect::<Vec<_>>())
+                let channels = held.iter().map(|(id, posts)| channel(id, posts));
+                let wait = if delays.load(Ordering::Relaxed) {
+                    SLOW
+                } else {
+                    delay()
+                };
+                ok(channels.collect::<Vec<_>>()).set_delay(wait)
+            })
+            .mount(&api)
+            .await;
+        let (told, delay) = (seen.clone(), pause.clone());
+        Mock::given(method("GET"))
+            .and(path_regex("/channels/[^/]+/members/me$"))
+            .respond_with(move |request: &Request| {
+                let id = channel_in(request);
+                ok(member(&id, &told.lock().unwrap()[&id])).set_delay(delay())
+            })
+            .mount(&api)
+            .await;
+        let (held, delay) = (channels.clone(), pause.clone());
+        Mock::given(method("GET"))
+            .and(path_regex("/channels/[^/]+$"))
+            .respond_with(move |request: &Request| {
+                let id = channel_in(request);
+                ok(channel(&id, &held.lock().unwrap()[&id])).set_delay(delay())
             })
             .mount(&api)
             .await;
         let asks: Arc<Mutex<Vec<(String, i64)>>> = Arc::default();
-        let slow = Arc::new(AtomicBool::new(false));
         let (held, fails, log) = (channels.clone(), failing.clone(), asks.clone());
         let (delays, pages) = (slow.clone(), Arc::<AtomicUsize>::default());
         let counted = pages.clone();
@@ -177,11 +255,11 @@ impl Town {
                     list(held.filter(|post| post.delete_at == 0))
                 };
                 let wait = if delays.load(Ordering::Relaxed) {
-                    500
+                    SLOW
                 } else {
-                    0
+                    pause()
                 };
-                answer.set_delay(Duration::from_millis(wait))
+                answer.set_delay(wait)
             })
             .mount(&api)
             .await;
@@ -195,8 +273,11 @@ impl Town {
             channels,
             asks,
             pages,
+            teams,
             failing,
             slow,
+            jitter,
+            seen,
             resumes,
             sockets,
             events,
@@ -327,6 +408,9 @@ async fn socket_before(
                         Ok(mut event) = events.recv() => {
                             event["seq"] = seq.into();
                             seq += 1;
+                            if event.get("lost").is_some() {
+                                continue;
+                            }
                             let _ = socket.send(Message::text(event.to_string())).await;
                         }
                         message = socket.next() => if !matches!(message, Some(Ok(_))) {
@@ -672,4 +756,181 @@ async fn a_peek_and_a_thread_catch_their_channel_up() {
         root_id: old("c001"),
     });
     assert!(until(async || town.asked() == ["c001"]).await);
+}
+
+/// A message or a read that comes while the teams' answer is on its way, from
+/// before it, still counts.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_from_before_a_message_does_not_undo_its_count() {
+    let town = Town::new(3).await;
+    let (sync, changes) = town.launch(&[]).await;
+    town.slow.store(true, Ordering::Relaxed);
+    let before = town.teams.load(Ordering::Relaxed);
+    sync.send(Command::Reconnect);
+    assert!(until(async || town.teams.load(Ordering::Relaxed) > before).await);
+    town.live(post("live", "c000", 2000)).await;
+    wait_for!(changes, ChangeSet::Connection(Connection::Resynced));
+    let store = Store::open(&town.cache()).unwrap();
+    let counted = async || town.differs(&store, "c000").is_none();
+    assert!(until(counted).await, "{:?}", town.differs(&store, "c000"));
+}
+
+impl Town {
+    /// One thing that happens on the server at `at`, whose event may be lost.
+    fn happen(&self, random: &mut Random, at: i64) -> String {
+        let channel_id = name(random.below(self.channels.lock().unwrap().len() as u64) as usize);
+        let lost = random.one_in(3);
+        let ids: Vec<String> = self.channels.lock().unwrap()[&channel_id]
+            .values()
+            .filter(|post| post.delete_at == 0)
+            .map(|post| post.id.clone())
+            .collect();
+        let chosen = ids.get(random.below(ids.len().max(1) as u64) as usize);
+        let changed = |id: &str| json!(self.channels.lock().unwrap()[&channel_id][id]).to_string();
+        let mut event = match (random.below(8), chosen) {
+            (0, Some(id)) => {
+                self.change(&channel_id, |posts| {
+                    let post = posts.get_mut(id).unwrap();
+                    post.message = format!("edited at {at}");
+                    (post.edit_at, post.update_at) = (at, at);
+                });
+                json!({"event": "post_edited", "data": {"post": changed(id)}})
+            }
+            (1, Some(id)) => {
+                let before = changed(id);
+                self.delete(id, &channel_id, at);
+                let mut post: Value = serde_json::from_str(&before).unwrap();
+                post["delete_at"] = at.into();
+                json!({"event": "post_deleted", "data": {"post": post.to_string()}})
+            }
+            (2, _) => {
+                let messages = self.channels.lock().unwrap()[&channel_id].len();
+                let seen = Seen {
+                    messages,
+                    mentions: 0,
+                    at,
+                };
+                self.seen.lock().unwrap().insert(channel_id.clone(), seen);
+                json!({"event": "multiple_channels_viewed",
+                       "data": {"channel_times": {&channel_id: at}}})
+            }
+            _ => {
+                let new = post(&format!("p{at}"), &channel_id, at);
+                let mentions: &[&str] = if random.one_in(3) { &[ME] } else { &[] };
+                let mut seen = self.seen.lock().unwrap();
+                seen.get_mut(&channel_id).unwrap().mentions += mentions.len() as i64;
+                let data = json!({"post": json!(new).to_string(), "channel_type": "O",
+                                  "mentions": json!(mentions).to_string()});
+                self.add(new);
+                json!({"event": "posted", "data": data})
+            }
+        };
+        let what = format!("{at} {channel_id} lost={lost} {event}");
+        if lost {
+            event["lost"] = true.into();
+        }
+        let _ = self.events.send(event);
+        what
+    }
+
+    /// What the cache has of a channel that the server has not, or the other
+    /// way around.
+    fn differs(&self, store: &Store, channel_id: &str) -> Option<String> {
+        let conn = store.conn();
+        let held = self.channels.lock().unwrap()[channel_id].clone();
+        let count = held.len() as i64;
+        let held: Vec<(String, String)> = held
+            .into_values()
+            .filter(|post| post.delete_at == 0)
+            .map(|post| (post.id, post.message))
+            .collect();
+        let mut cached = conn
+            .prepare(
+                "SELECT id, message FROM posts WHERE channel_id = ?1 AND delete_at = 0 ORDER BY id",
+            )
+            .unwrap();
+        let cached: Vec<(String, String)> = cached
+            .query_map([channel_id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        if cached != held {
+            return Some(format!("{channel_id}: {cached:?}, not {held:?}"));
+        }
+        let seen = self.seen.lock().unwrap()[channel_id].clone();
+        let unread = (count - seen.messages as i64, seen.mentions);
+        let shown: (i64, i64) = conn
+            .query_row(
+                "SELECT ch.total_msg_count - m.msg_count, m.mention_count
+                 FROM channels ch JOIN channel_members m ON m.channel_id = ch.id
+                 WHERE ch.id = ?1",
+                [channel_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        (shown != unread).then(|| format!("{channel_id}: unread {shown:?}, not {unread:?}"))
+    }
+}
+
+/// Whatever is lost, late, out of order or refused on the way, a channel
+/// opened once the network is back is the server's, and so is its unread
+/// count.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_any_bad_network_the_cache_is_what_the_server_has() {
+    for seed in 1..=2_u64 {
+        let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let town = Town::new(6).await;
+        let mut on_screen: Vec<String> = vec![name(0)];
+        let (mut sync, mut changes) = town.launch(&["c000"]).await;
+        let mut at = 10_000;
+        let mut log = Vec::new();
+        for _ in 0..80 {
+            at += 1 + random.below(50) as i64;
+            match random.below(24) {
+                0..14 => log.push(town.happen(&mut random, at)),
+                14..17 => {
+                    let channel_id = name(random.below(6) as usize);
+                    log.push(format!("toggle {channel_id}"));
+                    if on_screen.contains(&channel_id) {
+                        on_screen.retain(|id| *id != channel_id);
+                        close(&sync, &channel_id);
+                    } else {
+                        open(&sync, &channel_id);
+                        on_screen.push(channel_id);
+                    }
+                }
+                17..19 => {
+                    let resumes = random.one_in(2);
+                    town.resumes.store(resumes, Ordering::Relaxed);
+                    log.push(format!("reconnect resumes={resumes}"));
+                    sync.send(Command::Reconnect);
+                }
+                19 => {
+                    let failing = random.one_in(2);
+                    log.push(format!("failing={failing}"));
+                    town.failing.store(failing, Ordering::Relaxed);
+                }
+                20..22 => town.jitter.store(random.below(60), Ordering::Relaxed),
+                22 if random.one_in(3) => {
+                    log.push("restart".into());
+                    town.quit(sync, changes).await;
+                    let shown: Vec<&str> = on_screen.iter().map(String::as_str).collect();
+                    sync = town.start(&shown);
+                    changes = sync.subscribe();
+                }
+                _ => at += random.below(3) as i64 * DAY / 5,
+            }
+            tokio::time::sleep(Duration::from_millis(random.below(12))).await;
+        }
+        town.failing.store(false, Ordering::Relaxed);
+        town.jitter.store(0, Ordering::Relaxed);
+        reconnect(&sync, &changes).await;
+        let store = Store::open(&town.cache()).unwrap();
+        for index in 0..6 {
+            open(&sync, &name(index));
+        }
+        let differs = || (0..6).find_map(|index| town.differs(&store, &name(index)));
+        let same = until(async || differs().is_none()).await;
+        assert!(same, "seed {seed}: {:?}\n{}", differs(), log.join("\n"));
+    }
 }

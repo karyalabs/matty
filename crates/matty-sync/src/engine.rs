@@ -841,6 +841,9 @@ struct Session {
     resync_again: bool,
     /// The channels that have what the last gap in the events held.
     catch_ups: CatchUps,
+    /// The channels an event counted a post in, or read, since the teams were
+    /// last asked for: their answer may be from before it.
+    counted: BTreeSet<String>,
     /// The cache held posts from an earlier run. Nothing reports what
     /// changed in them while Matty was closed (a delete leaves no trace in
     /// the latest page), so the first load ends with a catch-up.
@@ -1255,6 +1258,7 @@ impl Engine {
                         resyncing: false,
                         resync_again: false,
                         catch_ups: CatchUps::default(),
+                        counted: BTreeSet::new(),
                         catch_up_cache: tx.query_row(
                             "SELECT EXISTS (SELECT 1 FROM posts)",
                             [],
@@ -3392,6 +3396,21 @@ impl Engine {
             if let Some(post) = post {
                 note_event(&tx, post, self.session.as_mut(), dirty)?;
             }
+            if let Some(session) = &mut self.session {
+                match &event {
+                    WsEvent::Posted(posted) => {
+                        session.counted.insert(posted.post.channel_id.clone());
+                    }
+                    WsEvent::PostUnread { channel_id, .. }
+                    | WsEvent::ChannelViewed { channel_id } => {
+                        session.counted.insert(channel_id.clone());
+                    }
+                    WsEvent::MultipleChannelsViewed { channel_times } => {
+                        session.counted.extend(channel_times.keys().cloned());
+                    }
+                    _ => {}
+                }
+            }
             events::apply(&tx, event, self.me.as_deref(), dirty, &mut fetches)?;
         }
         tx.commit()?;
@@ -3503,6 +3522,9 @@ impl Engine {
             threads,
         };
         session.resyncing = true;
+        if with_teams {
+            session.counted.clear();
+        }
         matty_api::rt::spawn(load::resync(
             session.client.clone(),
             plan,
@@ -3758,6 +3780,16 @@ impl Engine {
                 sidebar::upsert_channel_members(&tx, &members)?;
                 sidebar::replace_categories(&tx, &team_id, &categories)?;
                 tx.commit()?;
+                if let Some(session) = &mut self.session {
+                    let counted: Vec<String> = members
+                        .into_iter()
+                        .map(|member| member.channel_id)
+                        .filter(|channel_id| session.counted.remove(channel_id))
+                        .collect();
+                    for channel_id in counted {
+                        self.fetch(Fetch::Channel(channel_id));
+                    }
+                }
                 // Its threads count once its channels are known.
                 dirty.thread_lists.insert(team_id.clone());
                 dirty.teams.insert(team_id);
@@ -4250,8 +4282,12 @@ impl Engine {
                 tx.commit()?;
                 dirty.thread_lists.insert(String::new());
             }
-            Loaded::Channel { channel, member } => {
+            Loaded::Channel {
+                mut channel,
+                member,
+            } => {
                 let tx = self.store.write()?;
+                events::keep_counts(&tx, &mut channel)?;
                 // A group message made a channel leaves every team's
                 // messages section.
                 let was_direct = sidebar::upsert_channels(&tx, std::slice::from_ref(&*channel))?;
@@ -4423,6 +4459,10 @@ impl Engine {
                         }
                         PostChange::Deleted { id, root_id, .. } => {
                             if let Some(post) = list.posts.get(id) {
+                                // Kept as deleted even when the cache never
+                                // had it: an older answer still on its way
+                                // may bring it.
+                                posts::insert_posts(&tx, std::slice::from_ref(post))?;
                                 posts::note_seen(&tx, post)?;
                             }
                             events::touch_thread_list(&tx, id, root_id, dirty)?;
@@ -4457,6 +4497,7 @@ impl Engine {
             Loaded::Reset {
                 channel_id,
                 posts: list,
+                since: asked,
                 newest,
                 gap,
             } => {
@@ -4464,6 +4505,19 @@ impl Engine {
                 let caught_up = |s: &Session| s.catch_ups.caught_up(&channel_id);
                 if self.session.as_ref().is_some_and(caught_up) {
                     // It did meanwhile, as it opened.
+                    return Ok(());
+                }
+                let key = posts::channel_since_key(&channel_id);
+                if since(self.store.conn(), &key)? != asked {
+                    // The cache has moved on. In place of its posts, this
+                    // page would undo what the cursor says is there, and
+                    // nothing would ask for it again.
+                    if let Some(session) = &mut self.session
+                        && gap == session.catch_ups.gap
+                    {
+                        session.catch_ups.failed(&channel_id);
+                        dirty.catch_up.insert(channel_id);
+                    }
                     return Ok(());
                 }
                 // Roots older than the page are cached too: those of its
@@ -4489,7 +4543,7 @@ impl Engine {
                     posts::note_seen(&tx, post)?;
                 }
                 if newest > 0 {
-                    posts::advance_since(&tx, &posts::channel_since_key(&channel_id), newest)?;
+                    posts::advance_since(&tx, &key, newest)?;
                 }
                 tx.commit()?;
                 if let Some(session) = &mut self.session
@@ -6850,6 +6904,7 @@ mod tests {
                 prev_post_id: "p7".into(),
                 ..Default::default()
             },
+            since: None,
             newest: 0,
             gap: 0,
         };
@@ -6933,6 +6988,7 @@ mod tests {
                 prev_post_id: "p8".into(),
                 ..Default::default()
             },
+            since: None,
             newest: 0,
             gap: 0,
         };
@@ -6988,11 +7044,66 @@ mod tests {
         let reset = Loaded::Reset {
             channel_id: "c1".into(),
             posts: page(&replies, &[("older", 10), ("newer", 20)], "r0"),
+            since: None,
             newest: 0,
             gap: 0,
         };
         engine.write_loaded(reset, &mut Dirty::default()).unwrap();
         assert_eq!(latest_roots(&engine), ["newer"]);
+    }
+
+    /// Over a flapping connection, a latest page can arrive after a catch-up
+    /// that was asked later. In its place, the messages in between would be
+    /// gone for good: the cursor is past them.
+    #[tokio::test]
+    async fn a_late_page_does_not_undo_a_later_catch_up() {
+        let mut engine = connecting();
+        let reset = |gap| Loaded::Reset {
+            channel_id: "c1".into(),
+            posts: page(&[("before", "", 900)], &[], ""),
+            since: Some(1),
+            newest: 0,
+            gap,
+        };
+        write(
+            &mut engine,
+            Loaded::Since {
+                channel_id: "c1".into(),
+                posts: page(&[("between", "", 950), ("before", "", 900)], &[], ""),
+                newest: 0,
+                gap: 0,
+            },
+        );
+        let session = engine.session.as_mut().unwrap();
+        session.catch_ups.missed();
+        let gap = session.catch_ups.gap;
+        for (asked, asks_again) in [(gap - 1, false), (gap, true)] {
+            let mut dirty = Dirty::default();
+            engine.write_loaded(reset(asked), &mut dirty).unwrap();
+            assert!(posts::exists(engine.store.conn(), "between").unwrap());
+            assert_eq!(dirty.catch_up.contains("c1"), asks_again);
+        }
+    }
+
+    /// A message deleted before the cache had it stays deleted when an answer
+    /// from before that arrives late: the cursor is past the delete, so
+    /// nothing would take the message away again.
+    #[tokio::test]
+    async fn a_late_answer_does_not_bring_a_deleted_message_back() {
+        let mut engine = connecting();
+        let since = |posts| Loaded::Since {
+            channel_id: "c1".into(),
+            posts,
+            newest: 0,
+            gap: 0,
+        };
+        let held = || page(&[("p1", "", 900)], &[], "");
+        let mut deleted = held();
+        let post = deleted.posts.get_mut("p1").unwrap();
+        (post.update_at, post.delete_at) = (950, 950);
+        write(&mut engine, since(deleted));
+        write(&mut engine, since(held()));
+        assert!(latest_roots(&engine).is_empty());
     }
 
     /// The page a channel opens on, around its first unread post, reaches
@@ -7003,6 +7114,7 @@ mod tests {
         let reset = Loaded::Reset {
             channel_id: "c1".into(),
             posts: page(&[("p9", "", 900)], &[], "p8"),
+            since: None,
             newest: 0,
             gap: 0,
         };
@@ -7101,8 +7213,13 @@ mod tests {
             .unwrap();
         assert_eq!(read.mention_count_root, 0);
 
+        let older = Channel {
+            total_msg_count: 2,
+            total_msg_count_root: 2,
+            ..channel
+        };
         let fetched = Loaded::Channel {
-            channel: Box::new(channel),
+            channel: Box::new(older),
             member: Some(Box::new(unread)),
         };
         write(&mut engine, fetched);
@@ -7114,6 +7231,10 @@ mod tests {
             (0, 3),
             "the read at 100 stands"
         );
+        let channel = sidebar::channel(engine.store.conn(), "c1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(channel.total_msg_count_root, 3, "and so does the message");
     }
 
     #[tokio::test]
