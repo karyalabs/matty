@@ -435,8 +435,7 @@ mod tests {
         let known = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|_, cx| {
                 let speller = speller(cx).expect("the test dictionary is loaded");
-                let known = speller.borrow().corrector_for("wrold").is_none();
-                known
+                speller.borrow().corrector_for("wrold").is_none()
             })
         };
         assert!(!known(cx), "not while the user may still be typing");
