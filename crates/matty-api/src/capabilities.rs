@@ -1343,40 +1343,40 @@ mod tests {
         ];
 
         let on = caps(&all, &licensed("professional"));
-        assert!(on.post_priority && on.post_acknowledgements);
-        assert!(on.persistent_notifications && on.scheduled_posts);
-        assert_eq!(on.persistent_notification_interval_minutes, 10);
-        assert_eq!(on.persistent_notification_max_count, 3);
+        assert!(on.labels && on.acks);
+        assert!(on.persistent && on.scheduled_posts);
+        assert_eq!(on.persistent_interval_minutes, 10);
+        assert_eq!(on.persistent_max_count, 3);
 
         // Each gate off hides its feature, and only what depends on it.
         let off = caps(
             &[("PostPriority", "false"), all[1], all[2]],
             &licensed("enterprise"),
         );
-        assert!(!off.post_priority && !off.post_acknowledgements);
-        assert!(!off.persistent_notifications && off.scheduled_posts);
+        assert!(!off.labels && !off.acks);
+        assert!(!off.persistent && off.scheduled_posts);
         let off = caps(
             &[all[0], ("AllowPersistentNotifications", "false")],
             &licensed("enterprise"),
         );
-        assert!(off.post_acknowledgements && !off.persistent_notifications);
+        assert!(off.acks && !off.persistent);
         assert!(!off.scheduled_posts, "ScheduledPosts missing is off");
 
         // Without a license: labels only; no acknowledgements, persistent
         // notifications or scheduling.
         let free = caps(&all, &unlicensed);
-        assert!(free.post_priority && !free.post_acknowledgements);
-        assert!(!free.persistent_notifications && !free.scheduled_posts);
+        assert!(free.labels && !free.acks);
+        assert!(!free.persistent && !free.scheduled_posts);
         // A server that says acknowledgements are on is believed.
         let told = caps(&[all[0], ("PostAcknowledgements", "true")], &unlicensed);
-        assert!(told.post_acknowledgements);
+        assert!(told.acks);
         // Starter has scheduling but not the Professional features.
         let starter = caps(&all, &licensed("starter"));
-        assert!(!starter.post_acknowledgements && starter.scheduled_posts);
+        assert!(!starter.acks && starter.scheduled_posts);
 
         let defaults = caps(&[], &unlicensed);
-        assert_eq!(defaults.persistent_notification_interval_minutes, 5);
-        assert_eq!(defaults.persistent_notification_max_count, 6);
+        assert_eq!(defaults.persistent_interval_minutes, 5);
+        assert_eq!(defaults.persistent_max_count, 6);
     }
 
     #[test]
