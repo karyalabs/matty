@@ -894,6 +894,12 @@ Future<void> showMessageMenu(
                   (LucideIcons.reply, 'Reply in thread', onOpenThread),
                 if (sent) (LucideIcons.forward, 'Forward', () => forwardMessage(screen, post.id)),
                 if (post.canEdit) (LucideIcons.pencil, 'Edit message', onEdit),
+                if (post.moves case final what?)
+                  (
+                    LucideIcons.cornerUpRight,
+                    what == .thread ? 'Move thread' : 'Move to another channel',
+                    () => moveMessage(screen, post, what),
+                  ),
                 if (post.hasVersions)
                   (LucideIcons.history, 'View edit history', () => openVersions(screen, post)),
                 if (post.canRemovePreview)

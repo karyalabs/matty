@@ -410,6 +410,16 @@ pub enum CoreEvent {
         /// The message.
         post_id: Option<String>,
     },
+    /// The teams everyone in a group message is in, where it may become a
+    /// channel.
+    CommonTeams {
+        /// The group message's id.
+        channel_id: String,
+        /// Their ids and names.
+        teams: Vec<(String, String)>,
+    },
+    /// A message `move_message` took to another channel is there.
+    Moved,
     /// The link `make_public_link` asked for.
     PublicLink {
         /// The file's id.
@@ -1271,11 +1281,22 @@ pub struct Acknowledgements {
     pub waiting: Vec<String>,
 }
 
+/// What goes to another channel with a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moves {
+    /// Its whole thread, which the server moves.
+    Thread,
+    /// The message alone: it is sent there and then deleted here.
+    Message,
+}
+
 /// One message.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PostRow {
     /// Message id.
     pub id: String,
+    /// The channel it is in.
+    pub channel_id: String,
     /// The first message of the thread it replies in, or empty.
     pub root_id: String,
     /// That message, when this one shows in the channel away from it.
@@ -1315,6 +1336,8 @@ pub struct PostRow {
     /// Why it could not be sent. It stays on the phone until the user tries
     /// again or deletes it.
     pub failed: Option<String>,
+    /// What the user may take to another channel, if anything.
+    pub moves: Option<Moves>,
     /// The user may still change its text.
     pub can_edit: bool,
     /// The user may delete it.

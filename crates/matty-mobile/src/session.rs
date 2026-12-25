@@ -57,9 +57,9 @@ use crate::api::rows::{
     BannerSettings, Bookmark, Bookmarks, Card, CardField, ChannelAbout, ChannelKind, ChannelNotify,
     ChannelRow, ClearAfter, CoreEvent, Device, Display, DisplayChange, DraftFile, DraftRow,
     EmojiChoice, FileKind, FileRow, FlagForm, ForwardHome, FoundFile, GifChoice, ImageTile,
-    LinkPlace, LinkStep, Me, Meeting, Mfa, MyNotify, MyNotifyChange, NotifyChange, NotifyLevel,
-    NotifyWhen, OpenChannel, OwnEmoji, PasswordProblem, PasswordRules, PersonRow, PostRow,
-    Presence, Preview, Priority, Profile, ProfileLocks, ReactionChip, ReplyTo, RichBlock,
+    LinkPlace, LinkStep, Me, Meeting, Mfa, Moves, MyNotify, MyNotifyChange, NotifyChange,
+    NotifyLevel, NotifyWhen, OpenChannel, OwnEmoji, PasswordProblem, PasswordRules, PersonRow,
+    PostRow, Presence, Preview, Priority, Profile, ProfileLocks, ReactionChip, ReplyTo, RichBlock,
     ScheduledRow, SendPriority, StatusLine, TeamTab, Transfer, Version, Webhook,
 };
 use crate::display::{self, Settings};
@@ -447,6 +447,9 @@ fn open(
             synced_profile: SyncedProfile::default(),
             needs_mfa: false,
             site: String::new(),
+            moves: None,
+            email: String::new(),
+            moving: HashMap::new(),
             offers_mfa: (false, false),
             offers_tokens: false,
             notifies_phones: false,
@@ -936,17 +939,50 @@ impl Session {
     }
 
     pub fn create_channel(&self, name: &str, purpose: &str, private: bool) {
-        let mut handle = matty_api::channel_handle(name);
-        if handle.len() < 2 {
-            // Nothing of a name such as "日本" can be in an address.
-            handle = format!("channel-{}", jiff::Timestamp::now().as_millisecond());
-        }
         self.send(Request::CreateChannel {
             team_id: lock(&self.state).team.clone(),
-            name: handle,
+            name: channel_address(name),
             display_name: name.trim().to_owned(),
             purpose: purpose.trim().to_owned(),
             private,
+        });
+    }
+
+    pub fn convert_group(&self, channel_id: String, team_id: String, name: &str) {
+        self.send(Request::ConvertGroup {
+            channel_id,
+            team_id,
+            name: channel_address(name),
+            display_name: name.trim().to_owned(),
+        });
+    }
+
+    pub fn move_message(&self, post_id: String, channel_id: String, what: Moves) {
+        if what == Moves::Thread {
+            return self.send(Request::MoveThread {
+                post_id,
+                channel_id,
+            });
+        }
+        let mut state = lock(&self.state);
+        let Some(message) = state.shown_post(&post_id).map(|post| post.message.clone()) else {
+            return;
+        };
+        // The original goes once the server has the copy, so nothing is lost
+        // when that fails.
+        let now = jiff::Timestamp::now().as_microsecond();
+        let pending_post_id = format!("{}:{now}", state.me.id);
+        state.moving.insert(pending_post_id.clone(), post_id);
+        self.send(Command::SendPost {
+            pending_post_id,
+            channel_id,
+            root_id: String::new(),
+            message,
+            file_ids: Vec::new(),
+            local_files: Vec::new(),
+            props: HashMap::new(),
+            priority: None,
+            kind: String::new(),
         });
     }
 
@@ -1562,6 +1598,13 @@ struct State {
     needs_mfa: bool,
     /// What the server calls itself.
     site: String,
+    /// Who may move threads, where the server has that.
+    moves: Option<matty_api::capabilities::MoveThreads>,
+    /// The user's own address.
+    email: String,
+    /// Messages on their way to another channel, by the id their copy is sent
+    /// with.
+    moving: HashMap<String, String>,
     team: String,
     /// The one that was open when the app was last used.
     last_team: String,
@@ -2094,6 +2137,7 @@ impl State {
                     self.me.has_statuses = server.custom_statuses;
                     self.me.has_apps = server.oauth_apps;
                     self.me.has_public_links = server.public_links;
+                    self.moves = server.move_threads.clone();
                     self.site = server
                         .site_name
                         .clone()
@@ -2442,6 +2486,26 @@ impl State {
                 } => events.push(CoreEvent::DateFound {
                     channel_id,
                     post_id,
+                }),
+                ChangeSet::Sent {
+                    pending_post_id, ..
+                } => {
+                    if let Some(post_id) = self.moving.remove(&pending_post_id) {
+                        self.sync.send(Command::DeletePost { post_id });
+                        events.push(CoreEvent::Moved);
+                    }
+                }
+                ChangeSet::CommonTeams {
+                    channel_id,
+                    team_ids,
+                } => events.push(CoreEvent::CommonTeams {
+                    channel_id,
+                    teams: self
+                        .teams
+                        .iter()
+                        .filter(|team| team_ids.contains(&team.id))
+                        .map(|team| (team.id.clone(), team.name.clone()))
+                        .collect(),
                 }),
                 ChangeSet::FileLink { file_id, link } => {
                     events.push(CoreEvent::PublicLink { file_id, link });
@@ -3583,6 +3647,7 @@ impl State {
 
     /// Takes what the server says about the user.
     fn know_me(&mut self, user: &User) {
+        self.email.clone_from(&user.email);
         self.is_admin = user.roles.split(' ').any(|role| role == "system_admin");
         let own: Vec<String> = user.roles.split_whitespace().map(str::to_owned).collect();
         if std::mem::replace(&mut self.roles.own, own) != self.roles.own {
@@ -4173,6 +4238,7 @@ impl State {
         let [may_edit, may_delete, can_react] = ["edit_post", "delete_post", "add_reaction"]
             .map(|permission| self.may(channel_id, permission));
         let can_pin = !self.is_archived(channel_id);
+        let may_move = can_pin && self.may_move_threads(channel_id);
         let mut rows: Vec<PostRow> = Vec::new();
         let may_add = self.about(channel_id).is_some_and(|about| about.can_add);
         let mut line_placed = false;
@@ -4216,8 +4282,16 @@ impl State {
             let files = self.files(post);
             let preview = self.preview_under(post);
             let reactions = self.reactions(post);
+            // What a copy of it would lose.
+            let movable = post.root_id.is_empty()
+                && post.reply_count == 0
+                && reactions.is_empty()
+                && files.is_empty()
+                && post.kind.is_empty()
+                && post.metadata.priority.is_none();
             rows.push(PostRow {
                 id: post.id.clone(),
+                channel_id: post.channel_id.clone(),
                 root_id: post.root_id.clone(),
                 reply_to: None,
                 user_id: post.user_id.clone(),
@@ -4239,6 +4313,15 @@ impl State {
                 // As the server allows: only one's own.
                 has_versions: mine && post.edit_at != 0 && !self.demo,
                 sending: unsent && failed.is_none(),
+                moves: if system || private || auto_reply || unsent {
+                    None
+                } else if may_move {
+                    Some(Moves::Thread)
+                } else if movable && own_words && may_delete {
+                    Some(Moves::Message)
+                } else {
+                    None
+                },
                 can_edit: own_words
                     && self
                         .edit_limit
@@ -4313,6 +4396,22 @@ impl State {
             });
         }
         rows
+    }
+
+    /// Whether the server lets the user move threads out of a channel: their
+    /// roles and email, and the settings for private channels and
+    /// conversations.
+    fn may_move_threads(&self, channel_id: &str) -> bool {
+        let (Some(settings), Some(channel)) = (&self.moves, self.channel(channel_id)) else {
+            return false;
+        };
+        let from = match channel.kind.as_str() {
+            "O" => true,
+            "P" => settings.from_private,
+            "D" => settings.from_direct,
+            _ => settings.from_group,
+        };
+        from && settings.permits(&self.roles.own.join(" "), &self.email)
     }
 
     /// Whether the user may have a message notify again and again. Guests need
@@ -4639,6 +4738,16 @@ fn image_tile(file: &FileInfo) -> ImageTile {
         height: file.height as i32,
         animated: file.mime_type == "image/gif",
     }
+}
+
+/// The end of a new channel's address, made of its name.
+fn channel_address(name: &str) -> String {
+    let handle = matty_api::channel_handle(name);
+    if handle.len() < 2 {
+        // Nothing of a name such as "日本" can be in an address.
+        return format!("channel-{}", jiff::Timestamp::now().as_millisecond());
+    }
+    handle
 }
 
 /// The size pages are asked to make their picture, for one that does not say.

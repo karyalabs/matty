@@ -43,6 +43,55 @@ class const ForwardPlaceScreen(final String postId, {super.key}) extends Statele
   );
 }
 
+/// Takes a message, or its thread, to a channel or a person the user picks.
+Future<void> moveMessage(BuildContext context, PostRow post, Moves what) => Navigator.push<void>(
+  context,
+  MaterialPageRoute(fullscreenDialog: true, builder: (_) => MovePlaceScreen(post, what)),
+);
+
+/// Picks where a message or its thread goes.
+class const MovePlaceScreen(final PostRow post, final Moves what, {super.key})
+    extends StatelessWidget {
+  Future<void> _move(
+    BuildContext context,
+    String name,
+    Future<ChannelRow?> Function(BuildContext) channel,
+  ) async {
+    final core = Core.read(context);
+    final workspace = core.workspace;
+    final thread = what == .thread;
+    final sure = await confirm(
+      context,
+      title: thread ? 'Move thread to $name?' : 'Move message to $name?',
+      text: thread
+          ? 'The message and all of its replies move there, and a note here links to where it '
+                'went. Who can read it can change.'
+          : 'It is sent there as a new message and deleted here.',
+      action: 'Move',
+      danger: false,
+    );
+    if (!sure || !context.mounted || core.workspace != workspace) return;
+    final to = await channel(context);
+    if (to == null || !context.mounted || core.workspace != workspace) return;
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.pop(context);
+    void move() => rust.moveMessage(postId: post.id, channelId: to.id, what: what);
+    // The server says nothing when it moved a thread, and why when it did not.
+    if (thread) return move();
+    if (await core.answer(core.messagesMoved.stream, move) == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text('Moved to $name')));
+  }
+
+  @override
+  Widget build(BuildContext context) => PlaceScreen(
+    title: 'Move to',
+    except: post.channelId,
+    onPick: (name, channel) => _move(context, name, channel),
+  );
+}
+
 /// Picks a channel or a person.
 class const PlaceScreen({
   super.key,
@@ -52,6 +101,9 @@ class const PlaceScreen({
   /// make it.
   required final void Function(String name, Future<ChannelRow?> Function(BuildContext) channel)
   onPick,
+
+  /// The channel it is in already.
+  final String? except,
 
   /// What goes there is not ready yet.
   final bool busy = false,
@@ -72,7 +124,7 @@ class _PlaceScreenState extends State<PlaceScreen> with Waits {
     final all = {
       for (final channel
           in core.sections.expand((section) => section.channels).followedBy(core.messages))
-        channel.id: channel,
+        if (channel.id != widget.except) channel.id: channel,
     };
     _channels = all.values.toList()..sort((a, b) => b.lastPostAt.compareTo(a.lastPostAt));
     rust.loadPeople();
