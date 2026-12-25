@@ -347,3 +347,62 @@ async fn a_date_jump_passes_over_a_reply_that_came_first() {
     let post = wait_for!(changes, ChangeSet::DateJump { post_id, .. } => post_id);
     assert_eq!(post.as_deref(), Some("first"));
 }
+
+/// A channel of this many messages, listed newest first by page: `m0` is
+/// the oldest.
+struct Long(u32);
+
+impl wiremock::Respond for Long {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        let number = |key: &str| {
+            let mut pairs = request.url.query_pairs();
+            pairs
+                .find(|(k, _)| k == key)
+                .map_or(0, |(_, v)| v.parse().unwrap())
+        };
+        let (page, size): (u32, u32) = (number("page"), number("per_page"));
+        let newest = self.0.saturating_sub(page * size);
+        let ids: Vec<u32> = (newest.saturating_sub(size)..newest).rev().collect();
+        let posts: serde_json::Map<_, _> = (ids.iter())
+            .map(|i| {
+                let id = format!("m{i}");
+                (
+                    id.clone(),
+                    json!({"id": id, "channel_id": "c1", "create_at": 1 + i}),
+                )
+            })
+            .collect();
+        let order: Vec<String> = ids.iter().map(|i| format!("m{i}")).collect();
+        ok(json!({"order": order, "posts": posts}))
+    }
+}
+
+/// Going to a channel's first message finds it wherever the history ends,
+/// and downloads two full pages of it at most.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_message_is_found_without_reading_the_history() {
+    for count in [1, 199, 200, 201, 400, 401, 1_600, 1_601, 123_456] {
+        let server = server().await;
+        let (sync, changes) = connected(&server).await;
+        request("GET", "channels/c1/posts")
+            .respond_with(Long(count))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let before = server.received_requests().await.unwrap().len();
+        sync.send(Request::JumpToDate {
+            team_id: "t1".into(),
+            channel_id: "c1".into(),
+            days: Vec::new(),
+            time_zone_offset: 0,
+            collapsed_threads: false,
+        });
+        let post = wait_for!(changes, ChangeSet::DateJump { post_id, .. } => post_id);
+        assert_eq!(post.as_deref(), Some("m0"), "of {count}");
+        let requests = server.received_requests().await.unwrap();
+        let full = (requests[before..].iter())
+            .filter(|r| r.url.query().is_some_and(|q| q.contains("per_page=200")))
+            .count();
+        assert!(full <= 2, "{full} full pages for {count}");
+    }
+}

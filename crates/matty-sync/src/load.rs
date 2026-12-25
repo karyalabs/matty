@@ -16,6 +16,7 @@ use matty_store::sidebar;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::ChangeSet;
+use crate::engine::HISTORY_PAGE;
 use crate::events::Fetch;
 
 /// Posts fetched on each side of the first unread when a channel opens.
@@ -750,6 +751,57 @@ pub(crate) async fn open_channel(
             error: error.to_string(),
         },
     });
+}
+
+/// A post and a page of its channel on either side, to jump to it. All three
+/// are asked for at once. With `roots_only` a reply shows as its thread's
+/// root: `known_root` when the caller knows it, else the answer says so and
+/// the pages are asked for again around the root.
+pub(crate) async fn posts_around(
+    client: &Client,
+    channel_id: &str,
+    post_id: String,
+    known_root: Option<String>,
+    roots_only: bool,
+) -> Result<Box<Around>, ApiError> {
+    let around = |id: String| async move {
+        let page = |query: PostsQuery| {
+            let query = query.collapsed_threads(roots_only);
+            async move { client.channel_posts(channel_id, &query).await }
+        };
+        futures_util::future::join3(
+            client.get_post(&id),
+            page(PostsQuery::before(id.clone(), HISTORY_PAGE)),
+            page(PostsQuery::after(id.clone(), HISTORY_PAGE)),
+        )
+        .await
+    };
+    let (target, found) = match known_root {
+        // The reply is asked for too: it may be gone.
+        Some(root_id) => {
+            let (reply, root) =
+                futures_util::future::join(client.get_post(&post_id), around(root_id)).await;
+            (reply?, root)
+        }
+        None => {
+            let (post, before, after) = around(post_id.clone()).await;
+            let post = post?;
+            if roots_only && !post.root_id.is_empty() {
+                let root = around(post.root_id.clone()).await;
+                (post, root)
+            } else {
+                (post.clone(), (Ok(post), before, after))
+            }
+        }
+    };
+    let reply = Some((post_id, target.root_id)).filter(|(_, root_id)| !root_id.is_empty());
+    let (post, before, after) = found;
+    Ok(Box::new(Around {
+        reply,
+        post: post?,
+        before: before?,
+        after: after?,
+    }))
 }
 
 /// A team's followed threads that changed since `since`, page after page, so

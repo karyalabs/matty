@@ -2681,6 +2681,17 @@ impl Engine {
                 }
             }
         };
+        // The thread a reply to jump to belongs to, where the store knows it.
+        let known_root = match &page {
+            Page::Around(post_id) if roots_only => posts::post(self.store.conn(), post_id)
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "could not read a stored post");
+                    None
+                })
+                .map(|post| post.root_id)
+                .filter(|root_id| !root_id.is_empty()),
+            _ => None,
+        };
         history.loading = true;
         let client = session.client.clone();
         let results = self.loaded.clone();
@@ -2688,32 +2699,13 @@ impl Engine {
             let page_of = |query: PostsQuery| query.collapsed_threads(roots_only);
             let message = match (page, edge) {
                 (Page::Around(post_id), _) => {
-                    let around = async {
-                        let mut post = client.get_post(&post_id).await?;
-                        let reply = Some((post_id, post.root_id.clone()))
-                            .filter(|(_, root_id)| !root_id.is_empty());
-                        if roots_only && !post.root_id.is_empty() {
-                            post = client.get_post(&post.root_id).await?;
-                        }
-                        let before = client
-                            .channel_posts(
-                                &channel_id,
-                                &page_of(PostsQuery::before(post.id.clone(), HISTORY_PAGE)),
-                            )
-                            .await?;
-                        let after = client
-                            .channel_posts(
-                                &channel_id,
-                                &page_of(PostsQuery::after(post.id.clone(), HISTORY_PAGE)),
-                            )
-                            .await?;
-                        Ok::<_, matty_api::ApiError>(Box::new(crate::load::Around {
-                            reply,
-                            post,
-                            before,
-                            after,
-                        }))
-                    }
+                    let around = crate::load::posts_around(
+                        &client,
+                        &channel_id,
+                        post_id,
+                        known_root,
+                        roots_only,
+                    )
                     .await
                     .inspect_err(|error| {
                         tracing::warn!(%error, channel_id, "could not load the posts around a post");
@@ -6119,7 +6111,7 @@ fn image_key(file_id: &str, size: ImageSize) -> String {
 }
 
 /// Posts per page of history (PLAN §4.2).
-const HISTORY_PAGE: u32 = 60;
+pub(crate) const HISTORY_PAGE: u32 = 60;
 
 /// The most posts an open channel's snapshot holds, about ten pages around
 /// the reader (#786): enough to scroll through, few enough that a long
