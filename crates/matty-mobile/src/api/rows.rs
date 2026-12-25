@@ -403,6 +403,8 @@ pub enum CoreEvent {
         /// The image file.
         bytes: Vec<u8>,
     },
+    /// Notes, saved replies or what else the app asks for as it draws changed.
+    Chosen,
     /// The server's own emoji changed.
     OwnEmoji {
         /// The names of all of them.

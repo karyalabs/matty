@@ -9528,18 +9528,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           bytes: dco_decode_list_prim_u_8_strict(raw[2]),
         );
       case 49:
-        return CoreEvent_OwnEmoji(names: dco_decode_list_String(raw[1]));
+        return CoreEvent_Chosen();
       case 50:
+        return CoreEvent_OwnEmoji(names: dco_decode_list_String(raw[1]));
+      case 51:
         return CoreEvent_Image(
           fileId: dco_decode_String(raw[1]),
           bytes: dco_decode_opt_list_prim_u_8_strict(raw[2]),
         );
-      case 51:
+      case 52:
         return CoreEvent_Upload(
           id: dco_decode_String(raw[1]),
           state: dco_decode_box_autoadd_transfer(raw[2]),
         );
-      case 52:
+      case 53:
         return CoreEvent_Download(
           fileId: dco_decode_String(raw[1]),
           state: dco_decode_box_autoadd_transfer(raw[2]),
@@ -12583,17 +12585,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_bytes = sse_decode_list_prim_u_8_strict(deserializer);
         return CoreEvent_CustomEmoji(name: var_name, bytes: var_bytes);
       case 49:
+        return CoreEvent_Chosen();
+      case 50:
         var var_names = sse_decode_list_String(deserializer);
         return CoreEvent_OwnEmoji(names: var_names);
-      case 50:
+      case 51:
         var var_fileId = sse_decode_String(deserializer);
         var var_bytes = sse_decode_opt_list_prim_u_8_strict(deserializer);
         return CoreEvent_Image(fileId: var_fileId, bytes: var_bytes);
-      case 51:
+      case 52:
         var var_id = sse_decode_String(deserializer);
         var var_state = sse_decode_box_autoadd_transfer(deserializer);
         return CoreEvent_Upload(id: var_id, state: var_state);
-      case 52:
+      case 53:
         var var_fileId = sse_decode_String(deserializer);
         var var_state = sse_decode_box_autoadd_transfer(deserializer);
         return CoreEvent_Download(fileId: var_fileId, state: var_state);
@@ -16207,19 +16211,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(48, serializer);
         sse_encode_String(name, serializer);
         sse_encode_list_prim_u_8_strict(bytes, serializer);
-      case CoreEvent_OwnEmoji(names: final names):
+      case CoreEvent_Chosen():
         sse_encode_i_32(49, serializer);
+      case CoreEvent_OwnEmoji(names: final names):
+        sse_encode_i_32(50, serializer);
         sse_encode_list_String(names, serializer);
       case CoreEvent_Image(fileId: final fileId, bytes: final bytes):
-        sse_encode_i_32(50, serializer);
+        sse_encode_i_32(51, serializer);
         sse_encode_String(fileId, serializer);
         sse_encode_opt_list_prim_u_8_strict(bytes, serializer);
       case CoreEvent_Upload(id: final id, state: final state):
-        sse_encode_i_32(51, serializer);
+        sse_encode_i_32(52, serializer);
         sse_encode_String(id, serializer);
         sse_encode_box_autoadd_transfer(state, serializer);
       case CoreEvent_Download(fileId: final fileId, state: final state):
-        sse_encode_i_32(52, serializer);
+        sse_encode_i_32(53, serializer);
         sse_encode_String(fileId, serializer);
         sse_encode_box_autoadd_transfer(state, serializer);
     }

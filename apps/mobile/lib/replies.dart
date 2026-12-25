@@ -29,7 +29,7 @@ class const RepliesScreen(
   @override
   Widget build(BuildContext context) {
     // It says when they change.
-    Core.of(context);
+    final core = Core.of(context);
     final replies = rust.savedReplies(
       channelId: channelId,
       rootId: rootId,
@@ -39,6 +39,39 @@ class const RepliesScreen(
       context,
       MaterialPageRoute<void>(builder: (_) => ReplyScreen(reply, written: written)),
     );
+    final pins = core.replyPins(channelId);
+    final pinned = [for (final slot in pins) ...replies.where((reply) => reply.slot == slot)];
+    final rest = [
+      for (final reply in replies)
+        if (!pins.contains(reply.slot)) reply,
+    ];
+    Widget tile(Reply reply) {
+      final isPinned = pins.contains(reply.slot);
+      return ListTile(
+        contentPadding: const .symmetric(horizontal: 16, vertical: 4),
+        title: Text(
+          reply.name.isEmpty ? reply.filled : reply.name,
+          maxLines: 3,
+          overflow: .ellipsis,
+        ),
+        subtitle: reply.name.isEmpty ? null : Text(reply.filled, maxLines: 2, overflow: .ellipsis),
+        onTap: () => Navigator.pop(context, reply.filled),
+        onLongPress: () => showActions(
+          context,
+          reply.title,
+          [
+            (
+              isPinned ? LucideIcons.pinOff : LucideIcons.pin,
+              isPinned ? 'Unpin from this channel' : 'Pin to this channel',
+              () => core.pinReply(channelId, reply.slot, pin: !isPinned),
+            ),
+            (LucideIcons.pencil, 'Edit', () => open(reply)),
+          ],
+          last: ('Delete', () => _delete(context, reply)),
+        ),
+      );
+    }
+
     return Screen(
       appBar: AppBar(
         titleSpacing: 0,
@@ -48,30 +81,15 @@ class const RepliesScreen(
       ),
       body: replies.isEmpty
           ? const EmptyNote('Keep what you write often, and add it to a message from here.')
-          : ListView.separated(
-              itemCount: replies.length,
-              separatorBuilder: (_, _) => const Divider(),
-              itemBuilder: (context, index) {
-                final reply = replies[index];
-                return ListTile(
-                  contentPadding: const .symmetric(horizontal: 16, vertical: 4),
-                  title: Text(
-                    reply.name.isEmpty ? reply.filled : reply.name,
-                    maxLines: 3,
-                    overflow: .ellipsis,
-                  ),
-                  subtitle: reply.name.isEmpty
-                      ? null
-                      : Text(reply.filled, maxLines: 2, overflow: .ellipsis),
-                  onTap: () => Navigator.pop(context, reply.filled),
-                  onLongPress: () => showActions(
-                    context,
-                    reply.title,
-                    [(LucideIcons.pencil, 'Edit', () => open(reply))],
-                    last: ('Delete', () => _delete(context, reply)),
-                  ),
-                );
-              },
+          : ListView(
+              children: [
+                if (pinned.isNotEmpty) ...[
+                  const ListHeading('For this channel'),
+                  for (final reply in pinned) tile(reply),
+                  if (rest.isNotEmpty) const ListHeading('Others'),
+                ],
+                for (final reply in rest) tile(reply),
+              ],
             ),
     );
   }

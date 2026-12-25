@@ -33,6 +33,9 @@ const _appearanceKey = 'appearance';
 /// How often each emoji was picked, as JSON, next to it.
 const _emojiUseKey = 'emoji-use';
 
+/// The saved replies that come first in a channel, as JSON.
+const _replyPinsKey = 'reply-pins';
+
 /// Until the server says otherwise.
 const _everything = TeamRights(
   browse: true,
@@ -310,6 +313,12 @@ class MattyCore extends ChangeNotifier {
       if (await keychain.read(key: _emojiUseKey) case final used?) {
         _emojiUse = (jsonDecode(used) as Map<String, dynamic>).cast();
       }
+      if (await keychain.read(key: _replyPinsKey) case final pins?) {
+        _replyPins = {
+          for (final MapEntry(:key, :value) in (jsonDecode(pins) as Map<String, dynamic>).entries)
+            key: (value as List).cast(),
+        };
+      }
     } on PlatformException {
       // As the phone is, then.
     }
@@ -336,6 +345,20 @@ class MattyCore extends ChangeNotifier {
     used.insert(at < 0 ? used.length : at, MapEntry(name, count));
     _emojiUse = .fromEntries(used.take(100));
     unawaited(keychain.write(key: _emojiUseKey, value: jsonEncode(_emojiUse)));
+  }
+
+  /// By channel, the slots of the saved replies pinned there, in that order.
+  Map<String, List<int>> _replyPins = {};
+  List<int> replyPins(String channelId) => _replyPins[channelId] ?? const [];
+
+  void pinReply(String channelId, int slot, {required bool pin}) {
+    _replyPins[channelId] = [
+      for (final other in replyPins(channelId))
+        if (other != slot) other,
+      if (pin) slot,
+    ];
+    unawaited(keychain.write(key: _replyPinsKey, value: jsonEncode(_replyPins)));
+    look();
   }
 
   /// Opens the made-up demo workspace.
@@ -858,6 +881,9 @@ class MattyCore extends ChangeNotifier {
         } else {
           teamIcons[teamId] = bytes;
         }
+      case CoreEvent_Chosen():
+        // Who shows them asks again.
+        break;
       case CoreEvent_OwnEmoji(:final names):
         final there = names.toSet();
         customEmoji.removeWhere((name, _) => !there.contains(name));
