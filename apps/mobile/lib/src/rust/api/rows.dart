@@ -1575,6 +1575,9 @@ sealed class CoreEvent with _$CoreEvent {
     required Uint8List bytes,
   }) = CoreEvent_CustomEmoji;
 
+  /// Notes, saved replies or what else the app asks for as it draws changed.
+  const factory CoreEvent.chosen() = CoreEvent_Chosen;
+
   /// The server's own emoji changed.
   const factory CoreEvent.ownEmoji({
     /// The names of all of them.

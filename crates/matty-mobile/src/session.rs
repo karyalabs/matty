@@ -2050,6 +2050,7 @@ impl State {
                     );
                     if self.choices.know(&preferences) {
                         (home, rows, saved_list) = (true, true, true);
+                        events.push(CoreEvent::Chosen);
                     }
                     self.display.account = Some(preferences);
                     display = true;

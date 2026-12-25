@@ -56,9 +56,9 @@ class _EmojiPickerState extends State<EmojiPicker> {
                       keyboardDismissBehavior: .onDrag,
                       slivers: [
                         if (_filter.isEmpty && _used.isNotEmpty) ...[
-                          _title('Frequently used'),
+                          const SliverToBoxAdapter(child: ListHeading('Frequently used')),
                           _grid(_used),
-                          _title('All emoji'),
+                          const SliverToBoxAdapter(child: ListHeading('All emoji')),
                         ],
                         _grid(found),
                         SliverPadding(padding: .only(bottom: MediaQuery.paddingOf(context).bottom)),
@@ -70,17 +70,6 @@ class _EmojiPickerState extends State<EmojiPicker> {
       ),
     );
   }
-
-  Widget _title(String text) => SliverPadding(
-    padding: const .fromLTRB(16, 8, 16, 4),
-    sliver: SliverToBoxAdapter(
-      child: Text(
-        text,
-        style: TextTheme.of(context).labelLarge!
-            .copyWith(color: ColorScheme.of(context).onSurfaceVariant),
-      ),
-    ),
-  );
 
   Widget _grid(List<EmojiChoice> choices) => SliverPadding(
     padding: const .symmetric(horizontal: 12),
