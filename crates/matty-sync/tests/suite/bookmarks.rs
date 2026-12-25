@@ -331,6 +331,7 @@ async fn a_form_answered_with_a_call_makes_that_call() {
     }));
     let dialog = wait_for!(changes, ChangeSet::OpenDialog(dialog) => dialog);
     sync.send(Request::SubmitDialog {
+        number: 1,
         url: dialog.url.clone(),
         callback_id: dialog.dialog.callback_id.clone(),
         state: dialog.dialog.state.clone(),
