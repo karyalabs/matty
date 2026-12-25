@@ -69,6 +69,9 @@
             fetch(font).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${font}: ${r.status}`)))),
           ),
         );
+        // Promise.all below reports a failed download; until it is reached,
+        // the browser shouldn't log one as unhandled.
+        for (const download of [code, app, fonts]) download.catch(() => {});
         // The app's first requests go to the server signed in to, so the
         // connection opens now and is ready for them. The app sends no
         // cookies, which is what "anonymous" says; without it the browser

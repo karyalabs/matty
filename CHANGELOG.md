@@ -9,10 +9,6 @@ Fixed, Removed.
 
 ## [Unreleased]
 
-### Changed
-
-- Matty in the browser shows your messages sooner after you open it, most of all when your server is far away. It connects to the server while the app is still loading.
-
 ## [1.3.0] - 2026-12-24
 
 You can drag text into the message box, and move or copy it out of messages. The picture viewer zooms smoothly, and 100% is now a picture's actual size.
