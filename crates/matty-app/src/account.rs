@@ -637,7 +637,7 @@ impl AccountView {
                 menu_commands::act_in(
                     label,
                     format!("account.dnd.{name}"),
-                    duration.label(),
+                    crate::i18n::text(&format!("dnd-{name}"), &[]),
                     cx.listener(move |this, _, _, cx| this.set_dnd(duration, cx)),
                 )
             })

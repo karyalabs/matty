@@ -413,15 +413,8 @@ pub fn last_online(at: i64, now: &jiff::Zoned) -> Option<SharedString> {
         let then = Timestamp::from_millisecond(at)
             .ok()?
             .to_zoned(now.time_zone().clone());
-        let format = if then.year() == now.year() {
-            "%B %-d"
-        } else {
-            "%B %-d, %Y"
-        };
-        Some(t!(
-            "profile-last-online-date",
-            date = then.strftime(format).to_string()
-        ))
+        let date = clock::long_date(then.date(), false, then.year() != now.year());
+        Some(t!("profile-last-online-date", date = date))
     }
 }
 
@@ -502,6 +495,25 @@ pub fn find_query(username: &str, channel: Option<&str>) -> String {
     }
 }
 
+/// A small button with an icon before its label.
+fn icon_button(
+    id: ElementId,
+    variant: ButtonVariant,
+    icon: LucideIcon,
+    label: SharedString,
+    theme: &UiTheme,
+) -> Button {
+    let color = match variant {
+        ButtonVariant::Default => theme.colors.primary_foreground,
+        _ => theme.colors.foreground,
+    };
+    Button::new(id)
+        .variant(variant)
+        .size(ButtonSize::Sm)
+        .child(glyph(icon, metrics::ICON, color, theme))
+        .label(label)
+}
+
 /// "Find their messages" (#1528): a quiet button that searches for what
 /// the person wrote, in the card's channel when it has one.
 fn find_messages(
@@ -515,28 +527,21 @@ fn find_messages(
         return None;
     }
     let find = cx.try_global::<FindMessages>()?.0.clone()?;
-    let theme = UiTheme::read(cx).clone();
     let username = profile.username.clone();
-    Some(
-        Button::new(id!("profile.{id}.find"))
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Sm)
-            .aria_label(t!("profile-find-messages"))
-            .child(glyph(
-                LucideIcon::Search,
-                metrics::ICON,
-                theme.colors.foreground,
-                &theme,
-            ))
-            .child(t!("profile-find-messages"))
-            .on_click(move |_, window, cx| {
-                let channel = channel.as_ref().and_then(|channel| channel(cx));
-                if let Some(on_close) = &on_close {
-                    on_close(window, cx);
-                }
-                find(username.clone(), channel, cx)
-            }),
-    )
+    let button = icon_button(
+        id!("profile.{id}.find"),
+        ButtonVariant::Ghost,
+        LucideIcon::Search,
+        t!("profile-find-messages"),
+        UiTheme::read(cx),
+    );
+    Some(button.on_click(move |_, window, cx| {
+        let channel = channel.as_ref().and_then(|channel| channel(cx));
+        if let Some(on_close) = &on_close {
+            on_close(window, cx);
+        }
+        find(username.clone(), channel, cx)
+    }))
 }
 
 gpui_kit::actions!(
@@ -551,22 +556,17 @@ gpui_kit::actions!(
 
 /// "Add to channel" as a quiet button, on the card and the pane (#212).
 fn add_to_channel(id: &SharedString, on_add: ProfileAction, cx: &App) -> Button {
-    let theme = UiTheme::read(cx).clone();
-    Button::new(id!("profile.{id}.add-to-channel"))
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Sm)
-        .aria_label(t!("profile-add-to-channel"))
-        .child(glyph(
-            LucideIcon::UserPlus,
-            metrics::ICON,
-            theme.colors.foreground,
-            &theme,
-        ))
-        .child(t!("profile-add-to-channel"))
-        .on_click(move |_, window, cx| on_add(window, cx))
+    icon_button(
+        id!("profile.{id}.add-to-channel"),
+        ButtonVariant::Ghost,
+        LucideIcon::UserPlus,
+        t!("profile-add-to-channel"),
+        UiTheme::read(cx),
+    )
+    .on_click(move |_, window, cx| on_add(window, cx))
 }
 
-pub(crate) fn presence_color(profile: &UserProfile, theme: &UiTheme, palette: &Palette) -> Rgba {
+fn presence_color(profile: &UserProfile, theme: &UiTheme, palette: &Palette) -> Rgba {
     match profile.presence {
         Presence::Online => palette.online,
         Presence::Away => palette.away,
@@ -880,76 +880,32 @@ fn buttons(
     cx: &App,
 ) -> Div {
     let theme = UiTheme::read(cx).clone();
-    if own {
-        return div()
-            .flex()
-            .gap(theme.space(2.))
-            .pt(theme.space(1.))
-            .child(
-                Button::new(id!("profile.{id}.edit"))
-                    .variant(ButtonVariant::Default)
-                    .size(ButtonSize::Sm)
-                    .aria_label(t!("profile-edit-title"))
-                    .flex_1()
-                    .child(glyph(
-                        LucideIcon::Pencil,
-                        metrics::ICON,
-                        theme.colors.primary_foreground,
-                        &theme,
-                    ))
-                    .child(t!("profile-edit-title"))
-                    .on_click(move |_, window, cx| on_mention(window, cx)),
-            )
-            .child(
-                Button::new(id!("profile.{id}.message"))
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
-                    .aria_label(t!("profile-message-yourself"))
-                    .flex_1()
-                    .child(glyph(
-                        LucideIcon::MessageSquare,
-                        metrics::ICON,
-                        theme.colors.foreground,
-                        &theme,
-                    ))
-                    .child(t!("profile-message"))
-                    .on_click(move |_, window, cx| on_message(window, cx)),
-            );
-    }
+    let button = |name: &str, variant, icon, label, action: ProfileAction| {
+        icon_button(id!("profile.{id}.{name}"), variant, icon, label, &theme)
+            .flex_1()
+            .on_click(move |_, window, cx| action(window, cx))
+    };
+    let (main, other) = (ButtonVariant::Default, ButtonVariant::Outline);
+    let (message, icon) = (t!("profile-message"), LucideIcon::MessageSquare);
+    let pair = if own {
+        let edit = t!("profile-edit-title");
+        [
+            button("edit", main, LucideIcon::Pencil, edit, on_mention),
+            button("message", other, icon, message, on_message)
+                .aria_label(t!("profile-message-yourself")),
+        ]
+    } else {
+        let mention = t!("profile-mention");
+        [
+            button("message", main, icon, message, on_message),
+            button("mention", other, LucideIcon::AtSign, mention, on_mention),
+        ]
+    };
     div()
         .flex()
         .gap(theme.space(2.))
         .pt(theme.space(1.))
-        .child(
-            Button::new(id!("profile.{id}.message"))
-                .variant(ButtonVariant::Default)
-                .size(ButtonSize::Sm)
-                .aria_label(t!("profile-message"))
-                .flex_1()
-                .child(glyph(
-                    LucideIcon::MessageSquare,
-                    metrics::ICON,
-                    theme.colors.primary_foreground,
-                    &theme,
-                ))
-                .child(t!("profile-message"))
-                .on_click(move |_, window, cx| on_message(window, cx)),
-        )
-        .child(
-            Button::new(id!("profile.{id}.mention"))
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Sm)
-                .aria_label(t!("profile-mention"))
-                .flex_1()
-                .child(glyph(
-                    LucideIcon::AtSign,
-                    metrics::ICON,
-                    theme.colors.foreground,
-                    &theme,
-                ))
-                .child(t!("profile-mention"))
-                .on_click(move |_, window, cx| on_mention(window, cx)),
-        )
+        .children(pair)
 }
 
 /// A switch about this person, with its icon and label, as the profile

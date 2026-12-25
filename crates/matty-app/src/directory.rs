@@ -13,7 +13,7 @@ use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter, toggle};
 use crate::profile::UserProfile;
 use crate::right_pane::list_for;
 use crate::style::{
-    self, Palette, TypeStyleExt as _, actions_row, cancel, col, ghost, glyph, id, link_sm, metrics,
+    self, TypeStyleExt as _, actions_row, cancel, col, ghost, glyph, id, link_sm, metrics,
     muted_icon, one_line, outline, outline_sm, primary, scaled,
 };
 use crate::t;
@@ -132,15 +132,8 @@ fn last_opened(at: i64, now: &jiff::Zoned) -> SharedString {
     else {
         return t!("browse-never-opened");
     };
-    let format = if then.year() == now.year() {
-        "%B %-d"
-    } else {
-        "%B %-d, %Y"
-    };
-    t!(
-        "browse-last-opened",
-        date = then.strftime(format).to_string()
-    )
+    let date = crate::clock::long_date(then.date(), false, then.year() != now.year());
+    t!("browse-last-opened", date = date)
 }
 
 /// Which channels Browse lists, as the official client's channel type
@@ -616,7 +609,7 @@ fn directory_virtual_list(
     empty: impl FnOnce() -> SharedString,
     window: &Window,
     theme: &UiTheme,
-    render_item: impl Fn(usize, &mut Window, &mut gpui_kit::App) -> gpui_kit::AnyElement + 'static,
+    row: impl Fn(usize, &mut Window, &mut App) -> Option<gpui_kit::AnyElement> + 'static,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let max_h = (window.viewport_size().height * 0.5).min(scaled(theme, metrics::ROW_HEIGHT * 12.));
     if is_empty {
@@ -636,7 +629,7 @@ fn directory_virtual_list(
         gpui_kit::list(state.clone(), move |ix, window, cx| {
             div()
                 .when(ix + 1 < count, |row| row.pb(gap))
-                .child(render_item(ix, window, cx))
+                .children(row(ix, window, cx))
                 .into_any_element()
         })
         .with_sizing_behavior(gpui_kit::ListSizingBehavior::Infer)
@@ -891,16 +884,11 @@ impl Render for BrowseView {
                 &theme,
                 {
                     let rows = std::rc::Rc::clone(&matching_rows);
-                    let row_gap = theme.space(0.5);
                     let row_now = now.clone();
                     cx.processor(move |this, index: usize, _, cx| {
-                        let Some(channel) = rows.get(index) else {
-                            return div().into_any_element();
-                        };
-                        div()
-                            .pb(row_gap)
-                            .child(this.row(channel, picking.then_some(&row_now), compact, cx))
-                            .into_any_element()
+                        let row =
+                            this.row(rows.get(index)?, picking.then_some(&row_now), compact, cx);
+                        Some(row.into_any_element())
                     })
                 },
             ))
@@ -1102,7 +1090,6 @@ impl NewMessageView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let dot = crate::profile::presence_color(profile, &theme, &Palette::read(cx));
         let username = profile.username.clone();
         let chosen = profile.clone();
         let ticked = profile.clone();
@@ -1131,28 +1118,18 @@ impl NewMessageView {
                     ))
                     .on_change(cx.listener(move |this, _, _, cx| this.toggle(ticked.clone(), cx))),
             ))
-            .child(
-                div()
-                    .relative()
-                    .flex_shrink_0()
-                    .child(crate::avatars::small(
-                        id!("new-message.{username}.avatar"),
-                        &profile.display_name,
-                        &profile.user_id,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(gpui_kit::px(-1.))
-                            .right(gpui_kit::px(-1.))
-                            .size(gpui_kit::px(9.))
-                            .rounded_full()
-                            .bg(dot)
-                            .border_2()
-                            .border_color(theme.colors.popover),
-                    ),
-            )
+            .child(style::with_presence(
+                crate::avatars::small(
+                    id!("new-message.{username}.avatar"),
+                    &profile.display_name,
+                    &profile.user_id,
+                    cx,
+                ),
+                24.,
+                style::shown_presence(profile.presence, profile.tag),
+                theme.colors.popover,
+                cx,
+            ))
             .child(
                 v_flex()
                     .fill_w()
@@ -1230,18 +1207,10 @@ impl Render for NewMessageView {
                 || t!("directory-nobody-matches", query = query.to_string()),
                 window,
                 &theme,
-                {
-                    let row_gap = theme.space(0.5);
-                    cx.processor(move |this, index: usize, _, cx| {
-                        let Some(profile) = matched.get(index) else {
-                            return div().into_any_element();
-                        };
-                        div()
-                            .pb(row_gap)
-                            .child(this.row(profile, compact, cx))
-                            .into_any_element()
-                    })
-                },
+                cx.processor(move |this, index: usize, _, cx| {
+                    let row = this.row(matched.get(index)?, compact, cx);
+                    Some(row.into_any_element())
+                }),
             ))
             .child(
                 style::row(&theme, 2.)

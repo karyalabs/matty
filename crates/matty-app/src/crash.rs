@@ -120,7 +120,7 @@ fn redact_message(message: &str) -> String {
             format!("`{}`", crate::logging::REDACTED)
         }
     });
-    crate::report::scrub(&message, crate::report::home_dir().as_deref()).into_owned()
+    crate::report::scrub(&message, crate::report::home_dir().as_deref())
 }
 
 fn is_keyword(text: &str) -> bool {
@@ -187,7 +187,7 @@ impl Pending {
             log: self
                 .log
                 .iter()
-                .map(|line| crate::report::scrub(line, home.as_deref()).into_owned())
+                .map(|line| crate::report::scrub(line, home.as_deref()))
                 .collect(),
             ..Report::collect(cx)
         }
