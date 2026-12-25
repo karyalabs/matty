@@ -132,7 +132,7 @@ pub enum BookmarkAsk {
         name: SharedString,
         emoji: SharedString,
         file_name: SharedString,
-        bytes: std::sync::Arc<[u8]>,
+        path: std::path::PathBuf,
     },
     Edit {
         channel_id: SharedString,
@@ -173,13 +173,13 @@ impl BookmarkAsk {
                 name,
                 emoji,
                 file_name,
-                bytes,
+                path,
             } => BookmarkCommand::AddFile {
                 channel_id: channel_id.to_string(),
                 display_name: name.to_string(),
                 emoji: emoji.to_string(),
                 file_name: file_name.to_string(),
-                bytes: bytes.to_vec(),
+                path: path.clone(),
             },
             Self::Edit {
                 channel_id,
@@ -648,8 +648,8 @@ impl BookmarksBar {
         cx.notify();
     }
 
-    /// Reads the picked file off the main thread, then asks for its
-    /// bookmark; sync uploads it and adds the bookmark.
+    /// Asks for the picked file's bookmark; sync uploads it and adds the
+    /// bookmark.
     fn upload_file(
         &mut self,
         channel_id: SharedString,
@@ -663,29 +663,13 @@ impl BookmarksBar {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| name.to_string())
             .into();
-        cx.spawn(async move |this, cx| {
-            let read = cx
-                .background_spawn(async move { std::fs::read(path) })
-                .await;
-            let bytes = match read {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    tracing::warn!(%error, "could not read a file to bookmark");
-                    return;
-                }
-            };
-            this.update(cx, |_, cx| {
-                cx.emit(BarEvent::Ask(BookmarkAsk::AddFile {
-                    channel_id,
-                    name,
-                    emoji,
-                    file_name,
-                    bytes: bytes.into(),
-                }))
-            })
-            .ok();
-        })
-        .detach();
+        cx.emit(BarEvent::Ask(BookmarkAsk::AddFile {
+            channel_id,
+            name,
+            emoji,
+            file_name,
+            path,
+        }));
     }
 
     fn find_mut(&mut self, id: &SharedString) -> Option<&mut Bookmark> {
@@ -1394,8 +1378,7 @@ mod tests {
     }
 
     /// "Add a file…": the picked file shows in the dialog, named after
-    /// itself; Add reads it and asks for a file bookmark, which sync
-    /// uploads and adds.
+    /// itself; Add asks for a file bookmark, which sync uploads and adds.
     #[gpui_kit::test]
     fn adding_a_file_bookmark(cx: &mut gpui_kit::TestAppContext) {
         let (cx, bar, events) = host(cx);
@@ -1435,7 +1418,7 @@ mod tests {
             name: "Plan".into(),
             emoji: "memo".into(),
             file_name: "plan.pdf".into(),
-            bytes: std::sync::Arc::from(&b"%PDF-1.7"[..]),
+            path: path.clone(),
         };
         assert_eq!(events.borrow().last(), Some(&BarEvent::Ask(ask.clone())));
         assert!(!editor.read_with(cx, |editor, _| editor.handle.is_open()));
@@ -1455,7 +1438,7 @@ mod tests {
                 display_name: "Plan".into(),
                 emoji: "memo".into(),
                 file_name: "plan.pdf".into(),
-                bytes: b"%PDF-1.7".to_vec(),
+                path,
             }
         );
         std::fs::remove_dir_all(dir).ok();

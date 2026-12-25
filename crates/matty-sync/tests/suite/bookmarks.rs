@@ -118,6 +118,9 @@ async fn a_file_bookmark_uploads_its_file_first() {
         })))
         .once(made(file))
         .await;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("plan.pdf");
+    std::fs::write(&path, "%PDF-1.7").unwrap();
     let (sync, changes) = opened(&server);
     next(&changes, |c| is_bookmarks(c) && ids(c).is_empty()).await;
     sync.send(Command::Bookmark(BookmarkCommand::AddFile {
@@ -125,7 +128,7 @@ async fn a_file_bookmark_uploads_its_file_first() {
         display_name: "Plan".into(),
         emoji: "memo".into(),
         file_name: "plan.pdf".into(),
-        bytes: b"%PDF-1.7".to_vec(),
+        path,
     }));
     let bookmarks = wait_for!(
         changes, ChangeSet::Bookmarks { bookmarks, .. } if !bookmarks.is_empty() => bookmarks

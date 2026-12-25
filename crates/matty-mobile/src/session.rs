@@ -458,13 +458,14 @@ impl Session {
         id: String,
         channel_id: String,
         name: String,
-        bytes: Vec<u8>,
+        path: PathBuf,
+        size: u64,
         (width, height): (i32, i32),
     ) {
         let kind = name.rsplit('.').next().unwrap_or_default().to_lowercase();
         let info = FileInfo {
             name: name.clone(),
-            size: bytes.len() as i64,
+            size: size as i64,
             mime_type: if width > 0 {
                 format!("image/{kind}")
             } else {
@@ -479,7 +480,7 @@ impl Session {
             upload_id: id,
             channel_id,
             file_name: name,
-            bytes,
+            contents: matty_api::Contents::Path(path),
         });
     }
 

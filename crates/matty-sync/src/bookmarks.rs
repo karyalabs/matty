@@ -7,6 +7,7 @@
 //! show at once; a refusal fetches the list again so the bar matches the
 //! server, and says so with [`CommandError::Server`].
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use matty_api::models::{
@@ -50,8 +51,8 @@ pub enum BookmarkCommand {
         emoji: String,
         /// The file's name on the server.
         file_name: String,
-        /// The file's contents.
-        bytes: Vec<u8>,
+        /// Where the file is.
+        path: PathBuf,
     },
     /// Changes a bookmark's name, address (for a link) or emoji.
     Edit {
@@ -253,13 +254,13 @@ async fn run(client: Client, command: BookmarkCommand, results: UnboundedSender<
                 display_name,
                 emoji,
                 file_name,
-                bytes,
+                path,
             } => {
                 let upload = matty_api::Upload {
                     channel_id: channel_id.clone(),
                     client_id: "bookmark".into(),
                     file_name,
-                    bytes,
+                    contents: matty_api::Contents::Path(path),
                 };
                 let file = client
                     .upload_bookmark_file(upload, Arc::new(|_, _| {}))

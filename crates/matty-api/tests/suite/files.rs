@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use matty_api::{ApiError, Client, Fetched, Upload};
+use matty_api::{ApiError, Client, Contents, Fetched, Upload};
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -16,17 +16,27 @@ use tokio::{
 use wiremock::matchers::{header, method, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-fn upload(bytes: Vec<u8>) -> Upload {
+fn upload(contents: Contents) -> Upload {
     Upload {
         channel_id: "c1".into(),
         client_id: "local-1".into(),
         file_name: "photo.png".into(),
-        bytes,
+        contents,
     }
 }
 
 #[tokio::test]
 async fn upload_reports_rising_progress_to_the_total() {
+    let body: Vec<u8> = (0..5_000_000u32).map(|i| (i % 251) as u8).collect();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("on-disk.png");
+    std::fs::write(&path, &body).unwrap();
+    for contents in [Contents::Bytes(body.clone()), Contents::Path(path)] {
+        uploads_whole(contents, &body).await;
+    }
+}
+
+async fn uploads_whole(contents: Contents, body: &[u8]) {
     let server = MockServer::start().await;
     let received = Arc::new(Mutex::new(Vec::new()));
     let seen = received.clone();
@@ -41,10 +51,9 @@ async fn upload_reports_rising_progress_to_the_total() {
     let client = Client::new(server.uri()).unwrap().with_token("t");
     let reports = Arc::new(Mutex::new(Vec::new()));
     let log = reports.clone();
-    let body: Vec<u8> = (0..5_000_000u32).map(|i| (i % 251) as u8).collect();
     let uploaded = client
         .upload_file(
-            upload(body.clone()),
+            upload(contents),
             Arc::new(move |sent, total| log.lock().unwrap().push((sent, total))),
         )
         .await
@@ -65,7 +74,53 @@ async fn upload_reports_rising_progress_to_the_total() {
     let client_ids = text.find("name=\"client_ids\"").unwrap();
     let files = text.find("name=\"files\"; filename=\"photo.png\"").unwrap();
     assert!(channel < files && client_ids < files);
-    assert!(sent.windows(body.len()).any(|w| w == body.as_slice()));
+    assert!(sent.windows(body.len()).any(|w| w == body));
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_read_is_not_sent() {
+    let server = MockServer::start().await;
+    let client = Client::new(server.uri()).unwrap().with_token("t");
+    let folder = tempfile::tempdir().unwrap();
+    for path in [folder.path().join("gone.png"), folder.path().to_owned()] {
+        let refused = client
+            .upload_file(upload(Contents::Path(path)), Arc::new(|_, _| {}))
+            .await;
+        assert!(
+            matches!(refused, Err(ApiError::Unreadable(_))),
+            "{refused:?}"
+        );
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+/// The file is read as it is sent: one cut short meanwhile fails, rather
+/// than arriving in part or leaving the server waiting for the rest.
+#[tokio::test]
+async fn a_file_cut_short_while_it_uploads_fails() {
+    let server = MockServer::start().await;
+    on(&server, "POST", "files")
+        .answer(made(json!({ "file_infos": [{ "id": "f1" }] })))
+        .await;
+    let client = Client::new(server.uri()).unwrap().with_token("t");
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("log.txt");
+    std::fs::write(&path, vec![7u8; 50_000_000]).unwrap();
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    let cut_short = client
+        .upload_file(
+            upload(Contents::Path(path)),
+            Arc::new(move |sent, _| {
+                if sent >= 1_000_000 {
+                    file.set_len(1_000_000).unwrap();
+                }
+            }),
+        )
+        .await;
+    assert!(
+        matches!(cut_short, Err(ApiError::Network(_))),
+        "{cut_short:?}"
+    );
 }
 
 #[tokio::test]
@@ -109,7 +164,7 @@ async fn cancelling_an_upload_closes_the_connection_quickly() {
     let task = tokio::spawn(async move {
         client
             .upload_file(
-                upload(vec![7u8; 50_000_000]),
+                upload(Contents::Bytes(vec![7u8; 50_000_000])),
                 Arc::new(move |sent, _| {
                     if sent >= 1_000_000 {
                         notify.notify_one();
@@ -241,7 +296,7 @@ async fn redirects_stay_on_the_server() {
     let Fetched::Fresh { bytes, .. } = client.file("moved", None).await.unwrap() else {
         panic!("not modified")
     };
-    assert_eq!(bytes, b"same host");
+    assert_eq!(bytes, b"same host"[..]);
     let error = client
         .proxied_image("https://example.com/x.png")
         .await
@@ -282,7 +337,7 @@ async fn an_outside_image_goes_without_the_session_token() {
         panic!("not modified")
     };
     assert_eq!(
-        (bytes.as_slice(), content_type.as_deref()),
+        (&bytes[..], content_type.as_deref()),
         (&b"png"[..], Some("image/png"))
     );
     let requests = outside.received_requests().await.unwrap();

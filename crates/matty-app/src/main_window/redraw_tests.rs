@@ -83,7 +83,7 @@ fn picture(user: &str) -> ChangeSet {
         picture: matty_sync::Picture::Avatar,
         id: user.into(),
         version: 0,
-        image: Some((Arc::from(png), "image/png".into())),
+        image: Some((png.into(), "image/png".into())),
     }
 }
 

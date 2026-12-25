@@ -36,7 +36,7 @@ async fn an_upload_reports_progress_then_its_file_id() {
         upload_id: "u1".into(),
         channel_id: "c1".into(),
         file_name: "notes.txt".into(),
-        bytes: vec![b'x'; 200_000],
+        contents: matty_api::Contents::Bytes(vec![b'x'; 200_000]),
     });
     let fraction = wait_for!(
         changes, ChangeSet::Upload { state: UploadState::Sending(fraction), .. } => fraction
@@ -59,7 +59,7 @@ async fn an_upload_reports_progress_then_its_file_id() {
         upload_id: "u2".into(),
         channel_id: "c1".into(),
         file_name: "huge.bin".into(),
-        bytes: vec![0; 10],
+        contents: matty_api::Contents::Bytes(vec![0; 10]),
     });
     wait_for!(
         changes, ChangeSet::Upload { upload_id, state: UploadState::Failed(_) }
@@ -314,7 +314,7 @@ async fn a_profile_picture_is_fetched_once_per_version_and_kept() {
     assert_eq!(times_asked(&server, "/u2/image").await, 2);
 }
 
-type Answer = (String, i64, Option<(std::sync::Arc<[u8]>, String)>);
+type Answer = (String, i64, Option<(bytes::Bytes, String)>);
 
 /// The next picture answer.
 async fn answer(changes: &async_channel::Receiver<ChangeSet>) -> Answer {

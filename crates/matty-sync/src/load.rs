@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use bytes::Bytes;
 use matty_api::models::{
     Channel, ChannelMember, ChannelStats, Emoji, PostList, Preference, SidebarCategories, Status,
     Team, User, UserThread,
@@ -131,7 +132,7 @@ pub(crate) enum Loaded {
     Image {
         file_id: String,
         size: crate::change::ImageSize,
-        image: Option<(Vec<u8>, String)>,
+        image: Option<(Bytes, String)>,
     },
     /// Who matches a typed `@name`, channel members first.
     Suggested { term: String, users: Vec<User> },
@@ -143,14 +144,14 @@ pub(crate) enum Loaded {
     /// An outside image, or `None` when the URL gave none.
     RemoteImage {
         url: String,
-        image: Option<(Vec<u8>, String)>,
+        image: Option<(Bytes, String)>,
     },
     /// A picture at a version, or `None` when the server gave none.
     Picture {
         picture: crate::Picture,
         id: String,
         version: i64,
-        image: Option<(Vec<u8>, String)>,
+        image: Option<(Bytes, String)>,
     },
     /// Search results, best first.
     Search {
