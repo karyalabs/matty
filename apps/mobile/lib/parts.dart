@@ -291,14 +291,21 @@ String listedName(ChannelRow channel) =>
 String initials(String name) =>
     name.split(' ').where((word) => word.isNotEmpty).take(2).map((w) => w.characters.first).join();
 
+/// A count of mentions, for a screen reader.
+String mentionWords(int count) => count == 1 ? '1 mention' : '$count mentions';
+
 /// How many messages mention the user.
 class const MentionBadge(final int count, {super.key}) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => Badge.count(
-    count: count,
-    largeSize: 20,
-    padding: const .symmetric(horizontal: 6),
-    textStyle: const TextStyle(fontSize: 13, fontWeight: .w600),
+  Widget build(BuildContext context) => Semantics(
+    label: mentionWords(count),
+    excludeSemantics: true,
+    child: Badge.count(
+      count: count,
+      largeSize: 20,
+      padding: const .symmetric(horizontal: 6),
+      textStyle: const TextStyle(fontSize: 13, fontWeight: .w600),
+    ),
   );
 }
 

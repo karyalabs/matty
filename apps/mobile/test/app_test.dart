@@ -404,6 +404,44 @@ void main() {
     handle.dispose();
   }, variant: _phones);
 
+  testWidgets('a screen reader hears what a list shows without words', (tester) async {
+    final handle = tester.ensureSemantics();
+    tester.view
+      ..physicalSize = const Size(400, 1500)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    String heard(Finder what) {
+      final node = tester.getSemantics(what).getSemanticsData();
+      return [
+        ...node.label.split('\n'),
+        node.value,
+        if (node.flagsCollection.isSelected == .isTrue) 'selected',
+      ].where((part) => part.isNotEmpty).join(', ');
+    }
+
+    await open(tester);
+    await waitFor(tester, () => core.messages.any((row) => row.presence != null));
+    String home(String name) => heard(find.widgetWithText(HomeRow, name));
+    expect(home('Design'), 'Design, Unread');
+    expect(home('Launch v2'), 'Launch v2, 1 mention, Unread');
+    expect(home('Standup'), 'Standup');
+    expect(heard(tabNamed('Messages')), 'Messages, 1 mention');
+    await tester.tap(find.byType(TeamTitle));
+    await tester.pumpAndSettle();
+    Finder team(String name) =>
+        find.descendant(of: find.byType(MenuItemButton), matching: find.text(name));
+    expect(heard(team('Lumen Labs')), 'Lumen Labs, 1 mention, Unread');
+    await tester.tap(team('Lumen Labs'));
+    await tester.pumpAndSettle();
+    await tester.tap(tabNamed('Messages'));
+    await tester.pumpAndSettle();
+    expect(
+      heard(find.byType(MessageTile).first),
+      allOf(startsWith('Lena'), endsWith('Online, Unread')),
+    );
+    handle.dispose();
+  });
+
   testWidgets('the user says how they are, and how the app looks', (tester) async {
     await open(tester);
     await tester.tap(tabNamed('You'));

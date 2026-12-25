@@ -72,11 +72,15 @@ BottomNavigationBarItem _tabItem(String label, IconData icon, [int count = 0]) =
       // Keeps the icon and its badge clear of the line above the bar.
       icon: Padding(
         padding: const .only(top: 4),
-        child: Badge.count(
-          count: count,
-          isLabelVisible: count > 0,
-          offset: const Offset(8, -2),
-          child: Icon(icon),
+        child: Semantics(
+          value: count > 0 ? mentionWords(count) : null,
+          excludeSemantics: true,
+          child: Badge.count(
+            count: count,
+            isLabelVisible: count > 0,
+            offset: const Offset(8, -2),
+            child: Icon(icon),
+          ),
         ),
       ),
     );
@@ -236,7 +240,7 @@ class const HomeRow({
     final weight = strong ? FontWeight.w600 : FontWeight.w400;
     return Semantics(
       button: true,
-      hint: strong ? 'Unread' : null,
+      value: strong ? 'Unread' : null,
       child: InkWell(
         onTap: onTap,
         child: Container(
@@ -319,7 +323,10 @@ class const TeamTitle({super.key}) extends StatelessWidget {
             onPressed: () => core.showTeam(other.id),
             leadingIcon: Icon(other.id == team.id ? LucideIcons.check : null, size: 20),
             trailingIcon: other.mentions > 0 ? MentionBadge(other.mentions) : null,
-            child: Text(other.name, style: TextStyle(fontWeight: other.unread ? .w600 : .w400)),
+            child: Semantics(
+              value: other.unread ? 'Unread' : null,
+              child: Text(other.name, style: TextStyle(fontWeight: other.unread ? .w600 : .w400)),
+            ),
           ),
         if (servers.isNotEmpty) const Divider(),
         for (final server in servers)
@@ -329,9 +336,12 @@ class const TeamTitle({super.key}) extends StatelessWidget {
             trailingIcon: core.mentionsOn(server) > 0
                 ? MentionBadge(core.mentionsOn(server))
                 : null,
-            child: Text(
-              server.info.host,
-              style: TextStyle(fontWeight: core.isUnread(server) ? .w600 : .w400),
+            child: Semantics(
+              value: core.isUnread(server) ? 'Unread' : null,
+              child: Text(
+                server.info.host,
+                style: TextStyle(fontWeight: core.isUnread(server) ? .w600 : .w400),
+              ),
             ),
           ),
       ],
@@ -461,8 +471,7 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
     final strong = row.unread || row.mentions > 0;
     return Semantics(
       button: true,
-      value: presenceWord(row.presence),
-      hint: strong ? 'Unread' : null,
+      value: [?presenceWord(row.presence), if (strong) 'Unread'].join(', '),
       child: InkWell(
         onTap: () => openConversation(context, row),
         child: Container(
