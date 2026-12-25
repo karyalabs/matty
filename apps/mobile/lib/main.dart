@@ -42,6 +42,9 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
   Stage? _stage;
   late int _workspace;
 
+  /// When the app last left the screen.
+  DateTime _hidden = .fromMillisecondsSinceEpoch(0);
+
   @override
   void initState() {
     super.initState();
@@ -51,10 +54,16 @@ class _MattyAppState extends State<MattyApp> with WidgetsBindingObserver {
     _workspace = _core.workspace;
     // The phone closes connections while the app is away.
     _lifecycle = AppLifecycleListener(
-      onHide: () => _core.visible = false,
+      onHide: () {
+        _core.visible = false;
+        _hidden = DateTime.now();
+      },
       onShow: () {
         _core.visible = true;
-        rust.resumed();
+        // After a moment, such as picking a photo, they are still open, and
+        // connecting again would hold up what is sent next.
+        final away = DateTime.now().difference(_hidden);
+        if (away.isNegative || away > const Duration(seconds: 5)) rust.resumed();
         _notifications?.resumed();
         unawaited(_sharing.look());
       },
