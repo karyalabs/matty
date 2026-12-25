@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::Result;
@@ -66,6 +67,11 @@ impl Store {
     fn setup(mut conn: Connection, version: i64) -> Result<Self> {
         // Set first, so a connection that finds the file locked waits.
         conn.busy_timeout(BUSY_TIMEOUT)?;
+        // SQLite otherwise plans some statements around the values bound to
+        // them, and compiles those again each time they leave the cache: about
+        // thirty of ours, which come out the same either way. It has to be on
+        // before the first is prepared.
+        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
         // WAL lets readers proceed while the sync engine writes. In-memory
         // databases answer "memory", which is fine.
         retry_busy(|| conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(())))?;

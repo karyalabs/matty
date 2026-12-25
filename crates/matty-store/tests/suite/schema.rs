@@ -4,6 +4,7 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 
 use matty_store::{LATEST_VERSION, Store, StoreError, account_key, schema_version};
+use rusqlite::{StatementStatus, params};
 
 fn names(store: &Store, kind: &str) -> Vec<String> {
     let mut statement = store
@@ -276,5 +277,33 @@ fn account_keys_name_the_same_files_and_refuse_odd_ones() {
         assert!(!is_account_key(odd), "{odd:?}");
         assert_eq!(path_for_key(odd), None);
         assert_eq!(media::dir_for_key(odd), None);
+    }
+}
+
+/// A cached statement is compiled once, however often it runs with new
+/// values, on every kind of connection.
+#[test]
+fn a_cached_statement_is_not_compiled_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.sqlite");
+    let on_disk = Store::open(&path).unwrap();
+    on_disk
+        .conn()
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
+    let snapshot = Store::open_snapshot(&std::fs::read(&path).unwrap()).unwrap();
+    for store in [on_disk, snapshot, Store::open_in_memory().unwrap()] {
+        for (channel, limit) in [("c1", 30), ("c2", 60), ("c1", 30)] {
+            let mut statement = store
+                .conn()
+                .prepare_cached(
+                    "SELECT id FROM posts WHERE channel_id = ?1 AND delete_at = 0
+                     ORDER BY create_at DESC LIMIT ?2",
+                )
+                .unwrap();
+            assert!(!statement.exists(params![channel, limit]).unwrap());
+            let recompiled = statement.get_status(StatementStatus::RePrepare);
+            assert_eq!(recompiled, 0);
+        }
     }
 }
