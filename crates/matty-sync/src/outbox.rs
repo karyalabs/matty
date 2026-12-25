@@ -84,13 +84,9 @@ pub(crate) fn confirm(
             )?;
         }
     }
-    dirty.channels.insert(post.channel_id.clone());
     dirty.outbox.insert(post.channel_id.clone());
-    crate::events::touch_channel(conn, &post.channel_id, dirty)?;
-    if !post.root_id.is_empty() {
-        dirty.threads.insert(post.root_id.clone());
-    }
-    Ok(())
+    crate::events::touch_posts(post, dirty);
+    crate::events::touch_channel(conn, &post.channel_id, dirty)
 }
 
 /// Marks a send failed; its row and text stay for a retry.
@@ -216,32 +212,16 @@ impl NotSent {
     }
 }
 
-/// Reads and uploads one file attached while offline. A file no longer on
+/// Uploads one file attached while offline. A file no longer on
 /// disk, or one the server refuses, fails the send for the user to see;
 /// a network or server failure is transient.
 async fn upload_local(client: &Client, outgoing: &Outgoing, path: &str) -> Result<String, NotSent> {
     let file_name = local_file_name(path);
-    let unreadable = format!("Matty couldn't read {file_name}.");
-    let read = {
-        let path = path.to_owned();
-        tokio::task::spawn_blocking(move || std::fs::read(path)).await
-    };
-    let bytes = match read {
-        Ok(Ok(bytes)) => bytes,
-        Ok(Err(error)) => {
-            tracing::warn!(%error, "could not read a file to upload");
-            return Err(NotSent::here(unreadable, false));
-        }
-        Err(error) => {
-            tracing::error!(%error, "reading a file to upload stopped");
-            return Err(NotSent::here(unreadable, true));
-        }
-    };
     let upload = matty_api::Upload {
         channel_id: outgoing.channel_id.clone(),
         client_id: format!("{}:{path}", outgoing.pending_post_id),
-        file_name,
-        bytes,
+        file_name: file_name.clone(),
+        contents: matty_api::Contents::Path(path.into()),
     };
     let progress: matty_api::Progress = std::sync::Arc::new(|_, _| {});
     match client.upload_file(upload, progress).await {
@@ -252,6 +232,13 @@ async fn upload_local(client: &Client, outgoing: &Outgoing, path: &str) -> Resul
                 false,
             )),
         },
+        Err(ApiError::Unreadable(error)) => {
+            tracing::warn!(%error, "could not read a file to upload");
+            Err(NotSent::here(
+                format!("Matty couldn't read {file_name}."),
+                false,
+            ))
+        }
         Err(error) => Err(NotSent::by_server(&error)),
     }
 }
@@ -408,7 +395,7 @@ mod tests {
         let mut dirty = Dirty::default();
         confirm(store.conn(), "me:1", &server_post(), Some(ME), &mut dirty).unwrap();
         assert!(dirty.teams.iter().eq(["t"]) && !dirty.all_teams);
-        assert!(dirty.unreads);
+        assert!(dirty.unreads && dirty.channels.contains("c") && dirty.outbox.contains("c"));
     }
 
     /// A reply confirmed before its event still moves the root's reply

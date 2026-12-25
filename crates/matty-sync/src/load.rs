@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use bytes::Bytes;
 use matty_api::models::{
     Channel, ChannelMember, ChannelStats, Emoji, PostList, Preference, SidebarCategories, Status,
     Team, User, UserThread, UserThreads,
@@ -133,10 +134,15 @@ pub(crate) enum Loaded {
     Image {
         file_id: String,
         size: crate::change::ImageSize,
-        image: Option<(Vec<u8>, String)>,
+        image: Option<(Bytes, String)>,
     },
     /// Who matches a typed `@name`, channel members first.
-    Suggested { term: String, users: Vec<User> },
+    Suggested {
+        channel_id: Option<String>,
+        term: String,
+        users: Vec<User>,
+        members: usize,
+    },
     /// A link's Open Graph data, or `None` when it has none.
     LinkPreview {
         url: String,
@@ -145,17 +151,18 @@ pub(crate) enum Loaded {
     /// An outside image, or `None` when the URL gave none.
     RemoteImage {
         url: String,
-        image: Option<(Vec<u8>, String)>,
+        image: Option<(Bytes, String)>,
     },
     /// A picture at a version, or `None` when the server gave none.
     Picture {
         picture: crate::Picture,
         id: String,
         version: i64,
-        image: Option<(Vec<u8>, String)>,
+        image: Option<(Bytes, String)>,
     },
-    /// Search results, best first.
+    /// Search results, newest first.
     Search {
+        id: u64,
         terms: String,
         page: u32,
         posts: Vec<matty_api::models::Post>,
@@ -163,6 +170,13 @@ pub(crate) enum Loaded {
         files: Vec<matty_api::models::FileInfo>,
         /// The results' channels that the cache lacked.
         channels: Vec<matty_api::models::Channel>,
+    },
+    /// The server did not answer a search.
+    SearchFailed {
+        id: u64,
+        /// Why, in words for the user; `None` when the server was not
+        /// reached.
+        error: Option<String>,
     },
     /// A listing's posts, newest first.
     Listing {
@@ -414,6 +428,8 @@ const MFA_REQUIRED: &str = "api.context.mfa_required.app_error";
 /// Loads the account, then every team, drafts, scheduled messages and
 /// custom emoji at once, and statuses once the teams are in.
 pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
+    // The web page asks for these before the app starts: a change here goes
+    // in `askEarly` in matty-web's index.html too.
     let account = tokio::try_join!(
         client.me(),
         client.capabilities(),

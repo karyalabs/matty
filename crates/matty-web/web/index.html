@@ -160,6 +160,64 @@
           };
         })();
         const restored = window.mattyKept.restore();
+        // The app asks for these once it runs, and needs their answers
+        // before it can ask for a channel's messages. Asking while it still
+        // downloads and compiles saves the wait: the app's own request,
+        // same address and session, gets the answer that is already here.
+        // Each is used once and within 15 seconds. The app asks the server
+        // itself for anything else, or when the early request failed.
+        const askEarly = () => {
+          const { account, opens_on } = JSON.parse(localStorage.getItem("Matty/settings.json")) ?? {};
+          if (!account) return;
+          // As secrets.rs names it.
+          const session = account.keychain_key || `${account.server} ${account.user_id}`;
+          const token = localStorage.getItem(`Matty session ${session}`);
+          if (!token) return;
+          const channel = opens_on?.[account.data_key];
+          const paths = [
+            "users/me",
+            "users/me/preferences",
+            "users/me/teams",
+            "config/client?format=old",
+            "license/client?format=old",
+            ...(channel ? [`channels/${channel}`, `channels/${channel}/members/me`] : []),
+          ];
+          const api = new URL("api/v4/", account.server.replace(/\/*$/, "/"));
+          const headers = {
+            Accept: "application/json",
+            Authorization: `Bearer ${token}`,
+            "X-Requested-With": "XMLHttpRequest",
+          };
+          const ask = window.fetch;
+          const LIMIT = 15000;
+          const early = new Map(paths.map((path) => {
+            const { href } = new URL(path, api);
+            // The limit is for the answer to begin; it mustn't cut off one
+            // the app is already reading.
+            const stop = new AbortController();
+            const timer = setTimeout(() => stop.abort(), LIMIT);
+            const answer = ask(href, { headers, credentials: "omit", signal: stop.signal })
+              .finally(() => clearTimeout(timer))
+              .catch(() => null);
+            return [href, answer];
+          }));
+          let fresh = true;
+          setTimeout(() => { fresh = false; window.fetch = ask; }, LIMIT);
+          window.fetch = async (request, options) => {
+            const answer =
+              request instanceof Request &&
+              request.method === "GET" &&
+              request.headers.get("Authorization") === headers.Authorization &&
+              early.get(request.url);
+            if (!answer) return ask(request, options);
+            early.delete(request.url);
+            const response = await answer;
+            return response?.ok && fresh ? response : ask(request);
+          };
+        };
+        if (!params.has("preview")) {
+          restored.then(askEarly).catch((error) => console.warn("askEarly:", error));
+        }
         // One more opening of the app or the demo for the site's daily
         // totals (docs/usage-count.md): no ID, nothing about the browser.
         // Only on Matty's own hosts, and not for a browser that asks not to

@@ -13,6 +13,7 @@ use gpui_icons::LucideIcon;
 use gpui_kit::{App, Context, Global, Image, ImageSource, SharedString, Window};
 
 use crate::avatars::EmojiImages;
+use crate::decoded_images::{self, Fit};
 use crate::t;
 use crate::ui::emoji_picker::{Emoji, EmojiCategory, EmojiPickerState};
 use crate::ui::message::Reaction;
@@ -141,45 +142,19 @@ pub fn suggest(
     frequent: &[SharedString],
     custom: &[String],
 ) -> Vec<(SharedString, Option<SharedString>)> {
-    let query = query.to_lowercase();
-    if query.len() < 2 {
-        return Vec::new();
-    }
-    let mut found: Vec<(SharedString, Option<SharedString>)> = frequent
-        .iter()
-        .filter(|name| name.contains(&query))
-        .filter_map(|name| match glyph(name) {
-            Some(glyph) => Some((name.clone(), Some(glyph))),
-            None => custom
-                .iter()
-                .any(|known| known == name.as_ref())
-                .then(|| (name.clone(), None)),
-        })
-        .collect();
-    let used = found.len();
-    let system = catalog().entries.iter().filter_map(|entry| {
-        let name = entry.names.iter().find(|name| name.contains(&query))?;
-        Some((
-            SharedString::from(*name),
-            Some(SharedString::from(entry.glyph)),
-        ))
-    });
-    let custom = custom
-        .iter()
-        .filter(|name| name.contains(&query))
-        .map(|name| (SharedString::from(name.clone()), None));
-    let mut rest: Vec<_> = system
-        .chain(custom)
-        .filter(|(name, _)| !found[..used].iter().any(|(seen, _)| seen == name))
-        .collect();
-    rest.sort_by(|(a, _), (b, _)| {
-        b.starts_with(&query)
-            .cmp(&a.starts_with(&query))
-            .then_with(|| a.cmp(b))
-    });
-    found.extend(rest);
-    found.truncate(limit);
-    found
+    let frequent = frequent.iter().map(SharedString::as_ref);
+    let known = |name: &&str| lookup(name).is_some() || custom.iter().any(|known| known == name);
+    let entries = &catalog().entries;
+    matty_sync::mentions::matching_emoji(
+        query,
+        limit,
+        frequent.filter(known),
+        entries.iter().map(|entry| entry.names.as_slice()),
+        custom.iter().map(String::as_str),
+    )
+    .into_iter()
+    .map(|name| (SharedString::from(name.to_owned()), glyph(name)))
+    .collect()
 }
 
 /// The glyph behind a shortcode, for reactions and the composer.
@@ -366,7 +341,7 @@ pub fn custom_names(cx: &App) -> Vec<String> {
 /// The image for the custom emoji called `name`, asking sync for it the
 /// first time. `None` until it lands, and for names that are not custom
 /// emoji, so the view shows `:name:` meanwhile.
-pub fn custom_image(name: &str, cx: &App) -> Option<Arc<Image>> {
+fn custom_image(name: &str, cx: &App) -> Option<Arc<Image>> {
     let id = cx.try_global::<CustomEmoji>()?.id(name)?;
     cx.try_global::<EmojiImages>()?.image(&id)
 }
@@ -376,15 +351,17 @@ pub fn custom_image(name: &str, cx: &App) -> Option<Arc<Image>> {
 pub fn lazy_source(name: &str) -> ImageSource {
     let name = name.to_owned();
     ImageSource::Custom(Arc::new(move |window, cx| {
-        custom_image(&name, cx)?
-            .use_render_image(window, cx)
-            .map(Ok)
+        let image = custom_image(&name, cx)?;
+        match decoded_images::source(&image, Fit::Icon) {
+            ImageSource::Custom(load) => load(window, cx),
+            _ => image.use_render_image(window, cx).map(Ok),
+        }
     }))
 }
 
 /// [`custom_image`] as a source for gpuicn's views.
 pub fn custom_source(name: &str, cx: &App) -> Option<ImageSource> {
-    custom_image(name, cx).map(ImageSource::Image)
+    custom_image(name, cx).map(|image| decoded_images::source(&image, Fit::Icon))
 }
 
 /// A reaction chip for `emoji` (a glyph, or `:name:` for a custom emoji),
@@ -394,7 +371,7 @@ pub fn reaction(emoji: &SharedString, count: usize, mine: bool, cx: &App) -> Rea
     let custom = emoji
         .strip_prefix(':')
         .and_then(|name| name.strip_suffix(':'))
-        .and_then(|name| custom_image(name, cx));
+        .and_then(|name| custom_source(name, cx));
     match custom {
         Some(image) => chip.image(image),
         None => chip,

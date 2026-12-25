@@ -9,6 +9,7 @@ import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
 import 'files.dart';
+import 'groups.dart';
 import 'lists.dart';
 import 'message.dart';
 import 'parts.dart';
@@ -64,6 +65,8 @@ Future<void> followLink(
       }
     case LinkStep_Search(:final terms):
       await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SearchScreen(terms)));
+    case LinkStep_Group(:final group):
+      await openGroup(context, group);
     case LinkStep_Wait():
       final core = Core.read(context);
       final workspace = core.workspace;
@@ -293,11 +296,19 @@ class const LinkPreview(final Preview preview, {super.key}) extends StatelessWid
           crossAxisAlignment: .start,
           spacing: 2,
           children: [
-            Text(
-              quote.author.isEmpty ? 'Someone' : quote.author,
-              maxLines: 1,
-              overflow: .ellipsis,
-              style: text.labelLarge,
+            Row(
+              spacing: 8,
+              children: [
+                Flexible(
+                  child: Text(
+                    quote.author.isEmpty ? 'Someone' : quote.author,
+                    maxLines: 1,
+                    overflow: .ellipsis,
+                    style: text.labelLarge,
+                  ),
+                ),
+                if (quote.bot) const BotTag(),
+              ],
             ),
             if (quote.spans.isNotEmpty)
               DefaultTextStyle.merge(

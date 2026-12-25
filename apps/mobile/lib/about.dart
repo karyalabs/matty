@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -10,6 +13,16 @@ import 'parts.dart';
 
 /// The app's version, as in `pubspec.yaml`.
 const version = '0.1.0';
+
+/// The licenses of the Rust parts, for the page that has Flutter's own.
+/// `scripts/mobile-licenses.py` writes them.
+Stream<LicenseEntry> rustLicenses() async* {
+  final text = await rootBundle.loadString('assets/rust_licenses.json');
+  for (final entry in jsonDecode(text) as List) {
+    final {'crates': List<Object?> crates, 'text': String license} = entry as Map;
+    yield LicenseEntryWithLineBreaks(crates.cast(), license);
+  }
+}
 
 /// Matty's form for problems on GitHub, with the versions filled in. The form
 /// is public, so nothing in it names the user or their server.
@@ -28,7 +41,7 @@ class const AboutScreen({super.key}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final server = Core.of(context).me?.serverVersion ?? '';
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('About Matty'), bottom: const BarLine()),
       body: ListView(
         padding: const .symmetric(vertical: 8),
