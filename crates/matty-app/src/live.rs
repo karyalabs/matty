@@ -219,6 +219,8 @@ pub struct Live {
     asked_team_roles: bool,
     /// The server's name, for the terms of service.
     site_name: SharedString,
+    /// The server's `SiteURL`, for the invite links made with it.
+    site_url: Option<SharedString>,
     /// The license shows channel banners.
     channel_banners: bool,
     /// Images from outside the server, in cards and inline, shared with
@@ -1364,6 +1366,7 @@ impl Live {
                 team_roles: None,
                 asked_team_roles: false,
                 site_name: SharedString::default(),
+                site_url: None,
                 channel_banners: false,
                 remote_images,
                 full_images: HashMap::new(),
@@ -5579,6 +5582,7 @@ impl Live {
                     .clone()
                     .unwrap_or_else(|| "Mattermost".to_owned())
                     .into();
+                self.site_url = capabilities.site_url.clone().map(Into::into);
                 // The official client checks on every start; so does this,
                 // and again whenever the config comes back.
                 if let Some(re_acceptance_days) = capabilities.custom_terms {
@@ -5828,6 +5832,11 @@ impl Live {
     /// The server's address without a slash at its end.
     fn server_url(&self) -> &str {
         self.server.trim_end_matches('/')
+    }
+
+    /// The address the admin set, which may not be the one signed in to.
+    pub fn site_url(&self) -> Option<SharedString> {
+        self.site_url.clone()
     }
 
     /// The address of the team on screen's channels, up to the handle:
