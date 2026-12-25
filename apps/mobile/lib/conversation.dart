@@ -726,6 +726,13 @@ class _ConversationState extends State<Conversation> with ForAccount {
     return false;
   }
 
+  void _openDetails() => Navigator.push(
+    context,
+    MaterialPageRoute<void>(
+      builder: (_) => ChannelDetails(Core.read(context).latest(widget.channel)),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final core = Core.of(context);
@@ -759,29 +766,37 @@ class _ConversationState extends State<Conversation> with ForAccount {
     return Screen(
       appBar: AppBar(
         titleSpacing: 0,
-        title: Column(
-          crossAxisAlignment: .start,
-          children: [
-            Text(
-              _isThread ? 'Thread' : widget.channel.name,
-              overflow: .ellipsis,
-              style: text.titleMedium,
+        // The name opens the details too, as in other chat apps.
+        title: GestureDetector(
+          behavior: .opaque,
+          excludeFromSemantics: true,
+          onTap: _isThread ? null : _openDetails,
+          child: SizedBox(
+            width: .infinity,
+            height: kToolbarHeight,
+            child: Column(
+              mainAxisAlignment: .center,
+              crossAxisAlignment: .start,
+              children: [
+                Text(
+                  _isThread ? 'Thread' : widget.channel.name,
+                  overflow: .ellipsis,
+                  style: text.titleMedium,
+                ),
+                Text(
+                  sub,
+                  overflow: .ellipsis,
+                  style: text.bodySmall!.copyWith(color: ColorScheme.of(context).onSurfaceVariant),
+                ),
+              ],
             ),
-            Text(
-              sub,
-              overflow: .ellipsis,
-              style: text.bodySmall!.copyWith(color: ColorScheme.of(context).onSurfaceVariant),
-            ),
-          ],
+          ),
         ),
         actions: [
           if (!_isThread)
             IconButton(
               tooltip: 'Channel details',
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(builder: (_) => ChannelDetails(channel)),
-              ),
+              onPressed: _openDetails,
               icon: const Icon(LucideIcons.info, size: 22),
             )
           else if (posts.length > 1 && (core.me?.display.threads ?? true))

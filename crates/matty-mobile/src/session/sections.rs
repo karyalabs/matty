@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use matty_store::sidebar::{SidebarChannel, SidebarSection};
 use matty_sync::Command;
-use matty_sync::sections::{CategoryKind, MAX_NAME, Sorting};
+use matty_sync::sections::{CategoryKind, MAX_NAME, NameOrder, Sorting};
 
 use super::{Session, State, lock};
 use crate::api::rows::ChannelSection;
@@ -118,7 +118,7 @@ impl State {
             match sorting {
                 Sorting::Recent => channels.sort_by_key(|(at, _)| std::cmp::Reverse(*at)),
                 Sorting::Alphabetical => {
-                    channels.sort_by_cached_key(|(_, row)| row.name.to_lowercase());
+                    channels.sort_by_cached_key(|(_, row)| NameOrder::of(&row.name));
                 }
                 Sorting::Manual => {}
             }
