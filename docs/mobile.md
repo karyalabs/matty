@@ -127,7 +127,8 @@ compiled is in `apps/mobile/.dart_tool/rust`, which `flutter clean` deletes.
 Maven repository, in the version that `Cargo.lock` names
 (`android/app/build.gradle.kts`). `MainActivity.kt` hands Rust the app's
 context (`src/android.rs`) before anything connects; without that, the first
-HTTPS connection fails. R8 must keep the Kotlin half (`proguard-rules.pro`).
+HTTPS connection fails. R8 must keep the Kotlin half (`proguard-rules.pro`). An
+authority that the user added in Android's settings counts as well.
 
 ## Signing in
 
@@ -223,7 +224,7 @@ Rules:
 
 | Works | Not there yet |
 | --- | --- |
-| Signing in with a password (the server's own or AD/LDAP), a code, the server's own page or a token; staying signed in; more than one server, with what is unread on each; signing out | On Android, a certificate authority the user added to the phone |
+| Signing in with a password (the server's own or AD/LDAP), a code, the server's own page or a token; staying signed in; more than one server, with what is unread on each; signing out | |
 | The user's status, availability, picture, name and job title; light or dark; changing the password; the devices they are signed in on, and signing them out; multi-factor authentication and personal access tokens; the apps they let act for them; what notifies them, and their keywords; how names, times, messages and unread channels show, on all their devices; the app's and the server's version, licenses and reporting a problem | |
 | Teams, sections, channels, direct messages, with unread and mention counts; opening a channel at its first unread message; opening on the team used last; favorites, muting for a while or for good, and what a channel notifies the phone about; words marked in one channel's messages; sections made, renamed, sorted, muted, closed, moved and deleted on every device, and channels moved between them; joining a team that is open or with an invite link, making one, its name, icon, what it is for, who can join and its invite link, leaving one, who is in it, its admins, adding and inviting people, or guests to a few channels, and marking all of it read; user groups, who is in them, making and changing them | Notifying for the words of one channel: only the server sends notifications to phones |
 | Browsing, joining, creating, renaming, archiving and leaving channels, reading archived ones and bringing them back, making one private or public, their purpose, header, pinned messages, bookmarks and the user's own links; who is in one, adding and removing people, choosing its admins; only what the user's roles allow | |
