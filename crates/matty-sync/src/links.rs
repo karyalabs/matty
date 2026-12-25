@@ -199,7 +199,9 @@ fn label_host(label: &str) -> Option<String> {
     // Nobody sees these, so they do not make it another text.
     let label: String = label.chars().filter(|c| !is_invisible(*c)).collect();
     let around = |c: char| c.is_whitespace() || "()[]<>{}\"'“”‘’«».,;:!".contains(c);
-    let label = label.trim_matches(around);
+    let text = label.trim_start_matches(around);
+    let label = text.trim_end_matches(around);
+    let is_call = text[label.len()..].starts_with("()");
     let has_scheme = ["http:", "https:"].iter().any(|scheme| {
         label
             .get(..scheme.len())
@@ -219,6 +221,12 @@ fn label_host(label: &str) -> Option<String> {
         until_path(label)
     };
     let host = web_host(&format!("https://{}", site.split(':').next()?))?;
+    // Without a scheme, `release_notes.md`, `*.log` and `client.connect()`
+    // are a file, a pattern and a method, not a site.
+    let in_site = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.');
+    if !has_scheme && (!host.chars().all(in_site) || (is_call && site == label)) {
+        return None;
+    }
     let (_, top) = host.rsplit_once('.')?;
     let is_domain =
         top.starts_with("xn--") || (top.len() >= 2 && top.chars().all(char::is_alphabetic));
@@ -382,6 +390,7 @@ mod tests {
             "https://github.com:acme/repo",
             "github.com/@acme",
             "github.com?by=@acme",
+            "github.com/acme()",
             "https://ada@github.com/acme",
             "https:///github.com",
             "https:\\\\github.com",
@@ -395,6 +404,10 @@ mod tests {
             ("sign in at github.com", link),
             ("v1.2", link),
             ("1.2.3", link),
+            ("release_notes.md", link),
+            ("client.connect()", link),
+            ("“client.connect()”,", link),
+            ("*.log", link),
             ("ada@example.org", link),
             ("", link),
             ("bücher.example", "https://bücher.example/new"),
