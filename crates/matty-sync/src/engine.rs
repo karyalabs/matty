@@ -831,9 +831,10 @@ pub(crate) struct Engine {
     /// Open channels sent in [`ChangeSet::Channel`], by their `update_at`,
     /// so a posts change does not repeat them.
     sent_channels: BTreeMap<String, SentChannel>,
-    /// Counts that arrived for a channel before it opened (fetched with a
-    /// [`Command::Prefetch`]), shown the moment it does: the header would
-    /// otherwise read 0 members until its own fetch answers.
+    /// Counts that arrived for a channel while neither it nor a thread in
+    /// it was open (fetched with a [`Command::Prefetch`], say), sent the
+    /// moment one opens: the header would otherwise read 0 members until
+    /// its own fetch answers, and the reply box miss the guests.
     early_stats: BTreeMap<String, Arc<ChannelStats>>,
     /// A channel peeked at ([`Command::Peek`]) whose posts are still on
     /// their way.
@@ -886,8 +887,9 @@ pub(crate) struct Engine {
     server_faults: HashMap<String, (u32, Instant)>,
     /// Per channel, the creation time at or before which stored posts are
     /// left over from a jump into the past that was given up (Jump to
-    /// latest, or leaving the channel) and may not join the latest posts;
-    /// the latest snapshot leaves them out until older pages reach them.
+    /// latest, or leaving the channel), or older than the page the channel
+    /// started over from, and may not join the latest posts; the latest
+    /// snapshot leaves them out until older pages reach them.
     floors: HashMap<String, i64>,
     /// Thumbnails on their way from the server.
     fetching: BTreeSet<String>,
@@ -1350,6 +1352,11 @@ impl Engine {
                     self.open_threads.insert(root_id.clone());
                     self.thread_pages.remove(&root_id);
                     dirty.threads.insert(root_id.clone());
+                    if let Some(root) = posts::post(&tx, &root_id)?
+                        && let Some(stats) = self.early_stats.remove(&root.channel_id)
+                    {
+                        dirty.direct.push(ChangeSet::Stats(stats));
+                    }
                     threads_to_fetch.push((root_id, None));
                 }
                 Command::CloseThread { root_id } => {
@@ -2454,7 +2461,9 @@ impl Engine {
                 floor,
                 roots_only,
             ) {
-                Ok(window) => {
+                Ok(mut window) => {
+                    // The server knows no post that was not sent yet.
+                    window.retain(|post| post.id != post.pending_post_id);
                     // A page dropped earlier to keep the snapshot bounded
                     // comes back from the store, without the server.
                     let older = matches!(page, Page::Older);
@@ -3697,7 +3706,9 @@ impl Engine {
                     // Its reply box says when guests read the channel,
                     // whose counts come only when it opens (#1812).
                     let channel_id = &fetched[0].channel_id;
-                    if open
+                    if open && let Some(stats) = self.early_stats.remove(channel_id) {
+                        dirty.direct.push(ChangeSet::Stats(stats));
+                    } else if open
                         && !self.member_counts.contains_key(channel_id)
                         && let Some(session) = &self.session
                     {
@@ -3720,11 +3731,20 @@ impl Engine {
                 // snapshot leaves them out until an older page reaches them.
                 let joins = list.prev_post_id.is_empty()
                     || posts::exists(self.store.conn(), &list.prev_post_id)?;
-                let fetched: Vec<_> = list.posts.into_values().collect();
-                if !joins && let Some(oldest) = fetched.iter().map(|p| p.create_at).min() {
-                    let floor = self.floors.entry(channel_id.clone()).or_insert(oldest - 1);
-                    *floor = (*floor).max(oldest - 1);
+                let at = |id| list.posts.get(id).map(|post: &Post| post.create_at);
+                let page = list.order.iter().filter_map(at);
+                if let (Some(oldest), Some(newest)) = (page.clone().min(), page.max()) {
+                    match self.floors.get_mut(&channel_id) {
+                        // It joins the posts above the floor.
+                        Some(floor) if newest > *floor => *floor = oldest - 1,
+                        Some(_) => {}
+                        None if joins => {}
+                        None => {
+                            self.floors.insert(channel_id.clone(), oldest - 1);
+                        }
+                    }
                 }
+                let fetched: Vec<_> = list.posts.into_values().collect();
                 self.store_posts(&fetched, dirty)?;
                 // The first page of a channel the cache never held is where
                 // its catch-ups start.
@@ -4105,12 +4125,21 @@ impl Engine {
                 posts: list,
             } => {
                 self.channel_loaded(&channel_id, dirty);
-                // The page brings the roots of its replies, which `order`
-                // leaves out. An old one waits for older pages, as nothing
-                // between it and the page is cached.
+                // Roots older than the page are cached too: those of its
+                // replies, which `order` leaves out, and those of followed
+                // threads. They wait for older pages, as nothing between
+                // them and the page is cached.
                 let page = list.order.iter().filter_map(|id| list.posts.get(id));
-                let oldest = page.map(|post| post.create_at).min();
-                let floor = oldest.filter(|_| list.posts.len() > list.order.len());
+                let mut oldest = page.clone().map(|post| post.create_at).min();
+                // With collapsed threads a page of replies alone shows
+                // nothing, and nothing to ask older pages from. It then
+                // starts at the newest first message it answers.
+                let no_root = || page.clone().all(|post| !post.root_id.is_empty());
+                if cached_crt(self.store.conn())? && no_root() {
+                    let roots = list.posts.values().filter(|post| post.root_id.is_empty());
+                    oldest = roots.map(|root| root.create_at).max().or(oldest);
+                }
+                let floor = oldest.filter(|_| !list.prev_post_id.is_empty());
                 let tx = self.store.write()?;
                 posts::clear_channel(&tx, &channel_id)?;
                 let fresh: Vec<_> = list.posts.into_values().collect();
@@ -4933,10 +4962,13 @@ impl Engine {
         }
     }
 
-    /// Collapsed reply threads went off: the open channels were fetched
-    /// without their replies, so their newest page comes again with them
-    /// (#123).
-    fn fetch_replies(&self) {
+    /// Collapsed reply threads went off: the channels were fetched without
+    /// their replies, so the newest page of the open ones comes again with
+    /// them (#123), and that of the others when they open again.
+    fn fetch_replies(&mut self) {
+        if let Some(session) = &mut self.session {
+            session.fetched.retain(|id| self.open_channels.contains(id));
+        }
         let Some((client, _)) = self.signed_in() else {
             return;
         };
@@ -5691,7 +5723,7 @@ enum Page {
 
 /// An open channel's posts snapshot: its history window, or else the
 /// latest posts reaching back as far as history has loaded, newer than
-/// `floor` (see `Engine::floors`).
+/// `floor` (see `Engine::floors`), and those not sent yet.
 fn snapshot(
     conn: &rusqlite::Connection,
     channel_id: &str,
@@ -5716,7 +5748,8 @@ fn snapshot(
                 roots_only,
             )?;
             if let Some(floor) = floor {
-                posts.retain(|post| post.create_at > floor);
+                // One not sent yet is no part of the server's history.
+                posts.retain(|post| post.create_at > floor || post.id == post.pending_post_id);
             }
             Ok(posts)
         }
@@ -5894,6 +5927,65 @@ mod tests {
         let kept = all_preferences(engine.store.conn()).unwrap();
         let names: Vec<&str> = kept.iter().map(|one| one.name.as_str()).collect();
         assert_eq!(names, ["here"]);
+    }
+
+    /// A channel's counts that came while none of its threads was open wait
+    /// for the next one: its reply box says when guests read it.
+    #[tokio::test]
+    async fn a_thread_opens_with_counts_that_came_before_it() {
+        let guests = |dirty: &Dirty| {
+            dirty.direct.iter().find_map(|change| match change {
+                ChangeSet::Stats(stats) => Some(stats.guest_count),
+                _ => None,
+            })
+        };
+        let counted = || {
+            Loaded::Stats(ChannelStats {
+                channel_id: "c1".into(),
+                guest_count: 2,
+                ..Default::default()
+            })
+        };
+        let root = Post {
+            id: "root".into(),
+            channel_id: "c1".into(),
+            create_at: 1,
+            ..Post::default()
+        };
+        let open = || {
+            let root_id = "root".into();
+            Message::Command(Command::OpenThread { root_id })
+        };
+
+        // The root is in the cache: at once.
+        let mut engine = connecting();
+        posts::insert_posts(engine.store.conn(), std::slice::from_ref(&root)).unwrap();
+        write(&mut engine, counted());
+        let mut dirty = Dirty::default();
+        engine
+            .apply(&mut vec![open()], &mut Vec::new(), &mut dirty)
+            .unwrap();
+        assert_eq!(guests(&dirty), Some(2));
+
+        // Only the server knows the root's channel: once it answers.
+        let mut engine = connecting();
+        write(&mut engine, counted());
+        let mut dirty = Dirty::default();
+        engine
+            .apply(&mut vec![open()], &mut Vec::new(), &mut dirty)
+            .unwrap();
+        assert_eq!(guests(&dirty), None);
+        let thread = Loaded::Thread {
+            root_id: "root".into(),
+            posts: Some(matty_api::models::PostList {
+                posts: [(root.id.clone(), root)].into(),
+                ..Default::default()
+            }),
+            older: false,
+            gone: false,
+        };
+        engine.write_loaded(thread, &mut dirty).unwrap();
+        assert_eq!(guests(&dirty), Some(2));
     }
 
     /// A muted channel's unread posts, fetched to count its mentions, can
@@ -6115,6 +6207,125 @@ mod tests {
         let shown = snapshot(engine.store.conn(), "c1", None, floor, false).unwrap();
         let ids: Vec<&str> = shown.iter().map(|post| post.id.as_str()).collect();
         assert_eq!(ids, ["p8", "p9"]);
+    }
+
+    /// The Threads list shows a thread by its first message, so that stays,
+    /// out of the channel until older pages reach it. A message that could
+    /// not be sent stays in sight.
+    #[tokio::test]
+    async fn a_channel_that_starts_over_keeps_followed_threads() {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let post = |id: &str, at: i64| Post {
+            id: id.into(),
+            channel_id: "c1".into(),
+            create_at: at,
+            update_at: at,
+            ..Post::default()
+        };
+        let conn = engine.store.conn();
+        let thread = matty_api::models::UserThread {
+            id: "followed".into(),
+            reply_count: 1,
+            post: post("followed", 5),
+            ..Default::default()
+        };
+        posts::upsert_threads(conn, "t1", &[thread]).unwrap();
+        let unsent = Post {
+            pending_post_id: "me:1".into(),
+            message: "not sent".into(),
+            ..post("me:1", 20)
+        };
+        posts::insert_posts(conn, &[post("old", 6), unsent]).unwrap();
+        let queued = matty_store::outbox::Outgoing {
+            pending_post_id: "me:1".into(),
+            channel_id: "c1".into(),
+            ..Default::default()
+        };
+        matty_store::outbox::push(conn, &queued).unwrap();
+
+        let reset = Loaded::Reset {
+            channel_id: "c1".into(),
+            posts: matty_api::models::PostList {
+                order: vec!["p9".into()],
+                posts: [("p9".to_owned(), post("p9", 900))].into(),
+                prev_post_id: "p8".into(),
+                ..Default::default()
+            },
+        };
+        engine.write_loaded(reset, &mut Dirty::default()).unwrap();
+        let conn = engine.store.conn();
+        assert!(posts::exists(conn, "followed").unwrap());
+        assert!(!posts::exists(conn, "old").unwrap());
+        let floor = engine.floors.get("c1").copied();
+        let shown = snapshot(conn, "c1", None, floor, false).unwrap();
+        let ids: Vec<&str> = shown.iter().map(|post| post.id.as_str()).collect();
+        assert_eq!(ids, ["me:1", "p9"]);
+    }
+
+    /// What c1 shows among the latest posts, with collapsed threads.
+    fn latest_roots(engine: &Engine) -> Vec<String> {
+        let floor = engine.floors.get("c1").copied();
+        let shown = snapshot(engine.store.conn(), "c1", None, floor, true).unwrap();
+        shown.into_iter().map(|post| post.id).collect()
+    }
+
+    /// A page of c1, newest first, with `roots` its replies answer.
+    fn page(
+        order: &[(&str, &str, i64)],
+        roots: &[(&str, i64)],
+        prev: &str,
+    ) -> matty_api::models::PostList {
+        let post = |id: &str, root: &str, at: i64| Post {
+            id: id.into(),
+            channel_id: "c1".into(),
+            root_id: root.into(),
+            create_at: at,
+            update_at: at,
+            ..Post::default()
+        };
+        let listed = order.iter().map(|(id, root, at)| post(id, root, *at));
+        let roots = roots.iter().map(|(id, at)| post(id, "", *at));
+        matty_api::models::PostList {
+            order: order.iter().map(|(id, ..)| (*id).to_owned()).collect(),
+            posts: listed.chain(roots).map(|p| (p.id.clone(), p)).collect(),
+            prev_post_id: prev.into(),
+            ..Default::default()
+        }
+    }
+
+    /// With collapsed threads, a page of replies to older threads alone
+    /// would leave the channel empty, with nothing to scroll back from.
+    #[tokio::test]
+    async fn a_channel_that_starts_over_from_replies_shows_a_message() {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let conn = engine.store.conn();
+        posts::set_cursor(conn, CRT_KEY, "1").unwrap();
+        let replies = [("r2", "newer", 900), ("r1", "older", 800)];
+        let reset = Loaded::Reset {
+            channel_id: "c1".into(),
+            posts: page(&replies, &[("older", 10), ("newer", 20)], "r0"),
+        };
+        engine.write_loaded(reset, &mut Dirty::default()).unwrap();
+        assert_eq!(latest_roots(&engine), ["newer"]);
+    }
+
+    /// The page a channel opens on, around its first unread post, reaches
+    /// further back than the one it started over from. All of it shows.
+    #[tokio::test]
+    async fn an_opened_page_shows_the_unread_posts_below_the_floor() {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let reset = Loaded::Reset {
+            channel_id: "c1".into(),
+            posts: page(&[("p9", "", 900)], &[], "p8"),
+        };
+        engine.write_loaded(reset, &mut Dirty::default()).unwrap();
+        let opened = [("p9", "", 900), ("p8", "", 800), ("p7", "", 700)];
+        let opened = Loaded::Posts {
+            channel_id: "c1".into(),
+            posts: page(&opened, &[], "p6"),
+        };
+        engine.write_loaded(opened, &mut Dirty::default()).unwrap();
+        assert_eq!(latest_roots(&engine), ["p7", "p8", "p9"]);
     }
 
     /// A phrase among the mention keys is looked for whole.

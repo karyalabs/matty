@@ -19,10 +19,10 @@ use super::style_editor::custom_or_seed;
 use super::style_preview::{self, Look};
 use crate::settings::{self, Settings, ThemeSource};
 use crate::style::share::{self, Fonts, ImportError};
-use crate::style::{self, Preset, StyleSpec, TypeStyleExt as _, col};
+use crate::style::{self, Preset, StyleSpec, TypeStyleExt as _, col, metrics};
 use crate::t;
 use crate::ui::{
-    menu::{Menu, MenuItem, MenuState},
+    menu::{MenuItem, MenuState},
     theme::UiTheme,
     toast::{Notice, ToastState},
 };
@@ -556,27 +556,12 @@ fn card_element(card: Card, selected: bool, theme: &UiTheme) -> AnyElement {
         card.name.clone()
     };
     let menu = card.menu.clone().map(|menu| {
-        let theme = theme.clone();
-        div().flex_none().child(
-            Menu::new(
-                &menu,
-                t!("prefs-style-options", name = card.name.to_string()),
-            )
-            .trigger(
-                lucide(LucideIcon::Ellipsis)
-                    .size(px(14.))
-                    .text_color(theme.colors.muted_foreground),
-            )
-            .trigger_style_with(move |button| {
-                crate::ui::button::style_button(
-                    button,
-                    false,
-                    crate::ui::button::ButtonVariant::Ghost,
-                    crate::ui::button::ButtonSize::IconSm,
-                    &theme,
-                )
-            }),
-        )
+        div().flex_none().child(style::options_menu(
+            &menu,
+            t!("prefs-style-options", name = card.name.to_string()),
+            metrics::ICON_SMALL,
+            theme,
+        ))
     });
     div()
         .fill_w()
