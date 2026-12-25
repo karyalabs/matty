@@ -24,6 +24,21 @@ fn from_json<T: serde::de::DeserializeOwned + Default>(text: &str) -> T {
     serde_json::from_str(text).unwrap_or_default()
 }
 
+/// Marks a channel as just viewed, so eviction trims its history last. Its
+/// newest post carries the time for the channel.
+pub fn touch_channel(conn: &Connection, channel_id: &str) -> Result<()> {
+    conn.prepare_cached(
+        "UPDATE posts SET touched_at = ?2 WHERE id =
+             (SELECT id FROM posts WHERE channel_id = ?1 ORDER BY create_at DESC LIMIT 1)",
+    )?
+    .execute(params![channel_id, now_ms()])?;
+    Ok(())
+}
+
+/// How far this computer's clock may be ahead of the server's for a fetched
+/// post to still be the send that waits here with the same text.
+const CLOCK_AHEAD_MS: i64 = 5 * 60 * 1000;
+
 /// Inserts or updates posts in one go, with their reactions and files.
 ///
 /// A post that carries a `pending_post_id` replaces the optimistic row with
@@ -31,7 +46,7 @@ fn from_json<T: serde::de::DeserializeOwned + Default>(text: &str) -> T {
 /// WebSocket `posted` event arrives first, so a send never shows twice. A
 /// server post without one, as a channel fetch returns it, takes the place of
 /// the oldest optimistic row it matches: same channel, author, thread and
-/// text.
+/// text, and not written before it.
 /// Reactions and files are taken from `metadata` and replace what was stored
 /// for the post. The channel's `since` cursor stays where it is: see
 /// [`note_seen`]. Call inside a transaction for batches.
@@ -76,7 +91,8 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
     let mut optimistic = conn.prepare_cached(
         "SELECT id FROM posts
          WHERE id = pending_post_id AND channel_id = ?1 AND user_id = ?2 AND root_id = ?3
-             AND message = ?4 AND NOT EXISTS (SELECT 1 FROM posts WHERE id = ?5)
+             AND message = ?4 AND create_at <= ?6
+             AND NOT EXISTS (SELECT 1 FROM posts WHERE id = ?5)
          ORDER BY create_at, rowid LIMIT 1",
     )?;
     for post in posts {
@@ -88,7 +104,8 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
                         post.user_id,
                         post.root_id,
                         post.message,
-                        post.id
+                        post.id,
+                        post.create_at.saturating_add(CLOCK_AHEAD_MS)
                     ],
                     |row| row.get::<_, String>(0),
                 )
@@ -569,30 +586,6 @@ pub fn pinned(conn: &Connection, channel_id: &str) -> Result<Vec<Post>> {
 }
 
 /// Live cached posts in `team_id`'s channels and in direct and group
-/// messages whose text holds any of `terms` as a whole word, ignoring case,
-/// newest first: Recent mentions offline. A term may start with `@`, which
-/// must then be there too.
-pub fn mentioning(
-    conn: &Connection,
-    team_id: &str,
-    terms: &[&str],
-    limit: usize,
-) -> Result<Vec<Post>> {
-    let terms: Vec<String> = terms
-        .iter()
-        .map(|term| term.trim().to_lowercase())
-        .filter(|term| !term.trim_start_matches('@').is_empty())
-        .collect();
-    if terms.is_empty() {
-        return Ok(Vec::new());
-    }
-    find(conn, Some(team_id), 0, limit, |_, _, message| {
-        let text = message.to_lowercase();
-        terms.iter().any(|term| mentions(&text, term))
-    })
-}
-
-/// Live cached posts in `team_id`'s channels and in direct and group
 /// messages (all teams for `None`), newest first. Skip the first `skip`
 /// results for which `matches(channel_id, user_id, message)` holds.
 pub fn find(
@@ -633,26 +626,6 @@ pub fn find(
     }
     attach(conn, &mut found)?;
     Ok(found)
-}
-
-/// Whether lowercased `text` holds `term` with no word character either
-/// side of it.
-fn mentions(text: &str, term: &str) -> bool {
-    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '-' || c == '.';
-    text.match_indices(term).any(|(at, _)| {
-        let before = text[..at].chars().next_back();
-        let after = text[at + term.len()..].chars().next();
-        // "@ada." ends a sentence; "@ada.lovelace" is someone else.
-        let after_word = after.is_some_and(|c| {
-            word(c)
-                && !(c == '.'
-                    && text[at + term.len() + 1..]
-                        .chars()
-                        .next()
-                        .is_none_or(|n| !word(n)))
-        });
-        !before.is_some_and(|c| word(c) || (c == '@' && !term.starts_with('@'))) && !after_word
-    })
 }
 
 /// Records a reaction (`reaction_added`); repeating it changes nothing.
@@ -1218,19 +1191,4 @@ pub fn newest_create_at(conn: &Connection, channel_id: &str) -> Result<i64> {
     Ok(conn
         .prepare_cached("SELECT COALESCE(MAX(create_at), 0) FROM posts WHERE channel_id = ?1")?
         .query_row([channel_id], |row| row.get(0))?)
-}
-
-#[cfg(test)]
-mod mention_tests {
-    use super::mentions;
-
-    #[test]
-    fn a_mention_is_a_whole_word() {
-        assert!(mentions("hey @ada, look", "@ada"));
-        assert!(mentions("thanks @ada.", "@ada"));
-        assert!(mentions("ada: the deploy is done", "ada"));
-        assert!(!mentions("hey @ada.lovelace", "@ada"));
-        assert!(!mentions("hey @adam", "@ada"));
-        assert!(!mentions("canada", "ada"));
-    }
 }

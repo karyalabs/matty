@@ -1,9 +1,8 @@
 //! Reconnects the moment the computer wakes from sleep (#165).
 //!
-//! The socket notices a sleep on its own on every platform, because the
-//! wall clock runs ahead of the monotonic clock, which stops while the
-//! computer sleeps; but only at its next check, up to five seconds after
-//! waking. On macOS, AppKit says so at once (`NSWorkspaceDidWakeNotification`),
+//! The socket notices a sleep on its own on every platform, because more
+//! time has passed by the wall clock than the computer was awake for; but
+//! only at its next check, up to five seconds after waking. On macOS, AppKit says so at once (`NSWorkspaceDidWakeNotification`),
 //! so the socket redials without waiting for that check. Elsewhere the
 //! socket's own check is the fallback.
 //!

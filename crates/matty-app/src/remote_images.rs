@@ -86,6 +86,30 @@ impl RemoteImages {
         }
     }
 
+    /// `url`'s image could not be had. Returns whether its placeholder shows
+    /// again, for another click under Ask.
+    pub fn missing(&self, url: &str) -> bool {
+        let mut store = self.0.borrow_mut();
+        store.asks_for(url) && !store.images.contains_key(url) && store.asked.remove(url)
+    }
+
+    /// Asks again for the images that have not landed. Sync fetches one
+    /// that is still on its way only once.
+    pub fn retry_failed(&self) {
+        let (fetch, missing) = {
+            let store = self.0.borrow();
+            let landed = |url: &&String| store.images.contains_key(*url);
+            let missing: Vec<String> = (store.asked.iter())
+                .filter(|url| !landed(url))
+                .cloned()
+                .collect();
+            (store.fetch.clone(), missing)
+        };
+        if let Some(fetch) = fetch {
+            missing.iter().for_each(|url| fetch(url));
+        }
+    }
+
     /// Whether sync was asked for `url`.
     #[cfg(test)]
     pub fn asked(&self, url: &str) -> bool {
@@ -226,6 +250,31 @@ mod tests {
         assert!(!images.waiting(url), "loading, so no placeholder");
         images.landed(url, png());
         assert!(!images.waiting(url));
+    }
+
+    #[test]
+    fn an_image_that_did_not_load_is_asked_for_again() {
+        let (images, sent) = store(false);
+        let (here, gone) = ("https://a.example/x.png", "https://a.example/y.png");
+        images.want(here);
+        images.want(gone);
+        images.landed(here, png());
+        assert!(!images.missing(gone), "no placeholder without Ask");
+        images.want(gone);
+        assert_eq!(sent.borrow().len(), 2, "not again with every frame");
+        images.retry_failed();
+        assert_eq!(*sent.borrow(), [here, gone, gone]);
+    }
+
+    #[test]
+    fn a_failed_click_under_ask_can_be_made_again() {
+        let (images, sent) = store(true);
+        let url = "https://a.example/x.png";
+        images.load(url);
+        assert!(images.missing(url));
+        assert!(images.waiting(url));
+        images.load(url);
+        assert_eq!(*sent.borrow(), [url, url]);
     }
 
     #[test]

@@ -75,6 +75,11 @@ class FilesTests(unittest.TestCase):
                   if package["version"] == "999.0.0"}
         self.assertEqual(bumped, crates)
 
+    def test_a_gpuicn_pin_moves_the_component_source_too(self):
+        files = train_files.pin(lambda path: (ROOT / path).read_text(), "999.0.0", "a" * 64, "2026-12-24")
+        config = tomllib.loads(files["crates/matty-app/gpuicn.toml"])
+        self.assertIn("/gpuicn/v999.0.0/", config["registry"])
+
 
 if __name__ == "__main__":
     unittest.main()
