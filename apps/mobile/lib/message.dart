@@ -624,7 +624,7 @@ class const Blocks(final List<RichBlock> blocks, {super.key}) extends StatelessW
 }
 
 final _emoji = RegExp(
-  // The lint does not know Unicode properties; `test/app_test.dart` runs this.
+  // The lint does not know Unicode properties.
   // ignore: valid_regexps
   r'(?:\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|\p{Emoji}(?=\ufe0f|\p{Emoji_Modifier}))'
   r'(?:\p{Emoji_Modifier}|\ufe0f|\u20e3|\u200d\p{Emoji})*)+',
