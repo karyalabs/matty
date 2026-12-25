@@ -47,6 +47,10 @@ Future<void> setPicture({required List<int> bytes, required String name}) =>
 /// Goes back to the picture the server makes.
 Future<void> removePicture() => RustLib.instance.api.crateApiYouRemovePicture();
 
+/// Changes what notifies the user.
+Future<void> changeMyNotify({required MyNotifyChange change}) =>
+    RustLib.instance.api.crateApiYouChangeMyNotify(change: change);
+
 /// What the server asks of a new password.
 PasswordRules passwordRules() =>
     RustLib.instance.api.crateApiYouPasswordRules();

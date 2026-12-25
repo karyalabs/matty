@@ -285,6 +285,8 @@ pub struct Me {
     pub mfa: Mfa,
     /// They may make personal access tokens.
     pub has_tokens: bool,
+    /// What notifies them.
+    pub notify: MyNotify,
     /// They chose a picture, so it can be removed.
     pub has_picture: bool,
     /// Whether others see them as here, when known.
@@ -615,6 +617,56 @@ pub enum NotifyLevel {
     Mentions,
     /// None.
     Nothing,
+}
+
+/// What notifies the user, everywhere but where a channel says otherwise.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MyNotify {
+    /// The server sends notifications to phones.
+    pub to_phones: bool,
+    /// Which messages notify the user's phones.
+    pub level: NotifyLevel,
+    /// When they do.
+    pub when: NotifyWhen,
+    /// Every reply in threads the user follows, not only mentions.
+    pub replies: bool,
+    /// The user's first name counts as a mention.
+    pub first_name: bool,
+    /// So do @channel, @here and @all.
+    pub everyone: bool,
+    /// So do these words.
+    pub keywords: Vec<String>,
+}
+
+/// How present the user may be for their phones to be notified.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NotifyWhen {
+    /// Whatever their status.
+    Always,
+    /// When away or offline.
+    #[default]
+    Away,
+    /// Only when offline.
+    Offline,
+}
+
+/// A change to the user's `MyNotify`.
+#[derive(Clone, Debug)]
+pub enum MyNotifyChange {
+    /// Its `level`.
+    Level(NotifyLevel),
+    /// Its `when`.
+    When(NotifyWhen),
+    /// Its `replies`.
+    Replies(bool),
+    /// Its `first_name`.
+    FirstName(bool),
+    /// Its `everyone`.
+    Everyone(bool),
+    /// Adds `keywords`, as typed: commas separate several.
+    AddKeywords(String),
+    /// Takes one of `keywords` out.
+    RemoveKeyword(String),
 }
 
 /// A change to a channel's `ChannelNotify`.

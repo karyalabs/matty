@@ -607,6 +607,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
           'EnableLinkPreviews': 'true',
           'SiteName': 'Example',
           'PasswordMinimumLength': '10',
+          'SendPushNotifications': 'true',
           'MaxPostSize': '4000',
           'PasswordRequireNumber': 'true',
           for (final field in ['FirstName', 'LastName', 'Position', 'Picture'])
@@ -618,8 +619,13 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       ('GET', ['users', 'me', 'groups']) => (200, groups.take(1).map(_group).toList()),
       ('GET', ['users', 'me']) => (200, {..._user('ada'), 'notify_props': ?settings}),
       ('PUT', ['users', 'me' || 'ada', 'patch']) => () {
-        _profile.addAll(patched = body! as Map<String, Object?>);
-        return (200, _user('ada'));
+        final change = body! as Map<String, Object?>;
+        if (change['notify_props'] case final Map<String, Object?> chosen) {
+          settings = chosen.cast();
+        } else {
+          _profile.addAll(patched = change);
+        }
+        return (200, {..._user('ada'), 'notify_props': ?settings});
       }(),
       ('POST', ['users', 'me' || 'ada', 'mfa', 'generate']) => (
         200,

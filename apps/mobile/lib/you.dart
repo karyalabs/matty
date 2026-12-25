@@ -10,6 +10,7 @@ import 'dates.dart';
 import 'emoji.dart';
 import 'files.dart';
 import 'form.dart';
+import 'my_notify.dart';
 import 'parts.dart';
 import 'servers.dart';
 import 'sign_in.dart';
@@ -71,13 +72,19 @@ class const YouTab({super.key}) extends StatelessWidget {
               'Edit profile',
               onTap: () => open(ProfileScreen(me)),
             ),
-            // The demo has neither a password nor devices.
-            if (core.accounts.current != null)
+            // The demo has no server to keep these.
+            if (core.accounts.current != null) ...[
+              SettingRow(
+                LucideIcons.bell,
+                'Notifications',
+                onTap: () => open(const MyNotifyScreen()),
+              ),
               SettingRow(
                 LucideIcons.shieldCheck,
                 'Security',
                 onTap: () => open(const SecurityScreen()),
               ),
+            ],
             ValueListenableBuilder(
               valueListenable: core.appearance,
               builder: (context, appearance, _) => SettingRow(

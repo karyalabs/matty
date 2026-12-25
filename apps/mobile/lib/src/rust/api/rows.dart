@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Lets a script act as the user.
 class AccessToken {
@@ -1216,6 +1216,9 @@ class Me {
   /// They may make personal access tokens.
   final bool hasTokens;
 
+  /// What notifies them.
+  final MyNotify notify;
+
   /// They chose a picture, so it can be removed.
   final bool hasPicture;
 
@@ -1243,6 +1246,7 @@ class Me {
     required this.signIn,
     required this.mfa,
     required this.hasTokens,
+    required this.notify,
     required this.hasPicture,
     this.presence,
     this.status,
@@ -1263,6 +1267,7 @@ class Me {
       signIn.hashCode ^
       mfa.hashCode ^
       hasTokens.hashCode ^
+      notify.hashCode ^
       hasPicture.hashCode ^
       presence.hashCode ^
       status.hashCode ^
@@ -1283,6 +1288,7 @@ class Me {
           signIn == other.signIn &&
           mfa == other.mfa &&
           hasTokens == other.hasTokens &&
+          notify == other.notify &&
           hasPicture == other.hasPicture &&
           presence == other.presence &&
           status == other.status &&
@@ -1307,6 +1313,95 @@ enum Mfa {
 
   static Future<Mfa> default_() =>
       RustLib.instance.api.crateApiRowsMfaDefault();
+}
+
+/// What notifies the user, everywhere but where a channel says otherwise.
+class MyNotify {
+  /// The server sends notifications to phones.
+  final bool toPhones;
+
+  /// Which messages notify the user's phones.
+  final NotifyLevel level;
+
+  /// When they do.
+  final NotifyWhen when;
+
+  /// Every reply in threads the user follows, not only mentions.
+  final bool replies;
+
+  /// The user's first name counts as a mention.
+  final bool firstName;
+
+  /// So do @channel, @here and @all.
+  final bool everyone;
+
+  /// So do these words.
+  final List<String> keywords;
+
+  const MyNotify({
+    required this.toPhones,
+    required this.level,
+    required this.when,
+    required this.replies,
+    required this.firstName,
+    required this.everyone,
+    required this.keywords,
+  });
+
+  static Future<MyNotify> default_() =>
+      RustLib.instance.api.crateApiRowsMyNotifyDefault();
+
+  @override
+  int get hashCode =>
+      toPhones.hashCode ^
+      level.hashCode ^
+      when.hashCode ^
+      replies.hashCode ^
+      firstName.hashCode ^
+      everyone.hashCode ^
+      keywords.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MyNotify &&
+          runtimeType == other.runtimeType &&
+          toPhones == other.toPhones &&
+          level == other.level &&
+          when == other.when &&
+          replies == other.replies &&
+          firstName == other.firstName &&
+          everyone == other.everyone &&
+          keywords == other.keywords;
+}
+
+@freezed
+sealed class MyNotifyChange with _$MyNotifyChange {
+  const MyNotifyChange._();
+
+  /// Its `level`.
+  const factory MyNotifyChange.level(NotifyLevel field0) = MyNotifyChange_Level;
+
+  /// Its `when`.
+  const factory MyNotifyChange.when(NotifyWhen field0) = MyNotifyChange_When;
+
+  /// Its `replies`.
+  const factory MyNotifyChange.replies(bool field0) = MyNotifyChange_Replies;
+
+  /// Its `first_name`.
+  const factory MyNotifyChange.firstName(bool field0) =
+      MyNotifyChange_FirstName;
+
+  /// Its `everyone`.
+  const factory MyNotifyChange.everyone(bool field0) = MyNotifyChange_Everyone;
+
+  /// Adds `keywords`, as typed: commas separate several.
+  const factory MyNotifyChange.addKeywords(String field0) =
+      MyNotifyChange_AddKeywords;
+
+  /// Takes one of `keywords` out.
+  const factory MyNotifyChange.removeKeyword(String field0) =
+      MyNotifyChange_RemoveKeyword;
 }
 
 @freezed
@@ -1341,6 +1436,21 @@ enum NotifyLevel {
 
   static Future<NotifyLevel> default_() =>
       RustLib.instance.api.crateApiRowsNotifyLevelDefault();
+}
+
+/// How present the user may be for their phones to be notified.
+enum NotifyWhen {
+  /// Whatever their status.
+  always,
+
+  /// When away or offline.
+  away,
+
+  /// Only when offline.
+  offline;
+
+  static Future<NotifyWhen> default_() =>
+      RustLib.instance.api.crateApiRowsNotifyWhenDefault();
 }
 
 /// A channel of the team, which the user may not be in.

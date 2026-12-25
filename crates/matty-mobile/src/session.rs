@@ -19,7 +19,8 @@ use matty_api::models::{
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
 use matty_markdown::ImageDimensions;
-use matty_notify::{Level, MentionKeys};
+use matty_notify::mention::{add_keywords, keywords, remove_keyword};
+use matty_notify::{KeywordList, Level, MentionKeys};
 use matty_store::posts::ThreadSummary;
 use matty_store::sidebar::{SidebarChannel, SidebarSection};
 use matty_sync::links::{self, LinkTarget, Opening};
@@ -32,10 +33,10 @@ use crate::account::{self, Account};
 use crate::api::rows::{
     AccessToken, ActivityKind, ActivityRow, Card, CardField, ChannelAbout, ChannelKind,
     ChannelNotify, ChannelRow, ChannelSection, ClearAfter, CoreEvent, Device, DraftRow,
-    EmojiChoice, FileRow, FoundFile, ImageTile, LinkPlace, LinkStep, Me, Mfa, NotifyChange,
-    NotifyLevel, OpenChannel, PasswordProblem, PasswordRules, PersonRow, PostRow, Presence,
-    Preview, Profile, ProfileLocks, ReactionChip, RichBlock, StatusLine, TeamRights, TeamTab,
-    Transfer,
+    EmojiChoice, FileRow, FoundFile, ImageTile, LinkPlace, LinkStep, Me, Mfa, MyNotify,
+    MyNotifyChange, NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, PasswordProblem,
+    PasswordRules, PersonRow, PostRow, Presence, Preview, Profile, ProfileLocks, ReactionChip,
+    RichBlock, StatusLine, TeamRights, TeamTab, Transfer,
 };
 use crate::rights::{DEFAULT_CHANNEL, Roles};
 use crate::text;
@@ -263,6 +264,7 @@ fn open(
             needs_mfa: false,
             offers_mfa: (false, false),
             offers_tokens: false,
+            notifies_phones: false,
             password_rules: matty_api::PasswordRules::default(),
             presence: HashMap::new(),
             previews: HashMap::new(),
@@ -712,9 +714,7 @@ impl Session {
                 "push",
                 match level {
                     None => "default",
-                    Some(NotifyLevel::All) => "all",
-                    Some(NotifyLevel::Mentions) => "mention",
-                    Some(NotifyLevel::Nothing) => "none",
+                    Some(level) => level_name(level),
                 },
             ),
             NotifyChange::Replies(all) => ("push_threads", if all { "all" } else { "mention" }),
@@ -729,6 +729,50 @@ impl Session {
         self.send(Request::SetChannelNotifications {
             channel_id,
             props: HashMap::from([(name.to_owned(), value.to_owned())]),
+        });
+    }
+
+    pub fn change_my_notify(&self, change: MyNotifyChange) {
+        let mut state = lock(&self.state);
+        if state.notify_props.is_empty() {
+            return;
+        }
+        let set = |name: &str, value: &str| {
+            let mut props = state.notify_props.clone();
+            props.insert(name.to_owned(), value.to_owned());
+            props
+        };
+        let on = |name: &str, on: bool| set(name, if on { "true" } else { "false" });
+        let props = match change {
+            MyNotifyChange::Level(level) => set("push", level_name(level)),
+            MyNotifyChange::When(when) => set(
+                "push_status",
+                match when {
+                    NotifyWhen::Always => "online",
+                    NotifyWhen::Away => "away",
+                    NotifyWhen::Offline => "offline",
+                },
+            ),
+            MyNotifyChange::Replies(all) => {
+                set("push_threads", if all { "all" } else { "mention" })
+            }
+            MyNotifyChange::FirstName(name) => on("first_name", name),
+            MyNotifyChange::Everyone(everyone) => on("channel", everyone),
+            MyNotifyChange::AddKeywords(typed) => add_keywords(
+                &state.me.username,
+                &state.notify_props,
+                KeywordList::Mention,
+                &typed,
+            ),
+            MyNotifyChange::RemoveKeyword(word) => {
+                remove_keyword(&state.notify_props, KeywordList::Mention, &word)
+            }
+        };
+        // The server takes all of them at once, so the next change has to
+        // build on this one.
+        state.notify_props.clone_from(&props);
+        self.send(Request::SetNotifyProps {
+            notify_props: props,
         });
     }
 
@@ -977,6 +1021,7 @@ struct State {
     /// The server offers multi-factor authentication, and it asks for it.
     offers_mfa: (bool, bool),
     offers_tokens: bool,
+    notifies_phones: bool,
     password_rules: matty_api::PasswordRules,
     /// Statuses by user id.
     presence: HashMap<String, Presence>,
@@ -1186,9 +1231,11 @@ impl State {
                     self.password_rules = server.password_rules;
                     self.offers_mfa = (server.mfa, server.mfa_required);
                     self.offers_tokens = server.access_tokens;
+                    self.notifies_phones = server.push_notifications;
                     let me = self.users.get(&self.me.id);
                     self.me.locks = self.locks(me);
                     (self.me.mfa, self.me.has_tokens) = self.sign_in_choices(me);
+                    self.me.notify = self.my_notify(&self.me.username);
                     self.edit_limit = server
                         .post_edit_time_limit
                         .and_then(|seconds| i64::try_from(seconds.saturating_mul(1000)).ok());
@@ -1432,6 +1479,11 @@ impl State {
                     });
                 }
                 ChangeSet::Failed(error) if !self.is_quiet(&error) => {
+                    if error.action() == Some("save notification preferences")
+                        && let Some(me) = self.users.get(&self.me.id)
+                    {
+                        self.notify_props.clone_from(&me.notify_props);
+                    }
                     // Those before the one who was refused are in.
                     if error.action() == Some("add members")
                         && let Some(Joining { channel_id, .. }) = self.joining.take()
@@ -1983,6 +2035,10 @@ impl State {
         self.is_admin = user.roles.split(' ').any(|role| role == "system_admin");
         self.roles.own = user.roles.split_whitespace().map(str::to_owned).collect();
         let (mfa, has_tokens) = self.sign_in_choices(Some(user));
+        // Only the user's whole profile says what notifies them.
+        if !user.notify_props.is_empty() {
+            self.notify_props = user.notify_props.clone();
+        }
         self.me = Me {
             id: user.id.clone(),
             username: user.username.clone(),
@@ -1997,6 +2053,7 @@ impl State {
             sign_in: service_name(&user.auth_service),
             mfa,
             has_tokens,
+            notify: self.my_notify(&user.username),
             has_picture: user.last_picture_update > 0,
             presence: None,
             status: user.custom_status().as_ref().and_then(status_line),
@@ -2004,9 +2061,7 @@ impl State {
             longest_message: self.me.longest_message,
             server: self.me.server.clone(),
         };
-        // Only the user's whole profile says what mentions them.
         if !user.notify_props.is_empty() {
-            self.notify_props = user.notify_props.clone();
             self.know_keys(MentionKeys {
                 groups: self.keys.groups.clone(),
                 ..MentionKeys::from_props(&user.username, &user.first_name, &user.notify_props)
@@ -2247,6 +2302,25 @@ impl State {
                 }),
             notify: self.notify(member.as_deref()),
         })
+    }
+
+    /// What notifies the user, with Mattermost's defaults.
+    fn my_notify(&self, username: &str) -> MyNotify {
+        let props = &self.notify_props;
+        let prop = |name: &str| props.get(name).map(String::as_str);
+        MyNotify {
+            to_phones: self.notifies_phones,
+            level: Level::parse(props.get("push")).map_or(NotifyLevel::Mentions, notify_level),
+            when: match prop("push_status") {
+                Some("online") => NotifyWhen::Always,
+                Some("offline") => NotifyWhen::Offline,
+                _ => NotifyWhen::Away,
+            },
+            replies: prop("push_threads").is_none_or(|value| value == "all"),
+            first_name: prop("first_name") == Some("true"),
+            everyone: prop("channel").is_none_or(|value| value == "true"),
+            keywords: keywords(username, props, KeywordList::Mention),
+        }
     }
 
     /// What a channel notifies the user's phones about, with Mattermost's
@@ -2735,6 +2809,15 @@ fn first_name(user: &User) -> String {
     match user.first_name.trim() {
         "" => display_name(user),
         first => first.to_owned(),
+    }
+}
+
+/// What Mattermost calls it.
+fn level_name(level: NotifyLevel) -> &'static str {
+    match level {
+        NotifyLevel::All => "all",
+        NotifyLevel::Mentions => "mention",
+        NotifyLevel::Nothing => "none",
     }
 }
 

@@ -3648,6 +3648,677 @@ String toString() {
 
 
 /// @nodoc
+mixin _$MyNotifyChange {
+
+ Object get field0;
+
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as MyNotifyChange;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange&&const DeepCollectionEquality().equals(other.field0, _this.field0));
+}
+
+
+@override
+int get hashCode {
+  final _this = this as MyNotifyChange;
+  return Object.hash(runtimeType,const DeepCollectionEquality().hash(_this.field0));
+}
+
+@override
+String toString() {
+  final _this = this as MyNotifyChange;
+  return 'MyNotifyChange(field0: ${_this.field0})';
+}
+
+
+}
+
+/// @nodoc
+class $MyNotifyChangeCopyWith<$Res>  {
+$MyNotifyChangeCopyWith(MyNotifyChange _, $Res Function(MyNotifyChange) __);
+}
+
+
+/// Adds pattern-matching-related methods to [MyNotifyChange].
+extension MyNotifyChangePatterns on MyNotifyChange {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( MyNotifyChange_Level value)?  level,TResult Function( MyNotifyChange_When value)?  when,TResult Function( MyNotifyChange_Replies value)?  replies,TResult Function( MyNotifyChange_FirstName value)?  firstName,TResult Function( MyNotifyChange_Everyone value)?  everyone,TResult Function( MyNotifyChange_AddKeywords value)?  addKeywords,TResult Function( MyNotifyChange_RemoveKeyword value)?  removeKeyword,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case MyNotifyChange_Level() when level != null:
+return level(_that);case MyNotifyChange_When() when when != null:
+return when(_that);case MyNotifyChange_Replies() when replies != null:
+return replies(_that);case MyNotifyChange_FirstName() when firstName != null:
+return firstName(_that);case MyNotifyChange_Everyone() when everyone != null:
+return everyone(_that);case MyNotifyChange_AddKeywords() when addKeywords != null:
+return addKeywords(_that);case MyNotifyChange_RemoveKeyword() when removeKeyword != null:
+return removeKeyword(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( MyNotifyChange_Level value)  level,required TResult Function( MyNotifyChange_When value)  when,required TResult Function( MyNotifyChange_Replies value)  replies,required TResult Function( MyNotifyChange_FirstName value)  firstName,required TResult Function( MyNotifyChange_Everyone value)  everyone,required TResult Function( MyNotifyChange_AddKeywords value)  addKeywords,required TResult Function( MyNotifyChange_RemoveKeyword value)  removeKeyword,}){
+final _that = this;
+switch (_that) {
+case MyNotifyChange_Level():
+return level(_that);case MyNotifyChange_When():
+return when(_that);case MyNotifyChange_Replies():
+return replies(_that);case MyNotifyChange_FirstName():
+return firstName(_that);case MyNotifyChange_Everyone():
+return everyone(_that);case MyNotifyChange_AddKeywords():
+return addKeywords(_that);case MyNotifyChange_RemoveKeyword():
+return removeKeyword(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( MyNotifyChange_Level value)?  level,TResult? Function( MyNotifyChange_When value)?  when,TResult? Function( MyNotifyChange_Replies value)?  replies,TResult? Function( MyNotifyChange_FirstName value)?  firstName,TResult? Function( MyNotifyChange_Everyone value)?  everyone,TResult? Function( MyNotifyChange_AddKeywords value)?  addKeywords,TResult? Function( MyNotifyChange_RemoveKeyword value)?  removeKeyword,}){
+final _that = this;
+switch (_that) {
+case MyNotifyChange_Level() when level != null:
+return level(_that);case MyNotifyChange_When() when when != null:
+return when(_that);case MyNotifyChange_Replies() when replies != null:
+return replies(_that);case MyNotifyChange_FirstName() when firstName != null:
+return firstName(_that);case MyNotifyChange_Everyone() when everyone != null:
+return everyone(_that);case MyNotifyChange_AddKeywords() when addKeywords != null:
+return addKeywords(_that);case MyNotifyChange_RemoveKeyword() when removeKeyword != null:
+return removeKeyword(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( NotifyLevel field0)?  level,TResult Function( NotifyWhen field0)?  when,TResult Function( bool field0)?  replies,TResult Function( bool field0)?  firstName,TResult Function( bool field0)?  everyone,TResult Function( String field0)?  addKeywords,TResult Function( String field0)?  removeKeyword,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case MyNotifyChange_Level() when level != null:
+return level(_that.field0);case MyNotifyChange_When() when when != null:
+return when(_that.field0);case MyNotifyChange_Replies() when replies != null:
+return replies(_that.field0);case MyNotifyChange_FirstName() when firstName != null:
+return firstName(_that.field0);case MyNotifyChange_Everyone() when everyone != null:
+return everyone(_that.field0);case MyNotifyChange_AddKeywords() when addKeywords != null:
+return addKeywords(_that.field0);case MyNotifyChange_RemoveKeyword() when removeKeyword != null:
+return removeKeyword(_that.field0);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( NotifyLevel field0)  level,required TResult Function( NotifyWhen field0)  when,required TResult Function( bool field0)  replies,required TResult Function( bool field0)  firstName,required TResult Function( bool field0)  everyone,required TResult Function( String field0)  addKeywords,required TResult Function( String field0)  removeKeyword,}) {final _that = this;
+switch (_that) {
+case MyNotifyChange_Level():
+return level(_that.field0);case MyNotifyChange_When():
+return when(_that.field0);case MyNotifyChange_Replies():
+return replies(_that.field0);case MyNotifyChange_FirstName():
+return firstName(_that.field0);case MyNotifyChange_Everyone():
+return everyone(_that.field0);case MyNotifyChange_AddKeywords():
+return addKeywords(_that.field0);case MyNotifyChange_RemoveKeyword():
+return removeKeyword(_that.field0);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( NotifyLevel field0)?  level,TResult? Function( NotifyWhen field0)?  when,TResult? Function( bool field0)?  replies,TResult? Function( bool field0)?  firstName,TResult? Function( bool field0)?  everyone,TResult? Function( String field0)?  addKeywords,TResult? Function( String field0)?  removeKeyword,}) {final _that = this;
+switch (_that) {
+case MyNotifyChange_Level() when level != null:
+return level(_that.field0);case MyNotifyChange_When() when when != null:
+return when(_that.field0);case MyNotifyChange_Replies() when replies != null:
+return replies(_that.field0);case MyNotifyChange_FirstName() when firstName != null:
+return firstName(_that.field0);case MyNotifyChange_Everyone() when everyone != null:
+return everyone(_that.field0);case MyNotifyChange_AddKeywords() when addKeywords != null:
+return addKeywords(_that.field0);case MyNotifyChange_RemoveKeyword() when removeKeyword != null:
+return removeKeyword(_that.field0);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_Level extends MyNotifyChange {
+  const MyNotifyChange_Level(this.field0): super._();
+  
+
+@override final  NotifyLevel field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_LevelCopyWith<MyNotifyChange_Level> get copyWith => _$MyNotifyChange_LevelCopyWithImpl<MyNotifyChange_Level>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_Level&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.level(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_LevelCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_LevelCopyWith(MyNotifyChange_Level value, $Res Function(MyNotifyChange_Level) _then) = _$MyNotifyChange_LevelCopyWithImpl;
+@useResult
+$Res call({
+ NotifyLevel field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_LevelCopyWithImpl<$Res>
+    implements $MyNotifyChange_LevelCopyWith<$Res> {
+  _$MyNotifyChange_LevelCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_Level _self;
+  final $Res Function(MyNotifyChange_Level) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_Level(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as NotifyLevel,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_When extends MyNotifyChange {
+  const MyNotifyChange_When(this.field0): super._();
+  
+
+@override final  NotifyWhen field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_WhenCopyWith<MyNotifyChange_When> get copyWith => _$MyNotifyChange_WhenCopyWithImpl<MyNotifyChange_When>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_When&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.when(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_WhenCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_WhenCopyWith(MyNotifyChange_When value, $Res Function(MyNotifyChange_When) _then) = _$MyNotifyChange_WhenCopyWithImpl;
+@useResult
+$Res call({
+ NotifyWhen field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_WhenCopyWithImpl<$Res>
+    implements $MyNotifyChange_WhenCopyWith<$Res> {
+  _$MyNotifyChange_WhenCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_When _self;
+  final $Res Function(MyNotifyChange_When) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_When(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as NotifyWhen,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_Replies extends MyNotifyChange {
+  const MyNotifyChange_Replies(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_RepliesCopyWith<MyNotifyChange_Replies> get copyWith => _$MyNotifyChange_RepliesCopyWithImpl<MyNotifyChange_Replies>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_Replies&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.replies(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_RepliesCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_RepliesCopyWith(MyNotifyChange_Replies value, $Res Function(MyNotifyChange_Replies) _then) = _$MyNotifyChange_RepliesCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_RepliesCopyWithImpl<$Res>
+    implements $MyNotifyChange_RepliesCopyWith<$Res> {
+  _$MyNotifyChange_RepliesCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_Replies _self;
+  final $Res Function(MyNotifyChange_Replies) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_Replies(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_FirstName extends MyNotifyChange {
+  const MyNotifyChange_FirstName(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_FirstNameCopyWith<MyNotifyChange_FirstName> get copyWith => _$MyNotifyChange_FirstNameCopyWithImpl<MyNotifyChange_FirstName>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_FirstName&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.firstName(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_FirstNameCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_FirstNameCopyWith(MyNotifyChange_FirstName value, $Res Function(MyNotifyChange_FirstName) _then) = _$MyNotifyChange_FirstNameCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_FirstNameCopyWithImpl<$Res>
+    implements $MyNotifyChange_FirstNameCopyWith<$Res> {
+  _$MyNotifyChange_FirstNameCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_FirstName _self;
+  final $Res Function(MyNotifyChange_FirstName) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_FirstName(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_Everyone extends MyNotifyChange {
+  const MyNotifyChange_Everyone(this.field0): super._();
+  
+
+@override final  bool field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_EveryoneCopyWith<MyNotifyChange_Everyone> get copyWith => _$MyNotifyChange_EveryoneCopyWithImpl<MyNotifyChange_Everyone>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_Everyone&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.everyone(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_EveryoneCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_EveryoneCopyWith(MyNotifyChange_Everyone value, $Res Function(MyNotifyChange_Everyone) _then) = _$MyNotifyChange_EveryoneCopyWithImpl;
+@useResult
+$Res call({
+ bool field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_EveryoneCopyWithImpl<$Res>
+    implements $MyNotifyChange_EveryoneCopyWith<$Res> {
+  _$MyNotifyChange_EveryoneCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_Everyone _self;
+  final $Res Function(MyNotifyChange_Everyone) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_Everyone(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_AddKeywords extends MyNotifyChange {
+  const MyNotifyChange_AddKeywords(this.field0): super._();
+  
+
+@override final  String field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_AddKeywordsCopyWith<MyNotifyChange_AddKeywords> get copyWith => _$MyNotifyChange_AddKeywordsCopyWithImpl<MyNotifyChange_AddKeywords>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_AddKeywords&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.addKeywords(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_AddKeywordsCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_AddKeywordsCopyWith(MyNotifyChange_AddKeywords value, $Res Function(MyNotifyChange_AddKeywords) _then) = _$MyNotifyChange_AddKeywordsCopyWithImpl;
+@useResult
+$Res call({
+ String field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_AddKeywordsCopyWithImpl<$Res>
+    implements $MyNotifyChange_AddKeywordsCopyWith<$Res> {
+  _$MyNotifyChange_AddKeywordsCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_AddKeywords _self;
+  final $Res Function(MyNotifyChange_AddKeywords) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_AddKeywords(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class MyNotifyChange_RemoveKeyword extends MyNotifyChange {
+  const MyNotifyChange_RemoveKeyword(this.field0): super._();
+  
+
+@override final  String field0;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MyNotifyChange_RemoveKeywordCopyWith<MyNotifyChange_RemoveKeyword> get copyWith => _$MyNotifyChange_RemoveKeywordCopyWithImpl<MyNotifyChange_RemoveKeyword>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is MyNotifyChange_RemoveKeyword&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'MyNotifyChange.removeKeyword(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MyNotifyChange_RemoveKeywordCopyWith<$Res> implements $MyNotifyChangeCopyWith<$Res> {
+  factory $MyNotifyChange_RemoveKeywordCopyWith(MyNotifyChange_RemoveKeyword value, $Res Function(MyNotifyChange_RemoveKeyword) _then) = _$MyNotifyChange_RemoveKeywordCopyWithImpl;
+@useResult
+$Res call({
+ String field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$MyNotifyChange_RemoveKeywordCopyWithImpl<$Res>
+    implements $MyNotifyChange_RemoveKeywordCopyWith<$Res> {
+  _$MyNotifyChange_RemoveKeywordCopyWithImpl(this._self, this._then);
+
+  final MyNotifyChange_RemoveKeyword _self;
+  final $Res Function(MyNotifyChange_RemoveKeyword) _then;
+
+/// Create a copy of MyNotifyChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(MyNotifyChange_RemoveKeyword(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$NotifyChange {
 
  Object? get field0;

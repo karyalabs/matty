@@ -79,6 +79,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LinkPlace dco_decode_box_autoadd_link_place(dynamic raw);
 
   @protected
+  MyNotifyChange dco_decode_box_autoadd_my_notify_change(dynamic raw);
+
+  @protected
   NotifyChange dco_decode_box_autoadd_notify_change(dynamic raw);
 
   @protected
@@ -271,10 +274,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Mfa dco_decode_mfa(dynamic raw);
 
   @protected
+  MyNotify dco_decode_my_notify(dynamic raw);
+
+  @protected
+  MyNotifyChange dco_decode_my_notify_change(dynamic raw);
+
+  @protected
   NotifyChange dco_decode_notify_change(dynamic raw);
 
   @protected
   NotifyLevel dco_decode_notify_level(dynamic raw);
+
+  @protected
+  NotifyWhen dco_decode_notify_when(dynamic raw);
 
   @protected
   OpenChannel dco_decode_open_channel(dynamic raw);
@@ -448,6 +460,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LinkPlace sse_decode_box_autoadd_link_place(SseDeserializer deserializer);
+
+  @protected
+  MyNotifyChange sse_decode_box_autoadd_my_notify_change(
+    SseDeserializer deserializer,
+  );
 
   @protected
   NotifyChange sse_decode_box_autoadd_notify_change(
@@ -654,10 +671,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Mfa sse_decode_mfa(SseDeserializer deserializer);
 
   @protected
+  MyNotify sse_decode_my_notify(SseDeserializer deserializer);
+
+  @protected
+  MyNotifyChange sse_decode_my_notify_change(SseDeserializer deserializer);
+
+  @protected
   NotifyChange sse_decode_notify_change(SseDeserializer deserializer);
 
   @protected
   NotifyLevel sse_decode_notify_level(SseDeserializer deserializer);
+
+  @protected
+  NotifyWhen sse_decode_notify_when(SseDeserializer deserializer);
 
   @protected
   OpenChannel sse_decode_open_channel(SseDeserializer deserializer);
@@ -863,6 +889,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_link_place(
     LinkPlace self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_my_notify_change(
+    MyNotifyChange self,
     SseSerializer serializer,
   );
 
@@ -1131,10 +1163,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_mfa(Mfa self, SseSerializer serializer);
 
   @protected
+  void sse_encode_my_notify(MyNotify self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_my_notify_change(
+    MyNotifyChange self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_notify_change(NotifyChange self, SseSerializer serializer);
 
   @protected
   void sse_encode_notify_level(NotifyLevel self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_notify_when(NotifyWhen self, SseSerializer serializer);
 
   @protected
   void sse_encode_open_channel(OpenChannel self, SseSerializer serializer);

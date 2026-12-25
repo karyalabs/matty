@@ -1195,6 +1195,46 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('what notifies the user is changed', (tester) async {
+    await begin(tester);
+    server.settings = {'push': 'mention', 'mention_keys': 'ada,@ada,deploy', 'desktop': 'all'};
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && (core.me?.notify.toPhones ?? false));
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Notifications'));
+    await waitFor(tester, () => shows('Notify me about'));
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await tester.tap(find.text('Notify me about'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All new messages'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('When'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Always'));
+    await tester.pumpAndSettle();
+    await _reveal(tester, 'My first name');
+    await tester.tap(find.text('My first name'));
+    await _reveal(tester, 'Add a keyword');
+    await tester.enterText(find.byType(TextField), 'release notes, Deploy, on-call');
+    await tester.tap(find.byTooltip('Add keyword'));
+    await waitFor(tester, () => shows('on-call'));
+    await tester.tap(find.byTooltip('Remove deploy'));
+    await waitFor(tester, () => !shows('deploy') && server.settings!['mention_keys'] != null);
+    await waitFor(
+      tester,
+      () => mapEquals(server.settings, {
+        'push': 'all',
+        'push_status': 'online',
+        'first_name': 'true',
+        'mention_keys': 'ada,@ada,release notes,on-call',
+        'desktop': 'all',
+      }),
+    );
+    core.dispose();
+  });
+
   testWidgets('a personal access token is made, turned off and deleted', (tester) async {
     await begin(tester);
     server.hasTokens = true;
