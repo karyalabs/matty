@@ -115,6 +115,8 @@ gpui_util = { path = "vendor/gpui/crates/gpui_util" }
 gpui-base = { path = "vendor/gpui-base" }
 # The code highlighter with patches/syntect (the same script).
 syntect = { path = "vendor/syntect" }
+# The regular expressions it runs on, with patches/onig_sys (the same script).
+onig_sys = { path = "vendor/onig_sys" }
 
 [workspace.lints.rust]
 missing_docs = "warn"
@@ -167,6 +169,9 @@ simd-adler32 = { opt-level = 1 }
 crc32fast = { opt-level = 1 }
 harfrust = { opt-level = 3 }
 cosmic-text = { opt-level = 3 }
+# Coloring code has a time limit, set for a release build.
+syntect = { opt-level = 1 }
+onig_sys = { opt-level = 1 }
 
 [profile.release]
 opt-level = "s"

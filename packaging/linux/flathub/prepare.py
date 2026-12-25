@@ -70,20 +70,23 @@ if count != 1:
 series = json.loads(Path("patches/gpui/series.json").read_text())
 gpui = {"type": "git", "url": series["upstream"], "commit": series["commit"], "dest": "vendor/gpui"}
 patches = [f"patches/gpui/{name}" for name in series["patches"]]
-# gpui-base is patched too, so Cargo.lock has no checksum for it.
-base = next(p["version"] for p in packages if p["name"] == "gpui-base")
-gpui_base = {
-    "type": "archive",
-    "archive-type": "tar-gzip",
-    "url": f"https://static.crates.io/crates/gpui-base/gpui-base-{base}.crate",
-    "sha256": runpy.run_path("scripts/prepare-gpui.py")["MATTY_BASE_CHECKSUMS"][base],
-    "dest": "vendor/gpui-base",
-}
-base_patches = [str(p) for p in sorted(Path("patches/gpui-base").glob("*.patch"))]
-module["sources"] = [source, gpui, gpui_base, "cargo-sources.json", {"type": "file", "path": metadata}]
+# The patched crates.io crates have no checksum in Cargo.lock either.
+crates, crate_patches = [], []
+for name, checksums in runpy.run_path("scripts/prepare-gpui.py")["CRATES"].items():
+    crate = next(p["version"] for p in packages if p["name"] == name)
+    crates.append({
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": f"https://static.crates.io/crates/{name}/{name}-{crate}.crate",
+        "sha256": checksums[crate],
+        "dest": f"vendor/{name}",
+    })
+    files = [str(p) for p in sorted(Path(f"patches/{name}").glob("*.patch"))]
+    crate_patches.append(f"git apply --directory=vendor/{name} " + shlex.join(files))
+module["sources"] = [source, gpui, *crates, "cargo-sources.json", {"type": "file", "path": metadata}]
 module["build-commands"] = [
     "git apply --directory=vendor/gpui --whitespace=error " + shlex.join(patches),
-    "git apply --directory=vendor/gpui-base " + shlex.join(base_patches),
+    *crate_patches,
     "cargo build --frozen --release --bin matty",
     "install -Dm755 target/release/matty /app/bin/matty",
     f"install -Dm644 {linux}/{app}.desktop /app/share/applications/{app}.desktop",

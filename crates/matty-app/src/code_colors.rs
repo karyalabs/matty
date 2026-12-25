@@ -9,7 +9,9 @@ use std::sync::Once;
 
 /// How often one search may back up and try another way before it counts as
 /// finding nothing, which leaves that piece of code plain. Oniguruma's own
-/// limit is ten million from each place in the line.
+/// limit is ten million from each place in the line. How far it may read
+/// forward, and how long a whole block may take, is in patches/onig_sys and
+/// patches/syntect.
 const MAX_RETRIES: c_ulong = 200_000;
 
 /// Sets [`MAX_RETRIES`] for every search the app makes from now on.
@@ -38,6 +40,31 @@ mod tests {
         let search = |code: &str| regex.search(code, 0, code.len(), None);
         assert!(search(&format!("{}b", "a".repeat(8))));
         assert!(!search(&format!("{}b", "a".repeat(18))));
+    }
+
+    /// The `c` at the end matches, but only after every `a` before it has read
+    /// all those behind it. Without patches/onig_sys it is found.
+    #[test]
+    fn a_search_that_keeps_reading_the_same_line_ends_without_a_match() {
+        super::limit_search();
+        let regex = Regex::new("(?>a*)b|c".into());
+        let search = |code: &str| regex.search(code, 0, code.len(), None);
+        assert!(search(&format!("{}c", "a".repeat(1_000))));
+        assert!(!search(&format!("{}c", "a".repeat(16_000))));
+    }
+
+    /// Each of these lines takes a while, and there are enough for minutes.
+    #[test]
+    fn code_that_takes_too_long_stays_plain_from_there_on() {
+        super::limit_search();
+        let grammars = two_face::syntax::extra_newlines();
+        let ini = grammars.find_syntax_by_name("INI").expect("INI");
+        let mut parser = ParseState::new(ini);
+        assert!(parser.parse_line("name = value\n", &grammars).is_ok());
+        let slow = format!("{}\n", " ".repeat(800));
+        let line = (0..1_000).find(|_| parser.parse_line(&slow, &grammars).is_err());
+        assert!(line.is_some(), "every line was parsed");
+        assert!(parser.parse_line("name = value\n", &grammars).is_err());
     }
 
     /// GPUI Kit picks its grammars for fancy-regex, and syntect panics on a

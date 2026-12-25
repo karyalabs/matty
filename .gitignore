@@ -15,3 +15,5 @@ site/.wrangler/
 /vendor/gpui-base/
 # Recreated from crates.io and patches/syntect.
 /vendor/syntect/
+# Recreated from crates.io and patches/onig_sys.
+/vendor/onig_sys/

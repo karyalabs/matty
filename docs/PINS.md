@@ -156,12 +156,22 @@ as painting and the selection highlight do. Unwrapped right-to-left text on
 Linux also gets its real width: it was as wide as its first letter.
 
 The script prepares `syntect`, which colors code blocks, the same way from
-`patches/syntect`. Its one patch ends a loop: on some code, such as a comment
-at the end of a line of JavaScript, the parser went around between the same
-contexts without reading on, and the app froze for good. Past 33 contexts
-entered at one place, Sublime Text's own limit, it now steps over a
+`patches/syntect`. `01-no-endless-loop.patch` ends a loop: on some code, such
+as a comment at the end of a line of JavaScript, the parser went around between
+the same contexts without reading on, and the app froze for good. Past 33
+contexts entered at one place, Sublime Text's own limit, it now steps over a
 character. syntect fixes this upstream after 5.3.0; drop the patch with the
 release that has it.
+
+`02-time-limit.patch` is Matty's own. Coloring runs on the main thread over
+text anyone can post, and a message made for it took seconds. A text now has a
+quarter of a second and 10 µs a byte; the lines after that stay plain. In 5,612
+real files nothing used more than a third of that. The limit is looked at
+between two searches, so `patches/onig_sys` ends a single long one: Oniguruma,
+the C library that runs the regular expressions, counts only its steps back,
+and on a long line every one of those can be followed by thousands of steps
+forward. A search now stops after 20 million steps, about 0.2 seconds; the
+longest in those files takes 14 million, on a line of 400 KB.
 
 ## Changing a pin
 
