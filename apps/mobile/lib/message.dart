@@ -130,20 +130,26 @@ class const Message(
                       Wrap(spacing: 8, crossAxisAlignment: .center, children: marks),
                     ],
                     if (post.hidden case final why?)
-                      Row(
-                        spacing: 8,
-                        children: [
-                          Expanded(
-                            child: Text(switch (why) {
-                              .person => 'Message from someone you hid',
-                              .word => 'Message with a muted word',
-                            }, style: quiet),
+                      InkWell(
+                        onTap: () => rust.showHidden(postId: post.id),
+                        child: Padding(
+                          padding: const .symmetric(vertical: 6),
+                          child: Text.rich(
+                            TextSpan(
+                              text: switch (why) {
+                                .person => 'Message from someone you hid. ',
+                                .word => 'Message with a muted word. ',
+                              },
+                              children: [
+                                TextSpan(
+                                  text: 'Show',
+                                  style: TextStyle(color: colors.primary, fontWeight: .w600),
+                                ),
+                              ],
+                            ),
+                            style: quiet,
                           ),
-                          TextButton(
-                            onPressed: () => rust.showHidden(postId: post.id),
-                            child: const Text('Show'),
-                          ),
-                        ],
+                        ),
                       )
                     else ...[
                       if (post.autoReply) const AutoReplyTag(),

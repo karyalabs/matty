@@ -717,59 +717,63 @@ Future<void> showPerson(
   VoidCallback? onAdmin,
   VoidCallback? onRemove,
   String place = 'channel',
-}) => showModalBottomSheet<void>(
-  context: context,
-  useSafeArea: true,
-  isScrollControlled: true,
-  sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-  builder: (sheet) => SafeArea(
-    child: SingleChildScrollView(
-      child: Column(
-        mainAxisSize: .min,
-        children: [
-          const SheetHandle(),
-          PersonTile(person),
-          const Divider(),
-          SheetAction(
-            LucideIcons.messageCircle,
-            'Message',
-            onTap: () {
-              Navigator.pop(sheet);
-              messagePerson(context, person.id);
-            },
-          ),
-          if (person.id != Core.read(context).me?.id)
-            Setting(
-              title: 'Hide their messages',
-              about: 'Each shows as one line until you open it.',
-              icon: LucideIcons.eyeOff,
-              value: rust.hidesPerson(userId: person.id),
-              onChanged: (hidden) => rust.hidePerson(userId: person.id, hidden: hidden),
-            ),
-          if (onAdmin != null)
+}) {
+  final hidden = rust.hidesPerson(userId: person.id);
+  return showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+    builder: (sheet) => SafeArea(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: .min,
+          children: [
+            const SheetHandle(),
+            PersonTile(person),
+            const Divider(),
             SheetAction(
-              person.admin ? LucideIcons.shieldOff : LucideIcons.shield,
-              person.admin ? 'Remove as $place admin' : 'Make $place admin',
+              LucideIcons.messageCircle,
+              'Message',
               onTap: () {
                 Navigator.pop(sheet);
-                onAdmin();
+                messagePerson(context, person.id);
               },
             ),
-          if (onRemove != null)
-            SheetAction(
-              LucideIcons.userMinus,
-              'Remove from $place',
-              danger: true,
-              onTap: () {
-                Navigator.pop(sheet);
-                onRemove();
-              },
-            ),
-        ],
+            if (person.id != Core.read(context).me?.id)
+              SheetAction(
+                hidden ? LucideIcons.eye : LucideIcons.eyeOff,
+                hidden ? 'Show their messages' : 'Hide their messages',
+                onTap: () {
+                  Navigator.pop(sheet);
+                  rust.hidePerson(userId: person.id, hidden: !hidden);
+                },
+              ),
+            if (onAdmin != null)
+              SheetAction(
+                person.admin ? LucideIcons.shieldOff : LucideIcons.shield,
+                person.admin ? 'Remove as $place admin' : 'Make $place admin',
+                onTap: () {
+                  Navigator.pop(sheet);
+                  onAdmin();
+                },
+              ),
+            if (onRemove != null)
+              SheetAction(
+                LucideIcons.userMinus,
+                'Remove from $place',
+                danger: true,
+                onTap: () {
+                  Navigator.pop(sheet);
+                  onRemove();
+                },
+              ),
+          ],
+        ),
       ),
     ),
-  ),
-);
+  );
+}
 
 /// The direct message with someone, which the server may have to make. Null
 /// when it does not.
