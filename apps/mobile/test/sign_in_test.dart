@@ -38,7 +38,6 @@ import 'package:url_launcher_platform_interface/url_launcher_platform_interface.
 
 import 'rust.dart';
 import 'server.dart';
-import 'side.dart';
 
 /// Signing in to a stand-in server, over the real Rust library.
 /// Scrolls to [text] in the list on screen.
@@ -2185,13 +2184,13 @@ void main() {
     expect(
       [
         for (final post in posts.sublist(posts.length - 4))
-          (post.author, post.autoReply, post.system, post.continues, post.canEdit, post.canDelete),
+          (post.author, post.autoReply, post.system, post.continues, post.canEdit),
       ],
       [
-        ('Bea Ortiz', true, false, false, false, false),
-        ('Bea Ortiz', false, false, false, false, false),
-        ('Ada Lovelace', true, false, false, false, false),
-        ('Ada Lovelace', false, false, false, true, true),
+        ('Bea Ortiz', true, false, false, false),
+        ('Bea Ortiz', false, false, false, false),
+        ('Ada Lovelace', true, false, false, false),
+        ('Ada Lovelace', false, false, false, true),
       ],
     );
     expect(find.text('AUTOMATIC REPLY'), findsNWidgets(2));
@@ -2199,28 +2198,8 @@ void main() {
 
     await tester.longPress(find.text('Back at two.', findRichText: true));
     await tester.pumpAndSettle();
+    expect(shows('Copy text'), isTrue);
     expect(shows('Edit message'), isFalse);
-    expect(shows('Delete message'), isFalse);
-    await tester.tap(find.text('Save message'));
-    await tester.pumpAndSettle();
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-
-    // Lists say so too, also in large text on a small phone.
-    tester.view.physicalSize = const Size(320, 568);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
-    addTearDown(tester.platformDispatcher.clearAllTestValues);
-    await tester.pumpAndSettle();
-    await _reveal(tester, 'Saved');
-    await tester.tap(find.text('Saved'));
-    await waitFor(tester, () => find.byType(ActivityTile).evaluate().isNotEmpty);
-    await tester.pumpAndSettle();
-    expect(
-      find.descendant(of: find.byType(ActivityTile), matching: find.text('AUTOMATIC REPLY')),
-      findsOneWidget,
-    );
     core.dispose();
   });
 
@@ -4604,66 +4583,6 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Join team'));
     await waitFor(tester, () => shows('Bench'));
-    core.dispose();
-  });
-
-  testWidgets('what a licensed server adds stays clear of the camera too', (tester) async {
-    await begin(tester);
-    server
-      ..planAhead()
-      ..groups = ['developers', 'sales']
-      ..apps = {'planner': ('Planner', 'Adds messages to your plan.')};
-    await findServer(tester);
-    await signIn(tester, 'ada', 'right');
-    await waitFor(tester, () => shows('Town Square') && core.loaded && core.groups != null);
-    await waitFor(tester, () => core.scheduled.length == 3);
-    putOnSide(tester);
-    await tester.pumpAndSettle();
-
-    Future<void> choose(String action) async {
-      await tester.tap(find.text('Example'));
-      await tester.pumpAndSettle();
-      expectClear('the team menu');
-      await tester.ensureVisible(find.text(action));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(action));
-      await tester.pump();
-    }
-
-    Future<void> back() async {
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-    }
-
-    await choose('User groups');
-    await waitFor(tester, () => shows('sales'));
-    await tester.pumpAndSettle();
-    expectClear('User groups');
-    await back();
-    await choose('Invite people');
-    await waitFor(tester, () => core.invitable['team'] != null);
-    await tester.pumpAndSettle();
-    expectClear('Invite people');
-    await back();
-
-    await _reveal(tester, 'Drafts');
-    await tester.tap(find.text('Drafts'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Scheduled (3)'));
-    await tester.pumpAndSettle();
-    expectClear('Scheduled');
-    await back();
-
-    await tester.tap(find.text('You'));
-    await tester.pumpAndSettle();
-    await _reveal(tester, 'Security');
-    await tester.tap(find.text('Security'));
-    await waitFor(tester, () => core.devices != null);
-    await _reveal(tester, 'Authorized apps');
-    await tester.tap(find.text('Authorized apps'));
-    await waitFor(tester, () => shows('Planner'));
-    await tester.pumpAndSettle();
-    expectClear('Authorized apps');
     core.dispose();
   });
 

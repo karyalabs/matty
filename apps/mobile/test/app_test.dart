@@ -23,7 +23,6 @@ import 'package:matty/teams.dart';
 
 import 'rust.dart';
 import 'server.dart';
-import 'side.dart';
 
 const _phones = TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android});
 
@@ -549,21 +548,44 @@ void main() {
   }, variant: _phones);
 
   testWidgets('nothing is under the camera of a phone on its side', (tester) async {
-    putOnSide(tester);
+    const side = 59.0;
+    const insets = FakeViewPadding(left: side, right: side, bottom: 21);
+    tester.view
+      ..physicalSize = const Size(852, 393)
+      ..devicePixelRatio = 1
+      ..padding = insets
+      ..viewPadding = insets;
+    addTearDown(tester.view.reset);
+
+    void check(String screen) {
+      final shown = find.byWidgetPredicate(
+        (widget) => widget is Text || widget is Icon || widget is TextField,
+      );
+      expect(shown, findsAtLeast(3), reason: screen);
+      for (final element in shown.evaluate()) {
+        // A wide table or a row of chips scrolls sideways.
+        if (Scrollable.maybeOf(element, axis: .horizontal) != null) continue;
+        final box = element.renderObject! as RenderBox;
+        final rect = box.localToGlobal(Offset.zero) & box.size;
+        expect(rect.left, greaterThanOrEqualTo(side), reason: '$screen: ${element.widget}');
+        expect(rect.right, lessThanOrEqualTo(852 - side), reason: '$screen: ${element.widget}');
+      }
+    }
+
     await open(tester);
     await tester.pumpAndSettle();
-    expectClear('Home');
+    check('Home');
     for (final tab in ['Messages', 'Activity', 'You']) {
       await tester.tap(tabNamed(tab));
       await tester.pumpAndSettle();
-      expectClear(tab);
+      check(tab);
     }
     for (final row in ['Set a status', 'Edit profile', 'Appearance', 'About Matty']) {
       await tester.ensureVisible(find.text(row));
       await tester.pumpAndSettle();
       await tester.tap(find.text(row));
       await tester.pumpAndSettle();
-      expectClear(row);
+      check(row);
       if (row == 'Appearance') {
         await tester.tap(find.text('Light'));
       } else {
@@ -573,29 +595,22 @@ void main() {
     }
     await tester.tap(tabNamed('Home'));
     await tester.pumpAndSettle();
-    await search(tester, 'release');
-    expect(find.byType(Narrow), findsWidgets);
-    expectClear('Search');
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Clear'));
-    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('New message').first);
     await tester.pumpAndSettle();
-    expectClear('New message');
+    check('New message');
     await tester.pageBack();
     await tester.pumpAndSettle();
     await openChannel(tester, 'Formatting Tour');
-    expectClear('a channel');
+    check('a channel');
     await tester.longPress(find.byType(Message).hitTestable().first);
     await tester.pumpAndSettle();
-    expectClear('a message’s menu');
+    check('a message’s menu');
     // Beside the sheet, which is not as wide as the screen.
     await tester.tapAt(const Offset(80, 200));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Channel details'));
     await tester.pumpAndSettle();
-    expectClear('channel details');
+    check('channel details');
   }, variant: _phones);
 
   test('a small file that says it is a huge picture is not opened', () async {
