@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use bytes::Bytes;
 use reqwest::{Method, StatusCode, header};
 use serde::{
     Serialize,
@@ -253,7 +254,7 @@ pub enum Fetched {
     /// New content.
     Fresh {
         /// The body.
-        bytes: Vec<u8>,
+        bytes: Bytes,
         /// The `ETag` to send next time.
         etag: Option<String>,
         /// The `Content-Type`.
@@ -330,14 +331,10 @@ pub(crate) async fn image_body(response: reqwest::Response) -> Result<Fetched> {
             }
             bytes.extend_from_slice(&chunk);
         }
-        bytes
+        Bytes::from(bytes)
     };
     #[cfg(target_family = "wasm")]
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(ApiError::from_transport)?
-        .to_vec();
+    let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
     if bytes.len() as u64 > MAX_OUTSIDE_IMAGE {
         return Err(ApiError::Decode("image too large".into()));
     }
@@ -678,7 +675,7 @@ impl Client {
         let content_type = text(response.headers(), "content-type");
         let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
         Ok(Fetched::Fresh {
-            bytes: bytes.to_vec(),
+            bytes,
             etag,
             content_type,
         })

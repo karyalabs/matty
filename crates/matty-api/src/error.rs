@@ -54,6 +54,9 @@ pub enum ApiError {
     /// download whose folder is full or read-only.
     #[error("{0}")]
     Io(String),
+    /// A file to upload could not be opened on this computer.
+    #[error("{0}")]
+    Unreadable(String),
 }
 
 #[derive(Default, Deserialize)]
@@ -166,6 +169,7 @@ impl ApiError {
             ApiError::Io(_) => {
                 "Check that the folder has room and that Matty may write to it.".into()
             }
+            ApiError::Unreadable(_) => "Matty couldn't read the file.".into(),
         }
     }
 

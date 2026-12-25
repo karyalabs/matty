@@ -726,6 +726,7 @@ fn searching(query: &SharedString, live: Option<&Live>) -> SearchModel {
             Vec::new()
         },
         searching: !preview,
+        this_computer: false,
         all_teams: live.and_then(Live::search_scope),
         query: query.clone(),
         muted: Default::default(),
@@ -1561,12 +1562,12 @@ impl PopOutView {
     ) {
         if let Some(live) = self.live.as_mut() {
             live.close_thread();
-            if !query.is_empty() && !self.offline {
+            if !query.is_empty() {
                 live.search(query);
             }
         }
         let mut model = searching(query, self.live.as_ref());
-        model.searching &= !query.is_empty() && !self.offline;
+        model.searching &= !query.is_empty();
         pane.update(cx, |pane, cx| pane.set_search(model, window, cx));
         self.set_title(window, cx);
     }

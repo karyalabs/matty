@@ -55,12 +55,23 @@ pub enum UploadSource {
 }
 
 impl UploadSource {
-    /// The bytes to upload: read from disk for a path, else already here.
+    /// The bytes, for a small picture such as an emoji or a profile's: read
+    /// from disk for a path, else already here.
     pub fn read(self) -> std::io::Result<Vec<u8>> {
         match self {
             Self::Path(path) => std::fs::read(path),
             Self::Image(image) => Ok(image.bytes.clone()),
             Self::Picked(file) => Ok(file.bytes.clone()),
+        }
+    }
+
+    /// What a message's upload sends: sync reads a file from disk as it goes.
+    pub fn contents(self) -> matty_api::Contents {
+        use matty_api::Contents;
+        match self {
+            Self::Path(path) => Contents::Path(path),
+            Self::Image(image) => Contents::Bytes(image.bytes.clone()),
+            Self::Picked(file) => Contents::Bytes(file.bytes.clone()),
         }
     }
 

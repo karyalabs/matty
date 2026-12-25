@@ -497,13 +497,14 @@ impl Session {
         id: String,
         channel_id: String,
         name: String,
-        bytes: Vec<u8>,
+        path: PathBuf,
+        size: u64,
         (width, height): (i32, i32),
     ) {
         let kind = name.rsplit('.').next().unwrap_or_default().to_lowercase();
         let info = FileInfo {
             name: name.clone(),
-            size: bytes.len() as i64,
+            size: size as i64,
             mime_type: if width > 0 {
                 format!("image/{kind}")
             } else {
@@ -518,7 +519,7 @@ impl Session {
             upload_id: id,
             channel_id,
             file_name: name,
-            bytes,
+            contents: matty_api::Contents::Path(path),
         });
     }
 
@@ -713,11 +714,15 @@ impl Session {
             };
         }
         self.send(Command::Search {
+            // Its answers are told apart by their terms.
+            id: 0,
             team_id: state.team.clone(),
             terms,
             time_zone_offset,
             page,
             all_teams: false,
+            // The screen waits for the server's answer.
+            cached_first: false,
         });
     }
 
@@ -1763,7 +1768,7 @@ impl State {
                     events.push(CoreEvent::Directory { rows });
                 }
                 ChangeSet::ChannelReady { channel_id } => self.ready.push(channel_id),
-                ChangeSet::Failed(error) if error.action() == Some("search") => {
+                ChangeSet::SearchFailed { error, .. } => {
                     self.found.problem = Some(failure(&error));
                     found = true;
                 }

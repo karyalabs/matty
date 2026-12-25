@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use bytes::Bytes;
 use matty_api::models::{
     Channel, ChannelMember, ChannelStats, Emoji, PostList, Preference, SidebarCategories, Status,
     Team, User, UserThread, UserThreads,
@@ -133,7 +134,7 @@ pub(crate) enum Loaded {
     Image {
         file_id: String,
         size: crate::change::ImageSize,
-        image: Option<(Vec<u8>, String)>,
+        image: Option<(Bytes, String)>,
     },
     /// Who matches a typed `@name`, channel members first.
     Suggested { term: String, users: Vec<User> },
@@ -145,17 +146,18 @@ pub(crate) enum Loaded {
     /// An outside image, or `None` when the URL gave none.
     RemoteImage {
         url: String,
-        image: Option<(Vec<u8>, String)>,
+        image: Option<(Bytes, String)>,
     },
     /// A picture at a version, or `None` when the server gave none.
     Picture {
         picture: crate::Picture,
         id: String,
         version: i64,
-        image: Option<(Vec<u8>, String)>,
+        image: Option<(Bytes, String)>,
     },
-    /// Search results, best first.
+    /// Search results, newest first.
     Search {
+        id: u64,
         terms: String,
         page: u32,
         posts: Vec<matty_api::models::Post>,
@@ -163,6 +165,13 @@ pub(crate) enum Loaded {
         files: Vec<matty_api::models::FileInfo>,
         /// The results' channels that the cache lacked.
         channels: Vec<matty_api::models::Channel>,
+    },
+    /// The server did not answer a search.
+    SearchFailed {
+        id: u64,
+        /// Why, in words for the user; `None` when the server was not
+        /// reached.
+        error: Option<String>,
     },
     /// A listing's posts, newest first.
     Listing {

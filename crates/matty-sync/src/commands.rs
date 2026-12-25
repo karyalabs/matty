@@ -73,6 +73,8 @@ pub(crate) enum Write {
         everyone: bool,
     },
     Search {
+        /// Which search, to name in the answer.
+        id: u64,
         team_id: String,
         /// The search as typed, which the results answer; `query` holds
         /// it tidied for the server (#2186).
@@ -530,6 +532,7 @@ pub(crate) async fn run(
                 }))
             }
             Write::Search {
+                id,
                 team_id,
                 asked,
                 query,
@@ -570,7 +573,13 @@ pub(crate) async fn run(
                     }
                 };
                 let (results, files) = tokio::join!(posts_fut, files_fut);
-                let results = results?;
+                let results = match results {
+                    Ok(results) => results,
+                    Err(error) => {
+                        let error = told(action, &error);
+                        return Ok(Some(Loaded::SearchFailed { id, error }));
+                    }
+                };
                 let posts: Vec<_> = results.list.ordered().cloned().collect();
                 let missing: std::collections::HashSet<_> = posts
                     .iter()
@@ -591,6 +600,7 @@ pub(crate) async fn run(
                     }
                 }
                 Some(Loaded::Search {
+                    id,
                     channels,
                     more: posts.len() >= query.per_page as usize,
                     posts,

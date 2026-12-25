@@ -5949,13 +5949,10 @@ impl MainWindow {
         if !query.trim().is_empty() {
             settings::change(cx, |settings| settings.remember_search(&query));
         }
-        // With the network gone, search does not run: the pane says it
-        // needs the server. With no server at all (`matty --offline`, the
-        // web demo) the cache answers it.
-        let offline = self.connection == ConnectionState::Offline && !crate::offline();
+        // With the network gone it runs too: the messages on this computer
+        // answer it.
         if let Some(live) = self.live.as_mut()
             && !query.is_empty()
-            && !offline
         {
             live.search(&query);
         }
@@ -5964,12 +5961,13 @@ impl MainWindow {
             files: Vec::new(),
             more: false,
             loading_more: false,
-            results: if preview && !offline && !query.is_empty() {
+            results: if preview && !query.is_empty() {
                 preview::search(&query)
             } else {
                 vec![]
             },
-            searching: !preview && !offline && !query.is_empty(),
+            searching: !preview && !query.is_empty(),
+            this_computer: preview && self.connection == ConnectionState::Offline,
             all_teams: self.live.as_ref().and_then(|live| live.search_scope()),
             query,
             muted: Default::default(),
