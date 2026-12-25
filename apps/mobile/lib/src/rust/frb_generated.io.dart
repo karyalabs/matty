@@ -7,6 +7,7 @@ import 'api/account.dart';
 import 'api/actions.dart';
 import 'api/attachments.dart';
 import 'api/choices.dart';
+import 'api/code.dart';
 import 'api/commands.dart';
 import 'api/groups.dart';
 import 'api/integrations.dart';
@@ -283,6 +284,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Clock dco_decode_clock(dynamic raw);
 
   @protected
+  CodeLook dco_decode_code_look(dynamic raw);
+
+  @protected
+  CodePiece dco_decode_code_piece(dynamic raw);
+
+  @protected
   ColorTag dco_decode_color_tag(dynamic raw);
 
   @protected
@@ -434,6 +441,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Choice> dco_decode_list_choice(dynamic raw);
+
+  @protected
+  List<CodePiece> dco_decode_list_code_piece(dynamic raw);
 
   @protected
   List<ColorTag> dco_decode_list_color_tag(dynamic raw);
@@ -676,6 +686,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Webhook? dco_decode_opt_box_autoadd_webhook(dynamic raw);
+
+  @protected
+  List<CodePiece>? dco_decode_opt_list_code_piece(dynamic raw);
 
   @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
@@ -1083,6 +1096,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Clock sse_decode_clock(SseDeserializer deserializer);
 
   @protected
+  CodeLook sse_decode_code_look(SseDeserializer deserializer);
+
+  @protected
+  CodePiece sse_decode_code_piece(SseDeserializer deserializer);
+
+  @protected
   ColorTag sse_decode_color_tag(SseDeserializer deserializer);
 
   @protected
@@ -1240,6 +1259,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Choice> sse_decode_list_choice(SseDeserializer deserializer);
+
+  @protected
+  List<CodePiece> sse_decode_list_code_piece(SseDeserializer deserializer);
 
   @protected
   List<ColorTag> sse_decode_list_color_tag(SseDeserializer deserializer);
@@ -1520,6 +1542,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Webhook? sse_decode_opt_box_autoadd_webhook(SseDeserializer deserializer);
+
+  @protected
+  List<CodePiece>? sse_decode_opt_list_code_piece(SseDeserializer deserializer);
 
   @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -2019,6 +2044,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_clock(Clock self, SseSerializer serializer);
 
   @protected
+  void sse_encode_code_look(CodeLook self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_code_piece(CodePiece self, SseSerializer serializer);
+
+  @protected
   void sse_encode_color_tag(ColorTag self, SseSerializer serializer);
 
   @protected
@@ -2194,6 +2225,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_choice(List<Choice> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_code_piece(
+    List<CodePiece> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_color_tag(List<ColorTag> self, SseSerializer serializer);
@@ -2582,6 +2619,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_webhook(
     Webhook? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_code_piece(
+    List<CodePiece>? self,
     SseSerializer serializer,
   );
 
