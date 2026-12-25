@@ -76,6 +76,10 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
 /// for the first line took over ten milliseconds of each launch in the
 /// browser.
 fn may_need_redacting(line: &str) -> bool {
+    // The patterns also match a few letters outside ASCII, such as `ſ` for `s`.
+    if !line.is_ascii() {
+        return true;
+    }
     let line = line.to_lowercase();
     ["authorization", "token", "bearer"]
         .iter()
@@ -446,6 +450,7 @@ mod tests {
             "Authorization: secret",
             "TOKEN = secret",
             "Bearer secret",
+            "INFO post me\u{17f}\u{17f}age=secret",
             "GET /api?access_token=secret",
         ] {
             assert!(!redact(line).contains("secret"), "{line}");
