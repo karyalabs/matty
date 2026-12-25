@@ -317,6 +317,18 @@ void main() {
     await waitFor(tester, () => find.byType(AttachedFile).evaluate().isNotEmpty);
     await waitFor(tester, () => core.draft('town', '') == null);
     expect(find.byType(AttachedFiles), findsNothing);
+
+    // The session ends in the middle of a message.
+    await tester.enterText(find.byType(TextField), 'Not lost');
+    server.ended = true;
+    unawaited(rust.browseChannels());
+    await waitFor(tester, () => shows('Your session ended. Sign in again to go on.'));
+    server.ended = false;
+    await tester.tap(find.text('Continue'));
+    await waitFor(tester, () => find.byType(SignInScreen).evaluate().isNotEmpty);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    await waitFor(tester, () => core.draft('town', '')?.text == 'Not lost');
     core.dispose();
   });
 

@@ -535,6 +535,7 @@ class MattyCore extends ChangeNotifier {
   void _apply(CoreEvent event) {
     switch (event) {
       case CoreEvent_SignedOut():
+        if (event.expired) leaving.add(null);
         _forget();
         _leaving = false;
         if (event.expired) accounts.current?.expired = true;

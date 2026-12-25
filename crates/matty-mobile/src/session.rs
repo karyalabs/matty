@@ -316,7 +316,11 @@ fn open(
                 let ended = draw(&session, &changes, &mut emit);
                 let leaving = session.leaving.load(Ordering::Relaxed);
                 let expired = ended == Some(true) && !leaving;
-                if ended.is_some() {
+                if expired {
+                    // It still takes the drafts being written, until another
+                    // opens.
+                    changes.close();
+                } else if ended.is_some() {
                     end(&session);
                 }
                 // What an expired session leaves is there again after signing
