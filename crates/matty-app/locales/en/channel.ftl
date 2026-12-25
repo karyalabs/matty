@@ -836,6 +836,7 @@ why-level-none = Desktop notifications are off, for this channel or for you.
 why-thread-quiet = Replies notify only when they mention you or are in a thread you follow with thread notifications on.
 why-not-mentioned = Notifications here are for mentions only, and this didn’t mention you.
 why-forced = Its author made it notify everyone, even through mute and Do not disturb.
+why-urgent = It came through Do not disturb or quiet hours because it has one of your urgent words.
 why-direct = It was a direct message.
 why-mentioned = It mentioned you, @channel or one of your keywords.
 why-followed-thread = It was a reply in a thread you follow.

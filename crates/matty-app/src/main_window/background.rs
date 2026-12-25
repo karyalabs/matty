@@ -258,6 +258,7 @@ impl MainWindow {
             dnd_allowed: names_in(preferences, DndAllow::CATEGORY)
                 .into_iter()
                 .collect(),
+            urgent_words: settings::get(cx).urgent_words.clone(),
             show_preview: super::shows_text(cx),
             quiet_bots: settings::get(cx).quiet_bots,
             keywords_ignored: settings::get(cx).keywords_ignored.clone(),

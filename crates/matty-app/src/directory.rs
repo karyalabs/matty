@@ -2546,8 +2546,9 @@ pub enum InviteLink {
 
 /// Reads a pasted invite link, such as
 /// `https://chat.example.com/signup_user_complete/?id=…`, against the
-/// shown server's address. A bare invite id is taken as it is.
-pub fn invite_link(text: &str, server: &str) -> InviteLink {
+/// shown server's address and its `SiteURL`, which it makes such links with.
+/// A bare invite id is taken as it is.
+pub fn invite_link(text: &str, server: &str, site_url: Option<&str>) -> InviteLink {
     let text = text.trim();
     let bare = |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric());
     if bare(text) {
@@ -2568,11 +2569,14 @@ pub fn invite_link(text: &str, server: &str) -> InviteLink {
                 .map_or(host.clone(), |port| format!("{host}:{port}")),
         )
     };
-    let server = url::Url::parse(server).ok().as_ref().and_then(place);
     let host = place(&link).unwrap_or_default();
-    match server {
-        Some(server) if !host.eq_ignore_ascii_case(&server) => InviteLink::OtherServer(host),
-        _ => InviteLink::Invite(id.into_owned()),
+    let of = |address: &str| url::Url::parse(address).ok().as_ref().and_then(place);
+    let is_link = |address: String| address.eq_ignore_ascii_case(&host);
+    let is_here = of(server).is_none_or(is_link) || site_url.and_then(of).is_some_and(is_link);
+    if is_here {
+        InviteLink::Invite(id.into_owned())
+    } else {
+        InviteLink::OtherServer(host)
     }
 }
 
@@ -2583,6 +2587,7 @@ pub struct JoinTeamView {
     teams: JoinableTeams,
     server_name: SharedString,
     server_url: SharedString,
+    site_url: Option<SharedString>,
     search: Entity<InputState>,
     invite: Entity<InputState>,
     /// Why the pasted link cannot join, until it changes.
@@ -2623,6 +2628,7 @@ impl JoinTeamView {
             teams: JoinableTeams::Loading,
             server_name: SharedString::default(),
             server_url: SharedString::default(),
+            site_url: None,
             search,
             invite,
             invite_error: None,
@@ -2654,11 +2660,13 @@ impl JoinTeamView {
         &mut self,
         server_name: impl Into<SharedString>,
         server_url: impl Into<SharedString>,
+        site_url: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.server_name = server_name.into();
         self.server_url = server_url.into();
+        self.site_url = site_url;
         self.teams = JoinableTeams::Loading;
         self.invite_error = None;
         self.search.set_text("", window, cx);
@@ -2695,7 +2703,8 @@ impl JoinTeamView {
         if text.trim().is_empty() {
             return;
         }
-        self.invite_error = Some(match invite_link(&text, &self.server_url) {
+        let site_url = self.site_url.as_deref();
+        self.invite_error = Some(match invite_link(&text, &self.server_url, site_url) {
             InviteLink::Invite(id) => {
                 self.handle.close(window, cx);
                 return cx.emit(JoinTeamEvent::Invite(id.into()));
@@ -3050,27 +3059,29 @@ mod tests {
         assert_eq!(
             invite_link(
                 "https://chat.example.com/signup_user_complete/?id=abc123XYZ",
-                server
+                server,
+                None
             ),
             InviteLink::Invite("abc123XYZ".into())
         );
         assert_eq!(
-            invite_link("  abc123  ", server),
+            invite_link("  abc123  ", server, None),
             InviteLink::Invite("abc123".into()),
             "a bare invite id works too"
         );
         assert_eq!(
             invite_link(
                 "https://other.example.org/signup_user_complete/?id=abc",
-                server
+                server,
+                None
             ),
             InviteLink::OtherServer("other.example.org".into())
         );
         assert_eq!(
-            invite_link("https://chat.example.com/town-square", server),
+            invite_link("https://chat.example.com/town-square", server, None),
             InviteLink::Invalid
         );
-        assert_eq!(invite_link("not a link", server), InviteLink::Invalid);
+        assert_eq!(invite_link("not a link", server, None), InviteLink::Invalid);
     }
 
     #[test]
@@ -3167,21 +3178,21 @@ mod tests {
         let id = |host: &str| format!("{host}/signup_user_complete/?id=abc123");
         let here = "https://chat.example.com:8443";
         assert_eq!(
-            invite_link(&id("https://chat.example.com:9443"), here),
+            invite_link(&id("https://chat.example.com:9443"), here, None),
             InviteLink::OtherServer("chat.example.com:9443".into())
         );
         assert_eq!(
-            invite_link(&id("https://chat.example.com"), here),
+            invite_link(&id("https://chat.example.com"), here, None),
             InviteLink::OtherServer("chat.example.com".into())
         );
         assert_eq!(
-            invite_link(&id(here), here),
+            invite_link(&id(here), here, None),
             InviteLink::Invite("abc123".into())
         );
         // The usual port, written out or not, and with or without https.
         for link in ["https://chat.example.com:443", "http://chat.example.com"] {
             assert_eq!(
-                invite_link(&id(link), "https://chat.example.com"),
+                invite_link(&id(link), "https://chat.example.com", None),
                 InviteLink::Invite("abc123".into())
             );
         }

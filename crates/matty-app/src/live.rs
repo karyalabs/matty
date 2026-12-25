@@ -219,6 +219,8 @@ pub struct Live {
     asked_team_roles: bool,
     /// The server's name, for the terms of service.
     site_name: SharedString,
+    /// The server's `SiteURL`, for the invite links made with it.
+    site_url: Option<SharedString>,
     /// The license shows channel banners.
     channel_banners: bool,
     /// Images from outside the server, in cards and inline, shared with
@@ -236,6 +238,10 @@ pub struct Live {
     channel_names: ChannelNames,
     /// Which windows hold each channel and thread open (#222).
     views: popout::OpenViews,
+    /// The server ids of tray files that are up, by the tray's id. Every
+    /// window shares it: a draft can show in one that didn't upload its
+    /// files.
+    uploaded: Rc<RefCell<HashMap<String, String>>>,
     /// What this window has open.
     view: View,
 }
@@ -346,8 +352,7 @@ struct View {
     /// The saved, pinned or mentions listing on screen and its posts once
     /// they come (#130–#132).
     listing: Option<(Listing, Option<Arc<[ServerPost]>>)>,
-    /// The composer's files, by the tray's id: where each goes and its
-    /// server id once up.
+    /// The files this view's composers added, by the tray's id.
     uploads: HashMap<String, UploadJob>,
     copying: HashSet<String>,
     /// The open channel's bookmarks and App bindings, and this view's App
@@ -368,7 +373,6 @@ pub struct UploadJob {
     pub channel_id: String,
     pub name: String,
     pub source: UploadSource,
-    file_id: Option<String>,
     /// Waiting on this computer for the connection (#194): it goes with
     /// its post through the outbox, or uploads once back online.
     queued: Option<PathBuf>,
@@ -384,7 +388,6 @@ impl UploadJob {
             channel_id: channel_id.into(),
             name: name.into(),
             source,
-            file_id: None,
             queued: None,
         }
     }
@@ -1390,6 +1393,7 @@ impl Live {
                 team_roles: None,
                 asked_team_roles: false,
                 site_name: SharedString::default(),
+                site_url: None,
                 channel_banners: false,
                 remote_images,
                 full_images: HashMap::new(),
@@ -1400,6 +1404,7 @@ impl Live {
                 channel_names: ChannelNames::default(),
                 my_groups: Vec::new(),
                 views: popout::OpenViews::default(),
+                uploaded: Rc::default(),
                 view: View::default(),
             },
             changes,
@@ -1516,36 +1521,29 @@ impl Live {
 
     /// The server ids of tray files that are up, for a draft (#114).
     pub fn file_ids(&self, ids: &[SharedString]) -> Vec<String> {
+        let uploaded = self.uploaded.borrow();
         ids.iter()
-            .filter_map(|id| self.view.uploads.get(id.as_ref())?.file_id.clone())
+            .filter_map(|id| uploaded.get(id.as_ref()).cloned())
             .collect()
     }
 
     /// A file a stored draft carries, as a finished tray upload whose id is
     /// its file id, so a send or a later save finds it again.
-    pub fn draft_upload(&mut self, channel_id: &str, file_id: &str) -> Upload {
+    pub fn draft_upload(&self, file_id: &str) -> Upload {
+        let mut uploaded = self.uploaded.borrow_mut();
         let name = self
             .view
             .uploads
-            .values()
-            .find(|job| job.file_id.as_deref() == Some(file_id))
-            .map(|job| job.name.clone())
+            .iter()
+            .find(|(id, _)| uploaded.get(*id).is_some_and(|up| up == file_id))
+            .map(|(_, job)| job.name.clone())
             .or_else(|| self.file_name(file_id))
             .unwrap_or_else(|| "Attachment".to_owned());
         let source = match self.thumbnails.get(file_id) {
             Some(image) => UploadSource::Image(image.clone()),
             None => UploadSource::Path(PathBuf::new()),
         };
-        self.view
-            .uploads
-            .entry(file_id.to_owned())
-            .or_insert(UploadJob {
-                channel_id: channel_id.to_owned(),
-                name: name.clone(),
-                source: source.clone(),
-                file_id: Some(file_id.to_owned()),
-                queued: None,
-            });
+        uploaded.insert(file_id.to_owned(), file_id.to_owned());
         Upload {
             id: file_id.to_owned().into(),
             name: name.into(),
@@ -1573,11 +1571,11 @@ impl Live {
 
     /// Scheduling needs server file IDs. A regular post can also queue local files.
     pub(crate) fn can_take_files(&self, ids: &[SharedString], scheduling: bool) -> bool {
+        let uploaded = self.uploaded.borrow();
         ids.iter().all(|id| {
-            self.view
-                .uploads
-                .get(id.as_ref())
-                .is_some_and(|job| job.file_id.is_some() || (!scheduling && job.queued.is_some()))
+            let job = self.view.uploads.get(id.as_ref());
+            uploaded.contains_key(id.as_ref())
+                || (!scheduling && job.is_some_and(|job| job.queued.is_some()))
         })
     }
 
@@ -1587,14 +1585,13 @@ impl Live {
     pub fn take_files(&mut self, ids: &[SharedString]) -> (Vec<String>, Vec<PathBuf>) {
         let mut file_ids = Vec::new();
         let mut local = Vec::new();
-        for job in ids
-            .iter()
-            .filter_map(|id| self.view.uploads.remove(id.as_ref()))
-        {
-            match (job.file_id, job.queued) {
-                (Some(file_id), _) => file_ids.push(file_id),
-                (None, Some(path)) => local.push(path),
-                (None, None) => {}
+        let uploaded = self.uploaded.borrow();
+        for id in ids {
+            let job = self.view.uploads.remove(id.as_ref());
+            if let Some(file_id) = uploaded.get(id.as_ref()) {
+                file_ids.push(file_id.clone());
+            } else if let Some(path) = job.and_then(|job| job.queued) {
+                local.push(path);
             }
         }
         (file_ids, local)
@@ -4891,11 +4888,13 @@ impl Live {
                 update.avatars = self.remote_images.missing(url);
             }
             ChangeSet::Upload { upload_id, state } => {
-                if let Some(job) = self.view.uploads.get_mut(upload_id) {
+                if self.view.uploads.contains_key(upload_id) {
                     let status = match state {
                         UploadState::Sending(fraction) => AttachmentStatus::Uploading(*fraction),
                         UploadState::Done { file_id } => {
-                            job.file_id = Some(file_id.clone());
+                            self.uploaded
+                                .borrow_mut()
+                                .insert(upload_id.clone(), file_id.clone());
                             AttachmentStatus::Ready
                         }
                         UploadState::Failed(error) => {
@@ -5680,6 +5679,7 @@ impl Live {
                     .clone()
                     .unwrap_or_else(|| "Mattermost".to_owned())
                     .into();
+                self.site_url = capabilities.site_url.clone().map(Into::into);
                 // The official client checks on every start; so does this,
                 // and again whenever the config comes back.
                 if let Some(re_acceptance_days) = capabilities.custom_terms {
@@ -5929,6 +5929,11 @@ impl Live {
     /// The server's address without a slash at its end.
     fn server_url(&self) -> &str {
         self.server.trim_end_matches('/')
+    }
+
+    /// The address the admin set, which may not be the one signed in to.
+    pub fn site_url(&self) -> Option<SharedString> {
+        self.site_url.clone()
     }
 
     /// The link to a channel, as the webapp's "Copy Link" gives it (#754):
@@ -10370,7 +10375,7 @@ pub(crate) mod tests {
         assert_eq!(key, crate::composer_draft::DraftKey::thread("c1", "r1"));
         assert_eq!(stored.unwrap().message, "later");
         // Its file comes back as a finished upload a send can carry.
-        let upload = live.draft_upload("c1", "f1");
+        let upload = live.draft_upload("f1");
         assert!(upload.is_ready());
         assert_eq!(live.file_ids(std::slice::from_ref(&upload.id)), ["f1"]);
         assert_eq!(live.take_files(&[upload.id]).0, ["f1"]);

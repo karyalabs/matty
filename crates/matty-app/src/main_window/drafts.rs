@@ -73,7 +73,7 @@ impl MainWindow {
             None if current.is_none() => return,
             None => Kept::default(),
             Some(draft) => {
-                let Some(live) = self.live.as_mut() else {
+                let Some(live) = self.live.as_ref() else {
                     return;
                 };
                 let current = current.unwrap_or_default();
@@ -96,7 +96,7 @@ impl MainWindow {
                                     .is_some_and(|id| id == file_id)
                             })
                             .cloned()
-                            .unwrap_or_else(|| live.draft_upload(&draft.channel_id, file_id))
+                            .unwrap_or_else(|| live.draft_upload(file_id))
                     })
                     .collect();
                 Kept {
