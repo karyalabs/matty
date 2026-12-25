@@ -82,7 +82,7 @@ class _BrowseScreenState extends State<BrowseScreen> with Waits {
             '${row.channel.name} ${row.channel.purpose}'.toLowerCase().contains(_filter))
           row,
     ];
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Browse channels'),
@@ -247,7 +247,7 @@ class _CreateChannelScreenState extends State<CreateChannelScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
       title: const Text('Create channel'),
@@ -361,7 +361,7 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
         }),
       ),
     ];
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Details'),
@@ -584,7 +584,7 @@ class _EditChannelScreenState extends State<EditChannelScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
       title: const Text('Edit channel'),
@@ -654,7 +654,7 @@ class _MembersScreenState extends State<MembersScreen> with Waits {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
       title: const Text('Members'),
@@ -711,7 +711,7 @@ class _AddPeopleScreenState extends State<AddPeopleScreen> with Waits {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
       title: const Text('Add people'),

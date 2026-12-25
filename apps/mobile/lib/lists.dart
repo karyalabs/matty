@@ -19,7 +19,7 @@ class const ThreadsScreen({super.key}) extends StatelessWidget {
   Widget build(BuildContext context) {
     final core = Core.of(context);
     final rows = core.activity.where((row) => row.inThread).toList();
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Threads'), bottom: const BarLine()),
       body: rows.isEmpty
           ? const EmptyNote('Threads you follow will be listed here.')
@@ -40,7 +40,7 @@ Future<void> openSaved(BuildContext context) async {
 /// Messages the user saved. [openSaved] opens it.
 class const SavedScreen({super.key}) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(titleSpacing: 0, title: const Text('Saved'), bottom: const BarLine()),
     body: switch (Core.of(context).saved) {
       null => const Center(child: CircularProgressIndicator.adaptive()),
@@ -67,7 +67,7 @@ Future<void> openPinned(BuildContext context, ChannelRow channel) async {
 /// Messages pinned in a channel. [openPinned] opens it.
 class const PinnedScreen(final ChannelRow channel, {super.key}) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(titleSpacing: 0, title: const Text('Pinned messages'), bottom: const BarLine()),
     body: switch (Core.of(context).pinned[channel.id]) {
       null => const Center(child: CircularProgressIndicator.adaptive()),
@@ -106,7 +106,7 @@ class _FilesScreenState extends State<FilesScreen> {
   Widget build(BuildContext context) {
     final files = Core.of(context).files[widget.channel.id];
     final shown = [...?files?.where((file) => file.name.toLowerCase().contains(_filter))];
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Files')),
       body: Column(
         children: [
@@ -199,7 +199,7 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final found = Core.of(context).found;
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Search')),
       body: Column(
         children: [
@@ -314,7 +314,7 @@ class const DraftsScreen({super.key}) extends StatelessWidget {
     final rows = Core.of(context).drafts;
     final text = TextTheme.of(context);
     final quiet = text.bodySmall!.copyWith(color: ColorScheme.of(context).onSurfaceVariant);
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Drafts'), bottom: const BarLine()),
       body: rows.isEmpty
           ? const EmptyNote('Messages you start and don’t send will be listed here.')
@@ -464,7 +464,7 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
   @override
   Widget build(BuildContext context) {
     final people = Core.of(context).people.where((person) => person.matches(_filter)).toList();
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('New message')),
       body: Column(
         children: [

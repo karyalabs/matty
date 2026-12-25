@@ -60,7 +60,7 @@ class _FlagScreenState extends State<FlagScreen> {
   Widget build(BuildContext context) {
     final text = TextTheme.of(context);
     final post = widget.post;
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Quarantine for Review', overflow: .ellipsis),

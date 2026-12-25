@@ -209,7 +209,7 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
       title: const Text('Bookmarks'),
@@ -339,7 +339,7 @@ class _BookmarkScreenState extends State<BookmarkScreen> {
   @override
   Widget build(BuildContext context) {
     final (emojiName, emoji) = _emoji;
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: Text(widget.bookmark == null ? 'Add bookmark' : 'Edit bookmark'),

@@ -446,6 +446,17 @@ class const SettingRow(
   }
 }
 
+/// A screen with its bar. On its side, a phone has its camera in the way of
+/// what is at the edge, so the screen stays clear of it, as its bar does.
+class const Screen({super.key, final PreferredSizeWidget? appBar, final Widget? body})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: appBar,
+    body: SafeArea(top: false, bottom: false, child: body ?? const SizedBox()),
+  );
+}
+
 /// The line under a screen's title.
 class const BarLine({super.key}) extends StatelessWidget implements PreferredSizeWidget {
   @override

@@ -411,7 +411,7 @@ class _ConversationState extends State<Conversation> {
     final deleted = _isThread && _shown && posts.isEmpty;
     final writes = !archived && (about?.canPost ?? true) && !deleted;
     final center = _center == null ? -1 : posts.indexWhere((post) => post.id == _center);
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: Column(

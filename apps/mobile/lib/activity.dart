@@ -54,7 +54,7 @@ class _ActivityTabState extends State<ActivityTab> {
     final threads = core.me?.display.threads ?? true;
     final filter = threads ? _filter : _Filter.mentions;
     final rows = core.activity.where(filter.shows).toList();
-    return Scaffold(
+    return Screen(
       appBar: AppBar(title: Text('Activity', style: text.headlineMedium)),
       body: Column(
         children: [

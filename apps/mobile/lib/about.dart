@@ -41,7 +41,7 @@ class const AboutScreen({super.key}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final server = Core.of(context).me?.serverVersion ?? '';
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('About Matty'), bottom: const BarLine()),
       body: ListView(
         padding: const .symmetric(vertical: 8),

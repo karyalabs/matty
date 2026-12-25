@@ -70,7 +70,7 @@ class _ForwardPlaceScreenState extends State<ForwardPlaceScreen> {
         : Core.of(context).people
               .where((person) => !known.contains(person.id) && person.matches(_filter))
               .toList();
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Forward to')),
       body: Column(
         children: [
@@ -170,7 +170,7 @@ class _ForwardScreenState extends State<ForwardScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(
       titleSpacing: 0,
       title: Text('Forward to ${widget.name}', overflow: .ellipsis),
