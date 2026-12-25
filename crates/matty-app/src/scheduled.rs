@@ -188,13 +188,14 @@ pub(crate) fn when(
     } else if Some(at.date()) == today.tomorrow().ok() {
         ("tomorrow", String::new())
     } else {
-        ("other", clock::long_date(at.date(), true, false))
+        let other_year = at.year() != now.year();
+        ("other", clock::long_date(at.date(), true, other_year))
     };
     Some((day, date, time))
 }
 
 /// How a scheduled time reads: "Today at 14:30", "Tomorrow at 09:00" or
-/// "Friday, November 6 at 14:30".
+/// "Friday, November 6 at 14:30", with the year when it is another one.
 pub fn when_label(at_ms: i64, now: &Zoned, clock: ClockFormat) -> SharedString {
     when(at_ms, now, clock)
         .map(|(day, date, time)| t!("schedule-when", day = day, date = date, time = time))
@@ -1048,6 +1049,10 @@ mod tests {
         assert_eq!(
             when_label(at("2026-11-09T09:00:00+00:00[UTC]"), &now, clock),
             "Monday, November 9 at 09:00"
+        );
+        assert_eq!(
+            when_label(at("2024-11-06T14:30:00+00:00[UTC]"), &now, clock),
+            "Wednesday, November 6, 2024 at 14:30"
         );
         assert_eq!(
             send_label(at("2026-11-05T09:00:00+00:00[UTC]"), &now, clock),

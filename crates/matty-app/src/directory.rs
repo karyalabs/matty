@@ -132,8 +132,10 @@ fn last_opened(at: i64, now: &jiff::Zoned) -> SharedString {
     else {
         return t!("browse-never-opened");
     };
-    let date = crate::clock::long_date(then.date(), false, then.year() != now.year());
-    t!("browse-last-opened", date = date)
+    t!(
+        "browse-last-opened",
+        date = crate::clock::long_date(then.date(), false, then.year() != now.year())
+    )
 }
 
 /// Which channels Browse lists, as the official client's channel type
@@ -292,7 +294,10 @@ impl BrowseView {
 
     pub fn set_channels(&mut self, channels: Vec<DirectoryChannel>, cx: &mut Context<Self>) {
         self.channels = channels;
-        self.ticked = self.ticked_shown(cx);
+        // Ticks a search hides stay.
+        let now = crate::clock::now().timestamp().as_millisecond();
+        let listed = |id: &SharedString| self.channels.iter().any(|c| c.id == *id && stale(c, now));
+        self.ticked.retain(listed);
         cx.notify();
     }
 
@@ -415,23 +420,25 @@ impl BrowseView {
             (false, true) => LucideIcon::Lock,
             (false, false) => LucideIcon::Hash,
         };
-        let button =
-            if joined {
-                outline_sm(id!("browse.{id}.view"), t!("browse-view"))
-                    .w(theme.space(16.))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_channel(button_id.clone(), window, cx)
-                    }))
-            } else {
-                Button::new(id!("browse.{id}.join"))
-                    .variant(ButtonVariant::Default)
-                    .size(ButtonSize::Sm)
-                    .label(t!("browse-join"))
-                    .w(theme.space(16.))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.join(button_id.clone(), window, cx)
-                    }))
-            };
+        let button = if joined {
+            outline_sm(id!("browse.{id}.view"), t!("browse-view"))
+                .w(theme.space(16.))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    // The row's own click does the same.
+                    cx.stop_propagation();
+                    this.open_channel(button_id.clone(), window, cx)
+                }))
+        } else {
+            Button::new(id!("browse.{id}.join"))
+                .variant(ButtonVariant::Default)
+                .size(ButtonSize::Sm)
+                .label(t!("browse-join"))
+                .w(theme.space(16.))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.join(button_id.clone(), window, cx)
+                }))
+        };
         style::row(&theme, 3.)
             .id(id!("browse.{id}"))
             .role(gpui_kit::Role::Button)
@@ -565,7 +572,7 @@ impl BrowseView {
                 cx.notify();
             })
         };
-        let (text, other, leave) = if self.confirm_leave {
+        let (text, other, leave) = if self.confirm_leave && !none {
             (
                 div()
                     .fill_w()
@@ -664,8 +671,10 @@ fn kept_list<K: Default>() -> KeptList<K> {
     (K::default(), list).into()
 }
 
-/// Whether a search for `query` (lowercased) finds `person`.
+/// Whether a search for `query` (lowercased) finds `person`, by name or by
+/// `@username`.
 fn finds_person(query: &str, person: &UserProfile) -> bool {
+    let query = query.trim_start_matches('@');
     person.display_name.to_lowercase().contains(query)
         || person.username.to_lowercase().contains(query)
 }
@@ -1269,7 +1278,9 @@ impl EventEmitter<DirectoryEvent> for CreateChannelView {}
 
 impl CreateChannelView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. design-reviews"));
+        let name = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("create-channel-name-placeholder"))
+        });
         let purpose = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!("create-channel-purpose-placeholder"))
         });
@@ -1883,7 +1894,11 @@ impl AddMembersView {
         self.profiles = profiles.unwrap_or_default();
         self.selected.clear();
         self.group_pending = None;
-        self.search.set_text("", window, cx);
+        self.search.update(cx, |search, cx| {
+            search.set_value("", window, cx);
+            // Inviting guests searched for channels.
+            search.set_placeholder(t!("directory-search-people"), window, cx);
+        });
         self.handle.open(window, cx);
         self.focus_search = true;
         cx.notify();
@@ -2521,12 +2536,18 @@ pub fn invite_link(text: &str, server: &str) -> InviteLink {
     let Some((_, id)) = id.filter(|(_, id)| bare(id)) else {
         return InviteLink::Invalid;
     };
-    let host = link.host_str().unwrap_or_default();
-    let server = url::Url::parse(server).ok();
-    match server.as_ref().and_then(url::Url::host_str) {
-        Some(server) if !host.eq_ignore_ascii_case(server) => {
-            InviteLink::OtherServer(host.to_owned())
-        }
+    // The host, and the port when it isn't the scheme's usual one.
+    let place = |url: &url::Url| {
+        let host = url.host_str()?.to_owned();
+        Some(
+            url.port()
+                .map_or(host.clone(), |port| format!("{host}:{port}")),
+        )
+    };
+    let server = url::Url::parse(server).ok().as_ref().and_then(place);
+    let host = place(&link).unwrap_or_default();
+    match server {
+        Some(server) if !host.eq_ignore_ascii_case(&server) => InviteLink::OtherServer(host),
         _ => InviteLink::Invite(id.into_owned()),
     }
 }
@@ -3026,5 +3047,119 @@ mod tests {
             InviteLink::Invalid
         );
         assert_eq!(invite_link("not a link", server), InviteLink::Invalid);
+    }
+
+    #[test]
+    fn a_person_is_found_with_or_without_the_at_sign() {
+        let ada = crate::profile::UserProfile {
+            username: "ada".into(),
+            display_name: "Ada Lovelace".into(),
+            ..Default::default()
+        };
+        assert!(super::finds_person("ada", &ada));
+        assert!(super::finds_person("@ada", &ada));
+        assert!(!super::finds_person("@grace", &ada));
+    }
+
+    fn browse(
+        channels: Vec<super::DirectoryChannel>,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (
+        gpui_kit::Entity<super::BrowseView>,
+        &mut gpui_kit::VisualTestContext,
+    ) {
+        cx.update(crate::init_for_tests);
+        let (view, cx) =
+            cx.add_window_view(|window, cx| super::BrowseView::new("Team", window, cx));
+        view.update(cx, |view, cx| view.set_channels(channels, cx));
+        (view, cx)
+    }
+
+    fn unopened(id: &'static str) -> super::DirectoryChannel {
+        super::DirectoryChannel {
+            id: id.into(),
+            name: id.into(),
+            handle: id.into(),
+            joined: true,
+            last_viewed_at: Some(1),
+            ..Default::default()
+        }
+    }
+
+    /// What is ticked stays ticked when the list refreshes under a search
+    /// that hides it.
+    #[gpui_kit::test]
+    fn a_refresh_keeps_the_ticks_a_search_hides(cx: &mut gpui_kit::TestAppContext) {
+        use crate::fields::TextEntity as _;
+        let channels = || vec![unopened("art"), unopened("books")];
+        let (view, cx) = browse(channels(), cx);
+        view.update_in(cx, |view, window, cx| {
+            view.tick("art".into(), true, cx);
+            view.search.set_text("books", window, cx);
+            view.set_channels(channels(), cx);
+            assert!(view.ticked_shown(cx).is_empty());
+            view.search.set_text("", window, cx);
+            assert_eq!(view.ticked_shown(cx), ["art"]);
+            // One that is gone is not kept.
+            view.set_channels(vec![unopened("books")], cx);
+            assert!(view.ticked.is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn join_and_view_act_once(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        let new = super::DirectoryChannel {
+            joined: false,
+            ..unopened("art")
+        };
+        let (view, cx) = browse(vec![new], cx);
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(0));
+        cx.update(|_, cx| {
+            let asked = asked.clone();
+            cx.subscribe(&view, move |_, _: &super::DirectoryEvent, _| {
+                *asked.borrow_mut() += 1;
+            })
+            .detach();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let button = cx.update(|window, _| {
+            window
+                .elements()
+                .into_iter()
+                .find(|control| control.label() == Some("Join"))
+                .expect("a Join button")
+                .bounds()
+        });
+        cx.simulate_click(button.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(*asked.borrow(), 1);
+    }
+
+    #[test]
+    fn an_invite_link_on_another_port_is_for_another_server() {
+        use super::{InviteLink, invite_link};
+        let id = |host: &str| format!("{host}/signup_user_complete/?id=abc123");
+        let here = "https://chat.example.com:8443";
+        assert_eq!(
+            invite_link(&id("https://chat.example.com:9443"), here),
+            InviteLink::OtherServer("chat.example.com:9443".into())
+        );
+        assert_eq!(
+            invite_link(&id("https://chat.example.com"), here),
+            InviteLink::OtherServer("chat.example.com".into())
+        );
+        assert_eq!(
+            invite_link(&id(here), here),
+            InviteLink::Invite("abc123".into())
+        );
+        // The usual port, written out or not, and with or without https.
+        for link in ["https://chat.example.com:443", "http://chat.example.com"] {
+            assert_eq!(
+                invite_link(&id(link), "https://chat.example.com"),
+                InviteLink::Invite("abc123".into())
+            );
+        }
     }
 }

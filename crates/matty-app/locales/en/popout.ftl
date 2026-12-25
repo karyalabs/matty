@@ -60,8 +60,14 @@ notice-thread-emails = { $count ->
     [one] Copied 1 e-mail address.
    *[other] Copied { $count } e-mail addresses.
 }
-notice-thread-emails-some = Copied { $count } e-mail addresses; { $hidden } hidden by the server.
-notice-thread-emails-loaded = Copied { $count } e-mail addresses from the loaded replies.
+notice-thread-emails-some = { $count ->
+    [one] Copied 1 e-mail address; { $hidden } hidden by the server.
+   *[other] Copied { $count } e-mail addresses; { $hidden } hidden by the server.
+}
+notice-thread-emails-loaded = { $count ->
+    [one] Copied 1 e-mail address from the loaded replies.
+   *[other] Copied { $count } e-mail addresses from the loaded replies.
+}
 notice-thread-emails-none = No e-mail addresses to copy in this thread.
 notice-mention-cut = Mentioned the first 20 people. Add others by hand.
 notice-mention-list-cut = The list keeps the first 50 people.
@@ -88,9 +94,6 @@ notice-reminder-at = { $day ->
     [tomorrow] Reminder set for tomorrow at { $time }
    *[other] Reminder set for { $date } at { $time }
 }
-# The system has no file picker to show, as on a Linux desktop without a
-# file chooser portal.
-notice-no-file-picker = Your system couldn't open its file picker.
 # The notice after scheduling a message.
 notice-scheduled-at = { $day ->
     [today] Message scheduled for today at { $time }
@@ -123,3 +126,5 @@ popout-on-server = { $title } · { $server }
 popout-other-server = Show { $server } in the main window first, then try again.
 # Text could not be held, scheduled on this computer or set aside.
 notice-text-not-kept = Couldn't keep your message for later. It's back in the message box.
+# So many messages wait on this computer already that one more has no room.
+notice-too-many-held = { $max } messages are already waiting to be sent. Yours is back in the message box.
