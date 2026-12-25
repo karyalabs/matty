@@ -96,6 +96,7 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<bool> crateApiActionsAddBookmarkFile({
+    required String account,
     required String channelId,
     required String path,
     required String fileName,
@@ -436,6 +437,7 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<void> crateApiActionsSaveDraft({
+    required String account,
     required String channelId,
     required String rootId,
     required String text,
@@ -564,6 +566,7 @@ abstract class RustLibApi extends BaseApi {
   void crateApiAccountUnwatchAccount({required String key});
 
   Future<bool> crateApiActionsUpload({
+    required String account,
     required String id,
     required String channelId,
     required String path,
@@ -646,6 +649,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<bool> crateApiActionsAddBookmarkFile({
+    required String account,
     required String channelId,
     required String path,
     required String fileName,
@@ -656,6 +660,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(account, serializer);
           sse_encode_String(channelId, serializer);
           sse_encode_String(path, serializer);
           sse_encode_String(fileName, serializer);
@@ -673,7 +678,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiActionsAddBookmarkFileConstMeta,
-        argValues: [channelId, path, fileName, name, emoji],
+        argValues: [account, channelId, path, fileName, name, emoji],
         apiImpl: this,
       ),
     );
@@ -682,7 +687,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiActionsAddBookmarkFileConstMeta =>
       const TaskConstMeta(
         debugName: "add_bookmark_file",
-        argNames: ["channelId", "path", "fileName", "name", "emoji"],
+        argNames: ["account", "channelId", "path", "fileName", "name", "emoji"],
       );
 
   @override
@@ -3743,6 +3748,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<void> crateApiActionsSaveDraft({
+    required String account,
     required String channelId,
     required String rootId,
     required String text,
@@ -3752,6 +3758,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(account, serializer);
           sse_encode_String(channelId, serializer);
           sse_encode_String(rootId, serializer);
           sse_encode_String(text, serializer);
@@ -3768,7 +3775,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiActionsSaveDraftConstMeta,
-        argValues: [channelId, rootId, text, fileIds],
+        argValues: [account, channelId, rootId, text, fileIds],
         apiImpl: this,
       ),
     );
@@ -3776,7 +3783,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiActionsSaveDraftConstMeta => const TaskConstMeta(
     debugName: "save_draft",
-    argNames: ["channelId", "rootId", "text", "fileIds"],
+    argNames: ["account", "channelId", "rootId", "text", "fileIds"],
   );
 
   @override
@@ -4697,6 +4704,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<bool> crateApiActionsUpload({
+    required String account,
     required String id,
     required String channelId,
     required String path,
@@ -4708,6 +4716,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(account, serializer);
           sse_encode_String(id, serializer);
           sse_encode_String(channelId, serializer);
           sse_encode_String(path, serializer);
@@ -4726,7 +4735,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiActionsUploadConstMeta,
-        argValues: [id, channelId, path, name, width, height],
+        argValues: [account, id, channelId, path, name, width, height],
         apiImpl: this,
       ),
     );
@@ -4734,7 +4743,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiActionsUploadConstMeta => const TaskConstMeta(
     debugName: "upload",
-    argNames: ["id", "channelId", "path", "name", "width", "height"],
+    argNames: ["account", "id", "channelId", "path", "name", "width", "height"],
   );
 
   @override

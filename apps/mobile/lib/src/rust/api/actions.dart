@@ -180,14 +180,17 @@ Future<void> saveBookmark({
 );
 
 /// Uploads the file at `path` and adds it to a channel's bookmarks. False when
-/// the phone cannot read it.
+/// the phone cannot read it, or when the open account is not the one with the
+/// key `account`.
 Future<bool> addBookmarkFile({
+  required String account,
   required String channelId,
   required String path,
   required String fileName,
   required String name,
   required String emoji,
 }) => RustLib.instance.api.crateApiActionsAddBookmarkFile(
+  account: account,
   channelId: channelId,
   path: path,
   fileName: fileName,
@@ -384,13 +387,16 @@ Future<void> followThread({required String rootId, required bool follow}) =>
     );
 
 /// Keeps what the user has written so far, with the ids of the files that go
-/// with it. Without either there is no draft.
+/// with it. Without either there is no draft. Nothing is kept when the open
+/// account is not the one with the key `account`.
 Future<void> saveDraft({
+  required String account,
   required String channelId,
   required String rootId,
   required String text,
   required List<String> fileIds,
 }) => RustLib.instance.api.crateApiActionsSaveDraft(
+  account: account,
   channelId: channelId,
   rootId: rootId,
   text: text,
@@ -448,9 +454,11 @@ Future<void> loadIcon({required String url}) =>
 
 /// Uploads the file at `path` for a message in a channel. How it goes arrives
 /// as `CoreEvent::Upload` with this `id`, which the app makes up. False when
-/// the phone cannot read it. `width` and `height` are a picture's, and 0 for
-/// anything else.
+/// the phone cannot read it, or when the open account is not the one with the
+/// key `account`. `width` and `height` are a picture's, and 0 for anything
+/// else.
 Future<bool> upload({
+  required String account,
   required String id,
   required String channelId,
   required String path,
@@ -458,6 +466,7 @@ Future<bool> upload({
   required int width,
   required int height,
 }) => RustLib.instance.api.crateApiActionsUpload(
+  account: account,
   id: id,
   channelId: channelId,
   path: path,

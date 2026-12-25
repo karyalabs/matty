@@ -180,6 +180,9 @@ was shared over the channel `matty/share`, once someone is signed in.
   `matty://share`, which only tells Matty to look there. What nobody takes in a
   day goes. The sheet offers Matty for at most ten of a kind.
 - The copies stay in `shared/` in the cache until the next start.
+- What is shared is for the server the place was picked on. When another opens
+  meanwhile, it stops and says so. `upload`, `save_draft` and
+  `add_bookmark_file` take the account's key, and refuse when another is open.
 - `admit` in `crates/matty-sync/src/attachments.rs` decides which files fit,
   for the desktop app as well.
 

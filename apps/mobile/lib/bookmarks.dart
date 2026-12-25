@@ -194,6 +194,8 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
   }
 
   Future<void> _add() async {
+    final core = Core.read(context);
+    final workspace = core.workspace;
     final isFile = await pickOne(
       context,
       title: 'Add a bookmark',
@@ -201,7 +203,11 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
     );
     if (isFile == null || !mounted) return;
     final file = isFile ? await pickFile(context) : null;
-    if (isFile && file == null || !mounted) return;
+    if (isFile && file == null) return;
+    if (core.workspace != workspace) {
+      return core.failures.add('Another server was opened. Add it again.');
+    }
+    if (!mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute<void>(builder: (_) => BookmarkScreen(widget.channelId, file: file)),
@@ -292,6 +298,15 @@ class _BookmarkScreenState extends State<BookmarkScreen> {
   };
   BookmarkProblem? _problem;
 
+  /// The workspace this is for. Another can open while the screen closes.
+  late final int _workspace;
+
+  @override
+  void initState() {
+    super.initState();
+    _workspace = Core.read(context).workspace;
+  }
+
   bool get _isFile => widget.file != null || widget.bookmark?.file != null;
 
   @override
@@ -302,6 +317,7 @@ class _BookmarkScreenState extends State<BookmarkScreen> {
   }
 
   Future<void> _save() async {
+    if (Core.read(context).workspace != _workspace) return;
     final problem = rust.bookmarkProblem(name: _name.text, link: _isFile ? null : _link.text);
     if (problem != null) return setState(() => _problem = problem);
     if (widget.file case final file?) {
@@ -309,13 +325,16 @@ class _BookmarkScreenState extends State<BookmarkScreen> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Adding ${file.name}…')));
       Navigator.pop(context);
       final read = await rust.addBookmarkFile(
+        account: core.accounts.open ?? '',
         channelId: widget.channelId,
         path: file.path,
         fileName: file.name,
         name: _name.text,
         emoji: _emoji.$1,
       );
-      if (!read) core.failures.add('Your phone could not read this file.');
+      if (!read && core.workspace == _workspace) {
+        core.failures.add('Your phone could not read this file.');
+      }
       return;
     }
     unawaited(

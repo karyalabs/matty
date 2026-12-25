@@ -950,6 +950,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     ),
   };
 
+  /// What the files here are called.
+  Iterable<String> get fileNames => _files.values.map((file) => file.$1);
+
   /// The name and contents of the file a form sends.
   Future<(String, List<int>)> _sent(HttpRequest request) async {
     final parts = await request.fold(BytesBuilder(), (all, some) => all..add(some));

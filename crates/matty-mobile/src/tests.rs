@@ -500,18 +500,24 @@ fn a_draft_is_kept_until_it_is_emptied() {
             _ => None,
         })
     };
-    actions::save_draft(
-        channel.id.clone(),
-        String::new(),
-        "Half a thou".into(),
-        Vec::new(),
-    );
+    let save = |account: &str, text: &str| {
+        actions::save_draft(
+            account.into(),
+            channel.id.clone(),
+            String::new(),
+            text.into(),
+            Vec::new(),
+        );
+    };
+    save("another", "For another server");
+    save(session::DEMO_KEY, "Half a thou");
     let rows = drafts(1);
     assert_eq!(
         (&rows[0].text[..], &rows[0].channel.id),
         ("Half a thou", &channel.id)
     );
-    actions::save_draft(channel.id, String::new(), String::new(), Vec::new());
+    save("another", "");
+    save(session::DEMO_KEY, "");
     drafts(0);
 }
 

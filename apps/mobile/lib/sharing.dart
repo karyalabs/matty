@@ -141,21 +141,35 @@ class _ShareScreenState extends State<ShareScreen> {
     setState(() => _picked = true);
     final core = Core.read(context);
     final workspace = core.workspace;
+    // What is shared is for the server the place was picked on.
+    bool stays() => core.workspace == workspace;
     final shared = await widget.shared;
-    if (!mounted || core.workspace != workspace) return;
-    final row = await channel(context);
-    if (!mounted || core.workspace != workspace) return;
-    if (row != null) {
-      await openConversation(context, row, replace: true, ready: () => _fill(core, row, shared));
+    final row = mounted && stays() ? await channel(context) : null;
+    if (mounted && stays() && row != null) {
+      await openConversation(
+        context,
+        row,
+        replace: true,
+        ready: () => _fill(core, row, shared, stays),
+      );
     }
-    if (mounted) setState(() => _picked = false);
+    if (!stays()) core.failures.add('Another server was opened. Share it again.');
+    if (!mounted) return;
+    if (stays()) return setState(() => _picked = false);
+    if (ModalRoute.isCurrentOf(context) ?? false) Navigator.pop(context);
   }
 
   /// Puts it in the conversation's box, after what the user had written there.
-  /// Whether they may write there at all.
-  static Future<bool> _fill(MattyCore core, ChannelRow row, Shared shared) async {
+  /// Whether they may write there at all, and the workspace [stays] open.
+  static Future<bool> _fill(
+    MattyCore core,
+    ChannelRow row,
+    Shared shared,
+    bool Function() stays,
+  ) async {
     final id = row.id;
-    await core.until(() => core.about[id] != null, const Duration(seconds: 1));
+    await core.until(() => !stays() || core.about[id] != null, const Duration(seconds: 1));
+    if (!stays()) return false;
     if (!(core.about[id]?.canPost ?? true)) {
       core.failures.add('You cannot write in ${row.name}. Pick another place.');
       return false;
@@ -166,7 +180,11 @@ class _ShareScreenState extends State<ShareScreen> {
       final before = core.draft(id, '')?.text ?? '';
       final text = before.trim().isEmpty ? shared.text : '$before\n${shared.text}';
       core.saveDraft(id, '', text);
-      await core.until(() => core.draft(id, '')?.text == text, const Duration(seconds: 1));
+      await core.until(
+        () => !stays() || core.draft(id, '')?.text == text,
+        const Duration(seconds: 1),
+      );
+      if (!stays()) return false;
     }
     final notes = [
       ?addFiles(core, id, '', shared.files),

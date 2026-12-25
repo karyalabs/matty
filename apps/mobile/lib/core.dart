@@ -822,7 +822,13 @@ class MattyCore extends ChangeNotifier {
     final kept = draft(channelId, rootId);
     final now = text ?? kept?.text ?? '';
     if (now == (kept?.text ?? '') && listEquals(files, _fileIds(kept))) return;
-    rust.saveDraft(channelId: channelId, rootId: rootId, text: now, fileIds: files);
+    rust.saveDraft(
+      account: accounts.open ?? '',
+      channelId: channelId,
+      rootId: rootId,
+      text: now,
+      fileIds: files,
+    );
   }
 
   List<String> _fileIds(DraftRow? draft) => [...?draft?.files.map((file) => file.id)];
@@ -888,6 +894,7 @@ class MattyCore extends ChangeNotifier {
     // Taken off meanwhile, or another account is open.
     if (!_attached.values.any((files) => files.contains(file))) return;
     final read = await rust.upload(
+      account: accounts.open ?? '',
       id: file.id,
       channelId: channelId,
       path: file.path,

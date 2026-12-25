@@ -384,6 +384,7 @@ async fn a_real_server_takes_a_message() {
     let notes = notes.to_string_lossy().into_owned();
     let (id, name) = ("upload".to_owned(), "notes.txt".to_owned());
     assert!(actions::upload(
+        account::account_info(account.clone()).unwrap().key,
         id,
         channel.id.clone(),
         notes,

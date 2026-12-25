@@ -32,8 +32,13 @@ typedef NewAttachment = ({String path, String name, int size, bool named});
 /// Asks where from, and adds what the user picks to the message being written.
 Future<void> attachFiles(BuildContext context, String channelId, String rootId) async {
   final core = Core.read(context);
+  final workspace = core.workspace;
   final picked = await _pick(context, title: 'Attach', many: true);
-  // Another account may have opened meanwhile.
+  if (picked.isEmpty) return;
+  // The files are for the server they were picked for.
+  if (core.workspace != workspace) {
+    return core.failures.add('Another server was opened. Attach it again.');
+  }
   if (!context.mounted) return;
   final note = addFiles(core, channelId, rootId, [
     for (final (file, :named) in picked)

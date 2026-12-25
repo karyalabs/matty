@@ -2,7 +2,9 @@
 //! limits of a server that did not change them.
 
 use super::App;
+use crate::api::actions::upload;
 use crate::api::attachments::{NewFile, admit_files, file_limits};
+use crate::session::DEMO_KEY;
 
 fn files(sizes: &[i64]) -> Vec<NewFile> {
     let names = (1..).map(|number| format!("{number}.txt"));
@@ -10,6 +12,28 @@ fn files(sizes: &[i64]) -> Vec<NewFile> {
         .zip(sizes)
         .map(|(name, &size)| NewFile { name, size })
         .collect()
+}
+
+#[test]
+fn a_file_goes_only_to_the_account_it_is_for() {
+    let app = App::open();
+    let channel = app.channels().remove(0).id;
+    let here = file!().rsplit('/').next().unwrap();
+    let path = format!("{}/src/tests/{here}", env!("CARGO_MANIFEST_DIR"));
+    let sent = |account: &str| {
+        let (id, name) = (account.to_owned(), here.to_owned());
+        upload(
+            account.into(),
+            id,
+            channel.clone(),
+            path.clone(),
+            name,
+            0,
+            0,
+        )
+    };
+    assert!(!sent("another"));
+    assert!(sent(DEMO_KEY));
 }
 
 #[test]

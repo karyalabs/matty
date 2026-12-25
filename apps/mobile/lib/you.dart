@@ -492,6 +492,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
   /// Changes the picture at once, apart from Save.
   Future<void> _changePicture(Me me) async {
     final core = Core.read(context);
+    final workspace = core.workspace;
+    // The picture is for the server it was picked for.
+    bool moved() {
+      if (core.workspace == workspace) return false;
+      core.failures.add('Another server was opened. Change your picture again.');
+      return true;
+    }
+
     final choice = await pickOne(
       context,
       title: 'Your picture',
@@ -501,7 +509,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         if (me.hasPicture) (_Picture.none, 'Remove picture'),
       ],
     );
-    if (choice == null) return;
+    if (choice == null || moved()) return;
     final before = core.avatars[me.id];
     if (choice == .none) {
       await rust.removePicture();
@@ -522,7 +530,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
         return;
       }
       if (photo == null) return;
-      await rust.setPicture(bytes: await photo.readAsBytes(), name: photo.name);
+      final bytes = await photo.readAsBytes();
+      if (moved()) return;
+      await rust.setPicture(bytes: bytes, name: photo.name);
     }
     if (!mounted) return;
     setState(() => _sending = true);

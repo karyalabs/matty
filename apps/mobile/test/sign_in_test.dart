@@ -2178,6 +2178,112 @@ void main() {
     core.dispose();
   }, variant: const TargetPlatformVariant({.iOS, .android}));
 
+  testWidgets('what is shared or attached does not go to a server opened meanwhile', (
+    tester,
+  ) async {
+    final share = _ShareSheet(tester);
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    final first = server;
+    server = (await tester.runAsync(FakeServer.start))!;
+    addTearDown(first.stop);
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Server'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add a server'));
+    await tester.pumpAndSettle();
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => find.byType(SignInScreen).evaluate().isEmpty && core.loaded);
+    final [firstOne, secondOne] = core.accounts.all;
+    final said = <String>[];
+    final listening = core.failures.stream.listen(said.add);
+    addTearDown(listening.cancel);
+
+    final notes = File('${folder.path}/notes.txt');
+    await tester.runAsync(() => notes.writeAsString('Bring the plans.'));
+    Future<void> shareToTown() async {
+      await share.put({
+        'text': 'Not for the other server',
+        'files': [
+          {'name': 'notes.txt', 'size': 16, 'path': notes.path},
+        ],
+        'unread': 0,
+      });
+      await waitFor(tester, () => shows('Share to'));
+      await tester.tap(find.text('Town Square'));
+    }
+
+    // The other server has a channel of the same id.
+    Future<void> nothingCame(String why) async {
+      await waitFor(tester, () => core.accounts.open == firstOne.key && core.loaded);
+      // Long enough for it to arrive if it was sent.
+      for (var tries = 0; tries < 30; tries++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(said, [why]);
+      expect(core.drafts, isEmpty);
+      expect(core.attached('town', ''), isEmpty);
+      expect(first.fileNames, ['Launch plan.csv']);
+      expect(find.byType(ShareScreen), findsNothing);
+      said.clear();
+      tester.state<NavigatorState>(find.byType(Navigator).first).popUntil((route) => route.isFirst);
+      unawaited(core.show(secondOne));
+      await waitFor(tester, () => core.accounts.open == secondOne.key && core.loaded);
+    }
+
+    // While it is not known yet whether the user may write there.
+    void forget() => core.about.remove('town');
+    core.addListener(forget);
+    await shareToTown();
+    for (var tries = 0; tries < 6; tries++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    core.removeListener(forget);
+    unawaited(core.show(firstOne));
+    await nothingCame('Another server was opened. Share it again.');
+
+    // Between the text and the files, which wait for the draft to show.
+    void follow() {
+      if (core.draft('town', '')?.text != 'Not for the other server') return;
+      core.removeListener(follow);
+      core.drafts = const [];
+      unawaited(core.show(firstOne));
+    }
+
+    core.addListener(follow);
+    await shareToTown();
+    await waitFor(tester, () => core.accounts.open == firstOne.key);
+    await nothingCame('Another server was opened. Share it again.');
+    expect(server.fileNames, ['Launch plan.csv']);
+
+    // While the phone's own picker is open.
+    final photos = ImagePickerPlatform.instance = _Photos(folder.path);
+    final picked = photos.picking = Completer();
+    await tester.tap(find.text('Town Square'));
+    await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+    await tester.tap(find.byTooltip('Attach'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Photos and videos'));
+    await tester.pumpAndSettle();
+    final before = core.workspace;
+    unawaited(core.show(firstOne));
+    while (core.workspace == before) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(find.byType(Conversation), findsOneWidget);
+    picked.complete();
+    await tester.pump();
+    // The switch closes the screen after a moment.
+    tester.state<NavigatorState>(find.byType(Navigator).first).popUntil((route) => route.isFirst);
+    await nothingCame('Another server was opened. Attach it again.');
+    core.dispose();
+  });
+
   testWidgets('what is shared stays out where the user or the server does not allow it', (
     tester,
   ) async {
@@ -3815,6 +3921,15 @@ final _red = base64Decode(
 /// The phone's photos, where someone picks [_red].
 class _Photos(final String folder) extends ImagePickerPlatform {
   ImagePickerOptions? asked;
+
+  /// When the user has picked, if not at once.
+  Completer<void>? picking;
+
+  @override
+  Future<List<XFile>> getMedia({required MediaOptions options}) async {
+    await picking?.future;
+    return [XFile((File('$folder/image_picker_2.png')..writeAsBytesSync(_red)).path)];
+  }
 
   @override
   Future<XFile?> getImageFromSource({

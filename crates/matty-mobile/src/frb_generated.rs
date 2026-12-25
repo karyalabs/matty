@@ -135,6 +135,7 @@ fn wire__crate__api__actions__add_bookmark_file_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_account = <String>::sse_decode(&mut deserializer);
             let api_channel_id = <String>::sse_decode(&mut deserializer);
             let api_path = <String>::sse_decode(&mut deserializer);
             let api_file_name = <String>::sse_decode(&mut deserializer);
@@ -144,6 +145,7 @@ fn wire__crate__api__actions__add_bookmark_file_impl(
             move |context| {
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Ok::<_, ()>(crate::api::actions::add_bookmark_file(
+                        api_account,
                         api_channel_id,
                         api_path,
                         api_file_name,
@@ -3780,6 +3782,7 @@ fn wire__crate__api__actions__save_draft_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_account = <String>::sse_decode(&mut deserializer);
             let api_channel_id = <String>::sse_decode(&mut deserializer);
             let api_root_id = <String>::sse_decode(&mut deserializer);
             let api_text = <String>::sse_decode(&mut deserializer);
@@ -3789,6 +3792,7 @@ fn wire__crate__api__actions__save_draft_impl(
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Ok::<_, ()>({
                         crate::api::actions::save_draft(
+                            api_account,
                             api_channel_id,
                             api_root_id,
                             api_text,
@@ -4835,6 +4839,7 @@ fn wire__crate__api__actions__upload_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_account = <String>::sse_decode(&mut deserializer);
             let api_id = <String>::sse_decode(&mut deserializer);
             let api_channel_id = <String>::sse_decode(&mut deserializer);
             let api_path = <String>::sse_decode(&mut deserializer);
@@ -4845,6 +4850,7 @@ fn wire__crate__api__actions__upload_impl(
             move |context| {
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Ok::<_, ()>(crate::api::actions::upload(
+                        api_account,
                         api_id,
                         api_channel_id,
                         api_path,

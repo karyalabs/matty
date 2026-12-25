@@ -216,8 +216,10 @@ pub fn save_bookmark(
 }
 
 /// Uploads the file at `path` and adds it to a channel's bookmarks. False when
-/// the phone cannot read it.
+/// the phone cannot read it, or when the open account is not the one with the
+/// key `account`.
 pub fn add_bookmark_file(
+    account: String,
     channel_id: String,
     path: String,
     file_name: String,
@@ -225,7 +227,9 @@ pub fn add_bookmark_file(
     emoji: String,
 ) -> bool {
     // Another account can open while a large file is read.
-    let session = session();
+    let Some(session) = session::session_of(&account) else {
+        return false;
+    };
     let Ok(bytes) = std::fs::read(path) else {
         return false;
     };
@@ -438,14 +442,23 @@ pub fn follow_thread(root_id: String, follow: bool) {
 }
 
 /// Keeps what the user has written so far, with the ids of the files that go
-/// with it. Without either there is no draft.
-pub fn save_draft(channel_id: String, root_id: String, text: String, file_ids: Vec<String>) {
-    session::send(Command::SaveDraft {
-        channel_id,
-        root_id,
-        message: text,
-        file_ids,
-    });
+/// with it. Without either there is no draft. Nothing is kept when the open
+/// account is not the one with the key `account`.
+pub fn save_draft(
+    account: String,
+    channel_id: String,
+    root_id: String,
+    text: String,
+    file_ids: Vec<String>,
+) {
+    if let Some(session) = session::session_of(&account) {
+        session.send(Command::SaveDraft {
+            channel_id,
+            root_id,
+            message: text,
+            file_ids,
+        });
+    }
 }
 
 /// Asks for everyone the user can write to, who arrive as
@@ -520,9 +533,11 @@ pub fn load_icon(url: String) {
 
 /// Uploads the file at `path` for a message in a channel. How it goes arrives
 /// as `CoreEvent::Upload` with this `id`, which the app makes up. False when
-/// the phone cannot read it. `width` and `height` are a picture's, and 0 for
-/// anything else.
+/// the phone cannot read it, or when the open account is not the one with the
+/// key `account`. `width` and `height` are a picture's, and 0 for anything
+/// else.
 pub fn upload(
+    account: String,
     id: String,
     channel_id: String,
     path: String,
@@ -531,7 +546,9 @@ pub fn upload(
     height: i32,
 ) -> bool {
     // Another account can open while a large file is read.
-    let session = session();
+    let Some(session) = session::session_of(&account) else {
+        return false;
+    };
     let Ok(bytes) = std::fs::read(path) else {
         return false;
     };

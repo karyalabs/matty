@@ -58,6 +58,9 @@ mod suggest;
 /// The demo workspace the web demo also opens.
 const DEMO: &[u8] = include_bytes!("../../matty-web/demo/demo.sqlite");
 
+/// What the demo workspace has for an account's key.
+pub const DEMO_KEY: &str = "demo";
+
 /// Who is online in the demo workspace, which has no server to say.
 const DEMO_ONLINE: [&str; 6] = ["aiko", "lena", "marcus", "maya", "nora", "sam"];
 
@@ -98,7 +101,8 @@ pub fn open_demo(emit: impl FnMut(CoreEvent) -> bool + Send + 'static) -> Result
         name: account.display_name,
         ..Me::default()
     };
-    open(sync, me, account.server, String::new(), None, emit)
+    let key = DEMO_KEY.to_owned();
+    open(key, sync, me, account.server, String::new(), None, emit)
 }
 
 /// An account's sync engine, over what the phone has of it, not connected yet.
@@ -137,11 +141,11 @@ pub fn open_account(
     emit: impl FnMut(CoreEvent) -> bool + Send + 'static,
 ) -> Result<(), String> {
     let Workspace {
+        key,
         account,
         client,
         files,
         sync,
-        ..
     } = start(account, files, cache)?;
     let me = Me {
         id: account.user_id,
@@ -149,7 +153,7 @@ pub fn open_account(
         name: account.name,
         ..Me::default()
     };
-    open(sync, me, account.server, team_id, Some(files), emit)?;
+    open(key, sync, me, account.server, team_id, Some(files), emit)?;
     send(Command::Connect { client });
     Ok(())
 }
@@ -165,6 +169,12 @@ pub fn send(command: impl Into<Command>) {
 /// The open workspace, if there is one.
 pub fn current() -> Option<Arc<Session>> {
     lock(&SESSION).clone()
+}
+
+/// The open workspace, if it is that of the account called `key`. What the
+/// user meant for one server must not go to the one they opened since.
+pub fn session_of(key: &str) -> Option<Arc<Session>> {
+    current().filter(|session| session.key == key)
 }
 
 /// Runs `act` on the open workspace, unless nothing is open.
@@ -206,6 +216,7 @@ impl Files {
 }
 
 fn open(
+    key: String,
     sync: SyncHandle,
     me: Me,
     server: String,
@@ -227,6 +238,7 @@ fn open(
         ..Settings::default()
     };
     let session = Arc::new(Session {
+        key,
         changes: changes.clone(),
         state: Mutex::new(State {
             sync: sync.clone(),
@@ -414,6 +426,8 @@ fn end(session: &Arc<Session>) {
 
 /// An open workspace.
 pub struct Session {
+    /// The account's, as `matty_sync::account_key` makes it.
+    key: String,
     sync: SyncHandle,
     changes: async_channel::Receiver<ChangeSet>,
     state: Mutex<State>,
