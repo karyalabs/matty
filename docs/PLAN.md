@@ -421,6 +421,7 @@ conventions or Matty additions. A Cmd/Ctrl+/ sheet lists them all.
 | Toggle / expand right pane | Cmd+. / Cmd+Shift+. (MM) |
 | Recent mentions | Cmd+Shift+M (MM) |
 | All unreads | Cmd+Shift+A (Slack) |
+| Go to Threads / Drafts / mentions / saved / unreads | G then T / D / M / S / U outside text fields, off until turned on in Settings › Keyboard (Gmail, GitHub) |
 | Upload files | Cmd+U (MM) |
 | Edit last message | Up in empty composer (MM) |
 | Reply to last message | Shift+Up in empty composer (MM) |

@@ -32,7 +32,10 @@
 //! must decode again after its bytes left, it asks for them once more, and
 //! sync reads them from its media cache on disk.
 //!
-//! Avatars and emoji are small and stay with GPUI.
+//! Faces and custom emoji ([`Fit::Icon`]) are small, on every screen, and
+//! come back into view all the time. They decode at the size they are drawn
+//! and stay past [`IDLE`], so none blinks as it scrolls back, until together
+//! they pass [`ICON_BUDGET`].
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -53,6 +56,9 @@ pub const BUDGET: usize = 128 << 20;
 pub const LOW_WATER: usize = 80 << 20;
 /// A picture not drawn for this long goes at the next idle pass.
 pub const IDLE: Duration = Duration::from_secs(60);
+/// Decoded faces and emoji kept however long ago they were drawn: about 300
+/// faces on a 2x screen, or 800 on a 1x one.
+const ICON_BUDGET: usize = 8 << 20;
 /// Encoded bytes [`hold`] keeps, so a picture scrolled back to decodes
 /// without asking sync for its bytes again.
 pub const ENCODED_BUDGET: usize = 48 << 20;
@@ -68,6 +74,8 @@ const SETTLE: Duration = Duration::from_millis(250);
 /// pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Fit {
+    /// A face or a custom emoji: at most 40 points at zoom 1.
+    Icon,
     /// A file tile or a small icon: at most 360 by 240 points at zoom 1.
     Tile,
     /// A link preview's or an attachment card's image: at most 480 by 350
@@ -103,6 +111,7 @@ impl Fit {
     /// 2x screen, for the others at most.
     pub fn max_side(self) -> u32 {
         match self {
+            Fit::Icon => 80,
             Fit::Tile => 768,
             Fit::Card => 1024,
             Fit::Inline => 2048,
@@ -116,7 +125,10 @@ impl Fit {
     /// the memory). A tile and a card grow with the app's zoom and the
     /// screen's scale past the size that is sharp at 2x.
     fn side_in(self, window: &Window, cx: &App) -> u32 {
+        // The spacing unit is 4 points at zoom 1.
+        let zoom = f32::from(crate::ui::theme::UiTheme::read(cx).spacing.unit) / 4.;
         let points = match self {
+            Fit::Icon => return icon_side(40. * zoom * window.scale_factor()),
             Fit::Full => {
                 let size = window.viewport_size();
                 let points = f32::from(size.width).max(f32::from(size.height));
@@ -126,8 +138,6 @@ impl Fit {
             Fit::Tile => 360.,
             Fit::Card => 480.,
         };
-        // The spacing unit is 4 points at zoom 1.
-        let zoom = f32::from(crate::ui::theme::UiTheme::read(cx).spacing.unit) / 4.;
         self.scaled_side(points * zoom * window.scale_factor())
     }
 
@@ -138,6 +148,12 @@ impl Fit {
             .saturating_mul(FULL_STEP)
             .clamp(self.max_side(), Fit::Inline.max_side())
     }
+}
+
+/// [`Fit::Icon`]'s side when it is drawn `pixels` long: in small steps, as
+/// the server's own pictures are only 128 pixels.
+fn icon_side(pixels: f32) -> u32 {
+    (pixels.ceil() as u32).min(256).next_multiple_of(16).max(48)
 }
 
 /// [`Fit::Full`]'s side for a window `pixels` long on its longest side.
@@ -154,8 +170,9 @@ fn full_side(pixels: f32) -> u32 {
 /// and let go when off screen. The same image and fit always give the same
 /// source, so an animated picture keeps its frame clock across frames.
 pub fn source(image: &Arc<Image>, fit: Fit) -> ImageSource {
-    // SVGs are drawn by GPUI's renderer at their own size.
-    if image.format == ImageFormat::Svg {
+    // SVGs are drawn by GPUI's renderer at their own size, and only GPUI
+    // plays an emoji that is an animated WebP.
+    if image.format == ImageFormat::Svg || (image.format == ImageFormat::Webp && fit == Fit::Icon) {
         return ImageSource::Image(image.clone());
     }
     let key = (image.id, fit);
@@ -376,25 +393,47 @@ impl Store {
     }
 
     /// Marks the picture on screen as sharpening and finds its bytes.
-    /// `None` when they are gone for good or already asked for.
-    fn sharper(&mut self, key: Key) -> Option<Sharper> {
+    fn sharper(&mut self, key: Key) -> Option<Bytes> {
+        let bytes = self.bytes_for(key)?;
+        self.entries.get_mut(&key)?.sharpening = true;
+        Some(bytes)
+    }
+
+    /// The picture's bytes, or how to ask for them. `None` when they are
+    /// gone for good or already asked for.
+    fn bytes_for(&mut self, key: Key) -> Option<Bytes> {
         let entry = self.entries.get(&key)?;
         let own = entry
             .image
             .upgrade()
             .filter(|image| !image.bytes.is_empty());
-        let sharper = match own.or_else(|| self.held_bytes(key.0)) {
-            Some(image) => Sharper::Decode(image),
-            None if self.awaited.contains_key(&key.0) => return None,
-            None => {
-                let refetch = self.refetch.get(&key.0).cloned()?;
-                let (woken, wake) = async_channel::bounded(1);
-                self.awaited.insert(key.0, woken);
-                Sharper::Fetch(refetch, wake)
-            }
-        };
-        self.entries.get_mut(&key)?.sharpening = true;
-        Some(sharper)
+        if let Some(image) = own.or_else(|| self.held_bytes(key.0)) {
+            return Some(Bytes::Decode(image));
+        }
+        if self.awaited.contains_key(&key.0) {
+            return None;
+        }
+        let refetch = self.refetch.get(&key.0).cloned()?;
+        let (woken, wake) = async_channel::bounded(1);
+        self.awaited.insert(key.0, woken);
+        Some(Bytes::Fetch(refetch, wake))
+    }
+
+    /// Bytes of decoded faces and emoji kept.
+    fn icon_bytes(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|((_, fit), _)| *fit == Fit::Icon)
+            .map(|(_, entry)| match entry.state {
+                State::Ready(_, bytes) => bytes,
+                _ => 0,
+            })
+            .sum()
+    }
+
+    /// Whether a pass lets go of faces and emoji at all.
+    fn icons_go(&self) -> bool {
+        self.pressed || self.icon_bytes() > ICON_BUDGET
     }
 
     fn held_bytes(&mut self, id: u64) -> Option<Arc<Image>> {
@@ -464,7 +503,7 @@ fn load(
                 let Some(sharper) = store.sharper(key) else {
                     return Some(Ok(Ok(shown)));
                 };
-                return Some(Err(Start::Sharpen(shown, sharper, side)));
+                return Some(Err((sharper, side, Some(shown))));
             }
             State::Failed => {
                 return Some(Ok(Err(ImageCacheError::Asset(
@@ -477,47 +516,32 @@ fn load(
             }
             State::Idle => {}
         }
-        let Some(image) = entry.image.upgrade() else {
+        if entry.image.strong_count() == 0 {
             entry.state = State::Failed;
             return None;
-        };
+        }
         entry.waiting.insert(view);
-        if !image.bytes.is_empty() {
-            entry.state = State::Decoding;
-            return Some(Err(Start::Decode(image, side)));
-        }
-        if let Some(held) = store.held_bytes(key.0) {
-            store.entries.get_mut(&key)?.state = State::Decoding;
-            return Some(Err(Start::Decode(held, side)));
-        }
-        let Some(refetch) = store.refetch.get(&key.0).cloned() else {
-            store.entries.get_mut(&key)?.state = State::Failed;
-            return None;
+        let bytes = store.bytes_for(key);
+        store.entries.get_mut(&key)?.state = match &bytes {
+            Some(Bytes::Decode(_)) => State::Decoding,
+            Some(Bytes::Fetch(..)) => State::Fetching,
+            // Already asked for, to draw the picture at another size.
+            None if store.awaited.contains_key(&key.0) => State::Fetching,
+            None => State::Failed,
         };
-        store.entries.get_mut(&key)?.state = State::Fetching;
-        if store.awaited.contains_key(&key.0) {
-            return None;
-        }
-        let (woken, wake) = async_channel::bounded(1);
-        store.awaited.insert(key.0, woken);
-        Some(Err(Start::Fetch(refetch, wake)))
+        Some(Err((bytes?, side, None)))
     });
     match start? {
         Ok(result) => Some(result),
-        Err(Start::Decode(image, side)) => {
-            decode_in_background(key, image, side, cx);
-            STORE.with(|store| store.borrow_mut().stand_in(key)).map(Ok)
-        }
-        Err(Start::Fetch(refetch, wake)) => {
-            fetch(key.0, refetch, wake, cx);
-            STORE.with(|store| store.borrow_mut().stand_in(key)).map(Ok)
-        }
-        Err(Start::Sharpen(shown, sharper, side)) => {
-            match sharper {
-                Sharper::Decode(image) => decode_in_background(key, image, side, cx),
-                Sharper::Fetch(refetch, wake) => fetch(key.0, refetch, wake, cx),
+        // `shown` stays up while it decodes again at a larger side.
+        Err((bytes, side, shown)) => {
+            match bytes {
+                Bytes::Decode(image) => decode_in_background(key, image, side, cx),
+                Bytes::Fetch(refetch, wake) => fetch(key.0, refetch, wake, cx),
             }
-            Some(Ok(shown))
+            shown
+                .or_else(|| STORE.with(|store| store.borrow_mut().stand_in(key)))
+                .map(Ok)
         }
     }
 }
@@ -542,16 +566,8 @@ fn fetch(id: u64, refetch: Refetch, wake: async_channel::Receiver<()>, cx: &mut 
     .detach();
 }
 
-/// What [`load`] starts once the store is let go.
-enum Start {
-    Decode(Arc<Image>, u32),
-    Fetch(Refetch, async_channel::Receiver<()>),
-    /// The picture shown stays up while it decodes again at a larger side.
-    Sharpen(Arc<RenderImage>, Sharper, u32),
-}
-
-/// Where a sharper decode of a picture on screen gets its bytes.
-enum Sharper {
+/// Where a decode gets a picture's bytes.
+enum Bytes {
     Decode(Arc<Image>),
     Fetch(Refetch, async_channel::Receiver<()>),
 }
@@ -750,12 +766,15 @@ fn start_pass(cx: &mut App) {
         if std::mem::replace(&mut store.passing, true) {
             return None;
         }
+        let icons_go = store.icons_go();
         Some(
             store
                 .entries
-                .values()
-                .filter(|entry| matches!(entry.state, State::Ready(..)))
-                .flat_map(|entry| entry.views.iter().copied())
+                .iter()
+                .filter(|((_, fit), entry)| {
+                    matches!(entry.state, State::Ready(..)) && (*fit != Fit::Icon || icons_go)
+                })
+                .flat_map(|(_, entry)| entry.views.iter().copied())
                 .collect::<HashSet<_>>(),
         )
     }) else {
@@ -800,8 +819,9 @@ fn finish_pass(mark: Instant, cx: &mut App) {
 
 /// Takes from `store` what goes: of the pictures not drawn since `mark`,
 /// the oldest first while over [`LOW_WATER`] (all of them under memory
-/// pressure), and any not drawn for [`IDLE`] before `now`. Forgets
-/// entries whose bytes are gone.
+/// pressure), and any not drawn for [`IDLE`] before `now`, but faces and
+/// emoji only while over [`ICON_BUDGET`]. Forgets entries whose bytes are
+/// gone.
 fn evict(
     store: &mut Store,
     mark: Instant,
@@ -817,9 +837,16 @@ fn evict(
     let mut dropped = Vec::new();
     let mut evicted_views = HashSet::new();
     let floor = if store.pressed { 0 } else { LOW_WATER };
+    let mut icon_bytes = store.icon_bytes();
     for (touched, key) in stale {
         let idle = now.saturating_duration_since(touched) >= IDLE;
-        if store.kept <= floor && !idle {
+        let is_icon = key.1 == Fit::Icon;
+        let goes = if is_icon {
+            store.pressed || (idle && icon_bytes > ICON_BUDGET)
+        } else {
+            idle || store.kept > floor
+        };
+        if !goes {
             continue;
         }
         let Some(entry) = store.entries.get_mut(&key) else {
@@ -829,6 +856,9 @@ fn evict(
             entry.side = 0;
             entry.whole = false;
             store.kept -= bytes;
+            if is_icon {
+                icon_bytes -= bytes;
+            }
             evicted_views.extend(entry.views.drain());
             dropped.push(image);
         }
@@ -843,17 +873,19 @@ fn evict(
 /// A different window may still show a candidate, so only the full pass
 /// can evict it. A closed window has no frame and its images qualify too.
 fn oldest_candidate(store: &Store) -> Option<Instant> {
+    let icons_go = store.icons_go();
     store
         .entries
-        .values()
-        .filter(|entry| {
+        .iter()
+        .filter(|((_, fit), entry)| {
             matches!(entry.state, State::Ready(..))
+                && (*fit != Fit::Icon || icons_go)
                 && entry
                     .window
                     .and_then(|id| store.drawn.get(&id))
                     .is_none_or(|frame| entry.touched < *frame)
         })
-        .map(|entry| entry.touched)
+        .map(|(_, entry)| entry.touched)
         .min()
 }
 
@@ -954,9 +986,33 @@ fn shrunk(picture: DynamicImage, max_side: u32) -> RgbaImage {
     if picture.width().max(picture.height()) <= max_side {
         return picture.into_rgba8();
     }
-    picture
+    let see_through = picture.color().has_alpha();
+    let picture = if see_through {
+        // Weighed by its opacity, or the color behind a clear pixel would
+        // bleed into the edge beside it.
+        let mut pixels = picture.into_rgba8();
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            let alpha = u16::from(pixel[3]);
+            for channel in &mut pixel[..3] {
+                *channel = (u16::from(*channel) * alpha / 255) as u8;
+            }
+        }
+        pixels.into()
+    } else {
+        picture
+    };
+    let mut small = picture
         .resize(max_side, max_side, imageops::FilterType::Triangle)
-        .into_rgba8()
+        .into_rgba8();
+    if see_through {
+        for pixel in small.as_chunks_mut::<4>().0 {
+            let alpha = u16::from(pixel[3]).max(1);
+            for channel in &mut pixel[..3] {
+                *channel = (u16::from(*channel) * 255 / alpha).min(255) as u8;
+            }
+        }
+    }
+    small
 }
 
 /// GPUI draws BGRA.
@@ -1058,7 +1114,7 @@ mod tests {
         draw_at(&shown, 90_000.);
         assert_eq!(wanted(), ZOOMED_MAX_SIDE);
         let sharper = STORE.with(|store| store.borrow_mut().sharper(key));
-        assert!(matches!(sharper, Some(Sharper::Decode(_))));
+        assert!(matches!(sharper, Some(Bytes::Decode(_))));
         assert_eq!(size().0, 1536, "shown while the sharper one decodes");
 
         cx.update(|cx| landed(key, decode(&image, ZOOMED_MAX_SIDE), ZOOMED_MAX_SIDE, cx));
@@ -1209,6 +1265,45 @@ mod tests {
             store.entries[&(2, Fit::Tile)].state,
             State::Ready(..)
         ));
+    }
+
+    #[test]
+    fn faces_and_emoji_stay_when_idle_until_over_their_budget() {
+        let image = png(1, 1);
+        let mut store = Store::default();
+        let start = Instant::now();
+        let icon = |store: &mut Store, id: u64, touched| {
+            ready(store, id, ICON_BUDGET / 2, touched, &image);
+            let entry = store.entries.remove(&(id, Fit::Tile)).unwrap();
+            store.entries.insert((id, Fit::Icon), entry);
+        };
+        icon(&mut store, 1, start);
+        icon(&mut store, 2, start + Duration::from_secs(1));
+        let now = start + IDLE * 2;
+        assert_eq!(oldest_candidate(&store), None, "nothing to check for");
+        assert!(evict(&mut store, now, now).0.is_empty());
+
+        // A third is too many: only the one drawn longest ago goes.
+        icon(&mut store, 3, start + Duration::from_secs(2));
+        assert_eq!(oldest_candidate(&store), Some(start));
+        assert_eq!(evict(&mut store, now, now).0.len(), 1);
+        assert!(matches!(store.entries[&(1, Fit::Icon)].state, State::Idle));
+
+        store.pressed = true;
+        assert_eq!(evict(&mut store, now, now).0.len(), 2);
+        assert_eq!(store.kept, 0);
+    }
+
+    #[test]
+    fn scaling_down_keeps_the_color_behind_clear_pixels_out() {
+        // A white disc's edge on clear black, as emoji are drawn.
+        let picture = RgbaImage::from_fn(128, 128, |x, _| {
+            image::Rgba(if x < 62 { [255; 4] } else { [0; 4] })
+        });
+        let small = shrunk(picture.into(), 80);
+        let edge = small.pixels().filter(|p| (1..255).contains(&p[3]));
+        assert!(edge.clone().count() > 0);
+        assert!(edge.clone().all(|p| p[0] >= 250), "no dark fringe");
     }
 
     #[test]

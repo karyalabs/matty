@@ -1,7 +1,7 @@
 {
   "upstream": "https://github.com/zed-industries/gpui.git",
   "commit": "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9",
-  "tree": "61d1b8be61dbade1858e43681f522905aa7fd799",
+  "tree": "722bd1688bb9542de745247326978367ac933c48",
   "patches": [
     "01-apple-video.patch",
     "02-scoped-redraw.patch",
@@ -25,6 +25,7 @@
     "20-text-drag-out.patch",
     "21-image-shrink-off-the-frame.patch",
     "22-vulkan-before-gl.patch",
-    "23-shrink-frame-buffers.patch"
+    "23-animated-quads.patch",
+    "24-shrink-frame-buffers.patch"
   ]
 }

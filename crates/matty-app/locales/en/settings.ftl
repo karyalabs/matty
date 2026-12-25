@@ -387,6 +387,9 @@ prefs-reminders-card = Reminders and summaries
 prefs-status = Status
 prefs-dnd = Do not disturb
 prefs-dnd-reply-group = While on Do not disturb
+prefs-urgent-words = Let urgent messages through
+prefs-urgent-words-detail = During Do not disturb and quiet hours, a direct message or a message that names you still notifies when it has one of these words. Bots and muted channels stay quiet.
+prefs-urgent-words-placeholder = Add a word or phrase
 prefs-dnd-reply = Answer direct messages for me
 prefs-dnd-reply-detail = The first direct message from each person gets one reply saying you'll answer later. Only while Matty is running.
 prefs-desktop = Desktop notifications
@@ -685,6 +688,9 @@ prefs-reset-all-confirm = Reset
 ## Keyboard
 
 prefs-keys-navigation = Navigation
+prefs-keys-go-to = Go to
+prefs-go-to-keys = Go places with G
+prefs-go-to-keys-detail = Press G, then T for Threads, D for Drafts, M for mentions, S for saved messages or U for unreads. In a text field, G is just a letter.
 prefs-keys-messages = Messages
 prefs-keys-selected = With a message selected
 prefs-keys-teams = Teams and servers

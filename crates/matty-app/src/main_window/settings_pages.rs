@@ -50,7 +50,7 @@ use crate::ui::{
     dialog::DialogHandle,
     input::{Input, InputEvent, InputState},
     item::{Item, ItemGroup, ItemSeparator, ItemSize, ItemVariant},
-    kbd::Kbd,
+    kbd::{Kbd, kbd_group},
     menu::{Menu, MenuItem, MenuState},
     select::{Select, SelectState},
     sidebar::{Sidebar, SidebarItem},
@@ -398,7 +398,7 @@ impl Row {
     }
 
     /// A shortcut, drawn as `kbd` and found by `keys`.
-    fn shortcut(mut self, keys: impl Into<SharedString>, kbd: Kbd) -> Self {
+    fn shortcut(mut self, keys: impl Into<SharedString>, kbd: impl IntoElement) -> Self {
         self.keys = keys.into();
         self.small = true;
         self.control(kbd)
@@ -1206,7 +1206,7 @@ impl MainWindow {
         let join_leave_default = (find(preferences, ADVANCED, "join_leave").is_none())
             .then(|| !Features::read(cx).join_leave_hidden_by_default);
         let unread_section_default = (find(preferences, SIDEBAR, "show_unread_section").is_none())
-            .then(|| Features::read(cx).unread_section_by_default);
+            .then(|| Features::read(cx).unread_section_default);
         settings::change(cx, |s| {
             mirror(preferences, s);
             if let Some(default) = join_leave_default {
@@ -1225,7 +1225,7 @@ impl MainWindow {
     /// setting changes: the account keeps no choice it did not make.
     pub(super) fn adopt_server_names(&mut self, cx: &mut Context<Self>) {
         let features = Features::read(cx);
-        if !features.names_locked && self.account_chose_names {
+        if !features.teammate_name_display_locked && self.account_chose_names {
             return;
         }
         let Some(format) = features.names else {
@@ -1573,7 +1573,7 @@ impl MainWindow {
             Section::Messages => self.messages(selects, window, cx),
             Section::Notifications => self.notifications(selects, window, cx),
             Section::Servers => self.servers_page(selects, cx),
-            Section::Keyboard => keyboard(),
+            Section::Keyboard => keyboard(settings::get(cx), cx),
             Section::Advanced => self.advanced(selects, cx),
         };
         for row in groups.iter_mut().flat_map(|group| &mut group.rows) {
@@ -2043,6 +2043,44 @@ impl MainWindow {
         }
     }
 
+    /// Adds what the urgent-words field holds, split at commas (#2047).
+    pub(super) fn add_urgent_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.urgent_words.read(cx).value().to_string();
+        if typed.trim().is_empty() {
+            return;
+        }
+        settings::change(cx, |s| settings::add_words(&mut s.urgent_words, &typed));
+        self.urgent_words.set_text("", window, cx);
+        cx.notify();
+    }
+
+    /// Urgent words (#2047): direct messages and mentions with one get
+    /// through Do not disturb and quiet hours.
+    fn urgent_words_row(&self, cx: &mut Context<Self>) -> Row {
+        let theme = UiTheme::read(cx).clone();
+        let label = t!("prefs-urgent-words");
+        let view = cx.entity().downgrade();
+        let words = settings::get(cx).urgent_words.clone();
+        let changed = !words.is_empty();
+        Row::new("preferences.urgent-words", label.clone())
+            .description(t!("prefs-urgent-words-detail"))
+            .stacked()
+            .control(keyword_editor(
+                "preferences.urgent-words",
+                label,
+                &self.urgent_words,
+                words,
+                move |word, cx| {
+                    settings::change(cx, |s| s.urgent_words.retain(|kept| kept != word));
+                    view.update(cx, |_, cx| cx.notify()).ok();
+                },
+                &theme,
+            ))
+            .also(t!("prefs-dnd-reply-group"))
+            .local()
+            .rare(changed)
+    }
+
     /// Quiet hours (#1486): this computer's notification schedule.
     fn quiet_hours_rows(
         &mut self,
@@ -2366,7 +2404,7 @@ impl MainWindow {
     ) -> Vec<Group> {
         let theme = UiTheme::read(cx).clone();
         let settings = settings::get(cx).clone();
-        let names_locked = Features::read(cx).names_locked;
+        let names_locked = Features::read(cx).teammate_name_display_locked;
         let mut reading = Group::new("preferences.reading", t!("prefs-reading"))
             .synced()
             .row(
@@ -3522,6 +3560,7 @@ impl MainWindow {
         )
         .also(t!("prefs-dnd-reply-group"))
         .fold();
+        let urgent_words = self.urgent_words_row(cx);
         let Some(props) = self.notify_props.clone() else {
             let offline = Group::new("preferences.desktop", t!("prefs-what-notifies"))
                 .rows(self.browser_permission_row(cx))
@@ -3532,6 +3571,7 @@ impl MainWindow {
             let quiet = Group::new("preferences.quiet-time", t!("prefs-quiet-time"))
                 .note(t!("prefs-this-computer"))
                 .row(dnd)
+                .row(urgent_words)
                 .row(dnd_reply);
             return vec![offline, quiet];
         };
@@ -3846,6 +3886,7 @@ impl MainWindow {
             .note(t!("prefs-this-computer"))
             .row(dnd)
             .rows(self.quiet_hours_rows(selects, window, cx))
+            .row(urgent_words)
             .row(dnd_reply);
         if features.automatic_replies {
             let active = on("auto_responder_active", false);
@@ -3881,7 +3922,7 @@ impl MainWindow {
         // Phone and email: the server decides whether it sends either.
         let mut away = Group::new("preferences.push", t!("prefs-phone-email")).synced();
         let mut away_rare = Vec::new();
-        if features.push {
+        if features.push_notifications {
             away = away.row(
                 Row::new("preferences.push", t!("prefs-push-label"))
                     .select_named(
@@ -3922,7 +3963,7 @@ impl MainWindow {
                     .rare(push_status_changed(&props)),
             );
         }
-        if features.email {
+        if features.email_notifications {
             away = away.row(
                 switch_row(
                     "preferences.email",
@@ -4497,6 +4538,7 @@ pub(super) fn reset_all_local(settings: &mut Settings) {
         status_presets: kept.status_presets,
         dictionary: kept.dictionary,
         hidden_posts: kept.hidden_posts,
+        urgent_words: kept.urgent_words,
         pinned_searches: kept.pinned_searches,
         search_names: kept.search_names,
         category_rules: kept.category_rules,
@@ -4547,10 +4589,17 @@ fn skin_tones(chosen: Option<usize>, theme: &UiTheme) -> gpui_kit::Stateful<Div>
 }
 
 /// The Keyboard page: every binding, in four groups, and a selected
-/// message's keys in one of their own; read only.
-fn keyboard() -> Vec<Group> {
+/// message's keys in one of their own; read only but for the switch that
+/// turns the go-to keys on (#2136), which lists them while they are.
+fn keyboard(settings: &Settings, cx: &App) -> Vec<Group> {
     let platform = Platform::current();
     let mut navigation = Group::new("preferences.keys.navigation", t!("prefs-keys-navigation"));
+    let mut go_to = Group::new("preferences.keys.go-to", t!("prefs-keys-go-to")).row(local_row(
+        "preferences.go-to-keys",
+        t!("prefs-go-to-keys"),
+        t!("prefs-go-to-keys-detail"),
+        flag!(settings.go_to_keys),
+    ));
     let mut messages = Group::new("preferences.keys.messages", t!("prefs-keys-messages"));
     let mut teams = Group::new("preferences.keys.teams", t!("prefs-keys-teams"));
     let mut windows = Group::new("preferences.keys.window", t!("prefs-keys-window"));
@@ -4560,8 +4609,12 @@ fn keyboard() -> Vec<Group> {
             continue;
         }
         let keys = binding.keys(platform);
-        let row = Row::new(binding.label, binding.name()).shortcut(keys, Kbd::shortcut(keys));
+        // A sequence of keys (`g t`) gets a cap for each.
+        let caps = kbd_group(keys.split(' ').map(Kbd::shortcut), cx);
+        let row = Row::new(binding.label, binding.name()).shortcut(keys, caps);
         match binding.group() {
+            actions::KeyGroup::GoTo if !settings.go_to_keys => {}
+            actions::KeyGroup::GoTo => go_to = go_to.row(row),
             actions::KeyGroup::Navigation => navigation = navigation.row(row),
             actions::KeyGroup::Messages => messages = messages.row(row),
             actions::KeyGroup::TeamsAndServers => teams = teams.row(row),
@@ -4585,7 +4638,7 @@ fn keyboard() -> Vec<Group> {
         selected = selected
             .row(Row::new(label, actions::message_key_name(label)).shortcut(key, Kbd::new(key)));
     }
-    vec![navigation, messages, selected, teams, windows]
+    vec![navigation, go_to, messages, selected, teams, windows]
 }
 
 /// A joined toggle group of `options` (value, text) with `value` chosen,
@@ -5634,6 +5687,7 @@ mod tests {
             "status_presets": [{"emoji": "coffee", "text": "Break"}],
             "dictionary": ["matty"],
             "hidden_posts": ["p1"],
+            "urgent_words": ["urgent"],
             "pinned_searches": ["from:ada"],
             "search_names": [["from:ada", "Ada"]],
             "category_rules": [{"prefix": "proj-", "category": "Projects"}],
@@ -5798,10 +5852,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_shortcut_is_found_by_its_key_however_it_is_written() {
+    #[gpui_kit::test]
+    fn a_shortcut_is_found_by_its_key_however_it_is_written(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::test_support::init);
+        let on = Settings {
+            go_to_keys: true,
+            ..Settings::default()
+        };
+        let cx = &*cx.app.borrow();
         let find = |query: &str| -> Vec<String> {
-            keyboard()
+            keyboard(&on, cx)
                 .into_iter()
                 .flat_map(|group| group.rows)
                 .filter(|row| row.matches(query))
@@ -5819,6 +5879,7 @@ mod tests {
             assert_eq!(find(&query), ["Quick switcher"], "{query}");
         }
         assert_eq!(find(&switcher.replace('-', " ")), ["Quick switcher"]);
+        assert_eq!(find("g t"), ["Go to Threads"]);
         assert!(find("shift+f10").contains(&"Open its menu".to_string()));
         assert!(find("+").len() < bindings.len(), "a sign alone is no key");
     }

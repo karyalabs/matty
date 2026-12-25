@@ -926,7 +926,7 @@ impl SecurityView {
                 &current,
                 &new,
                 &confirm,
-                &crate::priority::Features::read(cx).password,
+                &crate::priority::Features::read(cx).password_rules,
             )
             .is_none()
     }
@@ -942,7 +942,7 @@ impl SecurityView {
     fn password_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let (current, new, confirm) = self.typed(cx);
-        let rules = crate::priority::Features::read(cx).password;
+        let rules = crate::priority::Features::read(cx).password_rules;
         let problem = password_problem(&current, &new, &confirm, &rules);
         let status = match (&self.result, problem) {
             (_, Some(problem)) => Some((problem, theme.colors.destructive)),
