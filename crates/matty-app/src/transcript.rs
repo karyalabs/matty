@@ -146,7 +146,7 @@ pub fn channel_model(
         if ephemeral && post.message.trim().is_empty() && post.attachments().is_empty() {
             continue;
         }
-        if is_system(&post.kind) && !ephemeral {
+        if is_system(&post.kind) && !is_regular(&post.kind) && !ephemeral {
             // A system row breaks the run of one author's posts.
             run = MessageRun::default();
             thread = None;
@@ -403,7 +403,7 @@ fn display_post(
             .filter(|_| !from_system && webhook_name(post).is_none())
             .and_then(crate::custom_status::StatusLine::of),
         webhook: crate::webhooks::Webhook::of(post),
-        tag: if post.kind == "system_auto_responder" {
+        tag: if post.kind == AUTO_REPLY {
             Some(crate::profile::AuthorTag::AutoReply)
         } else if webhook_name(post).is_some() {
             Some(crate::profile::AuthorTag::Bot)
@@ -430,7 +430,8 @@ fn display_post(
         channel_mentions: crate::links::ChannelMentions::of(post),
         own_mentions: crate::links::OwnMentions::of(mention),
         edited: post.edit_at != 0,
-        mine: post.user_id == viewer.user_id && !ephemeral,
+        // The server lets nobody edit an automatic reply.
+        mine: post.user_id == viewer.user_id && !ephemeral && post.kind != AUTO_REPLY,
         saved: viewer.saved.contains(&post.id),
         pinned: post.is_pinned,
         // Sync's optimistic copy of a send keeps the client's id until
@@ -510,10 +511,13 @@ fn not_acknowledged(
     waiting.into_iter().map(|(_, name)| name).collect()
 }
 
+/// The type of an out-of-office reply the server sends for someone.
+const AUTO_REPLY: &str = "system_auto_responder";
+
 /// Post types drawn as ordinary messages: a normal post, a webhook's
-/// attachments, and `/me`.
+/// attachments, `/me`, and an automatic reply.
 fn is_regular(kind: &str) -> bool {
-    matches!(kind, "" | "slack_attachment" | "me")
+    matches!(kind, "" | "slack_attachment" | "me" | AUTO_REPLY)
 }
 
 fn has_content(post: &ApiPost) -> bool {
@@ -1116,6 +1120,31 @@ mod tests {
                 None
             ]
         );
+    }
+
+    /// An out-of-office reply is a message from whoever is away; the user's
+    /// own is not theirs to edit, as the server refuses that.
+    #[test]
+    fn an_automatic_reply_is_a_message_from_its_sender() {
+        let mut away = post("p1", "ghost", NOON, "away until Monday");
+        away.kind = "system_auto_responder".into();
+        let mut mine = post("p2", "me", NOON + 1, "back soon");
+        mine.kind = "system_auto_responder".into();
+        let model = town(
+            &[away, mine, post("p3", "me", NOON + 2, "hi")],
+            &HashMap::new(),
+        );
+        let [away, mine, after] = &model.posts[..] else {
+            panic!("{:?}", model.posts);
+        };
+        assert_eq!(away.kind, PostKind::Regular);
+        assert_eq!(
+            (away.author.as_ref(), away.author_id.as_ref()),
+            ("Someone", "ghost")
+        );
+        assert_eq!(away.tag, Some(crate::profile::AuthorTag::AutoReply));
+        assert!(!mine.mine && after.mine);
+        assert!(!after.continues, "the tag is the reply's alone");
     }
 
     #[test]

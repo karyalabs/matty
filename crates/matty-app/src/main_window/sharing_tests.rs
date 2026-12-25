@@ -247,3 +247,73 @@ fn a_hidden_note_is_not_overwritten(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// What the user quieted on this computer stays quiet from a server that
+/// is not shown too, and what they hid there is that server's own.
+#[gpui_kit::test]
+fn what_is_quieted_stays_quiet_from_another_server(cx: &mut TestAppContext) {
+    let (view, popped, cx) = window(false, cx);
+    let other = saved("other");
+    let key = other.data_key();
+    view.update(cx, |this, cx| {
+        let store = matty_store::Store::open_in_memory().unwrap();
+        this.follow(matty_sync::spawn(store).unwrap(), &other, cx);
+        settings::change(cx, |settings| settings.servers.push(other.clone()));
+    });
+    let props = [("desktop".to_owned(), "all".to_owned())].into();
+    let me = matty_notify::UserPrefs::from_props("me", "", &props);
+    let shown = |text: &str, cx: &mut VisualTestContext| {
+        let post = matty_api::models::Post {
+            root_id: "root".into(),
+            ..written("p2", "town", "ada", text)
+        };
+        let arrived = matty_sync::Arrived {
+            post,
+            channel_type: "O".into(),
+            channel_display_name: "Town".into(),
+            sender_name: "@ada".into(),
+            team_display_name: "Team".into(),
+            team_id: "team".into(),
+            mentioned: text.contains("@me"),
+            followed: true,
+            channel_props: Default::default(),
+            collapsed_threads: false,
+        };
+        let arrival = Arrival::new(&arrived, "me", &me);
+        view.update(cx, |this, cx| this.notify_from(&key, &arrival, cx));
+        popped.take().len()
+    };
+    type Quiet = fn(&mut settings::Settings);
+    let quiets: [(&str, Quiet, usize); 4] = [
+        ("team", |s| s.muted_teams = vec!["team".into()], 1),
+        ("thread", |s| s.muted_threads = vec!["root".into()], 1),
+        ("person", |s| s.quiet_people = vec!["ada".into()], 1),
+        (
+            "only another channel",
+            |s| s.notify_only = Some(("general".into(), "general".into(), i64::MAX)),
+            0,
+        ),
+    ];
+    for (what, quiet, mentions) in quiets {
+        assert_eq!(shown("hello", cx), 1, "before {what}");
+        let before = cx.update(|_, cx| settings::get(cx).clone());
+        cx.update(|_, cx| settings::change(cx, quiet));
+        assert_eq!(shown("hello", cx), 0, "{what}");
+        assert_eq!(shown("hello @me", cx), mentions, "{what}, mentioned");
+        cx.update(|_, cx| settings::change(cx, |s| *s = before));
+    }
+
+    cx.update(|_, cx| settings::change(cx, |s| s.notify_spaced = vec!["town".into()]));
+    assert_eq!([shown("one", cx), shown("two", cx)], [1, 0], "spaced out");
+    cx.update(|_, cx| settings::change(cx, |s| s.notify_spaced.clear()));
+
+    let mut hide = |category: &str, name: &str, value: &str| {
+        let hidden = vec![crate::people_lists::preference(category, name, value)];
+        let change = matty_sync::ChangeSet::AccountPreferences(hidden.into());
+        view.update(cx, |this, cx| this.heard(&key, &change, cx));
+        [shown("hello", cx), shown("a spoiler", cx)]
+    };
+    use crate::hidden_users::{CATEGORY, WORDS_CATEGORY};
+    assert_eq!(hide(WORDS_CATEGORY, "list", "spoiler"), [1, 0]);
+    assert_eq!(hide(CATEGORY, "ada", "true"), [0, 0]);
+}

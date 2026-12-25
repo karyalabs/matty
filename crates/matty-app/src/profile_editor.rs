@@ -298,6 +298,11 @@ impl ProfileEditor {
         }
     }
 
+    /// Whether the dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.dialog.is_open()
+    }
+
     pub fn open(&mut self, fields: ProfileFields, window: &mut Window, cx: &mut Context<Self>) {
         for (input, value) in [
             (&self.inputs.first_name, &fields.first_name),
