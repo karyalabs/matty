@@ -315,6 +315,7 @@ class const ActivityTile(final ActivityRow row, {super.key, final VoidCallback? 
                         ),
                       ],
                     ),
+                    if (row.done && row.kind == .mention) const _Mark(LucideIcons.check, 'Done'),
                     if (row.snoozedUntil case final until?)
                       _Mark(LucideIcons.alarmClock, 'Until ${Moment(until).until(context)}'),
                     if (row.pinnedAt != null) const _Mark(LucideIcons.pin, 'Pinned to top'),

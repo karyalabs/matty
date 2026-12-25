@@ -787,7 +787,22 @@ Future<void> showPerson(
             if (note.isNotEmpty)
               Padding(
                 padding: const .fromLTRB(16, 0, 16, 12),
-                child: Align(alignment: .centerLeft, child: Text(note)),
+                child: Row(
+                  crossAxisAlignment: .start,
+                  spacing: 8,
+                  children: [
+                    Padding(
+                      padding: const .only(top: 2),
+                      child: Icon(
+                        LucideIcons.stickyNote,
+                        size: 16,
+                        color: ColorScheme.of(sheet).onSurfaceVariant,
+                        semanticLabel: 'Private note',
+                      ),
+                    ),
+                    Expanded(child: Text(note)),
+                  ],
+                ),
               ),
             const Divider(),
             SheetAction(
