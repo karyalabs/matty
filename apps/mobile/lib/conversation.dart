@@ -332,7 +332,9 @@ class _ConversationState extends State<Conversation> {
                   ),
           ),
           const OfflineNote(),
-          if (!deleted)
+          if (!(core.about[channel.id]?.canPost ?? true))
+            const ReadOnlyNote()
+          else if (!deleted)
             if (_editing case final editing?)
               Composer(
                 key: ValueKey(editing.id),
@@ -477,6 +479,22 @@ class _ConversationState extends State<Conversation> {
       ],
     );
   }
+}
+
+/// In place of the box to write in, where the user may not write.
+class const ReadOnlyNote({super.key}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    decoration: BoxDecoration(border: Border(top: Divider.createBorderSide(context))),
+    child: const SafeArea(
+      top: false,
+      child: EmptyNote(
+        'This channel is read-only. Only members with permission can post here.',
+        padding: .all(16),
+      ),
+    ),
+  );
 }
 
 /// The box a message is written in.

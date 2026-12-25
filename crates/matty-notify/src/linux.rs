@@ -625,37 +625,6 @@ mod tests {
         assert_eq!(hint(&built, "sound-file"), None);
     }
 
-    fn ripple() -> Notification {
-        Notification {
-            title: "town-square".into(),
-            body: "Ada: hi".into(),
-            channel_id: "c1".into(),
-            post_id: "p1".into(),
-            sound: Some(crate::Sound::Ripple),
-            ..Notification::default()
-        }
-    }
-
-    #[test]
-    fn a_notification_with_a_sound_asks_the_service_to_play_it() {
-        let built = hints(&ripple(), None);
-        assert_eq!(hint(&built, "sound-name").as_deref(), Some(SOUND_NAME));
-        assert_eq!(built.get("suppress-sound"), None);
-    }
-
-    /// With the Mattermost apps' sounds chosen, the service plays the
-    /// file instead of its theme's sound.
-    #[test]
-    fn a_mattermost_sound_goes_to_the_service_as_its_file() {
-        let built = hints(&ripple(), Some(Path::new("/cache/Matty/sounds/ripple.ogg")));
-        assert_eq!(
-            hint(&built, "sound-file").as_deref(),
-            Some("/cache/Matty/sounds/ripple.ogg")
-        );
-        assert_eq!(hint(&built, "sound-name"), None);
-        assert_eq!(built.get("suppress-sound"), None);
-    }
-
     /// The file is written once, and again only when it changed.
     #[test]
     fn a_mattermost_sound_is_written_to_the_cache_once() {

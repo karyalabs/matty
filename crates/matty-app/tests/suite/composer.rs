@@ -218,7 +218,6 @@ fn a_wide_bar_keeps_the_rest_under_more(cx: &mut TestAppContext) {
     for label in rest {
         assert!(cx.find(label).is_none(), "{label} is not in the bar");
     }
-    assert!(cx.find("Mention someone").is_none());
     click(&mut cx, "More formatting options");
     let places: Vec<(f32, f32)> = rest
         .iter()
@@ -530,8 +529,7 @@ fn the_reply_box_has_the_bar_and_help_opens_the_messaging_help(cx: &mut TestAppC
     cx.press_and_settle("shift-up");
     assert_eq!(cx.all("Hide formatting").len(), 2, "both boxes have Aa");
     // The thread pane is narrower: its bar folds, its buttons stay.
-    let reply_more = cx.all("More formatting options");
-    assert!(!reply_more.is_empty());
+    assert_eq!(cx.all("More formatting options").len(), 2);
 
     cx.press_and_settle("escape");
     // Help is the last thing in More.

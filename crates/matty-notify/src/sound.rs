@@ -318,9 +318,13 @@ mod tests {
         assert_eq!(Sound::from_prop(Some("Klaxon")), Sound::Bing);
     }
 
+    fn all_differ<T: PartialEq>(all: &[T]) -> bool {
+        (1..all.len()).all(|n| !all[..n].contains(&all[n]))
+    }
+
     #[test]
     fn every_sound_has_its_own_chime_that_fits_in_half_a_second() {
-        let mut chimes: Vec<_> = Sound::ALL.iter().map(|sound| sound.chime()).collect();
+        let chimes: Vec<_> = Sound::ALL.iter().map(|sound| sound.chime()).collect();
         for chime in &chimes {
             assert!(!chime.is_empty());
             for tone in *chime {
@@ -328,8 +332,7 @@ mod tests {
                 assert!((200.0..2000.0).contains(&tone.frequency), "{tone:?}");
             }
         }
-        chimes.dedup();
-        assert_eq!(chimes.len(), Sound::ALL.len());
+        assert!(all_differ(&chimes));
     }
 
     /// The Mattermost files are the format the platform's players read,
@@ -337,7 +340,7 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn every_sound_has_its_own_mattermost_file() {
-        let mut files: Vec<_> = Sound::ALL.iter().map(|s| s.mattermost_file()).collect();
+        let files: Vec<_> = Sound::ALL.iter().map(|s| s.mattermost_file()).collect();
         for file in &files {
             if cfg!(target_os = "linux") {
                 assert!(file.starts_with(b"OggS"));
@@ -346,8 +349,7 @@ mod tests {
             }
             assert!(file.len() < 128 * 1024, "{}", file.len());
         }
-        files.dedup();
-        assert_eq!(files.len(), Sound::ALL.len());
+        assert!(all_differ(&files));
         assert_eq!(
             Sound::Bing.file_name(),
             format!("bing.{}", Sound::EXTENSION)

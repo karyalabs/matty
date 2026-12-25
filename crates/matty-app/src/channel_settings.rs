@@ -1536,7 +1536,16 @@ mod tests {
         for (_, hex) in BANNER_SWATCHES {
             let color = oklch_of(hex).expect("a swatch parses");
             assert_eq!(crate::style::palette::css_hex(color.to_rgba()), hex);
-            assert!(near(color, color));
         }
+    }
+
+    /// The sliders return a typed color a hair off, which must not replace it.
+    #[test]
+    fn a_color_is_near_one_a_hair_off() {
+        let near = |a: &str, b: &str| near(oklch_of(a).unwrap(), oklch_of(b).unwrap());
+        assert!(near("#1c58d9", "#1d59da"));
+        assert!(near("#dddddd", "#dedddd"), "a grey has no hue to compare");
+        assert!(!near("#1c58d9", "#d24b4e"));
+        assert!(!near("#1c58d9", "#2c68e9"), "lighter");
     }
 }

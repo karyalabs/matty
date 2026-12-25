@@ -118,16 +118,28 @@ pub fn create_channel(name: String, purpose: String, private: bool) {
     session().create_channel(&name, &purpose, private);
 }
 
-/// Changes a channel's name and what it is for. Its address stays.
-pub fn change_channel(channel_id: String, name: String, purpose: String) {
+/// Changes a channel's name, what it is for and its header. Its address stays.
+pub fn change_channel(channel_id: String, name: String, purpose: String, header: String) {
     session::send(Request::PatchChannel {
         channel_id,
         patch: matty_api::ChannelPatch {
             display_name: Some(name.trim().to_owned()),
             purpose: Some(purpose.trim().to_owned()),
+            header: Some(header.trim().to_owned()),
             ..Default::default()
         },
     });
+}
+
+/// Archives a channel: nobody can write in it any more, and it leaves
+/// everyone's list.
+pub fn archive_channel(channel_id: String) {
+    session::send(Request::ArchiveChannel { channel_id });
+}
+
+/// Loads a channel's pinned messages, which arrive as `CoreEvent::Pinned`.
+pub fn load_pinned(channel_id: String) {
+    session::send(Command::LoadListing(Listing::Pinned { channel_id }));
 }
 
 /// Leaves a channel.
@@ -148,6 +160,11 @@ pub fn find_addable(channel_id: String) {
 /// Adds people to a channel. Its members are sent again after that.
 pub fn add_members(channel_id: String, user_ids: Vec<String>) {
     session().add_members(channel_id, user_ids);
+}
+
+/// Removes someone from a channel. Its members are sent again after that.
+pub fn remove_member(channel_id: String, user_id: String) {
+    session().remove_member(channel_id, user_id);
 }
 
 /// Starts sending a thread's messages, and marks it read.

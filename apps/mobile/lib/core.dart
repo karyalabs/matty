@@ -76,6 +76,12 @@ class MattyCore extends ChangeNotifier {
   CoreEvent_Found? found;
   List<ActivityRow>? saved;
 
+  /// More about the open channels, by channel id.
+  final about = <String, ChannelAbout>{};
+
+  /// Pinned messages by channel id, once asked for.
+  final pinned = <String, List<ActivityRow>>{};
+
   /// The team's public channels and the private ones the user is in, once
   /// asked for.
   List<OpenChannel>? directory;
@@ -252,6 +258,8 @@ class MattyCore extends ChangeNotifier {
     away.clear();
     _stopTimers();
     members.clear();
+    about.clear();
+    pinned.clear();
     addable.clear();
     for (final kept in [channels, threads, avatars, customEmoji, _images]) {
       kept.clear();
@@ -295,7 +303,9 @@ class MattyCore extends ChangeNotifier {
 
   bool _waitsForNames(CoreEvent event) {
     final rows = switch (event) {
-      CoreEvent_Found(:final rows) || CoreEvent_Saved(:final rows) => rows,
+      CoreEvent_Found(:final rows) ||
+      CoreEvent_Saved(:final rows) ||
+      CoreEvent_Pinned(:final rows) => rows,
       _ => null,
     };
     if (rows == null) return false;
@@ -335,6 +345,10 @@ class MattyCore extends ChangeNotifier {
         found = event;
       case CoreEvent_Saved():
         saved = event.rows;
+      case CoreEvent_About():
+        about[event.channelId] = event.about;
+      case CoreEvent_Pinned():
+        pinned[event.channelId] = event.rows;
       case CoreEvent_Thread():
         threads[event.rootId] = event.posts;
       case CoreEvent_Activity():

@@ -11,6 +11,7 @@
 
 mod account;
 pub mod api;
+mod rights;
 mod session;
 mod text;
 

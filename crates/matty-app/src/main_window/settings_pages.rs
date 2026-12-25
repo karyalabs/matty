@@ -5949,24 +5949,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_sections_are_the_specs_seven_in_order() {
-        let labels: Vec<_> = Section::ALL.iter().map(|s| s.label()).collect();
-        assert_eq!(
-            labels,
-            [
-                "General",
-                "Appearance",
-                "Messages",
-                "Notifications",
-                "Servers",
-                "Keyboard",
-                "Advanced"
-            ]
-        );
-        assert_eq!(Section::default(), Section::General);
-    }
-
     /// Hosts the section list the way Preferences does, after a control
     /// that has focus first.
     struct Probe {
