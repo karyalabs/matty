@@ -318,7 +318,12 @@ impl WindowHost for PopOutView {
                 if let Some(live) = &self.live {
                     let here = |held: &crate::send_online::HeldMessage| held.channel_id == *channel;
                     for held in crate::send_online::take_held(here, cx) {
-                        live.send(crate::send_online::send_command(&channel, &held.message));
+                        let priority = held.priority.clone();
+                        live.send(crate::send_online::send_with(
+                            &channel,
+                            &held.message,
+                            priority,
+                        ));
                     }
                 }
             }

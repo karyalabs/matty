@@ -62,9 +62,12 @@ type Reply = async_channel::Sender<Result<Decoded, String>>;
 
 struct Decoder {
     worker: web_sys::Worker,
+    /// The browser refused to run the worker.
+    broken: bool,
     waiting: HashMap<u32, Reply>,
     next: u32,
     _on_message: Closure<dyn FnMut(web_sys::MessageEvent)>,
+    _on_error: Closure<dyn FnMut(web_sys::Event)>,
 }
 
 thread_local! {
@@ -86,7 +89,8 @@ pub fn handles(format: ImageFormat) -> bool {
 }
 
 /// Decodes `bytes` in the worker, scaled to fit `max_side`. `None` when
-/// there is no worker; the caller decodes in WebAssembly then.
+/// there is no worker, and no answer when it turns out not to run; the
+/// caller decodes in WebAssembly then.
 pub fn decode(
     bytes: &[u8],
     format: ImageFormat,
@@ -95,6 +99,9 @@ pub fn decode(
     DECODER.with(|decoder| {
         let mut decoder = decoder.borrow_mut();
         let decoder = decoder.get_or_insert_with(start).as_mut()?;
+        if decoder.broken {
+            return None;
+        }
         let id = decoder.next;
         decoder.next = decoder.next.wrapping_add(1);
         // The app's memory is shared, which postMessage cannot transfer:
@@ -143,12 +150,28 @@ fn start() -> Option<Decoder> {
     };
     let on_message = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(answered);
     worker.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+    let on_error = Closure::<dyn FnMut(web_sys::Event)>::new(failed);
+    worker.set_onerror(Some(on_error.as_ref().unchecked_ref()));
     Some(Decoder {
         worker,
+        broken: false,
         waiting: HashMap::new(),
         next: 0,
         _on_message: on_message,
+        _on_error: on_error,
     })
+}
+
+/// The worker cannot run, for example because the page's policy blocks it:
+/// what waits for it, and all later pictures, decode on the main thread.
+fn failed(_: web_sys::Event) {
+    tracing::info!("the picture decoder worker failed; decoding on the main thread");
+    DECODER.with(|decoder| {
+        if let Some(decoder) = decoder.borrow_mut().as_mut().and_then(Option::as_mut) {
+            decoder.broken = true;
+            decoder.waiting.clear();
+        }
+    });
 }
 
 /// The worker answered one picture.

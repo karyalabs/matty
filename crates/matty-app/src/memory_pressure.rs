@@ -20,7 +20,7 @@ pub fn watch(cx: &mut App) {
 }
 
 // `DispatchSource::new` in `dispatch2` is unsafe too, so the source is
-// made through the C calls directly, the app's only unsafe code.
+// made through the C calls directly.
 #[cfg(target_os = "macos")]
 #[expect(unsafe_code, reason = "dispatch has no safe memory-pressure source")]
 mod platform {

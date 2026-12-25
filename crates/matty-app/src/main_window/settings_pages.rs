@@ -1110,17 +1110,8 @@ pub(super) fn pick_path(
         multiple: false,
         prompt: Some(prompt),
     });
-    let cx = cx.to_async();
-    async move {
-        match answer.await.ok()? {
-            Ok(paths) => paths?.into_iter().next(),
-            Err(error) => {
-                tracing::warn!(%error, "could not open the file picker");
-                cx.update(|cx| super::style_library::say(t!("notice-no-file-picker"), true, cx));
-                None
-            }
-        }
-    }
+    let picked = crate::attachments::dialog_answer(answer, super::style_library::say_error, cx);
+    async move { picked.await?.into_iter().next() }
 }
 
 /// The server preference for a message display.
@@ -2225,13 +2216,17 @@ impl MainWindow {
             .or_else(dirs::download_dir)
             .map(|path| SharedString::from(path.display().to_string()))
             .unwrap_or_else(|| t!("prefs-download-folder-default"));
-        let mut startup = Group::new("preferences.startup", t!("prefs-window")).row(local_row(
-            "preferences.launch-at-login",
-            t!("prefs-launch-at-login"),
-            t!("prefs-launch-at-login-detail"),
-            flag!(settings.launch_at_login),
-        ));
-        if settings.launch_at_login {
+        let mut startup = Group::new("preferences.startup", t!("prefs-window"));
+        let opens_at_login = crate::login_item::is_supported();
+        if opens_at_login {
+            startup = startup.row(local_row(
+                "preferences.launch-at-login",
+                t!("prefs-launch-at-login"),
+                t!("prefs-launch-at-login-detail"),
+                flag!(settings.launch_at_login),
+            ));
+        }
+        if opens_at_login && settings.launch_at_login {
             startup = startup.row(local_row(
                 "preferences.launch-minimized",
                 t!("prefs-launch-minimized"),

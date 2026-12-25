@@ -58,6 +58,9 @@ pub const IDLE: Duration = Duration::from_secs(60);
 pub const ENCODED_BUDGET: usize = 48 << 20;
 /// How often idle passes run while pictures are kept.
 const IDLE_PASS: Duration = Duration::from_secs(30);
+/// How long bytes asked for again may take. After that they are asked for
+/// once more: a fetch that failed, as while offline, says nothing.
+const REFETCH_WAIT: Duration = Duration::from_secs(30);
 /// How long a pass waits after redrawing for the windows to draw.
 const SETTLE: Duration = Duration::from_millis(250);
 
@@ -344,8 +347,11 @@ impl Store {
         if self.refetch.len() > 4 * self.held.len().max(256) {
             let live: HashSet<u64> = self.entries.keys().map(|(id, _)| *id).collect();
             let held = &self.held;
-            self.refetch
-                .retain(|id, _| held.contains_key(id) || live.contains(id));
+            let wanted = |id: &u64| held.contains_key(id) || live.contains(id);
+            self.refetch.retain(|id, _| wanted(id));
+            self.fallback.retain(|id, _| wanted(id));
+            self.replaced.retain(|id, _| wanted(id));
+            self.fell_back.retain(wanted);
         }
         self.awaited.remove(&id)
     }
@@ -509,6 +515,15 @@ fn load(
 /// Asks for a picture's bytes again and decodes once they are here.
 fn fetch(id: u64, refetch: Refetch, wake: async_channel::Receiver<()>, cx: &mut App) {
     refetch();
+    let answered = wake.clone();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(REFETCH_WAIT).await;
+        if !answered.is_closed() {
+            STORE.with(|store| store.borrow_mut().awaited.remove(&id));
+            cx.update(|cx| fetched(id, cx));
+        }
+    })
+    .detach();
     cx.spawn(async move |cx| {
         if wake.recv().await.is_ok() {
             cx.update(|cx| fetched(id, cx));
@@ -567,8 +582,9 @@ pub fn replaces(new: &Arc<Image>, old: &Arc<Image>) {
     }
 }
 
-/// Bytes asked for again arrived: every fit of that picture waiting for
-/// them may decode now, so the views that drew it draw again.
+/// Bytes asked for again arrived, or did not in time: every fit of that
+/// picture waiting for them may decode or ask again now, so the views that
+/// drew it draw again.
 fn fetched(id: u64, cx: &mut App) {
     let waiting: Vec<EntityId> = STORE.with(|store| {
         let mut store = store.borrow_mut();
@@ -602,11 +618,12 @@ fn decode_in_background(key: Key, image: Arc<Image>, side: u32, cx: &mut App) {
     {
         cx.spawn(async move |cx| {
             let decoded = match answer.recv().await {
+                // The worker never started: decode here.
+                Err(_) => decode(&image, side),
                 Ok(Ok(picture)) => RgbaImage::from_raw(picture.width, picture.height, picture.bgra)
                     .map(|buffer| RenderImage::new(vec![Frame::new(buffer)]))
                     .ok_or_else(|| "the decoder sent back too few pixels".to_string()), // i18n-ignore: a log message
                 Ok(Err(error)) => Err(error),
-                Err(error) => Err(error.to_string()),
             };
             cx.update(|cx| landed(key, decoded, side, cx));
         })
@@ -1240,6 +1257,47 @@ mod tests {
         store.hold(image).unwrap().try_send(()).unwrap();
         assert!(wake.try_recv().is_ok());
         assert!(store.awaited.is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn bytes_that_do_not_come_are_asked_for_again(cx: &mut gpui_kit::TestAppContext) {
+        let image = png(2, 2);
+        let key = (image.id, Fit::Tile);
+        let _ = source(&image, Fit::Tile);
+        let (woken, wake) = async_channel::bounded(1);
+        STORE.with(|store| {
+            let mut store = store.borrow_mut();
+            store.entries.get_mut(&key).unwrap().state = State::Fetching;
+            store.awaited.insert(image.id, woken);
+        });
+        let waits = || {
+            STORE.with(|store| {
+                let store = store.borrow();
+                matches!(store.entries[&key].state, State::Fetching)
+                    && store.awaited.contains_key(&image.id)
+            })
+        };
+        cx.update(|cx| fetch(image.id, std::rc::Rc::new(|| {}), wake, cx));
+        cx.run_until_parked();
+        assert!(waits());
+        cx.executor().advance_clock(Duration::from_secs(60));
+        cx.run_until_parked();
+        assert!(!waits());
+    }
+
+    #[test]
+    fn pictures_long_gone_leave_nothing_behind() {
+        let mut store = Store::default();
+        for id in 0..2000 {
+            store.refetch.insert(id, std::rc::Rc::new(|| {}));
+            store.fallback.insert(id, std::rc::Rc::new(|| {}));
+            store.replaced.insert(id, id + 1);
+            store.fell_back.insert(id);
+        }
+        store.hold(png(2, 2));
+        assert!(store.fallback.is_empty());
+        assert!(store.replaced.is_empty());
+        assert!(store.fell_back.is_empty());
     }
 
     #[test]

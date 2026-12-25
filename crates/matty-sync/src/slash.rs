@@ -548,8 +548,8 @@ impl Slash {
         })
     }
 
-    /// Offline, the command never reached the server; the window's toast
-    /// says so. Returns whether one was waiting.
+    /// The command never reached the server, or its answer never came; the
+    /// window's toast says so. Returns whether one was waiting.
     pub fn lost(&mut self) -> bool {
         self.running.take().is_some()
     }
@@ -572,7 +572,7 @@ pub enum Change<'a> {
         /// The answer, or the refusal.
         outcome: &'a Result<CommandResponse, String>,
     },
-    /// Offline, a command did not go.
+    /// A command did not go, or its answer did not come.
     Lost,
 }
 
@@ -595,9 +595,12 @@ impl<'a> Change<'a> {
                 command,
                 outcome,
             } if channel == channel_id && root == root_id => Some(Self::Ran { command, outcome }),
-            ChangeSet::Failed(CommandError::Offline {
-                action: "run command",
-            }) => Some(Self::Lost),
+            ChangeSet::Failed(CommandError::Server { action, target, .. })
+                if *action == "run command" =>
+            {
+                (target == channel_id).then_some(Self::Lost)
+            }
+            ChangeSet::Failed(error) if error.action() == Some("run command") => Some(Self::Lost),
             _ => None,
         }
     }
@@ -882,5 +885,24 @@ mod tests {
         );
         assert_eq!(post.message, "Only you see this");
         assert!(ephemeral(&ran("")).is_none());
+    }
+
+    /// A command that failed for any reason no longer holds up the next.
+    #[test]
+    fn a_command_the_server_failed_is_over() {
+        let failed = |action| {
+            ChangeSet::Failed(CommandError::Server {
+                action,
+                target: "c1".into(),
+                error: "Too many requests.".into(),
+            })
+        };
+        assert!(matches!(
+            Change::of(&failed("run command"), "c1", ""),
+            Some(Change::Lost)
+        ));
+        // One in another channel is another box's.
+        assert!(Change::of(&failed("run command"), "c2", "").is_none());
+        assert!(Change::of(&failed("edit"), "c1", "").is_none());
     }
 }

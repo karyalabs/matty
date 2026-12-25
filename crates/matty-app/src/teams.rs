@@ -290,7 +290,7 @@ pub struct TeamsModel {
 impl EventEmitter<TeamsEvent> for TeamsModel {}
 
 impl TeamsModel {
-    /// Whether the server menu or the More menu is open.
+    /// Whether the server menu, the More menu or a team tab's menu is open.
     pub fn menu_open(&self, cx: &App) -> bool {
         self.menu.read(cx).is_open()
             || self.more.read(cx).is_open()
@@ -448,7 +448,8 @@ impl TeamsModel {
         self.changed(cx);
     }
 
-    /// Opens a team tab's menu at `at`: Leave team… (spec §7).
+    /// Opens a team tab's menu at `at`: invite people, members, settings,
+    /// mute and leave, as far as the user may (spec §7).
     fn open_team_menu(
         &mut self,
         team: &Team,

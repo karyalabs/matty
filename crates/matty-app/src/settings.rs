@@ -836,7 +836,7 @@ settings! {
     nudges: Vec<crate::nudges::Nudge>, local;
     /// "Remind me in a while" (#1700): lines to show when their time
     /// comes, on this computer.
-    memos: Vec<crate::memos::Memo>;
+    memos: Vec<crate::memos::Memo>, local;
     /// Direct messages waiting for their reader to come online (#1641).
     held_for_online: Vec<crate::send_online::HeldMessage>, local;
     /// Drafts set aside from their composers (#1886), oldest first.
@@ -1059,6 +1059,9 @@ settings! {
     /// ms), and the day it was last pointed out (#1893).
     dnd_since: Option<(String, i64)>, local;
     dnd_told_on: String, local;
+    /// Users, by id, whose Do not disturb came on with their status, so
+    /// clearing the status turns it off again (#1802).
+    paused_by_status: Vec<String>, local;
     /// Channels whose private note shows above the message box, by
     /// channel id (#1732).
     notes_on_composer: Vec<String>, local;
@@ -2216,6 +2219,15 @@ mod tests {
         );
     }
 
+    fn memo(text: &str) -> crate::memos::Memo {
+        crate::memos::Memo {
+            text: text.into(),
+            due_ms: 1,
+            repeat: None,
+            channel_id: None,
+        }
+    }
+
     #[test]
     fn an_export_carries_preferences_but_not_this_computers_accounts() {
         let mine = Settings {
@@ -2223,6 +2235,7 @@ mod tests {
             send_on: SendKey::ModEnter,
             recent_searches: vec!["deploy".into()],
             hidden_posts: vec!["p1".into()],
+            memos: vec![memo("Water the plants")],
             servers: vec![SavedAccount {
                 server: "https://chat.example.com".into(),
                 ..SavedAccount::default()
@@ -2237,12 +2250,14 @@ mod tests {
         // Another computer keeps its own servers and takes the rest.
         let other = Settings {
             recent_searches: vec!["lunch".into()],
+            memos: vec![memo("Call the bank")],
             ..Settings::default()
         };
         let merged = other.with_imported(imported);
         assert_eq!(merged.text_scale, 1.2);
         assert_eq!(merged.recent_searches, vec!["lunch".to_string()]);
         assert!(merged.servers.is_empty());
+        assert_eq!(merged.memos, [memo("Call the bank")]);
         // Per-computer and server-owned choices never travel.
         let set_up = Settings {
             launch_at_login: true,
