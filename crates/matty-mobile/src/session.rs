@@ -406,11 +406,12 @@ impl Session {
         self.send(Command::OpenThread { root_id });
     }
 
-    /// Loads the messages the user saved, and again whenever that changes.
-    pub fn load_saved(&self) {
+    /// Loads a list of messages. The saved ones are loaded again whenever they
+    /// change.
+    pub fn load_listing(&self, listing: Listing) {
         let mut state = lock(&self.state);
-        state.saved_asked = true;
-        state.sync.send(Command::LoadListing(Listing::Saved));
+        state.saved_asked |= listing == Listing::Saved;
+        state.sync.send(Command::LoadListing(listing));
     }
 
     pub fn mark_unread(&self, post_id: String) {
