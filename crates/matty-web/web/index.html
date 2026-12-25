@@ -140,6 +140,10 @@
           ),
         );
         const restored = window.mattyKept.restore();
+        // The first look at the time zone loads the browser's date tables,
+        // over ten milliseconds that the app would spend as it starts. The
+        // downloads above are on their way, so it costs nothing here.
+        new Intl.DateTimeFormat().resolvedOptions();
         // One more opening of the app or the demo for the site's daily
         // totals (docs/usage-count.md): no ID, nothing about the browser.
         // Only on Matty's own hosts, and not for a browser that asks not to
