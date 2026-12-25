@@ -12,12 +12,10 @@ use std::{
     time::Duration,
 };
 
-use serde_json::Value;
 use tokio::sync::mpsc;
 
 use super::{
     DisconnectReason, RawEvent, Resume, SeqTracker, SeqVerdict, WsConfig, WsConnection, WsMessage,
-    WsReply,
 };
 use crate::{ApiError, Client};
 
@@ -246,17 +244,6 @@ impl WsClient {
             .clone()
     }
 
-    /// Sends a request on the current connection.
-    pub async fn send(&self, action: &str, data: Value) -> Result<WsReply, ApiError> {
-        let connection = self
-            .current
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
-            .ok_or_else(|| ApiError::Network("the WebSocket is not connected".into()))?;
-        connection.send(action, data).await
-    }
-
     /// Stops reconnecting and closes the connection; the last signal is
     /// [`ConnectionState::Stopped`].
     pub fn stop(&self) {
@@ -298,10 +285,6 @@ const WAKE_CHECK: Duration = Duration::from_secs(5);
 
 /// Wall-clock time beyond the monotonic clock's that counts as a sleep.
 pub(crate) const SLEPT_AFTER: Duration = Duration::from_secs(10);
-
-fn wake_checks() -> crate::rt::Interval {
-    crate::rt::interval(WAKE_CHECK)
-}
 
 /// Notices a sleep: the monotonic clock stops while the computer sleeps
 /// and the wall clock does not, on macOS, Linux and Windows alike.
@@ -401,7 +384,7 @@ impl Supervisor {
             let wait = crate::rt::sleep(self.backoff.delay(attempt, self.jitter.unit()));
             tokio::pin!(wait);
             let mut sleep_watch = SleepWatch::new();
-            let mut checks = wake_checks();
+            let mut checks = crate::rt::interval(WAKE_CHECK);
             let stop = loop {
                 tokio::select! {
                     () = &mut wait => break false,
@@ -462,7 +445,7 @@ impl Supervisor {
         }));
 
         let mut sleep_watch = SleepWatch::new();
-        let mut checks = wake_checks();
+        let mut checks = crate::rt::interval(WAKE_CHECK);
         let ended = loop {
             tokio::select! {
                 // After a sleep the socket is likely dead though no ping has

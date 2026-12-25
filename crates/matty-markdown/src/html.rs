@@ -94,20 +94,13 @@ fn block_html(block: &Block, out: &mut String) {
 fn row_html(cell: &str, alignments: &[Alignment], cells: &[Vec<Inline>], out: &mut String) {
     out.push_str("<tr>");
     for (i, content) in cells.iter().enumerate() {
-        match alignments.get(i).copied().unwrap_or_default() {
-            Alignment::None => {
-                let _ = write!(out, "<{cell}>");
-            }
-            Alignment::Left => {
-                let _ = write!(out, "<{cell} align=\"left\">");
-            }
-            Alignment::Center => {
-                let _ = write!(out, "<{cell} align=\"center\">");
-            }
-            Alignment::Right => {
-                let _ = write!(out, "<{cell} align=\"right\">");
-            }
-        }
+        let align = match alignments.get(i).copied().unwrap_or_default() {
+            Alignment::None => "",
+            Alignment::Left => " align=\"left\"",
+            Alignment::Center => " align=\"center\"",
+            Alignment::Right => " align=\"right\"",
+        };
+        let _ = write!(out, "<{cell}{align}>");
         inlines_html(content, out);
         let _ = write!(out, "</{cell}>");
     }

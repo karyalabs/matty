@@ -175,7 +175,7 @@ fn heard(shown: &mut Shown, signal: Signal) -> Option<Clicked> {
         }
         Signal::Action(id, action) => {
             let clicked = shown.remove(&id)?;
-            is_open(&action).then_some(clicked)
+            (action == OPEN).then_some(clicked)
         }
         Signal::Closed(id) => {
             shown.remove(&id);
@@ -266,13 +266,7 @@ fn run(commands: Receiver<Command>, clicked: Sender<Clicked>) {
                         }
                     }
                     if let Some(id) = show(connection, &notification, file.as_deref()).await {
-                        let target = Clicked {
-                            channel_id: notification.channel_id,
-                            post_id: notification.post_id,
-                            root_id: notification.root_id,
-                            activation_token: None,
-                        };
-                        shown.insert(id, target);
+                        shown.insert(id, Clicked::from(&notification));
                     }
                 }
                 Command::Withdraw(channel_id) => {
@@ -301,13 +295,8 @@ fn run(commands: Receiver<Command>, clicked: Sender<Clicked>) {
     });
 }
 
-/// Whether `action` means the person opened the notification: its body,
-/// or the Open button on desktops that show actions as buttons.
-fn is_open(action: &str) -> bool {
-    action == OPEN
-}
-
-/// The action a click on the notification itself invokes.
+/// The action a click on the notification itself invokes, or on its Open
+/// button on desktops that show actions as buttons.
 const OPEN: &str = "default";
 
 /// The session bus, connected the first time it is needed and already

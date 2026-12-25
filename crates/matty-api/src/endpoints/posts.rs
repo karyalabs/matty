@@ -9,9 +9,8 @@ use serde_json::{Value, json};
 use crate::{
     Client, Result,
     models::{
-        ChannelUnreadAt, ChannelViewed, Draft, Post, PostAcknowledgement, PostActionOption,
-        PostActionResponse, PostList, Reaction, ScheduledPost, SubmitDialogRequest,
-        SubmitDialogResponse, UserThread, UserThreads,
+        ChannelUnreadAt, Draft, Post, PostAcknowledgement, PostActionOption, PostList, Reaction,
+        ScheduledPost, SubmitDialogRequest, SubmitDialogResponse, UserThread, UserThreads,
     },
 };
 
@@ -124,14 +123,6 @@ impl ThreadQuery {
         Self::default()
     }
 
-    /// The first `per_page` posts, oldest first.
-    pub fn first(per_page: u32) -> Self {
-        Self {
-            per_page,
-            ..Self::default()
-        }
-    }
-
     /// The newest `per_page` replies, with the root; page further back with
     /// [`ThreadQuery::from`] and [`Direction::Up`] while `has_next`.
     pub fn latest(per_page: u32) -> Self {
@@ -183,34 +174,24 @@ impl ThreadQuery {
 pub struct ThreadsQuery {
     /// Threads changed since this time (milliseconds since the epoch).
     pub since: Option<i64>,
-    /// Only threads with unread replies.
-    pub unread: bool,
     /// Threads older than this thread id.
     pub before: Option<String>,
-    /// Threads newer than this thread id.
-    pub after: Option<String>,
     /// Threads per page; 0 for the server's default (25).
     pub per_page: u32,
     /// Include threads whose root post was deleted.
     pub deleted: bool,
-    /// Return participants as full users rather than ids.
-    pub extended: bool,
 }
 
 impl ThreadsQuery {
     fn params(&self) -> Vec<(&'static str, String)> {
-        let on = |flag: bool| flag.then(|| "true".to_owned());
         [
             ("since", self.since.map(|since| since.to_string())),
-            ("unread", on(self.unread)),
             ("before", self.before.clone()),
-            ("after", self.after.clone()),
             (
                 "pageSize",
                 (self.per_page > 0).then(|| self.per_page.to_string()),
             ),
-            ("deleted", on(self.deleted)),
-            ("extended", on(self.extended)),
+            ("deleted", self.deleted.then(|| "true".to_owned())),
         ]
         .into_iter()
         .filter_map(|(name, value)| Some((name, value?)))
@@ -288,9 +269,6 @@ pub struct PostPatch {
     /// New message.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    /// Pin or unpin.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub is_pinned: Option<bool>,
     /// New attached files.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_ids: Option<Vec<String>>,
@@ -388,8 +366,8 @@ endpoints! {
 
     /// `POST channels/members/me/view`: marks `channel_id` read, and
     /// `prev_channel_id` (the channel the user left, may be empty) too.
-    view_channel(channel_id: &str, prev_channel_id: &str) -> ChannelViewed
-        = post(
+    view_channel(channel_id: &str, prev_channel_id: &str) -> ()
+        = post_ok(
             "channels/members/me/view",
             &json!({
                 "channel_id": channel_id,
@@ -463,7 +441,7 @@ impl Client {
         action_id: &str,
         selected_option: Option<&str>,
         cookie: &str,
-    ) -> Result<PostActionResponse> {
+    ) -> Result<()> {
         let mut body = serde_json::Map::new();
         if let Some(option) = selected_option {
             body.insert("selected_option".into(), json!(option));
@@ -471,7 +449,7 @@ impl Client {
         if !cookie.is_empty() {
             body.insert("cookie".into(), json!(cookie));
         }
-        self.post(
+        self.post_ok(
             &format!("posts/{post_id}/actions/{action_id}"),
             &Value::Object(body),
         )

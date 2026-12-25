@@ -296,24 +296,20 @@ impl MainWindow {
             let mut actions = Vec::new();
             if !(editable && thread_gone(send)) {
                 actions.push(
-                    item("jump", t!("outbox-jump"), LucideIcon::CornerDownRight).on_click(on(
-                        |this, send, window, cx| this.outbox_jump(send, window, cx),
-                    )),
+                    item("jump", t!("outbox-jump"), LucideIcon::CornerDownRight)
+                        .on_click(on(Self::outbox_jump)),
                 );
             }
             if editable {
                 actions.push(
-                    item("edit", t!("outbox-edit"), LucideIcon::Pencil).on_click(on(
-                        |this, send, window, cx| this.outbox_edit(send, window, cx),
-                    )),
+                    item("edit", t!("outbox-edit"), LucideIcon::Pencil)
+                        .on_click(on(Self::outbox_edit)),
                 );
             }
             actions.push(
                 item("discard", t!("outbox-discard"), LucideIcon::Trash2)
                     .destructive()
-                    .on_click(on(|this, send, window, cx| {
-                        this.outbox_discard(send, window, cx)
-                    })),
+                    .on_click(on(Self::outbox_discard)),
             );
             items.push(
                 MenuItem::submenu(
@@ -441,24 +437,14 @@ mod tests {
         }
 
         fn drew(&mut self, label: &str) -> bool {
-            self.cx.update(|window, _| {
-                window
-                    .elements()
-                    .iter()
-                    .any(|element| element.label() == Some(label))
-            })
+            self.cx
+                .update(|window, _| !window.find_all_by_label(label).is_empty())
         }
 
         fn click(&mut self, label: &str) {
-            let at = self.cx.update(|window, _| {
-                window
-                    .elements()
-                    .into_iter()
-                    .find(|element| element.label() == Some(label))
-                    .unwrap_or_else(|| panic!("{label} did not draw"))
-                    .bounds()
-                    .center()
-            });
+            let at = self
+                .cx
+                .update(|window, _| window.find_all_by_label(label)[0].bounds().center());
             self.cx.simulate_mouse_move(at, None, Modifiers::none());
             self.cx.simulate_click(at, Modifiers::none());
             self.settle();

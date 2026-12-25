@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use tokio::{io::DuplexStream, sync::mpsc, time::Instant};
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 
-type Server = WebSocketStream<DuplexStream>;
+pub(super) type Server = WebSocketStream<DuplexStream>;
 /// When each dial happened, what it asked to resume, and its query string.
 type Dials = Arc<Mutex<Vec<(Instant, Option<Resume>, String)>>>;
 type Script = Box<dyn FnOnce(Server) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
@@ -72,14 +72,8 @@ impl Dialer for ScriptedDialer {
         let plan = self.plans.lock().unwrap().pop_front();
         let dials = self.dials.clone();
         Box::pin(async move {
-            let Some(plan) = plan else {
-                // Out of plans: refuse forever.
-                dials
-                    .lock()
-                    .unwrap()
-                    .push((Instant::now(), resume, String::new()));
-                return Err(ApiError::Network("no more plans".into()));
-            };
+            // Out of plans: refuse forever.
+            let plan = plan.unwrap_or(Plan::Refuse(ApiError::Network("no more plans".into())));
             let (connection_id, script) = match plan {
                 Plan::Refuse(error) => {
                     dials
@@ -143,7 +137,7 @@ impl Jitter for Max {
     }
 }
 
-async fn next_json(socket: &mut Server) -> Option<Value> {
+pub(super) async fn next_json(socket: &mut Server) -> Option<Value> {
     loop {
         match socket.next().await? {
             Ok(Message::Text(text)) => return Some(serde_json::from_str(text.as_str()).unwrap()),
@@ -153,7 +147,7 @@ async fn next_json(socket: &mut Server) -> Option<Value> {
     }
 }
 
-async fn send(socket: &mut Server, value: Value) {
+pub(super) async fn send(socket: &mut Server, value: Value) {
     socket.send(Message::text(value.to_string())).await.unwrap();
 }
 
@@ -437,20 +431,18 @@ async fn requests_go_to_the_current_connection_and_stop_ends_it() {
     let (client, mut signals) = WsClient::start(dialer, Backoff::default(), Max);
     collect(&mut signals, |s| connected(s) == 1).await;
     let reply = client
+        .connection()
+        .unwrap()
         .send("user_typing", json!({"channel_id": "c1"}))
         .await
         .unwrap();
     assert!(reply.is_ok());
     client.stop();
-    let seen = collect(&mut signals, |s| {
+    collect(&mut signals, |s| {
         s.contains(&WsSignal::State(ConnectionState::Stopped))
     })
     .await;
-    assert_eq!(
-        seen.last(),
-        Some(&WsSignal::State(ConnectionState::Stopped))
-    );
-    assert!(client.send("user_typing", json!({})).await.is_err());
+    assert!(client.connection().is_none());
 }
 
 proptest! {

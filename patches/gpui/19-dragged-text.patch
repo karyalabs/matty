@@ -950,7 +950,7 @@ index 0000000000000000000000000000000000000000..b49a6f4c5557fd941c9949fe453a773f
 +    }
 +}
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index c2ddab2e99f166c604a7dc5a46706db21747ec14..9af3201d02785cd1f39cd9be226db1b2d451e0a0 100644
+index 8a59ee3f04badbae3450509035b1d6490f038a13..4a3b330995afc1d82cf8b40edfefea72847c4da6 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -11,21 +11,21 @@ use crate::{
@@ -990,7 +990,7 @@ index c2ddab2e99f166c604a7dc5a46706db21747ec14..9af3201d02785cd1f39cd9be226db1b2
  };
  
  use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
-@@ -1828,6 +1828,8 @@ pub struct Window {
+@@ -1796,6 +1796,8 @@ pub struct Window {
      pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
      focus_lost_path: SmallVec<[FocusId; 8]>,
      default_prevented: bool,
@@ -999,7 +999,7 @@ index c2ddab2e99f166c604a7dc5a46706db21747ec14..9af3201d02785cd1f39cd9be226db1b2
      mouse_position: Point<Pixels>,
      mouse_hit_test: HitTest,
      modifiers: Modifiers,
-@@ -3058,6 +3060,7 @@ impl Window {
+@@ -3026,6 +3028,7 @@ impl Window {
              focus_listeners: SingleSubscriberSet::new(),
              focus_lost_listeners: SingleSubscriberSet::new(),
              focus_lost_path: SmallVec::new(),
@@ -1007,7 +1007,7 @@ index c2ddab2e99f166c604a7dc5a46706db21747ec14..9af3201d02785cd1f39cd9be226db1b2
              default_prevented: true,
              mouse_position,
              mouse_hit_test: HitTest::default(),
-@@ -3130,6 +3133,9 @@ impl Window {
+@@ -3098,6 +3101,9 @@ impl Window {
  pub struct DispatchEventResult {
      pub propagate: bool,
      pub default_prevented: bool,
@@ -1017,7 +1017,7 @@ index c2ddab2e99f166c604a7dc5a46706db21747ec14..9af3201d02785cd1f39cd9be226db1b2
  }
  
  /// Indicates which region of the window is visible. Content falling outside of this mask will not be
-@@ -4968,6 +4974,13 @@ impl Window {
+@@ -4934,6 +4940,13 @@ impl Window {
              prompt_element.paint(self, cx);
          } else if let Some(mut drag_element) = active_drag_element {
              drag_element.paint(self, cx);
@@ -1031,7 +1031,7 @@ index c2ddab2e99f166c604a7dc5a46706db21747ec14..9af3201d02785cd1f39cd9be226db1b2
          } else if let Some(mut tooltip_element) = tooltip_element {
              tooltip_element.paint(self, cx);
          }
-@@ -7123,6 +7136,19 @@ impl Window {
+@@ -7089,6 +7102,19 @@ impl Window {
      /// Dispatch a mouse, keyboard, or touch event on the window.
      #[profiling::function]
      pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
@@ -1051,7 +1051,7 @@ index c2ddab2e99f166c604a7dc5a46706db21747ec14..9af3201d02785cd1f39cd9be226db1b2
          #[cfg(feature = "profiler")]
          self.window_profiler.begin_input(event.kind_name());
          let update_count_before = self.invalidator.update_count();
-@@ -7130,10 +7156,19 @@ impl Window {
+@@ -7096,10 +7122,19 @@ impl Window {
          // Hover is suppressed during keyboard modality so that keyboard navigation
          // doesn't show hover highlights on the item under the mouse cursor.
          let old_modality = self.last_input_modality;
@@ -1071,7 +1071,7 @@ index c2ddab2e99f166c604a7dc5a46706db21747ec14..9af3201d02785cd1f39cd9be226db1b2
              _ => self.last_input_modality,
          };
          if self.last_input_modality != old_modality {
-@@ -7217,6 +7252,27 @@ impl Window {
+@@ -7183,6 +7218,27 @@ impl Window {
                          modifiers: Modifiers::default(),
                      })
                  }
@@ -1099,7 +1099,7 @@ index c2ddab2e99f166c604a7dc5a46706db21747ec14..9af3201d02785cd1f39cd9be226db1b2
                  FileDropEvent::Pending { position } => {
                      self.pointer_inside = true;
                      self.mouse_position = position;
-@@ -7283,6 +7339,10 @@ impl Window {
+@@ -7249,6 +7305,10 @@ impl Window {
          } else if let Some(touch_event) = event.touch_event() {
              self.dispatch_touch_event(touch_event, cx);
          }
@@ -1110,7 +1110,7 @@ index c2ddab2e99f166c604a7dc5a46706db21747ec14..9af3201d02785cd1f39cd9be226db1b2
          if let PlatformInput::LongPress(long_press) = &event {
              match long_press.phase {
                  crate::TouchPhase::Started if !self.default_prevented => {
-@@ -7309,6 +7369,8 @@ impl Window {
+@@ -7275,6 +7335,8 @@ impl Window {
          DispatchEventResult {
              propagate: cx.propagate_event,
              default_prevented: self.default_prevented,
@@ -1119,7 +1119,7 @@ index c2ddab2e99f166c604a7dc5a46706db21747ec14..9af3201d02785cd1f39cd9be226db1b2
          }
      }
  
-@@ -7565,7 +7627,10 @@ impl Window {
+@@ -7529,7 +7591,10 @@ impl Window {
          self.rendered_frame.mouse_listeners = mouse_listeners;
  
          if cx.has_active_drag() {
@@ -1131,7 +1131,7 @@ index c2ddab2e99f166c604a7dc5a46706db21747ec14..9af3201d02785cd1f39cd9be226db1b2
                  // If this was a mouse move event, redraw the window so that the
                  // active drag can follow the mouse cursor.
                  self.refresh();
-@@ -7587,6 +7652,23 @@ impl Window {
+@@ -7551,6 +7616,23 @@ impl Window {
          self.reset_cursor_style(cx);
      }
  
@@ -1155,7 +1155,7 @@ index c2ddab2e99f166c604a7dc5a46706db21747ec14..9af3201d02785cd1f39cd9be226db1b2
      // If modifiers are not excessive (e.g. AltGr), and the input handler is accepting text input,
      // we prefer the text input over bindings.
      fn input_preference(&mut self, event: &dyn Any, cx: &mut App) -> InputPreference {
-@@ -9516,6 +9598,7 @@ mod tests {
+@@ -9480,6 +9562,7 @@ mod tests {
      use smallvec::SmallVec;
  
      use crate::executor::TaskExt as _;
@@ -1163,7 +1163,7 @@ index c2ddab2e99f166c604a7dc5a46706db21747ec14..9af3201d02785cd1f39cd9be226db1b2
      use crate::{
          AnyElement, AnyWindowHandle, App, AppContext as _, AtlasKey, BackGestureEvent,
          BackGesturePhase, Bounds, ContentMask, Context, Corners, CursorStyle, DevicePixels,
-@@ -10953,6 +11036,276 @@ mod tests {
+@@ -10917,6 +11000,276 @@ mod tests {
          assert_eq!(child_bounds.get().size, size(px(300.), px(200.)));
      }
  
@@ -1710,7 +1710,7 @@ index f5d8bcccb0aec7895d5322220b81195c3c71081e..fe0e382096649ad574800770926b3036
  }
  
 diff --git a/crates/gpui_platform_linux/src/linux/wayland/client.rs b/crates/gpui_platform_linux/src/linux/wayland/client.rs
-index c4185e953d3902268ee201ae047a5ec36cc09288..a9e3d96f503143ca2201b1d265ee21750c10ad5e 100644
+index c4185e953d3902268ee201ae047a5ec36cc09288..85d1d64fbe7bc193b22e3167909fa118ced8fc84 100644
 --- a/crates/gpui_platform_linux/src/linux/wayland/client.rs
 +++ b/crates/gpui_platform_linux/src/linux/wayland/client.rs
 @@ -22,7 +22,6 @@ use calloop_wayland_source::WaylandSource;
@@ -1972,10 +1972,7 @@ index c4185e953d3902268ee201ae047a5ec36cc09288..a9e3d96f503143ca2201b1d265ee2175
 +                                    Err(err) => {
 +                                        log::error!("error opening drag and drop pipe: {err:?}");
 +                                        break;
-                                     }
--                                })
--                                .collect();
--                            let position = Point::new(x.into(), y.into());
++                                    }
 +                                };
 +                                data_offer.receive(mime_type.clone(), unsafe {
 +                                    BorrowedFd::borrow_raw(pipe.write.as_raw_fd())
@@ -1997,7 +1994,10 @@ index c4185e953d3902268ee201ae047a5ec36cc09288..a9e3d96f503143ca2201b1d265ee2175
 +                                    }
 +                                    Err(err) => {
 +                                        log::error!("error reading drag and drop pipe: {err:?}")
-+                                    }
+                                     }
+-                                })
+-                                .collect();
+-                            let position = Point::new(x.into(), y.into());
 +                                }
 +                                if read.is_some() {
 +                                    break;
@@ -2118,12 +2118,16 @@ index c4185e953d3902268ee201ae047a5ec36cc09288..a9e3d96f503143ca2201b1d265ee2175
              assert!(input.is_none(), "the window doesn't hear of it");
              assert!(data_offer.refused.get());
              assert!(
-@@ -3424,6 +3525,96 @@ mod tests {
+@@ -3424,6 +3525,97 @@ mod tests {
          }
      }
  
-+    fn enter_text(drag: &mut DragState<FakeDataOffer, &'static str>) -> FakeDataOffer {
-+        let data_offer = FakeDataOffer::new("text");
++    fn enter_text(
++        drag: &mut DragState<FakeDataOffer, &'static str>,
++        name: &'static str,
++        text: gpui::DraggedText,
++    ) -> FakeDataOffer {
++        let data_offer = FakeDataOffer::new(name);
 +        let generation = drag.begin_uri_read();
 +        drag.position = point(px(3.), px(4.));
 +        let input = drag.complete_uri_read(
@@ -2131,10 +2135,7 @@ index c4185e953d3902268ee201ae047a5ec36cc09288..a9e3d96f503143ca2201b1d265ee2175
 +            1,
 +            data_offer.clone(),
 +            "window A",
-+            Some((
-+                ExternalDragContent::Text(gpui::DraggedText::new("words")),
-+                "UTF8_STRING".to_string(),
-+            )),
++            Some((ExternalDragContent::Text(text), "UTF8_STRING".to_string())),
 +        );
 +        let Some((_, PlatformInput::FileDrop(FileDropEvent::TextEntered { position, text }))) =
 +            input
@@ -2149,7 +2150,7 @@ index c4185e953d3902268ee201ae047a5ec36cc09288..a9e3d96f503143ca2201b1d265ee2175
 +    #[test]
 +    fn text_is_accepted_only_where_the_window_takes_it() {
 +        let mut drag = drag_state();
-+        let data_offer = enter_text(&mut drag);
++        let data_offer = enter_text(&mut drag, "text", gpui::DraggedText::new("words"));
 +        for accepted in [false, false, true, true, false, true] {
 +            drag.set_text_accepted(accepted);
 +        }
@@ -2174,7 +2175,7 @@ index c4185e953d3902268ee201ae047a5ec36cc09288..a9e3d96f503143ca2201b1d265ee2175
 +    #[test]
 +    fn text_dropped_where_nothing_takes_it_only_leaves() {
 +        let mut drag = drag_state();
-+        let data_offer = enter_text(&mut drag);
++        let data_offer = enter_text(&mut drag, "text", gpui::DraggedText::new("words"));
 +        drag.set_text_accepted(true);
 +        drag.set_text_accepted(false);
 +        let input = drag.handle_drop();

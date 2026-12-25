@@ -336,7 +336,7 @@ One Flutter app for iPhone and Android over the shared Rust core:
   opens a menu of the current server's teams with unread dots and mention
   counts, then the other servers; a tile per other team beside it carries
   that team's own badge and switches in one click. Settings → Servers reorders and removes servers
-  (`docs/specs/settings-window-and-team-switcher.md` §2).
+  (`docs/specs/sidebar-places-and-switching.md` §6 and §7).
 - **Sidebar**: 240px default, resizable 200–400px, collapsible with
   Cmd/Ctrl+Shift+D (Slack's binding). Team name and team tiles at the top,
   a jump field for the quick switcher, then Unreads, Threads, Mentions,
@@ -501,38 +501,13 @@ reserved shortcuts.
 | **Telegram Desktop** | Speed as a feature: instant channel switch, smooth scroll, tiny memory; tidy media viewer; chat folders as a later idea for categories | Bubble layout for group chat (left-aligned rows read better in team chat) |
 | **Linear / Zed** | Restraint: neutral surfaces, one accent, crisp 1px borders, keyboard-first, command palette everywhere | — |
 
-Collect screenshots of each pattern above into `docs/design/references/`
-during M0, annotated with what we copy. Build the Matty screens as a Figma
-file (or equivalent) from gpuicn tokens before M1 UI work, covering light,
-dark, compact and the narrow layouts.
-
 ### Visual direction: "quiet, fast, native"
 
-- **Base:** gpuicn Nova Neutral, so Matty looks like gpuicn and gets its theme
-  machinery for free. Surfaces: window background, a 2% darker sidebar, and the
-  content area. Separation by 1px borders, not shadows. Shadows only on
-  overlays.
-- **Accent:** one brand color for selection, focus ring, links, mention
-  highlight and the primary button. Proposal: a cool indigo–blue
-  (`#3b5bdb`-ish in light, lifted for dark), tuned for 4.5:1 text contrast.
-  Mentions of you get a soft accent-tinted row background and an accent bar in
-  the gutter, as in Slack and Discord.
-- **Type:** Geist (already shipped by `gpuicn new`) at 14px for messages and
-  13px for chrome, line height 1.45 for messages. Geist Mono for code. Bold
-  sender names, muted timestamps. Respect the app text scale setting.
-- **Density:** two message displays, "Standard" (avatars, 8px gaps) and
-  "Compact" (no avatars, name inline, like IRC/Mattermost compact). gpuicn's
-  spacing unit makes a density preference nearly free.
-- **Motion:** 120–180ms, ease-out, only for overlays, pane open and close, and
-  the jump-to-latest pill. No motion in the message list. Reduced motion
-  honored from the OS (Matty wires it, since GPUI does not).
-- **Icons:** Lucide via gpui-icons at 16px in chrome; stroke
-  width consistent; every icon-only button has a tooltip and accessible label.
+Set by [DESIGN.md](DESIGN.md), which replaced the first proposal here.
+
 - **Themes:** light, dark, follow system. M2 imports Mattermost's own custom
   theme JSON (the 20-color theme users share) and maps it onto gpuicn tokens,
   so teams with a corporate theme keep it.
-- **App icon:** a simple geometric mark distinct from Mattermost's logo (we
-  must not use their trademark); commission or design in M0.
 
 ## 6. Architecture
 
@@ -559,17 +534,10 @@ Everything below `matty-app` is plain Rust and testable without a window.
 
 GPUI owns the main thread and has its own foreground and background
 executors. HTTP and WebSocket libraries (`reqwest`, `tokio-tungstenite`)
-expect tokio. Spike S2 picks between:
+expect tokio. Spike S2 chose option A: one dedicated tokio runtime on a
+background thread for all network I/O, which talks to GPUI through channels.
 
-- **A (recommended start):** one dedicated tokio runtime on a background
-  thread for all network I/O; communication with GPUI through channels
-  (`flume` or `async-channel`). Decoding and store writes happen off the main
-  thread. The UI only receives small "changed" events and reads from the store
-  or in-memory models.
-- **B:** a smol-compatible stack (`async-tungstenite` + an HTTP client that
-  runs on GPUI's executor). Fewer moving parts, less mature.
-
-Rule either way: no network or disk I/O on the main thread, and no frame
+Rule: no network or disk I/O on the main thread, and no frame
 waits on a lock held by the network thread. The SQLite connection lives on
 the sync side only. The sync engine publishes immutable, `Arc`-shared
 snapshots (channel list, unread counts, a window of posts per open channel)
@@ -871,17 +839,6 @@ and manually on the reference machines before each release.
   and a benchmark script that records the budget metrics in section 9.
 - **Dogfooding:** run Matty against a real team server daily from M1 alpha;
   file every paper cut.
-- **Spikes before M1:**
-  - S1 variable-height list (section 2 risks).
-  - S2 async runtime bridge with 1k events/second without frame drops.
-  - S3 SSO desktop-token flow on GitLab, OpenID and SAML test
-    configurations, including the `mattermost://` coexistence tests in
-    section 6.6.
-  - S4 composer capabilities: does gpuicn Textarea expose the caret's pixel
-    position (to anchor autocomplete), selection ranges (formatting wrap),
-    paste interception for images and files, and correct IME composition for
-    Japanese, Chinese and Korean input and dead keys? Findings go to Arya as
-    requirements for G3.
 
 ## 12. Milestone acceptance
 
@@ -892,37 +849,3 @@ and manually on the reference machines before each release.
 | M1 beta | Every *(beta)* item works; the gpuicn gaps are in a tagged gpuicn release and Matty pins it instead of a commit; no known crash; tested against the last two ESRs; Homebrew cask |
 | M2 | Every M2 item works on macOS, Windows and Linux with per-platform evidence; screen reader passes on each; installers on all three |
 | M3 | Each item ships on its own with the same per-platform evidence as M2, behind a setting where it changes existing behavior |
-
-## 13. Open questions for Arya
-
-1. **Target servers:** is there a specific Mattermost server (version, SSO
-   provider, license tier) that must work first? It decides the S3 test matrix
-   and which features to gate.
-2. **Platform order:** macOS first, Windows and Linux in M2, as proposed?
-3. **Accent color and name/icon:** keep Nova neutral with a blue accent, or a
-   distinct brand?
-4. **Distribution:** is there an Apple Developer ID and a Windows code
-   signing certificate available, or should the plan budget for them?
-5. **gpuicn sequencing:** which of G1–G10 land first? Matty's M0 can start on
-   the API, sync and store crates without any of them; M1 screen work starts
-   with G1–G5 and G10.
-
-## Review history
-
-- 28 October 2026: first draft reviewed once by a separate Claude reviewer
-  (Fable). Folded in: the SSO desktop-token flow and `mattermost://` scheme
-  question, M1 now includes search/saved/pinned, starting DMs and joining
-  channels, an alpha/beta split of M1, gpuicn pinning rules, snapshot-based
-  main-thread reads, precise WebSocket resume and resync, missing events and
-  endpoints, CRT unread math, LDAP and MFA details, synced drafts, IME and
-  composer spike S4, remote image policy, Linux keyring fallback, platform
-  notification identity requirements, Docker image choice and extra sync
-  property tests.
-- 29 October 2026: second review (Fable 5.1). It confirmed 20 of the 23
-  earlier findings were fully addressed and fixed the remaining three (the
-  Alt+Up selection gesture, the Flatpak keyring backend, shortcut
-  attribution). New: gpuicn components are Arya's work and Matty states
-  precise per-component requirements; all image slots take images from
-  Matty; bounded resync after long gaps; the full M1 endpoint list; more
-  WebSocket events; a precise mark-read rule; the M1 team rail; Mattermost's
-  actual shortcut set; link previews from `post.metadata`.

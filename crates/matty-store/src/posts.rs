@@ -20,13 +20,6 @@ pub fn now_ms() -> i64 {
         })
 }
 
-/// Marks a channel's cached posts as just viewed, so eviction trims it last.
-pub fn touch_channel(conn: &Connection, channel_id: &str) -> Result<()> {
-    conn.prepare_cached("UPDATE posts SET touched_at = ?2 WHERE channel_id = ?1")?
-        .execute(params![channel_id, now_ms()])?;
-    Ok(())
-}
-
 fn from_json<T: serde::de::DeserializeOwned + Default>(text: &str) -> T {
     serde_json::from_str(text).unwrap_or_default()
 }
@@ -544,8 +537,6 @@ pub fn window_index(
              ORDER BY create_at {order}, id {order} LIMIT ?2
          ) WHERE create_at > ?5 ORDER BY create_at, id"
     ))?;
-    // Only the newest posts have a floor.
-    let floor = floor.filter(|_| window == Window::Latest);
     let floor = floor.unwrap_or(i64::MIN);
     let timestamps = statement
         .query_map(
@@ -778,18 +769,6 @@ pub fn upsert_files(conn: &Connection, files: &[FileInfo]) -> Result<()> {
         ])?;
     }
     Ok(())
-}
-
-/// A post's files, in upload order.
-pub fn files_for_post(conn: &Connection, post_id: &str) -> Result<Vec<FileInfo>> {
-    let mut statement = conn.prepare_cached(&format!(
-        "SELECT {FILE_COLUMNS} FROM files WHERE post_id = ?1 AND delete_at = 0
-         ORDER BY create_at, id"
-    ))?;
-    let files = statement
-        .query_map([post_id], file_from_row)?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(files)
 }
 
 /// Saves a draft for a channel (`root_id` empty) or a thread. An empty draft
@@ -1085,9 +1064,6 @@ pub fn unread_messages(
 pub fn channel_since_key(channel_id: &str) -> String {
     format!("posts_since:{channel_id}")
 }
-
-/// The key for the WebSocket resume state.
-pub const WS_RESUME_KEY: &str = "ws_resume";
 
 /// A sync cursor's value.
 pub fn cursor(conn: &Connection, key: &str) -> Result<Option<String>> {

@@ -118,6 +118,14 @@ impl Duration {
         Self::DateAndTime,
     ];
 
+    /// The duration to offer again: a picked date means nothing next time.
+    pub fn reusable(self) -> Self {
+        match self {
+            Self::DateAndTime => Self::Today,
+            other => other,
+        }
+    }
+
     pub fn from_server(name: &str) -> Self {
         Self::ALL
             .into_iter()

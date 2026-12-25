@@ -19,7 +19,6 @@ import io
 import json
 import random
 import subprocess
-import sys
 import urllib.error
 import urllib.request
 import uuid
@@ -27,9 +26,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import content as C  # noqa: E402
-import history  # noqa: E402
+import content as C
+import history
 
 PASSWORD = "Password1!"
 ADMIN = "admin"
@@ -102,10 +100,7 @@ def login(server, username):
 
 
 def font(size):
-    try:
-        return ImageFont.load_default(size=size)
-    except TypeError:
-        return ImageFont.load_default()
+    return ImageFont.load_default(size=size)
 
 
 def png(image):
@@ -284,50 +279,6 @@ FILES = {
                                  "text/markdown"),
 }
 
-# Older everyday chatter, so channels scroll back further than the story.
-FILLER = {
-    ("lumen", "engineering"): [
-        "Merged the logging cleanup, logs are about half the size now.", "Who owns the flaky e2e test on checkout?",
-        "Rotated the staging certificates.", "Can someone review the rate limiter PR? It's small, promise.",
-        "Bumped the Node version in CI.", "Heads up: the staging DB restarts at 14:00.",
-        "Docs for the webhooks API are updated.", "Feature flags are now in the admin panel.",
-        "The search index rebuild finished overnight.", "Pairing session on the queue at 15:00, join if curious.",
-    ],
-    ("lumen", "town-square"): [
-        "Reminder: timesheets are due Friday.", "Coffee machine on 3 is fixed :coffee:",
-        "The office is closed on Monday for maintenance.", "Lunch and learn on Thursday: accessibility basics.",
-        "New hire onboarding docs are in the wiki.", "Happy Friday everyone!",
-    ],
-    ("lumen", "off-topic"): [
-        "Anyone have a good podcast for the commute?", "There's cake in the kitchen :birthday:",
-        "Rainy day playlist recommendations welcome.", "Board game night next week?",
-        "Spotted a fox outside the office this morning :fox_face:", "Best keyboard switches, go.",
-    ],
-    ("lumen", "design"): [
-        "Updated the color tokens in the library.", "Who has the latest logo files?", "Typography scale is final.",
-        "Running a quick usability test tomorrow, need two volunteers.",
-    ],
-}
-
-
-# Matty draws emoji shortcodes in reactions but not yet in message text
-# (#103), so the seed writes the glyphs, as people who type them do.
-GLYPHS = {
-    "+1": "👍", "100": "💯", "airplane": "✈️", "birthday": "🎂", "books": "📚", "camera": "📷",
-    "chart_with_upwards_trend": "📈", "coffee": "☕", "fire": "🔥", "fox_face": "🦊", "green_circle": "🟢",
-    "herb": "🌿", "large_green_circle": "🟢", "large_yellow_circle": "🟡", "mega": "📣", "musical_note": "🎵",
-    "pencil2": "✏️", "point_down": "👇", "point_up": "👆", "pray": "🙏", "ramen": "🍜", "rocket": "🚀",
-    "rotating_light": "🚨", "snowflake": "❄️", "sparkles": "✨", "sunrise": "🌅", "sweat_smile": "😅",
-    "tada": "🎉", "wave": "👋", "white_check_mark": "✅", "wink": "😉", "zap": "⚡",
-}
-
-
-def glyphs(text):
-    for name, glyph in GLYPHS.items():
-        text = text.replace(f":{name}:", glyph)
-    return text
-
-
 # -- Seeding -----------------------------------------------------------------
 
 
@@ -340,7 +291,6 @@ class Seeder:
         self.sessions = {}
         self.channels = {}  # (team, name) or ("dm", username) -> channel id
         self.teams = {}
-        self.uploads = {}
         self.saved = []
 
     def at(self, days, clock):
@@ -413,8 +363,7 @@ class Seeder:
             when = self.at(*post["at"])
         else:
             when = None
-        props = json.loads(glyphs(json.dumps(post.get("props", {}), ensure_ascii=False)))
-        body = {"channel_id": channel_id, "message": glyphs(post.get("text", "")), "props": props}
+        body = {"channel_id": channel_id, "message": post.get("text", ""), "props": post.get("props", {})}
         if when:
             body["create_at"] = when
         if root:
@@ -431,10 +380,9 @@ class Seeder:
         if post.get("save"):
             self.saved.append(created["id"])
         if post.get("edit"):
-            self.sessions[author].put(f"/posts/{created['id']}/patch", {"message": glyphs(post["edit"])})
+            self.sessions[author].put(f"/posts/{created['id']}/patch", {"message": post["edit"]})
         for reply in post.get("replies", []):
             self.write(channel_id, reply, root=created["id"], root_at=when)
-        return created
 
     def posts(self):
         plan = [
@@ -448,7 +396,6 @@ class Seeder:
         ]
         plan += [(("community", name), posts) for name, posts in C.COMMUNITY.items()]
         plan += [(("dm", other), posts) for other, posts in C.DIRECT.items()]
-        plan += [(key, self.filler(key, lines)) for key, lines in FILLER.items()]
         members = {name: who for (name, _, _, _, _, who) in C.TEAMS["lumen"][1]}
         plan += list(history.history(members).items())
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
@@ -475,16 +422,6 @@ class Seeder:
                 blockers = rnd.choice(["None", "None", "None", "Waiting on a review", "Need design input on empty states"])
                 posts.append({"by": person, "at": (days, f"09:{5 + i * 7:02d}"),
                               "text": f"**Yesterday:** {yesterday}\n**Today:** {today}\n**Blockers:** {blockers}"})
-        return posts
-
-    def filler(self, key, lines):
-        rnd = random.Random(str(key))
-        people = [p for p in C.EVERYONE if p != C.ME]
-        posts = []
-        for days in range(22, 40):
-            for _ in range(rnd.randint(1, 3)):
-                posts.append({"by": rnd.choice(people), "at": (days, f"{rnd.randint(9, 17):02d}:{rnd.randint(0, 59):02d}"),
-                              "text": rnd.choice(lines)})
         return posts
 
     def finish(self):

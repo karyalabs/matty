@@ -5,26 +5,16 @@ use std::time::Duration;
 use matty_api::ws::{Posted, WsEvent};
 use matty_store::Store;
 use matty_sync::{ChangeSet, Command, CommandError, Connection};
-use serde_json::json;
+use serde_json::{Value, json};
 use wiremock::ResponseTemplate;
 
 use crate::common::{
-    ME, Response, connected, created, made, next, on, refused, request, server, spawned_over,
+    self, ME, Response, connected, created, made, next, on, refused, request, server, spawned_over,
     wait_for,
 };
 
 fn send() -> Command {
-    Command::SendPost {
-        pending_post_id: "me:1".into(),
-        channel_id: "c1".into(),
-        root_id: String::new(),
-        message: "hello".into(),
-        file_ids: Vec::new(),
-        local_files: Vec::new(),
-        props: Default::default(),
-        kind: String::new(),
-        priority: None,
-    }
+    post_in("c1", "me:1", "hello")
 }
 
 fn window(change: &ChangeSet) -> Vec<String> {
@@ -347,19 +337,11 @@ impl wiremock::Respond for Echo {
 
 /// The posts the server was sent, as (channel, message), in arrival order.
 async fn sent(server: &wiremock::MockServer) -> Vec<(String, String)> {
-    server
-        .received_requests()
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|request| request.url.path() == "/api/v4/posts")
-        .map(|request| {
-            let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
-            (
-                body["channel_id"].as_str().unwrap().to_owned(),
-                body["message"].as_str().unwrap().to_owned(),
-            )
-        })
+    let bodies = common::sent(server, "POST", "/api/v4/posts").await;
+    let text = |body: &Value, key: &str| body[key].as_str().unwrap().to_owned();
+    bodies
+        .iter()
+        .map(|body| (text(body, "channel_id"), text(body, "message")))
         .collect()
 }
 
@@ -388,35 +370,14 @@ async fn sends_in_a_channel_go_one_at_a_time_in_order() {
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(send());
-    sync.send(Command::SendPost {
-        pending_post_id: "me:2".into(),
-        channel_id: "c1".into(),
-        root_id: String::new(),
-        message: "second".into(),
-        file_ids: Vec::new(),
-        local_files: Vec::new(),
-        props: Default::default(),
-        kind: String::new(),
-        priority: None,
-    });
+    sync.send(post_in("c1", "me:2", "second"));
     // While the first is on its way, the second waits.
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(post_requests(&server).await, 1);
     wait_for!(changes, ChangeSet::Outbox { sends, .. } if sends.is_empty());
-    let bodies: Vec<String> = server
-        .received_requests()
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|request| request.url.path() == "/api/v4/posts")
-        .map(|request| {
-            serde_json::from_slice::<serde_json::Value>(&request.body).unwrap()["message"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        })
-        .collect();
-    assert_eq!(bodies, ["hello", "second"]);
+    let sent = sent(&server).await;
+    let messages: Vec<&str> = sent.iter().map(|(_, message)| message.as_str()).collect();
+    assert_eq!(messages, ["hello", "second"]);
 }
 
 /// Undo send (#1489): a held post waits, can be taken back, and goes on
@@ -445,17 +406,7 @@ async fn a_held_send_waits_and_can_be_taken_back() {
         pending_post_id: "me:2".into(),
         seconds: 1,
     });
-    sync.send(Command::SendPost {
-        pending_post_id: "me:2".into(),
-        channel_id: "c1".into(),
-        root_id: String::new(),
-        message: "second".into(),
-        file_ids: Vec::new(),
-        local_files: Vec::new(),
-        props: Default::default(),
-        kind: String::new(),
-        priority: None,
-    });
+    sync.send(post_in("c1", "me:2", "second"));
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(post_requests(&server).await, 0);
     next(&changes, |c| window(c) == ["server1"]).await;
@@ -463,13 +414,7 @@ async fn a_held_send_waits_and_can_be_taken_back() {
 }
 
 async fn post_requests(server: &wiremock::MockServer) -> usize {
-    server
-        .received_requests()
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|request| request.url.path() == "/api/v4/posts")
-        .count()
+    sent(server).await.len()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -489,15 +434,8 @@ async fn a_posts_properties_reach_the_server() {
         priority: None,
     });
     wait_for!(changes, ChangeSet::Outbox { sends, .. } if sends.is_empty());
-    let request = server
-        .received_requests()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|request| request.url.path() == "/api/v4/posts")
-        .unwrap();
-    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
-    assert_eq!(body["props"]["remove_link_preview"], "true");
+    let bodies = common::sent(&server, "POST", "/api/v4/posts").await;
+    assert_eq!(bodies[0]["props"]["remove_link_preview"], "true");
 }
 
 /// Signing out drops what is still queued, so a later sign in to the same

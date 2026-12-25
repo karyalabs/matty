@@ -20,10 +20,9 @@ use std::{collections::BTreeMap, fs, path::Path};
 use matty_api::{
     capabilities::{OldFormat, Ping},
     models::{
-        Channel, ChannelMember, ChannelStats, ChannelUnreadAt, ChannelViewed, CommandResponse,
-        CommandSuggestion, Emoji, Post, PostActionResponse, PostList, Preference, Reaction,
-        SearchResults, SidebarCategories, SlashCommand, Status, SubmitDialogResponse, Team,
-        TeamMember, TeamUnread, User, UserAutocomplete, UserThread, UserThreads,
+        Channel, ChannelMember, ChannelStats, ChannelUnreadAt, CommandResponse, CommandSuggestion,
+        Emoji, Post, PostList, Preference, SearchResults, SidebarCategories, SlashCommand, Status,
+        SubmitDialogResponse, Team, TeamMember, User, UserAutocomplete, UserThread, UserThreads,
     },
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -40,14 +39,13 @@ type Decoder = fn(&Value) -> Result<Value, String>;
 /// The model for each fixture name, as the client decodes that response.
 fn decoders() -> BTreeMap<&'static str, Decoder> {
     let table: &[(&str, Decoder)] = &[
-        ("autocomplete_channels", round_trip::<Vec<Channel>>),
         ("channel_member_added", round_trip::<ChannelMember>),
         ("channel_posts", round_trip::<PostList>),
         ("channel_posts_crt", round_trip::<PostList>),
         ("channel_posts_since", round_trip::<PostList>),
         ("channel_stats", round_trip::<ChannelStats>),
         ("channel_unread_at", round_trip::<ChannelUnreadAt>),
-        ("channel_viewed", round_trip::<ChannelViewed>),
+        ("channel_viewed", round_trip::<Value>),
         // The server's error body, which the client turns into an ApiError.
         ("command_not_found", round_trip::<Value>),
         ("command_response_builtin", round_trip::<CommandResponse>),
@@ -64,15 +62,13 @@ fn decoders() -> BTreeMap<&'static str, Decoder> {
         ("emoji_page", round_trip::<Vec<Emoji>>),
         ("group_channel", round_trip::<Channel>),
         ("license_client", round_trip::<OldFormat>),
-        // An error body; ApiError::from_response reads it.
-        ("login_invalid_credentials", round_trip::<Value>),
         ("my_channel_members", round_trip::<Vec<ChannelMember>>),
         ("my_channels", round_trip::<Vec<Channel>>),
         ("my_team_members", round_trip::<Vec<TeamMember>>),
         ("my_teams", round_trip::<Vec<Team>>),
         ("ping", round_trip::<Ping>),
         ("pinned_posts", round_trip::<PostList>),
-        ("post_action", round_trip::<PostActionResponse>),
+        ("post_action", round_trip::<Value>),
         ("post_attachment", round_trip::<Post>),
         ("post_created", round_trip::<Post>),
         ("post_image_link", round_trip::<Post>),
@@ -87,15 +83,12 @@ fn decoders() -> BTreeMap<&'static str, Decoder> {
         ("posts_around_unread", round_trip::<PostList>),
         ("preferences", round_trip::<Vec<Preference>>),
         ("public_channels", round_trip::<Vec<Channel>>),
-        ("reactions", round_trip::<Vec<Reaction>>),
         ("saved_posts", round_trip::<PostList>),
-        ("search_channels", round_trip::<Vec<Channel>>),
         ("search_posts", round_trip::<SearchResults>),
         ("sidebar_categories", round_trip::<SidebarCategories>),
         // `{"status": "OK"}`, which the client discards.
         ("status_ok", round_trip::<Value>),
         ("statuses", round_trip::<Vec<Status>>),
-        ("team_unreads", round_trip::<Vec<TeamUnread>>),
         ("thread_read", round_trip::<UserThread>),
         ("user_threads", round_trip::<UserThreads>),
         ("user_threads_unread", round_trip::<UserThreads>),
@@ -264,7 +257,6 @@ fn fixtures_hold_no_tokens_or_real_addresses() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut dirs = vec![root.clone(), root.join("ws")];
     dirs.extend(version_dirs());
-    let email = regex_lite_email();
     let mut problems = Vec::new();
     for dir in dirs {
         for file in json_files(&dir) {
@@ -288,7 +280,7 @@ fn fixtures_hold_no_tokens_or_real_addresses() {
                 if secret_key && !s.is_empty() {
                     problems.push(format!("{shown}: `{key}` holds a value"));
                 }
-                for address in email(s) {
+                for address in emails(s) {
                     if !address.ends_with("@example.com") {
                         problems.push(format!("{shown}: address {address}"));
                     }
@@ -300,26 +292,24 @@ fn fixtures_hold_no_tokens_or_real_addresses() {
 }
 
 /// Finds `local@domain.tld` in a string, without a regex dependency.
-fn regex_lite_email() -> impl Fn(&str) -> Vec<String> {
-    |s: &str| {
-        let local = |c: char| c.is_ascii_alphanumeric() || "._%+-".contains(c);
-        let domain = |c: char| c.is_ascii_alphanumeric() || ".-".contains(c);
-        let mut found = Vec::new();
-        for (at, _) in s.match_indices('@') {
-            let start = s[..at]
-                .char_indices()
-                .rev()
-                .take_while(|&(_, c)| local(c))
-                .last()
-                .map_or(at, |(i, _)| i);
-            let end = s[at + 1..]
-                .find(|c: char| !domain(c))
-                .map_or(s.len(), |i| at + 1 + i);
-            let domain_part = &s[at + 1..end];
-            if start < at && domain_part.contains('.') && !domain_part.ends_with('.') {
-                found.push(s[start..end].to_owned());
-            }
+fn emails(s: &str) -> Vec<String> {
+    let local = |c: char| c.is_ascii_alphanumeric() || "._%+-".contains(c);
+    let domain = |c: char| c.is_ascii_alphanumeric() || ".-".contains(c);
+    let mut found = Vec::new();
+    for (at, _) in s.match_indices('@') {
+        let start = s[..at]
+            .char_indices()
+            .rev()
+            .take_while(|&(_, c)| local(c))
+            .last()
+            .map_or(at, |(i, _)| i);
+        let end = s[at + 1..]
+            .find(|c: char| !domain(c))
+            .map_or(s.len(), |i| at + 1 + i);
+        let domain_part = &s[at + 1..end];
+        if start < at && domain_part.contains('.') && !domain_part.ends_with('.') {
+            found.push(s[start..end].to_owned());
         }
-        found
     }
+    found
 }

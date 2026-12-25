@@ -24,6 +24,7 @@ pub(crate) struct Confirm {
     pub name: Option<SharedString>,
     pub title: SharedString,
     pub detail: SharedString,
+    /// Cancel's label; without one there is only the action.
     pub cancel: SharedString,
     pub action: SharedString,
     /// The action's id, where it is not `{id}.confirm`.
@@ -60,7 +61,10 @@ impl Confirm {
                 .children(self.body)
                 .child(
                     actions_row(UiTheme::read(cx))
-                        .child(alert_dialog_cancel(part("cancel")).label(self.cancel))
+                        .children(
+                            (!self.cancel.is_empty())
+                                .then(|| alert_dialog_cancel(part("cancel")).label(self.cancel)),
+                        )
                         .children(self.other)
                         .child(
                             alert_dialog_action(action_id)

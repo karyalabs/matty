@@ -911,7 +911,7 @@ fn decode(image: &Image, max_side: u32) -> Result<RenderImage, String> {
             .map(|frame| {
                 // Each frame comes composited onto the whole canvas.
                 let delay = frame.delay();
-                let buffer = bgra(fit(frame.into_buffer(), max_side));
+                let buffer = bgra(shrunk(frame.into_buffer().into(), max_side));
                 Frame::from_parts(buffer, 0, 0, delay)
             })
             .collect();
@@ -927,26 +927,19 @@ fn decode(image: &Image, max_side: u32) -> Result<RenderImage, String> {
         let mut picture = DynamicImage::from_decoder(decoder).map_err(err)?;
         picture.apply_orientation(orientation);
         let max_side = capped_side(picture.width(), picture.height(), max_side);
-        let picture = if picture.width().max(picture.height()) > max_side {
-            picture.resize(max_side, max_side, imageops::FilterType::Triangle)
-        } else {
-            picture
-        };
-        vec![Frame::new(bgra(picture.into_rgba8()))]
+        vec![Frame::new(bgra(shrunk(picture, max_side)))]
     };
     Ok(RenderImage::new(frames))
 }
 
-/// `buffer` scaled to fit within `max_side`, as a GIF frame.
-fn fit(buffer: RgbaImage, max_side: u32) -> RgbaImage {
-    let (width, height) = buffer.dimensions();
-    if width.max(height) <= max_side {
-        return buffer;
+/// `picture` scaled down to fit within `max_side`.
+fn shrunk(picture: DynamicImage, max_side: u32) -> RgbaImage {
+    if picture.width().max(picture.height()) <= max_side {
+        return picture.into_rgba8();
     }
-    let scale = max_side as f32 / width.max(height) as f32;
-    let width = ((width as f32 * scale).round() as u32).max(1);
-    let height = ((height as f32 * scale).round() as u32).max(1);
-    imageops::resize(&buffer, width, height, imageops::FilterType::Triangle)
+    picture
+        .resize(max_side, max_side, imageops::FilterType::Triangle)
+        .into_rgba8()
 }
 
 /// GPUI draws BGRA.

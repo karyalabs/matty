@@ -93,7 +93,6 @@ jobs:
     env:
       MATTY_MM_VERSION: "12.0"
       MATTY_TEST_PASSWORD: Password1!
-      MATTY_MM_PORT: "8065"
       MATTY_TEST_SERVER: http://localhost:8065
     steps:
       - uses: actions/checkout@v4

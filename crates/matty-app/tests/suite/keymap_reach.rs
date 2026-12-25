@@ -126,8 +126,7 @@ fn contexts(cx: &mut VisualTestContext) -> Vec<KeyContext> {
 /// Otherwise it gets a new one, and no shortcut is called dead before it
 /// failed in a new window.
 fn reach(place: Place, cx: &mut TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
+    common::init(cx, "1");
     let platform = Platform::current();
     let ran: Rc<RefCell<Option<String>>> = Rc::default();
     let _watch = cx.update(|cx| {
@@ -230,9 +229,8 @@ fn every_shortcut_works_from_the_sidebar(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_window_shortcut_beats_a_text_field_that_binds_its_key(cx: &mut TestAppContext) {
     use gpui_kit::base::input::MoveToPreviousWord;
-    matty_app::preview::set("1".into());
+    common::init(cx, "1");
     cx.update(|cx| {
-        matty_app::test_support::init(cx);
         // As GPUI Kit and gpuicn bind their fields' keys: before Matty's.
         cx.bind_keys([KeyBinding::new(
             "alt-left",
@@ -266,20 +264,14 @@ fn a_window_shortcut_beats_a_text_field_that_binds_its_key(cx: &mut TestAppConte
 /// send that read it right there panicked (#1558).
 #[gpui_kit::test]
 fn mod_enter_sends_without_a_crash(cx: &mut TestAppContext) {
-    matty_app::preview::set("1".into());
-    cx.update(matty_app::test_support::init);
-    let send = if cfg!(target_os = "macos") {
-        "cmd-enter"
-    } else {
-        "ctrl-enter"
-    };
+    common::init(cx, "1");
     for place in [Place::Draft, Place::Reply] {
         let mut cx = open(cx);
         settle(place, &mut cx);
         if place == Place::Reply {
             cx.simulate_input("hello");
         }
-        cx.simulate_keystrokes(send);
+        cx.simulate_keystrokes("secondary-enter");
         cx.redraw();
         let stack = cx.update(|window, _| window.context_stack());
         assert!(

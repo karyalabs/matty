@@ -87,7 +87,7 @@ fn split(
     let view = main.update_in(cx, |this, window, cx| {
         let (live, _) = this.live.as_ref().unwrap().fork();
         let pane = cx.new(|cx| {
-            PopOutView::for_tests(
+            PopOutView::new(
                 Target::Channel(id.into()),
                 HERE.into(),
                 Some((live, quiet)),
@@ -122,7 +122,7 @@ fn pop_out(
     std::mem::forget(_keep);
     let server = server.to_owned();
     let window = cx.cx.add_window(|window, cx| {
-        PopOutView::for_tests(
+        PopOutView::new(
             Target::Channel(id.into()),
             server,
             Some((live, quiet)),
@@ -572,7 +572,7 @@ fn a_refusal_is_said_once_where_the_user_acted(cx: &mut TestAppContext) {
     let pane = main.update_in(cx, |this, window, cx| {
         let (live, _) = this.live.as_ref().unwrap().fork();
         let pane = cx.new(|cx| {
-            PopOutView::for_tests(
+            PopOutView::new(
                 Target::Channel("general".into()),
                 HERE.into(),
                 Some((live, pane_changes)),
@@ -586,7 +586,7 @@ fn a_refusal_is_said_once_where_the_user_acted(cx: &mut TestAppContext) {
     });
     let (live, _) = main.read_with(cx, |this, _| this.live.as_ref().unwrap().fork());
     let popped = cx.cx.add_window(|window, cx| {
-        PopOutView::for_tests(
+        PopOutView::new(
             Target::Channel("general".into()),
             HERE.into(),
             Some((live, pop_out_changes)),

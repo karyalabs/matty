@@ -4,17 +4,15 @@
 //! action passed. `docs/journeys/first-minutes.md` lists the same walk for a
 //! person.
 
-use crate::common::{self, Drive, primary};
+use crate::common::{self, Drive, click};
 use std::time::Duration;
 
 use gpui_kit::{
     Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px,
 };
-use matty_app::actions::Platform;
 
 fn open(cx: &mut TestAppContext) -> VisualTestContext {
-    let mut cx = common::main_window(cx, "1");
-    cx.update(|window, _| window.activate_window());
+    let (_, mut cx) = common::active_view(cx, "1");
     cx.settle();
     cx
 }
@@ -22,11 +20,6 @@ fn open(cx: &mut TestAppContext) -> VisualTestContext {
 fn hover(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_move(at, None, Modifiers::none());
     cx.settle();
-}
-
-fn click(cx: &mut VisualTestContext, label: &str) {
-    let at = cx.center(label);
-    cx.click_at(at);
 }
 
 /// The sidebar is in the window's layout (its resize handle is there), not
@@ -163,26 +156,26 @@ fn a_peeked_sidebar_leaves_with_the_pointer_and_opens_what_is_clicked(cx: &mut T
 #[gpui_kit::test]
 fn the_sidebar_keys_hide_and_show_it(cx: &mut TestAppContext) {
     let mut cx = open(cx);
-    let (b, shift_d) = (primary("b"), primary("shift-d"));
+    let (b, shift_d) = ("secondary-b", "secondary-shift-d");
 
     cx.update(|window, cx| window.blur(cx));
     cx.settle();
-    cx.press_and_settle(&b);
+    cx.press_and_settle(b);
     assert!(!pinned(&mut cx), "{b} hides the sidebar");
-    cx.press_and_settle(&b);
+    cx.press_and_settle(b);
     assert!(pinned(&mut cx), "{b} shows it again");
 
     // With the caret in the composer the key is Bold.
     cx.dispatch_action(matty_app::actions::FocusComposer);
     cx.settle();
     assert!(cx.in_text_field());
-    cx.press_and_settle(&b);
+    cx.press_and_settle(b);
     assert!(pinned(&mut cx), "{b} is Bold while typing");
     assert_eq!(cx.message(), "****");
 
-    cx.press_and_settle(&shift_d);
+    cx.press_and_settle(shift_d);
     assert!(!pinned(&mut cx), "{shift_d} hides the sidebar while typing");
-    cx.press_and_settle(&shift_d);
+    cx.press_and_settle(shift_d);
     assert!(pinned(&mut cx), "{shift_d} shows it again");
 }
 
@@ -227,7 +220,7 @@ fn typing_after_a_click_on_the_right_pane_goes_to_the_composer_in_reach(cx: &mut
     assert_eq!(cx.message(), "hi", "beside a listing: the channel");
     assert!(!in_pane(&mut cx) && cx.in_text_field());
 
-    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_keystrokes("secondary-a");
     cx.press_and_settle("backspace shift-up");
     let at = header(&mut cx);
     cx.click_at(at);
@@ -269,10 +262,10 @@ fn the_right_pane_expands_over_the_channel_and_back(cx: &mut TestAppContext) {
 
     // Shift with the period key arrives as ">" without Shift on macOS and
     // Linux, and as ">" with Shift in a browser.
-    for keys in [primary(">"), primary("shift->")] {
-        cx.press_and_settle(&keys);
+    for keys in ["secondary->", "secondary-shift->"] {
+        cx.press_and_settle(keys);
         assert!(cx.find("Message").is_none(), "{keys} expands the pane");
-        cx.press_and_settle(&keys);
+        cx.press_and_settle(keys);
         assert!(cx.find("Message").is_some(), "{keys} collapses it");
     }
 }
@@ -300,16 +293,10 @@ fn opening_a_thread_to_reply_focuses_the_reply_box(cx: &mut TestAppContext) {
 /// The text of every message box with text in it: an edit shows its
 /// message's text in one.
 fn message_texts(cx: &mut VisualTestContext) -> Vec<String> {
-    use gpui_kit::test::TestQueryExt as _;
-    cx.update(|window, _| {
-        window
-            .elements()
-            .into_iter()
-            .filter(|element| element.label() == Some("Message"))
-            .filter_map(|element| element.value().map(str::to_owned))
-            .filter(|value| !value.is_empty())
-            .collect()
-    })
+    let boxes = cx.all("Message");
+    let texts = boxes.iter().filter_map(|element| element.value());
+    let texts = texts.filter(|text| !text.is_empty());
+    texts.map(str::to_owned).collect()
 }
 
 /// Up in a thread's empty reply box edits the user's latest reply there,
@@ -353,22 +340,16 @@ fn up_in_an_empty_reply_box_edits_my_latest_reply(cx: &mut TestAppContext) {
 /// text; one has no reply of the user's.)
 #[gpui_kit::test]
 fn up_in_a_threads_reply_box_edits_my_latest_reply(cx: &mut TestAppContext) {
-    use gpui_kit::test::TestQueryExt as _;
     let mut cx = open(cx);
     click(&mut cx, "Threads");
     cx.settle();
-    let rows = cx.update(|window, _| window.find_all_by_label("Thread options").len());
+    let rows = cx.all("Thread options").len();
     assert!(rows >= 2, "threads are listed");
     let mut edited = None;
     for row in 0..rows {
         // The row, left of its options button.
-        let at = cx.update(|window, _| {
-            window.find_all_by_label("Thread options")[row]
-                .bounds()
-                .center()
-                - point(px(160.), px(0.))
-        });
-        cx.click_at(at);
+        let options = cx.all("Thread options")[row].bounds().center();
+        cx.click_at(options - point(px(160.), px(0.)));
         cx.settle();
         // The first is the header's options, which opens no thread.
         if cx.find("Message").is_none() {
@@ -393,9 +374,7 @@ fn up_in_a_threads_reply_box_edits_my_latest_reply(cx: &mut TestAppContext) {
 /// by its shortcut and by its toolbar button (#906).
 #[gpui_kit::test]
 fn a_reply_previews_like_a_message(cx: &mut TestAppContext) {
-    let (view, mut cx) = common::main_view(cx, "1");
-    let main = view;
-    cx.update(|window, _| window.activate_window());
+    let (main, mut cx) = common::active_view(cx, "1");
     cx.settle();
     let shown = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| matty_app::test_support::reply_previewed(&main, cx))
@@ -407,22 +386,15 @@ fn a_reply_previews_like_a_message(cx: &mut TestAppContext) {
     cx.write_and_settle("**hi**");
     assert!(!shown(&mut cx));
 
-    cx.press_and_settle(&primary("alt-p"));
+    cx.press_and_settle("secondary-alt-p");
     assert!(shown(&mut cx), "the shortcut previews the reply");
     assert!(cx.in_text_field(), "with the caret still in the reply box");
 
     // The reply box's own Preview button, right of the channel's.
-    let button = cx.update(|window, _| {
-        use gpui_kit::test::TestQueryExt as _;
-        window
-            .elements()
-            .into_iter()
-            .filter(|element| element.label() == Some("Preview"))
-            .map(|element| element.bounds().center())
-            .max_by(|a, b| f32::from(a.x).total_cmp(&f32::from(b.x)))
-            .expect("a Preview button")
-    });
-    cx.click_at(button);
+    let buttons = cx.all("Preview");
+    let places = buttons.iter().map(|button| button.bounds().center());
+    let button = places.max_by(|a, b| f32::from(a.x).total_cmp(&f32::from(b.x)));
+    cx.click_at(button.expect("a Preview button"));
     assert!(!shown(&mut cx), "the button turns it off");
 }
 
@@ -435,9 +407,9 @@ fn the_command_palette_runs_a_command_and_returns_to_the_composer(cx: &mut TestA
     cx.write_and_settle("hi");
     assert!(pinned(&mut cx));
 
-    let palette = primary("shift-p");
-    cx.press_and_settle(&palette);
-    cx.press_and_settle(&palette);
+    let palette = "secondary-shift-p";
+    cx.press_and_settle(palette);
+    cx.press_and_settle(palette);
     // The field takes focus on a frame a test window never asks for.
     click(&mut cx, "Search commands");
     assert!(
@@ -459,11 +431,7 @@ fn the_command_palette_runs_a_command_and_returns_to_the_composer(cx: &mut TestA
 #[gpui_kit::test]
 fn find_in_channel_opens_finds_and_closes_with_the_keyboard(cx: &mut TestAppContext) {
     let mut cx = open(cx);
-    let keys = match Platform::current() {
-        Platform::MacOs => "cmd-alt-f",
-        Platform::Other => "ctrl-alt-f",
-    };
-    cx.press_and_settle(keys);
+    cx.press_and_settle("secondary-alt-f");
     assert!(find_open(&mut cx), "the find bar opened");
     // The field takes focus on a frame a test window never asks for.
     click(&mut cx, "Find in this channel");
@@ -513,10 +481,7 @@ fn a_sent_preview_message_survives_a_channel_switch(cx: &mut TestAppContext) {
     assert!(cx.message().is_empty());
     click(&mut cx, "random");
     click(&mut cx, "general");
-    cx.press_and_settle(match Platform::current() {
-        Platform::MacOs => "cmd-alt-f",
-        Platform::Other => "ctrl-alt-f",
-    });
+    cx.press_and_settle("secondary-alt-f");
     click(&mut cx, "Find in this channel");
     cx.write_and_settle("Review the mockups today");
     assert!(cx.find("1 of 1").is_some());
@@ -568,7 +533,7 @@ fn hovering_my_message_keeps_the_transcript_still(cx: &mut TestAppContext) {
 fn the_find_key_opens_an_empty_search_field(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     assert!(cx.find("Search messages").is_none());
-    cx.press_and_settle(&primary("f"));
+    cx.press_and_settle("secondary-f");
     let field = cx.find("Search messages").expect("the search opened");
     assert_eq!(field.value(), Some(""));
 }
@@ -576,69 +541,38 @@ fn the_find_key_opens_an_empty_search_field(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn my_messages_runs_a_search_and_clear_returns_to_the_field(cx: &mut TestAppContext) {
     let mut cx = open(cx);
-    cx.press_and_settle(&primary("shift-f"));
+    cx.press_and_settle("secondary-shift-f");
     click(&mut cx, "My messages");
-    assert_eq!(
-        cx.find("Search messages")
-            .and_then(|field| field.value().map(str::to_owned))
-            .as_deref(),
-        Some("from:arya")
-    );
+    assert_eq!(cx.value("Search messages").as_deref(), Some("from:arya"));
     click(&mut cx, "Clear search");
     assert!(cx.find("My messages").is_some());
     cx.write_and_settle("design");
-    assert_eq!(
-        cx.find("Search messages")
-            .and_then(|field| field.value().map(str::to_owned))
-            .as_deref(),
-        Some("design")
-    );
+    assert_eq!(cx.value("Search messages").as_deref(), Some("design"));
 }
 
 /// A thread's footer says when the last reply came, on screen and in its
 /// name, as it did before it took Mattermost's look.
 #[gpui_kit::test]
 fn a_thread_footer_names_its_last_reply(cx: &mut TestAppContext) {
-    use gpui_kit::test::TestQueryExt as _;
     let mut cx = open(cx);
-    let named = cx.update(|window, _| {
-        window.elements().into_iter().any(|element| {
-            element
-                .label()
-                .is_some_and(|label| label.starts_with("Open thread, 2 replies, Last reply "))
-        })
-    });
-    assert!(named, "the footer's name includes when the last reply came");
+    let named = |label: &String| label.starts_with("Open thread, 2 replies, Last reply ");
+    assert!(
+        cx.labels().iter().any(named),
+        "the footer's name includes when the last reply came"
+    );
 }
 
 /// The text being edited: the "Message" field that isn't the empty
 /// composer.
 fn editing(cx: &mut VisualTestContext) -> Option<String> {
-    use gpui_kit::test::TestQueryExt as _;
-    cx.update(|window, _| {
-        window
-            .elements()
-            .into_iter()
-            .filter(|element| element.label() == Some("Message"))
-            .filter_map(|element| element.value().map(str::to_owned))
-            .find(|value| !value.is_empty())
-    })
+    message_texts(cx).into_iter().next()
 }
 
 /// Clicks into the text being edited.
 fn click_editing(cx: &mut VisualTestContext) {
-    use gpui_kit::test::TestQueryExt as _;
-    let at = cx
-        .update(|window, _| {
-            window
-                .elements()
-                .into_iter()
-                .filter(|element| element.label() == Some("Message"))
-                .find(|element| element.value().is_some_and(|value| !value.is_empty()))
-                .map(|element| element.bounds().center())
-        })
-        .expect("a message is being edited");
-    cx.click_at(at);
+    let mut boxes = cx.all("Message").into_iter();
+    let edited = boxes.find(|element| element.value().is_some_and(|value| !value.is_empty()));
+    cx.click_at(edited.expect("a message is being edited").bounds().center());
 }
 
 /// The post Undo is offered beside, after an edit.
@@ -659,7 +593,7 @@ fn an_edit_offers_undo_beside_the_message(cx: &mut TestAppContext) {
     cx.press_and_settle("up");
     let original = editing(&mut cx).expect("Up edits the last message");
     click_editing(&mut cx);
-    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_input("Moved to Thursday");
     cx.press_and_settle("enter");
     assert!(editing(&mut cx).is_none(), "Enter saved the edit");
@@ -668,7 +602,7 @@ fn an_edit_offers_undo_beside_the_message(cx: &mut TestAppContext) {
     let notice = format!("Message edited. {keys} in the empty message box undoes it.");
     assert!(cx.find(&notice).is_some(), "a screen reader hears it");
     click(&mut cx, "Message");
-    cx.press_and_settle(&primary("z"));
+    cx.press_and_settle("secondary-z");
     assert!(undo_offered(&mut cx).is_none(), "Undo is used once");
     assert!(cx.find(&notice).is_none());
     click(&mut cx, "Message");
@@ -676,7 +610,7 @@ fn an_edit_offers_undo_beside_the_message(cx: &mut TestAppContext) {
     assert_eq!(editing(&mut cx), Some(original), "the old text is back");
 
     click_editing(&mut cx);
-    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_input("Moved to Friday");
     cx.press_and_settle("enter");
     assert!(undo_offered(&mut cx).is_some());
@@ -688,7 +622,7 @@ fn an_edit_offers_undo_beside_the_message(cx: &mut TestAppContext) {
     // Sending a message is moving on.
     cx.press_and_settle("up");
     click_editing(&mut cx);
-    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_input("Moved to Monday");
     cx.press_and_settle("enter");
     assert!(undo_offered(&mut cx).is_some());
@@ -707,14 +641,14 @@ fn an_edit_in_a_pop_out_takes_the_main_windows_undo_away(cx: &mut TestAppContext
     click(&mut cx, "Message");
     cx.press_and_settle("up");
     click_editing(&mut cx);
-    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_input("Moved to Thursday");
     cx.press_and_settle("enter");
     assert!(undo_offered(&mut cx).is_some(), "A to B offers Undo");
 
     let before = cx.update(|_, cx| cx.windows());
     click(&mut cx, "Message");
-    cx.press_and_settle(&primary("shift-o"));
+    cx.press_and_settle("secondary-shift-o");
     let popped = cx
         .update(|_, cx| cx.windows())
         .into_iter()
@@ -727,7 +661,7 @@ fn an_edit_in_a_pop_out_takes_the_main_windows_undo_away(cx: &mut TestAppContext
     pop.simulate_keystrokes("up");
     pop.settle();
     click_editing(&mut pop);
-    pop.simulate_keystrokes(&primary("a"));
+    pop.simulate_keystrokes("secondary-a");
     pop.simulate_input("Moved to Friday");
     pop.simulate_keystrokes("enter");
     pop.settle();
@@ -738,7 +672,7 @@ fn an_edit_in_a_pop_out_takes_the_main_windows_undo_away(cx: &mut TestAppContext
 
     cx.update(|window, _| window.activate_window());
     click(&mut cx, "Message");
-    cx.press_and_settle(&primary("z"));
+    cx.press_and_settle("secondary-z");
     cx.press_and_settle("up");
     assert_eq!(
         editing(&mut cx).as_deref(),
@@ -759,7 +693,7 @@ fn settings_opens_over_the_window_and_closes_like_a_dialog(cx: &mut TestAppConte
     let windows = cx.update(|_, cx| cx.windows().len());
     let open_settings = |cx: &mut VisualTestContext| {
         click(cx, "Message");
-        cx.press_and_settle(&primary(","));
+        cx.press_and_settle("secondary-,");
         assert!(cx.find("Search settings").is_some(), "Settings opened");
     };
     let shown = |cx: &mut VisualTestContext| cx.find("Search settings").is_some();
@@ -768,14 +702,9 @@ fn settings_opens_over_the_window_and_closes_like_a_dialog(cx: &mut TestAppConte
     assert_eq!(cx.update(|_, cx| cx.windows().len()), windows);
     // The sections sit beside the page at this size, not behind a menu.
     assert!(cx.find("Appearance").is_some());
-    cx.simulate_keystrokes(&primary("f"));
+    cx.simulate_keystrokes("secondary-f");
     cx.write_and_settle("theme");
-    assert_eq!(
-        cx.find("Search settings")
-            .and_then(|field| field.value().map(str::to_owned))
-            .as_deref(),
-        Some("theme")
-    );
+    assert_eq!(cx.value("Search settings").as_deref(), Some("theme"));
     cx.press_and_settle("escape");
     assert!(shown(&mut cx), "the first Esc clears the search");
     cx.press_and_settle("escape");
@@ -794,20 +723,11 @@ fn settings_opens_over_the_window_and_closes_like_a_dialog(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn dismissing_emoji_over_a_reply_footer_only_closes_the_picker(cx: &mut TestAppContext) {
-    use gpui_kit::test::TestQueryExt as _;
     let mut cx = open(cx);
-    let footer = cx.update(|window, _| {
-        window
-            .elements()
-            .into_iter()
-            .find(|el| {
-                el.label()
-                    .is_some_and(|name| name.starts_with("Open thread, 2 replies"))
-            })
-            .expect("a thread footer")
-            .bounds()
-            .center()
+    let footer = cx.place_of("a thread footer", |name| {
+        name.starts_with("Open thread, 2 replies")
     });
+    let footer = footer.center();
     click(&mut cx, "Emoji");
     assert!(cx.find(":grinning:").is_some());
     cx.click_at(footer);

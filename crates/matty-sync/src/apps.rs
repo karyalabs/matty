@@ -516,12 +516,10 @@ pub fn form_dialog(
             callback_id: call_id.to_owned(),
             title,
             introduction_text: introduction,
-            icon_url: form.icon.clone(),
             elements,
             state: state.to_string(),
             ..Dialog::default()
         },
-        ..OpenDialogRequest::default()
     }
 }
 
@@ -651,16 +649,7 @@ fn submission_call(submit: &SubmitDialogRequest) -> Option<(String, AppCallReque
 
 /// Sends a submitted App form to the App. Its field errors come back to
 /// the form; anything else closes it and answers like a call.
-pub(crate) async fn submit(
-    client: Client,
-    submit: SubmitDialogRequest,
-    results: UnboundedSender<Loaded>,
-) {
-    let changes = submitted(&client, &submit).await;
-    let _ = results.send(Loaded::Changes(changes));
-}
-
-async fn submitted(client: &Client, submit: &SubmitDialogRequest) -> Vec<ChangeSet> {
+pub(crate) async fn submitted(client: &Client, submit: &SubmitDialogRequest) -> Vec<ChangeSet> {
     let closed = |error: String, errors| ChangeSet::DialogSubmitted {
         callback_id: submit.callback_id.clone(),
         cancelled: submit.cancelled,

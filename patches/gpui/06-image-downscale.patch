@@ -286,7 +286,7 @@ index 5607135c957c8cdea4416833bf61834366b82fdf..5d4ec74cd291efefece11847caf0846f
      }
  
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 8cb4c3ed73a03956742c082853d806ca6dec54da..aac4f627a0f92e4d128e5fe4629a1c96464f75de 100644
+index 8b7ad81f3335fb070ec0f5ba1d2c383806cb8ae2..c612f2730ea6dfd61740c9b25192f1024c600483 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -1271,14 +1271,10 @@ impl WindowImageAtlasCache {

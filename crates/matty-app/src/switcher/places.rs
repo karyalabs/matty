@@ -332,7 +332,6 @@ impl Places {
                 Bucket::Rest
             };
             ranked.push(Rank {
-                server: elsewhere_server,
                 matched: if query.is_empty() { 0 } else { matched },
                 first,
                 team_order: place.team_order,
@@ -355,16 +354,12 @@ impl Places {
             };
             let mut found = item(place, group);
             // Found by its purpose alone: the purpose says why it is
-            // listed, and the palette's own filter keeps it (#1762).
+            // listed (#1762).
             if only_by_purpose(&query, place)
                 && let Some(purpose) = &place.row.purpose
+                && place.note.is_none()
             {
-                if place.note.is_none() {
-                    found = found.description(purpose.clone());
-                }
-                let mut keywords = found.keywords.clone();
-                keywords.push(purpose.clone());
-                found = found.keywords(keywords);
+                found = found.description(purpose.clone());
             }
             items.push(found);
             if place.row.mentions > 0 {
@@ -382,14 +377,11 @@ impl Places {
         for (id, name) in self.teams.iter().filter(|_| only.is_none()) {
             let item = CommandItem::new(format!("{TEAM_PREFIX}{id}"), name.clone())
                 .group(t!("switcher-group-teams"))
-                .icon(LucideIcon::Building2)
-                .keywords([t!("switcher-keyword-team")]);
+                .icon(LucideIcon::Building2);
             let found = query.is_empty()
-                || std::iter::once(&item.label)
-                    .chain(item.keywords.iter())
-                    .filter_map(|text| matches(&query, &text.to_lowercase()))
-                    .min()
-                    .is_some();
+                || [name, &t!("switcher-keyword-team")]
+                    .iter()
+                    .any(|text| matches(&query, &text.to_lowercase()).is_some());
             if found {
                 items.push(item);
             }
@@ -455,7 +447,6 @@ enum Bucket {
 }
 
 struct Rank {
-    server: bool,
     matched: u8,
     first: Bucket,
     team_order: usize,
@@ -465,23 +456,18 @@ struct Rank {
 
 impl Rank {
     fn key(&self, empty: bool) -> (bool, u8, Bucket, usize, usize, usize) {
+        let server = self.first == Bucket::Server;
         if empty {
             // Unread, then lately opened in the order opened, then the
             // sidebar's order team by team.
-            let opened = if self.first == Bucket::Recent {
-                self.opened
-            } else {
-                0
+            let (opened, team) = match self.first {
+                Bucket::Recent => (self.opened, 0),
+                _ => (0, self.team_order),
             };
-            let team = if self.first == Bucket::Recent {
-                0
-            } else {
-                self.team_order
-            };
-            (self.server, 0, self.first, opened, team, self.index)
+            (server, 0, self.first, opened, team, self.index)
         } else {
             (
-                self.server,
+                server,
                 self.matched,
                 self.first,
                 self.team_order,
@@ -640,20 +626,6 @@ fn item(place: &Place, group: SharedString) -> CommandItem {
             item = item.description(SharedString::from(description.join(" · "))); // i18n-ignore
         }
     }
-    // `keywords` replaces, so the words go in one call: "unread"; for a
-    // direct message, the person's username, which finds the row whatever
-    // the name format shows (#156); and the team a row of another is in.
-    let keywords: Vec<SharedString> = row
-        .unread
-        .then(|| t!("switcher-keyword-unread"))
-        .into_iter()
-        .chain(row.handle.clone())
-        .chain(place.note.clone())
-        .chain(row.position.clone())
-        .collect();
-    if !keywords.is_empty() {
-        item = item.keywords(keywords);
-    }
     item
 }
 
@@ -728,9 +700,7 @@ mod tests {
                     ("Engineering".into(), public("general-acme")),
                 ],
             }],
-            threads: Vec::new(),
-            closed: Vec::new(),
-            can_create: false,
+            ..Default::default()
         }
     }
 
@@ -907,15 +877,7 @@ mod tests {
     #[test]
     fn a_purpose_finds_its_channel_and_says_so() {
         let mut model = shown();
-        for row in model
-            .categories
-            .iter_mut()
-            .flat_map(|category| &mut category.rows)
-        {
-            if row.id == "random" {
-                row.purpose = Some("Weekly payroll questions".into());
-            }
-        }
+        model.categories[0].rows[1].purpose = Some("Weekly payroll questions".into());
         let (items, _) = super::items(&model, &Elsewhere::default(), "payroll", false);
         let random = items.iter().find(|item| item.value == "random");
         assert_eq!(
@@ -939,15 +901,7 @@ mod tests {
     #[test]
     fn a_note_finds_its_person() {
         let mut model = shown();
-        for row in model
-            .categories
-            .iter_mut()
-            .flat_map(|category| &mut category.rows)
-        {
-            if row.id == "dm" {
-                row.person = Some("u1".into());
-            }
-        }
+        model.categories[1].rows[0].person = Some("u1".into());
         let notes = [("u1".to_string(), SharedString::from("Accounts payable"))]
             .into_iter()
             .collect();
@@ -989,27 +943,9 @@ mod tests {
     #[test]
     fn a_job_title_finds_its_person_by_a_words_start() {
         let mut model = shown();
-        for row in model
-            .categories
-            .iter_mut()
-            .flat_map(|category| &mut category.rows)
-        {
-            if row.id == "dm" {
-                row.position = Some("Payroll Lead".into());
-            }
-        }
-        let other = elsewhere();
-        let places = Places::new(
-            &model,
-            &other.teams,
-            &other.servers,
-            false,
-            &Default::default(),
-            &Default::default(),
-            &Default::default(),
-        );
+        model.categories[1].rows[0].position = Some("Payroll Lead".into());
         let found = |query: &str| {
-            let (items, _) = places.items(model.selected.as_ref(), &[], query);
+            let (items, _) = super::items(&model, &elsewhere(), query, false);
             items.iter().any(|item| item.value == "dm")
         };
         assert!(found("payroll"));

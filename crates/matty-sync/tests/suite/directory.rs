@@ -1,6 +1,6 @@
 //! Browse channels, find people and create a channel (PLAN §3 M1).
 
-use crate::common::{ME, made, next, on, server, spawned, wait_for};
+use crate::common::{ME, connected, made, next, on, server, wait_for};
 use matty_sync::{ChangeSet, Command, Request};
 use serde_json::json;
 use wiremock::matchers::body_json;
@@ -39,8 +39,7 @@ async fn browse_people_and_create_answer_with_their_change_sets() {
         }))
         .await;
 
-    let (sync, changes) = spawned(&server);
-    next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
+    let (sync, changes) = connected(&server).await;
 
     sync.send(Command::Browse {
         team_id: "t1".into(),
@@ -85,8 +84,7 @@ async fn a_search_answers_with_its_posts_and_their_authors_first() {
         ]))
         .await;
 
-    let (sync, changes) = spawned(&server);
-    next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
+    let (sync, changes) = connected(&server).await;
     sync.send(Command::Search {
         team_id: "t1".into(),
         terms: "lunch from:ada".into(),
@@ -119,8 +117,7 @@ async fn an_all_teams_search_asks_the_whole_server() {
         .once(json!({"order": [], "file_infos": {}}))
         .await;
 
-    let (sync, changes) = spawned(&server);
-    next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
+    let (sync, changes) = connected(&server).await;
     sync.send(Command::Search {
         team_id: "t1".into(),
         terms: "lunch".into(),
@@ -155,8 +152,7 @@ async fn a_channel_lists_its_members_and_admins_and_changes_an_admin() {
         .once(json!({"status": "OK"}))
         .await;
 
-    let (sync, changes) = spawned(&server);
-    next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
+    let (sync, changes) = connected(&server).await;
 
     sync.send(Request::ChannelMembers {
         channel_id: "c1".into(),
@@ -187,8 +183,7 @@ async fn channel_files_search_the_channel_newest_first() {
             }
         })).await;
 
-    let (sync, changes) = spawned(&server);
-    next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
+    let (sync, changes) = connected(&server).await;
 
     sync.send(Request::ChannelFiles {
         team_id: "t1".into(),
@@ -211,8 +206,7 @@ async fn add_members_offers_the_team_people_not_in_the_channel() {
         ]))
         .await;
 
-    let (sync, changes) = spawned(&server);
-    next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
+    let (sync, changes) = connected(&server).await;
 
     sync.send(Request::NonMembers {
         team_id: "t1".into(),
@@ -244,8 +238,7 @@ async fn browse_lists_archived_channels_without_counting_their_members() {
         .answer(json!({"c1": 4}))
         .await;
 
-    let (sync, changes) = spawned(&server);
-    next(&changes, |c| matches!(c, ChangeSet::Sidebar { .. })).await;
+    let (sync, changes) = connected(&server).await;
 
     sync.send(Command::Browse {
         team_id: "t1".into(),

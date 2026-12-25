@@ -19,6 +19,7 @@ use crate::ui::{
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     theme::UiTheme,
 };
+use crate::when::today;
 
 /// How many days from the one picked a jump looks through for messages.
 pub const DAYS: i64 = 7;
@@ -54,11 +55,6 @@ impl JumpDateDialog {
             status: Status::Picking,
             into: None,
         }
-    }
-
-    /// Opens on the current month, with days after today off.
-    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.show(None, window, cx);
     }
 
     /// Opens on the current month for a day to write into `into`, if any,
@@ -140,13 +136,6 @@ impl JumpDateDialog {
         cx.emit(JumpDateEvent(day));
         cx.notify();
     }
-}
-
-/// Today where the user is.
-pub(super) fn today() -> CalendarDate {
-    let now = crate::clock::now();
-    CalendarDate::new(now.year() as i32, now.month() as u8, now.day() as u8)
-        .unwrap_or_else(CalendarDate::today_utc)
 }
 
 /// The days a jump from `day` asks about, as the search writes them, each
@@ -258,7 +247,7 @@ impl ChannelView {
     /// Opens the Jump to date calendar.
     pub(super) fn open_jump_date(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.jump_date
-            .update(cx, |dialog, cx| dialog.open(window, cx));
+            .update(cx, |dialog, cx| dialog.show(None, window, cx));
     }
 
     /// Asks the server for the first message from `day` on.

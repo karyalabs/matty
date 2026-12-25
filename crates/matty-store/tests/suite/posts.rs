@@ -4,6 +4,9 @@ use matty_api::models::{Draft, FileInfo, Post, PostMetadata, Reaction, User, Use
 use matty_store::Store;
 use matty_store::posts::{self, Window};
 
+use super::count;
+use super::sidebar::{channel, member};
+
 fn post(id: &str, channel: &str, at: i64) -> Post {
     Post {
         id: id.into(),
@@ -323,7 +326,7 @@ fn deleted_posts_leave_the_window_but_stay_stored() {
     assert_eq!(stored.delete_at, 99);
     assert_eq!(stored.message, "");
     assert!(posts::reactions(conn, "gone").unwrap().is_empty());
-    assert!(posts::files_for_post(conn, "gone").unwrap().is_empty());
+    assert!(stored.metadata.files.is_empty());
 }
 
 #[test]
@@ -480,25 +483,8 @@ fn threads_list_with_unread_replies() {
         ..UserThread::default()
     };
     // Threads count in channels the user is in.
-    matty_store::sidebar::upsert_channels(
-        conn,
-        &[matty_api::models::Channel {
-            id: "c".into(),
-            team_id: "t".into(),
-            kind: "O".into(),
-            ..Default::default()
-        }],
-    )
-    .unwrap();
-    matty_store::sidebar::upsert_channel_members(
-        conn,
-        &[matty_api::models::ChannelMember {
-            channel_id: "c".into(),
-            user_id: "me".into(),
-            ..Default::default()
-        }],
-    )
-    .unwrap();
+    matty_store::sidebar::upsert_channels(conn, &[channel("c", "t", "O")]).unwrap();
+    matty_store::sidebar::upsert_channel_members(conn, &[member("c")]).unwrap();
     posts::upsert_threads(
         conn,
         "t",
@@ -533,12 +519,6 @@ fn threads_list_with_unread_replies() {
 fn threads_in_direct_messages_are_in_every_teams_list() {
     let store = Store::open_in_memory().unwrap();
     let conn = store.conn();
-    let channel = |id: &str, team_id: &str, kind: &str| matty_api::models::Channel {
-        id: id.into(),
-        team_id: team_id.into(),
-        kind: kind.into(),
-        ..Default::default()
-    };
     matty_store::sidebar::upsert_channels(
         conn,
         &[
@@ -548,11 +528,6 @@ fn threads_in_direct_messages_are_in_every_teams_list() {
         ],
     )
     .unwrap();
-    let member = |channel: &str| matty_api::models::ChannelMember {
-        channel_id: channel.into(),
-        user_id: "me".into(),
-        ..Default::default()
-    };
     matty_store::sidebar::upsert_channel_members(
         conn,
         &[member("town"), member("ops"), member("dm")],
@@ -611,8 +586,6 @@ fn an_open_thread_knows_the_user_follows_it() {
     let conn = store.conn();
     let mut root = post("root", "c", 1);
     root.reply_count = 1;
-    let mut reply = post("reply", "c", 2);
-    reply.root_id = "root".into();
     posts::upsert_threads(
         conn,
         "t",
@@ -624,7 +597,7 @@ fn an_open_thread_knows_the_user_follows_it() {
         }],
     )
     .unwrap();
-    posts::insert_posts(conn, &[reply]).unwrap();
+    posts::insert_posts(conn, &[reply("reply", "root", 2)]).unwrap();
     let following = || posts::thread(conn, "root").unwrap()[0].is_following;
     assert_eq!(following(), Some(true));
     posts::set_following(conn, "root", false).unwrap();
@@ -635,12 +608,10 @@ fn an_open_thread_knows_the_user_follows_it() {
 fn cursors_are_kept_and_since_only_moves_forward() {
     let store = Store::open_in_memory().unwrap();
     let conn = store.conn();
-    assert!(posts::cursor(conn, posts::WS_RESUME_KEY).unwrap().is_none());
-    posts::set_cursor(conn, posts::WS_RESUME_KEY, "conn-1:42").unwrap();
+    assert!(posts::cursor(conn, "k").unwrap().is_none());
+    posts::set_cursor(conn, "k", "conn-1:42").unwrap();
     assert_eq!(
-        posts::cursor(conn, posts::WS_RESUME_KEY)
-            .unwrap()
-            .as_deref(),
+        posts::cursor(conn, "k").unwrap().as_deref(),
         Some("conn-1:42")
     );
 
@@ -742,7 +713,7 @@ fn clearing_the_outbox_drops_queued_sends_and_their_rows_only() {
     assert!(outbox::channels(conn).unwrap().is_empty());
     assert!(posts::post(conn, "me:1").unwrap().is_none());
     assert!(posts::post(conn, "me:2").unwrap().is_none());
-    assert!(posts::files_for_post(conn, "me:1").unwrap().is_empty());
+    assert_eq!(count(conn, "files"), 0);
     assert!(posts::post(conn, "sent").unwrap().is_some());
     assert_eq!(outbox::clear(conn).unwrap(), 0);
 }
@@ -783,7 +754,7 @@ fn deleting_a_root_keeps_the_replies_still_in_the_outbox() {
     posts::mark_replies_deleted(conn, "root", 40).unwrap();
     let sent = posts::post(conn, "sent").unwrap().unwrap();
     assert_eq!((sent.delete_at, sent.message.as_str()), (40, ""));
-    assert!(posts::files_for_post(conn, "sent").unwrap().is_empty());
+    assert!(sent.metadata.files.is_empty());
     let unsent = posts::thread(conn, "root").unwrap();
     assert_eq!(unsent.len(), 1);
     assert_eq!(unsent[0].message, "written offline");

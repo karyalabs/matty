@@ -29,11 +29,7 @@ fn restore_deleted_draft(key: DraftKey, kept: Kept, cx: &mut App) -> Option<Draf
     let save = DraftSave {
         key: key.clone(),
         text: kept.text.clone(),
-        files: kept
-            .uploads
-            .iter()
-            .map(|upload| upload.id.clone())
-            .collect(),
+        files: kept.upload_ids(),
     };
     DraftBook::put(key, kept, cx);
     Some(save)
@@ -81,12 +77,7 @@ impl MainWindow {
                     return;
                 };
                 let current = current.unwrap_or_default();
-                let tray: Vec<SharedString> = current
-                    .uploads
-                    .iter()
-                    .map(|upload| upload.id.clone())
-                    .collect();
-                let file_ids = live.file_ids(&tray);
+                let file_ids = live.file_ids(&current.upload_ids());
                 if current.text.as_ref() == draft.message && file_ids == draft.file_ids {
                     return;
                 }
@@ -116,6 +107,12 @@ impl MainWindow {
             }
         };
         DraftBook::put(key.clone(), kept, cx);
+        self.refresh_composers(&key, window, cx);
+        self.refresh_drafts(cx);
+    }
+
+    /// Shows what the book has for `key` in the composers it can be in.
+    fn refresh_composers(&mut self, key: &DraftKey, window: &mut Window, cx: &mut Context<Self>) {
         if key.is_thread() {
             let detail = self.threads.read(cx).detail().clone();
             for pane in [self.right_pane.clone(), detail] {
@@ -125,7 +122,6 @@ impl MainWindow {
             self.channel
                 .update(cx, |view, cx| view.refresh_draft(window, cx));
         }
-        self.refresh_drafts(cx);
     }
 
     /// Sync's copy of a draft changed on its own: on another device, or in
@@ -181,16 +177,21 @@ impl MainWindow {
             text: draft.body.clone(),
             ..Kept::default()
         });
+        self.clear_draft(key.clone(), window, cx);
+        self.offer_undo_drafts(key, kept, cx);
+    }
+
+    /// Takes `key`'s draft out of the book, sync and any composer showing it.
+    fn clear_draft(&mut self, key: DraftKey, window: &mut Window, cx: &mut Context<Self>) {
         self.draft_stored(key.clone(), None, window, cx);
         self.save_draft(
             &DraftSave {
-                key: key.clone(),
+                key,
                 text: SharedString::default(),
                 files: Vec::new(),
             },
             cx,
         );
-        self.offer_undo_drafts(key, kept, cx);
     }
 
     /// "Draft deleted · Undo" (#1570): Mattermost's Delete is final, and
@@ -234,15 +235,7 @@ impl MainWindow {
             let Some(save) = restore_deleted_draft(key, kept, cx) else {
                 continue;
             };
-            if save.key.is_thread() {
-                let detail = self.threads.read(cx).detail().clone();
-                for pane in [self.right_pane.clone(), detail] {
-                    pane.update(cx, |pane, cx| pane.refresh_draft(window, cx));
-                }
-            } else {
-                self.channel
-                    .update(cx, |view, cx| view.refresh_draft(window, cx));
-            }
+            self.refresh_composers(&save.key, window, cx);
             self.save_draft(&save, cx);
         }
     }
@@ -270,11 +263,7 @@ impl MainWindow {
             "" => moving.text.clone(),
             _ => format!("{}\n\n{}", there.text.trim_end(), moving.text).into(),
         };
-        let files = there
-            .uploads
-            .iter()
-            .map(|upload| upload.id.clone())
-            .collect();
+        let files = there.upload_ids();
         DraftBook::put(
             target.clone(),
             Kept {
@@ -292,15 +281,7 @@ impl MainWindow {
             },
             cx,
         );
-        self.draft_stored(source.clone(), None, window, cx);
-        self.save_draft(
-            &DraftSave {
-                key: source,
-                text: SharedString::default(),
-                files: Vec::new(),
-            },
-            cx,
-        );
+        self.clear_draft(source, window, cx);
         self.channel
             .update(cx, |view, cx| view.refresh_draft(window, cx));
         // The split's channel too, should it show either place.
@@ -343,14 +324,7 @@ impl MainWindow {
             Some(root) => DraftKey::thread(draft.channel_id.clone(), root.clone()),
             None => DraftKey::channel(draft.channel_id.clone()),
         };
-        let files: Vec<SharedString> = DraftBook::get(cx, &key)
-            .map(|kept| {
-                kept.uploads
-                    .iter()
-                    .map(|upload| upload.id.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let files = DraftBook::get(cx, &key).unwrap_or_default().upload_ids();
         let matches = if key.is_thread() {
             let detail = self.threads.read(cx).detail();
             self.right_pane.read(cx).draft_files_match(&key, &files)

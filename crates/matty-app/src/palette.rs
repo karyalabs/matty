@@ -100,10 +100,7 @@ fn items(
             let keys = binding.keys(platform);
             let mut item = CommandItem::new(binding.label, binding.name())
                 .group(group_name(binding.group()))
-                .icon(
-                    actions::palette_icon(binding.label)
-                        .unwrap_or_else(|| group_icon(binding.group())),
-                )
+                .icon(actions::palette_icon(binding.label).unwrap_or(LucideIcon::Command))
                 // The English label finds a command in any language.
                 .keywords([binding.label]);
             if !actions::browser_keeps(keys) {
@@ -230,15 +227,6 @@ fn command_description(label: &str) -> Option<SharedString> {
         "Focus search" => Some(t!("palette-focus-search-detail")),
         "Find in channel" => Some(t!("palette-find-detail")),
         _ => None,
-    }
-}
-
-fn group_icon(group: KeyGroup) -> LucideIcon {
-    match group {
-        KeyGroup::Navigation => LucideIcon::Compass,
-        KeyGroup::Messages => LucideIcon::MessageSquare,
-        KeyGroup::TeamsAndServers => LucideIcon::Users,
-        KeyGroup::Window => LucideIcon::AppWindow,
     }
 }
 
@@ -376,8 +364,7 @@ impl Palette {
             element
         };
         if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
-            let field = gpui_kit::Focusable::focus_handle(self.command.read(cx), cx);
-            window.focus(&field, cx);
+            self.command.update(cx, |state, cx| state.focus(window, cx));
         }
         element
     }
@@ -480,12 +467,6 @@ mod tests {
         assert_eq!(rows[0].value.as_ref(), "channel.menu.copy-link");
         assert_eq!(rows[0].group.as_deref(), Some("This channel"));
         assert!(rows[0].shortcut.is_none(), "menu commands have no keys");
-        assert!(
-            actions::bindings()
-                .iter()
-                .all(|binding| binding.label != rows[0].value.as_ref()),
-            "a menu id never runs a keymap row"
-        );
     }
 }
 

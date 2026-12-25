@@ -11,18 +11,13 @@
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui_kit::{Context, IntoElement, ParentElement as _, Render, SharedString, Window, div};
+use gpui_kit::{Context, IntoElement, Render, Window, div};
 use regex::Regex;
 
+use crate::confirm::Confirm;
 use crate::report::Report;
-use crate::style::actions_row;
 use crate::t;
-use crate::ui::{
-    alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
-    button::ButtonVariant,
-    dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
-    theme::UiTheme,
-};
+use crate::ui::dialog::DialogHandle;
 
 /// Crash files are `crash-<unix seconds>.txt`; once asked about, they are
 /// renamed `crash-<unix seconds>.seen.txt`.
@@ -49,8 +44,6 @@ const SOURCE_LINE: &str = "at "; // i18n-ignore: not UI text
 /// Separates the crash's summary from the log lines in a crash file.
 const LOG_HEADING: &str = "--- log ---"; // i18n-ignore: not UI text
 
-/// Whether [`install`] ran: only the app itself, not a test that builds a
-/// window, looks for crashes to ask about.
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 
 /// Whether this is the app itself, which installs the hook, rather than a
@@ -283,7 +276,7 @@ impl CrashPrompt {
 
     /// Opens on the first frame when the last run crashed.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let pending = if crate::preview::enabled() || !INSTALLED.load(Ordering::Relaxed) {
+        let pending = if crate::preview::enabled() || !in_app() {
             None
         } else {
             take_pending()
@@ -308,26 +301,21 @@ impl Render for CrashPrompt {
         let Some(pending) = self.pending.clone() else {
             return div().into_any_element();
         };
-        let theme = UiTheme::read(cx).clone();
-        let title: SharedString = t!("crash-title");
-        let popup = dialog_popup("crash.popup", title.clone(), cx)
-            .child(dialog_title("crash.title", cx).child(title))
-            .child(dialog_description("crash.description", cx).child(t!("crash-detail")))
-            .child(
-                actions_row(&theme)
-                    .child(
-                        alert_dialog_cancel("crash.dismiss")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("crash-dismiss")),
-                    )
-                    .child(alert_dialog_action("crash.report").label(t!("crash-report"))),
-            );
-        alert_dialog("crash.dialog", &self.handle, popup, window, cx)
-            .on_ok(move |_, _, cx| {
-                cx.open_url(&pending.report(cx).issue_url());
-                true
-            })
-            .into_any_element()
+        Confirm {
+            id: "crash".into(),
+            host: Some("crash.dialog".into()),
+            title: t!("crash-title"),
+            detail: t!("crash-detail"),
+            cancel: t!("crash-dismiss"),
+            action: t!("crash-report"),
+            ..Default::default()
+        }
+        .show(&self.handle, window, cx)
+        .on_ok(move |_, _, cx| {
+            cx.open_url(&pending.report(cx).issue_url());
+            true
+        })
+        .into_any_element()
     }
 }
 

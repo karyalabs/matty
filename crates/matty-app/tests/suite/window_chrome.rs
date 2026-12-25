@@ -9,7 +9,7 @@
 //! GPUI's test window panics on `start_window_move` and `zoom`, so a press
 //! that would drag or zoom the window by mistake fails these tests.
 
-use crate::common::{self, Drive};
+use crate::common::{self, Drive, press, release};
 use gpui_kit::{
     Decorations, Modifiers, MouseButton, NavigationDirection, Pixels, Point, Tiling,
     VisualTestContext, point, px, size,
@@ -30,26 +30,6 @@ fn client_decorated(cx: &mut VisualTestContext) {
             tiling: Tiling::default(),
         },
     );
-    cx.run_until_parked();
-}
-
-fn press(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
-    cx.simulate_event(gpui_kit::MouseDownEvent {
-        button: MouseButton::Left,
-        position: at,
-        modifiers: Modifiers::none(),
-        click_count: count,
-        first_mouse: false,
-    });
-}
-
-fn release(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
-    cx.simulate_event(gpui_kit::MouseUpEvent {
-        button: MouseButton::Left,
-        position: at,
-        modifiers: Modifiers::none(),
-        click_count: count,
-    });
     cx.run_until_parked();
 }
 
@@ -339,9 +319,7 @@ fn a_click_right_after_closing_the_right_pane_drawer_lands(cx: &mut gpui_kit::Te
     cx.click("Channel files");
     assert_eq!(cx.pressed("Channel files"), Some(true));
     // Let the drawer finish sliding in.
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(400));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.settle();
     let panel = cx
         .debug_bounds("drawer-panel")
         .expect("the pane is a drawer");
@@ -403,9 +381,7 @@ fn a_right_pane_docks_at_820px_with_the_sidebar_aside(cx: &mut gpui_kit::TestApp
     cx.simulate_resize(size(px(820.), px(800.)));
     assert!(cx.has("Threads"), "the sidebar is pinned");
     cx.click("Recent mentions");
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(400));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.settle();
     assert!(
         cx.debug_bounds("drawer-panel").is_none(),
         "the pane docks rather than sliding over the channel"

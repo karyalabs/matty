@@ -1,17 +1,12 @@
 # cargo-deny: licenses, advisories, bans and sources. `cargo deny check` in CI.
 
-[graph]
-all-features = false
-
 [advisories]
-version = 2
 yanked = "deny"
 # Unmaintained notices only fail for Matty's direct dependencies; GPUI's
 # transitive ones (zbus, rustybuzz, paste, ...) are upstream's to replace.
 unmaintained = "workspace"
 
 [licenses]
-version = 2
 allow = [
     "MIT",
     "MIT-0",
@@ -31,7 +26,6 @@ allow = [
     # Allowed for linking; modified MPL files would have to stay MPL.
     "MPL-2.0",
 ]
-confidence-threshold = 0.8
 
 [licenses.private]
 ignore = true

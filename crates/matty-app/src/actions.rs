@@ -2,8 +2,7 @@
 //!
 //! Each action's doc comment names where its binding comes from: (MM) is
 //! Mattermost's published shortcut, (Slack) a Slack convention, (Matty) our
-//! own addition. Most are declared ahead of the views that handle them; an
-//! unhandled action does nothing, and the shortcut sheet (`Cmd+/`) lists them all.
+//! own addition. Settings > Keyboard (`Cmd+/`) lists them all.
 
 use gpui_kit::{Action, App, KeyBinding, OperatingSystem, SharedString};
 use std::sync::Mutex;
@@ -171,23 +170,15 @@ gpui_kit::actions!(
     [
         /// Add another server and sign in to it. (Matty, #206)
         AddServer,
-        /// Switch to the first saved server. (Slack)
+        /// Switch to the nth saved server, 1 to 9. (Slack)
         SwitchServer1,
-        /// Switch to the second saved server. (Slack)
         SwitchServer2,
-        /// Switch to the third saved server. (Slack)
         SwitchServer3,
-        /// Switch to the fourth saved server. (Slack)
         SwitchServer4,
-        /// Switch to the fifth saved server. (Slack)
         SwitchServer5,
-        /// Switch to the sixth saved server. (Slack)
         SwitchServer6,
-        /// Switch to the seventh saved server. (Slack)
         SwitchServer7,
-        /// Switch to the eighth saved server. (Slack)
         SwitchServer8,
-        /// Switch to the ninth saved server. (Slack)
         SwitchServer9,
         /// Switch to the saved server above the current one, wrapping
         /// around. (MM desktop)
@@ -201,23 +192,15 @@ gpui_kit::actions!(
 gpui_kit::actions!(
     matty,
     [
-        /// Switch to the first team on the rail. (MM)
+        /// Switch to the nth team on the rail, 1 to 9. (MM)
         SwitchTeam1,
-        /// Switch to the second team on the rail. (MM)
         SwitchTeam2,
-        /// Switch to the third team on the rail. (MM)
         SwitchTeam3,
-        /// Switch to the fourth team on the rail. (MM)
         SwitchTeam4,
-        /// Switch to the fifth team on the rail. (MM)
         SwitchTeam5,
-        /// Switch to the sixth team on the rail. (MM)
         SwitchTeam6,
-        /// Switch to the seventh team on the rail. (MM)
         SwitchTeam7,
-        /// Switch to the eighth team on the rail. (MM)
         SwitchTeam8,
-        /// Switch to the ninth team on the rail. (MM)
         SwitchTeam9,
     ]
 );
@@ -477,18 +460,10 @@ impl Binding {
 /// platform (`⌘⇧I` on macOS, `Ctrl+Shift+I` elsewhere), or `None` when the
 /// keymap has no such row.
 pub fn shortcut_for(label: &str) -> Option<SharedString> {
-    let platform = Platform::current();
-    bindings()
-        .into_iter()
-        .find(|row| row.label == label)
-        .map(|row| row.keys(platform))
-        .filter(|keys| !browser_keeps(keys))
-        .map(|keys| format_shortcut(keys, platform.os()))
+    keys_for(label).map(|keys| format_shortcut(keys, Platform::current().os()))
 }
 
-/// The command palette's icon for the row labelled `label` (#2170), so
-/// rows of one group don't all share the group's; `None` keeps the
-/// group's.
+/// The command palette's icon for the row labelled `label` (#2170).
 pub fn palette_icon(label: &str) -> Option<LucideIcon> {
     // A table rather than a match: smaller in the web build.
     PALETTE_ICONS
@@ -519,7 +494,6 @@ const PALETTE_ICONS: &[(&str, LucideIcon)] = &[
     ("Unreads filter", LucideIcon::ListFilter),
     ("Channel info", LucideIcon::Info),
     ("Toggle right pane", LucideIcon::PanelRight),
-    ("Close right pane", LucideIcon::PanelRight),
     ("Expand right pane", LucideIcon::Maximize2),
     ("Recent mentions", LucideIcon::AtSign),
     ("All unreads", LucideIcon::Inbox),
@@ -553,7 +527,6 @@ const PALETTE_ICONS: &[(&str, LucideIcon)] = &[
     ("Go to my last message", LucideIcon::MessageSquareReply),
     ("Jump to new messages", LucideIcon::ArrowDownToLine),
     ("Focus composer", LucideIcon::SquarePen),
-    ("Mark channel read", LucideIcon::Check),
     ("Mark all read", LucideIcon::CheckCheck),
     ("Toggle sidebar", LucideIcon::PanelLeft),
     ("Focus mode", LucideIcon::Focus),
@@ -652,7 +625,6 @@ pub fn tooltip_text(label: &str, binding: &str) -> SharedString {
     }
 }
 
-/// Key contexts set by views.
 /// Single keys on a selected message (Shift+Tab from the composer, then
 /// Up and Down), for the shortcut sheet (#213). The channel and the thread
 /// pane handle them in their `selection_key`.
@@ -1381,46 +1353,30 @@ mod tests {
     }
 
     #[test]
-    fn server_switches_take_their_place_and_no_other_shortcut() {
+    fn server_and_team_switches_take_their_place_and_no_other_shortcut() {
         for platform in [Platform::MacOs, Platform::Other] {
             let taken: Vec<_> = bindings()
                 .into_iter()
-                .filter(|row| row.context == Some(MAIN_WINDOW))
                 .map(|row| row.keys(platform))
                 .collect();
-            for n in 1..=9 {
-                let keys = match platform {
-                    Platform::MacOs => format!("cmd-{n}"),
-                    Platform::Other => format!("ctrl-{n}"),
-                };
-                assert!(!taken.contains(&keys.as_str()), "{keys} is taken");
-            }
+            let modifiers = match platform {
+                Platform::MacOs => ["cmd", "cmd-alt"],
+                Platform::Other => ["ctrl", "ctrl-alt"],
+            };
             assert_eq!(server_bindings(platform).len(), 9);
-        }
-    }
-
-    #[test]
-    fn team_switches_take_their_place_and_no_other_shortcut() {
-        for platform in [Platform::MacOs, Platform::Other] {
-            let taken: Vec<_> = bindings()
-                .into_iter()
-                .map(|row| row.keys(platform))
-                .collect();
-            for n in 1..=9 {
-                let keys = match platform {
-                    Platform::MacOs => format!("cmd-alt-{n}"),
-                    Platform::Other => format!("ctrl-alt-{n}"),
-                };
-                assert!(!taken.iter().any(|taken| *taken == keys), "{keys} is taken");
-            }
             assert_eq!(team_bindings(platform).len(), 9);
+            for modifier in modifiers {
+                for n in 1..=9 {
+                    let keys = format!("{modifier}-{n}");
+                    assert!(!taken.contains(&keys.as_str()), "{keys} is taken");
+                }
+            }
         }
     }
 
     /// Shift with a symbol key is bound the way each platform reports it.
     #[test]
     fn a_shifted_symbol_is_bound_as_every_platform_reports_it() {
-        use super::spellings;
         assert_eq!(
             spellings("cmd-shift-."),
             ["cmd-shift-.", "cmd->", "cmd-shift->"]
@@ -1457,7 +1413,6 @@ mod tests {
     /// field needs: one with Cmd, Ctrl or Alt, or a function key.
     #[test]
     fn a_window_row_matches_at_any_depth_and_never_takes_a_typing_key() {
-        use super::{MAIN_WINDOW, anywhere, bindings};
         use gpui_kit::{KeyBindingContextPredicate, KeyContext};
         let stack = |names: &[&str]| -> Vec<KeyContext> {
             names

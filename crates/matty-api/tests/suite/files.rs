@@ -34,8 +34,7 @@ async fn upload_reports_rising_progress_to_the_total() {
         .once(move |request: &Request| {
             *seen.lock().unwrap() = request.body.clone();
             made(json!({
-                "file_infos": [{ "id": "f1", "name": "photo.png", "size": 5_000_000 }],
-                "client_ids": ["local-1"]
+                "file_infos": [{ "id": "f1", "name": "photo.png", "size": 5_000_000 }]
             }))
         })
         .await;
@@ -51,7 +50,6 @@ async fn upload_reports_rising_progress_to_the_total() {
         .await
         .unwrap();
     assert_eq!(uploaded.file_infos[0].id, "f1");
-    assert_eq!(uploaded.client_ids, ["local-1"]);
 
     let reports = reports.lock().unwrap();
     assert!(reports.len() > 2, "{} reports", reports.len());
@@ -159,12 +157,6 @@ async fn downloads_return_bytes_and_content_type() {
                 .set_body_bytes(b"proxied".to_vec()),
         )
         .await;
-    on(&server, "GET", "files/f1/info")
-        .answer(json!({
-            "id": "f1", "name": "report.pdf", "extension": "pdf", "size": 1234,
-            "mime_type": "application/pdf", "has_preview_image": false
-        }))
-        .await;
     on(&server, "GET", "files/f1/link")
         .and(header("authorization", "Bearer t"))
         .answer(json!({ "link": "https://chat.example.com/files/f1/public?h=x" }))
@@ -216,8 +208,6 @@ async fn downloads_return_bytes_and_content_type() {
         "image/png",
         b"proxied",
     );
-    let info = client.file_info("f1").await.unwrap();
-    assert_eq!((info.name.as_str(), info.size), ("report.pdf", 1234));
     assert!(client.file_link("f1").await.unwrap().ends_with("?h=x"));
 }
 

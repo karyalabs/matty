@@ -7,6 +7,7 @@ use matty_sync::ChangeSet;
 
 use super::MainWindow;
 use crate::live::tests::{change, channel, section, written};
+use crate::settings::{SavedAccount, Settings};
 
 /// A main window over an account's cache with team t1's `town`, read, and
 /// `general`, unread, and the queue it reads sync's change sets from, which
@@ -34,16 +35,40 @@ pub(super) fn launch_with_engine(
     async_channel::Receiver<ChangeSet>,
     &mut VisualTestContext,
 ) {
-    cx.update(crate::test_support::init);
-    let (view, cx) = cx.add_window_view(MainWindow::new);
-    let dir = tempfile::tempdir().unwrap();
-    let account = crate::settings::SavedAccount {
+    let rows = vec![channel("town", "O", 0, 0), channel("general", "O", 1, 0)];
+    let first = [
+        change::unreads(&["t1"]),
+        change::sidebar("t1", [section("c1", rows)]),
+    ];
+    launch_over(None, &first, cx)
+}
+
+pub(super) fn account() -> SavedAccount {
+    SavedAccount {
         server: "http://localhost".into(),
         user_id: "me".into(),
         username: "me".into(),
         display_name: "Me".into(),
         ..Default::default()
-    };
+    }
+}
+
+/// [`launch_with_engine`] with `settings`, and `first` as what sync first
+/// sends.
+pub(super) fn launch_over<'a>(
+    settings: Option<Settings>,
+    first: &[ChangeSet],
+    cx: &'a mut TestAppContext,
+) -> (
+    Entity<MainWindow>,
+    async_channel::Sender<ChangeSet>,
+    async_channel::Receiver<ChangeSet>,
+    &'a mut VisualTestContext,
+) {
+    cx.update(crate::test_support::init);
+    let (view, cx) = cx.add_window_view(MainWindow::new);
+    let dir = tempfile::tempdir().unwrap();
+    let account = account();
     let (sender, changes) = async_channel::unbounded();
     let path = dir.path().join("account.sqlite");
     {
@@ -52,22 +77,18 @@ pub(super) fn launch_with_engine(
     }
     let mut published = None;
     view.update_in(cx, |this, window, cx| {
+        if let Some(settings) = settings {
+            // Once the window is up: it would look for a session otherwise.
+            this.settings
+                .update(cx, |store, cx| store.update(cx, |s| *s = settings));
+        }
         // Past sign-in, so the channel and its composer are on screen.
         this.login = None;
         let (live, engine) = crate::live::Live::start(path, &account).unwrap();
         published = Some(engine);
         this.run_live(&account, Ok((live, changes)), window, cx);
-        for change in [
-            change::unreads(&["t1"]),
-            change::sidebar(
-                "t1",
-                [section(
-                    "c1",
-                    vec![channel("town", "O", 0, 0), channel("general", "O", 1, 0)],
-                )],
-            ),
-        ] {
-            this.apply(&change, window, cx);
+        for change in first {
+            this.apply(change, window, cx);
         }
     });
     // The engine may still be opening the file; let the folder outlive it.

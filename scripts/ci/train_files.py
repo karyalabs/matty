@@ -122,7 +122,7 @@ def pin(read, version, checksum, date):
 
 
 def matty(read, version, notes, date):
-    # The same rule as release-only, so a new crate needs no edit here. GPUI's
+    # Every workspace crate, so a new crate needs no edit here. GPUI's
     # path dependencies have no source either, and keep their own versions.
     crates = {
         package["name"] for package in tomllib.loads(read("Cargo.lock"))["package"]

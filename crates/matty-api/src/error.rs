@@ -56,7 +56,7 @@ pub enum ApiError {
     Io(String),
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct ErrorBody {
     id: Option<String>,
     message: Option<String>,
@@ -70,24 +70,17 @@ impl ApiError {
         header_request_id: Option<String>,
         body: &[u8],
     ) -> Self {
-        match serde_json::from_slice::<ErrorBody>(body) {
-            Ok(parsed) => ApiError::Server {
-                status: status.as_u16(),
-                id: parsed.id.unwrap_or_default(),
-                message: parsed
-                    .message
-                    .unwrap_or_else(|| status.canonical_reason().unwrap_or("error").to_string()),
-                request_id: parsed
-                    .request_id
-                    .filter(|id| !id.is_empty())
-                    .or(header_request_id),
-            },
-            Err(_) => ApiError::Server {
-                status: status.as_u16(),
-                id: String::new(),
-                message: status.canonical_reason().unwrap_or("error").to_string(),
-                request_id: header_request_id,
-            },
+        let parsed: ErrorBody = serde_json::from_slice(body).unwrap_or_default();
+        ApiError::Server {
+            status: status.as_u16(),
+            id: parsed.id.unwrap_or_default(),
+            message: parsed
+                .message
+                .unwrap_or_else(|| status.canonical_reason().unwrap_or("error").to_string()),
+            request_id: parsed
+                .request_id
+                .filter(|id| !id.is_empty())
+                .or(header_request_id),
         }
     }
 

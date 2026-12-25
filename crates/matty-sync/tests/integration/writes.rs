@@ -57,11 +57,9 @@ async fn a_post_is_sent_edited_and_deleted() {
                 .any(|p| p.id == sent.id && p.message == "writes: edited")
         })
         .await;
-    let client = world.other.client.clone();
-    eventually("the edit on the server", || {
-        let client = client.clone();
-        let id = sent.id.clone();
-        async move { client.get_post(&id).await.unwrap().message == "writes: edited" }
+    let client = &world.other.client;
+    eventually("the edit on the server", || async {
+        client.get_post(&sent.id).await.unwrap().message == "writes: edited"
     })
     .await;
 
@@ -73,10 +71,8 @@ async fn a_post_is_sent_edited_and_deleted() {
             posts.iter().all(|p| p.id != sent.id || p.delete_at > 0)
         })
         .await;
-    eventually("the delete on the server", || {
-        let client = client.clone();
-        let id = sent.id.clone();
-        async move { client.get_post(&id).await.is_err() }
+    eventually("the delete on the server", || async {
+        client.get_post(&sent.id).await.is_err()
     })
     .await;
 }
@@ -111,10 +107,9 @@ async fn a_reaction_toggles_on_and_off() {
                     .any(|p| p.id == post.id && mine(&p.metadata.reactions) == on)
             })
             .await;
-        eventually("the reaction on the server", || {
-            let client = world.other.client.clone();
-            let id = post.id.clone();
-            async move { mine(&client.get_post(&id).await.unwrap().metadata.reactions) == on }
+        eventually("the reaction on the server", || async {
+            let on_server = world.other.client.get_post(&post.id).await.unwrap();
+            mine(&on_server.metadata.reactions) == on
         })
         .await;
     }
@@ -133,14 +128,11 @@ async fn viewing_reads_and_marking_unread_unreads() {
         .sidebar(&channel_id, |c| c.unreads.messages == 2)
         .await;
 
-    let unread_on_server = || {
-        let client = world.me.client.clone();
-        let channel_id = channel_id.clone();
-        async move {
-            let member = client.my_channel_member(&channel_id).await.unwrap();
-            let channel = client.channel(&channel_id).await.unwrap();
-            channel.total_msg_count - member.msg_count
-        }
+    let unread_on_server = || async {
+        let client = &world.me.client;
+        let member = client.my_channel_member(&channel_id).await.unwrap();
+        let channel = client.channel(&channel_id).await.unwrap();
+        channel.total_msg_count - member.msg_count
     };
 
     engine.send(Command::ViewChannel {
@@ -150,9 +142,8 @@ async fn viewing_reads_and_marking_unread_unreads() {
     engine
         .sidebar(&channel_id, |c| c.unreads.messages == 0)
         .await;
-    eventually("the channel read on the server", || {
-        let unread = unread_on_server();
-        async move { unread.await == 0 }
+    eventually("the channel read on the server", || async {
+        unread_on_server().await == 0
     })
     .await;
 
@@ -162,9 +153,8 @@ async fn viewing_reads_and_marking_unread_unreads() {
     engine
         .sidebar(&channel_id, |c| c.unreads.messages == 2)
         .await;
-    eventually("the channel unread on the server", || {
-        let unread = unread_on_server();
-        async move { unread.await == 2 }
+    eventually("the channel unread on the server", || async {
+        unread_on_server().await == 2
     })
     .await;
 
@@ -183,9 +173,8 @@ async fn viewing_reads_and_marking_unread_unreads() {
     engine
         .sidebar(&channel_id, |c| c.unreads.messages == 1)
         .await;
-    eventually("the newest message unread on the server", || {
-        let unread = unread_on_server();
-        async move { unread.await == 1 }
+    eventually("the newest message unread on the server", || async {
+        unread_on_server().await == 1
     })
     .await;
 }
@@ -197,18 +186,12 @@ async fn drafts_sync_when_the_server_allows_them() {
     };
     let engine = Engine::start(&world.me).await;
     let synced = world.me.client.capabilities().await.unwrap().synced_drafts;
-    let has_draft = |message: &'static str| {
-        let client = world.me.client.clone();
-        let (me, team_id) = (world.me.id.clone(), world.team_id.clone());
-        let channel_id = world.channel.id.clone();
-        async move {
-            client
-                .drafts(&me, &team_id)
-                .await
-                .unwrap()
-                .iter()
-                .any(|d| d.channel_id == channel_id && d.message == message)
-        }
+    let has_draft = || async {
+        let drafts = world.me.client.drafts(&world.me.id, &world.team_id).await;
+        drafts
+            .unwrap()
+            .iter()
+            .any(|d| d.channel_id == world.channel.id && d.message == "writes: a draft")
     };
     for message in ["writes: a draft", ""] {
         engine.send(Command::SaveDraft {
@@ -225,9 +208,8 @@ async fn drafts_sync_when_the_server_allows_them() {
             })
             .await;
         if synced {
-            eventually("the draft on the server", || {
-                let saved = has_draft("writes: a draft");
-                async move { saved.await == !message.is_empty() }
+            eventually("the draft on the server", || async {
+                has_draft().await == !message.is_empty()
             })
             .await;
         }
@@ -245,10 +227,9 @@ async fn status_and_typing_reach_other_users() {
             status: status.into(),
             dnd_end_time: None,
         });
-        eventually("the status on the server", || {
-            let client = world.other.client.clone();
-            let me = world.me.id.clone();
-            async move { client.statuses(&[me]).await.unwrap()[0].status == status }
+        eventually("the status on the server", || async {
+            let me = std::slice::from_ref(&world.me.id);
+            world.other.client.statuses(me).await.unwrap()[0].status == status
         })
         .await;
     }

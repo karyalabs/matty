@@ -1,12 +1,19 @@
 //! Files: uploads ahead of the post that carries them, and thumbnails.
 
 use crate::common::{
-    self, connect, connected, made, next, on, refused, request, server, server_slow_account,
-    spawned, wait_for,
+    self, connect, connected, made, on, refused, request, server, server_slow_account, spawned,
+    times_asked, wait_for,
 };
-use matty_sync::{ChangeSet, Command, ImageSize, Picture, UploadState};
+use matty_sync::{ChangeSet, Command, ImageSize, Picture, SyncHandle, UploadState};
 use serde_json::json;
 use wiremock::ResponseTemplate;
+
+/// An engine that keeps its database and media in `dir`.
+fn kept(dir: &std::path::Path) -> (SyncHandle, async_channel::Receiver<ChangeSet>) {
+    let sync = matty_sync::spawn_at(dir.join("db.sqlite"), Some(dir.join("media"))).unwrap();
+    let changes = sync.subscribe();
+    (sync, changes)
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upload_reports_progress_then_its_file_id() {
@@ -31,36 +38,14 @@ async fn an_upload_reports_progress_then_its_file_id() {
         file_name: "notes.txt".into(),
         bytes: vec![b'x'; 200_000],
     });
-    let ChangeSet::Upload { state, .. } = next(&changes, |c| {
-        matches!(
-            c,
-            ChangeSet::Upload {
-                state: UploadState::Sending(_),
-                ..
-            }
-        )
-    })
-    .await
-    else {
-        unreachable!()
-    };
-    let UploadState::Sending(fraction) = state else {
-        unreachable!()
-    };
+    let fraction = wait_for!(
+        changes, ChangeSet::Upload { state: UploadState::Sending(fraction), .. } => fraction
+    );
     assert!((0.0..1.0).contains(&fraction));
-    let ChangeSet::Upload { upload_id, state } = next(&changes, |c| {
-        matches!(
-            c,
-            ChangeSet::Upload {
-                state: UploadState::Done { .. },
-                ..
-            }
-        )
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let (upload_id, state) = wait_for!(
+        changes, ChangeSet::Upload { upload_id, state: state @ UploadState::Done { .. } }
+            => (upload_id, state)
+    );
     assert_eq!(upload_id, "u1");
     assert_eq!(
         state,
@@ -95,9 +80,7 @@ async fn a_thumbnail_comes_from_the_server_once_then_the_cache() {
         )
         .await;
     let dir = tempfile::tempdir().unwrap();
-    let sync =
-        matty_sync::spawn_at(dir.path().join("db.sqlite"), Some(dir.path().join("media"))).unwrap();
-    let changes = sync.subscribe();
+    let (sync, changes) = kept(dir.path());
     sync.send(connect(&server));
     wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
 
@@ -117,12 +100,7 @@ async fn a_thumbnail_comes_from_the_server_once_then_the_cache() {
         );
         assert_eq!(size, ImageSize::Thumbnail);
     }
-    let fetched = common::requested(&server)
-        .await
-        .into_iter()
-        .filter(|path| path.ends_with("/thumbnail"))
-        .count();
-    assert_eq!(fetched, 1);
+    assert_eq!(times_asked(&server, "/thumbnail").await, 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -154,19 +132,11 @@ async fn a_download_lands_in_the_folder_with_the_servers_bytes() {
             total: Some(14)
         }
     );
-    let ChangeSet::Download { state, .. } = next(&changes, |c| {
-        matches!(
-            c,
-            ChangeSet::Download {
-                state: DownloadState::Done(_) | DownloadState::Failed(_),
-                ..
-            }
-        )
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let state = wait_for!(
+        changes,
+        ChangeSet::Download { state: state @ (DownloadState::Done(_) | DownloadState::Failed(_)), .. }
+            => state
+    );
     let saved = folder.path().join("notes (1).pdf");
     assert_eq!(state, DownloadState::Done(saved.clone()));
     assert_eq!(std::fs::read(saved).unwrap(), b"%PDF-1.7 notes");
@@ -227,9 +197,7 @@ async fn an_outside_image_is_fetched_directly_once_then_cached() {
         )
         .await;
     let dir = tempfile::tempdir().unwrap();
-    let sync =
-        matty_sync::spawn_at(dir.path().join("db.sqlite"), Some(dir.path().join("media"))).unwrap();
-    let changes = sync.subscribe();
+    let (sync, changes) = kept(dir.path());
     sync.send(connect(&server));
     wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
 
@@ -273,9 +241,7 @@ async fn with_the_image_proxy_on_an_outside_image_comes_through_the_server() {
         )
         .await;
     let dir = tempfile::tempdir().unwrap();
-    let sync =
-        matty_sync::spawn_at(dir.path().join("db.sqlite"), Some(dir.path().join("media"))).unwrap();
-    let changes = sync.subscribe();
+    let (sync, changes) = kept(dir.path());
     sync.send(connect(&server));
     wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
 
@@ -302,15 +268,6 @@ async fn a_profile_picture_is_fetched_once_per_version_and_kept() {
         .answer(ResponseTemplate::new(404))
         .await;
     let dir = tempfile::tempdir().unwrap();
-    let media = dir.path().join("media");
-    let connect = |sync: &matty_sync::SyncHandle| sync.send(connect(&server));
-    let fetches = || async {
-        common::requested(&server)
-            .await
-            .iter()
-            .filter(|path| path.ends_with("/u2/image"))
-            .count()
-    };
     let avatar = |user_id: &str, version| Command::LoadPicture {
         picture: Picture::Avatar,
         id: user_id.into(),
@@ -318,9 +275,8 @@ async fn a_profile_picture_is_fetched_once_per_version_and_kept() {
     };
 
     {
-        let sync = matty_sync::spawn_at(dir.path().join("db.sqlite"), Some(media.clone())).unwrap();
-        let changes = sync.subscribe();
-        connect(&sync);
+        let (sync, changes) = kept(dir.path());
+        sync.send(connect(&server));
         wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
         for _ in 0..2 {
             sync.send(avatar("u2", 10));
@@ -332,11 +288,15 @@ async fn a_profile_picture_is_fetched_once_per_version_and_kept() {
                 (&b"\x89PNGface"[..], "image/png")
             );
         }
-        assert_eq!(fetches().await, 1, "the second ask came from the cache");
+        assert_eq!(
+            times_asked(&server, "/u2/image").await,
+            1,
+            "the second ask came from the cache"
+        );
         // A new picture time is a new picture.
         sync.send(avatar("u2", 20));
         assert_eq!(answer(&changes).await.1, 20);
-        assert_eq!(fetches().await, 2);
+        assert_eq!(times_asked(&server, "/u2/image").await, 2);
         // No picture: an empty answer, so the app keeps the initials.
         sync.send(avatar("gone", 1));
         let (user_id, _, image) = answer(&changes).await;
@@ -344,15 +304,14 @@ async fn a_profile_picture_is_fetched_once_per_version_and_kept() {
     }
 
     // Offline, with no session at all, the kept picture still shows.
-    let sync = matty_sync::spawn_at(dir.path().join("db.sqlite"), Some(media)).unwrap();
-    let changes = sync.subscribe();
+    let (sync, changes) = kept(dir.path());
     sync.send(avatar("u2", 20));
     let (_, version, image) = answer(&changes).await;
     assert_eq!(version, 20);
     assert!(image.is_some());
     sync.send(avatar("u3", 1));
     assert_eq!(answer(&changes).await.2, None);
-    assert_eq!(fetches().await, 2);
+    assert_eq!(times_asked(&server, "/u2/image").await, 2);
 }
 
 type Answer = (String, i64, Option<(std::sync::Arc<[u8]>, String)>);
@@ -382,17 +341,6 @@ async fn emoji_images_and_team_icons_are_fetched_once_per_version_and_kept() {
             .await;
     }
     let dir = tempfile::tempdir().unwrap();
-    let media = dir.path().join("media");
-    let fetches = |suffix: &'static str| {
-        let server = &server;
-        async move {
-            common::requested(server)
-                .await
-                .iter()
-                .filter(|path| path.ends_with(suffix))
-                .count()
-        }
-    };
     let load = |picture, id: &str, version| Command::LoadPicture {
         picture,
         id: id.into(),
@@ -400,8 +348,7 @@ async fn emoji_images_and_team_icons_are_fetched_once_per_version_and_kept() {
     };
 
     {
-        let sync = matty_sync::spawn_at(dir.path().join("db.sqlite"), Some(media.clone())).unwrap();
-        let changes = sync.subscribe();
+        let (sync, changes) = kept(dir.path());
         sync.send(connect(&server));
         // The emoji list reaches the app, so it can map names to ids.
         let emoji = wait_for!(changes, ChangeSet::CustomEmoji(emoji) if !emoji.is_empty() => emoji);
@@ -422,7 +369,7 @@ async fn emoji_images_and_team_icons_are_fetched_once_per_version_and_kept() {
             );
         }
         assert_eq!(
-            fetches("/emoji/e1/image").await,
+            times_asked(&server, "/emoji/e1/image").await,
             1,
             "the second ask came from the cache"
         );
@@ -433,26 +380,25 @@ async fn emoji_images_and_team_icons_are_fetched_once_per_version_and_kept() {
             assert_eq!((id.as_str(), version), ("t1", 30));
             assert_eq!(&*image.unwrap().0, &b"\x89PNGteam"[..]);
         }
-        assert_eq!(fetches("/teams/t1/image").await, 1);
+        assert_eq!(times_asked(&server, "/teams/t1/image").await, 1);
         // A new icon time is a new icon.
         sync.send(load(Picture::TeamIcon, "t1", Some(40)));
         assert_eq!(answer(&changes).await.1, 40);
-        assert_eq!(fetches("/teams/t1/image").await, 2);
+        assert_eq!(times_asked(&server, "/teams/t1/image").await, 2);
         // A team that never set an icon asks the server nothing.
         sync.send(load(Picture::TeamIcon, "t2", Some(0)));
         assert_eq!(answer(&changes).await, ("t2".into(), 0, None));
-        assert_eq!(fetches("/teams/t2/image").await, 0);
+        assert_eq!(times_asked(&server, "/teams/t2/image").await, 0);
     }
 
     // Offline, the kept pictures still show without a request.
-    let sync = matty_sync::spawn_at(dir.path().join("db.sqlite"), Some(media)).unwrap();
-    let changes = sync.subscribe();
+    let (sync, changes) = kept(dir.path());
     sync.send(load(Picture::Emoji, "e1", None));
     assert!(answer(&changes).await.2.is_some());
     sync.send(load(Picture::TeamIcon, "t1", Some(40)));
     assert!(answer(&changes).await.2.is_some());
-    assert_eq!(fetches("/emoji/e1/image").await, 1);
-    assert_eq!(fetches("/teams/t1/image").await, 2);
+    assert_eq!(times_asked(&server, "/emoji/e1/image").await, 1);
+    assert_eq!(times_asked(&server, "/teams/t1/image").await, 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]

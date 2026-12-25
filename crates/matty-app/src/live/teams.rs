@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
-use matty_sync::{ChangeSet, Command, CommandError, SidebarSection};
+use matty_sync::{ChangeSet, Command, SidebarSection};
 
 use super::{Live, Update};
 use crate::sidebar::ChannelRow;
@@ -35,15 +35,9 @@ impl Live {
             ChangeSet::TeamJoined { team_id } => {
                 update.team_joined = Some(team_id.clone().into());
             }
-            ChangeSet::Failed(
-                CommandError::Server {
-                    action: "browse teams",
-                    ..
-                }
-                | CommandError::Offline {
-                    action: "browse teams",
-                },
-            ) => update.joinable = Some(JoinableTeams::Unavailable),
+            ChangeSet::Failed(failure) if failure.action() == Some("browse teams") => {
+                update.joinable = Some(JoinableTeams::Unavailable)
+            }
             _ => return false,
         }
         true
@@ -178,18 +172,19 @@ impl Live {
                 } else {
                     team.wide_mentions
                 };
-                let rail = crate::teams::Team::new(team.id.clone(), team.display_name.clone())
-                    .icon(team.icon)
-                    .mentions(usize::try_from(team.mentions - wide).unwrap_or_default())
-                    .manage(self.may_manage_team(&team.id))
-                    .integrations(self.may_manage_integrations(&team.id))
-                    .rights(self.team_rights(&team.id))
-                    .console(self.system_console())
-                    .primary(
-                        self.primary_team
-                            .as_deref()
-                            .map(|primary| primary == team.name),
-                    );
+                let rail = crate::teams::Team {
+                    manage: self.may_manage_team(&team.id),
+                    integrations: self.may_manage_integrations(&team.id),
+                    rights: self.team_rights(&team.id),
+                    console: self.system_console(),
+                    primary: self
+                        .primary_team
+                        .as_deref()
+                        .map(|primary| primary == team.name),
+                    ..crate::teams::Team::new(team.id.clone(), team.display_name.clone())
+                        .icon(team.icon)
+                        .mentions(usize::try_from(team.mentions - wide).unwrap_or_default())
+                };
                 if team.has_unreads {
                     rail.unread()
                 } else {

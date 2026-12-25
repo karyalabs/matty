@@ -11,29 +11,12 @@ use matty_store::posts::{self, Window};
 use matty_store::sidebar::{self, UnreadMode};
 use matty_store::{LATEST_VERSION, Store, schema_version};
 
+use super::count;
+
 fn fixture(version: i64) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("fixtures/db")
         .join(format!("v{version}.sqlite"))
-}
-
-fn count(store: &Store, table: &str) -> i64 {
-    store
-        .conn()
-        .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-            row.get(0)
-        })
-        .unwrap()
-}
-
-#[test]
-fn there_is_a_fixture_for_every_version() {
-    for version in 1..=LATEST_VERSION {
-        assert!(
-            fixture(version).exists(),
-            "no fixture for schema version {version}: run scripts/make-db-fixture.sh"
-        );
-    }
 }
 
 #[test]
@@ -41,7 +24,8 @@ fn every_fixture_migrates_to_the_latest_version() {
     for version in 1..=LATEST_VERSION {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("account.sqlite");
-        std::fs::copy(fixture(version), &path).unwrap();
+        std::fs::copy(fixture(version), &path)
+            .unwrap_or_else(|_| panic!("no fixture v{version}: run scripts/make-db-fixture.sh"));
         {
             let raw = rusqlite::Connection::open(&path).unwrap();
             assert_eq!(schema_version(&raw).unwrap(), version, "fixture v{version}");
@@ -49,6 +33,7 @@ fn every_fixture_migrates_to_the_latest_version() {
 
         let store = Store::open(&path).unwrap();
         assert_eq!(schema_version(store.conn()).unwrap(), LATEST_VERSION);
+        let conn = store.conn();
         for (table, rows) in [
             ("teams", 1),
             ("users", 2),
@@ -63,11 +48,11 @@ fn every_fixture_migrates_to_the_latest_version() {
             ("drafts", 1),
             ("outbox", 1),
         ] {
-            assert_eq!(count(&store, table), rows, "{table} in fixture v{version}");
+            assert_eq!(count(conn, table), rows, "{table} in fixture v{version}");
         }
         // Tables added after this version start empty.
         let media = if version >= 2 { 1 } else { 0 };
-        assert_eq!(count(&store, "media"), media, "media in fixture v{version}");
+        assert_eq!(count(conn, "media"), media, "media in fixture v{version}");
         let bookmarks = if version >= 5 { 1 } else { 0 };
         assert_eq!(
             matty_store::bookmarks::for_channel(store.conn(), "town")
@@ -77,7 +62,6 @@ fn every_fixture_migrates_to_the_latest_version() {
             "bookmarks in fixture v{version}"
         );
 
-        let conn = store.conn();
         // Files attached offline are kept from v4; older rows have none.
         let queued = matty_store::outbox::get(conn, "pending1").unwrap().unwrap();
         let local: &[&str] = if version >= 4 {

@@ -123,9 +123,11 @@ pub(crate) fn preview_tool(previewing: bool) -> Tool {
 pub(crate) fn help_tool() -> Tool {
     Tool::in_menu(Section::Help, |_| {
         Some(
-            menu_commands::act("composer.help", t!("help-label"), |_, window, cx| {
-                window.dispatch_action(Box::new(crate::messaging_help::ShowMessagingHelp), cx)
-            })
+            menu_commands::dispatch(
+                "composer.help",
+                t!("help-label"),
+                crate::messaging_help::ShowMessagingHelp,
+            )
             .icon(LucideIcon::CircleQuestionMark),
         )
     })
@@ -847,13 +849,14 @@ mod tests {
     use super::{Spacing, fitting};
     use gpui_kit::px;
 
+    const SPACING: Spacing = Spacing {
+        tool: px(28.),
+        gap: px(2.),
+        divider: px(5.),
+    };
+
     #[test]
     fn the_bar_folds_its_highest_ranks_first_and_keeps_their_order() {
-        let spacing = Spacing {
-            tool: px(28.),
-            gap: px(2.),
-            divider: px(5.),
-        };
         // Two groups: (0, 1) and (4, 2, 3) by rank.
         let tools = [
             (0, Some(0)),
@@ -863,37 +866,32 @@ mod tests {
             (1, Some(3)),
         ];
         // 5 tools, 4 gaps, a divider and its gap: 140 + 8 + 5 + 2.
-        assert_eq!(fitting(&tools, px(155.), spacing), vec![true; 5]);
+        assert_eq!(fitting(&tools, px(155.), SPACING), vec![true; 5]);
         // Short of that, "More" and its divider take room too: rank 4
         // alone would leave 162 px, so ranks 3 and 4 fold.
         assert_eq!(
-            fitting(&tools, px(150.), spacing),
+            fitting(&tools, px(150.), SPACING),
             vec![true, true, false, true, false]
         );
         // Bold and italic, a divider, then "More": 84 + 5 + 6.
         assert_eq!(
-            fitting(&tools, px(95.), spacing),
+            fitting(&tools, px(95.), SPACING),
             vec![true, true, false, false, false]
         );
-        assert_eq!(fitting(&tools, px(20.), spacing), vec![false; 5]);
+        assert_eq!(fitting(&tools, px(20.), SPACING), vec![false; 5]);
     }
 
     #[test]
     fn a_tool_kept_in_more_never_takes_room_in_the_bar() {
-        let spacing = Spacing {
-            tool: px(28.),
-            gap: px(2.),
-            divider: px(5.),
-        };
         let tools = [(0, Some(0)), (0, None), (1, Some(1))];
         assert_eq!(
-            fitting(&tools, px(1000.), spacing),
+            fitting(&tools, px(1000.), SPACING),
             vec![true, false, true],
             "however wide the bar is"
         );
         // Two tools and "More", two dividers, four gaps: 84 + 10 + 8. One
         // pixel less and the higher rank joins the hidden one.
-        assert_eq!(fitting(&tools, px(102.), spacing), vec![true, false, true]);
-        assert_eq!(fitting(&tools, px(101.), spacing), vec![true, false, false]);
+        assert_eq!(fitting(&tools, px(102.), SPACING), vec![true, false, true]);
+        assert_eq!(fitting(&tools, px(101.), SPACING), vec![true, false, false]);
     }
 }

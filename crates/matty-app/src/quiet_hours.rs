@@ -88,19 +88,17 @@ impl QuietHours {
     /// How many minutes after `minute` on `day` it stops holding, looked
     /// for over the next week; `None` when it doesn't hold then, or never
     /// stops.
-    pub fn ends_in(self, minute: u16, day: Weekday) -> Option<u32> {
+    pub fn ends_in(self, minute: u16, mut day: Weekday) -> Option<u32> {
         if !self.holds(minute, day) {
             return None;
         }
-        let mut at = u32::from(minute);
-        let mut day = day;
+        let mut at = minute;
         for elapsed in 1..=7 * 24 * 60 {
             at += 1;
             if at >= 24 * 60 {
                 at -= 24 * 60;
                 day = day.next();
             }
-            let at = u16::try_from(at).unwrap_or_default();
             if !self.holds(at, day) {
                 return Some(elapsed);
             }
@@ -111,8 +109,7 @@ impl QuietHours {
     /// When quiet hours started now end, as a Unix time in seconds.
     pub fn end_now(self) -> Option<i64> {
         let now = crate::clock::now();
-        let minute =
-            u16::try_from(i32::from(now.hour()) * 60 + i32::from(now.minute())).unwrap_or_default();
+        let minute = now.hour() as u16 * 60 + now.minute() as u16;
         let minutes = self.ends_in(minute, now.weekday())?;
         Some(now.timestamp().as_second() - i64::from(now.second()) + i64::from(minutes) * 60)
     }
@@ -120,8 +117,7 @@ impl QuietHours {
     /// Whether notifications pause now, on the user's clock.
     pub fn holds_now(self) -> bool {
         let now = crate::clock::now();
-        let minute =
-            u16::try_from(i32::from(now.hour()) * 60 + i32::from(now.minute())).unwrap_or_default();
+        let minute = now.hour() as u16 * 60 + now.minute() as u16;
         self.holds(minute, now.weekday())
     }
 }

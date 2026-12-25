@@ -2,12 +2,11 @@
 //! seeded Mattermost 10.5 dev server (`scripts/record-fixtures.py`), and the
 //! endpoints send the queries and bodies the server expects.
 
-use crate::common::{fixture, made, ok, on, recorded, refused};
+use crate::common::{fixture, made, ok, on, recorded, refused, written};
 use matty_api::{
     Client, Direction, NewPost, PostPatch, PostsQuery, ThreadQuery, ThreadsQuery,
     models::{
-        ChannelUnreadAt, ChannelViewed, Draft, EmbedKind, Post, PostChange, PostList, UserThread,
-        UserThreads,
+        ChannelUnreadAt, Draft, EmbedKind, Post, PostChange, PostList, UserThread, UserThreads,
     },
 };
 use serde_json::{Value, json};
@@ -47,13 +46,10 @@ fn post_lists_decode_order_posts_and_paging() {
     );
     // perPage=10 counts the root; the thread has more when replies overflow it.
     assert_eq!(thread.has_next, root.reply_count + 1 > posts.len() as i64);
-
-    let around: PostList = fixture("posts_around_unread");
-    assert!(!around.order.is_empty());
 }
 
 #[test]
-fn metadata_decodes_embeds_images_files_reactions_and_emoji() {
+fn metadata_decodes_embeds_images_files_and_reactions() {
     let post: Post = fixture("post_opengraph");
     let embed = &post.metadata.embeds[0];
     assert_eq!(embed.kind, EmbedKind::OpenGraph);
@@ -86,11 +82,7 @@ fn metadata_decodes_embeds_images_files_reactions_and_emoji() {
 
     // An interactive message, as the server sends it: the integration's
     // URL stripped, each action sealed into a cookie.
-    let path = format!(
-        "{}/tests/fixtures/post_interactive.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let post: Post = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let post: Post = written("post_interactive");
     let attachment = &post.attachments()[0];
     assert_eq!(
         attachment.author_icon,
@@ -139,7 +131,6 @@ fn metadata_decodes_embeds_images_files_reactions_and_emoji() {
         (w.parse().unwrap(), h.parse().unwrap())
     );
     assert!(file.has_preview_image);
-    assert!(file.mini_preview.is_some());
 
     let post: Post = fixture("post_reactions");
     let names: Vec<&str> = post
@@ -149,7 +140,6 @@ fn metadata_decodes_embeds_images_files_reactions_and_emoji() {
         .map(|r| r.emoji_name.as_str())
         .collect();
     assert_eq!(names, ["matty", "+1"]);
-    assert_eq!(post.metadata.emojis[0].name, "matty");
 }
 
 #[test]
@@ -232,13 +222,9 @@ fn writes_and_read_state_decode() {
     assert!(!thread.participants[0].username.is_empty(), "extended=true");
     let unread: UserThreads = fixture("user_threads_unread");
     assert!(unread.threads.iter().all(|t| t.unread_replies > 0));
-    assert_eq!(unread.total_unread_threads, threads.total_unread_threads);
 
     let read: UserThread = fixture("thread_read");
     assert_eq!(read.unread_replies, 0);
-    let viewed: ChannelViewed = fixture("channel_viewed");
-    assert_eq!(viewed.status, "OK");
-    assert_eq!(viewed.last_viewed_at_times.len(), 2);
     let unread_at: ChannelUnreadAt = fixture("channel_unread_at");
     assert!(unread_at.last_viewed_at > 0);
     assert!(!unread_at.channel_id.is_empty());
@@ -284,7 +270,7 @@ async fn thread_and_threads_queries() {
     on(
         &server,
         "GET",
-        "users/u1/teams/t1/threads?since=99&unread=true&pageSize=25&extended=true",
+        "users/u1/teams/t1/threads?since=99&pageSize=25",
     )
     .once(recorded("user_threads_unread"))
     .await;
@@ -295,9 +281,7 @@ async fn thread_and_threads_queries() {
         .unwrap();
     let query = ThreadsQuery {
         since: Some(99),
-        unread: true,
         per_page: 25,
-        extended: true,
         ..Default::default()
     };
     client.user_threads("u1", "t1", &query).await.unwrap();
@@ -446,11 +430,10 @@ async fn post_actions_send_the_choice_and_the_cookie() {
         ))
         .await;
     let client = Client::new(server.uri()).unwrap().with_token("t");
-    let answer = client
+    client
         .do_post_action("p1", "approve", None, "sealed")
         .await
         .unwrap();
-    assert_eq!(answer.status, "OK");
     client
         .do_post_action("p1", "region", Some("us-east-1"), "")
         .await

@@ -146,19 +146,6 @@ impl Answer {
 impl Client {
     /// Trending GIFs for an empty `query`, else GIPHY's search for it,
     /// `limit` from `offset`, in `lang` (a two-letter code such as `en`).
-    pub async fn gifs(
-        &self,
-        key: &str,
-        query: &str,
-        offset: u32,
-        limit: u32,
-        lang: &str,
-    ) -> Result<GifPage> {
-        self.gifs_from(GIPHY_API, key, query, offset, limit, lang)
-            .await
-    }
-
-    /// [`Client::gifs`] from another address, for tests.
     pub async fn gifs_from(
         &self,
         api: &str,

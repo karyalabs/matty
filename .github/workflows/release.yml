@@ -33,8 +33,6 @@ name: Release
 # The Cloudflare deploy needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
 # in the `release` environment; without them it only writes a notice.
 on:
-  # Merging a release PR is the release: it bumps [workspace.package]
-  # version in Cargo.toml and adds the CHANGELOG.md entry.
   push:
     branches: [master]
     paths: [Cargo.toml]

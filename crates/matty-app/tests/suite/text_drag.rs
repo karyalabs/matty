@@ -2,11 +2,11 @@
 //! messages, with the pointer and through the events the platform sends.
 use gpui_kit::test::ElementSnapshot;
 use gpui_kit::{
-    Bounds, DraggedText, ExternalPaths, FileDropEvent, Modifiers, MouseButton, MouseDownEvent,
-    MouseUpEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px, size,
+    Bounds, DraggedText, ExternalPaths, FileDropEvent, Modifiers, MouseButton, Pixels, Point,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 
-use super::common::{self, Drive as _, primary};
+use super::common::{self, Drive as _};
 
 fn open(cx: &mut TestAppContext) -> VisualTestContext {
     let (_, mut cx) = common::active_view(cx, "1");
@@ -56,23 +56,12 @@ fn focus_composer(cx: &mut VisualTestContext) {
 }
 
 fn press(cx: &mut VisualTestContext, at: Point<Pixels>, click_count: usize) {
-    cx.simulate_event(MouseDownEvent {
-        position: at,
-        modifiers: Modifiers::none(),
-        button: MouseButton::Left,
-        click_count,
-        first_mouse: false,
-    });
+    common::press(cx, at, click_count);
     cx.settle();
 }
 
 fn release(cx: &mut VisualTestContext, at: Point<Pixels>, click_count: usize) {
-    cx.simulate_event(MouseUpEvent {
-        position: at,
-        modifiers: Modifiers::none(),
-        button: MouseButton::Left,
-        click_count,
-    });
+    common::release(cx, at, click_count);
     cx.settle();
 }
 
@@ -136,8 +125,8 @@ fn text_from_another_app_goes_in_where_it_is_dropped(cx: &mut TestAppContext) {
     // It is typed in, not sent.
     cx.simulate_input("and a half ");
     assert_eq!(draft(&mut cx), "zero and a half one two");
-    cx.simulate_keystrokes(&primary("z"));
-    cx.simulate_keystrokes(&primary("z"));
+    cx.simulate_keystrokes("secondary-z");
+    cx.simulate_keystrokes("secondary-z");
     cx.settle();
     assert_eq!(draft(&mut cx), "one two", "one step takes the drop back");
 }
@@ -180,22 +169,13 @@ fn files_are_still_uploaded(cx: &mut TestAppContext) {
     assert!(accepts(&mut cx, transcript));
     drop_at(&mut cx, transcript);
     assert_eq!(draft(&mut cx), "");
-    assert!(
-        cx.update(|window, _| {
-            gpui_kit::base::test_support::texts(window)
-                .iter()
-                .any(|text| text.text().contains("matty-text-drag-test"))
-                || {
-                    use gpui_kit::test::TestQueryExt as _;
-                    window.elements().iter().any(|element| {
-                        element
-                            .label()
-                            .is_some_and(|label| label.contains("matty-text-drag-test"))
-                    })
-                }
-        }),
-        "the file is in the tray"
-    );
+    let name = "matty-text-drag-test";
+    let painted = cx.update(|window, _| {
+        let texts = gpui_kit::base::test_support::texts(window);
+        texts.iter().any(|text| text.text().contains(name))
+    });
+    let labelled = cx.labels().iter().any(|label| label.contains(name));
+    assert!(painted || labelled, "the file is in the tray");
     std::fs::remove_file(path).ok();
 }
 
@@ -249,7 +229,7 @@ fn a_selection_of_messages_drags_as_it_copies(cx: &mut TestAppContext) {
     press(&mut cx, from, 1);
     drag_to(&mut cx, to);
     release(&mut cx, to, 1);
-    cx.simulate_keystrokes(&primary("c"));
+    cx.simulate_keystrokes("secondary-c");
     let copied = cx
         .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
         .unwrap();

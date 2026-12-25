@@ -113,7 +113,7 @@ impl MainWindow {
     }
 
     /// Whether the second pane shows and has focus.
-    pub(super) fn second_focused(&self) -> bool {
+    pub(crate) fn second_focused(&self) -> bool {
         self.shown_split().is_some() && self.split.focused == Pane::Second
     }
 
@@ -254,7 +254,6 @@ impl MainWindow {
         let server = self.split_server();
         let toasts = self.toasts.clone();
         let pane = cx.new(|cx| PopOutView::in_split(id, server, fork, toasts, window, cx));
-        pane.update(cx, |pane, cx| pane.set_split_controls(true, cx));
         self.channel
             .update(cx, |channel, cx| channel.set_split_controls(true, cx));
         self.split._pane_events = Some(cx.subscribe_in(&pane, window, Self::split_pane_event));
@@ -550,18 +549,20 @@ impl MainWindow {
                 channel: shown,
                 post,
             }) if *shown == channel => {
-                if let Some(post) = post.clone() {
-                    pane.update(cx, |pane, cx| pane.jump_to(post, cx));
-                }
+                pane.update(cx, |pane, cx| pane.jump_to(post.clone(), cx));
             }
             // Its channel's pinned list and info, not the main pane's.
             PaneEvent::Ask(Ask::Pinned(id)) if *id == channel => self.show_split_pinned(pane, cx),
-            PaneEvent::Ask(Ask::Info(id)) if *id == channel => self.show_split_info(pane, cx),
+            PaneEvent::Ask(Ask::Info(id)) if *id == channel => {
+                if let Some(view) = pane.read(cx).channel_view().cloned() {
+                    self.show_info_of(&view, cx);
+                }
+            }
             PaneEvent::Ask(Ask::Show { channel, post }) => {
                 // Elsewhere in Matty opens where the user is: this pane.
                 self.open_in_split(channel.clone(), window, cx);
-                if let (Some(post), Some(pane)) = (post.clone(), self.split.pane.clone()) {
-                    pane.update(cx, |pane, cx| pane.jump_to(post, cx));
+                if let Some(pane) = self.split.pane.clone() {
+                    pane.update(cx, |pane, cx| pane.jump_to(post.clone(), cx));
                 }
             }
             // A direct message asked for here opens here.
@@ -682,20 +683,6 @@ impl MainWindow {
             self.right_pane
                 .update(cx, |right, cx| right.set_loading(true, cx));
         }
-    }
-
-    fn show_split_info(&mut self, pane: &Entity<PopOutView>, cx: &mut Context<Self>) {
-        self.leave_thread();
-        self.info_from = pane.read(cx).channel_view().map(Entity::downgrade);
-        let info = pane
-            .read(cx)
-            .channel_view()
-            .and_then(|view| view.read(cx).model().cloned());
-        self.right_pane.update(cx, |right, cx| {
-            right.set_content(info.map(RightPaneContent::ChannelInfo), cx)
-        });
-        self.right_pane_open = true;
-        cx.notify();
     }
 
     /// Tells the main pane's channel view the width it is about to get, so
@@ -880,11 +867,6 @@ impl MainWindow {
     /// Whether the right pane's reply box shows its preview.
     pub(crate) fn reply_previewed_for_tests(&self, cx: &gpui_kit::App) -> bool {
         self.right_pane.read(cx).previewed_for_tests(cx)
-    }
-
-    /// Whether the second pane shows and has focus.
-    pub(crate) fn second_focused_for_tests(&self) -> bool {
-        self.second_focused()
     }
 
     /// Whether the main window's toast area holds a toast.

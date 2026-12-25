@@ -2,7 +2,6 @@
 //! code font, listing this machine's families (only monospace ones for
 //! code), and "Add font file…" for a font the person brings.
 
-use gpui_kit::base::v_flex;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
@@ -119,33 +118,24 @@ pub(super) fn menus(
 impl MainWindow {
     /// Lists the families again, as after a font file was added or the
     /// monospace families became known.
-    fn refresh_font_menus(&mut self, cx: &mut Context<Self>) {
-        for (role, state) in [
-            (Role::Interface, self.ui_font.clone()),
-            (Role::Code, self.code_font.clone()),
-        ] {
-            let Some(options) = items(role, cx) else {
-                continue;
-            };
-            state.update(cx, |state, cx| {
-                state.set_items(options, cx);
-                state.set_loading(false, cx);
-            });
-        }
-        cx.notify();
-    }
-
-    /// Shows the families the theme uses in the menus, as after a font
-    /// file chose itself.
-    fn show_fonts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn refresh_font_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = crate::settings::get(cx).clone();
         for (role, state) in [
             (Role::Interface, self.ui_font.clone()),
             (Role::Code, self.code_font.clone()),
         ] {
+            let options = items(role, cx);
             let value = shown(role, &settings, cx);
-            state.update(cx, |state, cx| state.set_value(Some(value), window, cx));
+            state.update(cx, |state, cx| {
+                if let Some(options) = options {
+                    state.set_items(options, cx);
+                    state.set_loading(false, cx);
+                }
+                // The menu shows its value's label once it is listed.
+                state.set_value(Some(value), window, cx);
+            });
         }
+        cx.notify();
     }
 
     /// Starts finding the monospace families, once, the first time the
@@ -156,9 +146,7 @@ impl MainWindow {
             window
                 .update(cx, |_, window, cx| {
                     view.update(cx, |this, cx| {
-                        this.refresh_font_menus(cx);
-                        // The menus show their value's label once it is listed.
-                        this.show_fonts(window, cx);
+                        this.refresh_font_menus(window, cx);
                     })
                 })
                 .ok();
@@ -168,17 +156,9 @@ impl MainWindow {
     /// Asks for a font file, keeps and loads it, and makes it the interface
     /// font, or the code font when it is monospace.
     fn add_font_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let answer = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(t!("prefs-font-add-choose")),
-        });
+        let answer = super::settings_pages::pick_path(false, t!("prefs-font-add-choose"), cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = answer.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
+            let Some(path) = answer.await else {
                 return;
             };
             this.update_in(cx, |this, window, cx| {
@@ -205,8 +185,7 @@ impl MainWindow {
                         });
                     }
                 }
-                this.refresh_font_menus(cx);
-                this.show_fonts(window, cx);
+                this.refresh_font_menus(window, cx);
             })
             .ok();
         })
@@ -238,9 +217,8 @@ impl MainWindow {
                 .child(combobox(state).aria_label(label))
                 .into_any_element()
         };
-        let under = v_flex()
+        let under = style::col(&theme, 2.)
             .items_start()
-            .gap(theme.space(2.))
             .children(missing.into_iter().map(|family| {
                 note(
                     t!("prefs-font-missing", family = family.to_string()),

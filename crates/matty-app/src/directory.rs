@@ -9,8 +9,9 @@ use gpui_kit::{
     Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
-use crate::fields::{FocusSoon as _, TextEntity as _, toggle};
+use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter, toggle};
 use crate::profile::UserProfile;
+use crate::right_pane::list_for;
 use crate::style::{
     self, Palette, TypeStyleExt as _, actions_row, cancel, col, ghost, glyph, id, link_sm, metrics,
     muted_icon, one_line, outline, outline_sm, primary, scaled,
@@ -236,8 +237,7 @@ pub struct BrowseView {
     focus_search: bool,
     sort: BrowseSort,
     sort_select: Entity<SelectState>,
-    list: gpui_kit::ListState,
-    list_key: (String, BrowseKind, bool, BrowseSort),
+    list: KeptList<(String, BrowseKind, bool, BrowseSort)>,
     _subscription: gpui_kit::Subscription,
     _sort_subscription: gpui_kit::Subscription,
 }
@@ -281,13 +281,7 @@ impl BrowseView {
             focus_search: false,
             sort: BrowseSort::default(),
             sort_select,
-            list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.)),
-            list_key: (
-                String::new(),
-                BrowseKind::default(),
-                false,
-                BrowseSort::default(),
-            ),
+            list: kept_list(),
             _subscription: subscription,
             _sort_subscription: sort_subscription,
         }
@@ -669,14 +663,12 @@ fn short_list(
     )
 }
 
-/// Fits `list` to `count` rows; from the top when what it shows (`key`)
-/// is another list than before (`shown`).
-fn fit_list<K: PartialEq>(list: &gpui_kit::ListState, shown: &mut K, key: K, count: usize) {
-    if *shown == key {
-        return crate::right_pane::fit_list(list, count);
-    }
-    *shown = key;
-    list.reset(count);
+/// A list and what it shows, for [`list_for`].
+type KeptList<K> = std::cell::RefCell<(K, gpui_kit::ListState)>;
+
+fn kept_list<K: Default>() -> KeptList<K> {
+    let list = gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.));
+    (K::default(), list).into()
 }
 
 /// Whether a search for `query` (lowercased) finds `person`.
@@ -738,7 +730,7 @@ impl Render for BrowseView {
             std::rc::Rc::new(matching.iter().map(|channel| (*channel).clone()).collect());
         let matching_empty = matching_rows.is_empty();
         let key = (query.clone(), kind, hide_joined, self.sort);
-        fit_list(&self.list, &mut self.list_key, key, matching_rows.len());
+        let list = list_for(&self.list, key, matching_rows.len());
         let listed = self
             .channels
             .iter()
@@ -884,7 +876,7 @@ impl Render for BrowseView {
             )
             .child(directory_virtual_list(
                 "browse.list",
-                &self.list,
+                &list,
                 matching_empty,
                 || {
                     if !query.is_empty() {
@@ -932,8 +924,7 @@ pub struct NewMessageView {
     /// The people ticked for a group message, in the order picked.
     selected: Vec<UserProfile>,
     search: Entity<InputState>,
-    list: gpui_kit::ListState,
-    list_key: String,
+    list: KeptList<String>,
     handle: DialogHandle,
     focus_search: bool,
     _subscription: gpui_kit::Subscription,
@@ -966,8 +957,7 @@ impl NewMessageView {
             profiles: Vec::new(),
             selected: Vec::new(),
             search,
-            list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.)),
-            list_key: String::new(),
+            list: kept_list(),
             handle: DialogHandle::new(false),
             focus_search: false,
             _subscription: subscription,
@@ -1063,16 +1053,11 @@ impl NewMessageView {
     }
 
     fn toggle(&mut self, profile: UserProfile, cx: &mut Context<Self>) {
-        match self
-            .selected
-            .iter()
-            .position(|person| person.user_id == profile.user_id)
-        {
-            Some(index) => {
-                self.selected.remove(index);
-            }
-            None if !self.is_full() => self.selected.push(profile),
-            None => {}
+        if self.is_selected(&profile.user_id) {
+            self.selected
+                .retain(|person| person.user_id != profile.user_id);
+        } else if !self.is_full() {
+            self.selected.push(profile);
         }
         cx.notify();
     }
@@ -1219,7 +1204,7 @@ impl Render for NewMessageView {
         let query = self.search.read(cx).value().trim().to_lowercase();
         let compact = window.viewport_size().width < scaled(&theme, 420. * theme.text_scale);
         let matched: std::rc::Rc<Vec<UserProfile>> = std::rc::Rc::new(self.matches(cx));
-        fit_list(&self.list, &mut self.list_key, query.clone(), matched.len());
+        let list = list_for(&self.list, query.clone(), matched.len());
         let count = self.selected.len();
         let note = if count == 0 {
             t!("new-message-description")
@@ -1240,7 +1225,7 @@ impl Render for NewMessageView {
             .child(Input::new(&self.search).aria_label(t!("directory-search-people")))
             .child(directory_virtual_list(
                 "new-message.list",
-                &self.list,
+                &list,
                 matched.is_empty(),
                 || t!("directory-nobody-matches", query = query.to_string()),
                 window,
@@ -1650,8 +1635,7 @@ pub struct AddMembersView {
     /// The channel's membership follows linked groups, so only their
     /// members can be added (#958).
     group_synced: bool,
-    list: gpui_kit::ListState,
-    list_key: (String, bool),
+    list: KeptList<(String, bool)>,
     _subscription: gpui_kit::Subscription,
     _emails_subscription: Option<gpui_kit::Subscription>,
 }
@@ -1732,8 +1716,7 @@ impl AddMembersView {
             team: None,
             group_pending: None,
             group_synced: false,
-            list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.)),
-            list_key: (String::new(), false),
+            list: kept_list(),
             _subscription: subscription,
             _emails_subscription: None,
         }
@@ -2322,7 +2305,7 @@ impl Render for AddMembersView {
         }
         let entries = std::rc::Rc::new(entries);
         let key = (query.clone(), as_guest);
-        fit_list(&self.list, &mut self.list_key, key, entries.len());
+        let list = list_for(&self.list, key, entries.len());
         let emails = self.typed_emails(cx).len();
         let guest_channels = team.as_ref().map_or(0, |team| team.guest_channels.len());
         let count = if as_guest { 0 } else { self.selected.len() };
@@ -2427,7 +2410,7 @@ impl Render for AddMembersView {
                         }
                     })
                 });
-                short_list("add-members.list", &self.list, &theme, row)
+                short_list("add-members.list", &list, &theme, row)
             })
             .when_some(
                 team.as_ref().and_then(|team| team.emails.clone()),
@@ -2490,8 +2473,6 @@ impl Render for AddMembersView {
     }
 }
 
-// The tests sit at the end so the check for hard-coded strings reads the
-// whole file above them.
 /// A team the user may join (#745).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinableTeam {
@@ -2594,8 +2575,7 @@ pub struct JoinTeamView {
     invite_error: Option<SharedString>,
     /// A new team's name (#971).
     create: Entity<InputState>,
-    list: gpui_kit::ListState,
-    list_key: String,
+    list: KeptList<String>,
     handle: DialogHandle,
     focus_search: bool,
     _subscriptions: Vec<gpui_kit::Subscription>,
@@ -2612,17 +2592,7 @@ impl JoinTeamView {
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("teams-create-placeholder")));
         let subscriptions = vec![
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
-            cx.subscribe_in(
-                &create,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.create_team(window, cx);
-                    } else {
-                        cx.notify();
-                    }
-                },
-            ),
+            save_on_enter(&create, Self::create_team, window, cx),
             cx.subscribe_in(
                 &invite,
                 window,
@@ -2643,8 +2613,7 @@ impl JoinTeamView {
             invite,
             invite_error: None,
             create,
-            list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.)),
-            list_key: String::new(),
+            list: kept_list(),
             handle: DialogHandle::new(false),
             focus_search: false,
             _subscriptions: subscriptions,
@@ -2869,7 +2838,7 @@ impl Render for JoinTeamView {
                 JoinableTeams::Loaded(_) => t!("teams-join-no-match", query = query.clone()),
             })
         });
-        fit_list(&self.list, &mut self.list_key, query, shown_teams.len());
+        let list = list_for(&self.list, query, shown_teams.len());
         // Focus goes to a field that draws: the search only shows with
         // teams to search, so with none it is the invite link. Focusing the
         // hidden search left focus outside the dialog, where neither Escape
@@ -2910,7 +2879,7 @@ impl Render for JoinTeamView {
                     let team = shown_teams.get(index)?;
                     Some(this.row(team, cx).into_any_element())
                 });
-                short_list("join-team.list", &self.list, &theme, row)
+                short_list("join-team.list", &list, &theme, row)
             })
             .child(
                 Self::section(
@@ -3031,7 +3000,6 @@ mod tests {
         );
     }
 
-    use crate::t;
     use matty_api::channel_handle;
 
     #[test]
@@ -3054,6 +3022,7 @@ mod tests {
 
     #[test]
     fn the_add_button_counts_who_it_adds() {
+        use crate::t;
         assert_eq!(t!("add-members-add", count = 0), "Add");
         assert_eq!(t!("add-members-add", count = 1), "Add 1 person");
         assert_eq!(t!("add-members-add", count = 3), "Add 3 people");

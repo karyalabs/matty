@@ -54,12 +54,6 @@ pub fn page_server(host: &str, path: &str, shown: Option<&str>, saved: &[&str]) 
         best = Some((fit, place));
     }
     match best {
-        // The shown server is saved too: it stays the one shown.
-        Some((_, PageServer::Saved { index, url }))
-            if shown.is_some_and(|shown| same_server(shown, saved[index])) =>
-        {
-            PageServer::Shown(url)
-        }
         Some((_, place)) => place,
         None => PageServer::Unsaved {
             address: host.to_owned(),
@@ -79,12 +73,6 @@ fn subpath_fit(path: &str, server: &str) -> usize {
     } else {
         0
     }
-}
-
-/// Whether two saved addresses name the same server.
-fn same_server(a: &str, b: &str) -> bool {
-    let normal = |server: &str| server.trim_end_matches('/').to_ascii_lowercase();
-    normal(a) == normal(b)
 }
 
 /// The saved server, other than the one shown (`shown`, its index), whose
@@ -298,8 +286,6 @@ mod tests {
         }
     }
 
-    /// A link that offered to add its server opens there after sign-in,
-    /// under the server's subpath; signed in elsewhere, it does not.
     /// #2172: a channel or message link pasted as the server address is
     /// kept for after sign-in; a bare address keeps nothing.
     #[test]

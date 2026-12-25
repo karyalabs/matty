@@ -71,9 +71,7 @@ async fn a_command_runs_and_answers_or_is_refused() {
             "team_id": "t1",
             "root_id": "r1"
         })))
-        .once(json!({
-            "response_type": "in_channel", "text": "*waves*"
-        }))
+        .once(json!({ "ephemeral_text": "*waves*" }))
         .await;
     on(&server, "POST", "commands/execute")
         .and(body_json(
@@ -107,7 +105,7 @@ async fn a_command_runs_and_answers_or_is_refused() {
     );
     assert_eq!(root_id, "r1");
     let answer = outcome.unwrap();
-    assert!(!answer.is_ephemeral());
+    assert_eq!(answer.ephemeral_text, "*waves*");
     sync.send(run("/go", ""));
     let outcome = wait_for!(
         changes, ChangeSet::CommandRan { outcome, command, .. }

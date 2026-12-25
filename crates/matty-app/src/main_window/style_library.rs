@@ -15,7 +15,8 @@ use gpui_kit::{
     div, px,
 };
 
-use super::style_editor::{StyleCard, custom_or_seed, reset_accent_picker};
+use super::style_editor::{custom_or_seed, reset_accent_picker};
+use super::style_preview::{self, Look};
 use crate::settings::{self, Settings, ThemeSource};
 use crate::style::share::{self, Fonts, ImportError};
 use crate::style::{self, Preset, StyleSpec, TypeStyleExt as _, col};
@@ -409,17 +410,9 @@ pub(super) fn open_file(cx: &mut App) {
 /// Asks for a file and gives `then` its text, or `None` where that cannot
 /// be read or is over `max` bytes.
 fn open_text(prompt: SharedString, max: u64, cx: &mut App, then: fn(Option<String>, &mut App)) {
-    let answer = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: Some(prompt),
-    });
+    let answer = super::settings_pages::pick_path(false, prompt, cx);
     cx.spawn(async move |cx| {
-        let Ok(Ok(Some(paths))) = answer.await else {
-            return;
-        };
-        let Some(path) = paths.into_iter().next() else {
+        let Some(path) = answer.await else {
             return;
         };
         let text = std::fs::metadata(&path)
@@ -437,7 +430,7 @@ pub(super) struct Card {
     pub(super) choice: Choice,
     pub(super) name: SharedString,
     pub(super) subtitle: SharedString,
-    pub(super) preview: StyleCard,
+    pub(super) preview: Look,
     /// A saved style's ⋯ menu.
     pub(super) menu: Option<Entity<MenuState>>,
 }
@@ -460,7 +453,7 @@ pub(super) fn cards(settings: &Settings, cx: &App) -> Vec<Card> {
         Choice::Mattermost,
         mattermost.name().into(),
         t!("prefs-style-mattermost"),
-        StyleCard::mattermost(&mattermost),
+        Look::mattermost(&mattermost),
     )];
     cards.extend(Preset::ALL.into_iter().map(|preset| {
         card(
@@ -468,7 +461,7 @@ pub(super) fn cards(settings: &Settings, cx: &App) -> Vec<Card> {
             Choice::Preset(preset),
             preset_name(preset),
             crate::i18n::text(&format!("prefs-theme-about-{}", preset.id()), &[]),
-            StyleCard::of(&preset.style(), mode),
+            Look::of(&preset.style(), mode),
         )
     }));
     if chosen(settings) == Choice::Unsaved {
@@ -477,16 +470,13 @@ pub(super) fn cards(settings: &Settings, cx: &App) -> Vec<Card> {
             Choice::Unsaved,
             t!("prefs-styles-default-name"),
             t!("prefs-style-unsaved"),
-            StyleCard::of(&custom_or_seed(settings), mode),
+            Look::of(&custom_or_seed(settings), mode),
         ));
     }
     for (index, saved) in settings.saved_styles.iter().enumerate() {
         let (subtitle, preview) = match saved.mattermost() {
-            Some(theme) => (
-                t!("prefs-style-saved-mattermost"),
-                StyleCard::mattermost(&theme),
-            ),
-            None => (t!("prefs-style-saved"), StyleCard::of(&saved.style, mode)),
+            Some(theme) => (t!("prefs-style-saved-mattermost"), Look::mattermost(&theme)),
+            None => (t!("prefs-style-saved"), Look::of(&saved.style, mode)),
         };
         cards.push(card(
             &format!("saved.{index}"),
@@ -610,7 +600,7 @@ fn card_element(card: Card, selected: bool, theme: &UiTheme) -> AnyElement {
                 })
                 .hover(|style| style.bg(theme.colors.accent))
                 .on_click(move |_, _, cx| pick(&choice, cx))
-                .child(card.preview.render())
+                .child(style_preview::thumbnail(&card.preview, 92.))
                 .child(
                     div()
                         .flex()

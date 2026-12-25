@@ -31,18 +31,6 @@ enum Backend {
     MacOs(macos::Checker),
 }
 
-/// Why a dictionary could not be read.
-#[derive(Debug)]
-pub struct DictionaryError(String);
-
-impl std::fmt::Display for DictionaryError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "unreadable dictionary: {}", self.0)
-    }
-}
-
-impl std::error::Error for DictionaryError {}
-
 impl Speller {
     /// The system's checker, or `None` where it has none: on Linux, when no
     /// Hunspell dictionary for the user's language is installed.
@@ -55,7 +43,7 @@ impl Speller {
         {
             let languages = locale_languages(|name| std::env::var(name).ok());
             let (aff, dic) = find_dictionary(&languages, &dictionary_dirs())?;
-            Self::from_hunspell(&aff, &dic).ok()
+            Self::from_hunspell(&aff, &dic)
         }
     }
 
@@ -65,7 +53,7 @@ impl Speller {
     pub fn for_language(language: &str) -> Option<Self> {
         #[cfg(not(target_os = "macos"))]
         if let Some((aff, dic)) = find_dictionary(&[language.to_owned()], &dictionary_dirs())
-            && let Ok(speller) = Self::from_hunspell(&aff, &dic)
+            && let Some(speller) = Self::from_hunspell(&aff, &dic)
         {
             return Some(speller);
         }
@@ -74,11 +62,11 @@ impl Speller {
         Self::system()
     }
 
-    /// A checker for a Hunspell dictionary's `.aff` and `.dic` text.
-    pub fn from_hunspell(aff: &str, dic: &str) -> Result<Self, DictionaryError> {
-        let dictionary =
-            spellbook::Dictionary::new(aff, dic).map_err(|e| DictionaryError(e.to_string()))?;
-        Ok(Self::with(Backend::Hunspell(Box::new(dictionary))))
+    /// A checker for a Hunspell dictionary's `.aff` and `.dic` text, or
+    /// `None` when they do not read as one.
+    pub fn from_hunspell(aff: &str, dic: &str) -> Option<Self> {
+        let dictionary = spellbook::Dictionary::new(aff, dic).ok()?;
+        Some(Self::with(Backend::Hunspell(Box::new(dictionary))))
     }
 
     fn with(backend: Backend) -> Self {

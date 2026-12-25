@@ -1,5 +1,5 @@
 diff --git a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
-index b25f2f440f395823e004a2353b3f569263e4ec74..251bf918775cde5e08364b629fbdc82836a32935 100644
+index b25f2f440f395823e004a2353b3f569263e4ec74..4cc934376a4b0c75b63767017c48d0411240e443 100644
 --- a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
 +++ b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
 @@ -20,32 +20,38 @@ const MAX_INSTANCE_BUFFER_SIZE: u64 = 256 * 1024 * 1024;
@@ -94,41 +94,8 @@ index b25f2f440f395823e004a2353b3f569263e4ec74..251bf918775cde5e08364b629fbdc828
              }))
          } else {
              None
-@@ -3090,32 +3095,65 @@ mod tests {
-         Ok(())
-     }
+@@ -3092,30 +3097,32 @@ mod tests {
 
-+    /// The programs as they were embedded with `concat!` before
-+    /// `shader_source` joined them at runtime.
-+    const STORAGE_BUFFER_SHADERS: &str = concat!(
-+        include_str!("shaders.wgsl"),
-+        include_str!("shaders_storage.wgsl"),
-+    );
-+    const WEBGL_SHADERS: &str = concat!(
-+        include_str!("shaders.wgsl"),
-+        include_str!("shaders_webgl.wgsl"),
-+    );
-+    const SUBPIXEL_STORAGE_BUFFER_SHADERS: &str = concat!(
-+        "enable dual_source_blending;\n",
-+        include_str!("shaders.wgsl"),
-+        include_str!("shaders_storage.wgsl"),
-+        include_str!("shaders_subpixel.wgsl"),
-+    );
-+    const SUBPIXEL_WEBGL_SHADERS: &str = concat!(
-+        "enable dual_source_blending;\n",
-+        include_str!("shaders.wgsl"),
-+        include_str!("shaders_webgl.wgsl"),
-+        include_str!("shaders_subpixel.wgsl"),
-+    );
-+
-+    #[test]
-+    fn shader_source_matches_concatenated_programs() {
-+        assert_eq!(shader_source(false, false), STORAGE_BUFFER_SHADERS);
-+        assert_eq!(shader_source(true, false), WEBGL_SHADERS);
-+        assert_eq!(shader_source(false, true), SUBPIXEL_STORAGE_BUFFER_SHADERS);
-+        assert_eq!(shader_source(true, true), SUBPIXEL_WEBGL_SHADERS);
-+    }
-+
      #[test]
      fn webgl_shader_is_valid_wgsl_without_storage_buffers() {
 -        assert!(!WEBGL_SHADERS.contains("var<storage"));

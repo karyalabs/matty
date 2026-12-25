@@ -21,7 +21,7 @@ use matty_api::models::Preference;
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::menu_commands::act_in;
 use crate::people_lists::Save;
-use crate::style::{self, TypeStyleExt as _, actions_row, closes, col, id, outline, primary};
+use crate::style::{self, TypeStyleExt as _, actions_row, cancel, col, id, primary};
 use crate::t;
 use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_title},
@@ -322,11 +322,8 @@ pub fn add_shared(shared: Vec<(String, String)>, cx: &mut App) {
 }
 
 /// Changes the reply in `slot` to `name` and `text`, keeping its slot so
-/// its pins stay (#1721). Does nothing when [`problem`] has a reason.
-pub fn change(slot: i64, name: &str, text: &str, cx: &mut App) {
-    if problem(Some(slot), name, text, &replies(cx)).is_some() {
-        return;
-    }
+/// its pins stay (#1721).
+fn change(slot: i64, name: &str, text: &str, cx: &mut App) {
     let (name, text) = (named(name), text.trim());
     update(true, cx, |replies| {
         let reply = replies.iter_mut().find(|reply| reply.slot == slot)?;
@@ -498,14 +495,7 @@ pub fn fill(text: &str, place: &Place, date: &str) -> String {
 
 /// Today's date as the user's language writes it.
 fn today_text(cx: &App) -> String {
-    let now = crate::clock::now();
-    let day = crate::ui::calendar::CalendarDate::new(
-        now.year() as i32,
-        now.month() as u8,
-        now.day() as u8,
-    )
-    .unwrap_or_else(crate::ui::calendar::CalendarDate::today_utc);
-    crate::ui::theme::locale::text(cx, day.long_text()).to_string()
+    crate::ui::theme::locale::text(cx, crate::when::today().long_text()).to_string()
 }
 
 /// The saved replies menu for a composer holding `draft` in `place`:
@@ -840,13 +830,11 @@ impl Render for ReplyEditor {
             })
             .child(
                 actions_row(&theme)
-                    .child(
-                        outline(
-                            "saved-replies.editor.cancel",
-                            t!("saved-replies-edit-cancel"),
-                        )
-                        .on_click(closes(&self.handle)),
-                    )
+                    .child(cancel(
+                        "saved-replies.editor.cancel",
+                        t!("saved-replies-edit-cancel"),
+                        &self.handle,
+                    ))
                     .child(
                         primary("saved-replies.editor.save", t!("saved-replies-edit-save"))
                             .disabled(problem.is_some())

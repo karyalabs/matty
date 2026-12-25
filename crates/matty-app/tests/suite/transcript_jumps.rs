@@ -5,9 +5,7 @@ use crate::common::{self, Drive};
 use gpui_kit::{MouseButton, Pixels, VisualTestContext, px};
 
 fn open(cx: &mut gpui_kit::TestAppContext) -> VisualTestContext {
-    let cx = common::main_window(cx, "activity");
-    cx.run_until_parked();
-    cx
+    common::main_window(cx, "activity")
 }
 
 /// Wheels the transcript back to the channel's first message.
@@ -24,12 +22,7 @@ fn go_to_my_last_message_scrolls_to_it(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = open(cx);
     scroll_to_top(&mut cx);
     // Only the account button in the sidebar shows Arya.
-    let mine = |cx: &mut VisualTestContext| {
-        cx.labels()
-            .iter()
-            .filter(|label| *label == "Arya, online")
-            .count()
-    };
+    let mine = |cx: &mut VisualTestContext| cx.all("Arya, online").len();
     assert_eq!(mine(&mut cx), 1);
     assert!(!cx.has("Back to where you were"));
 

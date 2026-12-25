@@ -7,6 +7,7 @@ use matty_sync::ChangeSet;
 
 use super::MainWindow;
 use super::switch_tests::launch_with_engine;
+use crate::live::tests::{change, written};
 
 /// The thread "root" in `general`, with `unread` replies the user has not
 /// read, as sync lists it.
@@ -21,13 +22,7 @@ fn threads(unread: i64) -> ChangeSet {
         unread_mentions: 0,
         participants: vec!["ada".into()],
     };
-    let root = |id: &str| matty_api::models::Post {
-        id: id.into(),
-        channel_id: "general".into(),
-        user_id: "ada".into(),
-        message: "Plan?".into(),
-        ..Default::default()
-    };
+    let root = |id: &str| written(id, "general", "ada", "Plan?");
     ChangeSet::ThreadList {
         team_id: "t1".into(),
         threads: Arc::from(vec![summary("root", unread), summary("other", 0)]),
@@ -168,12 +163,7 @@ fn thread(replies: &[(&str, &str, i64)]) -> ChangeSet {
             .iter()
             .map(|(id, user, at)| post(id, user, *at, "root")),
     );
-    ChangeSet::Thread {
-        root_id: "root".into(),
-        posts: Arc::from(posts),
-        older: false,
-        failed: false,
-    }
+    change::thread("root", posts)
 }
 
 /// A focused window on `general`, with the thread in the right pane.
@@ -235,7 +225,6 @@ fn a_thread_marked_unread_beside_the_channel_stays_unread(cx: &mut gpui_kit::Tes
 /// covers replies as it does the channel's own composer (#1812).
 #[gpui_kit::test]
 fn a_reply_guests_would_read_asks_first(cx: &mut gpui_kit::TestAppContext) {
-    use crate::live::tests::{change, written};
     use crate::surface::PostHost as _;
     let (view, _engine, cx) = in_thread(cx);
     let asks = |view: &gpui_kit::Entity<MainWindow>, cx: &mut gpui_kit::VisualTestContext| {

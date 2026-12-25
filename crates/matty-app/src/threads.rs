@@ -463,12 +463,6 @@ impl ThreadsView {
         self.select(Some(root.to_owned().into()), cx);
     }
 
-    /// The open thread's root, for the window to open it in sync again
-    /// when the view comes back.
-    pub fn selected(&self) -> Option<&SharedString> {
-        self.selected.as_ref()
-    }
-
     /// The pane the open thread is drawn in, for the window to handle its
     /// replies and actions as it does the right pane's.
     pub fn detail(&self) -> &Entity<RightPaneView> {
@@ -514,12 +508,6 @@ impl ThreadsView {
         }
     }
 
-    /// The thread the detail pane shows, which a held pick can leave behind
-    /// the selected one for a moment.
-    pub fn shown(&self) -> Option<&SharedString> {
-        self.shown.as_ref()
-    }
-
     /// Asks for the next page when the list's end is in reach and nothing
     /// stops it (#122). Before the list is laid out its scroll is unknown,
     /// so the check waits a frame.
@@ -529,8 +517,6 @@ impl ThreadsView {
         if !self.model.more || self.model.failed || self.loading_more || filtered {
             return;
         }
-        // Before the list is laid out its scroll is unknown, so the check
-        // waits a frame.
         if self.list.viewport_bounds().size.height <= px(0.) {
             window.request_animation_frame();
             return;
@@ -812,9 +798,8 @@ impl ThreadsView {
     /// The quiet note a list ends with, under `title` when it has one.
     fn end_note(name: &'static str, title: Option<SharedString>, cx: &App) -> gpui_kit::Div {
         let theme = UiTheme::read(cx).clone();
-        v_flex()
+        col(&theme, 1.)
             .items_center()
-            .gap(theme.space(1.))
             .px(theme.space(3.))
             .py(theme.space(4.))
             .text_size(theme.text(12.))
@@ -902,8 +887,12 @@ impl ThreadsView {
             return None;
         }
         let text = one_line(t!("threads-quiet-count", count = count, days = QUIET_DAYS));
-        let link = link_xs("threads.unfollow-quiet", t!("threads-unfollow-quiet"))
-            .on_click(cx.listener(|this, _, _, cx| this.unfollow_quiet(cx)));
+        let link = link_xs("threads.unfollow-quiet", t!("threads-unfollow-quiet")).on_click(
+            cx.listener(|this, _, _, cx| {
+                let quiet = this.quiet(cx);
+                this.unfollow(quiet, cx);
+            }),
+        );
         Some(Self::top_note(LucideIcon::BellMinus, text, link, cx))
     }
 
@@ -957,12 +946,6 @@ impl ThreadsView {
             })
             .map(|row| row.id().clone())
             .collect()
-    }
-
-    /// Unfollows every quiet thread at once, with one Undo for them all.
-    fn unfollow_quiet(&mut self, cx: &mut Context<Self>) {
-        let quiet = self.quiet(cx);
-        self.unfollow(quiet, cx);
     }
 
     /// Takes the thread at `index` out of the list, with what was worked
@@ -1197,9 +1180,8 @@ impl ThreadsView {
             )
             .content(
                 gpuicn::empty::EmptyContent::new().child(
-                    v_flex()
+                    col(&theme, 3.)
                         .items_center()
-                        .gap(theme.space(3.))
                         .child(
                             div()
                                 .flex()
@@ -1533,11 +1515,7 @@ impl ThreadsView {
                                 div()
                                     .muted(&theme)
                                     .group_hover(ROW_GROUP, |style| style.invisible())
-                                    .child(last_reply_ago(
-                                        &row.summary,
-                                        &crate::clock::now(),
-                                        clock,
-                                    )),
+                                    .child(last_reply_ago(&row.summary, &now, clock)),
                             ),
                     )
                     .child(
@@ -2033,8 +2011,7 @@ impl Render for ThreadsView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use crate::surface::draw;
 
     #[test]
     fn a_thread_is_quiet_after_thirty_days_without_a_reply() {
@@ -2151,14 +2128,13 @@ mod tests {
     #[gpui_kit::test]
     fn a_long_list_builds_only_the_rows_on_screen(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
-        let window =
-            cx.add_window(|window, cx| ThreadsView::new(many_threads(300), "me", window, cx));
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let (_, cx) =
+            cx.add_window_view(|window, cx| ThreadsView::new(many_threads(300), "me", window, cx));
         for _ in 0..2 {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.run_until_parked();
         }
-        let drawn = drawn_rows(&mut cx);
+        let drawn = drawn_rows(cx);
         assert!(
             drawn.iter().any(|row| row == "threads.t0"),
             "the first row shows"
@@ -2183,56 +2159,43 @@ mod tests {
             row.thread.replies.clear();
         }
         let full = |id: &str| {
-            let mut thread = many_threads(3)
+            many_threads(3)
                 .threads
-                .iter()
+                .into_iter()
                 .find(|row| row.id().as_ref() == id)
                 .unwrap()
                 .thread
-                .clone();
-            thread.root.id = id.into();
-            thread
         };
-        let window = cx.add_window(|window, cx| ThreadsView::new(model, "me", window, cx));
-        let view = window.root(cx).unwrap();
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let (view, cx) = cx.add_window_view(|window, cx| ThreadsView::new(model, "me", window, cx));
         let shown = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.update(|_, cx| view.read(cx).shown().map(ToString::to_string))
+            cx.update(|_, cx| view.read(cx).shown.as_ref().map(ToString::to_string))
         };
         let pick = |id: &str, cx: &mut gpui_kit::VisualTestContext| {
             let id = SharedString::from(id.to_string());
             cx.update(|_, cx| view.update(cx, |view, cx| view.select(Some(id), cx)));
         };
 
-        pick("t0", &mut cx);
+        pick("t0", cx);
+        assert_eq!(shown(cx).as_deref(), Some("t0"), "its replies are here");
+        pick("t1", cx);
         assert_eq!(
-            shown(&mut cx).as_deref(),
-            Some("t0"),
-            "its replies are here"
-        );
-        pick("t1", &mut cx);
-        assert_eq!(
-            shown(&mut cx).as_deref(),
+            shown(cx).as_deref(),
             Some("t0"),
             "t0 stays until t1's replies come"
         );
         cx.update(|_, cx| view.update(cx, |view, cx| view.set_thread(full("t1"), cx)));
-        assert_eq!(shown(&mut cx).as_deref(), Some("t1"));
+        assert_eq!(shown(cx).as_deref(), Some("t1"));
         let replies = cx.update(|_, cx| match view.read(cx).detail().read(cx).content() {
             Some(RightPaneContent::Thread(thread)) => thread.replies.len(),
             _ => 0,
         });
         assert!(replies > 0, "t1 shows with its replies");
 
-        pick("t2", &mut cx);
-        assert_eq!(shown(&mut cx).as_deref(), Some("t1"));
+        pick("t2", cx);
+        assert_eq!(shown(cx).as_deref(), Some("t1"));
         cx.executor().advance_clock(THREAD_HOLD);
         cx.run_until_parked();
-        assert_eq!(
-            shown(&mut cx).as_deref(),
-            Some("t2"),
-            "the root alone, in time"
-        );
+        assert_eq!(shown(cx).as_deref(), Some("t2"), "the root alone, in time");
     }
 
     #[gpui_kit::test]
@@ -2246,39 +2209,30 @@ mod tests {
         let window =
             cx.add_window(|window, cx| ThreadsView::new(model(true, false), "me", window, cx));
         let view = window.root(cx).unwrap();
-        let events = Rc::new(RefCell::new(0));
-        cx.update(|cx| {
-            let events = events.clone();
-            cx.subscribe(&view, move |_, event: &ThreadsEvent, _| {
-                if matches!(event, ThreadsEvent::LoadMore) {
-                    *events.borrow_mut() += 1;
-                }
+        let events = cx.update(|cx| {
+            crate::surface::heard(&view, cx, |event: &ThreadsEvent| {
+                matches!(event, ThreadsEvent::LoadMore).then_some(())
             })
-            .detach();
         });
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            cx.run_until_parked();
-        };
         for _ in 0..3 {
             draw(&mut cx);
         }
-        assert_eq!(*events.borrow(), 1, "asked once");
+        assert_eq!(events.borrow().len(), 1, "asked once");
         assert!(cx.debug_bounds("threads.more").is_some());
         assert!(cx.debug_bounds("threads.end").is_none(), "more are coming");
 
         cx.update(|_, cx| view.update(cx, |view, cx| view.set_model(model(true, true), cx)));
         draw(&mut cx);
-        assert_eq!(*events.borrow(), 1, "a failed page waits for Retry");
+        assert_eq!(events.borrow().len(), 1, "a failed page waits for Retry");
         let retry = cx.debug_bounds("threads.more.retry").expect("Retry shows");
         cx.simulate_click(retry.center(), Default::default());
         draw(&mut cx);
-        assert_eq!(*events.borrow(), 2);
+        assert_eq!(events.borrow().len(), 2);
 
         cx.update(|_, cx| view.update(cx, |view, cx| view.set_model(model(false, false), cx)));
         draw(&mut cx);
-        assert_eq!(*events.borrow(), 2, "every thread is listed");
+        assert_eq!(events.borrow().len(), 2, "every thread is listed");
         assert!(cx.debug_bounds("threads.more").is_none());
         assert!(cx.debug_bounds("threads.end").is_some(), "the end says so");
     }
@@ -2294,15 +2248,10 @@ mod tests {
         };
         let window = cx.add_window(|window, cx| ThreadsView::new(model, "me", window, cx));
         let view = window.root(cx).unwrap();
-        let events = Rc::new(RefCell::new(0));
-        cx.update(|cx| {
-            let events = events.clone();
-            cx.subscribe(&view, move |_, event: &ThreadsEvent, _| {
-                if matches!(event, ThreadsEvent::LoadMore) {
-                    *events.borrow_mut() += 1;
-                }
+        let events = cx.update(|cx| {
+            crate::surface::heard(&view, cx, |event: &ThreadsEvent| {
+                matches!(event, ThreadsEvent::LoadMore).then_some(())
             })
-            .detach();
         });
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| {
@@ -2317,7 +2266,7 @@ mod tests {
             cx.run_until_parked();
         }
         assert_eq!(
-            *events.borrow(),
+            events.borrow().len(),
             0,
             "a filtered list does not page by itself"
         );
@@ -2327,7 +2276,7 @@ mod tests {
             .expect("Load more shows");
         cx.simulate_click(more.center(), Default::default());
         cx.run_until_parked();
-        assert_eq!(*events.borrow(), 1);
+        assert_eq!(events.borrow().len(), 1);
     }
 
     #[test]
@@ -2372,21 +2321,12 @@ mod tests {
         assert_eq!(replies_label(&summary("p8")), "3 replies");
         assert_eq!((model.unread(), model.mentions()), (3, 1));
 
-        let window = cx.add_window(|window, cx| ThreadsView::new(model, "me", window, cx));
-        let view = window.root(cx).unwrap();
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        let draw = |cx: &mut gpui_kit::VisualTestContext| {
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            cx.run_until_parked();
-        };
-        draw(&mut cx);
+        let (view, cx) = cx.add_window_view(|window, cx| ThreadsView::new(model, "me", window, cx));
+        draw(cx);
         // Nothing opens by itself, so nothing is read on arrival
         // (docs/specs/sidebar-places-and-switching.md §1).
-        assert_eq!(
-            view.read_with(&cx, |view, _| view.selected().cloned()),
-            None
-        );
-        assert_eq!(view.read_with(&cx, |view, _| view.model().unread()), 3);
+        assert_eq!(view.read_with(cx, |view, _| view.selected.clone()), None);
+        assert_eq!(view.read_with(cx, |view, _| view.model().unread()), 3);
         assert!(cx.debug_bounds("threads.p6.mentions").is_some());
         assert!(cx.debug_bounds("threads.p5.mentions").is_none());
 
@@ -2394,10 +2334,10 @@ mod tests {
         let mut target = cx.debug_bounds("threads.p6.mentions").unwrap().center();
         target.x -= px(80.); // Stay clear of Options, which replaces the badge on hover.
         cx.simulate_click(target, Default::default());
-        draw(&mut cx);
+        draw(cx);
         assert!(cx.update(|window, cx| view.read(cx).detail.read(cx).reply_focused(window, cx)));
         assert!(cx.debug_bounds("threads.p6.mentions").is_none());
-        assert_eq!(view.read_with(&cx, |view, _| view.model().mentions()), 0);
+        assert_eq!(view.read_with(cx, |view, _| view.model().mentions()), 0);
 
         // The reply keeps the full content width once both panes cannot fit.
         cx.update(|_, cx| {
@@ -2405,7 +2345,7 @@ mod tests {
                 view.set_chrome(Default::default(), px(540.), cx)
             })
         });
-        draw(&mut cx);
+        draw(cx);
         use gpui_kit::test::TestQueryExt as _;
         cx.update(|window, _| {
             let elements = window.elements();

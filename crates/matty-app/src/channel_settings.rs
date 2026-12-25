@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use crate::channel::{ChannelNotifications, NotifyLevel};
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, cancel, col, ghost, id, metrics, one_line, primary, row,
     scaled,
@@ -159,20 +159,9 @@ impl ChannelEditView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx));
         let url = cx.new(|cx| InputState::new(window, cx));
-        let on_input = |this: &mut Self,
-                        _: &Entity<InputState>,
-                        event: &InputEvent,
-                        window: &mut Window,
-                        cx: &mut Context<Self>| {
-            if let InputEvent::PressEnter { .. } = event {
-                this.save(window, cx);
-            } else {
-                cx.notify();
-            }
-        };
         let subscriptions = [
-            cx.subscribe_in(&input, window, on_input),
-            cx.subscribe_in(&url, window, on_input),
+            save_on_enter(&input, Self::save, window, cx),
+            save_on_enter(&url, Self::save, window, cx),
         ];
         Self {
             field: ChannelField::Header,
@@ -273,7 +262,6 @@ impl ChannelEditView {
 
     /// The address box under the name while renaming, as Mattermost's.
     fn url_field(&self, theme: &UiTheme, cx: &App) -> Option<gpui_kit::AnyElement> {
-        use gpui_kit::IntoElement as _;
         let prefix = self.url_prefix.clone()?;
         let problem = self.changed_url(cx).and_then(|url| url_problem(&url));
         let group = InputGroup::new("channel.edit.url.group", Input::new(&self.url))
@@ -301,7 +289,6 @@ impl ChannelEditView {
     }
 
     fn team_choice(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
-        use gpui_kit::IntoElement as _;
         if self.field != ChannelField::ConvertGroup {
             return None;
         }
@@ -354,7 +341,6 @@ impl ChannelEditView {
     /// The header as the channel will show it, under the box, as
     /// Mattermost's Preview shows it: headers are Markdown.
     fn header_preview(&self, theme: &UiTheme, cx: &App) -> Option<gpui_kit::AnyElement> {
-        use gpui_kit::IntoElement as _;
         if self.field != ChannelField::Header {
             return None;
         }
@@ -531,13 +517,7 @@ impl BannerView {
         let start = oklch_of(BANNER_DEFAULT_COLOR).unwrap_or(Oklch::new(0.9, 0., 0.));
         let picker = cx.new(|cx| ColorPickerState::new(start, cx));
         let subscriptions = [
-            cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.save(window, cx);
-                } else {
-                    cx.notify();
-                }
-            }),
+            save_on_enter(&text, Self::save, window, cx),
             cx.subscribe_in(&hex, window, |this, _, event: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
                     this.save(window, cx);
@@ -1049,20 +1029,14 @@ impl NotificationsView {
         self.handle.close(window, cx);
         let (channel_id, ignore, spaced) =
             (self.channel_id.clone(), self.keywords_ignored, self.spaced);
-        if !channel_id.is_empty() {
-            crate::settings::change(cx, |settings| {
-                settings.ignore_keywords(&channel_id, ignore);
-                settings.space_notifications(&channel_id, spaced);
-            });
-            if let Some(field) = &self.words {
-                let typed = field.read(cx).value().to_string();
-                crate::settings::change(cx, |settings| {
-                    settings.set_channel_words(&channel_id, &typed)
-                });
-            }
-            if self.through_dnd != crate::people_lists::DndAllowed::has(&channel_id, cx) {
-                crate::people_lists::DndAllowed::set(&channel_id, self.through_dnd, cx);
-            }
+        let words = self.words.as_ref().map(|field| field.read(cx).value());
+        crate::settings::change(cx, |settings| {
+            crate::settings::list(&mut settings.keywords_ignored, &channel_id, ignore);
+            crate::settings::list(&mut settings.notify_spaced, &channel_id, spaced);
+            settings.set_channel_words(&channel_id, &words.unwrap_or_default());
+        });
+        if self.through_dnd != crate::people_lists::DndAllowed::has(&channel_id, cx) {
+            crate::people_lists::DndAllowed::set(&channel_id, self.through_dnd, cx);
         }
         cx.emit(NotificationsEvent::Save {
             muted: self.muted,

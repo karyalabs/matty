@@ -6,12 +6,12 @@ use gpui_kit::{
     SharedString, Window,
 };
 
-use crate::fields::{FocusSoon as _, TextEntity as _};
-use crate::style::{actions_row, closes, col, outline, primary};
+use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
+use crate::style::{actions_row, cancel, col, primary};
 use crate::t;
 use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_title},
-    input::{Input, InputEvent, InputState},
+    input::{Input, InputState},
     theme::UiTheme,
 };
 
@@ -56,16 +56,7 @@ impl ForwardView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let comment =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("forward-comment-placeholder")));
-        let subscription = cx.subscribe_in(
-            &comment,
-            window,
-            |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.send(window, cx);
-                }
-                cx.notify();
-            },
-        );
+        let subscription = save_on_enter(&comment, Self::send, window, cx);
         Self {
             comment,
             handle: DialogHandle::new(false),
@@ -214,12 +205,7 @@ impl Render for ForwardView {
             .child(Input::new(&self.comment).aria_label(t!("forward-comment")))
             .child(
                 actions_row(&theme)
-                    .child(
-                        // A plain button: `dialog_close` is the corner X,
-                        // which drew nothing here, so there was no Cancel.
-                        outline("forward.cancel", t!("forward-cancel"))
-                            .on_click(closes(&self.handle)),
-                    )
+                    .child(cancel("forward.cancel", t!("forward-cancel"), &self.handle))
                     .child(
                         primary("forward.send", t!("forward-send"))
                             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),

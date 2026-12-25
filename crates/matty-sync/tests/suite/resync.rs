@@ -1,6 +1,6 @@
 //! Resync and backfill after missed events (#37), against a mock server.
 
-use crate::common::{ME, fixture, get, ok, on, request, spawned_over};
+use crate::common::{self, ME, ok, on, request, spawned_over, wait_for};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -33,36 +33,21 @@ fn list(posts: &[Value]) -> Value {
 /// Team t1 with channel c1, whose newest post on the server is at
 /// `last_post_at`.
 async fn server(last_post_at: i64) -> MockServer {
-    let server = MockServer::start().await;
-    for mock in [
-        get("users/me", json!({"id": ME, "username": "me"})),
-        get("config/client", fixture("config_client")),
-        get("license/client", fixture("license_client")),
-        get("users/me/preferences", json!([])),
-        get(
-            "users/me/teams",
-            json!([{"id": "t1", "name": "one", "display_name": "One", "type": "O"}]),
-        ),
-        get(
-            "users/me/teams/t1/channels",
+    let server = common::server().await;
+    on(&server, "GET", "users/me/teams/t1/channels")
+        .instead(
             json!([{"id": "c1", "team_id": "t1", "type": "O", "name": "c1",
-                    "display_name": "C1", "last_post_at": last_post_at,
-                    "total_msg_count": 3, "total_msg_count_root": 3}]),
-        ),
-        get(
-            &format!("users/{ME}/teams/t1/channels/members"),
+                "display_name": "C1", "last_post_at": last_post_at,
+                "total_msg_count": 3, "total_msg_count_root": 3}]),
+        )
+        .await;
+    let members = format!("users/{ME}/teams/t1/channels/members");
+    on(&server, "GET", members)
+        .instead(
             json!([{"channel_id": "c1", "user_id": ME, "msg_count": 3, "msg_count_root": 3,
                     "notify_props": {"mark_unread": "all"}}]),
-        ),
-        get(
-            "users/me/teams/t1/channels/categories",
-            json!({"categories": [{"id": "cat", "team_id": "t1", "type": "channels",
-                    "display_name": "Channels", "channel_ids": ["c1"]}], "order": ["cat"]}),
-        ),
-        get("emoji", json!([])),
-    ] {
-        mock.mount(&server).await;
-    }
+        )
+        .await;
     server
 }
 
@@ -98,24 +83,8 @@ async fn resync_with(server: &MockServer, path: &Path, command: Option<Command>)
     if let Some(command) = command {
         sync.send(command);
     }
-    let wait = |target: Connection| {
-        let changes = changes.clone();
-        async move {
-            tokio::time::timeout(Duration::from_secs(5), async {
-                loop {
-                    if let ChangeSet::Connection(state) = changes.recv().await.unwrap()
-                        && state == target
-                    {
-                        break;
-                    }
-                }
-            })
-            .await
-            .unwrap();
-        }
-    };
-    wait(Connection::Loaded).await;
-    wait(Connection::Resynced).await;
+    wait_for!(changes, ChangeSet::Connection(Connection::Loaded));
+    wait_for!(changes, ChangeSet::Connection(Connection::Resynced));
     drop(sync);
     tokio::time::sleep(Duration::from_millis(100)).await;
     Store::open(path).unwrap()
@@ -168,9 +137,9 @@ async fn opening_a_channel_first_does_not_hide_what_was_deleted_while_closed() {
     on(&server, "GET", "emoji")
         .instead(ok(json!([])).set_delay(Duration::from_millis(300)))
         .await;
-    on(&server, "GET", "channels/c1/posts")
-        .and(wiremock::matchers::query_param_is_missing("since"))
-        .answer(ok(list(&[post_json("p3", 4000, 0)])))
+    let unread = format!("users/{ME}/channels/c1/posts/unread");
+    on(&server, "GET", unread)
+        .instead(list(&[post_json("p3", 4000, 0)]))
         .await;
     on(&server, "GET", "channels/c1/posts?since=2000")
         .once(ok(list(&[
@@ -184,24 +153,6 @@ async fn opening_a_channel_first_does_not_hide_what_was_deleted_while_closed() {
     };
     let store = resync_with(&server, &cache(dir.path()), Some(open)).await;
     assert_eq!(window(&store), ["p2", "p3"]);
-    server.verify().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_gap_over_six_hours_replaces_the_channel_with_its_latest_page() {
-    let server = server(2000 + 7 * HOUR).await;
-    on(&server, "GET", "channels/c1/posts?per_page=60")
-        .once(ok(list(&[post_json("p9", 2000 + 7 * HOUR, 0)])))
-        .await;
-    request("GET", "channels/c1/posts?since=2000")
-        .respond_with(ResponseTemplate::new(500))
-        .expect(0)
-        .mount(&server)
-        .await;
-    let dir = tempfile::tempdir().unwrap();
-    let store = resync(&server, &cache(dir.path())).await;
-    assert_eq!(window(&store), ["p9"]);
-    assert!(posts::post(store.conn(), "p1").unwrap().is_none());
     server.verify().await;
 }
 
@@ -324,11 +275,17 @@ async fn a_failed_send_survives_a_channel_reset() {
     on(&server, "GET", "channels/c1/posts?per_page=60")
         .once(ok(list(&[post_json("p9", 2000 + 7 * HOUR, 0)])))
         .await;
+    request("GET", "channels/c1/posts?since=2000")
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
     let dir = tempfile::tempdir().unwrap();
     let path = cache(dir.path());
     failed_send(&path);
     let store = resync(&server, &path).await;
     assert_eq!(window(&store), ["me:9", "p9"]);
+    assert!(posts::post(store.conn(), "p1").unwrap().is_none());
     let queued = outbox::get(store.conn(), "me:9").unwrap().unwrap();
     assert!(queued.last_error.is_some());
     server.verify().await;

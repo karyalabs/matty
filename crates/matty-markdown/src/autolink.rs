@@ -5,12 +5,10 @@ use crate::Inline;
 
 /// Splits `text` into text and links for the URLs and emails in it.
 pub(crate) fn autolink(text: &str, out: &mut Vec<Inline>) {
-    let mut rest = text;
     let mut plain_start = 0;
-    let mut offset = 0;
-    while let Some(found) = next_link(rest) {
-        let start = offset + found.start;
-        let end = offset + found.end;
+    while let Some(found) = next_link(&text[plain_start..]) {
+        let start = plain_start + found.start;
+        let end = plain_start + found.end;
         if start > plain_start {
             push_text(out, &text[plain_start..start]);
         }
@@ -21,8 +19,6 @@ pub(crate) fn autolink(text: &str, out: &mut Vec<Inline>) {
             children: vec![Inline::Text(label.to_owned())],
         });
         plain_start = end;
-        offset = end;
-        rest = &text[end..];
     }
     if plain_start < text.len() {
         push_text(out, &text[plain_start..]);
@@ -40,7 +36,7 @@ pub(crate) fn link_spans(text: &str) -> Vec<std::ops::Range<usize>> {
     spans
 }
 
-fn push_text(out: &mut Vec<Inline>, text: &str) {
+pub(crate) fn push_text(out: &mut Vec<Inline>, text: &str) {
     if let Some(Inline::Text(last)) = out.last_mut() {
         last.push_str(text);
     } else {

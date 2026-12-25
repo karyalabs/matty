@@ -132,21 +132,12 @@ impl MainWindow {
             }
             self.apply_update(update, window, cx);
         } else if crate::preview::enabled()
-            && self
+            && let Some(name) = self
                 .teams_model
                 .read(cx)
-                .teams()
-                .iter()
-                .any(|t| t.id == team)
-        {
-            let name = self
-                .teams_model
-                .read(cx)
-                .teams()
-                .iter()
-                .find(|t| t.id == team)
+                .team(&team)
                 .map(|t| t.name.clone())
-                .unwrap_or_default();
+        {
             self.teams_model
                 .update(cx, |rail, cx| rail.set_current(Some(team.clone()), cx));
             self.browse
@@ -399,6 +390,7 @@ fn default_channel(rows: &[crate::sidebar::ChannelRow]) -> Option<SharedString> 
 #[cfg(test)]
 mod tests {
     use super::{Arrival, arrival, default_channel};
+    use crate::main_window::switch_tests::{account, launch_over};
     use crate::sidebar::{ChannelKind, ChannelRow, Presence};
 
     /// After sign-in the team opens where the user last was in it, while
@@ -455,61 +447,19 @@ mod tests {
         gpui_kit::Entity<super::MainWindow>,
         &mut gpui_kit::VisualTestContext,
     ) {
-        use crate::live::tests::{channel, section, team};
-        use matty_sync::ChangeSet;
-        use std::sync::Arc;
+        use crate::live::tests::{change, channel, section};
 
-        cx.update(crate::test_support::init);
-        let (view, cx) = cx.add_window_view(super::MainWindow::new);
-        let dir = tempfile::tempdir().unwrap();
-        let account = account();
-        view.update_in(cx, |this, window, cx| {
-            // Once the window is up: it would look for a session otherwise.
-            this.settings
-                .update(cx, |store, cx| store.update(cx, |s| *s = settings));
-            let (live, _) =
-                crate::live::Live::start(dir.path().join("account.sqlite"), &account).unwrap();
-            // The test says what sync sends: the engine's own thread would
-            // wake the window at any time.
-            let (sender, changes) = async_channel::unbounded();
-            std::mem::forget(sender);
-            this.run_live(&account, Ok((live, changes)), window, cx);
-            let changes = [
-                ChangeSet::Unreads {
-                    teams: Arc::from(vec![team("t1"), team("t2")]),
-                },
-                ChangeSet::Sidebar {
-                    team_id: "t1".into(),
-                    sections: Arc::from(vec![section(
-                        "c1",
-                        vec![channel("town", "O", 0, 0), channel("general", "O", 1, 1)],
-                    )]),
-                },
-                ChangeSet::Sidebar {
-                    team_id: "t2".into(),
-                    sections: Arc::from(vec![section(
-                        "c2",
-                        vec![channel("lobby", "O", 0, 0), channel("design", "O", 0, 0)],
-                    )]),
-                },
-            ];
-            for change in &changes {
-                this.apply(change, window, cx);
-            }
-        });
-        // The engine may still be opening the file; let the folder outlive it.
-        std::mem::forget(dir);
+        let first = vec![channel("town", "O", 0, 0), channel("general", "O", 1, 1)];
+        let second = vec![channel("lobby", "O", 0, 0), channel("design", "O", 0, 0)];
+        let changes = [
+            change::unreads(&["t1", "t2"]),
+            change::sidebar("t1", [section("c1", first)]),
+            change::sidebar("t2", [section("c2", second)]),
+        ];
+        let (view, sender, _, cx) = launch_over(Some(settings), &changes, cx);
+        // The window goes on listening to sync.
+        std::mem::forget(sender);
         (view, cx)
-    }
-
-    fn account() -> crate::settings::SavedAccount {
-        crate::settings::SavedAccount {
-            server: "http://localhost".into(),
-            user_id: "me".into(),
-            username: "me".into(),
-            display_name: "Me".into(),
-            ..Default::default()
-        }
     }
 
     /// Where the window is: the team, and the place in it.

@@ -213,13 +213,7 @@ impl StyleSpec {
         let greys = self.greys();
         let c = &mut self.colors;
         c.accent_light = lightness.clamp(0.05, 0.98);
-        // An ink flips to a pale ink in dark mode. A color stays the color:
-        // a mid-tone that carries a white label, or the pale tone chosen.
-        c.accent_dark = if chroma <= 0.05 {
-            (1.17 - lightness).clamp(0.6, 0.93)
-        } else {
-            lightness.clamp(0.57, 0.80)
-        };
+        c.accent_dark = dark_accent(lightness, chroma);
         c.accent_chroma = chroma.max(0.);
         c.accent_hue = hue.rem_euclid(360.);
         self.with_greys(greys)
@@ -250,14 +244,20 @@ impl StyleSpec {
     }
 }
 
-/// Builds the default preset's theme for `mode`; see [`theme_for`].
-pub fn theme(mode: ThemeMode) -> UiTheme {
-    theme_for(Preset::default(), mode)
+/// The dark-mode lightness of an accent. An ink flips to a pale ink. A
+/// color stays the color: a mid-tone that carries a white label, or the
+/// pale tone chosen.
+fn dark_accent(lightness: f32, chroma: f32) -> f32 {
+    if chroma <= 0.05 {
+        (1.17 - lightness).clamp(0.6, 0.93)
+    } else {
+        lightness.clamp(0.57, 0.80)
+    }
 }
 
-/// Builds `preset`'s theme for `mode`.
-pub fn theme_for(preset: Preset, mode: ThemeMode) -> UiTheme {
-    theme_from(&preset.style(), mode)
+/// Builds the default preset's theme for `mode`; see [`theme_from`].
+pub fn theme(mode: ThemeMode) -> UiTheme {
+    theme_from(&Preset::default().style(), mode)
 }
 
 /// Builds `style`'s theme for `mode`, with the contrast guard applied.
@@ -322,24 +322,11 @@ impl Palette {
 
     /// `style`'s semantic colors for `mode`.
     pub fn of(style: &StyleSpec, mode: ThemeMode) -> Self {
-        let tokens = palette::tokens(&style.colors, mode);
-        let get = |name| tokens.get(name).unwrap_or_default();
-        Self {
-            online: get("online"),
-            away: get("away"),
-            dnd: get("dnd"),
-            sidebar_online: get("sidebar-online"),
-            sidebar_away: get("sidebar-away"),
-            sidebar_dnd: get("sidebar-dnd"),
-            sidebar_faint: get("sidebar-faint"),
-            sidebar_field: tokens.sidebar_field,
-            sidebar_selected: tokens.sidebar_selected,
-            sidebar_contrasts: tokens.sidebar_contrasts,
-        }
+        palette::tokens(&style.colors, mode).palette
     }
 
     /// The palette for the current theme mode. Falls back to light before
-    /// [`install`] has run.
+    /// [`install_style`] has run.
     pub fn read(cx: &App) -> Self {
         cx.try_global::<Self>()
             .copied()
@@ -347,14 +334,9 @@ impl Palette {
     }
 }
 
-/// Installs `preset` for `mode`, keeping the text scale, spacing unit and
+/// Installs `style` for `mode`, keeping the text scale, spacing unit and
 /// motion settings the app already applied. Does nothing when the installed
 /// theme is already this one, so views are not repainted.
-pub fn install(preset: Preset, mode: ThemeMode, cx: &mut App) {
-    install_style(&preset.style(), mode, cx);
-}
-
-/// Installs `style` for `mode`, as [`install`] does a preset.
 pub fn install_style(style: &StyleSpec, mode: ThemeMode, cx: &mut App) {
     install_theme(theme_from(style, mode), Palette::of(style, mode), cx);
 }
@@ -734,11 +716,7 @@ pub fn empty_state(
                     .with_variant(EmptyMediaVariant::Icon)
                     .size(theme.space(10.))
                     .rounded_full()
-                    .child(
-                        lucide(glyph)
-                            .size(scaled(theme, metrics::ICON_LARGE))
-                            .text_color(theme.colors.muted_foreground),
-                    ),
+                    .child(muted_icon(glyph, metrics::ICON_LARGE, theme)),
             )
             .title(
                 EmptyTitle::new()
@@ -765,11 +743,8 @@ pub fn centered_empty(
 ) -> gpui_kit::Div {
     let theme = UiTheme::read(cx);
     div()
-        .flex_1()
-        .min_h_0()
-        .flex()
-        .items_center()
-        .justify_center()
+        .fill_h()
+        .centered()
         .p(theme.space(6.))
         .child(empty_state(glyph, title, description, cx))
 }
@@ -845,9 +820,7 @@ pub(crate) fn more_options_trigger(
         .type_style(UI, theme)
         .text_color(theme.colors.muted_foreground)
         .child(crate::ui::theme::disclosure_icon(
-            lucide(LucideIcon::ChevronDown)
-                .size(scaled(theme, metrics::ICON_SMALL))
-                .text_color(theme.colors.muted_foreground),
+            muted_icon(LucideIcon::ChevronDown, metrics::ICON_SMALL, theme),
             open,
         ))
         .child(crate::t!("prefs-more-options"))
@@ -879,15 +852,13 @@ pub(crate) fn filters(
         .h(scaled(theme, 30.))
         .when(open || active > 0, |t| t.bg(theme.colors.accent))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(theme.space(1.5))
-                .child(
-                    lucide(LucideIcon::ListFilter)
-                        .size(scaled(theme, metrics::ICON_SMALL))
-                        .text_color(theme.colors.foreground),
-                )
+            row(theme, 1.5)
+                .child(glyph(
+                    LucideIcon::ListFilter,
+                    metrics::ICON_SMALL,
+                    theme.colors.foreground,
+                    theme,
+                ))
                 .child(label),
         )
 }
@@ -921,8 +892,8 @@ pub fn with_presence(
     surface: Rgba,
     cx: &App,
 ) -> gpui_kit::Div {
-    let palette = Palette::read(cx);
-    let status = presence.map(|presence| avatar_status(presence, &palette));
+    let p = Palette::read(cx);
+    let status = presence.map(|presence| presence_status(presence, [p.online, p.away, p.dnd]));
     badged(avatar, width, presence.zip(status), surface, cx)
 }
 
@@ -949,8 +920,9 @@ pub fn with_sidebar_presence(
     surface: Rgba,
     cx: &App,
 ) -> gpui_kit::Div {
-    let palette = Palette::read(cx);
-    let status = presence.map(|presence| sidebar_avatar_status(presence, &palette));
+    let p = Palette::read(cx);
+    let colors = [p.sidebar_online, p.sidebar_away, p.sidebar_dnd];
+    let status = presence.map(|presence| presence_status(presence, colors));
     badged(avatar, width, presence.zip(status), surface, cx)
 }
 
@@ -1038,9 +1010,7 @@ fn badged(
                 .right(offset)
                 .bottom(offset)
                 .size(outer)
-                .flex()
-                .items_center()
-                .justify_center()
+                .centered()
                 .child(
                     lucide(mark)
                         .flex_shrink_0()
@@ -1050,30 +1020,9 @@ fn badged(
         }))
 }
 
-fn avatar_status(
-    presence: crate::sidebar::Presence,
-    palette: &Palette,
-) -> crate::ui::avatar::AvatarStatus {
-    presence_status(presence, palette.online, palette.away, palette.dnd)
-}
-
-fn sidebar_avatar_status(
-    presence: crate::sidebar::Presence,
-    palette: &Palette,
-) -> crate::ui::avatar::AvatarStatus {
-    presence_status(
-        presence,
-        palette.sidebar_online,
-        palette.sidebar_away,
-        palette.sidebar_dnd,
-    )
-}
-
 fn presence_status(
     presence: crate::sidebar::Presence,
-    online: Rgba,
-    away: Rgba,
-    dnd: Rgba,
+    [online, away, dnd]: [Rgba; 3],
 ) -> crate::ui::avatar::AvatarStatus {
     use crate::sidebar::Presence;
     use crate::ui::avatar::AvatarStatus;
@@ -1143,18 +1092,16 @@ mod tests {
     }
 
     #[test]
-    fn radius_and_style_round_trip() {
+    fn a_theme_takes_its_style_radius() {
         let mut style = Preset::Porcelain.style();
         style.radius = Radius::Round;
         assert_eq!(theme_from(&style, ThemeMode::Light).radius.base, px(12.));
-        let json = serde_json::to_string(&style).unwrap();
-        assert_eq!(serde_json::from_str::<StyleSpec>(&json).unwrap(), style);
     }
 
     #[test]
     fn presets_differ_and_use_plex() {
-        let graphite = theme_for(Preset::Graphite, ThemeMode::Light);
-        let porcelain = theme_for(Preset::Porcelain, ThemeMode::Light);
+        let graphite = theme_from(&Preset::Graphite.style(), ThemeMode::Light);
+        let porcelain = theme_from(&Preset::Porcelain.style(), ThemeMode::Light);
         assert_ne!(graphite.colors.primary, porcelain.colors.primary);
         assert_eq!(graphite.fonts.body, SANS);
         assert_eq!(porcelain.fonts.mono, MONO);
@@ -1193,14 +1140,15 @@ mod tests {
     #[test]
     fn avatar_statuses_name_the_presence() {
         use crate::sidebar::Presence;
-        let palette = Palette::for_mode(ThemeMode::Light);
-        let label = |presence| avatar_status(presence, &palette).label();
+        let p = Palette::for_mode(ThemeMode::Light);
+        let status = |presence| presence_status(presence, [p.online, p.away, p.dnd]);
+        let label = |presence| status(presence).label();
         assert_eq!(label(Presence::Online), "online");
         assert_eq!(label(Presence::Away), "away");
         assert_eq!(label(Presence::Dnd), "do not disturb");
         assert_eq!(label(Presence::Offline), "offline");
         assert_eq!(
-            avatar_status(Presence::Offline, &palette),
+            status(Presence::Offline),
             crate::ui::avatar::AvatarStatus::Offline
         );
         assert_eq!(

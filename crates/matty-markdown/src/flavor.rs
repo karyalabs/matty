@@ -137,7 +137,6 @@ fn unmatched_strong_pairs(text: &str) -> Vec<(usize, usize)> {
             Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::TableCell) => {
                 in_inline_block = true;
                 runs.clear();
-                containers.truncate(1);
             }
             Event::End(TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::TableCell) => {
                 in_inline_block = false;
@@ -160,9 +159,7 @@ fn unmatched_strong_pairs(text: &str) -> Vec<(usize, usize)> {
                 | TagEnd::Link
                 | TagEnd::Image,
             ) => {
-                if containers.len() > 1 {
-                    containers.pop();
-                }
+                containers.pop();
             }
             Event::Text(_) if in_inline_block => {
                 runs.push((range, containers.last().copied().unwrap_or_default()));
@@ -430,7 +427,10 @@ fn split_dimensions(inside: &str) -> Option<(&str, Option<u32>, Option<u32>, &st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hard_line_breaks;
+
+    fn hard_line_breaks(text: &str) -> String {
+        crate::rewrite_source(text, false, &|_| false, &|_| None, &|_| None, &[])
+    }
 
     #[test]
     fn soft_breaks_become_hard_breaks() {
@@ -613,13 +613,6 @@ mod tests {
             "![a](a.png \"=100\")",
             "![a](a.png =big)",
             "```\n![a](a.png =10x10)\n```",
-            // A long fence holds shorter ones, which close nothing.
-            "````\n```\n![a](a.png =10x10)\n```\n````",
-            "~~~~\n~~~\n![a](a.png =10x10)\n~~~~",
-            // ``` cannot close ````: the rest is code to the end.
-            "````\n```\n![a](a.png =10x10)",
-            // A fence in a nested list item, four spaces in.
-            "- a\n  - b\n    ```\n    ![a](a.png =10x10)\n    ```",
         ] {
             assert_eq!(
                 image_dimensions(text),

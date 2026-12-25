@@ -17,7 +17,7 @@ index 08d31698157e629155d1c77bb7aba5aaf6b7f01e..852ad37656362d016143d29c02a8709f
  
  fn load_underline(instance_id: u32) -> Underline {
 diff --git a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
-index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..1ab804d5df0fefa24f0274863f383f88162aadd3 100644
+index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..16ca79bc675025d8fb824c251f857f8e448693cf 100644
 --- a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
 +++ b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
 @@ -471,6 +471,8 @@ impl WgpuAtlasTextures {
@@ -37,7 +37,7 @@ index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..1ab804d5df0fefa24f0274863f383f88
              live_atlas_keys: 0,
          };
  
-@@ -522,35 +525,143 @@ impl WgpuAtlasTextures {
+@@ -522,35 +525,94 @@ impl WgpuAtlasTextures {
      }
  
      fn flush_uploads(&mut self) {
@@ -55,7 +55,7 @@ index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..1ab804d5df0fefa24f0274863f383f88
 +            let Some(texture) = self.storage.get_mut(id) else {
                  continue;
              };
-             let bytes_per_pixel = texture.bytes_per_pixel();
+-            let bytes_per_pixel = texture.bytes_per_pixel();
 -
 -            self.queue.write_texture(
 -                wgpu::TexelCopyTextureInfo {
@@ -80,7 +80,7 @@ index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..1ab804d5df0fefa24f0274863f383f88
 -                    depth_or_array_layers: 1,
 -                },
 -            );
-+            let bpp = bytes_per_pixel as usize;
++            let bpp = texture.bytes_per_pixel() as usize;
 +            if let Some(cpu_data) = texture.cpu_data.as_mut() {
 +                let tex_width = texture.texture.width();
 +                let tex_height = texture.texture.height();
@@ -113,31 +113,7 @@ index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..1ab804d5df0fefa24f0274863f383f88
 +                }
 +                if uploads.len() == 1 {
 +                    let upload = &uploads[0];
-+                    self.queue.write_texture(
-+                        wgpu::TexelCopyTextureInfo {
-+                            texture: &texture.texture,
-+                            mip_level: 0,
-+                            origin: wgpu::Origin3d {
-+                                x: upload.bounds.origin.x.0 as u32,
-+                                y: upload.bounds.origin.y.0 as u32,
-+                                z: 0,
-+                            },
-+                            aspect: wgpu::TextureAspect::All,
-+                        },
-+                        &upload.data,
-+                        wgpu::TexelCopyBufferLayout {
-+                            offset: 0,
-+                            bytes_per_row: Some(
-+                                upload.bounds.size.width.0 as u32 * bytes_per_pixel as u32,
-+                            ),
-+                            rows_per_image: None,
-+                        },
-+                        wgpu::Extent3d {
-+                            width: upload.bounds.size.width.0 as u32,
-+                            height: upload.bounds.size.height.0 as u32,
-+                            depth_or_array_layers: 1,
-+                        },
-+                    );
++                    texture.write_tile(&self.queue, upload.bounds, &upload.data);
 +                } else {
 +                    intervals.sort_unstable_by_key(|&(y0, _)| y0);
 +                    let mut bands = Vec::<(u32, u32)>::new();
@@ -176,37 +152,13 @@ index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..1ab804d5df0fefa24f0274863f383f88
 +                }
 +            } else {
 +                for upload in uploads {
-+                    self.queue.write_texture(
-+                        wgpu::TexelCopyTextureInfo {
-+                            texture: &texture.texture,
-+                            mip_level: 0,
-+                            origin: wgpu::Origin3d {
-+                                x: upload.bounds.origin.x.0 as u32,
-+                                y: upload.bounds.origin.y.0 as u32,
-+                                z: 0,
-+                            },
-+                            aspect: wgpu::TextureAspect::All,
-+                        },
-+                        &upload.data,
-+                        wgpu::TexelCopyBufferLayout {
-+                            offset: 0,
-+                            bytes_per_row: Some(
-+                                upload.bounds.size.width.0 as u32 * bytes_per_pixel as u32,
-+                            ),
-+                            rows_per_image: None,
-+                        },
-+                        wgpu::Extent3d {
-+                            width: upload.bounds.size.width.0 as u32,
-+                            height: upload.bounds.size.height.0 as u32,
-+                            depth_or_array_layers: 1,
-+                        },
-+                    );
++                    texture.write_tile(&self.queue, upload.bounds, &upload.data);
 +                }
 +            }
          }
      }
  }
-@@ -591,6 +702,13 @@ impl WgpuAtlasStorage {
+@@ -591,6 +653,13 @@ impl WgpuAtlasStorage {
              .and_then(|t| t.as_ref())
      }
  
@@ -220,7 +172,7 @@ index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..1ab804d5df0fefa24f0274863f383f88
      fn has_live_textures(&self) -> bool {
          self.monochrome_textures
              .textures
-@@ -615,6 +733,7 @@ struct WgpuAtlasTexture {
+@@ -615,6 +684,7 @@ struct WgpuAtlasTexture {
      texture: wgpu::Texture,
      view: wgpu::TextureView,
      format: wgpu::TextureFormat,
@@ -228,7 +180,41 @@ index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..1ab804d5df0fefa24f0274863f383f88
      live_atlas_keys: u32,
  }
  
-@@ -1101,4 +1220,54 @@ mod tests {
+@@ -637,6 +707,33 @@ impl WgpuAtlasTexture {
+         Some(tile)
+     }
+ 
++    fn write_tile(&self, queue: &wgpu::Queue, bounds: Bounds<DevicePixels>, data: &[u8]) {
++        let width = bounds.size.width.0 as u32;
++        queue.write_texture(
++            wgpu::TexelCopyTextureInfo {
++                texture: &self.texture,
++                mip_level: 0,
++                origin: wgpu::Origin3d {
++                    x: bounds.origin.x.0 as u32,
++                    y: bounds.origin.y.0 as u32,
++                    z: 0,
++                },
++                aspect: wgpu::TextureAspect::All,
++            },
++            data,
++            wgpu::TexelCopyBufferLayout {
++                offset: 0,
++                bytes_per_row: Some(width * self.bytes_per_pixel() as u32),
++                rows_per_image: None,
++            },
++            wgpu::Extent3d {
++                width,
++                height: bounds.size.height.0 as u32,
++                depth_or_array_layers: 1,
++            },
++        );
++    }
++
+     fn bytes_per_pixel(&self) -> u8 {
+         match self.format {
+             wgpu::TextureFormat::R8Unorm => 1,
+@@ -1101,4 +1198,54 @@ mod tests {
          assert!(!atlas.take_glyphs_invalidated());
          Ok(())
      }
@@ -284,10 +270,10 @@ index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..1ab804d5df0fefa24f0274863f383f88
 +    }
  }
 diff --git a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
-index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800da3891482 100644
+index 4cc934376a4b0c75b63767017c48d0411240e443..14d4de02cd441e8a2172fef03864e62dfdec6a08 100644
 --- a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
 +++ b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
-@@ -142,38 +142,31 @@ struct WgpuPipelines {
+@@ -142,38 +142,64 @@ struct WgpuPipelines {
      premultiplied_alpha: bool,
  }
  
@@ -304,6 +290,39 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
 +enum Group1Kind {
 +    Instances,
 +    PathTiles,
++}
++
++/// What the render pass has set, to skip setting it again.
++#[derive(Default)]
++struct PassState {
++    pipeline: Option<usize>,
++    group1: Option<Group1Kind>,
++    texture: Option<AtlasTextureId>,
++}
++
++impl PassState {
++    fn bind(
++        &mut self,
++        pass: &mut wgpu::RenderPass<'_>,
++        resources: &WgpuResources,
++        pipeline: &wgpu::RenderPipeline,
++        group1_kind: Group1Kind,
++    ) {
++        let pipeline_id = std::ptr::from_ref(pipeline) as usize;
++        if self.pipeline != Some(pipeline_id) {
++            pass.set_pipeline(pipeline);
++            self.pipeline = Some(pipeline_id);
++        }
++        if self.group1 != Some(group1_kind) {
++            let bg = match group1_kind {
++                Group1Kind::Instances => &resources.instances_bind_group,
++                Group1Kind::PathTiles => &resources.path_tiles_bind_group,
++            };
++            pass.set_bind_group(1, bg, &[]);
++            self.group1 = Some(group1_kind);
++            self.texture = None;
++        }
++    }
  }
  
  struct PathTileBinding {
@@ -337,7 +356,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
  }
  
  struct WgpuBindGroupLayouts {
-@@ -210,6 +203,8 @@ struct WgpuResources {
+@@ -210,6 +236,8 @@ struct WgpuResources {
      globals_buffer: wgpu::Buffer,
      globals_bind_group: wgpu::BindGroup,
      instance_data: InstanceData,
@@ -346,7 +365,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
  }
  
  struct CachedTextureBindGroup {
-@@ -221,6 +216,7 @@ struct WgpuRendererCore {
+@@ -221,6 +249,7 @@ struct WgpuRendererCore {
      resources: WgpuResources,
      atlas: Arc<WgpuAtlas>,
      gamma_offset: u64,
@@ -354,7 +373,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
      instance_data_capacity: u64,
      max_instance_data_size: u64,
      instance_data_alignment: u64,
-@@ -231,6 +227,10 @@ struct WgpuRendererCore {
+@@ -231,6 +260,10 @@ struct WgpuRendererCore {
      transient_attachments: bool,
      adapter_info: wgpu::AdapterInfo,
      depth_texture: Option<DepthTexture>,
@@ -365,7 +384,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
      /// Read by the headless renderer to create its render target.
      #[cfg(all(
          not(target_family = "wasm"),
-@@ -1034,7 +1034,10 @@ impl WgpuRenderer {
+@@ -1034,7 +1067,10 @@ impl WgpuRenderer {
      pub fn set_subpixel_layout(&mut self, is_bgr: bool) {
          self.is_bgr = is_bgr;
          if let Some(core) = self.core_mut() {
@@ -377,7 +396,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
          }
      }
  
-@@ -1280,6 +1283,11 @@ impl WgpuRendererCore {
+@@ -1280,6 +1316,11 @@ impl WgpuRendererCore {
                  },
              ],
          });
@@ -389,7 +408,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
          let max_texture_size = device.limits().max_texture_dimension_2d;
  
          Self {
-@@ -1293,9 +1301,12 @@ impl WgpuRendererCore {
+@@ -1293,9 +1334,12 @@ impl WgpuRendererCore {
                  globals_buffer,
                  globals_bind_group,
                  instance_data,
@@ -402,7 +421,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
              instance_data_capacity,
              max_instance_data_size,
              instance_data_alignment,
-@@ -1306,6 +1317,10 @@ impl WgpuRendererCore {
+@@ -1306,6 +1350,10 @@ impl WgpuRendererCore {
              transient_attachments: context.supports_transient_attachments(),
              adapter_info: context.adapter.get_info(),
              depth_texture: None,
@@ -413,7 +432,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
              #[cfg(all(
                  not(target_family = "wasm"),
                  any(test, feature = "bench-support", feature = "test-support")
-@@ -1315,6 +1330,69 @@ impl WgpuRendererCore {
+@@ -1315,6 +1363,32 @@ impl WgpuRendererCore {
          }
      }
  
@@ -422,68 +441,31 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
 +        layouts: &WgpuBindGroupLayouts,
 +        instance_data: &InstanceData,
 +    ) -> (wgpu::BindGroup, wgpu::BindGroup) {
-+        match instance_data {
-+            InstanceData::Storage(buffer) => {
-+                let whole = wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-+                    buffer,
-+                    offset: 0,
-+                    size: None,
-+                });
-+                let instances_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-+                    label: Some("instances_bind_group"),
-+                    layout: &layouts.instances,
-+                    entries: &[wgpu::BindGroupEntry {
-+                        binding: 0,
-+                        resource: whole.clone(),
-+                    }],
-+                });
-+                let path_tiles_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-+                    label: Some("path_tiles_bind_group"),
-+                    layout: &layouts.path_tiles,
-+                    entries: &[
-+                        wgpu::BindGroupEntry {
-+                            binding: 0,
-+                            resource: whole.clone(),
-+                        },
-+                        wgpu::BindGroupEntry {
-+                            binding: 1,
-+                            resource: whole.clone(),
-+                        },
-+                        wgpu::BindGroupEntry {
-+                            binding: 2,
-+                            resource: whole,
-+                        },
-+                    ],
-+                });
-+                (instances_bg, path_tiles_bg)
-+            }
-+            InstanceData::Texture { view, .. } => {
-+                let tex = wgpu::BindingResource::TextureView(view);
-+                let instances_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-+                    label: Some("instances_bind_group"),
-+                    layout: &layouts.instances,
-+                    entries: &[wgpu::BindGroupEntry {
-+                        binding: 0,
-+                        resource: tex.clone(),
-+                    }],
-+                });
-+                let path_tiles_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-+                    label: Some("path_tiles_bind_group"),
-+                    layout: &layouts.path_tiles,
-+                    entries: &[wgpu::BindGroupEntry {
-+                        binding: 0,
-+                        resource: tex,
-+                    }],
-+                });
-+                (instances_bg, path_tiles_bg)
-+            }
-+        }
++        let (resource, path_tile_bindings) = match instance_data {
++            InstanceData::Storage(buffer) => (buffer.as_entire_binding(), 3),
++            InstanceData::Texture { view, .. } => (wgpu::BindingResource::TextureView(view), 1),
++        };
++        let entry = |binding| wgpu::BindGroupEntry {
++            binding,
++            resource: resource.clone(),
++        };
++        let instances_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
++            label: Some("instances_bind_group"),
++            layout: &layouts.instances,
++            entries: &[entry(0)],
++        });
++        let path_tiles_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
++            label: Some("path_tiles_bind_group"),
++            layout: &layouts.path_tiles,
++            entries: &(0..path_tile_bindings).map(entry).collect::<Vec<_>>(),
++        });
++        (instances_bg, path_tiles_bg)
 +    }
 +
      fn resources(&self) -> &WgpuResources {
          &self.resources
      }
-@@ -1359,18 +1437,21 @@ impl WgpuRendererCore {
+@@ -1359,18 +1433,21 @@ impl WgpuRendererCore {
  
          self.atlas.before_frame();
  
@@ -517,7 +499,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
  
          self.record_frame(scene, target_view, size, clear_color, queries)
              .inspect_err(|_| {
-@@ -1417,7 +1498,11 @@ impl WgpuRendererCore {
+@@ -1417,7 +1494,11 @@ impl WgpuRendererCore {
              0,
              bytemuck::bytes_of(&globals),
          );
@@ -530,7 +512,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
          self.ensure_depth_texture(size);
          let depth_view = &self
              .depth_texture
-@@ -1427,7 +1512,7 @@ impl WgpuRendererCore {
+@@ -1427,7 +1508,7 @@ impl WgpuRendererCore {
          // Quads are written first, so their instance indices are their
          // indices in `scene.quads` on both transports, which the quad depths
          // rely on.
@@ -539,14 +521,12 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
  
          let mut encoder =
              self.resources()
-@@ -1466,100 +1551,137 @@ impl WgpuRendererCore {
+@@ -1466,100 +1547,119 @@ impl WgpuRendererCore {
              }
              pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
  
 +            let mut last_depth: Option<(f32, f32)> = None;
-+            let mut last_pipeline: Option<usize> = None;
-+            let mut last_group1: Option<Group1Kind> = None;
-+            let mut last_texture: Option<AtlasTextureId> = None;
++            let mut state = PassState::default();
 +
              self.draw_instances(
 -                &instance_bindings.quads,
@@ -555,9 +535,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
                  &self.resources().pipelines.opaque_quads,
                  instance_range(0..scene.quads.len()),
                  &mut pass,
-+                &mut last_pipeline,
-+                &mut last_group1,
-+                &mut last_texture,
++                &mut state,
              );
  
              let viewport_width = size.width.0 as f32;
@@ -608,9 +586,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
 -                            instance_range(range),
 +                            instance_range(range.clone()),
                              &mut pass,
-+                            &mut last_pipeline,
-+                            &mut last_group1,
-+                            &mut last_texture,
++                            &mut state,
                          )
                      }
                      PrimitiveBatch::Shadows(range) => self.draw_instances(
@@ -621,9 +597,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
 -                        instance_range(range),
 +                        instance_range(range.clone()),
                          &mut pass,
-+                        &mut last_pipeline,
-+                        &mut last_group1,
-+                        &mut last_texture,
++                        &mut state,
                      ),
                      PrimitiveBatch::Paths(range) => {
                          let tiles_start = path_tile_cursor;
@@ -639,9 +613,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
                              &self.resources().pipelines.path_tiles,
                              instance_range(tiles_start..path_tile_cursor),
                              &mut pass,
-+                            &mut last_pipeline,
-+                            &mut last_group1,
-+                            &mut last_texture,
++                            &mut state,
                          )
                      }
                      PrimitiveBatch::Underlines(range) => self.draw_instances(
@@ -652,9 +624,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
 -                        instance_range(range),
 +                        instance_range(range.clone()),
                          &mut pass,
-+                        &mut last_pipeline,
-+                        &mut last_group1,
-+                        &mut last_texture,
++                        &mut state,
                      ),
                      PrimitiveBatch::MonochromeSprites { texture_id, range } => {
                          self.draw_sprites(
@@ -666,9 +636,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
 -                            instance_range(range),
 +                            instance_range(range.clone()),
                              &mut pass,
-+                            &mut last_pipeline,
-+                            &mut last_group1,
-+                            &mut last_texture,
++                            &mut state,
                          )?;
                      }
                      PrimitiveBatch::SubpixelSprites { texture_id, range } => {
@@ -686,9 +654,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
 -                            instance_range(range),
 +                            instance_range(range.clone()),
                              &mut pass,
-+                            &mut last_pipeline,
-+                            &mut last_group1,
-+                            &mut last_texture,
++                            &mut state,
                          )?;
                      }
                      PrimitiveBatch::PolychromeSprites { texture_id, range } => {
@@ -701,13 +667,11 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
 -                            instance_range(range),
 +                            instance_range(range.clone()),
                              &mut pass,
-+                            &mut last_pipeline,
-+                            &mut last_group1,
-+                            &mut last_texture,
++                            &mut state,
                          )?;
                      }
                      // Surfaces are macOS-only for video playback and are not
-@@ -1573,6 +1695,7 @@ impl WgpuRendererCore {
+@@ -1573,6 +1673,7 @@ impl WgpuRendererCore {
                  queries.pass_ending(&mut pass);
              }
          }
@@ -715,7 +679,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
  
          self.resources()
              .queue
-@@ -1621,38 +1744,61 @@ impl WgpuRendererCore {
+@@ -1621,38 +1722,61 @@ impl WgpuRendererCore {
          scene: &Scene,
          instance_offset: &mut u64,
      ) -> Result<InstanceBindings> {
@@ -808,7 +772,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
          })
      }
  
-@@ -1680,13 +1826,13 @@ impl WgpuRendererCore {
+@@ -1680,13 +1804,13 @@ impl WgpuRendererCore {
              })
      }
  
@@ -825,11 +789,8 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
                  _ => continue,
              };
              if !texture_ids.contains(&texture_id) {
-@@ -1726,31 +1872,50 @@ impl WgpuRendererCore {
-         }
-     }
+@@ -1728,29 +1852,28 @@ impl WgpuRendererCore {
  
-+    #[allow(clippy::too_many_arguments)]
      fn draw_instances(
          &self,
 -        instances: &InstanceBinding,
@@ -838,9 +799,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
          pipeline: &wgpu::RenderPipeline,
          range: Range<u32>,
          pass: &mut wgpu::RenderPass<'_>,
-+        last_pipeline: &mut Option<usize>,
-+        last_group1: &mut Option<Group1Kind>,
-+        last_texture: &mut Option<AtlasTextureId>,
++        state: &mut PassState,
      ) {
          if range.is_empty() {
              return;
@@ -851,25 +810,10 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
 -            0..4,
 -            instances.first_instance + range.start..instances.first_instance + range.end,
 -        );
-+        let resources = self.resources();
-+        let pipeline_id = std::ptr::from_ref(pipeline) as usize;
-+        if *last_pipeline != Some(pipeline_id) {
-+            pass.set_pipeline(pipeline);
-+            *last_pipeline = Some(pipeline_id);
-+        }
-+        if *last_group1 != Some(group1_kind) {
-+            let bg = match group1_kind {
-+                Group1Kind::Instances => &resources.instances_bind_group,
-+                Group1Kind::PathTiles => &resources.path_tiles_bind_group,
-+            };
-+            pass.set_bind_group(1, bg, &[]);
-+            *last_group1 = Some(group1_kind);
-+            *last_texture = None;
-+        }
++        state.bind(pass, self.resources(), pipeline, group1_kind);
 +        pass.draw(0..4, first_instance + range.start..first_instance + range.end);
      }
  
-+    #[allow(clippy::too_many_arguments)]
      fn draw_sprites(
          &self,
 -        sprite_instances: &InstanceBinding,
@@ -878,13 +822,11 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
          pipeline: &wgpu::RenderPipeline,
          range: Range<u32>,
          pass: &mut wgpu::RenderPass<'_>,
-+        last_pipeline: &mut Option<usize>,
-+        last_group1: &mut Option<Group1Kind>,
-+        last_texture: &mut Option<AtlasTextureId>,
++        state: &mut PassState,
      ) -> Result<()> {
          if range.is_empty() {
              return Ok(());
-@@ -1761,14 +1926,21 @@ impl WgpuRendererCore {
+@@ -1761,14 +1884,12 @@ impl WgpuRendererCore {
          let Some(texture) = resources.atlas_texture_bind_groups.get(&texture_id) else {
              return Ok(());
          };
@@ -896,25 +838,16 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
 -            sprite_instances.first_instance + range.start
 -                ..sprite_instances.first_instance + range.end,
 -        );
-+        let pipeline_id = std::ptr::from_ref(pipeline) as usize;
-+        if *last_pipeline != Some(pipeline_id) {
-+            pass.set_pipeline(pipeline);
-+            *last_pipeline = Some(pipeline_id);
-+        }
-+        if *last_group1 != Some(Group1Kind::Instances) {
-+            pass.set_bind_group(1, &resources.instances_bind_group, &[]);
-+            *last_group1 = Some(Group1Kind::Instances);
-+            *last_texture = None;
-+        }
-+        if *last_texture != Some(texture_id) {
++        state.bind(pass, resources, pipeline, Group1Kind::Instances);
++        if state.texture != Some(texture_id) {
 +            pass.set_bind_group(2, &texture.bind_group, &[]);
-+            *last_texture = Some(texture_id);
++            state.texture = Some(texture_id);
 +        }
 +        pass.draw(0..4, first_instance + range.start..first_instance + range.end);
          Ok(())
      }
  
-@@ -1788,17 +1960,12 @@ impl WgpuRendererCore {
+@@ -1788,17 +1909,12 @@ impl WgpuRendererCore {
          // reserve the 16-byte minimum.
          let size = byte_len.max(16);
          if self.uses_texture_instance_data {
@@ -933,7 +866,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
          }
      }
  
-@@ -1836,11 +2003,8 @@ impl WgpuRendererCore {
+@@ -1836,11 +1952,8 @@ impl WgpuRendererCore {
          }
          *instance_offset = offset + allocation_size;
  
@@ -947,7 +880,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
  
          let resources = self.resources();
          if !data.is_empty() {
-@@ -1851,116 +2015,7 @@ impl WgpuRendererCore {
+@@ -1851,116 +1964,7 @@ impl WgpuRendererCore {
                  }
              }
          }
@@ -1065,7 +998,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
      }
  
      fn write_instance_texture(resources: &WgpuResources, offset: u64, data: &[u8]) {
-@@ -2066,9 +2121,8 @@ impl WgpuRendererCore {
+@@ -2066,9 +2070,8 @@ impl WgpuRendererCore {
              "instance data grown from {} to {capacity}",
              self.instance_data_capacity
          );
@@ -1077,7 +1010,7 @@ index 251bf918775cde5e08364b629fbdc82836a32935..cd426e9b8c2735ef58b4ede91100800d
          let uses_texture_instance_data = self.uses_texture_instance_data;
          let resources = self.resources_mut();
          if uses_texture_instance_data {
-@@ -2087,6 +2141,14 @@ impl WgpuRendererCore {
+@@ -2087,6 +2090,14 @@ impl WgpuRendererCore {
                  }));
              self.instance_data_capacity = capacity;
          }

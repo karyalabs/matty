@@ -448,25 +448,15 @@ mod tests {
         );
     }
 
-    /// About lists the GPUI and gpuicn this workspace locks, the official
-    /// `gpui` crate included.
+    /// About lists the GPUI and gpuicn this workspace locks.
     #[test]
     fn this_build_names_its_gpui_and_gpuicn() {
         let lock = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"));
-        let gpui = crate::lockfile::locked(lock, "gpui")
-            .or_else(|| crate::lockfile::locked(lock, "gpui-pre"))
-            .unwrap();
-        assert_eq!(BUILD_GPUI, gpui);
+        assert_eq!(BUILD_GPUI, crate::lockfile::locked(lock, "gpui").unwrap());
         assert_eq!(
             BUILD_GPUICN,
             crate::lockfile::locked(lock, "gpuicn").unwrap()
         );
-        let app = AppAbout {
-            gpui: Some(BUILD_GPUI.into()),
-            gpuicn: Some(BUILD_GPUICN.into()),
-            ..app()
-        };
-        assert!(details(&app, &[]).contains(&format!("\nGPUI: {gpui}\n")));
     }
 
     #[test]

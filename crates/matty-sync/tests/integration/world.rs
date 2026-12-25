@@ -8,11 +8,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use matty_api::models::{Channel, Post};
 use matty_api::ws::ConnectionState;
-use matty_api::{Client, Credentials, NewPost};
+use matty_api::{Client, NewPost, PostsQuery};
 use matty_store::Store;
 use matty_store::sidebar::SidebarChannel;
 use matty_sync::{ChangeSet, Command, Connection, SyncHandle};
 use serde_json::{Value, json};
+
+use crate::common::sign_in;
 
 /// How long any one wait may take.
 pub const WAIT: Duration = Duration::from_secs(30);
@@ -24,20 +26,6 @@ pub fn server() -> Option<(String, String)> {
         return None;
     };
     Some((url, std::env::var("MATTY_TEST_PASSWORD").unwrap()))
-}
-
-/// Signs in to `url` as `login`.
-pub async fn sign_in(url: &str, login: &str, password: &str) -> (Client, String) {
-    let signed_in = Client::new(url)
-        .unwrap()
-        .login(&Credentials {
-            login_id: login.into(),
-            password: password.into(),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    (signed_in.client, signed_in.user.id)
 }
 
 /// A name no other run has used: lowercase letters and digits.
@@ -147,49 +135,21 @@ impl World {
         // unread, and as a mention of whoever was added. The server posts
         // them in the background, so wait for them before viewing, and view
         // again until the server agrees the channel is read.
-        let joined = |posts: &Value| {
-            posts["posts"]
-                .as_object()
-                .map(|posts| {
-                    posts
-                        .values()
-                        .filter(|p| p["type"] == "system_add_to_channel")
-                        .count()
-                })
-                .unwrap_or(0)
-        };
-        let deadline = std::time::Instant::now() + WAIT;
-        loop {
-            let posts: Value = admin
-                .get(&format!("channels/{}/posts", channel.id))
-                .await
-                .unwrap();
-            if joined(&posts) >= users.len() {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "timed out waiting for the join messages"
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+        eventually("the join messages", || async {
+            let query = PostsQuery::latest(60);
+            let list = admin.channel_posts(&channel.id, &query).await.unwrap();
+            let joined = list.posts.values();
+            let joined = joined.filter(|p| p.kind == "system_add_to_channel");
+            joined.count() >= users.len()
+        })
+        .await;
         for user in &users {
-            loop {
+            eventually("the channel to be read", || async {
                 user.client.view_channel(&channel.id, "").await.unwrap();
-                let member: Value = user
-                    .client
-                    .get(&format!("channels/{}/members/{}", channel.id, user.id))
-                    .await
-                    .unwrap();
-                if member["mention_count"] == 0 {
-                    break;
-                }
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "timed out waiting for the channel to be read"
-                );
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
+                let member = user.client.my_channel_member(&channel.id).await;
+                member.unwrap().mention_count == 0
+            })
+            .await;
         }
         let other = users.pop().unwrap();
         let me = users.pop().unwrap();

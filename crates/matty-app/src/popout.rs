@@ -140,10 +140,10 @@ pub struct Request {
 
 #[derive(Clone, Debug)]
 pub enum Ask {
-    /// Show the channel, at `post` when given.
+    /// Show the channel at `post`.
     Show {
         channel: SharedString,
-        post: Option<SharedString>,
+        post: SharedString,
     },
     OpenLink(SharedString),
     /// The direct message with this user id.
@@ -625,7 +625,6 @@ fn first_content(target: &Target, preview: bool, live: Option<&Live>) -> Option<
     };
     match target {
         Target::Thread { root, channel } => preview::thread(channel, root)
-            .filter(|_| preview)
             .map(|thread| RightPaneContent::Thread(std::rc::Rc::new(thread))),
         Target::Listing(PoppedListing::Saved) => {
             Some(RightPaneContent::Saved(listed(preview::saved)))
@@ -754,18 +753,6 @@ impl PopOutView {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_tests(
-        target: Target,
-        server: String,
-        live: Option<(Live, async_channel::Receiver<ChangeSet>)>,
-        host: Host,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self::new(target, server, live, host, window, cx)
-    }
-
     /// The commands its sync sent that `pick` takes.
     #[cfg(test)]
     pub(crate) fn sent_for_tests<T>(&self, pick: impl Fn(&Command) -> Option<T>) -> Vec<T> {
@@ -780,7 +767,7 @@ impl PopOutView {
         live.server_features_for_tests(crate::priority::Features::default());
     }
 
-    fn new(
+    pub(crate) fn new(
         target: Target,
         server: String,
         live: Option<(Live, async_channel::Receiver<ChangeSet>)>,
@@ -811,7 +798,10 @@ impl PopOutView {
             Target::Channel(id) => {
                 let model = (live.is_none()).then(|| preview::channel(id)).flatten();
                 let view = cx.new(|cx| ChannelView::new(model, me, window, cx));
-                view.update(cx, |view, _| view.set_directory(directory));
+                view.update(cx, |view, cx| {
+                    view.set_directory(directory);
+                    view.set_split_controls(host == Host::Split, cx);
+                });
                 cx.subscribe_in(&view, window, Self::channel_event).detach();
                 Content::Channel(view)
             }
@@ -1175,13 +1165,6 @@ impl PopOutView {
         }
     }
 
-    /// Shows or hides the header's split view buttons.
-    pub fn set_split_controls(&self, shown: bool, cx: &mut Context<Self>) {
-        if let Content::Channel(view) = &self.content {
-            view.update(cx, |view, cx| view.set_split_controls(shown, cx));
-        }
-    }
-
     /// Scrolls to `post` and tints it, as a notification's click asks.
     pub fn jump_to(&mut self, post: SharedString, cx: &mut Context<Self>) {
         match (&self.content, &self.target) {
@@ -1490,7 +1473,6 @@ impl PopOutView {
         self.set_title(window, cx);
     }
 
-    /// The channel view.
     /// A dialog of this pane blocks its transcript (#2164).
     pub fn any_dialog_open(&self, cx: &App) -> bool {
         self.interactive_dialog.read(cx).is_open()
@@ -1519,12 +1501,12 @@ impl Render for PopOutView {
             cx.defer_in(window, |this, window, cx| this.see_thread(window, cx));
         }
         let theme = UiTheme::read(cx).clone();
+        let content = match &self.content {
+            Content::Channel(view) => main_window::channel_pane(view),
+            Content::Thread(pane) => main_window::cached_pane(pane),
+        };
         if self.host == Host::Split {
             // The main window's selection root and toasts are around it.
-            let content = match &self.content {
-                Content::Channel(view) => main_window::channel_pane(view),
-                Content::Thread(pane) => main_window::cached_pane(pane),
-            };
             return v_flex()
                 .key_context(actions::SPLIT_PANE)
                 .track_focus(&self.focus)
@@ -1538,10 +1520,6 @@ impl Render for PopOutView {
                 .into_any_element();
         }
         let title = self.title(cx);
-        let content = match &self.content {
-            Content::Channel(view) => main_window::channel_pane(view),
-            Content::Thread(pane) => main_window::cached_pane(pane),
-        };
         let root = v_flex()
             .key_context(actions::POP_OUT)
             .track_focus(&self.focus)
@@ -1694,35 +1672,9 @@ mod tests {
         });
         cx.run_until_parked();
 
-        let bodies = |cx: &mut TestAppContext| {
-            let main = main_window
-                .update(cx, |view, _, _| {
-                    view.model().map(|model| {
-                        model
-                            .posts
-                            .iter()
-                            .map(|p| p.body.to_string())
-                            .collect::<Vec<_>>()
-                    })
-                })
-                .unwrap()
-                .unwrap_or_default();
-            let popped = popped
-                .update(cx, |view, _, cx| {
-                    let channel = view.channel_view().unwrap().read(cx);
-                    channel
-                        .model()
-                        .map(|model| {
-                            model
-                                .posts
-                                .iter()
-                                .map(|p| p.body.to_string())
-                                .collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default()
-                })
-                .unwrap();
-            (main, popped)
+        let bodies = |view: &ChannelView| -> Vec<String> {
+            let posts = &view.model().unwrap().posts;
+            posts.iter().map(|p| p.body.to_string()).collect()
         };
         let post = |id: &str, channel_id: &str, message: &str| matty_api::models::Post {
             id: id.into(),
@@ -1753,9 +1705,12 @@ mod tests {
                 .unwrap();
             cx.run_until_parked();
         }
-        let (main_bodies, popped_bodies) = bodies(cx);
-        assert_eq!(main_bodies, ["hello", "a new message"]);
-        assert_eq!(popped_bodies, main_bodies);
+        let main = main_window.update(cx, |view, _, _| bodies(view));
+        assert_eq!(main.unwrap(), ["hello", "a new message"]);
+        let popped_bodies = popped.update(cx, |view, _, cx| {
+            bodies(view.channel_view().unwrap().read(cx))
+        });
+        assert_eq!(popped_bodies.unwrap(), ["hello", "a new message"]);
 
         // The window saved its place, and closing it forgets it.
         let saved =

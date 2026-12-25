@@ -595,7 +595,6 @@ impl InteractiveDialogView {
             if let Some(form) = answer.next_form() {
                 let carried = std::mem::take(&mut shown.carried);
                 let request = Arc::new(OpenDialogRequest {
-                    trigger_id: shown.request.trigger_id.clone(),
                     url: shown.request.url.clone(),
                     dialog: form.clone(),
                 });
@@ -614,7 +613,6 @@ impl InteractiveDialogView {
             let mut carried = std::mem::take(&mut shown.carried);
             carried.extend(std::mem::take(&mut shown.sent));
             let request = Arc::new(OpenDialogRequest {
-                trigger_id: shown.request.trigger_id.clone(),
                 url: shown.request.url.clone(),
                 dialog: form.clone(),
             });
@@ -642,21 +640,18 @@ impl InteractiveDialogView {
         if shown.submitting {
             return;
         }
-        let values: Vec<(&DialogField, FieldValue)> = shown
+        let errors: HashMap<String, SharedString> = shown
             .fields
             .iter()
-            .map(|field| (field, field.value(cx)))
-            .collect();
-        let errors: HashMap<String, SharedString> = values
-            .iter()
-            .filter_map(|(field, value)| {
-                problem(&field.element, value)
+            .filter_map(|field| {
+                problem(&field.element, &field.value(cx))
                     .map(|error| (field.element.name.clone(), error.into()))
             })
             .collect();
-        let step: HashMap<String, Value> = values
+        let step: HashMap<String, Value> = shown
+            .fields
             .iter()
-            .map(|(field, _)| (field.element.name.clone(), field.submitted(cx)))
+            .map(|field| (field.element.name.clone(), field.submitted(cx)))
             .collect();
         let mut submission = shown.carried.clone();
         submission.extend(step.clone());
@@ -1089,6 +1084,9 @@ impl Render for InteractiveDialogView {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use super::*;
 
     fn element(kind: &str) -> DialogElement {
@@ -1221,9 +1219,9 @@ mod tests {
         assert_eq!(DialogChange::from_change(&other), None);
     }
 
-    /// The dialog under test and what it sent.
-    struct Host {
-        dialog: Entity<InteractiveDialogView>,
+    /// A window's root with the dialog under test in it.
+    pub(super) struct Host {
+        pub(super) dialog: Entity<InteractiveDialogView>,
     }
 
     impl Render for Host {
@@ -1232,9 +1230,40 @@ mod tests {
         }
     }
 
+    /// A window with `request`'s dialog open, and what it sends.
+    fn open(
+        request: Arc<OpenDialogRequest>,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (
+        Entity<InteractiveDialogView>,
+        Rc<RefCell<Vec<DialogSubmit>>>,
+        gpui_kit::VisualTestContext,
+    ) {
+        cx.update(crate::init_for_tests);
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let record = sent.clone();
+        let window = cx.add_window(move |window, cx| {
+            let dialog = cx.new(|_| InteractiveDialogView::new());
+            cx.subscribe(&dialog, move |_, _, event: &InteractiveDialogEvent, _| {
+                if let InteractiveDialogEvent::Submit(submit) = event {
+                    record.borrow_mut().push(submit.clone());
+                }
+            })
+            .detach();
+            dialog.update(cx, |dialog, cx| {
+                dialog.open(request, &MenuSources::default(), window, cx)
+            });
+            Host { dialog }
+        });
+        let cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let dialog = window
+            .read_with(&cx, |host, _| host.dialog.clone())
+            .unwrap();
+        (dialog, sent, cx)
+    }
+
     fn request() -> Arc<OpenDialogRequest> {
         Arc::new(OpenDialogRequest {
-            trigger_id: "t".into(),
             url: "https://hook.example.com".into(),
             dialog: matty_api::models::Dialog {
                 callback_id: "deploy".into(),
@@ -1267,7 +1296,6 @@ mod tests {
     /// field after it; a refused submission goes to the first wrong field.
     #[gpui_kit::test]
     fn focus_goes_to_the_first_control_then_the_first_error(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
         let mut ask = (*request()).clone();
         ask.dialog.elements.insert(
             0,
@@ -1282,18 +1310,7 @@ mod tests {
                 ..DialogElement::default()
             },
         );
-        let ask = Arc::new(ask);
-        let window = cx.add_window(move |window, cx| {
-            let dialog = cx.new(|_| InteractiveDialogView::new());
-            dialog.update(cx, |dialog, cx| {
-                dialog.open(ask, &MenuSources::default(), window, cx)
-            });
-            Host { dialog }
-        });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        let dialog = window
-            .read_with(&cx, |host, _| host.dialog.clone())
-            .unwrap();
+        let (dialog, _sent, mut cx) = open(Arc::new(ask), cx);
         dialog.read_with(&cx, |dialog, _| {
             let shown = dialog.shown.as_ref().unwrap();
             let target = focus_target(shown, true, false).map(|f| f.element.name.as_str());
@@ -1315,29 +1332,7 @@ mod tests {
     /// about a field shows under it, and its yes closes the dialog.
     #[gpui_kit::test]
     fn submitting_shows_field_errors_and_closes_when_taken(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
-        let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let window = cx.add_window({
-            let sent = sent.clone();
-            move |window, cx| {
-                let dialog = cx.new(|_| InteractiveDialogView::new());
-                let record = sent.clone();
-                cx.subscribe(&dialog, move |_, _, event: &InteractiveDialogEvent, _| {
-                    if let InteractiveDialogEvent::Submit(submit) = event {
-                        record.borrow_mut().push(submit.clone());
-                    }
-                })
-                .detach();
-                dialog.update(cx, |dialog, cx| {
-                    dialog.open(request(), &MenuSources::default(), window, cx)
-                });
-                Host { dialog }
-            }
-        });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        let dialog = window
-            .read_with(&cx, |host, _| host.dialog.clone())
-            .unwrap();
+        let (dialog, sent, mut cx) = open(request(), cx);
         let press_submit = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             let bounds = cx
@@ -1470,59 +1465,36 @@ mod tests {
     /// answer leaves it open.
     #[gpui_kit::test]
     fn a_refresh_field_asks_for_the_form_again(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
-        let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let window = cx.add_window({
-            let sent = sent.clone();
-            move |window, cx| {
-                let dialog = cx.new(|_| InteractiveDialogView::new());
-                let record = sent.clone();
-                cx.subscribe(&dialog, move |_, _, event: &InteractiveDialogEvent, _| {
-                    if let InteractiveDialogEvent::Submit(submit) = event {
-                        record.borrow_mut().push(submit.clone());
-                    }
-                })
-                .detach();
-                let option = |value: &str| matty_api::models::PostActionOption {
-                    text: value.into(),
-                    value: value.into(),
-                };
-                let request = Arc::new(OpenDialogRequest {
-                    trigger_id: "t".into(),
-                    url: "https://hook.example.com/submit".into(),
-                    dialog: matty_api::models::Dialog {
-                        callback_id: "plan".into(),
-                        source_url: "https://hook.example.com/form".into(),
-                        elements: vec![
-                            DialogElement {
-                                name: "kind".into(),
-                                display_name: "Kind".into(),
-                                kind: "radio".into(),
-                                options: vec![option("bug"), option("idea")],
-                                refresh: true,
-                                ..DialogElement::default()
-                            },
-                            DialogElement {
-                                name: "title".into(),
-                                display_name: "Title".into(),
-                                kind: "text".into(),
-                                default: "Crash".into(),
-                                ..DialogElement::default()
-                            },
-                        ],
-                        ..Default::default()
+        let option = |value: &str| matty_api::models::PostActionOption {
+            text: value.into(),
+            value: value.into(),
+        };
+        let request = Arc::new(OpenDialogRequest {
+            url: "https://hook.example.com/submit".into(),
+            dialog: matty_api::models::Dialog {
+                callback_id: "plan".into(),
+                source_url: "https://hook.example.com/form".into(),
+                elements: vec![
+                    DialogElement {
+                        name: "kind".into(),
+                        display_name: "Kind".into(),
+                        kind: "radio".into(),
+                        options: vec![option("bug"), option("idea")],
+                        refresh: true,
+                        ..DialogElement::default()
                     },
-                });
-                dialog.update(cx, |dialog, cx| {
-                    dialog.open(request, &MenuSources::default(), window, cx)
-                });
-                Host { dialog }
-            }
+                    DialogElement {
+                        name: "title".into(),
+                        display_name: "Title".into(),
+                        kind: "text".into(),
+                        default: "Crash".into(),
+                        ..DialogElement::default()
+                    },
+                ],
+                ..Default::default()
+            },
         });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        let dialog = window
-            .read_with(&cx, |host, _| host.dialog.clone())
-            .unwrap();
+        let (dialog, sent, mut cx) = open(request, cx);
         let answer = |cx: &mut gpui_kit::VisualTestContext, answer: SubmitDialogResponse| {
             cx.update(|window, cx| {
                 dialog.update(cx, |dialog, cx| {
@@ -1580,29 +1552,7 @@ mod tests {
     /// Cancel tells an integration that asked to hear.
     #[gpui_kit::test]
     fn cancel_notifies_when_asked(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(crate::init_for_tests);
-        let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let window = cx.add_window({
-            let sent = sent.clone();
-            move |window, cx| {
-                let dialog = cx.new(|_| InteractiveDialogView::new());
-                let record = sent.clone();
-                cx.subscribe(&dialog, move |_, _, event: &InteractiveDialogEvent, _| {
-                    if let InteractiveDialogEvent::Submit(submit) = event {
-                        record.borrow_mut().push(submit.clone());
-                    }
-                })
-                .detach();
-                dialog.update(cx, |dialog, cx| {
-                    dialog.open(request(), &MenuSources::default(), window, cx)
-                });
-                Host { dialog }
-            }
-        });
-        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        let dialog = window
-            .read_with(&cx, |host, _| host.dialog.clone())
-            .unwrap();
+        let (dialog, sent, mut cx) = open(request(), cx);
         cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.cancel(window, cx)));
         let sent = sent.borrow();
         assert_eq!(sent.len(), 1);

@@ -1,4 +1,4 @@
-//! `hard_line_breaks` output read by the parser the message view uses
+//! `rewrite_source` output read by the parser the message view uses
 //! (`markdown`, through gpuicn), which must see the blocks Mattermost shows
 //! and never a `\` the source did not have.
 
@@ -50,12 +50,15 @@ fn outline(node: &Node, out: &mut String) {
     }
 }
 
+/// A message's source as `matty-app`'s `body_source` rewrites it.
+fn rewrite(text: &str) -> String {
+    let tada = |name: &str| name == "tada";
+    matty_markdown::rewrite_source(text, true, &tada, &|_| None, &|_| None, &[])
+}
+
 fn read(text: &str) -> String {
     let mut out = String::new();
-    outline(
-        &view_parse(&matty_markdown::hard_line_breaks(text)),
-        &mut out,
-    );
+    outline(&view_parse(&rewrite(text)), &mut out);
     out
 }
 
@@ -125,10 +128,7 @@ fn no_backslash_shows_that_was_not_typed() {
                         "{first}{newline}{indent}{marker} one{newline}{indent}{marker} two"
                     );
                     let mut found = Vec::new();
-                    texts(
-                        &view_parse(&matty_markdown::hard_line_breaks(&text)),
-                        &mut found,
-                    );
+                    texts(&view_parse(&rewrite(&text)), &mut found);
                     assert!(
                         found.iter().all(|text| !text.contains('\\')),
                         "{text:?} shows {found:?}"
@@ -137,17 +137,6 @@ fn no_backslash_shows_that_was_not_typed() {
             }
         }
     }
-}
-
-/// A message's source through Matty's passes, as `matty-app`'s
-/// `body_source` runs them, then read by the view's parser.
-fn read_message(text: &str) -> String {
-    let text = matty_markdown::close_fences_with_trailing_text(text);
-    let (text, _) = matty_markdown::image_dimensions(&text);
-    let text = matty_markdown::emoticons_as_emoji_codes(&text);
-    let text = matty_markdown::mattermost_strong(&text);
-    let text = matty_markdown::link_entities_in_source(&text, &|name| name == "tada");
-    read(&text)
 }
 
 /// A fence of four backticks or tildes, as people write to show code that
@@ -169,6 +158,6 @@ fn a_long_fence_holds_shorter_ones_as_code() {
         // ``` cannot close ````: CommonMark runs the block to the end.
         ("````\na\n```\nb".to_owned(), "code(a\n```\nb)".to_owned()),
     ] {
-        assert_eq!(read_message(&text), shown, "{text:?}");
+        assert_eq!(read(&text), shown, "{text:?}");
     }
 }

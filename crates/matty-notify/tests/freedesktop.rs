@@ -80,10 +80,6 @@ impl Service {
             .ok_or_else(|| zbus::fdo::Error::Failed("no capabilities today".into()))
     }
 
-    fn get_server_information(&self) -> (String, String, String, String) {
-        ("stand-in".into(), "matty".into(), "1".into(), "1.2".into())
-    }
-
     #[zbus(signal)]
     async fn action_invoked(emitter: &SignalEmitter<'_>, id: u32, action: &str)
     -> zbus::Result<()>;
@@ -168,6 +164,32 @@ async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
     panic!("{what} never happened");
 }
 
+/// What `wait` gives, or `None` after `ms` milliseconds.
+async fn within<T>(ms: u64, wait: impl Future<Output = Option<T>>) -> Option<T> {
+    future::or(wait, async {
+        async_io::Timer::after(Duration::from_millis(ms)).await;
+        None
+    })
+    .await
+}
+
+/// The stand-in service on the session bus, for as long as the connection is
+/// kept.
+async fn serve(calls: &Arc<Mutex<Calls>>, capabilities: Option<Vec<String>>) -> zbus::Connection {
+    zbus::connection::Builder::session()
+        .unwrap()
+        .name("org.freedesktop.Notifications")
+        .unwrap()
+        .serve_at(
+            "/org/freedesktop/Notifications",
+            Service(calls.clone(), capabilities),
+        )
+        .unwrap()
+        .build()
+        .await
+        .unwrap()
+}
+
 #[test]
 fn notifications_post_open_and_close_through_the_service() {
     if !on_private_bus("notifications_post_open_and_close_through_the_service") {
@@ -175,18 +197,7 @@ fn notifications_post_open_and_close_through_the_service() {
     }
     future::block_on(async {
         let calls = Arc::new(Mutex::new(Calls::default()));
-        let service = zbus::connection::Builder::session()
-            .unwrap()
-            .name("org.freedesktop.Notifications")
-            .unwrap()
-            .serve_at(
-                "/org/freedesktop/Notifications",
-                Service(calls.clone(), Some(vec!["actions".into(), "body".into()])),
-            )
-            .unwrap()
-            .build()
-            .await
-            .unwrap();
+        let service = serve(&calls, Some(vec!["actions".into(), "body".into()])).await;
         let watcher = zbus::Connection::session().await.unwrap();
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
@@ -228,11 +239,7 @@ fn notifications_post_open_and_close_through_the_service() {
         Service::action_invoked(emitter.signal_emitter(), 1, "default")
             .await
             .unwrap();
-        let opened = future::or(async { clicked_rx.recv().await.ok() }, async {
-            async_io::Timer::after(Duration::from_secs(2)).await;
-            None
-        })
-        .await;
+        let opened = within(2000, async { clicked_rx.recv().await.ok() }).await;
         assert_eq!(
             opened,
             Some(Clicked {
@@ -263,13 +270,10 @@ fn notifications_post_open_and_close_through_the_service() {
 
         // The badge reaches the launcher.
         notifier.set_badge(Badge::Mentions(3));
-        let message = future::or(async { badges.next().await }, async {
-            async_io::Timer::after(Duration::from_secs(2)).await;
-            None
-        })
-        .await
-        .expect("a badge signal")
-        .unwrap();
+        let message = within(2000, badges.next())
+            .await
+            .expect("a badge signal")
+            .unwrap();
         let (app_uri, properties): (String, HashMap<String, OwnedValue>) =
             message.body().deserialize().unwrap();
         assert_eq!(app_uri, "application://dev.arya.matty.desktop");
@@ -286,18 +290,7 @@ async fn mattermost_ripple(
     capabilities: Option<Vec<String>>,
 ) -> ((Option<String>, Option<String>, bool), String) {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let _service = zbus::connection::Builder::session()
-        .unwrap()
-        .name("org.freedesktop.Notifications")
-        .unwrap()
-        .serve_at(
-            "/org/freedesktop/Notifications",
-            Service(calls.clone(), capabilities),
-        )
-        .unwrap()
-        .build()
-        .await
-        .unwrap();
+    let _service = serve(&calls, capabilities).await;
     let (clicked, _clicks) = async_channel::unbounded();
     let notifier = matty_notify::backend::platform(clicked);
     notifier.set_sound_style(SoundStyle::Mattermost);
@@ -388,18 +381,7 @@ fn a_click_sent_right_behind_its_activation_token_arrives() {
     const CLICKS: u32 = 40;
     future::block_on(async {
         let calls = Arc::new(Mutex::new(Calls::default()));
-        let service = zbus::connection::Builder::session()
-            .unwrap()
-            .name("org.freedesktop.Notifications")
-            .unwrap()
-            .serve_at(
-                "/org/freedesktop/Notifications",
-                Service(calls.clone(), Some(vec!["actions".into(), "body".into()])),
-            )
-            .unwrap()
-            .build()
-            .await
-            .unwrap();
+        let service = serve(&calls, Some(vec!["actions".into(), "body".into()])).await;
         let (clicked_tx, clicked_rx) = async_channel::unbounded();
         let notifier = matty_notify::backend::platform(clicked_tx);
         let mut arrived = 0;
@@ -432,11 +414,7 @@ fn a_click_sent_right_behind_its_activation_token_arrives() {
             for message in [token, action, closed] {
                 service.send(&message).await.unwrap();
             }
-            let click = future::or(async { clicked_rx.recv().await.ok() }, async {
-                async_io::Timer::after(Duration::from_millis(500)).await;
-                None
-            })
-            .await;
+            let click = within(500, async { clicked_rx.recv().await.ok() }).await;
             arrived += u32::from(click.is_some_and(|click| {
                 click.post_id == format!("p{id}")
                     && click.activation_token.as_deref() == Some("token")

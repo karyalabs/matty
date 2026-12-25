@@ -13,6 +13,7 @@ use crate::ui::{
     calendar::{CalendarDate, CalendarState},
     date_time_picker::{CalendarTime, DateTimeState, HourCycle},
 };
+use crate::when::calendar_date;
 
 /// The day `text` names, counted from `today`: `today`, `tomorrow`,
 /// `yesterday`, `+3d`, `-1w`, `+2m`, or a date such as `2026-12-02` (a
@@ -139,11 +140,6 @@ fn limits(element: &DialogElement, today: Date) -> (Option<CalendarDate>, Option
 
 fn iso(date: CalendarDate) -> String {
     format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day())
-}
-
-fn calendar_date(date: Date) -> CalendarDate {
-    CalendarDate::new(date.year() as i32, date.month() as u8, date.day() as u8)
-        .unwrap_or_else(|| CalendarDate::from_days(0))
 }
 
 fn jiff_date(date: CalendarDate) -> Option<Date> {

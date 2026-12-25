@@ -2,7 +2,7 @@
 //! custom end of Do not disturb (#190) and the custom time of a scheduled
 //! message (#220). Times are the user's local clock.
 
-use gpui_kit::{App, AppContext as _, Entity};
+use gpui_kit::{App, Entity};
 use jiff::{Zoned, civil::Date};
 
 use crate::settings::ClockFormat;
@@ -10,11 +10,6 @@ use crate::ui::{
     calendar::CalendarDate,
     date_time_picker::{CalendarTime, DateTimeState, HourCycle},
 };
-
-/// A picker's state, to keep for the dialog's life.
-pub fn state(cx: &mut App) -> Entity<DateTimeState> {
-    cx.new(DateTimeState::new)
-}
 
 /// Readies `state` as the dialog opens: today as the calendar's today,
 /// nothing before now, the user's clock, and `at` or else the next half
@@ -73,7 +68,12 @@ fn next_half_hour(now: &Zoned) -> (Date, u16) {
     }
 }
 
-fn calendar_date(date: Date) -> CalendarDate {
+/// Today where the user is.
+pub(crate) fn today() -> CalendarDate {
+    calendar_date(crate::clock::now().date())
+}
+
+pub(crate) fn calendar_date(date: Date) -> CalendarDate {
     CalendarDate::new(date.year() as i32, date.month() as u8, date.day() as u8)
         .unwrap_or_else(|| CalendarDate::from_days(0))
 }
@@ -86,6 +86,7 @@ fn calendar_time(minutes: u16) -> CalendarTime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::AppContext as _;
 
     fn at(text: &str) -> Zoned {
         format!("{text}[UTC]").parse().unwrap()
@@ -111,7 +112,7 @@ mod tests {
     #[gpui_kit::test]
     fn only_times_still_ahead_are_picked(cx: &mut gpui_kit::TestAppContext) {
         let now = at("2026-11-05T09:10:00");
-        let state = cx.update(state);
+        let state = cx.update(|cx| cx.new(DateTimeState::new));
         cx.update(|cx| reset(&state, None, &now, ClockFormat::TwentyFourHour, cx));
         let first = cx.update(|cx| picked(&state, &now, cx));
         assert_eq!(

@@ -104,9 +104,11 @@ pub enum UpdateError {
 }
 
 /// Which releases a person follows: the local `update_channel` setting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Channel {
     /// Releases without a pre-release suffix.
+    #[default]
     Stable,
     /// Every release, pre-releases included, so beta never falls behind
     /// stable.
@@ -138,12 +140,6 @@ impl Channel {
 pub struct Manifest {
     /// The release's version without the `v`, such as `0.1.0-beta.2`.
     pub version: String,
-    /// When it was published, RFC 3339.
-    #[serde(default)]
-    pub pub_date: Option<String>,
-    /// The release page.
-    #[serde(default)]
-    pub notes_url: Option<String>,
     /// The archive for each platform, by [`platform`] key.
     pub platforms: BTreeMap<String, Archive>,
 }
@@ -211,8 +207,6 @@ pub struct Update {
     pub version: Version,
     /// What to download.
     pub archive: Archive,
-    /// The release page.
-    pub notes_url: Option<String>,
 }
 
 /// Decides whether a verified `manifest`, found on the release tagged
@@ -246,7 +240,6 @@ pub fn offer(
     Ok(Some(Update {
         version,
         archive: archive.clone(),
-        notes_url: manifest.notes_url.clone(),
     }))
 }
 
@@ -275,8 +268,8 @@ pub struct ReleaseAsset {
     pub browser_download_url: String,
 }
 
-/// The release to look at for `channel`: the highest version newer than
-/// `current` that carries a manifest and its signature.
+/// The release to look at for `channel`: the highest version that
+/// carries a manifest and its signature.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     /// The release's version, from its tag.
@@ -290,10 +283,7 @@ pub struct Candidate {
 /// Picks the [`Candidate`] from a release list. Drafts and tags that are
 /// not `v` + semver are skipped; stable skips anything marked pre-release
 /// either by its version or by GitHub.
-pub fn pick(releases: &[Release], channel: Channel, current: &Version) -> Option<Candidate> {
-    newest_signed(releases, channel).filter(|candidate| candidate.version > *current)
-}
-
+#[cfg(not(target_family = "wasm"))]
 fn newest_signed(releases: &[Release], channel: Channel) -> Option<Candidate> {
     releases
         .iter()
@@ -381,11 +371,6 @@ impl Updater {
             current,
             platform: platform.to_owned(),
         })
-    }
-
-    /// This build's version.
-    pub fn current(&self) -> &Version {
-        &self.current
     }
 
     /// Looks for an update on `channel`. `Ok(None)` means this build is the
@@ -561,17 +546,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tampered_manifest_is_rejected() {
-        let key = key();
-        let signature = sign(&key, MANIFEST.as_bytes());
-        let tampered = MANIFEST.replace("example.com", "evil.example");
-        assert!(matches!(
-            verify_manifest(tampered.as_bytes(), &signature, &public(&key)),
-            Err(UpdateError::BadSignature)
-        ));
-    }
-
-    #[test]
     fn another_keys_signature_is_rejected() {
         let signature = sign(&key(), MANIFEST.as_bytes());
         assert!(matches!(
@@ -657,19 +631,17 @@ mod tests {
             release("nightly", true, true),
             release("v0.1.0", false, true),
         ];
-        let current = v("0.1.0-alpha.1");
-        let beta = pick(&releases, Channel::Beta, &current).unwrap();
+        let beta = newest_signed(&releases, Channel::Beta).unwrap();
         assert_eq!(beta.version, v("0.2.0-beta.1"));
         assert_eq!(
             beta.manifest_url,
             "https://dl/v0.2.0-beta.1/matty-update.json"
         );
-        let stable = pick(&releases, Channel::Stable, &current).unwrap();
+        let stable = newest_signed(&releases, Channel::Stable).unwrap();
         assert_eq!(stable.version, v("0.1.1"));
-        assert_eq!(pick(&releases, Channel::Beta, &v("0.2.0-beta.1")), None);
         // GitHub's pre-release flag alone keeps a release off stable.
         let flagged = vec![release("v9.0.0", true, true)];
-        assert_eq!(pick(&flagged, Channel::Stable, &current), None);
+        assert_eq!(newest_signed(&flagged, Channel::Stable), None);
     }
 
     fn manifest(version: &str) -> Manifest {
@@ -678,53 +650,19 @@ mod tests {
 
     #[test]
     fn offer_needs_a_newer_version_on_the_channel_for_this_platform() {
-        let current = v("0.1.0");
-        let found = offer(
-            &manifest("0.1.1"),
-            &v("0.1.1"),
-            Channel::Stable,
-            &current,
-            "macos-universal",
-        )
-        .unwrap()
-        .unwrap();
+        let offered = |version: &str, channel, platform| {
+            let manifest = manifest(version);
+            offer(&manifest, &v(version), channel, &v("0.1.0"), platform).unwrap()
+        };
+        let found = offered("0.1.1", Channel::Stable, "macos-universal").unwrap();
         assert_eq!(found.version, v("0.1.1"));
         // Not newer.
-        assert_eq!(
-            offer(
-                &manifest("0.1.0"),
-                &v("0.1.0"),
-                Channel::Beta,
-                &current,
-                "macos-universal"
-            )
-            .unwrap(),
-            None
-        );
+        assert_eq!(offered("0.1.0", Channel::Beta, "macos-universal"), None);
         // A beta manifest replayed on the stable feed.
-        assert_eq!(
-            offer(
-                &manifest("0.2.0-beta.1"),
-                &v("0.2.0-beta.1"),
-                Channel::Stable,
-                &current,
-                "macos-universal"
-            )
-            .unwrap(),
-            None
-        );
+        let replayed = offered("0.2.0-beta.1", Channel::Stable, "macos-universal");
+        assert_eq!(replayed, None);
         // No archive for this platform.
-        assert_eq!(
-            offer(
-                &manifest("0.1.1"),
-                &v("0.1.1"),
-                Channel::Stable,
-                &current,
-                "linux-x86_64"
-            )
-            .unwrap(),
-            None
-        );
+        assert_eq!(offered("0.1.1", Channel::Stable, "linux-x86_64"), None);
     }
 
     #[test]

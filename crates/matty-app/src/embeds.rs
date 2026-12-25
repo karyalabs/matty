@@ -10,7 +10,6 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use gpui_icons::LucideIcon;
-use gpui_kit::base::v_flex;
 use gpui_kit::{
     App, ImageSource, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     Styled as _, Window, div,
@@ -215,11 +214,6 @@ fn open_graph(
     images: &HashMap<String, PostImage>,
 ) -> Option<Embed> {
     let graph = embed.opengraph()?;
-    let title = if graph.title.is_empty() {
-        embed.url.clone()
-    } else {
-        graph.title
-    };
     let image = graph.images.first().and_then(|image| {
         let url = if image.secure_url.is_empty() {
             &image.url
@@ -233,11 +227,8 @@ fn open_graph(
             .or_else(|| EmbedImage::new(url, &HashMap::new(), OPEN_GRAPH_SIZE))
     });
     Some(Embed::Link(LinkCard {
-        url: embed.url.clone().into(),
-        site_name: graph.site_name.into(),
-        title: title.into(),
-        description: graph.description.into(),
         image,
+        ..link_card(&embed.url, &graph)
     }))
 }
 
@@ -399,16 +390,7 @@ fn loaded(image: Option<&EmbedImage>) -> Option<ImageSource> {
 /// remote images load (#159): the image's box, from the server's
 /// `metadata.images`, and its host.
 fn placeholder(image: &EmbedImage, cx: &App) -> Option<ImagePlaceholder> {
-    if !crate::remote_images::waiting(&image.url, cx) {
-        return None;
-    }
-    let url = image.url.clone();
-    Some(
-        ImagePlaceholder::new(crate::remote_images::host(&url), move |_, _, cx| {
-            crate::remote_images::load(&url, cx);
-        })
-        .size(image.width, image.height),
-    )
+    Some(crate::remote_images::placeholder(&image.url, cx)?.size(image.width, image.height))
 }
 
 /// The name an image link shows: the last part of its path.
@@ -486,7 +468,7 @@ pub fn send_props(unfurl: bool) -> std::collections::HashMap<String, Value> {
 }
 
 /// Only web links open from a card.
-fn opens(url: &str) -> bool {
+pub(crate) fn opens(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
@@ -672,6 +654,7 @@ fn quoted_element(
                     jump(window, cx);
                 }
             },
+            None,
             cx,
         ));
     }
@@ -752,10 +735,9 @@ fn image_element(
                 .child(picture)
                 .into_any_element()
         });
-    v_flex()
+    col(theme, 1.)
         .id(element_id)
         .items_start()
-        .gap(theme.space(1.))
         .child(header)
         .children(waiting.or(picture))
         .into_any_element()
@@ -1082,11 +1064,11 @@ mod tests {
     ) -> (
         gpui_kit::Entity<Probe>,
         Rc<std::cell::Cell<Option<bool>>>,
-        gpui_kit::VisualTestContext,
+        &mut gpui_kit::VisualTestContext,
     ) {
         cx.update(crate::init_for_tests);
         let toggled = Rc::new(std::cell::Cell::new(None));
-        let window = cx.add_window({
+        let (entity, cx) = cx.add_window_view({
             let toggled = toggled.clone();
             move |_, _| Probe {
                 embeds,
@@ -1095,23 +1077,13 @@ mod tests {
                 opened: Rc::default(),
             }
         });
-        let entity = window.root(cx).unwrap();
-        (
-            entity,
-            toggled,
-            gpui_kit::VisualTestContext::from_window(window.into(), cx),
-        )
+        (entity, toggled, cx)
     }
 
     #[gpui_kit::test]
     fn an_image_reserves_its_box_before_it_loads(cx: &mut gpui_kit::TestAppContext) {
-        let pending = Embed::Image(EmbedImage {
-            url: "https://example.com/a.png".into(),
-            width: 1280,
-            height: 800,
-            loaded: None,
-        });
-        let (probe, _, mut cx) = probe(cx, vec![pending], false);
+        let pending = from_post(&image_post("https://example.com/a.png", Some((1280, 800))));
+        let (probe, _, cx) = probe(cx, pending, false);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let before = cx.debug_bounds("post-image").expect("drawn while loading");
         // 1280 × 800 scaled down into the 480 × 350 cap keeps 8:5.
@@ -1133,13 +1105,8 @@ mod tests {
 
     #[gpui_kit::test]
     fn the_toggle_collapses_a_posts_image(cx: &mut gpui_kit::TestAppContext) {
-        let image = Embed::Image(EmbedImage {
-            url: "https://example.com/a.png".into(),
-            width: 640,
-            height: 400,
-            loaded: None,
-        });
-        let (_, toggled, mut cx) = probe(cx, vec![image], true);
+        let image = from_post(&image_post("https://example.com/a.png", Some((640, 400))));
+        let (_, toggled, cx) = probe(cx, image, true);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("post-image").is_none(), "collapsed");
         let toggle = cx.debug_bounds("post-image-toggle").unwrap();
@@ -1155,13 +1122,12 @@ mod tests {
     /// of leaving for the browser.
     #[gpui_kit::test]
     fn clicking_an_image_opens_it_in_the_lightbox(cx: &mut gpui_kit::TestAppContext) {
-        let image = Embed::Image(EmbedImage {
-            url: "https://example.com/shots/a.png".into(),
-            width: 640,
-            height: 400,
-            loaded: Some(crate::attachments::png(&PENDING_PNG)),
-        });
-        let (probe, _, mut cx) = probe(cx, vec![image], false);
+        let mut image = from_post(&image_post(
+            "https://example.com/shots/a.png",
+            Some((640, 400)),
+        ));
+        image[0].images_mut()[0].loaded = Some(crate::attachments::png(&PENDING_PNG));
+        let (probe, _, cx) = probe(cx, image, false);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let picture = cx.debug_bounds("post-image").unwrap();
         cx.simulate_click(picture.center(), Default::default());
@@ -1184,13 +1150,11 @@ mod tests {
             true,
         );
         cx.update(|cx| cx.set_global(images.clone()));
-        let image = Embed::Image(EmbedImage {
-            url: "https://example.com/shots/a.png".into(),
-            width: 640,
-            height: 400,
-            loaded: None,
-        });
-        let (probe, _, mut cx) = probe(cx, vec![image], false);
+        let image = from_post(&image_post(
+            "https://example.com/shots/a.png",
+            Some((640, 400)),
+        ));
+        let (probe, _, cx) = probe(cx, image, false);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("post-image").is_none());
         let placeholder = cx.debug_bounds("post-image-placeholder").unwrap();

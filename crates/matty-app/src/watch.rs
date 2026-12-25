@@ -297,7 +297,8 @@ fn replay_order(change: &ChangeSet) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use matty_sync::{SidebarChannel, Unreads};
+    use crate::live::tests::{channel as open_channel, section, team};
+    use matty_sync::SidebarChannel;
 
     fn account() -> SavedAccount {
         SavedAccount {
@@ -318,38 +319,15 @@ mod tests {
 
     fn channel(id: &str, messages: i64, mentions: i64, muted: bool) -> SidebarChannel {
         SidebarChannel {
-            id: id.into(),
-            kind: "O".into(),
-            name: id.into(),
-            display_name: id.into(),
-            dm_user_id: None,
-            dm_user: None,
-            unreads: Unreads {
-                messages,
-                mentions,
-                ..Unreads::default()
-            },
             muted,
-            last_post_at: 0,
-            active_at: 0,
-            last_viewed_at: 0,
-            shared: false,
-            purpose: String::new(),
+            ..open_channel(id, "O", messages, mentions)
         }
     }
 
     fn sidebar(team: &str, channels: Vec<SidebarChannel>) -> ChangeSet {
         ChangeSet::Sidebar {
             team_id: team.into(),
-            sections: Arc::from(vec![SidebarSection {
-                id: format!("{team}-channels"),
-                kind: "channels".into(),
-                display_name: "Channels".into(),
-                sorting: String::new(),
-                collapsed: false,
-                muted: false,
-                channels,
-            }]),
+            sections: Arc::from(vec![section(team, channels)]),
         }
     }
 
@@ -392,16 +370,6 @@ mod tests {
         dm.kind = "D".into();
         watch.apply(&sidebar("t1", vec![channel("a", 3, 2, false), dm.clone()]));
         watch.apply(&sidebar("t2", vec![channel("b", 0, 0, true), dm]));
-        let team = |id: &str| matty_sync::TeamWithUnreads {
-            id: id.into(),
-            name: id.into(),
-            display_name: format!("Team {id}"),
-            has_unreads: false,
-            mentions: 0,
-            icon: 0,
-            wide_mentions: 0,
-            group_constrained: false,
-        };
         watch.apply(&ChangeSet::Unreads {
             teams: Arc::from(vec![team("t1"), team("t2")]),
         });
@@ -514,16 +482,7 @@ mod tests {
         let mut watch = watch();
         let t1 = sidebar("t1", vec![channel("a", 1, 0, false)]);
         let teams = ChangeSet::Unreads {
-            teams: Arc::from(vec![TeamWithUnreads {
-                id: "t1".into(),
-                name: "one".into(),
-                display_name: "One".into(),
-                has_unreads: true,
-                mentions: 0,
-                icon: 0,
-                wide_mentions: 0,
-                group_constrained: false,
-            }]),
+            teams: Arc::from(vec![team("t1")]),
         };
         watch.apply(&t1);
         watch.apply(&teams);

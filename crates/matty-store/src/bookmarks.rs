@@ -69,15 +69,6 @@ pub fn for_channel(conn: &Connection, channel_id: &str) -> Result<Vec<ChannelBoo
     Ok(bookmarks)
 }
 
-/// The channel a stored bookmark belongs to.
-pub fn channel_of(conn: &Connection, bookmark_id: &str) -> Result<Option<String>> {
-    use rusqlite::OptionalExtension as _;
-    Ok(conn
-        .prepare_cached("SELECT channel_id FROM channel_bookmarks WHERE id = ?1")?
-        .query_row([bookmark_id], |row| row.get(0))
-        .optional()?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,7 +97,6 @@ mod tests {
             .collect();
         assert_eq!(names, ["a", "b"]);
         assert_eq!(for_channel(conn, "c").unwrap()[0], bookmark("a", 0));
-        assert_eq!(channel_of(conn, "b").unwrap().as_deref(), Some("c"));
 
         // An edit of someone else's bookmark replaces it under a new id.
         apply_update(

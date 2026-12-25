@@ -243,30 +243,14 @@ async fn email_invites_say_which_went_out() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_muted_channels_unexplained_mention_fetches_its_unread_posts() {
     let server = server().await;
+    // Mounted first, so they answer before the second team's own.
     for mock in [
-        get(
-            "users/me/teams",
-            json!([
-                {"id": "t1", "name": "one", "display_name": "One", "type": "O"},
-                {"id": "t2", "name": "two", "display_name": "Two", "type": "O"}
-            ]),
-        ),
-        get(
-            "users/me/teams/t2/channels",
-            json!([{"id": "c2", "team_id": "t2", "type": "O", "name": "c2",
-                    "display_name": "C2", "total_msg_count": 3, "total_msg_count_root": 3}]),
-        ),
         get(
             &format!("users/{ME}/teams/t2/channels/members"),
             json!([{"channel_id": "c2", "user_id": ME, "msg_count": 2, "mention_count": 1,
                     "msg_count_root": 2, "mention_count_root": 1, "last_viewed_at": 50,
                     "notify_props": {"mark_unread": "mention",
                                      "ignore_channel_mentions": "off"}}]),
-        ),
-        get(
-            "users/me/teams/t2/channels/categories",
-            json!({"categories": [{"id": "cat2", "team_id": "t2", "type": "channels",
-                    "display_name": "Channels", "channel_ids": ["c2"]}], "order": ["cat2"]}),
         ),
         get(
             &format!("users/{ME}/channels/c2/posts/unread"),
@@ -277,16 +261,13 @@ async fn a_muted_channels_unexplained_mention_fetches_its_unread_posts() {
     ] {
         mock.mount(&server).await;
     }
+    two_teams_on(&server).await;
     let (sync, changes) = spawned(&server);
     wait_for!(
         changes, ChangeSet::Unreads { teams }
             if teams.iter().any(|t| t.id == "t2" && t.mentions == 1 && t.wide_mentions == 1)
     );
-    let asked = common::requested(&server)
-        .await
-        .iter()
-        .filter(|path| path.ends_with("/channels/c2/posts/unread"))
-        .count();
+    let asked = common::times_asked(&server, "/channels/c2/posts/unread").await;
     assert_eq!(asked, 1);
     drop(sync);
 }

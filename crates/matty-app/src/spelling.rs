@@ -54,13 +54,7 @@ fn speller(cx: &mut App) -> Option<Rc<RefCell<Speller>>> {
         .try_global::<Spelling>()
         .is_some_and(|spelling| spelling.speller.is_some());
     if !loaded {
-        let (added, language) = {
-            let settings = crate::settings::get(cx);
-            (
-                settings.dictionary.clone(),
-                settings.spelling_language.clone(),
-            )
-        };
+        let (added, language) = (dictionary(cx), language(cx));
         let mut speller = match language {
             Some(language) => Speller::for_language(&language),
             None => Speller::system(),

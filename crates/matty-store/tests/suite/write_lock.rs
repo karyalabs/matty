@@ -12,12 +12,7 @@ use std::time::Duration;
 
 use matty_store::Store;
 
-fn count(store: &Store) -> i64 {
-    store
-        .conn()
-        .query_row("SELECT count(*) FROM probe", [], |row| row.get(0))
-        .unwrap()
-}
+use super::count;
 
 #[test]
 fn a_second_writer_waits_for_the_first_and_both_land() {
@@ -53,5 +48,5 @@ fn a_second_writer_waits_for_the_first_and_both_land() {
     tx.commit().unwrap();
     // The second saw the first's row: it began only after the first ended.
     assert_eq!(other.join().unwrap(), 1);
-    assert_eq!(count(&first), 2);
+    assert_eq!(count(first.conn(), "probe"), 2);
 }

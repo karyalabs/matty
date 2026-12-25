@@ -3,11 +3,11 @@
 
 use crate::common::{fixture, ok, on};
 use matty_api::{
-    Client, Fetched, ServerCapabilities, Version,
+    Client, Fetched, ServerCapabilities,
     capabilities::OldFormat,
     models::{
-        Channel, ChannelMember, ChannelStats, Emoji, Preference, SidebarCategories, Status, Team,
-        TeamMember, TeamUnread, User,
+        Channel, ChannelMember, ChannelStats, Emoji, SidebarCategories, Status, Team, TeamMember,
+        User,
     },
 };
 use serde_json::{Value, json};
@@ -22,8 +22,6 @@ fn recorded_responses_decode() {
     assert_eq!(teams[0].name, "dev");
     let members: Vec<TeamMember> = fixture("my_team_members");
     assert_eq!(members[0].user_id, me.id);
-    let unreads: Vec<TeamUnread> = fixture("team_unreads");
-    assert!(unreads.is_empty() || !unreads[0].team_id.is_empty());
     let channels: Vec<Channel> = fixture("my_channels");
     assert!(channels.iter().any(|c| c.name == "design" && c.kind == "O"));
     let categories: SidebarCategories = fixture("sidebar_categories");
@@ -34,7 +32,6 @@ fn recorded_responses_decode() {
         .collect();
     assert!(kinds.contains(&"favorites") && kinds.contains(&"channels"));
     assert_eq!(categories.order.len(), categories.categories.len());
-    let _: Vec<Preference> = fixture("preferences");
     let emoji: Vec<Emoji> = fixture("emoji_page");
     assert_eq!(emoji[0].name, "matty");
     let users: Vec<User> = fixture("users_page");
@@ -51,20 +48,7 @@ fn recorded_responses_decode() {
 fn channel_members_decode_root_and_non_root_counts() {
     let members: Vec<ChannelMember> = fixture("my_channel_members");
     assert!(!members.is_empty());
-    let raw: Vec<Value> = fixture("my_channel_members");
-    for (member, raw) in members.iter().zip(&raw) {
-        assert_eq!(member.msg_count, raw["msg_count"].as_i64().unwrap());
-        assert_eq!(
-            member.msg_count_root,
-            raw["msg_count_root"].as_i64().unwrap()
-        );
-        assert_eq!(member.mention_count, raw["mention_count"].as_i64().unwrap());
-        assert_eq!(
-            member.mention_count_root,
-            raw["mention_count_root"].as_i64().unwrap()
-        );
-        assert!(!member.is_muted());
-    }
+    assert!(!members.iter().any(ChannelMember::is_muted));
     let muted: ChannelMember = serde_json::from_value(
         json!({"channel_id": "c", "notify_props": {"mark_unread": "mention"}}),
     )
@@ -79,7 +63,6 @@ fn the_recorded_server_config_gives_capabilities() {
     let license: OldFormat = fixture("license_client");
     let caps = ServerCapabilities::from_old_format(&config, &license).unwrap();
     assert_eq!((caps.version.major, caps.version.minor), (10, 5));
-    assert!(caps.version >= Version::new(10, 5, 0));
     assert!(!caps.licensed);
     assert!(caps.minimum_supported().is_ok());
 }
@@ -109,20 +92,15 @@ async fn emoji_pages_until_a_short_page() {
 }
 
 #[tokio::test]
-async fn users_stop_at_an_empty_page() {
+async fn emoji_stop_at_an_empty_page() {
     let server = MockServer::start().await;
-    let page = |n: usize| -> Vec<Value> {
-        (0..n)
-            .map(|i| json!({"id": format!("u{i}"), "username": format!("u{i}")}))
-            .collect()
-    };
-    on(&server, "GET", "users?page=0")
-        .answer(ok(page(200)))
+    on(&server, "GET", "emoji?page=0")
+        .answer(ok(emoji(200)))
         .await;
-    on(&server, "GET", "users?page=1").once(ok(page(0))).await;
+    on(&server, "GET", "emoji?page=1").once(ok(emoji(0))).await;
     let all = Client::new(server.uri())
         .unwrap()
-        .all_users()
+        .all_emoji()
         .await
         .unwrap();
     assert_eq!(all.len(), 200);

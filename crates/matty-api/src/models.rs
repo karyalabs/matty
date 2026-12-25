@@ -35,8 +35,6 @@ pub struct User {
     /// Milliseconds since the epoch the password last changed; the server
     /// sends it only for the signed-in user.
     pub last_password_update: i64,
-    /// The user's locale, such as `en`.
-    pub locale: String,
     /// Job title, when the user set one.
     pub position: String,
     /// `useAutomaticTimezone` (`"true"` or `"false"`), `automaticTimezone`
@@ -314,12 +312,6 @@ pub struct UserTermsOfService {
 pub struct Session {
     /// Session id (not the token).
     pub id: String,
-    /// The device id the session was created with.
-    pub device_id: String,
-    /// Milliseconds since the epoch.
-    pub create_at: i64,
-    /// Milliseconds since the epoch; 0 for no expiry.
-    pub expires_at: i64,
     /// Milliseconds since the epoch.
     pub last_activity_at: i64,
     /// What the server read from the device: `os`, `browser`, `platform`
@@ -376,26 +368,6 @@ pub struct TeamMember {
     pub scheme_guest: bool,
     /// Milliseconds since the epoch; nonzero when the user left.
     pub delete_at: i64,
-}
-
-/// Unread counts for a team, from `users/{uid}/teams/unread`.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
-#[serde(default)]
-pub struct TeamUnread {
-    /// Team id.
-    pub team_id: String,
-    /// Unread messages, counting replies.
-    pub msg_count: i64,
-    /// Mentions, counting replies.
-    pub mention_count: i64,
-    /// Unread root posts (Collapsed Reply Threads).
-    pub msg_count_root: i64,
-    /// Mentions in root posts (Collapsed Reply Threads).
-    pub mention_count_root: i64,
-    /// Followed threads with unread replies.
-    pub thread_count: i64,
-    /// Mentions in followed threads.
-    pub thread_mention_count: i64,
 }
 
 /// A channel.
@@ -576,8 +548,6 @@ pub struct Emoji {
     pub creator_id: String,
     /// Shortcode name, without colons.
     pub name: String,
-    /// Milliseconds since the epoch.
-    pub create_at: i64,
     /// Milliseconds since the epoch.
     pub update_at: i64,
     /// Milliseconds since the epoch; nonzero when deleted.

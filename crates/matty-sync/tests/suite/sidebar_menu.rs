@@ -256,8 +256,9 @@ async fn archiving_and_making_private_reach_the_server() {
         .await;
     let (sync, _changes) = connected(&server).await;
 
-    sync.send(Request::ConvertToPrivate {
+    sync.send(Request::SetChannelPrivacy {
         channel_id: "c2".into(),
+        private: true,
     });
     sync.send(Request::ArchiveChannel {
         channel_id: "c1".into(),

@@ -22,7 +22,7 @@ const CHUNK: usize = 64 * 1024;
 pub struct Upload {
     /// The channel the file will be posted in.
     pub channel_id: String,
-    /// Matty's id for this upload, echoed back in [`Uploaded::client_ids`].
+    /// Matty's id for this upload.
     pub client_id: String,
     /// The file name the server stores and shows.
     pub file_name: String,
@@ -37,9 +37,6 @@ pub struct Uploaded {
     /// The stored files; their ids go in the post's `file_ids`.
     #[serde(deserialize_with = "crate::models::null_as_default")]
     pub file_infos: Vec<FileInfo>,
-    /// The client ids sent, in the same order.
-    #[serde(deserialize_with = "crate::models::null_as_default")]
-    pub client_ids: Vec<String>,
 }
 
 /// Reports upload progress: bytes of the file sent so far, and the total.
@@ -68,9 +65,6 @@ endpoints! {
     /// `GET files/{file_id}/preview`: an image scaled for the timeline.
     file_preview(file_id: &str, etag: Option<&str>) -> Fetched
         = get_bytes("files/{file_id}/preview", etag);
-
-    /// `GET files/{file_id}/info`.
-    file_info(file_id: &str) -> FileInfo = get("files/{file_id}/info");
 
     /// `GET emoji/{emoji_id}/image`: a custom emoji's image.
     emoji_image(emoji_id: &str, etag: Option<&str>) -> Fetched

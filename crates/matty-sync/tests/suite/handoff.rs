@@ -9,11 +9,7 @@ use matty_sync::{ChangeSet, Command};
 async fn a_late_subscriber_gets_the_sidebars_without_reconnecting() {
     let server = server().await;
     let (sync, _first) = connected(&server).await;
-    let loads = requested(&server)
-        .await
-        .iter()
-        .filter(|path| *path == "/api/v4/users/me")
-        .count();
+    let loads = times_asked(&server, "/api/v4/users/me").await;
     let late = sync.subscribe();
     sync.send(Command::ShowCache);
     wait_for!(
@@ -21,10 +17,6 @@ async fn a_late_subscriber_gets_the_sidebars_without_reconnecting() {
             if team_id == "t1" && sections.iter().any(|s| s.channels.iter().any(|c| c.id == "c1"))
     );
     wait_for!(late, ChangeSet::Unreads { teams } if teams.iter().any(|t| t.id == "t1"));
-    let again = requested(&server)
-        .await
-        .iter()
-        .filter(|path| *path == "/api/v4/users/me")
-        .count();
+    let again = times_asked(&server, "/api/v4/users/me").await;
     assert_eq!(again, loads, "showing the cache loads nothing");
 }

@@ -61,10 +61,10 @@ index 200f0f1b69a221ba73f6f329189d31e73de1395a..87fb0a9dcef23c5addb3f52f545565ad
              });
          }
 diff --git a/crates/gpui/src/text_system/line_layout.rs b/crates/gpui/src/text_system/line_layout.rs
-index b5fdaf0b34d09127a6a01f641c4772213d9e6cc4..8040ca8d8783864ddb0997f8b0bcbb5f5ecf4c98 100644
+index 83625579a55519193fcf873b0f7eb5b3635c427d..43c5bff2ce976ffece389fbab310f876f481d300 100644
 --- a/crates/gpui/src/text_system/line_layout.rs
 +++ b/crates/gpui/src/text_system/line_layout.rs
-@@ -727,6 +727,19 @@ pub(crate) struct LineLayoutIndex {
+@@ -725,6 +725,19 @@ pub(crate) struct LineLayoutIndex {
      wrapped_lines_index: usize,
  }
  
@@ -169,40 +169,45 @@ index 8c2cc42123ede9409ad7ee381bd0c88f005b0a3a..c98e42205e71b2491e5b8911be99232d
                      ((), element_state)
                  },
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d63f286c7 100644
+index 42eb04782e7f98cdfddb9f897c1c0acca9b178a9..f01ac244b20701a7a6b1410b7eb06f203a93825d 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -1059,6 +1059,18 @@ pub(crate) struct DeferredDraw {
+@@ -1059,6 +1059,23 @@ pub(crate) struct DeferredDraw {
      accessed_entities: FxHashSet<EntityId>,
  }
  
-+pub(crate) struct ReusedPrepaint {
++struct Reused<I> {
 +    cached_views: Range<usize>,
-+    old_start: PrepaintStateIndex,
-+    new_start: PrepaintStateIndex,
++    old_start: I,
++    new_start: I,
 +}
 +
-+pub(crate) struct ReusedPaint {
-+    cached_views: Range<usize>,
-+    old_start: PaintIndex,
-+    new_start: PaintIndex,
++fn cached_view_state<'a>(
++    element_states: &'a mut FxHashMap<(GlobalElementId, TypeId), ElementStateBox>,
++    global_id: &GlobalElementId,
++) -> Option<&'a mut crate::view::ViewElementState> {
++    element_states
++        .get_mut(&(global_id.clone(), TypeId::of::<crate::view::ViewElementState>()))?
++        .inner
++        .downcast_mut::<Option<_>>()?
++        .as_mut()
 +}
 +
  pub(crate) struct Frame {
      pub(crate) focus: Option<FocusId>,
      pub(crate) window_active: bool,
-@@ -1074,6 +1086,10 @@ pub(crate) struct Frame {
+@@ -1074,6 +1091,10 @@ pub(crate) struct Frame {
      pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
      pub(crate) cursor_styles: Vec<CursorStyleRequest>,
      pub(crate) painted_images: Vec<RenderImageParams>,
 +    pub(crate) prepainted_cached_views: Vec<GlobalElementId>,
-+    reused_prepaints: Vec<ReusedPrepaint>,
++    reused_prepaints: Vec<Reused<PrepaintStateIndex>>,
 +    pub(crate) painted_cached_views: Vec<GlobalElementId>,
-+    reused_paints: Vec<ReusedPaint>,
++    reused_paints: Vec<Reused<PaintIndex>>,
      #[cfg(any(test, feature = "test-support"))]
      pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
      #[cfg(any(test, feature = "test-support"))]
-@@ -1093,6 +1109,47 @@ pub(crate) struct PrepaintStateIndex {
+@@ -1093,6 +1114,47 @@ pub(crate) struct PrepaintStateIndex {
      dispatch_tree_index: usize,
      accessed_element_states_index: usize,
      line_layout_index: LineLayoutIndex,
@@ -250,7 +255,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
  }
  
  #[derive(Clone, Default)]
-@@ -1107,6 +1164,73 @@ pub(crate) struct PaintIndex {
+@@ -1107,6 +1169,73 @@ pub(crate) struct PaintIndex {
      tab_handle_index: usize,
      line_layout_index: LineLayoutIndex,
      painted_images_index: usize,
@@ -324,7 +329,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
  }
  
  impl Frame {
-@@ -1132,6 +1256,10 @@ impl Frame {
+@@ -1132,6 +1261,10 @@ impl Frame {
              tooltip_requests: Vec::new(),
              cursor_styles: Vec::new(),
              painted_images: Vec::new(),
@@ -335,7 +340,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
  
              #[cfg(any(test, feature = "test-support"))]
              debug_bounds: FxHashMap::default(),
-@@ -1157,6 +1285,10 @@ impl Frame {
+@@ -1157,6 +1290,10 @@ impl Frame {
          self.tooltip_requests.clear();
          self.cursor_styles.clear();
          self.painted_images.clear();
@@ -346,7 +351,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
          self.hitboxes.clear();
          self.window_control_hitboxes.clear();
          self.deferred_draws.clear();
-@@ -1221,7 +1353,7 @@ impl Frame {
+@@ -1221,7 +1358,7 @@ impl Frame {
              .unwrap_or_default()
      }
  
@@ -355,24 +360,13 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
          for element_state_key in &self.accessed_element_states {
              if let Some((element_state_key, element_state)) =
                  prev_frame.element_states.remove_entry(element_state_key)
-@@ -1230,6 +1362,73 @@ impl Frame {
+@@ -1230,6 +1367,52 @@ impl Frame {
              }
          }
  
-+        let view_state_type = TypeId::of::<crate::view::ViewElementState>();
 +        for reused in &self.reused_prepaints {
 +            for global_id in &self.prepainted_cached_views[reused.cached_views.clone()] {
-+                let Some(entry) = self
-+                    .element_states
-+                    .get_mut(&(global_id.clone(), view_state_type))
-+                else {
-+                    continue;
-+                };
-+                let Some(state) = entry
-+                    .inner
-+                    .downcast_mut::<Option<crate::view::ViewElementState>>()
-+                    .and_then(Option::as_mut)
-+                else {
++                let Some(state) = cached_view_state(&mut self.element_states, global_id) else {
 +                    continue;
 +                };
 +                if state.frame + 1 == frame_number
@@ -396,17 +390,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
 +
 +        for reused in &self.reused_paints {
 +            for global_id in &self.painted_cached_views[reused.cached_views.clone()] {
-+                let Some(entry) = self
-+                    .element_states
-+                    .get_mut(&(global_id.clone(), view_state_type))
-+                else {
-+                    continue;
-+                };
-+                let Some(state) = entry
-+                    .inner
-+                    .downcast_mut::<Option<crate::view::ViewElementState>>()
-+                    .and_then(Option::as_mut)
-+                else {
++                let Some(state) = cached_view_state(&mut self.element_states, global_id) else {
 +                    continue;
 +                };
 +                if state.prepaint_shifted_frame == frame_number
@@ -429,7 +413,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
          self.scene.finish();
      }
  }
-@@ -3101,6 +3300,16 @@ impl Window {
+@@ -3107,6 +3290,16 @@ impl Window {
          }
      }
  
@@ -446,7 +430,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
      /// Schedules a frame that redraws the views that read the window's focus
      /// (or either the previous or next focus handle), and dispatches focus events.
      fn focus_changed(&mut self, previous_focus: Option<FocusId>, next_focus: Option<FocusId>) {
-@@ -4396,7 +4605,8 @@ impl Window {
+@@ -4401,7 +4594,8 @@ impl Window {
  
          self.layout_engine.as_mut().unwrap().clear();
          self.text_system().finish_frame();
@@ -456,7 +440,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
  
          self.invalidator.set_phase(DrawPhase::Focus);
          let previous_focus_path = self.rendered_frame.focus_path();
-@@ -4567,6 +4777,12 @@ impl Window {
+@@ -4572,6 +4766,12 @@ impl Window {
          self.invalidator.set_phase(DrawPhase::Prepaint);
          self.tooltip_bounds.take();
  
@@ -469,7 +453,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
          self.a11y.sync_active_flag();
          if self.a11y.is_active() {
              self.a11y.begin_frame();
-@@ -4904,10 +5120,13 @@ impl Window {
+@@ -4909,10 +5109,13 @@ impl Window {
              dispatch_tree_index: self.next_frame.dispatch_tree.len(),
              accessed_element_states_index: self.next_frame.accessed_element_states.len(),
              line_layout_index: self.text_system.layout_index(),
@@ -483,7 +467,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
          self.next_frame.hitboxes.extend(
              self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                  .iter()
-@@ -4926,7 +5145,7 @@ impl Window {
+@@ -4931,7 +5134,7 @@ impl Window {
                  .map(|(id, type_id)| (id.clone(), *type_id)),
          );
          self.text_system
@@ -492,7 +476,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
  
          let reused_subtree = self.next_frame.dispatch_tree.reuse_subtree(
              range.start.dispatch_tree_index..range.end.dispatch_tree_index,
-@@ -4957,6 +5176,26 @@ impl Window {
+@@ -4962,6 +5165,26 @@ impl Window {
                      accessed_entities: deferred_draw.accessed_entities.clone(),
                  }),
          );
@@ -510,7 +494,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
 +            && range.start.line_layout_index.font_generation() == current_font_gen
 +            && range.end.line_layout_index.font_generation() == current_font_gen
 +        {
-+            self.next_frame.reused_prepaints.push(ReusedPrepaint {
++            self.next_frame.reused_prepaints.push(Reused {
 +                cached_views: cached_views_start..cached_views_end,
 +                old_start: range.start,
 +                new_start,
@@ -519,7 +503,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
      }
  
      pub(crate) fn paint_index(&self) -> PaintIndex {
-@@ -4971,10 +5210,13 @@ impl Window {
+@@ -4976,10 +5199,13 @@ impl Window {
              tab_handle_index: self.next_frame.tab_stops.paint_index(),
              line_layout_index: self.text_system.layout_index(),
              painted_images_index: self.next_frame.painted_images.len(),
@@ -533,7 +517,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
          // Cached elements still exist in the frame even when their paint methods don't run.
          #[cfg(any(test, feature = "test-support"))]
          for (selector, bounds) in &self.rendered_frame.debug_bounds_records
-@@ -5013,7 +5255,7 @@ impl Window {
+@@ -5018,7 +5244,7 @@ impl Window {
          );
  
          self.text_system
@@ -542,7 +526,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
          self.next_frame.scene.replay(
              range.start.scene_index..range.end.scene_index,
              &self.rendered_frame.scene,
-@@ -5022,6 +5264,26 @@ impl Window {
+@@ -5027,6 +5253,26 @@ impl Window {
              &self.rendered_frame.painted_images
                  [range.start.painted_images_index..range.end.painted_images_index],
          );
@@ -560,7 +544,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
 +            && range.start.line_layout_index.font_generation() == current_font_gen
 +            && range.end.line_layout_index.font_generation() == current_font_gen
 +        {
-+            self.next_frame.reused_paints.push(ReusedPaint {
++            self.next_frame.reused_paints.push(Reused {
 +                cached_views: cached_views_start..cached_views_end,
 +                old_start: range.start,
 +                new_start,
@@ -569,7 +553,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
      }
  
      /// Push a text style onto the stack, and call a function with that style active.
-@@ -5171,6 +5433,12 @@ impl Window {
+@@ -5176,6 +5422,12 @@ impl Window {
                  .accessed_element_states
                  .truncate(index.accessed_element_states_index);
              self.text_system.truncate_layouts(index.line_layout_index);
@@ -582,7 +566,32 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
          }
          result
      }
-@@ -12555,28 +12823,390 @@ mod tests {
+@@ -9048,14 +9300,16 @@ mod tests {
+ 
+     use crate::executor::TaskExt as _;
+     use crate::{
+-        AnyWindowHandle, AppContext as _, AtlasKey, BackGestureEvent, BackGesturePhase, Bounds,
+-        ContentMask, Context, Corners, CursorStyle, DevicePixels, DispatchPhase, DragMoveEvent,
+-        Empty, Entity, ExternalDragPayload, ExternalPaths, FileDragPaths, FileDropEvent,
+-        FocusHandle, FontId, GlyphId, InputEvent as _, InteractiveElement as _, IntoElement,
+-        KeyDownEvent, Keystroke, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+-        MouseUpEvent, ParentElement, Pixels, PlatformAtlas as _, PlatformInput, Point, Render,
+-        RenderGlyphParams, RenderImage, RenderSvgParams, RequestFrameOptions, ScaledPixels,
+-        SharedString, StatefulInteractiveElement as _, Styled, TestAppContext, ThermalState,
++        AnyElement, AnyWindowHandle, App, AppContext as _, AtlasKey, BackGestureEvent,
++        BackGesturePhase, Bounds, ContentMask, Context, Corners, CursorStyle, DevicePixels,
++        DispatchPhase, DragMoveEvent, Element, ElementId, Empty, Entity, ExternalDragPayload,
++        ExternalPaths, FileDragPaths, FileDropEvent, FocusHandle, FontId, GlobalElementId,
++        GlyphId, InputEvent as _, InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke,
++        LayoutId, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
++        ParentElement, Pixels, PlatformAtlas as _, PlatformInput, Point, Render, RenderGlyphParams,
++        RenderImage, RenderSvgParams, RequestFrameOptions, ScaledPixels, SharedString,
++        StatefulInteractiveElement as _, Style, StyleRefinement, Styled, TestAppContext,
++        ThermalState,
+         TouchDragEvent, TouchEvent, TouchId, TouchPhase, Underline, UnderlineStyle, Window,
+         WindowAppearance, WindowBounds, WindowOptions, canvas, div, hsla, point,
+         prelude::FluentBuilder as _, px, size,
+@@ -12667,28 +12921,342 @@ mod tests {
      }
  
      #[gpui::test]
@@ -612,34 +621,47 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
          assert_eq!(inner_after_second_pane, inner_after_pane);
      }
  
++    struct NestedInner {
++        renders: usize,
++    }
++    impl Render for NestedInner {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            self.renders += 1;
++            div().id("inner").size(px(20.)).bg(crate::red())
++        }
++    }
++    struct NestedPane {
++        renders: usize,
++        inner: crate::Entity<NestedInner>,
++    }
++    impl Render for NestedPane {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            self.renders += 1;
++            div().id("pane").size(px(60.)).child(
++                self.inner
++                    .clone()
++                    .cached(StyleRefinement::default().size(px(20.))),
++            )
++        }
++    }
++    struct NestedSidebar {
++        extra: usize,
++    }
++    impl Render for NestedSidebar {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            let mut el = div().id("sidebar").size(px(40.));
++            for i in 0..self.extra {
++                el = el.child(div().id(i).size(px(1.)).bg(crate::blue()));
++            }
++            el
++        }
++    }
++
 +    #[gpui::test]
 +    fn nested_view_caching_three_levels_survives_shifted_ancestor_reuse(cx: &mut TestAppContext) {
-+        struct Inner {
-+            renders: usize,
-+        }
-+        impl Render for Inner {
-+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-+                self.renders += 1;
-+                div().id("inner").size(px(20.)).bg(crate::red())
-+            }
-+        }
-+        struct Pane {
-+            renders: usize,
-+            inner: crate::Entity<Inner>,
-+        }
-+        impl Render for Pane {
-+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-+                self.renders += 1;
-+                div().id("pane").size(px(60.)).child(
-+                    self.inner
-+                        .clone()
-+                        .cached(StyleRefinement::default().size(px(20.))),
-+                )
-+            }
-+        }
 +        struct Outer {
 +            renders: usize,
-+            pane: crate::Entity<Pane>,
++            pane: crate::Entity<NestedPane>,
 +        }
 +        impl Render for Outer {
 +            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -651,20 +673,8 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
 +                )
 +            }
 +        }
-+        struct Sidebar {
-+            extra: usize,
-+        }
-+        impl Render for Sidebar {
-+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-+                let mut el = div().id("sidebar").size(px(40.));
-+                for i in 0..self.extra {
-+                    el = el.child(div().id(i).size(px(1.)).bg(crate::blue()));
-+                }
-+                el
-+            }
-+        }
 +        struct Root {
-+            sidebar: crate::Entity<Sidebar>,
++            sidebar: crate::Entity<NestedSidebar>,
 +            outer: crate::Entity<Outer>,
 +        }
 +        impl Render for Root {
@@ -686,10 +696,10 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
 +        }
 +
 +        let (root, cx) = cx.add_window_view(|_, cx| {
-+            let inner = cx.new(|_| Inner { renders: 0 });
-+            let pane = cx.new(|_| Pane { renders: 0, inner });
++            let inner = cx.new(|_| NestedInner { renders: 0 });
++            let pane = cx.new(|_| NestedPane { renders: 0, inner });
 +            let outer = cx.new(|_| Outer { renders: 0, pane });
-+            let sidebar = cx.new(|_| Sidebar { extra: 0 });
++            let sidebar = cx.new(|_| NestedSidebar { extra: 0 });
 +            Root { sidebar, outer }
 +        });
 +        let (sidebar, outer, pane, inner) = root.read_with(cx, |root, cx| {
@@ -716,19 +726,19 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
 +        });
 +        assert_eq!(draw(cx), (o0, p0, i0));
 +
-+        // Redrawing Pane must reuse Inner after the shift.
++        // Redrawing Pane marks its ancestor Outer dirty, while Inner must stay reused after the shift.
 +        pane.update(cx, |_, cx| cx.notify());
-+        assert_eq!(draw(cx), (o0, p0 + 1, i0));
++        assert_eq!(draw(cx), (o0 + 1, p0 + 1, i0));
 +
 +        // Shift again, then redraw Outer — Pane and Inner must both be reused.
 +        sidebar.update(cx, |s, cx| {
 +            s.extra = 7;
 +            cx.notify();
 +        });
-+        assert_eq!(draw(cx), (o0, p0 + 1, i0));
++        assert_eq!(draw(cx), (o0 + 1, p0 + 1, i0));
 +
 +        outer.update(cx, |_, cx| cx.notify());
-+        assert_eq!(draw(cx), (o0 + 1, p0 + 1, i0));
++        assert_eq!(draw(cx), (o0 + 2, p0 + 1, i0));
 +    }
 +
 +    #[gpui::test]
@@ -756,20 +766,8 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
 +                ))
 +            }
 +        }
-+        struct Sidebar {
-+            extra: usize,
-+        }
-+        impl Render for Sidebar {
-+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-+                let mut el = div().id("sidebar").size(px(40.));
-+                for i in 0..self.extra {
-+                    el = el.child(div().id(i).size(px(1.)).bg(crate::blue()));
-+                }
-+                el
-+            }
-+        }
 +        struct Root {
-+            sidebar: crate::Entity<Sidebar>,
++            sidebar: crate::Entity<NestedSidebar>,
 +            outer: crate::Entity<Outer>,
 +        }
 +        impl Render for Root {
@@ -793,7 +791,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
 +        let (root, cx) = cx.add_window_view(|_, cx| {
 +            let inner = cx.new(|_| DeferredInner { renders: 0 });
 +            let outer = cx.new(|_| Outer { renders: 0, inner });
-+            let sidebar = cx.new(|_| Sidebar { extra: 0 });
++            let sidebar = cx.new(|_| NestedSidebar { extra: 0 });
 +            Root { sidebar, outer }
 +        });
 +        let (sidebar, outer, inner) = root.read_with(cx, |root, cx| {
@@ -823,38 +821,9 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
 +
 +    #[gpui::test]
 +    fn nested_view_caching_survives_transact_retry(cx: &mut TestAppContext) {
-+        struct Inner {
-+            renders: usize,
-+        }
-+        impl Render for Inner {
-+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-+                self.renders += 1;
-+                div().id("inner").size(px(20.)).bg(crate::red())
-+            }
-+        }
-+        struct Pane {
-+            renders: usize,
-+            inner: crate::Entity<Inner>,
-+        }
-+        impl Render for Pane {
-+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-+                self.renders += 1;
-+                div().id("pane").size(px(60.)).child(
-+                    self.inner
-+                        .clone()
-+                        .cached(StyleRefinement::default().size(px(20.))),
-+                )
-+            }
-+        }
 +        struct RetryWrapper {
-+            pane: crate::Entity<Pane>,
++            pane: crate::Entity<NestedPane>,
 +            retry_once: Rc<Cell<bool>>,
-+        }
-+        impl IntoElement for RetryWrapper {
-+            type Element = Self;
-+            fn into_element(self) -> Self::Element {
-+                self
-+            }
 +        }
 +        impl Element for RetryWrapper {
 +            type RequestLayoutState = ();
@@ -883,8 +852,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
 +                window: &mut Window,
 +                cx: &mut App,
 +            ) -> Option<AnyElement> {
-+                let mut retried = false;
-+                let el = window.transact(|window| {
++                let build = |window: &mut Window, cx: &mut App| {
 +                    let mut child = self
 +                        .pane
 +                        .clone()
@@ -892,25 +860,18 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
 +                        .into_any_element();
 +                    child.layout_as_root(bounds.size.into(), window, cx);
 +                    child.prepaint_at(bounds.origin, window, cx);
-+                    if self.retry_once.get() && !retried {
-+                        retried = true;
-+                        return Err(());
-+                    }
-+                    Ok(child)
-+                });
-+                let child = match el {
-+                    Ok(child) => child,
-+                    Err(()) => {
-+                        let mut child = self
-+                            .pane
-+                            .clone()
-+                            .cached(StyleRefinement::default().size(px(60.)))
-+                            .into_any_element();
-+                        child.layout_as_root(bounds.size.into(), window, cx);
-+                        child.prepaint_at(bounds.origin, window, cx);
-+                        child
-+                    }
++                    child
 +                };
++                let child = window
++                    .transact(|window| {
++                        let child = build(window, cx);
++                        if self.retry_once.get() {
++                            Err(())
++                        } else {
++                            Ok(child)
++                        }
++                    })
++                    .unwrap_or_else(|()| build(window, cx));
 +                Some(child)
 +            }
 +            fn paint(
@@ -929,7 +890,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
 +            }
 +        }
 +        struct Root {
-+            pane: crate::Entity<Pane>,
++            pane: crate::Entity<NestedPane>,
 +            retry_once: Rc<Cell<bool>>,
 +        }
 +        impl Render for Root {
@@ -945,8 +906,8 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
 +        let (root, cx) = cx.add_window_view({
 +            let retry_once = retry_once.clone();
 +            move |_, cx| {
-+                let inner = cx.new(|_| Inner { renders: 0 });
-+                let pane = cx.new(|_| Pane { renders: 0, inner });
++                let inner = cx.new(|_| NestedInner { renders: 0 });
++                let pane = cx.new(|_| NestedPane { renders: 0, inner });
 +                Root { pane, retry_once }
 +            }
 +        });
@@ -977,7 +938,7 @@ index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d
      #[gpui::test]
      fn unhovered_hover_style_does_not_redraw_on_keyboard_modality_switch(cx: &mut TestAppContext) {
          struct HoverOnly {
-@@ -12629,7 +13259,15 @@ mod tests {
+@@ -12737,7 +13305,15 @@ mod tests {
          cx.simulate_mouse_move(point(px(80.), px(80.)), None, crate::Modifiers::default());
          let hovered = settle(cx);
          cx.simulate_keystrokes("a");

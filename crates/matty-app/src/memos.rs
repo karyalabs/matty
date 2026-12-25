@@ -12,14 +12,14 @@ use gpui_kit::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::fields::{FocusSoon as _, TextEntity as _};
+use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
 use crate::style::{self, TypeStyleExt as _, closes, col, ghost, ghost_sm, id, outline, primary};
 use crate::t;
 use crate::ui::{
     UiTheme,
     button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog_description, dialog_title},
-    input::{Input, InputEvent, InputState},
+    input::{Input, InputState},
 };
 
 /// One reminder waiting on this computer.
@@ -143,14 +143,8 @@ impl EventEmitter<MemosChanged> for MemoDialog {}
 impl MemoDialog {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("memo-placeholder")));
-        let subscription =
-            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.set(window, cx);
-                }
-                cx.notify();
-            });
-        let when = crate::when::state(cx);
+        let subscription = save_on_enter(&input, Self::set, window, cx);
+        let when = cx.new(crate::ui::date_time_picker::DateTimeState::new);
         let when_subscription = cx.subscribe(
             &when,
             |_, _, _: &crate::ui::date_time_picker::DateTimeEvent, cx| cx.notify(),

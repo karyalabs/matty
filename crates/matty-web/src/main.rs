@@ -59,13 +59,19 @@ fn main() {
     }
 }
 
+/// What the page left at `window[key]`.
+#[cfg(target_family = "wasm")]
+fn page_value(key: &str) -> Option<wasm_bindgen::JsValue> {
+    js_sys::Reflect::get(&web_sys::window()?.into(), &key.into()).ok()
+}
+
 /// The demo snapshot the page fetched, kept for the life of the page.
 #[cfg(target_family = "wasm")]
 fn demo_snapshot() -> Option<&'static [u8]> {
     use wasm_bindgen::JsCast as _;
-    let window = web_sys::window()?;
-    let value = js_sys::Reflect::get(&window, &"mattyDemo".into()).ok()?;
-    let bytes = value.dyn_into::<js_sys::ArrayBuffer>().ok()?;
+    let bytes = page_value("mattyDemo")?
+        .dyn_into::<js_sys::ArrayBuffer>()
+        .ok()?;
     Some(js_sys::Uint8Array::new(&bytes).to_vec().leak())
 }
 
@@ -74,13 +80,8 @@ fn demo_snapshot() -> Option<&'static [u8]> {
 #[cfg(target_family = "wasm")]
 fn fonts() -> Vec<&'static [u8]> {
     use wasm_bindgen::JsCast as _;
-    let Some(window) = web_sys::window() else {
-        return Vec::new();
-    };
-    let Ok(fonts) = js_sys::Reflect::get(&window, &"mattyFonts".into()) else {
-        return Vec::new();
-    };
-    let Ok(fonts) = fonts.dyn_into::<js_sys::Array>() else {
+    let fonts = page_value("mattyFonts").and_then(|fonts| fonts.dyn_into::<js_sys::Array>().ok());
+    let Some(fonts) = fonts else {
         return Vec::new();
     };
     fonts
@@ -93,17 +94,11 @@ fn fonts() -> Vec<&'static [u8]> {
 /// The text of the host's `config.json`, when it has one.
 #[cfg(target_family = "wasm")]
 fn site() -> Option<String> {
-    let window = web_sys::window()?;
-    js_sys::Reflect::get(&window, &"mattySite".into())
-        .ok()?
-        .as_string()
+    page_value("mattySite")?.as_string()
 }
 
 /// Where the demo's "Connect your server" goes, when the page set one.
 #[cfg(target_family = "wasm")]
 fn connect_url() -> Option<String> {
-    let window = web_sys::window()?;
-    js_sys::Reflect::get(&window, &"mattyConnectUrl".into())
-        .ok()?
-        .as_string()
+    page_value("mattyConnectUrl")?.as_string()
 }

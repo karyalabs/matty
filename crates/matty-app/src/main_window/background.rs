@@ -266,7 +266,7 @@ impl MainWindow {
             .iter()
             .find(|server| server.data_key() == data_key)
         {
-            notification.title = server_title(&notification.title, server.label());
+            notification.title = format!("{} · {}", notification.title, server.label());
         }
         // As for the shown server (#1813): the summary counts it.
         if self.sharing_holds(cx) {
@@ -418,10 +418,4 @@ impl MainWindow {
             }
         }
     }
-}
-
-/// A notification's title with the server it came from, which another
-/// server's notifications would otherwise not say.
-fn server_title(title: &str, server: &str) -> String {
-    format!("{title} · {server}")
 }

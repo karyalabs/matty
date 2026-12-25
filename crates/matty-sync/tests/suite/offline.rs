@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use crate::common::{ME, connect, get, next, opened, server_unpooled, wait_for};
-use matty_sync::{ChangeSet, Command, CommandError, Listing, Request};
+use matty_store::demo::DemoAccount;
+use matty_sync::{ChangeSet, Command, CommandError, Listing, Request, SyncHandle};
 use serde_json::json;
 use wiremock::MockServer;
 
@@ -207,15 +208,29 @@ async fn a_dropped_network_reads_as_offline_and_listings_fall_back_to_the_cache(
     assert_eq!(ids(&next(&changes, listed(pinned)).await), ["p1"]);
 }
 
+/// The demo's snapshot, an engine over it, whose workspace it is and what
+/// the engine publishes.
+fn demo() -> (
+    rusqlite::Connection,
+    SyncHandle,
+    DemoAccount,
+    async_channel::Receiver<ChangeSet>,
+) {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../matty-web/demo/demo.sqlite");
+    let snapshot = std::fs::read(path).unwrap();
+    let (sync, account) = matty_sync::spawn_demo(&snapshot).unwrap().unwrap();
+    let changes = sync.subscribe();
+    let db = rusqlite::Connection::open(path).unwrap();
+    (db, sync, account, changes)
+}
+
 /// The web demo has no server: an older page comes from its snapshot until
 /// the channel's first post, instead of failing.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_demo_pages_older_posts_from_its_snapshot() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../matty-web/demo/demo.sqlite");
-    let snapshot = std::fs::read(path).unwrap();
+    let (db, sync, _, changes) = demo();
     // The demo's busiest channel, and how many posts it holds.
-    let (channel_id, stored): (String, i64) = rusqlite::Connection::open(path)
-        .unwrap()
+    let (channel_id, stored): (String, i64) = db
         .query_row(
             "SELECT channel_id, count(*) FROM posts WHERE root_id = '' \
              GROUP BY channel_id ORDER BY count(*) DESC LIMIT 1",
@@ -227,8 +242,6 @@ async fn the_demo_pages_older_posts_from_its_snapshot() {
         stored as usize > matty_sync::POSTS_WINDOW,
         "the demo has a long channel"
     );
-    let (sync, _) = matty_sync::spawn_demo(&snapshot).unwrap().unwrap();
-    let changes = sync.subscribe();
     sync.send(Command::OpenChannel {
         channel_id: channel_id.clone(),
     });
@@ -244,17 +257,10 @@ async fn the_demo_pages_older_posts_from_its_snapshot() {
         sync.send(Command::LoadOlder {
             channel_id: channel_id.clone(),
         });
-        let history = next(
-            &changes,
-            |c| matches!(c, ChangeSet::History { channel_id: id, .. } if *id == channel_id),
-        )
-        .await;
-        let ChangeSet::History {
-            at_start, failed, ..
-        } = history
-        else {
-            unreachable!()
-        };
+        let (at_start, failed) = wait_for!(
+            changes, ChangeSet::History { channel_id: id, at_start, failed, .. }
+                if id == channel_id => (at_start, failed)
+        );
         assert!(!failed, "a page from the snapshot does not fail");
         if at_start {
             break;
@@ -269,11 +275,9 @@ async fn the_demo_pages_older_posts_from_its_snapshot() {
 /// channel's posts after the user last viewed it, instead of loading forever.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_demo_lists_unread_messages_from_its_snapshot() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../matty-web/demo/demo.sqlite");
-    let snapshot = std::fs::read(path).unwrap();
+    let (db, sync, _, changes) = demo();
     // A channel with posts the demo's user has not viewed yet.
-    let (channel_id, unread): (String, i64) = rusqlite::Connection::open(path)
-        .unwrap()
+    let (channel_id, unread): (String, i64) = db
         .query_row(
             "SELECT p.channel_id, count(*) FROM posts p
              JOIN channel_members m ON m.channel_id = p.channel_id
@@ -284,8 +288,6 @@ async fn the_demo_lists_unread_messages_from_its_snapshot() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
-    let (sync, _) = matty_sync::spawn_demo(&snapshot).unwrap().unwrap();
-    let changes = sync.subscribe();
     let digest = Listing::Unreads {
         channel_ids: vec![channel_id.clone()],
         collapsed_threads: true,
@@ -307,9 +309,7 @@ async fn the_demo_lists_unread_messages_from_its_snapshot() {
 /// knows instead of nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_demo_browses_channels_and_people_from_its_snapshot() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../matty-web/demo/demo.sqlite");
-    let snapshot = std::fs::read(path).unwrap();
-    let db = rusqlite::Connection::open(path).unwrap();
+    let (db, sync, _, changes) = demo();
     let (team_id, public): (String, i64) = db
         .query_row(
             "SELECT team_id, count(*) FROM channels WHERE kind = 'O' GROUP BY team_id LIMIT 1",
@@ -320,8 +320,6 @@ async fn the_demo_browses_channels_and_people_from_its_snapshot() {
     let people: i64 = db
         .query_row("SELECT count(*) FROM users", [], |row| row.get(0))
         .unwrap();
-    let (sync, _) = matty_sync::spawn_demo(&snapshot).unwrap().unwrap();
-    let changes = sync.subscribe();
 
     sync.send(Command::Browse {
         team_id: team_id.clone(),
@@ -338,10 +336,7 @@ async fn the_demo_browses_channels_and_people_from_its_snapshot() {
 /// of a word, and `from:`, `-from:` and `-word` narrow the results.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_demo_searches_its_snapshot() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../matty-web/demo/demo.sqlite");
-    let snapshot = std::fs::read(path).unwrap();
-    let (sync, _) = matty_sync::spawn_demo(&snapshot).unwrap().unwrap();
-    let changes = sync.subscribe();
+    let (_, sync, _, changes) = demo();
     for (terms, want) in [
         ("screenshot", 22),
         ("screenshot from:aiko", 6),
@@ -376,10 +371,8 @@ async fn the_demo_searches_its_snapshot() {
 /// of them says "You're offline".
 #[tokio::test(flavor = "multi_thread")]
 async fn the_demo_sends_reacts_and_saves_on_the_page() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../matty-web/demo/demo.sqlite");
-    let snapshot = std::fs::read(path).unwrap();
-    let (channel_id, post_id): (String, String) = rusqlite::Connection::open(path)
-        .unwrap()
+    let (db, sync, account, changes) = demo();
+    let (channel_id, post_id): (String, String) = db
         .query_row(
             "SELECT channel_id, id FROM posts WHERE root_id = '' AND delete_at = 0 \
              ORDER BY create_at DESC LIMIT 1",
@@ -387,8 +380,6 @@ async fn the_demo_sends_reacts_and_saves_on_the_page() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
-    let (sync, account) = matty_sync::spawn_demo(&snapshot).unwrap().unwrap();
-    let changes = sync.subscribe();
     sync.send(Command::OpenChannel {
         channel_id: channel_id.clone(),
     });

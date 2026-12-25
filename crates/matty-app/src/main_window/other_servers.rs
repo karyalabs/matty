@@ -141,9 +141,6 @@ impl MainWindow {
             self.go_to_link(&url, false, window, cx);
             return;
         }
-        if self.pending_page.is_none() {
-            return;
-        }
         let Some(page) = self.pending_page.take() else {
             return;
         };
