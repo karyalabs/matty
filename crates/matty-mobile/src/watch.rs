@@ -75,7 +75,11 @@ pub fn start(
         .map_err(|error| error.to_string())?;
     sync.send(Command::ShowCache);
     sync.send(Command::Connect { client });
-    watches(|watches| watches.insert(key, Watch { sync, thread }));
+    watches(|watches| watches.insert(key.clone(), Watch { sync, thread }));
+    // It was opened meanwhile, which asked to stop this too early.
+    if session::is_open(&key) {
+        stop(&key);
+    }
     Ok(())
 }
 

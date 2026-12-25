@@ -266,8 +266,17 @@ class MattyCore extends ChangeNotifier {
     await until(() => sections.isNotEmpty || loaded || needsMfa, const Duration(seconds: 2));
   }
 
+  /// Done once Rust has the workspace asked for last. It opens each on a thread
+  /// of its own, so of two at once either could end up the open one.
+  Future<void>? _opening;
+
   Future<void> _open(SavedAccount account) async {
     final (files, cache) = await appFolders();
+    // Another may be next in line by the time this one is.
+    for (Future<void>? before; before != _opening;) {
+      await (before = _opening);
+    }
+    if (_disposed) return;
     leaving.add(null);
     accounts.open = account.key;
     _unwatch(account);
@@ -279,8 +288,11 @@ class MattyCore extends ChangeNotifier {
         cache: cache.path,
       ),
     );
+    // Not before Rust has closed the ones to watch.
+    await _opening;
+    if (_disposed) return;
     for (final other in accounts.all) {
-      if (other == account || other.expired || _watched.containsKey(other.key)) continue;
+      if (other.key == accounts.open || other.expired || _watched.containsKey(other.key)) continue;
       _watched[other.key] = rust
           .watchAccount(account: other.account, files: files.path, cache: cache.path)
           .listen((now) {
@@ -360,7 +372,16 @@ class MattyCore extends ChangeNotifier {
   void _listen(Stream<CoreEvent> events) {
     _events?.cancel();
     _forget();
-    _events = events.listen(_take);
+    final opened = Completer<void>();
+    _opening = opened.future;
+    void open() {
+      if (!opened.isCompleted) opened.complete();
+    }
+
+    _events = events.listen((event) {
+      open();
+      _take(event);
+    }, onDone: open);
     _show(.open);
   }
 

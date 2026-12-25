@@ -6,6 +6,7 @@ mod api;
 
 use std::path::Path;
 use std::sync::{MutexGuard, PoisonError, mpsc};
+use std::time::Duration;
 
 use api::{on, recorded, refused};
 use serde_json::{Value, json};
@@ -17,7 +18,7 @@ use crate::api::rows::{
     ChannelRow, ClearAfter, CoreEvent, Me, PostRow, Presence, Profile, Transfer,
 };
 use crate::api::{actions, you};
-use crate::session;
+use crate::{session, watch};
 
 fn turn() -> MutexGuard<'static, ()> {
     TURN.lock().unwrap_or_else(PoisonError::into_inner)
@@ -169,6 +170,22 @@ async fn an_account_opens_and_is_gone_after_signing_out() {
     let (me, channels) = home(&events);
     assert_eq!((me.id.as_str(), me.name.as_str()), ("me", "Ada Lovelace"));
     assert_eq!(channels[0].name, "C1");
+
+    // It is not watched as well, even when that was asked for before.
+    let (sender, watched) = mpsc::channel::<()>();
+    let files = folder.path().join("files");
+    let cache = folder.path().join("cache");
+    let hold = move |_| sender.send(()).is_ok();
+    watch::start(
+        &account,
+        files.to_str().unwrap(),
+        cache.to_str().unwrap(),
+        hold,
+    )
+    .unwrap();
+    let over = std::iter::repeat_with(|| watched.recv_timeout(Duration::from_secs(5)))
+        .find_map(Result::err);
+    assert_eq!(over, Some(mpsc::RecvTimeoutError::Disconnected));
 
     // What it had shows again with no server at all.
     drop(mock);

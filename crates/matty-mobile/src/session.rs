@@ -88,7 +88,7 @@ pub fn open_demo(emit: impl FnMut(CoreEvent) -> bool + Send + 'static) -> Result
         name: account.display_name,
         ..Me::default()
     };
-    open(sync, me, account.server, String::new(), None, emit)
+    open(sync, me, account.server, String::new(), None, emit).map(|_| ())
 }
 
 /// An account's sync engine, over what the phone has of it, not connected yet.
@@ -127,11 +127,11 @@ pub fn open_account(
     emit: impl FnMut(CoreEvent) -> bool + Send + 'static,
 ) -> Result<(), String> {
     let Workspace {
+        key,
         account,
         client,
         files,
         sync,
-        ..
     } = start(account, files, cache)?;
     let me = Me {
         id: account.user_id,
@@ -139,8 +139,10 @@ pub fn open_account(
         name: account.name,
         ..Me::default()
     };
-    open(sync, me, account.server, team_id, Some(files), emit)?;
-    send(Command::Connect { client });
+    let session = open(sync, me, account.server, team_id, Some(files), emit)?;
+    // Again, for one that started meanwhile.
+    watch::stop(&key);
+    session.send(Command::Connect { client });
     Ok(())
 }
 
@@ -164,8 +166,14 @@ pub fn with_session(act: impl FnOnce(&Session)) {
     }
 }
 
+/// Whether the account with this `key` is the open one.
+pub fn is_open(key: &str) -> bool {
+    current().is_some_and(|open| open.key.as_deref() == Some(key))
+}
+
 /// Where an account is kept on the phone.
 pub struct Files {
+    key: String,
     database: PathBuf,
     media: PathBuf,
 }
@@ -175,6 +183,7 @@ impl Files {
     /// and for what it can load again.
     pub fn new(key: &str, files: &str, cache: &str) -> Self {
         Self {
+            key: key.to_owned(),
             database: Path::new(files)
                 .join("accounts")
                 .join(format!("{key}.sqlite")),
@@ -202,7 +211,7 @@ fn open(
     last_team: String,
     files: Option<Files>,
     mut emit: impl FnMut(CoreEvent) -> bool + Send + 'static,
-) -> Result<(), String> {
+) -> Result<Arc<Session>, String> {
     let changes = sync.subscribe();
     let opened = files
         .as_ref()
@@ -213,6 +222,7 @@ fn open(
         let _ = std::fs::remove_dir_all(&opened);
     }
     let session = Arc::new(Session {
+        key: files.as_ref().map(|files| files.key.clone()),
         changes: changes.clone(),
         state: Mutex::new(State {
             sync: sync.clone(),
@@ -295,6 +305,9 @@ fn open(
         opened,
         sync,
     });
+    // Dart opens the next workspace once this one has said something, which must
+    // not take this one's place before it has it.
+    let mut open = lock(&SESSION);
     std::thread::Builder::new()
         .name("matty-mobile".into())
         .spawn({
@@ -326,10 +339,10 @@ fn open(
     session.send(Command::ShowPreviews);
     session.send(Command::ShowCache);
     // Ends the thread of the workspace that was open, and with it its engine.
-    if let Some(old) = lock(&SESSION).replace(session) {
+    if let Some(old) = open.replace(session.clone()) {
         old.changes.close();
     }
-    Ok(())
+    Ok(session)
 }
 
 /// Sends the app what changes until the session ends. Whether the server ended
@@ -388,6 +401,8 @@ fn end(session: &Arc<Session>) {
 
 /// An open workspace.
 pub struct Session {
+    /// The account's key, unless it is the demo.
+    key: Option<String>,
     sync: SyncHandle,
     changes: async_channel::Receiver<ChangeSet>,
     state: Mutex<State>,

@@ -673,6 +673,26 @@ void main() {
     await waitFor(tester, () => core.me?.server == secondHost && core.loaded);
     await waitFor(tester, () => core.draft('town', '')?.text == 'Not for the other server');
 
+    // Of two asked for at once the last is the one that stays, also when the
+    // other takes longer: it has much to delete first.
+    await tester.runAsync(() async {
+      final opened = Directory('${folder.path}/cache/media/${firstOne.key}/opened');
+      await opened.create(recursive: true);
+      for (var file = 0; file < 20000; file++) {
+        File('${opened.path}/$file').createSync();
+      }
+    });
+    var shown = 0;
+    for (final one in [firstOne, secondOne]) {
+      unawaited(core.show(one).then((_) => shown++));
+    }
+    await waitFor(tester, () => shown == 2 && core.loaded);
+    expect(core.me?.server, secondHost);
+    core.saveDraft('design', '', 'For the second');
+    await waitFor(tester, () => core.draft('design', '')?.text == 'For the second');
+    core.saveDraft('design', '', '');
+    await waitFor(tester, () => core.draft('design', '') == null);
+
     // Each keeps the team that was open.
     core.showTeam('lab');
     await waitFor(tester, () => shows('Bench'));
