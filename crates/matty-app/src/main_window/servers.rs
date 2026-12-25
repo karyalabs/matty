@@ -87,11 +87,13 @@ impl MainWindow {
         self.link_join_offer = None;
         self.link_jump = None;
         self.right_pane_open = false;
+        self.right_pane.update(cx, |pane, _| pane.forget_filters());
         self.threads_open = false;
         self.drafts_open = false;
         self.notify_props = None;
         self.collapsed_threads = None;
         self.highlight_keys = false;
+        self.test_notification_sent = false;
         self.set_connection(ConnectionState::Online, cx);
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.set_model(SidebarModel::loading(), cx)
@@ -137,6 +139,7 @@ impl MainWindow {
             return;
         }
         self.cancel_sso();
+        self.signing_in = None;
         self.login = None;
         self.login_server = None;
         self.pending_page = None;
@@ -257,8 +260,6 @@ impl MainWindow {
         forget_files(live::database_path(&account), live::media_dir(&account), cx);
     }
 
-    /// Saves the servers' new order after a move or a drag; the preview
-    /// saves none, so it reorders its own list.
     /// Pauses desktop notifications from the server `data_key` names
     /// until `until` (milliseconds), or resumes them with `None` (#1661).
     pub(super) fn pause_server(
@@ -282,6 +283,8 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Saves the servers' new order after a move or a drag; the preview
+    /// saves none, so it reorders its own list.
     pub(super) fn move_server(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
         if preview::enabled() {
             self.teams_model.update(cx, |model, cx| {

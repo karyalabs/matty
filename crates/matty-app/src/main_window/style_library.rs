@@ -15,7 +15,7 @@ use gpui_kit::{
     div, px,
 };
 
-use super::style_editor::{custom_or_seed, reset_accent_picker};
+use super::style_editor::custom_or_seed;
 use super::style_preview::{self, Look};
 use crate::settings::{self, Settings, ThemeSource};
 use crate::style::share::{self, Fonts, ImportError};
@@ -171,7 +171,6 @@ fn use_saved(name: &str, cx: &mut App) {
         s.selected_style = Some(saved.name);
         s.theme_source = ThemeSource::Custom;
     });
-    reset_accent_picker(cx);
 }
 
 /// Saves `style` with `fonts` as a new style named after `base` and shows
@@ -205,7 +204,6 @@ fn save_new(
         s.selected_style = Some(name.clone());
         s.theme_source = ThemeSource::Custom;
     });
-    reset_accent_picker(cx);
     say(t!("prefs-styles-saved", name = name.clone()), false, cx);
     Some(name)
 }
@@ -361,8 +359,13 @@ pub(super) fn save_settings_file(cx: &mut App) {
 fn save_text(suggested: &str, text: String, cx: &mut App) {
     let answer = cx.prompt_for_new_path(&start_folder(settings::get(cx)), Some(suggested));
     cx.spawn(async move |cx| {
-        let Ok(Ok(Some(path))) = answer.await else {
-            return;
+        let path = match answer.await {
+            Ok(Ok(Some(path))) => path,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not open the file picker");
+                return cx.update(|cx| say(t!("notice-no-file-picker"), true, cx));
+            }
+            _ => return,
         };
         let written = std::fs::write(&path, text);
         cx.update(|cx| match written {
@@ -501,7 +504,6 @@ pub(super) fn pick(choice: &Choice, cx: &mut App) {
         s.theme_source = source;
         s.selected_style = None;
     });
-    reset_accent_picker(cx);
 }
 
 /// The gallery: `cards` in rows of `columns`, the selected one ringed and
