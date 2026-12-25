@@ -158,6 +158,62 @@ Future<void> convertChannel({
 Future<void> loadPinned({required String channelId}) =>
     RustLib.instance.api.crateApiActionsLoadPinned(channelId: channelId);
 
+/// What is wrong with a bookmark as written. `link` is null for a file.
+BookmarkProblem? bookmarkProblem({required String name, String? link}) =>
+    RustLib.instance.api.crateApiActionsBookmarkProblem(name: name, link: link);
+
+/// Adds a link to a channel's bookmarks, or changes the bookmark
+/// `bookmark_id`. `link` is empty for a file's, and `emoji` is a name.
+Future<void> saveBookmark({
+  required String channelId,
+  String? bookmarkId,
+  required String name,
+  required String link,
+  required String emoji,
+}) => RustLib.instance.api.crateApiActionsSaveBookmark(
+  channelId: channelId,
+  bookmarkId: bookmarkId,
+  name: name,
+  link: link,
+  emoji: emoji,
+);
+
+/// Uploads the file at `path` and adds it to a channel's bookmarks. False when
+/// the phone cannot read it.
+Future<bool> addBookmarkFile({
+  required String channelId,
+  required String path,
+  required String fileName,
+  required String name,
+  required String emoji,
+}) => RustLib.instance.api.crateApiActionsAddBookmarkFile(
+  channelId: channelId,
+  path: path,
+  fileName: fileName,
+  name: name,
+  emoji: emoji,
+);
+
+/// Takes a bookmark off a channel, for everyone.
+Future<void> deleteBookmark({
+  required String channelId,
+  required String bookmarkId,
+}) => RustLib.instance.api.crateApiActionsDeleteBookmark(
+  channelId: channelId,
+  bookmarkId: bookmarkId,
+);
+
+/// Moves a bookmark to `index`, counted without it.
+Future<void> moveBookmark({
+  required String channelId,
+  required String bookmarkId,
+  required int index,
+}) => RustLib.instance.api.crateApiActionsMoveBookmark(
+  channelId: channelId,
+  bookmarkId: bookmarkId,
+  index: index,
+);
+
 /// Loads a channel's newest files, which arrive as `CoreEvent::Files`.
 Future<void> loadFiles({required String channelId}) =>
     RustLib.instance.api.crateApiActionsLoadFiles(channelId: channelId);
@@ -230,12 +286,50 @@ Future<void> sendMessage({
   fileIds: fileIds,
 );
 
+/// What reporting a message in the open team asks, or null when the server
+/// takes no reports there.
+FlagForm? flagForm() => RustLib.instance.api.crateApiActionsFlagForm();
+
+/// Reports a message to the team's content reviewers, for one of the reasons
+/// of [`flag_form`].
+Future<void> flagMessage({
+  required String postId,
+  required String reason,
+  required String comment,
+}) => RustLib.instance.api.crateApiActionsFlagMessage(
+  postId: postId,
+  reason: reason,
+  comment: comment,
+);
+
+/// Where a message has to stay when it is forwarded, or null when it can go
+/// anywhere.
+ForwardHome? forwardHome({required String postId}) =>
+    RustLib.instance.api.crateApiActionsForwardHome(postId: postId);
+
+/// Sends a message to a channel as a quote, under a comment, which can be
+/// empty.
+Future<void> forwardMessage({
+  required String postId,
+  required String channelId,
+  required String comment,
+}) => RustLib.instance.api.crateApiActionsForwardMessage(
+  postId: postId,
+  channelId: channelId,
+  comment: comment,
+);
+
 /// Changes a message's text. The row changes once the server has it.
 Future<void> editMessage({required String postId, required String message}) =>
     RustLib.instance.api.crateApiActionsEditMessage(
       postId: postId,
       message: message,
     );
+
+/// Loads what one of the user's messages said before it was edited, which
+/// arrives as `CoreEvent::Versions`. `edit_message` brings one back.
+Future<void> loadVersions({required String postId}) =>
+    RustLib.instance.api.crateApiActionsLoadVersions(postId: postId);
 
 /// Deletes a message and its replies, or drops one that was not sent.
 Future<void> deleteMessage({required String postId}) =>
