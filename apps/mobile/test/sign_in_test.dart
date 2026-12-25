@@ -565,6 +565,25 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('signing in again ends the session before', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    final before = core.accounts.current!.account;
+    final again = before.replaceFirst('secret', 'secret2');
+    expect(again, isNot(before));
+    await tester.runAsync(() async {
+      await core.accounts.add(again);
+      expect(core.accounts.isEnding, isTrue);
+      await core.endSessions();
+    });
+    expect(server.signOuts, 1);
+    expect(core.accounts.isEnding, isFalse);
+    expect(core.accounts.all, hasLength(1));
+    core.dispose();
+  });
+
   testWidgets('someone who left before allowing notifications gets none', (tester) async {
     debugDefaultTargetPlatformOverride = .iOS;
     final phone = _Phone(tester)..allowed = Completer();

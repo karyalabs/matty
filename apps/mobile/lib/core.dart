@@ -173,6 +173,7 @@ class MattyCore extends ChangeNotifier {
       );
     }
     await until(() => sections.isNotEmpty || loaded, const Duration(seconds: 15));
+    unawaited(endSessions());
   }
 
   /// Shows another account. Done once there is something to show. Not while the

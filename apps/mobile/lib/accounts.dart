@@ -43,7 +43,7 @@ class Accounts {
   /// The key of the one shown.
   String? open;
 
-  /// Sessions someone signed out of and their server did not hear about yet,
+  /// Sessions this phone is done with and their server did not hear about yet,
   /// with when that was.
   final _ending = <String, DateTime>{};
 
@@ -120,12 +120,15 @@ class Accounts {
     final info = rust.accountInfo(account: account)!;
     final mark = await _mark(info.key);
     if (mark.existsSync()) await mark.delete();
+    _ending.remove(account);
     final known = all.where((other) => other.key == info.key).firstOrNull;
     if (known == null) {
       final added = SavedAccount(account, info);
       all = [...all, added];
       return added;
     }
+    // Nobody signs out of the session this one replaces.
+    if (known.account != account) _ending[known.account] = .now();
     return known
       ..account = account
       ..expired = false;
@@ -136,7 +139,7 @@ class Accounts {
   /// session.
   Future<void> remove(SavedAccount account) async {
     all = [...all.where((other) => other != account)];
-    if (!account.expired) _ending[account.account] = DateTime.now();
+    _ending[account.account] = .now();
     // First, so closing the app before the server answers does not undo it.
     try {
       await (await _mark(account.key)).create(recursive: true);
@@ -164,7 +167,7 @@ class Accounts {
     for (final mark in left.listSync().whereType<File>()) {
       final key = mark.uri.pathSegments.last;
       // The app was closed before it kept that this one is left.
-      for (final account in all.where((account) => account.key == key && !account.expired)) {
+      for (final account in all.where((account) => account.key == key)) {
         _ending[account.account] = .now();
       }
       all = [...all.where((account) => account.key != key)];
