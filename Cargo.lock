@@ -5235,9 +5235,12 @@ dependencies = [
 name = "matty-spell"
 version = "1.3.0"
 dependencies = [
+ "encoding_rs",
+ "matty-markdown",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "spellbook",
+ "tracing",
 ]
 
 [[package]]

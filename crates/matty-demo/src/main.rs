@@ -127,12 +127,13 @@ impl Seen {
 
 /// Applies changes until `done` holds for one (then a quiet moment more),
 /// or until the engine has been `quiet` that long when `done` is `None`.
+/// Answers whether that came within [`STEP`].
 async fn pump(
     changes: &Receiver<ChangeSet>,
     seen: &mut Seen,
     quiet: Duration,
     mut done: Option<&mut dyn FnMut(&ChangeSet) -> bool>,
-) -> Result<()> {
+) -> Result<bool> {
     let deadline = tokio::time::Instant::now() + STEP;
     let mut finished = done.is_none();
     loop {
@@ -155,12 +156,11 @@ async fn pump(
                 }
             }
             Ok(Err(_)) => return Err("the sync engine stopped".into()),
-            Err(_) if finished => return Ok(()),
-            Err(_) if done.is_some() => {
-                eprintln!("note: a step timed out; going on");
-                return Ok(());
+            Err(_) if finished => return Ok(true),
+            Err(_) => {
+                eprintln!("note: a step timed out");
+                return Ok(false);
             }
-            Err(_) => return Err("the server took too long to answer".into()),
         }
     }
 }
@@ -188,13 +188,16 @@ async fn snapshot(args: Args) -> Result<()> {
     sync.send(Command::Connect {
         client: signed.client,
     });
-    pump(
+    let loaded = pump(
         &changes,
         &mut seen,
         QUIET,
         Some(&mut |change| matches!(change, ChangeSet::Connection(Connection::Loaded))),
     )
     .await?;
+    if !loaded {
+        return Err("the server took too long to answer".into());
+    }
     eprintln!(
         "loaded {} teams and {} channels",
         seen.teams.len(),
@@ -371,10 +374,10 @@ fn pack(database: &Path, media: &Path, args: &Args, me: &matty_api::models::User
             }
         }
     }
-    let display_name = match (me.first_name.as_str(), me.last_name.as_str()) {
-        ("", "") => me.username.clone(),
-        (first, "") => first.to_owned(),
-        (first, last) => format!("{first} {last}"),
+    let full_name = format!("{} {}", me.first_name, me.last_name);
+    let display_name = match full_name.trim() {
+        "" => me.username.as_str(),
+        name => name,
     };
     let taken_at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64;
     conn.execute(

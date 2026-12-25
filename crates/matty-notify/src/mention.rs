@@ -77,12 +77,17 @@ impl MentionKeys {
 
     /// The search terms for the user's recent mentions: `@username`, the
     /// first name, keywords and groups, leaving out `@channel`, `@all` and
-    /// `@here` as the webapp does.
+    /// `@here` as the webapp does. One of several words is quoted, to be
+    /// found as a phrase.
     pub fn search_terms(&self) -> String {
         std::iter::once(format!("@{}", self.username))
             .chain(self.first_name.clone())
             .chain(self.keywords.iter().cloned())
             .chain(self.groups.iter().map(|group| format!("@{group}")))
+            .map(|term| match term.trim().contains(char::is_whitespace) {
+                true => format!("\"{}\"", term.trim().replace('"', "")),
+                false => term,
+            })
             .collect::<Vec<_>>()
             .join(" ")
     }
@@ -230,11 +235,13 @@ pub fn without_code(message: &str) -> std::borrow::Cow<'_, str> {
     if !message.contains(['`', '~']) {
         return message.into();
     }
+    let mut kept = String::with_capacity(message.len());
     let mut fences = matty_markdown::Fences::new();
-    let kept: String = message
-        .split_inclusive('\n')
-        .filter(|line| !fences.code_line(line))
-        .collect();
+    for line in message.split_inclusive('\n') {
+        if !fences.code_line(line) {
+            kept.push_str(line);
+        }
+    }
     // Code spans: a run of backticks, at least one character, and the
     // next run of backticks. An unclosed backtick is plain text.
     let mut out = String::with_capacity(kept.len());
@@ -325,11 +332,14 @@ mod tests {
             username: "ada".into(),
             first_name: Some("Ada".into()),
             channel_wide: true,
-            keywords: vec!["deploy".into()],
+            keywords: vec!["deploy".into(), "release train".into()],
             groups: vec!["developers".into()],
             ..Default::default()
         };
-        assert_eq!(keys.search_terms(), "@ada Ada deploy @developers");
+        assert_eq!(
+            keys.search_terms(),
+            "@ada Ada deploy \"release train\" @developers"
+        );
     }
 
     #[test]
@@ -453,13 +463,15 @@ mod tests {
         assert!(!keys.channel_mentioned("`@channel` pings everyone"));
         assert!(keys.mentioned("```\ncode\n```\nthen deploy"));
         assert!(keys.mentioned("`code` and deploy"));
-        // A shorter fence does not close a block, and ``` closed on its own
-        // line is a code span.
-        assert!(!keys.mentioned("````\n```\ndeploy\n````"));
-        assert!(keys.mentioned("```code```\nthen deploy"));
         // An unclosed backtick is text.
         assert!(keys.mentioned("a ` then deploy"));
         assert!(keys.mentioned("`deploy"));
+        // One-line code in three backticks opens no block, and a block
+        // holds the shorter fences inside it.
+        assert!(keys.mentioned("```ls``` @arya look"));
+        assert!(keys.mentioned("```ls```\nthen deploy"));
+        assert!(!keys.mentioned("````\n```\nls\n```\ndeploy\n````"));
+        assert!(keys.mentioned("````\n```\nls\n````\nthen deploy"));
     }
 
     #[test]

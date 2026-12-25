@@ -226,20 +226,14 @@ fn merge_spans(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
 /// Code, link targets and URLs: spans whose words are never checked.
 fn skipped_spans(text: &str) -> Vec<Range<usize>> {
     let mut spans = Vec::new();
-    // Fenced code, from a ``` line to the next or the end.
+    // Fenced code.
     let mut offset = 0;
-    let mut fence: Option<usize> = None;
+    let mut fences = matty_markdown::Fences::new();
     for line in text.split_inclusive('\n') {
-        if line.trim_start().starts_with("```") {
-            match fence.take() {
-                Some(start) => spans.push(start..offset + line.len()),
-                None => fence = Some(offset),
-            }
+        if fences.code_line(line) {
+            spans.push(offset..offset + line.len());
         }
         offset += line.len();
-    }
-    if let Some(start) = fence {
-        spans.push(start..text.len());
     }
     // Code spans, between matching runs of backticks.
     let bytes = text.as_bytes();
@@ -386,9 +380,19 @@ pub fn find_dictionary(
     dirs: &[std::path::PathBuf],
 ) -> Option<(String, String)> {
     let read = |path: std::path::PathBuf| -> Option<(String, String)> {
-        let aff = std::fs::read_to_string(path.with_extension("aff")).ok()?;
-        let dic = std::fs::read_to_string(path.with_extension("dic")).ok()?;
-        Some((aff, dic))
+        let aff = std::fs::read(path.with_extension("aff")).ok()?;
+        let dic = std::fs::read(path.with_extension("dic")).ok()?;
+        let encoding = dictionary_encoding(&aff);
+        let decode = |bytes: &[u8]| {
+            encoding
+                .decode_without_bom_handling_and_without_replacement(bytes)
+                .map(std::borrow::Cow::into_owned)
+        };
+        let decoded = decode(&aff).zip(decode(&dic));
+        if decoded.is_none() {
+            tracing::warn!(path = %path.display(), "a dictionary is not in the encoding it names");
+        }
+        decoded
     };
     for language in languages {
         for dir in dirs {
@@ -417,4 +421,20 @@ pub fn find_dictionary(
         }
     }
     None
+}
+
+/// The encoding a dictionary's `.aff` file names in its `SET` line, UTF-8
+/// without one, or with a name nobody knows.
+fn dictionary_encoding(aff: &[u8]) -> &'static encoding_rs::Encoding {
+    let Some(name) = aff
+        .split(|&byte| byte == b'\n')
+        .find_map(|line| line.strip_prefix(b"SET"))
+        .filter(|name| name.first().is_some_and(u8::is_ascii_whitespace))
+    else {
+        return encoding_rs::UTF_8;
+    };
+    let name = name.trim_ascii();
+    // Hunspell's name for the Windows encodings, such as microsoft-cp1251.
+    encoding_rs::Encoding::for_label(name.strip_prefix(b"microsoft-").unwrap_or(name))
+        .unwrap_or(encoding_rs::UTF_8)
 }
