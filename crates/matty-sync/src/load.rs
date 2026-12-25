@@ -137,7 +137,12 @@ pub(crate) enum Loaded {
         image: Option<(Bytes, String)>,
     },
     /// Who matches a typed `@name`, channel members first.
-    Suggested { term: String, users: Vec<User> },
+    Suggested {
+        channel_id: Option<String>,
+        term: String,
+        users: Vec<User>,
+        members: usize,
+    },
     /// A link's Open Graph data, or `None` when it has none.
     LinkPreview {
         url: String,

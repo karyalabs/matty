@@ -142,45 +142,19 @@ pub fn suggest(
     frequent: &[SharedString],
     custom: &[String],
 ) -> Vec<(SharedString, Option<SharedString>)> {
-    let query = query.to_lowercase();
-    if query.len() < 2 {
-        return Vec::new();
-    }
-    let mut found: Vec<(SharedString, Option<SharedString>)> = frequent
-        .iter()
-        .filter(|name| name.contains(&query))
-        .filter_map(|name| match glyph(name) {
-            Some(glyph) => Some((name.clone(), Some(glyph))),
-            None => custom
-                .iter()
-                .any(|known| known == name.as_ref())
-                .then(|| (name.clone(), None)),
-        })
-        .collect();
-    let used = found.len();
-    let system = catalog().entries.iter().filter_map(|entry| {
-        let name = entry.names.iter().find(|name| name.contains(&query))?;
-        Some((
-            SharedString::from(*name),
-            Some(SharedString::from(entry.glyph)),
-        ))
-    });
-    let custom = custom
-        .iter()
-        .filter(|name| name.contains(&query))
-        .map(|name| (SharedString::from(name.clone()), None));
-    let mut rest: Vec<_> = system
-        .chain(custom)
-        .filter(|(name, _)| !found[..used].iter().any(|(seen, _)| seen == name))
-        .collect();
-    rest.sort_by(|(a, _), (b, _)| {
-        b.starts_with(&query)
-            .cmp(&a.starts_with(&query))
-            .then_with(|| a.cmp(b))
-    });
-    found.extend(rest);
-    found.truncate(limit);
-    found
+    let frequent = frequent.iter().map(SharedString::as_ref);
+    let known = |name: &&str| lookup(name).is_some() || custom.iter().any(|known| known == name);
+    let entries = &catalog().entries;
+    matty_sync::mentions::matching_emoji(
+        query,
+        limit,
+        frequent.filter(known),
+        entries.iter().map(|entry| entry.names.as_slice()),
+        custom.iter().map(String::as_str),
+    )
+    .into_iter()
+    .map(|name| (SharedString::from(name.to_owned()), glyph(name)))
+    .collect()
 }
 
 /// The glyph behind a shortcode, for reactions and the composer.

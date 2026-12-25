@@ -691,10 +691,14 @@ pub enum ChangeSet {
     /// [`Request::SuggestPeople`](crate::Request::SuggestPeople), channel
     /// members first. Empty when no one does or the server could not say.
     Suggested {
+        /// The channel it was asked for.
+        channel_id: Option<String>,
         /// What was asked.
         term: String,
         /// The matches.
         users: Arc<[User]>,
+        /// How many of them, from the first, are in that channel.
+        members: usize,
     },
     /// What a link in a message points at: the answer to
     /// [`Command::ResolveLink`](crate::Command::ResolveLink). `None` when
@@ -1030,6 +1034,10 @@ pub enum Listing {
         /// The mention keys, space separated, such as `@ada ada deploy`; one
         /// of several words is in double quotes.
         terms: String,
+        /// Which [`LISTING_PAGE`](crate::LISTING_PAGE) of them, from 0 for
+        /// the newest. A later page that cannot be had fails rather than
+        /// come short from the cache.
+        page: u32,
     },
     /// The earlier versions of one of the user's posts (#963), newest
     /// first, after the post as it is now.
@@ -1045,4 +1053,11 @@ pub enum Listing {
         /// Whether collapsed reply threads are on, so replies stay out.
         collapsed_threads: bool,
     },
+}
+
+impl Listing {
+    /// Whether it goes on from what an earlier page has.
+    pub(crate) fn is_later_page(&self) -> bool {
+        matches!(self, Self::Mentions { page: 1.., .. })
+    }
 }

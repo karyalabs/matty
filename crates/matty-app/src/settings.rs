@@ -8,6 +8,7 @@
 //! mirrored here too, so they apply before sync connects (#156, #157).
 
 #[cfg(not(target_family = "wasm"))]
+pub use matty_notify::add_words;
 use std::sync::{Arc, Mutex};
 use std::{
     io,
@@ -1142,17 +1143,6 @@ fn keep_newest<T>(list: &mut Vec<T>, most: usize) {
     list.drain(..list.len().saturating_sub(most));
 }
 
-/// Adds the words `typed` holds, separated by commas, to `words`; blanks
-/// and repeats in any case are left out.
-pub fn add_words(words: &mut Vec<String>, typed: &str) {
-    for word in typed.split(',').map(str::trim) {
-        let same = |kept: &String| kept.to_lowercase() == word.to_lowercase();
-        if !word.is_empty() && !words.iter().any(same) {
-            words.push(word.to_owned());
-        }
-    }
-}
-
 /// What `choices` holds for `id`.
 fn chosen<'a, T>(choices: &'a [(String, T)], id: &str) -> Option<&'a T> {
     let mut choices = choices.iter();
@@ -1371,8 +1361,7 @@ impl Settings {
     /// what the field holds: separated by commas, blanks and repeats
     /// left out.
     pub fn set_channel_words(&mut self, channel_id: &str, typed: &str) {
-        let mut words = Vec::new();
-        add_words(&mut words, typed);
+        let words = matty_notify::typed_words(typed);
         let words = (!words.is_empty()).then_some(words);
         choose(&mut self.channel_keywords, channel_id, words);
     }
@@ -2073,7 +2062,7 @@ const KEEP_FOLLOWED: usize = 200;
 impl Settings {
     /// Notes the people `text` mentions on `account` as the newest (#1892).
     pub fn note_mentions(&mut self, account: &str, text: &str) {
-        for name in crate::priority::mentioned_usernames(text) {
+        for name in matty_sync::acknowledgements::mentioned_usernames(text) {
             if matches!(name.as_str(), "here" | "channel" | "all") {
                 continue;
             }

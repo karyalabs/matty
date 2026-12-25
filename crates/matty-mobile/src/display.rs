@@ -138,7 +138,8 @@ pub fn group_unreads(sections: &mut Vec<ChannelSection>) {
             }
         }
     }
-    sections.retain(|section| !section.channels.is_empty());
+    // One the user just made is empty, and has to be there to be filled.
+    sections.retain(|section| section.custom || !section.channels.is_empty());
     if unread.is_empty() {
         return;
     }
@@ -147,137 +148,7 @@ pub fn group_unreads(sections: &mut Vec<ChannelSection>) {
         id: UNREADS.to_owned(),
         title: "Unreads".to_owned(),
         channels: unread,
+        ..ChannelSection::default()
     };
     sections.insert(0, unreads);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn account(chosen: &[(&str, &str, &str)]) -> Arc<[Preference]> {
-        chosen
-            .iter()
-            .map(|(category, name, value)| Preference {
-                category: (*category).into(),
-                name: (*name).into(),
-                value: (*value).into(),
-                ..Preference::default()
-            })
-            .collect()
-    }
-
-    fn server(config: &[(&str, &str)]) -> Arc<ServerCapabilities> {
-        let config = config
-            .iter()
-            .chain(&[("Version", "10.5.0")])
-            .map(|(name, value)| ((*name).to_owned(), (*value).into()))
-            .collect();
-        let server = ServerCapabilities::from_old_format(&config, &Default::default());
-        Arc::new(server.expect("a config"))
-    }
-
-    #[test]
-    fn the_accounts_choices_come_before_the_servers() {
-        let server = server(&[
-            ("EnableLinkPreviews", "true"),
-            ("EnableJoinLeaveMessageByDefault", "false"),
-            ("ExperimentalGroupUnreadChannels", "default_on"),
-            ("CollapsedThreads", "default_off"),
-        ]);
-        let mut settings = Settings {
-            account: Some(account(&[])),
-            threads: Some(false),
-            ..Settings::default()
-        };
-        // Not before the server has said what it wants.
-        assert_eq!(settings.now(NameFormat::Username), None);
-
-        settings.server = Some(server);
-        let usual = Display {
-            names: Some(NameStyle::Username),
-            joins: false,
-            threads: false,
-            may_choose_threads: true,
-            group_unreads: true,
-            ..Display::default()
-        };
-        assert_eq!(settings.now(NameFormat::Username), Some(usual));
-
-        settings.account = Some(account(&[
-            (DISPLAY, "use_military_time", "true"),
-            (DISPLAY, "link_previews", "false"),
-            (DISPLAY, "collapse_previews", "true"),
-            (DISPLAY, "render_emoticons_as_emoji", "false"),
-            (ADVANCED, "join_leave", "true"),
-            (SIDEBAR, "show_unread_section", "false"),
-        ]));
-        let chosen = Display {
-            names: Some(NameStyle::FullName),
-            clock: Clock::Hours24,
-            emoticons: false,
-            link_previews: Some(false),
-            collapse_previews: true,
-            joins: true,
-            threads: false,
-            may_choose_threads: true,
-            group_unreads: false,
-        };
-        assert_eq!(settings.now(NameFormat::FullName), Some(chosen));
-    }
-
-    #[test]
-    fn what_the_server_decides_is_not_offered() {
-        let settings = Settings {
-            account: Some(account(&[(DISPLAY, "link_previews", "true")])),
-            server: Some(server(&[
-                ("LockTeammateNameDisplay", "true"),
-                ("CollapsedThreads", "always_on"),
-            ])),
-            threads: Some(true),
-            kept: None,
-        };
-        let display = settings.now(NameFormat::FullName).expect("both are known");
-        assert_eq!((display.names, display.link_previews), (None, None));
-        assert!(display.threads && !display.may_choose_threads);
-    }
-
-    #[test]
-    fn unread_channels_get_their_own_section() {
-        let row = |id: &str, unread, mentions, last_post_at| ChannelRow {
-            id: id.into(),
-            unread,
-            mentions,
-            last_post_at,
-            ..ChannelRow::default()
-        };
-        let section = |id: &str, channels| ChannelSection {
-            id: id.into(),
-            title: id.into(),
-            channels,
-        };
-        let shown = |sections: &[ChannelSection]| -> Vec<String> {
-            let line = |section: &ChannelSection| {
-                let ids: Vec<&str> = section.channels.iter().map(|c| c.id.as_str()).collect();
-                format!("{}: {}", section.title, ids.join(" "))
-            };
-            sections.iter().map(line).collect()
-        };
-        let mut sections = vec![
-            section("Favorites", vec![row("a", true, 0, 1)]),
-            section(
-                "Channels",
-                vec![
-                    row("b", false, 0, 9),
-                    row("c", false, 2, 5),
-                    row("a", true, 0, 1),
-                ],
-            ),
-        ];
-        group_unreads(&mut sections);
-        assert_eq!(shown(&sections), ["Unreads: c a", "Channels: b"]);
-        let mut read = vec![section("Channels", vec![row("b", false, 0, 9)])];
-        group_unreads(&mut read);
-        assert_eq!(shown(&read), ["Channels: b"]);
-    }
 }

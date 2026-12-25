@@ -10,7 +10,10 @@
 //! executor, so the UI never touches the runtime, the database, or a lock the
 //! sync thread holds.
 
+pub mod acknowledgements;
 mod apps;
+pub mod attachments;
+pub mod authors;
 mod bookmarks;
 mod bridge;
 mod change;
@@ -22,10 +25,13 @@ mod engine;
 pub mod ephemeral;
 mod events;
 pub mod forward;
+pub mod groups;
+pub mod invites;
 pub mod io;
 pub mod joins;
 pub mod links;
 mod load;
+pub mod mentions;
 mod muted;
 #[cfg(not(target_family = "wasm"))]
 mod netwatch;
@@ -33,7 +39,8 @@ mod outbox;
 mod presence;
 mod priority;
 mod request;
-mod search_terms;
+pub mod search_terms;
+pub mod sections;
 pub mod slash;
 mod typing;
 #[cfg(not(target_family = "wasm"))]
@@ -48,6 +55,7 @@ pub use change::{
     Answered, Arrived, ChangeSet, CommandError, Connection, DownloadState, ImageSize, Integrations,
     LinkAnswer, LinkQuery, Listing, POSTS_WINDOW, Picture, Reacted, UploadState,
 };
+pub use commands::LISTING_PAGE;
 pub use engine::Command;
 /// Where an account's database lives.
 pub use matty_store::default_path as database_path;

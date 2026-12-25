@@ -448,6 +448,44 @@ async fn an_image_on_the_server_itself_is_asked_for_with_the_session() {
 }
 
 #[tokio::test]
+async fn a_public_image_is_never_from_this_network() {
+    let picture = || {
+        ResponseTemplate::new(200)
+            .insert_header("content-type", "image/png")
+            .set_body_bytes(b"png".to_vec())
+    };
+    let near = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(picture())
+        .expect(0)
+        .mount(&near)
+        .await;
+    let server = MockServer::start().await;
+    on(&server, "GET", "/own.png").answer(picture()).await;
+    let to = |url: String| ResponseTemplate::new(302).insert_header("location", url);
+    on(&server, "GET", "/moved.png")
+        .answer(to(format!("{}/a.png", near.uri())))
+        .await;
+    let client = Client::new(server.uri()).unwrap();
+
+    // The user chose their server, wherever it is.
+    let own = client
+        .public_image(&format!("{}/own.png", server.uri()))
+        .await;
+    assert!(matches!(own, Ok(Fetched::Fresh { .. })), "{own:?}");
+
+    let port = near.address().port();
+    for url in [
+        format!("{}/a.png", near.uri()),
+        format!("http://localhost:{port}/a.png"),
+        format!("{}/moved.png", server.uri()),
+    ] {
+        let refused = client.public_image(&url).await;
+        assert!(refused.is_err(), "{url}: {refused:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_gzipped_outside_image_is_held_to_the_cap_as_it_inflates() {
     use std::io::Write as _;
     // About 21 KB on the wire, 21 MiB once inflated: over the 20 MiB cap.

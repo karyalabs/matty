@@ -5205,11 +5205,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
- "tempfile",
- "tokio",
- "tracing-subscriber",
  "url",
- "wiremock",
 ]
 
 [[package]]

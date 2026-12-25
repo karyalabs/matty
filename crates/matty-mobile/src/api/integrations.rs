@@ -4,7 +4,7 @@
 //! is a `PostRow` that is `private`.
 
 use super::rows::RichBlock;
-use crate::session::{session, with_session};
+use crate::session::{session, session_of, with_session};
 use flutter_rust_bridge::frb;
 
 /// A button or a menu on a card.
@@ -245,16 +245,19 @@ pub fn dismiss(post_id: String) {
 
 /// Sends a form, unless something is wrong that the phone can tell. What the
 /// integration says comes as `CoreEvent::FormAnswered`, or as the next form.
+/// Nothing is sent when the open account is not the one with the key
+/// `account`.
 #[frb(sync)]
-pub fn send_form(number: u32, filled: Vec<Filled>) -> Vec<FormProblem> {
-    session().send_form(number, &filled)
+pub fn send_form(account: String, number: u32, filled: Vec<Filled>) -> Vec<FormProblem> {
+    session_of(&account).map_or_else(Vec::new, |session| session.send_form(number, &filled))
 }
 
 /// Tells the integration that a field that `refreshes` has another value. It
-/// may answer with another form. False when there is nothing to wait for.
+/// may answer with another form. False when there is nothing to wait for, or
+/// the open account is not the one with the key `account`.
 #[frb(sync)]
-pub fn form_changed(number: u32, name: String, filled: Vec<Filled>) -> bool {
-    session().form_changed(number, name, &filled)
+pub fn form_changed(account: String, number: u32, name: String, filled: Vec<Filled>) -> bool {
+    session_of(&account).is_some_and(|session| session.form_changed(number, name, &filled))
 }
 
 /// Asks the integration for the choices that go with what was typed, which
