@@ -190,6 +190,16 @@ seconds a frame. A row now reads its ends from the glyphs the line wraps at,
 as painting and the selection highlight do. Unwrapped right-to-left text on
 Linux also gets its real width: it was as wide as its first letter.
 
+It also unpacks [Blood PDF](https://github.com/karyalabs/blood-pdf), which
+shows PDF attachments, in ignored `vendor/blood-pdf`. Its engine is written
+in Blood, so a release there holds the Rust crates with the engine ready-built
+for macOS, Linux (both x86-64 and ARM) and Windows x86-64, and nobody needs
+Blood to build Matty. The script keeps the release's version and SHA-256 in
+`BLOOD_PDF`; `packaging/linux/flathub/prepare.py` reads them from there. To
+take a newer one, change `rust/Cargo.toml`'s version in blood-pdf, which
+publishes it, and copy the checksum from that release's notes. It builds on
+the same GPUI version as Matty, and `[patch.crates-io]` gives it Matty's copy.
+
 The script prepares `syntect`, which colors code blocks, the same way from
 `patches/syntect`. `01-no-endless-loop.patch` ends a loop: on some code, such
 as a comment at the end of a line of JavaScript, the parser went around between

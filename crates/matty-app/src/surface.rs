@@ -32,6 +32,7 @@ use crate::fields::TextEntity as _;
 use crate::file_rename::{FileMoved, FileRename, FileRenamed};
 use crate::gifs::{ComposerGifs, ComposerGifsEvent};
 use crate::later::Later as _;
+use crate::pdf_viewer::{self, PdfViewer, PdfViewerEvent};
 use crate::post_menu::{self, Act};
 use crate::post_row;
 use crate::profile::{ProfileAction, ProfileActions, UserProfile, profile_card};
@@ -150,6 +151,12 @@ pub enum PostEvent {
     RetryUpload(SharedString),
     /// The user clicked a file on a post; sync opens or downloads it.
     OpenFile(SharedString),
+    /// Download on a file card whose click previews the file: sync saves
+    /// it to the download folder without opening it.
+    SaveFile(SharedString),
+    /// The PDF viewer opened on this file; the window fetches its bytes
+    /// and hands them back through `set_pdf`.
+    ViewPdf(SharedString),
     /// The user asked for a file's public link, to copy.
     CopyPublicLink(SharedString),
     /// Copy image for a file: its original, full resolution, which may
@@ -478,6 +485,8 @@ pub struct Surface {
     pub(crate) lightbox_items: Vec<LightboxItem>,
     /// The file in the lightbox whose original was last asked for.
     original_asked: Option<SharedString>,
+    /// The PDF open in place of the lightbox's images.
+    pub(crate) pdf: Option<(Entity<PdfViewer>, Subscription)>,
     pub(crate) _subscriptions: Vec<Subscription>,
 }
 
@@ -683,6 +692,7 @@ impl Surface {
             lightbox_handle: DialogHandle::new(false),
             lightbox_items: Vec::new(),
             original_asked: None,
+            pdf: None,
             _subscriptions: subscriptions,
         }
     }
@@ -1528,6 +1538,73 @@ pub(crate) trait PostHost:
         cx.emit(PostEvent::OpenFile(file).into());
     }
 
+    /// A click on one of a post's file cards: a PDF opens in the viewer,
+    /// anything else opens or downloads.
+    fn view_post_file(&mut self, file: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.open_pdf(&file, window, cx) {
+            self.open_post_file(file, cx);
+        }
+    }
+
+    /// Opens a post's file in the PDF viewer when it is a PDF this build
+    /// can show; returns whether it did. Its bytes come through the window
+    /// ([`PostEvent::ViewPdf`], then [`Self::set_pdf`]).
+    fn open_pdf(
+        &mut self,
+        file: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((name, caption)) = self.posts().find_map(|post| {
+            let shown = post.files.iter().find(|shown| shown.id == *file)?;
+            pdf_viewer::opens(&shown.name, shown.size)
+                .then(|| (shown.name.clone(), self.shared_caption(post, cx)))
+        }) else {
+            return false;
+        };
+        if pdf_viewer::too_slow(file, cx) {
+            return false;
+        }
+        let handle = self.lightbox_handle.clone();
+        let viewer = cx.new(|cx| PdfViewer::new(file.clone(), name, caption, handle, window, cx));
+        let events = cx.subscribe(&viewer, |this, viewer, event, cx| {
+            let file = viewer.read(cx).file().clone();
+            match event {
+                PdfViewerEvent::Download => this.save_post_file(file, cx),
+                PdfViewerEvent::CopyPublicLink => this.copy_post_file_link(file, cx),
+            }
+        });
+        self._tray_preview = None;
+        self.original_asked = None;
+        self.lightbox_items = Vec::new();
+        self.pdf = Some((viewer, events));
+        self.lightbox_handle.open(window, cx);
+        cx.emit(PostEvent::ViewPdf(file.clone()).into());
+        cx.notify();
+        true
+    }
+
+    /// The bytes of the PDF the viewer waits for, or that they can't be had.
+    fn set_pdf(
+        &mut self,
+        file: &SharedString,
+        bytes: Option<Arc<[u8]>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((viewer, _)) = &self.pdf
+            && viewer.read(cx).file() == file
+        {
+            viewer.update(cx, |viewer, cx| viewer.load(bytes, window, cx));
+        }
+    }
+
+    /// The Download button on a card whose click previews the file: saves
+    /// it without opening it.
+    fn save_post_file(&mut self, file: SharedString, cx: &mut Context<Self>) {
+        cx.emit(PostEvent::SaveFile(file).into());
+    }
+
     /// Copies a public link to one of a post's files.
     fn copy_post_file_link(&mut self, file: SharedString, cx: &mut Context<Self>) {
         cx.emit(PostEvent::CopyPublicLink(file).into());
@@ -2239,6 +2316,7 @@ pub(crate) trait PostHost:
             .iter()
             .map(|upload| LightboxItem::Upload(upload.id.clone()))
             .collect();
+        self.pdf = None;
         self.lightbox_items = items;
         self._tray_preview =
             Some(
@@ -3602,17 +3680,24 @@ pub(crate) trait PostHost:
         }
     }
 
-    fn lightbox_images(&self, post: &Post, cx: &App) -> (Vec<LightboxItem>, Vec<LightboxImage>) {
-        let mut caption = post_caption(post, cx);
+    /// Who posted `post`, when and where, under its files in the lightbox
+    /// and the PDF viewer.
+    fn shared_caption(&self, post: &Post, cx: &App) -> SharedString {
+        let caption = post_caption(post, cx);
         // As the official viewer says where the image was shared; a direct
         // or group message's name is only the people in it.
         if let Some(channel) = self.shared_in() {
-            caption = format!(
+            return format!(
                 "{caption} · {}",
                 t!("lightbox-shared-in", channel = channel.to_string())
             )
             .into();
         }
+        caption
+    }
+
+    fn lightbox_images(&self, post: &Post, cx: &App) -> (Vec<LightboxItem>, Vec<LightboxImage>) {
+        let caption = self.shared_caption(post, cx);
         let mut items = Vec::new();
         let mut images = file_images(&post.files, &caption, &mut items);
         for embed in &post.embeds {
@@ -3654,6 +3739,7 @@ pub(crate) trait PostHost:
                 LightboxItem::Link(_) | LightboxItem::Upload(_) => None,
             })
             .collect();
+        self.pdf = None;
         self._tray_preview = None;
         self.original_asked = None;
         self.lightbox_items = items;
@@ -3754,7 +3840,12 @@ pub(crate) trait PostHost:
     fn lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Dialog {
         let host = id!("{}.lightbox", Self::VIEW);
         if !self.lightbox_handle.is_open() {
+            // A closed viewer lets go of its PDF, and the pages of the GPU.
+            self.pdf = None;
             return lightbox(host, &self.lightbox_handle, &self.lightbox, [], window, cx);
+        }
+        if let Some((viewer, _)) = &self.pdf {
+            return pdf_viewer::dialog(host, &self.lightbox_handle, viewer, window, cx);
         }
         let theme = UiTheme::read(cx).clone();
         let button = |part: &str, label: SharedString, icon: LucideIcon| {

@@ -57,6 +57,11 @@ tracing-appender.workspace = true
 sys-locale.workspace = true
 keyring.workspace = true
 
+# PDF attachments shown in Matty (pdf_viewer.rs). It comes ready-built for
+# these targets (scripts/prepare-gpui.py); build.rs sets `pdf` for the same.
+[target.'cfg(any(all(any(target_os = "macos", target_os = "linux"), any(target_arch = "x86_64", target_arch = "aarch64")), all(windows, target_arch = "x86_64")))'.dependencies]
+blood-pdf-gpui.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # Who opens mattermost:// links, and asking to take them over (#489).
 block2.workspace = true

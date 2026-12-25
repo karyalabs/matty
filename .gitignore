@@ -19,3 +19,5 @@ packaging/macos/entitlements.plist
 /vendor/syntect/
 # Recreated from crates.io and patches/onig_sys.
 /vendor/onig_sys/
+# Unpacked from its release, see scripts/prepare-gpui.py.
+/vendor/blood-pdf/

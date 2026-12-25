@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/*"]
-exclude = ["vendor/gpui"]
+exclude = ["vendor/blood-pdf", "vendor/gpui"]
 default-members = ["crates/matty"]
 resolver = "3"
 
@@ -23,6 +23,9 @@ gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre
 embed-resource = "=3.0.12"
 gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 gpui-icons = "=0.11.0"
+# Shows PDF attachments. Ready-built, see docs/PINS.md. Left out: form
+# scripts and reading text in scans, which the read-only viewer has no use for.
+blood-pdf-gpui = { path = "vendor/blood-pdf/rust/gpui", default-features = false, features = ["jpeg2000", "jbig2", "brotli", "east-asian"] }
 web-time = "1.1"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
