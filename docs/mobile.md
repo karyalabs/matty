@@ -201,7 +201,7 @@ status and name (`a_real_server` in `src/tests/signing_in.rs`).
 
 ## Later
 
-- **Shared rules.** `session.rs` has small versions of the desktop app's naming,
+- **Shared rules.** `session.rs` has small versions of the desktop app's
   unread and grouping rules (`crates/matty-app/src/live.rs`). They should move
   to one GPUI-free crate that both apps use.
 - **Notifications.** Mattermost's hosted push service only serves the official
