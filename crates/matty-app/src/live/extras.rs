@@ -29,7 +29,7 @@ pub(crate) struct Extras {
 impl Live {
     /// Sends a bookmark change the user made.
     pub fn bookmark(&self, ask: &BookmarkAsk) {
-        self.send(ask.command());
+        self.send(Command::Bookmark(ask.clone()));
     }
 
     /// Runs the App binding the user chose.

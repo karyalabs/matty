@@ -12,8 +12,8 @@ pub mod palette;
 pub mod share;
 
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, FontWeight, Global, Hsla, InteractiveElement, IntoElement,
-    ParentElement as _, Pixels, Rgba, SharedString, Styled, Svg, Window, div,
+    App, ClickEvent, Div, ElementId, Entity, FontWeight, Global, Hsla, InteractiveElement,
+    IntoElement, ParentElement as _, Pixels, Rgba, SharedString, Styled, Svg, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
@@ -22,11 +22,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::ui::avatar::Avatar;
 use crate::ui::badge::Badge;
-use crate::ui::button::{Button, ButtonSize, ButtonVariant};
+use crate::ui::button::{Button, ButtonSize, ButtonVariant, style_button};
 use crate::ui::dialog::{DialogHandle, dialog_description, dialog_title};
 use crate::ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
+use crate::ui::menu::{Menu, MenuState};
 use crate::ui::theme::{ThemeMode, UiTheme};
 use crate::ui::tooltip::{AnchoredTooltip as _, text_tooltip};
 
@@ -565,6 +566,27 @@ pub fn glyph(icon: LucideIcon, size: f32, color: impl Into<Hsla>, theme: &UiThem
 /// A quiet [`glyph`].
 pub fn muted_icon(icon: LucideIcon, size: f32, theme: &UiTheme) -> Svg {
     glyph(icon, size, theme.colors.muted_foreground, theme)
+}
+
+/// The ⋯ button that opens `menu`, its icon `size` wide.
+pub fn options_menu(
+    menu: &Entity<MenuState>,
+    label: SharedString,
+    size: f32,
+    theme: &UiTheme,
+) -> Menu {
+    let button_theme = theme.clone();
+    Menu::new(menu, label)
+        .trigger(muted_icon(LucideIcon::Ellipsis, size, theme))
+        .trigger_style_with(move |button| {
+            style_button(
+                button,
+                false,
+                ButtonVariant::Ghost,
+                ButtonSize::IconSm,
+                &button_theme,
+            )
+        })
 }
 
 macro_rules! labeled_buttons {

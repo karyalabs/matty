@@ -1853,11 +1853,8 @@ impl MainWindow {
                                     excerpt = nudge.excerpt.clone()
                                 ))
                                 .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        let clicked = clicked.clone();
-                                        this.in_main_window(cx, move |this, window, cx| {
-                                            this.open_notification(clicked, window, cx)
-                                        })
+                                    move |this, _, window, cx| {
+                                        this.open_notification(clicked.clone(), window, cx)
                                     },
                                 )),
                             )
@@ -4289,11 +4286,9 @@ impl MainWindow {
             t!("teams-leave-detail"),
             t!("teams-leave-confirm"),
         )
-        .ask(&selects.leave_team, window, cx, move |this, _, cx| {
+        .ask(&selects.leave_team, window, cx, move |this, window, cx| {
             if let Some((team, _)) = chosen.borrow_mut().take() {
-                this.in_main_window(cx, move |this, window, cx| {
-                    this.leave_team(team, window, cx)
-                });
+                this.leave_team(team, window, cx);
             }
         });
         let style_name = selects.style_target.borrow().clone().unwrap_or_default();
@@ -4933,36 +4928,16 @@ impl MainWindow {
                 .child(div().muted(&theme).child(t!("prefs-accent-hex-detail"))),
         );
         let (ui_font, code_font, fonts_under) = self.font_controls(window, cx);
-        let size_value: SharedString = TEXT_SIZES
+        let sizes: Vec<Choice<f32>> = TEXT_SIZES
             .iter()
-            .min_by(|a, b| {
-                (a.1 - settings.text_scale)
-                    .abs()
-                    .total_cmp(&(b.1 - settings.text_scale).abs())
-            })
-            .map(|(name, _)| *name)
-            .unwrap_or("default")
-            .into();
-        let mut size_group = ToggleGroup::new("preferences.text-size")
-            .aria_label(t!("prefs-text-size"))
-            .segmented(true)
-            .value([size_value]);
-        for (name, scale) in TEXT_SIZES {
-            let text = format!("{}%", (scale * 100.).round());
-            size_group = size_group.item(
-                ToggleGroupItem::new(id!("preferences.text-size.{name}"), *name)
-                    .aria_label(t!("prefs-text-size-option", size = text.clone()))
-                    .child(text),
-            );
-        }
-        let size_group = size_group.on_change(move |next, _, cx| {
-            let scale = TEXT_SIZES
-                .iter()
-                .find(|(name, _)| next.first().map(|v| v.as_ref()) == Some(*name))
-                .map(|(_, scale)| *scale)
-                .unwrap_or(1.);
-            settings::change(cx, |s| s.text_scale = scale);
-        });
+            .map(|(name, scale)| (*scale, *name, format!("{}%", (scale * 100.).round()).into()))
+            .collect();
+        let off = |scale: f32| (scale - settings.text_scale).abs();
+        let text_size = sizes
+            .iter()
+            .map(|(scale, ..)| *scale)
+            .min_by(|a, b| off(*a).total_cmp(&off(*b)))
+            .unwrap_or(1.);
         let forks = super::style_library::forks(&settings);
         let readable = editor.readability.failing.is_empty();
         // A theme edited or made here can differ from the one Matty starts
@@ -5040,7 +5015,13 @@ impl MainWindow {
                 Row::new("preferences.font-interface", t!("prefs-font-interface")).control(ui_font),
             )
             .row(Row::new("preferences.font-code", t!("prefs-font-code")).control(code_font))
-            .row(Row::new("preferences.text-size", t!("prefs-text-size")).control(size_group))
+            .row(
+                Row::new("preferences.text-size", t!("prefs-text-size")).segmented(
+                    &sizes,
+                    text_size,
+                    |scale, cx| settings::change(cx, |s| s.text_scale = scale),
+                ),
+            )
             .row(
                 local_row(
                     "preferences.reduce-motion",
@@ -5233,18 +5214,17 @@ impl MainWindow {
                     .when(!shown, |row| {
                         row.child(
                             outline_sm(id!("{id}.switch"), t!("prefs-server-switch")).on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.in_main_window(cx, move |this, window, cx| {
-                                        this.switch_server(index, window, cx)
-                                    })
+                                cx.listener(move |this, _, window, cx| {
+                                    this.switch_server(index, window, cx)
                                 }),
                             ),
                         )
                     })
-                    .child(options_menu(
+                    .child(style::options_menu(
                         &menu,
                         t!("prefs-server-options", server = name.to_string()),
-                        cx,
+                        metrics::ICON,
+                        UiTheme::read(cx),
                     ));
                 Row::new(id, name.clone())
                     .media(teams::server_icon(name, cx))
@@ -5262,11 +5242,7 @@ impl MainWindow {
                 })
                 .after(div().child(
                     outline_sm("preferences.add-server", t!("prefs-add-server")).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.in_main_window(cx, |this, window, cx| {
-                                this.add_server(None, window, cx)
-                            })
-                        }),
+                        cx.listener(|this, _, window, cx| this.add_server(None, window, cx)),
                     ),
                 )),
         ];
@@ -5295,21 +5271,19 @@ impl MainWindow {
                         .when(!shown, |controls| {
                             controls.child(
                                 outline_sm(id!("{id}.switch"), t!("prefs-team-switch")).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        let team = team_id.clone();
-                                        this.in_main_window(cx, move |this, window, cx| {
-                                            this.switch_team(team, window, cx)
-                                        })
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.switch_team(team_id.clone(), window, cx)
                                     }),
                                 ),
                             )
                         })
                         // A primary team's menu would hold nothing.
                         .when(team.leavable(), |controls| {
-                            controls.child(options_menu(
+                            controls.child(style::options_menu(
                                 &menu,
                                 t!("teams-options", team = team.name.to_string()),
-                                cx,
+                                metrics::ICON,
+                                UiTheme::read(cx),
                             ))
                         }),
                 )
@@ -5322,11 +5296,7 @@ impl MainWindow {
                 .after(div().when(may_join, |after| {
                     after.child(
                         outline_sm("preferences.join-team", t!("prefs-join-team")).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.in_main_window(cx, |this, window, cx| {
-                                    this.join_team(window, cx)
-                                })
-                            }),
+                            cx.listener(|this, _, window, cx| this.join_team(window, cx)),
                         ),
                     )
                 })),
@@ -5522,22 +5492,6 @@ fn menu_of(
                 .consume_dismissing_press()
         }),
     }
-}
-
-/// The ⋯ button that opens `menu`.
-fn options_menu(menu: &Entity<MenuState>, label: SharedString, cx: &App) -> Menu {
-    let theme = UiTheme::read(cx).clone();
-    Menu::new(menu, label)
-        .trigger(muted_icon(LucideIcon::Ellipsis, metrics::ICON, &theme))
-        .trigger_style_with(move |button| {
-            style_button(
-                button,
-                false,
-                ButtonVariant::Ghost,
-                ButtonSize::IconSm,
-                &theme,
-            )
-        })
 }
 
 /// Says that some of a Mattermost theme's color pairs fall below WCAG AA

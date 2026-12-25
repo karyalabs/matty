@@ -125,7 +125,7 @@ async fn a_file_bookmark_uploads_its_file_first() {
         display_name: "Plan".into(),
         emoji: "memo".into(),
         file_name: "plan.pdf".into(),
-        bytes: b"%PDF-1.7".to_vec(),
+        bytes: b"%PDF-1.7"[..].into(),
     }));
     let bookmarks = wait_for!(
         changes, ChangeSet::Bookmarks { bookmarks, .. } if !bookmarks.is_empty() => bookmarks
