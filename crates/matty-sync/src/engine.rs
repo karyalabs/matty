@@ -217,8 +217,9 @@ pub enum Command {
     /// Catch up with the server now, as after a reconnect: memberships, the
     /// channels on screen or with new posts, and thread lists.
     Resync,
-    /// Reconnects the socket at once, skipping the backoff wait: the
-    /// offline banner's Retry now (#162).
+    /// Reconnects the socket at once, skipping the backoff wait, and sends
+    /// requests on new connections: the offline banner's Retry now (#162),
+    /// a network change and a wake.
     Reconnect,
     /// Sends a post: an optimistic row shows at once, the outbox keeps the
     /// send until the server has it, and a failure keeps the text for
@@ -814,6 +815,9 @@ struct Session {
     /// for it to come back. Before the first connect sends go over REST
     /// as soon as they are written.
     online: bool,
+    /// The next drop of the socket is one a [`Command::Reconnect`] asked for,
+    /// and the requests have moved to new connections already.
+    moved: bool,
     /// A resync is running; another request waits for it.
     resyncing: bool,
     resync_again: bool,
@@ -1226,6 +1230,7 @@ impl Engine {
                         socket,
                         was_connected: false,
                         online: true,
+                        moved: false,
                         resyncing: false,
                         resync_again: false,
                         catch_ups: CatchUps::default(),
@@ -1533,6 +1538,11 @@ impl Engine {
                 }
                 Command::Reconnect => {
                     if let Some(session) = &mut self.session {
+                        // Now, not once the open socket reports its drop: a
+                        // message sent in between would wait on a dead
+                        // connection.
+                        session.client.fresh_connections();
+                        session.moved |= session.socket.connection().is_some();
                         session.socket.reconnect_now();
                         session.load_again(&self.loaded);
                     }
@@ -4280,7 +4290,13 @@ impl Engine {
                     {
                         let up = session.online && session.was_connected;
                         missed = online && (!up || cfg!(target_family = "wasm"));
-                        session.online = online;
+                        // What cost the socket its connection likely cost
+                        // the requests theirs. A dial that fails says
+                        // nothing about them.
+                        let dropped = std::mem::replace(&mut session.online, online) && !online;
+                        if dropped && !std::mem::take(&mut session.moved) {
+                            session.client.fresh_connections();
+                        }
                     }
                     if missed && let Some(session) = &mut self.session {
                         session.catch_ups.missed();
@@ -6979,6 +6995,103 @@ mod tests {
             ),
             "{states:?}"
         );
+    }
+
+    /// A server that opens the WebSocket and never answers for the post
+    /// `p1`, but says so each time it is asked for it.
+    async fn silent_server() -> (Client, mpsc::UnboundedReceiver<()>) {
+        use futures_util::{SinkExt as _, StreamExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let client = Client::new(url).unwrap().with_token("t");
+        let (asked, asks) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let asked = asked.clone();
+                tokio::spawn(async move {
+                    let mut head = [0; 64];
+                    let read = stream.peek(&mut head).await.unwrap_or(0);
+                    if head[..read].starts_with(b"GET /api/v4/websocket") {
+                        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                        for text in [
+                            r#"{"status": "OK", "seq_reply": 1}"#,
+                            r#"{"event": "hello", "data": {"connection_id": "c1"}, "seq": 0}"#,
+                        ] {
+                            socket.send(text.into()).await.unwrap();
+                        }
+                        while socket.next().await.is_some() {}
+                    } else if head[..read].starts_with(b"GET /api/v4/posts/p1 ") {
+                        asked.send(()).unwrap();
+                        std::future::pending::<()>().await;
+                    } else {
+                        stream.try_read(&mut [0; 4096]).unwrap();
+                        let refusal = b"HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n";
+                        stream.try_write(refusal).unwrap();
+                    }
+                });
+            }
+        });
+        (client, asks)
+    }
+
+    /// Requests leave the connections from before a network change: at once
+    /// on a reconnect, and when the socket drops by itself.
+    #[tokio::test]
+    async fn a_reconnect_and_a_lost_socket_move_requests_to_new_connections() {
+        async fn soon<T>(what: impl Future<Output = Option<T>>) -> T {
+            let answer = tokio::time::timeout(Duration::from_secs(5), what).await;
+            answer.expect("within 5 seconds").unwrap()
+        }
+        let (client, mut asks) = silent_server().await;
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let mut inbox = engine.loaded_inbox.take().unwrap();
+        let connect = Command::Connect {
+            client: client.clone(),
+        };
+        send(&mut engine, [connect]);
+        // Hands the engine what its socket reports, up to it being open.
+        let mut open = async |engine: &mut Engine| {
+            loop {
+                let loaded = soon(inbox.recv()).await;
+                let connected = matches!(
+                    loaded,
+                    Loaded::Ws(WsSignal::State(ConnectionState::Connected { .. }))
+                );
+                write(engine, loaded);
+                if connected {
+                    break;
+                }
+            }
+        };
+        let lost = |attempt| {
+            socket(ConnectionState::Reconnecting {
+                attempt,
+                reason: "lost".into(),
+            })
+        };
+        tokio::spawn(async move { client.get_post("p1").await.is_ok() });
+        soon(asks.recv()).await;
+        // A socket that cannot connect says nothing about the requests.
+        write(&mut engine, lost(1));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(asks.try_recv().is_err(), "asked again, but nothing changed");
+        open(&mut engine).await;
+
+        // The engine has not heard yet that the socket dropped.
+        send(&mut engine, [Command::Reconnect]);
+        soon(asks.recv()).await;
+        // When it does, the requests have moved already.
+        open(&mut engine).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(asks.try_recv().is_err(), "asked again for the same change");
+
+        write(&mut engine, lost(1));
+        soon(asks.recv()).await;
+        // A server that stays away is not a new change each time.
+        write(&mut engine, lost(2));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(asks.try_recv().is_err(), "asked again while still offline");
     }
 
     #[tokio::test]

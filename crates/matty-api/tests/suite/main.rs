@@ -16,6 +16,7 @@ mod fixtures;
 mod http_core;
 mod initial_load;
 mod login;
+mod network_change;
 mod posts;
 mod ws;
 mod ws_events;

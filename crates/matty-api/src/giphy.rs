@@ -179,7 +179,7 @@ impl Client {
             }
         }
         let response = self
-            .http
+            .http()
             .get(url)
             .send()
             .await

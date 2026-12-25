@@ -545,6 +545,51 @@ fn a_server_event_leaves_the_second_split_pane_alone(cx: &mut TestAppContext) {
     check(&scene.run(), &expected);
 }
 
+/// A dialog draws the view it is in, and the box that loses the focus to it
+/// or gets it back. The sidebar and the messages behind it keep their last
+/// frame, both as it opens and as it closes.
+#[gpui_kit::test]
+fn a_dialog_leaves_the_panes_behind_it_alone(cx: &mut TestAppContext) {
+    use gpui_kit::Role;
+    use gpui_kit::test::TestQueryExt as _;
+
+    let mut scene = Scene::new(cx);
+    scene.open_thread();
+    scene.cx.update(|window, _| window.activate_window());
+    let modifier = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    for in_composer in [false, true] {
+        if in_composer {
+            scene.view.update_in(scene.cx, |this, window, cx| {
+                this.channel
+                    .update(cx, |view, cx| view.focus_composer(window, cx));
+            });
+        }
+        // The quick switcher, New message and Settings.
+        for key in ["k", "shift-k", ","] {
+            let shortcut = format!("{modifier}-{key}");
+            for (keys, open) in [(shortcut.as_str(), true), ("escape", false)] {
+                scene.settle();
+                scene.cx.simulate_keystrokes(keys);
+                scene.cx.run_until_parked();
+                // Leaving the update draws what the last frame asked for.
+                let elements = scene.cx.update(|window, _| window.elements());
+                let drew = crate::perf::take_drawn();
+                let case = format!("{shortcut}, {keys}, composer {in_composer}: {drew:?}");
+                let shown = elements.iter().any(|one| one.role() == Some(Role::Dialog));
+                assert_eq!(shown, open, "{case}");
+                let [window, sidebar, _, channel, transcript, _, pane, thread, ..] = drew;
+                assert!(window > 0, "{case}");
+                assert_eq!(sidebar + transcript + pane + thread, 0, "{case}");
+                assert!(in_composer || channel == 0, "{case}");
+            }
+        }
+    }
+}
+
 /// Selects from `from` to `to` with the pointer, and returns the text.
 fn drag(from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) -> String {
     cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
