@@ -23,7 +23,7 @@ import 'replies.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/commands.dart' show isCommand;
 import 'src/rust/api/rows.dart';
-import 'src/rust/api/suggestions.dart' show Question, askBeforeSending;
+import 'src/rust/api/suggestions.dart' show Correction, Question, askBeforeSending;
 import 'suggestions.dart';
 import 'transitions.dart';
 
@@ -471,32 +471,54 @@ class _ConversationState extends State<Conversation> with ForAccount {
 
   /// Sends a message, unless there is something to ask first.
   bool _post(String message) {
-    final question = _question(message);
-    if (question != null) {
-      unawaited(_ask(question, message));
-      return false;
-    }
-    return _send(message);
+    final questions = _questions(message);
+    if (questions.isEmpty) return _send(message);
+    unawaited(_ask(questions, message));
+    return false;
   }
 
-  Question? _question(String text) => askBeforeSending(
+  List<Question> _questions(String text, {bool later = false}) => askBeforeSending(
     channelId: widget.channel.id,
+    rootId: widget.rootId,
     text: text,
     priority: _isThread ? null : _core.priorities[widget.channel.id],
+    files: _core.attached(widget.channel.id, widget.rootId).length,
+    later: later,
   );
 
-  Future<bool> _confirm(Question question) => confirm(
-    context,
-    title: question.title,
-    text: question.text,
-    action: question.canSend ? 'Send' : null,
-    danger: false,
-  );
+  /// The message to send once every question is answered, which an answer can
+  /// change. Null when it is not to go.
+  Future<String?> _agreed(List<Question> questions, String message) async {
+    var settled = message;
+    for (final question in questions) {
+      final answer = await showAdaptiveDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog.adaptive(
+          scrollable: true,
+          title: Text(question.title),
+          content: Text(question.text),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(question.send == null ? 'OK' : 'Cancel'),
+            ),
+            if (question.send case final send?)
+              TextButton(onPressed: () => Navigator.pop(context, settled), child: Text(send)),
+            if (question.instead case Correction(:final action, :final text))
+              TextButton(onPressed: () => Navigator.pop(context, text), child: Text(action)),
+          ],
+        ),
+      );
+      if (answer == null || !mounted) return null;
+      settled = answer;
+    }
+    return settled;
+  }
 
-  Future<void> _ask(Question question, String message) async {
-    final sure = await _confirm(question);
-    if (!sure || !mayGo('Send it again.') || !mounted) return;
-    if (_send(message)) _composer.currentState?._text.clear();
+  Future<void> _ask(List<Question> questions, String message) async {
+    final settled = await _agreed(questions, message);
+    if (settled == null || !mayGo('Send it again.') || !mounted) return;
+    if (_send(settled)) _composer.currentState?._text.clear();
   }
 
   bool _send(String message) {
@@ -526,13 +548,12 @@ class _ConversationState extends State<Conversation> with ForAccount {
           }
         : await pickSendTimes(context);
     if (times == null || !mayGo('Send it again.') || !mounted) return;
-    final question = _question(text);
-    final sure = question == null || await _confirm(question);
-    if (!sure || !mayGo('Send it again.') || !mounted) return;
+    final settled = await _agreed(_questions(text, later: true), text);
+    if (settled == null || !mayGo('Send it again.') || !mounted) return;
     // What was wrong the last time.
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
     setState(() => _scheduling = true);
-    final taken = await _core.schedule(widget.channel.id, widget.rootId, text, times);
+    final taken = await _core.schedule(widget.channel.id, widget.rootId, settled, times);
     if (!mounted) return;
     if (taken) _composer.currentState?.clear(text.trim());
     setState(() {

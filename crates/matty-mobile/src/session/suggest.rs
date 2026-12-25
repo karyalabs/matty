@@ -5,15 +5,18 @@ use std::collections::HashSet;
 
 use matty_api::models::User;
 use matty_sync::mentions::{self, ASK_ABOVE, CHANNEL_WIDE, PeopleAsk, PersistentAsk, Word};
-use matty_sync::{Command, Request};
+use matty_sync::{Command, Request, outgoing};
 
 use super::{Session, State, lock};
 use crate::api::rows::{CoreEvent, SendPriority};
-use crate::api::suggestions::{Question, Suggested, Suggestion, SuggestionMark};
+use crate::api::suggestions::{Correction, Question, Suggested, Suggestion, SuggestionMark};
 use crate::text;
 
 /// The most people and mentions together, as in the desktop app.
 const LIMIT: usize = 8;
+
+/// The most members a channel has for their names to be asked for.
+const MOST_NAMES: i64 = 200;
 
 /// A box that is typed in.
 #[derive(Default)]
@@ -50,6 +53,9 @@ impl Session {
                 channel_id: Some(place.0.clone()),
             });
         }
+        if matches!(word, Some(('@', _))) && online {
+            state.ask_names(&place.0);
+        }
         if matches!(word, Some(('~', _))) && online {
             let others = state.other_channels.entry(team_id.clone());
             let mut asked = true;
@@ -78,28 +84,76 @@ impl Session {
     pub fn ask_before_sending(
         &self,
         channel_id: &str,
+        root_id: &str,
+        text: &str,
+        priority: Option<SendPriority>,
+        files: i32,
+        later: bool,
+    ) -> Vec<Question> {
+        let state = lock(&self.state);
+        let secret = outgoing::mentions_secret(text).then(|| Question {
+            title: "Send what looks like a secret?".into(),
+            text: "Your message looks like it holds a private key or access token. \
+                   Anyone in this conversation will be able to read it."
+                .into(),
+            send: Some("Send".into()),
+            instead: None,
+        });
+        let slips = || {
+            let no_file = (files == 0 && outgoing::mentions_attachment(text)).then(|| Question {
+                title: "Send without a file?".into(),
+                text: "Your message mentions an attachment, but nothing is attached.".into(),
+                send: Some("Send anyway".into()),
+                instead: None,
+            });
+            let again =
+                (files == 0 && state.just_sent(channel_id, root_id, text)).then(|| Question {
+                    title: "Send this again?".into(),
+                    text: "You sent the same message here moments ago. Everyone it notifies \
+                           would get it twice."
+                        .into(),
+                    send: Some("Send again".into()),
+                    instead: None,
+                });
+            let mistyped = state.ask_mistyped(channel_id, text);
+            no_file.into_iter().chain(again).chain(mistyped)
+        };
+        secret
+            .into_iter()
+            .chain((!later).then(slips).into_iter().flatten())
+            .chain(state.ask_wide(channel_id, text, priority))
+            .collect()
+    }
+}
+
+impl State {
+    /// The question about a message that notifies many people, or more than
+    /// once.
+    fn ask_wide(
+        &self,
+        channel_id: &str,
         text: &str,
         priority: Option<SendPriority>,
     ) -> Option<Question> {
-        let state = lock(&self.state);
-        if priority.is_some_and(|priority| priority.persistent) && state.persists() {
-            return Some(state.ask_persistent(channel_id, text));
+        if priority.is_some_and(|priority| priority.persistent) && self.persists() {
+            return Some(self.ask_persistent(channel_id, text));
         }
-        if !state.gates.confirm_channel_wide {
+        if !self.gates.confirm_channel_wide {
             return None;
         }
-        if mentions::mentions_channel_wide(text) && state.may(channel_id, "use_channel_mentions") {
-            let members = state.members.get(channel_id).copied().unwrap_or(0);
+        if mentions::mentions_channel_wide(text) && self.may(channel_id, "use_channel_mentions") {
+            let members = self.members.get(channel_id).copied().unwrap_or(0);
             return (members > ASK_ABOVE as i64).then(|| Question {
                 title: "Notify everyone in this channel?".into(),
                 text: format!("@all, @channel and @here notify all {members} members."),
-                can_send: true,
+                send: Some("Send".into()),
+                instead: None,
             });
         }
-        if !state.may(channel_id, "use_group_mentions") {
+        if !self.may(channel_id, "use_group_mentions") {
             return None;
         }
-        let (names, people) = mentions::groups_to_ask_about(text, &state.groups.live)?;
+        let (names, people) = mentions::groups_to_ask_about(text, &self.groups.live)?;
         Some(Question {
             title: match &names[..] {
                 [name] => format!("Notify everyone in {name}?"),
@@ -109,12 +163,75 @@ impl Session {
                 "{people} people are in {}. Each of them in this channel gets a notification.",
                 names.join(", ")
             ),
-            can_send: true,
+            send: Some("Send".into()),
+            instead: None,
         })
     }
-}
 
-impl State {
+    /// The question about a mention that nearly names a member. It takes the
+    /// whole list of them, so that nobody is taken for a slip.
+    fn ask_mistyped(&self, channel_id: &str, text: &str) -> Option<Question> {
+        let members = self.member_names.get(channel_id)?.as_ref()?;
+        let members: Vec<&str> = members.iter().map(String::as_str).collect();
+        let groups = self.groups.live.iter().map(|group| group.name.as_str());
+        let others: Vec<&str> = groups
+            .chain(self.users.values().map(|user| user.username.as_str()))
+            .collect();
+        let (typed, meant) = outgoing::mistyped_mention(text, &members, &others)?;
+        Some(Question {
+            title: format!("Did you mean @{meant}?"),
+            text: format!(
+                "Nobody in this channel is called @{typed}, so they wouldn’t be notified."
+            ),
+            send: Some("Send as written".into()),
+            instead: Some(Correction {
+                action: format!("Use @{meant}"),
+                text: outgoing::fix_mention(text, &typed, &meant),
+            }),
+        })
+    }
+
+    /// Whether the user sent the same moments ago, or it is on its way.
+    /// Short answers are often sent twice on purpose.
+    fn just_sent(&self, channel_id: &str, root_id: &str, text: &str) -> bool {
+        let text = text.trim();
+        let posts = if root_id.is_empty() {
+            self.posts.get(channel_id)
+        } else {
+            self.threads.get(root_id)
+        };
+        let failed = self.failed.get(channel_id);
+        let since = jiff::Timestamp::now().as_millisecond() - outgoing::REPEAT_WINDOW_MS;
+        text.chars().count() >= 4
+            && posts.is_some_and(|posts| {
+                posts.iter().any(|post| {
+                    post.user_id == self.me.id
+                        && post.root_id == root_id
+                        && post.create_at > since
+                        && post.message.trim() == text
+                        // One that failed never arrived.
+                        && !failed.is_some_and(|failed| failed.contains_key(&post.pending_post_id))
+                })
+            })
+    }
+
+    /// Asks once for the names of everyone in a channel, for
+    /// [`Self::ask_mistyped`].
+    fn ask_names(&mut self, channel_id: &str) {
+        let few = 1..=MOST_NAMES;
+        if self
+            .members
+            .get(channel_id)
+            .is_some_and(|members| few.contains(members))
+            && !self.member_names.contains_key(channel_id)
+        {
+            self.member_names.insert(channel_id.to_owned(), None);
+            self.sync.send(Request::ChannelMembers {
+                channel_id: channel_id.to_owned(),
+            });
+        }
+    }
+
     fn ask_persistent(&self, channel_id: &str, text: &str) -> Question {
         let channel = self.channel(channel_id);
         let direct = channel.filter(|channel| channel.kind == "D");
@@ -132,7 +249,8 @@ impl State {
                         text: format!(
                             "{who} is notified every {often} until they acknowledge it or reply."
                         ),
-                        can_send: true,
+                        send: Some("Send".into()),
+                        instead: None,
                     };
                 }
                 PersistentAsk::ChannelWide(mention) => (
@@ -151,7 +269,8 @@ impl State {
         Question {
             title,
             text,
-            can_send: false,
+            send: None,
+            instead: None,
         }
     }
 

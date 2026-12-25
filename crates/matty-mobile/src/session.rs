@@ -452,6 +452,7 @@ fn open(
             drafts: HashMap::new(),
             scheduled: Arc::default(),
             members: HashMap::new(),
+            member_names: HashMap::new(),
             channel_words: HashMap::new(),
             new_words: false,
             choices: choices::Choices::default(),
@@ -1580,6 +1581,8 @@ struct State {
     scheduled: Arc<[ScheduledPost]>,
     /// How many people are in each channel that was opened.
     members: HashMap<String, i64>,
+    /// The names of everyone in a channel. None while they are asked for.
+    member_names: HashMap<String, Option<Vec<String>>>,
     /// Why messages were not sent, by channel and the message's id.
     failed: HashMap<String, HashMap<String, String>>,
     /// How long after sending a message its text can change, in milliseconds.
@@ -2135,8 +2138,13 @@ impl State {
                     events.push(CoreEvent::NotScheduled { message });
                 }
                 ChangeSet::Stats(stats) => {
-                    self.members
+                    let before = self
+                        .members
                         .insert(stats.channel_id.clone(), stats.member_count);
+                    if before != Some(stats.member_count) {
+                        // Someone came or left.
+                        self.member_names.remove(&stats.channel_id);
+                    }
                     home = true;
                     self.pinned
                         .insert(stats.channel_id.clone(), stats.pinnedpost_count);
@@ -2185,6 +2193,9 @@ impl State {
                                 .iter()
                                 .all(|id| here(id) == joining.present)
                     });
+                    let here = users.iter().filter(|user| user.delete_at == 0);
+                    let names = here.map(|user| user.username.clone()).collect();
+                    self.member_names.insert(channel_id.clone(), Some(names));
                     let rows = self.with_admins(&users, &admins);
                     events.push(CoreEvent::Members { channel_id, rows });
                 }

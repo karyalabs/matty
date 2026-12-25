@@ -41,6 +41,7 @@ mod muted;
 #[cfg(not(target_family = "wasm"))]
 mod netwatch;
 mod outbox;
+pub mod outgoing;
 mod presence;
 mod priority;
 pub mod replies;
