@@ -412,7 +412,7 @@ async fn an_image_on_the_server_itself_is_asked_for_with_the_session() {
         let url = format!("{}/api/v4/files/f1?download=0", server.uri());
         let image = client.remote_image(&url, proxy).await;
         assert!(
-            matches!(&image, Ok(Fetched::Fresh { bytes, .. }) if bytes == b"png"),
+            matches!(&image, Ok(Fetched::Fresh { bytes, .. }) if &bytes[..] == b"png"),
             "{image:?}"
         );
     }

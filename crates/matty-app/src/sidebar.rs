@@ -1272,7 +1272,7 @@ impl SidebarView {
     }
 
     /// Whether `row` is kept from the list while it is not open.
-    fn out_of_sight(&self, row: &ChannelRow) -> bool {
+    pub fn out_of_sight(&self, row: &ChannelRow) -> bool {
         self.hide_direct && row.kind.is_direct()
             || is_hidden(row, &self.hidden_rows, &self.hidden_until_new)
     }

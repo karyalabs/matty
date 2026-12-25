@@ -74,7 +74,7 @@ pub fn close_channel(channel_id: String) {
 
 /// Loads messages from before the oldest one of an open channel.
 pub fn load_older(channel_id: String) {
-    session::send(Command::LoadOlder { channel_id });
+    session().load_older(channel_id);
 }
 
 /// Loads replies from before the oldest one of an open thread.
@@ -234,7 +234,7 @@ pub fn add_bookmark_file(
         display_name: name.trim().to_owned(),
         emoji,
         file_name,
-        bytes,
+        bytes: bytes.into(),
     }));
     true
 }
