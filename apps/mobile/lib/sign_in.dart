@@ -260,31 +260,35 @@ class _SignInScreenState extends State<SignInScreen> with _Asks {
             ]
           : [
               if (problem case final problem?) Problem(problem),
-              for (final (at, choice) in _server.browser.indexed)
-                if (at == 0)
-                  MainButton(
-                    'Continue with ${choice.name}',
-                    busy: busy,
-                    onPressed: () => _inBrowser(choice.id),
-                  )
-                else
-                  OutlinedButton(
-                    onPressed: busy ? null : () => _inBrowser(choice.id),
-                    child: Text('Continue with ${choice.name}', textAlign: .center),
-                  ),
-              Column(
-                children: [
+              _Buttons([
+                Column(
+                  crossAxisAlignment: .stretch,
+                  spacing: 12,
+                  children: [
+                    for (final (at, choice) in _server.browser.indexed)
+                      if (at == 0)
+                        MainButton(
+                          'Continue with ${choice.name}',
+                          busy: busy,
+                          onPressed: () => _inBrowser(choice.id),
+                        )
+                      else
+                        OutlinedButton(
+                          onPressed: busy ? null : () => _inBrowser(choice.id),
+                          child: Text('Continue with ${choice.name}', textAlign: .center),
+                        ),
+                  ],
+                ),
+                TextButton(
+                  onPressed: busy ? null : () => _push(context, TokenScreen(_server)),
+                  child: const Text('Use a personal access token', textAlign: .center),
+                ),
+                if (_server.signUp case final page?)
                   TextButton(
-                    onPressed: busy ? null : () => _push(context, TokenScreen(_server)),
-                    child: const Text('Use a personal access token', textAlign: .center),
+                    onPressed: () => launchUrl(.parse(page)),
+                    child: const Text('Create an account', textAlign: .center),
                   ),
-                  if (_server.signUp case final page?)
-                    TextButton(
-                      onPressed: () => launchUrl(.parse(page)),
-                      child: const Text('Create an account', textAlign: .center),
-                    ),
-                ],
-              ),
+              ]),
             ],
     );
   }
