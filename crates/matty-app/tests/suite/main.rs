@@ -15,6 +15,7 @@ mod common;
 mod composer;
 mod expired_add_server;
 mod first_minutes;
+mod go_to_keys;
 mod hover_follows_pointer;
 mod keymap_reach;
 mod menu_reach;

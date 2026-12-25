@@ -437,6 +437,8 @@ mod thread_unread_tests;
 mod triage;
 #[cfg(test)]
 mod upload_tests;
+#[cfg(test)]
+mod urgent_words_tests;
 #[cfg(target_os = "windows")]
 pub(crate) mod window_geometry;
 
@@ -516,6 +518,8 @@ pub struct MainWindow {
     highlight_keywords: Entity<InputState>,
     /// Preferences' field for a new muted word (#1493).
     muted_words: Entity<InputState>,
+    /// Preferences' field for a new urgent word (#2047).
+    urgent_words: Entity<InputState>,
     /// The field that adds an issue-key link rule (#1507).
     link_rules: Entity<InputState>,
     category_rules: Entity<InputState>,
@@ -1455,6 +1459,11 @@ impl MainWindow {
             Self::add_muted_words,
             true,
         );
+        let urgent_words = field(
+            t!("prefs-urgent-words-placeholder"),
+            Self::add_urgent_words,
+            true,
+        );
         let link_rules = field(
             t!("prefs-link-rules-placeholder"),
             Self::add_link_rule,
@@ -1550,6 +1559,7 @@ impl MainWindow {
             keywords,
             highlight_keywords,
             muted_words,
+            urgent_words,
             link_rules,
             category_rules,
             mention_lists,
@@ -1655,8 +1665,11 @@ impl MainWindow {
             _idle_task: (!cx.has_global::<TestWindow>())
                 .then(|| Self::watch_idle(presence.clone(), cx)),
             presence: presence.clone(),
-            _keys_seen: cx
-                .intercept_keystrokes(move |_, _, cx| Self::input_seen(&weak_self, &presence, cx)),
+            _keys_seen: cx.intercept_keystrokes(move |event, window, cx| {
+                Self::input_seen(&weak_self, &presence, cx);
+                let _ =
+                    weak_self.update(cx, |this, cx| this.end_go_to(&event.keystroke, window, cx));
+            }),
             paused: Tally::default(),
             quiet_dnd: (false, None),
             dnd_answered: Default::default(),
@@ -6416,17 +6429,6 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Only where focus rests on the window, a pane or a button of
-        // theirs: a text field, a menu, a dialog, a selected message and
-        // the sidebar's list have keys of their own.
-        const RESTING: [&str; 6] = [
-            actions::MAIN_WINDOW,
-            actions::SPLIT_PANE,
-            "SelectionRoot", // i18n-ignore: a key context
-            actions::CHANNEL_VIEW,
-            actions::RIGHT_PANE,
-            "Composer", // i18n-ignore: a key context
-        ];
         let modifiers = event.keystroke.modifiers;
         let Some(text) = event
             .keystroke
@@ -6440,12 +6442,32 @@ impl MainWindow {
         if modifiers.control || modifiers.platform || modifiers.function {
             return;
         }
+        if self.type_text(text, window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Types `text` as [`Self::type_to_composer`] does and puts the caret
+    /// after it, or returns false where focus rests on something else or
+    /// there is nowhere to type.
+    fn type_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Only where focus rests on the window, a pane or a button of
+        // theirs: a text field, a menu, a dialog, a selected message and
+        // the sidebar's list have keys of their own.
+        const RESTING: [&str; 6] = [
+            actions::MAIN_WINDOW,
+            actions::SPLIT_PANE,
+            "SelectionRoot", // i18n-ignore: a key context
+            actions::CHANNEL_VIEW,
+            actions::RIGHT_PANE,
+            "Composer", // i18n-ignore: a key context
+        ];
         let stack = window.context_stack();
         let resting = stack.iter().all(|context| {
             RESTING.iter().any(|name| context.contains(name)) && !context.contains("Input")
         });
         if !resting {
-            return;
+            return false;
         }
         // In a thread's pane the reply box is the one in reach.
         let in_thread = stack
@@ -6458,19 +6480,18 @@ impl MainWindow {
         if in_thread {
             self.right_pane
                 .update(cx, |pane, cx| pane.type_reply(text, window, cx));
-            cx.stop_propagation();
-            return;
+            return true;
         }
         // With split view's second pane focused, its own composer (#906).
         if self.second_focused() {
             let channel = self
                 .shown_split()
                 .and_then(|pane| pane.read(cx).channel_view().cloned());
-            if let Some(channel) = channel.filter(|channel| channel.read(cx).can_type()) {
-                channel.update(cx, |channel, cx| channel.insert_text(text, window, cx));
-                cx.stop_propagation();
-            }
-            return;
+            let Some(channel) = channel.filter(|channel| channel.read(cx).can_type()) else {
+                return false;
+            };
+            channel.update(cx, |channel, cx| channel.insert_text(text, window, cx));
+            return true;
         }
         let composer_shown = self.login.is_none()
             && !self.threads_open
@@ -6478,11 +6499,60 @@ impl MainWindow {
             && !self.right_pane_expanded()
             && self.split.main_focused();
         if !composer_shown || !self.channel.read(cx).can_type() {
-            return;
+            return false;
         }
         self.channel
             .update(cx, |channel, cx| channel.insert_text(text, window, cx));
-        cx.stop_propagation();
+        true
+    }
+
+    /// The window's own key context, which says while the go-to keys are
+    /// off (#2136): then G is held back nowhere.
+    fn key_context(&self, cx: &App) -> gpui_kit::KeyContext {
+        let mut context = gpui_kit::KeyContext::default();
+        context.add(actions::MAIN_WINDOW);
+        if !settings::get(cx).go_to_keys || self.login.is_some() {
+            context.add(actions::GO_TO_OFF);
+        }
+        context
+    }
+
+    /// With the go-to keys on, a G waits for the letter that says where. A
+    /// key that says nowhere means it was typing: both go where
+    /// [`Self::type_to_composer`] puts them, together, since GPUI would let
+    /// go of the G first and lose this key as focus moves. Backspace and
+    /// Escape take the G back. A shortcut runs as ever, after the G.
+    fn end_go_to(
+        &mut self,
+        keystroke: &gpui_kit::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = keystroke.modifiers;
+        if modifiers.control || modifiers.platform || modifiers.function {
+            return;
+        }
+        let Some(mut text) =
+            window
+                .pending_input()
+                .and_then(|pending| match pending.keystrokes() {
+                    [waiting] if waiting.key == "g" => waiting.key_char.clone(),
+                    _ => None,
+                })
+        else {
+            return;
+        };
+        if actions::ends_go_to(keystroke) {
+            return;
+        }
+        match keystroke.key_char.as_deref() {
+            _ if matches!(keystroke.key.as_str(), "backspace" | "escape") => text.clear(),
+            Some(typed) if !typed.chars().any(char::is_control) => text.push_str(typed),
+            _ => {}
+        }
+        if self.type_text(text, window, cx) {
+            cx.stop_propagation();
+        }
     }
 
     /// The sidebar is pinned and hasn't stepped aside for the right pane.
@@ -7918,6 +7988,7 @@ impl MainWindow {
         let app = AppState {
             dnd: self.holding_notifications(cx),
             dnd_allowed: DndAllowed::people(cx),
+            urgent_words: settings::get(cx).urgent_words.clone(),
             focused: window.is_window_active(),
             visible_channel: (!self.threads_open && !self.drafts_open)
                 .then(|| self.shown_channel(cx).map(|id| id.to_string()))
@@ -9922,7 +9993,7 @@ impl Render for MainWindow {
             palette.element(window, cx).into_any_element()
         });
         let root = div()
-            .key_context(actions::MAIN_WINDOW)
+            .key_context(self.key_context(cx))
             .track_focus(&self.focus)
             .map(|root| Self::on_server_actions(root, cx))
             .map(|root| Self::on_team_actions(root, cx))
@@ -10105,6 +10176,11 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &RecentMentions, _, cx| this.show_mentions(cx)))
             .on_action(cx.listener(|this, _: &AllUnreads, _, cx| this.show_unreads(cx)))
             .on_action(cx.listener(|this, _: &SavedMessages, _, cx| this.show_saved(cx)))
+            .on_action(cx.listener(|this, _: &actions::GoToThreads, _, cx| this.show_threads(cx)))
+            .on_action(cx.listener(|this, _: &actions::GoToDrafts, _, cx| this.show_drafts(cx)))
+            .on_action(cx.listener(|this, _: &actions::GoToMentions, _, cx| this.show_mentions(cx)))
+            .on_action(cx.listener(|this, _: &actions::GoToSaved, _, cx| this.show_saved(cx)))
+            .on_action(cx.listener(|this, _: &actions::GoToUnreads, _, cx| this.show_unreads(cx)))
             .on_action(
                 cx.listener(|this, _: &crate::actions::NoteToSelf, window, cx| {
                     if let Some(live) = &this.live {

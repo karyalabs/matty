@@ -5,12 +5,14 @@
 use crate::window_host::WindowHost as _;
 
 use gpui_kit::{
-    AppContext as _, Entity, SharedString, TestAppContext, VisualTestContext, WindowHandle,
+    AppContext as _, Entity, Focusable as _, SharedString, TestAppContext, VisualTestContext,
+    WindowHandle,
 };
-use matty_sync::{ChangeSet, Command, CommandError, Request};
+use matty_sync::{ChangeSet, Command, CommandError, Request, UploadState};
 
 use super::MainWindow;
 use super::switch_tests::{launch_with_engine, posts};
+use crate::attachments::UploadSource;
 use crate::channel::{ChannelEvent, ChannelView};
 use crate::fields::TextEntity as _;
 use crate::live::Live;
@@ -84,13 +86,23 @@ fn split(
 ) -> Entity<ChannelView> {
     let (keep, quiet) = async_channel::unbounded();
     std::mem::forget(keep);
+    split_over(main, id, quiet, cx)
+}
+
+/// [`split`], with `changes` as what sync sends the pane.
+fn split_over(
+    main: &Entity<MainWindow>,
+    id: &'static str,
+    changes: async_channel::Receiver<ChangeSet>,
+    cx: &mut VisualTestContext,
+) -> Entity<ChannelView> {
     let view = main.update_in(cx, |this, window, cx| {
         let (live, _) = this.live.as_ref().unwrap().fork();
         let pane = cx.new(|cx| {
             PopOutView::new(
                 Target::Channel(id.into()),
                 HERE.into(),
-                Some((live, quiet)),
+                Some((live, changes)),
                 Host::Split,
                 window,
                 cx,
@@ -837,6 +849,97 @@ fn a_draft_done_with_leaves_the_second_pane(cx: &mut TestAppContext) {
         assert!(this.toasts.read(cx).contains("undo-drafts"));
     });
     assert_eq!(written(&second, cx), "");
+}
+
+/// `channel`'s draft as another device left it, with the file `file_id`.
+fn draft_from_elsewhere(
+    main: &Entity<MainWindow>,
+    (channel_id, message, file_id): (&str, &str, &str),
+    cx: &mut VisualTestContext,
+) {
+    let change = ChangeSet::Draft {
+        channel_id: channel_id.into(),
+        root_id: String::new(),
+        draft: Some(std::sync::Arc::new(matty_api::models::Draft {
+            channel_id: channel_id.into(),
+            message: message.into(),
+            file_ids: vec![file_id.into()],
+            ..Default::default()
+        })),
+        saved_here: false,
+    };
+    main.update_in(cx, |this, window, cx| this.apply(&change, window, cx));
+    cx.run_until_parked();
+}
+
+/// Enter in the second pane, and the messages and server files that went.
+fn sent_from_second(
+    main: &Entity<MainWindow>,
+    second: &Entity<ChannelView>,
+    cx: &mut VisualTestContext,
+) -> Vec<(String, Vec<String>)> {
+    let composer = second.read_with(cx, |view, _| view.composer_for_tests().clone());
+    cx.update(|window, cx| {
+        let input = composer.read(cx).input().clone();
+        input.read(cx).focus_handle(cx).focus(window, cx);
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    main.read_with(cx, |this, cx| {
+        let pane = this.split.pane.as_ref().unwrap().read(cx);
+        pane.sent_for_tests(|command| match command {
+            Command::SendPost {
+                message, file_ids, ..
+            } => Some((message.clone(), file_ids.clone())),
+            _ => None,
+        })
+    })
+}
+
+/// The main window takes in what another device did to a draft; the file
+/// the second pane uploaded for it still goes with the message.
+#[gpui_kit::test]
+fn a_file_in_the_second_pane_survives_an_edit_elsewhere(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    let (sync, changes) = async_channel::unbounded();
+    let second = split_over(&main, "general", changes, cx);
+    let upload_id = second.update(cx, |view, cx| {
+        view.add_sources([UploadSource::Path("/nowhere/plan.pdf".into())], cx);
+        view.tray.uploads()[0].id.to_string()
+    });
+    cx.run_until_parked();
+    let done = ChangeSet::Upload {
+        upload_id,
+        state: UploadState::Done {
+            file_id: "f1".into(),
+        },
+    };
+    sync.try_send(done.clone()).unwrap();
+    main.update_in(cx, |this, window, cx| this.apply(&done, window, cx));
+    cx.executor()
+        .advance_clock(crate::composer_draft::SAVE_PAUSE);
+    cx.run_until_parked();
+
+    draft_from_elsewhere(&main, ("general", "The plan", "f1"), cx);
+    assert_eq!(written(&second, cx), "The plan");
+    let name = second.read_with(cx, |view, _| view.tray.uploads()[0].name.clone());
+    assert_eq!(
+        sent_from_second(&main, &second, cx),
+        [("The plan".to_owned(), vec!["f1".to_owned()])]
+    );
+    assert_eq!(name.as_ref(), "plan.pdf");
+}
+
+/// A split opened on a channel whose draft already has a file sends it.
+#[gpui_kit::test]
+fn a_split_sends_the_file_its_draft_came_with(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    draft_from_elsewhere(&main, ("general", "The plan", "f1"), cx);
+    let second = split(&main, "general", cx);
+    assert_eq!(
+        sent_from_second(&main, &second, cx),
+        [("The plan".to_owned(), vec!["f1".to_owned()])]
+    );
 }
 
 /// The channel the main pane shows.

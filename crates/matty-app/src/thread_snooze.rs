@@ -85,23 +85,25 @@ pub fn editable(cx: &App) -> bool {
         .is_some_and(|snoozes| snoozes.save.is_some())
 }
 
+fn away(times: &HashMap<String, i64>, id: &str, now_ms: i64) -> Option<i64> {
+    times.get(id).copied().filter(|until| *until > now_ms)
+}
+
+fn soonest(times: &HashMap<String, i64>, now_ms: i64) -> Option<i64> {
+    let ahead = times.values().copied().filter(|until| *until > now_ms);
+    ahead.min()
+}
+
 /// When the thread under `root` comes back, while it is still away at
 /// `now_ms`.
 pub fn until(root: &str, now_ms: i64, cx: &App) -> Option<i64> {
-    cx.try_global::<ThreadSnooze>()
-        .and_then(|snoozes| snoozes.until.get(root).copied())
-        .filter(|until| *until > now_ms)
+    away(&cx.try_global::<ThreadSnooze>()?.until, root, now_ms)
 }
 
 /// The soonest time a snoozed thread comes back after `now_ms`, so the
 /// list can show it then.
 pub fn next_wake(now_ms: i64, cx: &App) -> Option<i64> {
-    cx.try_global::<ThreadSnooze>()?
-        .until
-        .values()
-        .copied()
-        .filter(|until| *until > now_ms)
-        .min()
+    soonest(&cx.try_global::<ThreadSnooze>()?.until, now_ms)
 }
 
 /// Which times a change is to.
@@ -151,19 +153,12 @@ pub fn set_pin(root: &str, pin: Option<i64>, cx: &mut App) {
 /// When the mention `post_id` comes back, while it is still away at
 /// `now_ms` (#1825).
 pub fn mention_until(post_id: &str, now_ms: i64, cx: &App) -> Option<i64> {
-    cx.try_global::<ThreadSnooze>()
-        .and_then(|snoozes| snoozes.mentions.get(post_id).copied())
-        .filter(|until| *until > now_ms)
+    away(&cx.try_global::<ThreadSnooze>()?.mentions, post_id, now_ms)
 }
 
 /// The soonest time a snoozed mention comes back after `now_ms`.
 pub fn next_mention_wake(now_ms: i64, cx: &App) -> Option<i64> {
-    cx.try_global::<ThreadSnooze>()?
-        .mentions
-        .values()
-        .copied()
-        .filter(|until| *until > now_ms)
-        .min()
+    soonest(&cx.try_global::<ThreadSnooze>()?.mentions, now_ms)
 }
 
 /// Snoozes the mention `post_id` until `until_ms`, or brings it back
@@ -232,12 +227,25 @@ mod tests {
             assert_eq!(until("root", 1_000, cx), None);
             // Waking a thread that isn't snoozed saves nothing.
             set("other", None, cx);
+            set_mention("post", Some(3_000), cx);
+            assert_eq!(mention_until("post", 1_000, cx), Some(3_000));
+            assert_eq!(mention_until("post", 3_000, cx), None);
+            assert_eq!(next_mention_wake(1_000, cx), Some(3_000));
+            assert_eq!(
+                next_wake(1_000, cx),
+                None,
+                "threads and mentions keep apart"
+            );
         });
         let saved = saved.borrow();
-        assert_eq!(saved.len(), 2);
+        assert_eq!(saved.len(), 3);
         assert_eq!(saved[0].0[0].value, "2000");
         assert!(saved[0].1);
         assert!(!saved[1].1);
+        assert_eq!(
+            saved[2].0,
+            [preference("matty_mention_snooze", "post", 3_000)]
+        );
     }
 
     #[test]

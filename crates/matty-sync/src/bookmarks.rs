@@ -72,7 +72,7 @@ pub enum BookmarkCommand {
         /// The file's name on the server.
         file_name: String,
         /// The file's contents.
-        bytes: Vec<u8>,
+        bytes: Arc<[u8]>,
     },
     /// Changes a bookmark's name, address (for a link) or emoji.
     Edit {
@@ -291,7 +291,7 @@ async fn run(
                     channel_id: channel_id.clone(),
                     client_id: "bookmark".into(),
                     file_name,
-                    bytes,
+                    bytes: bytes.to_vec(),
                 };
                 let file = client
                     .upload_bookmark_file(upload, Arc::new(|_, _| {}))
