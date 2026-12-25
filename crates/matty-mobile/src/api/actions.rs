@@ -58,8 +58,8 @@ pub fn hides_person(user_id: String) -> bool {
 }
 
 /// Hides someone's messages wherever the user has Matty, or shows them again.
-pub fn hide_person(user_id: String, hide: bool) {
-    session().hide_person(&user_id, hide);
+pub fn hide_person(user_id: String, hidden: bool) {
+    session().hide_person(&user_id, hidden);
 }
 
 /// Shows one hidden message, until the app closes.

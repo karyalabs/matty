@@ -54,10 +54,10 @@ bool hidesPerson({required String userId}) =>
     RustLib.instance.api.crateApiActionsHidesPerson(userId: userId);
 
 /// Hides someone's messages wherever the user has Matty, or shows them again.
-Future<void> hidePerson({required String userId, required bool hide_}) =>
+Future<void> hidePerson({required String userId, required bool hidden}) =>
     RustLib.instance.api.crateApiActionsHidePerson(
       userId: userId,
-      hide_: hide_,
+      hidden: hidden,
     );
 
 /// Shows one hidden message, until the app closes.

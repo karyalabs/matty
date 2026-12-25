@@ -353,7 +353,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiActionsHidePerson({
     required String userId,
-    required bool hide_,
+    required bool hidden,
   });
 
   bool crateApiActionsHidesPerson({required String userId});
@@ -2921,14 +2921,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<void> crateApiActionsHidePerson({
     required String userId,
-    required bool hide_,
+    required bool hidden,
   }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(userId, serializer);
-          sse_encode_bool(hide_, serializer);
+          sse_encode_bool(hidden, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -2941,7 +2941,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiActionsHidePersonConstMeta,
-        argValues: [userId, hide_],
+        argValues: [userId, hidden],
         apiImpl: this,
       ),
     );
@@ -2949,7 +2949,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiActionsHidePersonConstMeta => const TaskConstMeta(
     debugName: "hide_person",
-    argNames: ["userId", "hide_"],
+    argNames: ["userId", "hidden"],
   );
 
   @override

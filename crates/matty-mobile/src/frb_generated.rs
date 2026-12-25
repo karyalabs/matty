@@ -2527,12 +2527,12 @@ fn wire__crate__api__actions__hide_person_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_user_id = <String>::sse_decode(&mut deserializer);
-            let api_hide = <bool>::sse_decode(&mut deserializer);
+            let api_hidden = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Ok::<_, ()>({
-                        crate::api::actions::hide_person(api_user_id, api_hide);
+                        crate::api::actions::hide_person(api_user_id, api_hidden);
                     })?;
                     std::result::Result::Ok(output_ok)
                 })())

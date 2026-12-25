@@ -744,7 +744,7 @@ Future<void> showPerson(
               about: 'Each shows as one line until you open it.',
               icon: LucideIcons.eyeOff,
               value: rust.hidesPerson(userId: person.id),
-              onChanged: (hide) => rust.hidePerson(userId: person.id, hide: hide),
+              onChanged: (hidden) => rust.hidePerson(userId: person.id, hidden: hidden),
             ),
           if (onAdmin != null)
             SheetAction(
