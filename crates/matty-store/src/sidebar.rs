@@ -9,7 +9,8 @@
 use std::collections::{HashMap, HashSet};
 
 use matty_api::models::{
-    Channel, ChannelMember, Emoji, Preference, SidebarCategories, SidebarCategory, Team, User,
+    Channel, ChannelMember, ChannelUnreadAt, Emoji, Preference, SidebarCategories, SidebarCategory,
+    Team, User,
 };
 use rusqlite::{Connection, OptionalExtension as _, Row, params, params_from_iter};
 
@@ -641,7 +642,7 @@ pub fn shows_conversation(category: &str) -> bool {
 }
 
 /// The other person in a direct channel named `a__b`.
-fn dm_partner(name: &str, me: &str) -> Option<String> {
+pub fn dm_partner(name: &str, me: &str) -> Option<String> {
     let (first, second) = name.split_once("__")?;
     Some(if first == me { second } else { first }.to_owned())
 }
@@ -1273,30 +1274,13 @@ pub fn mark_viewed(
     Ok(())
 }
 
-/// A read position the server computed (`post_unread`, after marking a post
-/// unread).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ReadState {
-    /// The new last-viewed time.
-    pub last_viewed_at: i64,
-    /// Messages seen.
-    pub msg_count: i64,
-    /// Root messages seen.
-    pub msg_count_root: i64,
-    /// Unread mentions.
-    pub mention_count: i64,
-    /// Unread mentions in root posts.
-    pub mention_count_root: i64,
-    /// Unread urgent mentions.
-    pub urgent_mention_count: i64,
-}
-
-/// Sets the user's read position in a channel to what the server says.
+/// Sets the user's read position in a channel to what the server says, after
+/// marking a post unread.
 pub fn set_read_state(
     conn: &Connection,
     channel_id: &str,
     user_id: &str,
-    state: &ReadState,
+    state: &ChannelUnreadAt,
 ) -> Result<()> {
     conn.prepare_cached(
         "UPDATE channel_members SET last_viewed_at = ?3, msg_count = ?4, msg_count_root = ?5,

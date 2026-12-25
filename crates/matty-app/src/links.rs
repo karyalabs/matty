@@ -11,11 +11,11 @@ use std::sync::Arc;
 
 pub use matty_sync::links::{LinkTarget, Opening, opening, opens_directly, opens_on, route};
 
+use crate::channel::OpenEditHistory;
 use crate::confirm::Confirm;
 use crate::t;
 use crate::ui::{
     collapsible::ShowMore,
-    dialog::DialogHandle,
     markdown::{
         CustomEmoji as CustomEmojiImages, EntityLinks, MarkdownBlocks, MarkdownImages,
         MarkdownView, markdown_with,
@@ -288,19 +288,16 @@ const EDITED_SCHEME: &str = "matty-edited";
 /// table. On the user's own message a click opens the edit history, and
 /// right after the user's edit an Undo follows it (`edit_undo`).
 pub struct EditedMark {
-    on_click: Option<OpenHistory>,
+    on_click: Option<OpenEditHistory>,
     since_read: bool,
     /// The post whose edit Undo takes back, while it is offered.
     undo: Option<SharedString>,
 }
 
-/// What a click on [`EditedMark`] does.
-pub type OpenHistory = Arc<dyn Fn(&mut Window, &mut App) + Send + Sync>;
-
 impl EditedMark {
     /// The marker; `on_click`, for the user's own message, opens its edit
     /// history.
-    pub fn new(on_click: Option<OpenHistory>) -> Self {
+    pub fn new(on_click: Option<OpenEditHistory>) -> Self {
         Self {
             on_click,
             since_read: false,
@@ -324,17 +321,13 @@ impl EditedMark {
     fn element(&self, cx: &App) -> gpui_kit::AnyElement {
         use gpui_kit::Styled as _;
         let theme = UiTheme::read(cx).clone();
-        let open = self.on_click.clone().map(|on_click| {
-            std::rc::Rc::new(move |window: &mut Window, cx: &mut App| on_click(window, cx))
-                as crate::channel::OpenEditHistory
-        });
         // More than a word's gap from the words, as in Mattermost.
         div()
             .flex()
             .pl(theme.space(2.))
             .child(crate::channel::edited_hint(
                 "edited.mark",
-                open,
+                self.on_click.clone(),
                 self.since_read,
                 self.undo.clone(),
                 &theme,
@@ -625,8 +618,8 @@ pub fn markdown_body(
 ) -> MarkdownView {
     let custom = cx.try_global::<crate::emoji::CustomEmoji>();
     let is_custom = |name: &str| custom.is_some_and(|known| known.contains(name));
-    let emoticons = crate::settings::get(cx).emoticons;
-    let source = body_source_with(body, emoticons, &is_custom, &link_rules(cx));
+    let settings = crate::settings::get(cx);
+    let source = body_source_with(body, settings.emoticons, &is_custom, &settings.link_rules);
     let source = resolve_channels(
         &source,
         cx.try_global::<ChannelNames>(),
@@ -831,7 +824,7 @@ fn readable_url(url: &str) -> String {
     };
     let mut out = String::with_capacity(url.len());
     let mut at = 0;
-    while at < bytes.len() {
+    while let Some(c) = url[at..].chars().next() {
         let mut run = Vec::new();
         let mut end = at;
         while let Some(byte) = escaped(end) {
@@ -839,9 +832,6 @@ fn readable_url(url: &str) -> String {
             end += 3;
         }
         if run.is_empty() {
-            let Some(c) = url[at..].chars().next() else {
-                break;
-            };
             push_shown(&mut out, c);
             at += c.len_utf8();
             continue;
@@ -922,11 +912,6 @@ fn hidden(c: char) -> bool {
 #[cfg(test)]
 fn body_source(body: &str, emoticons: bool, is_custom: &dyn Fn(&str) -> bool) -> String {
     body_source_with(body, emoticons, is_custom, &[])
-}
-
-/// The issue-key rules (#1507) set on this computer.
-fn link_rules(cx: &App) -> std::rc::Rc<[crate::settings::LinkRule]> {
-    crate::settings::get(cx).link_rules.as_slice().into()
 }
 
 /// `body` with its entities as links, read the way Mattermost shows it:
@@ -1019,15 +1004,8 @@ pub struct JoinOffer {
     pub post: Option<SharedString>,
 }
 
-/// "You're not in #name": gpuicn's alert dialog, kept mounted while closed. `on_join`
-/// runs when the user chooses Join.
-pub fn join_dialog(
-    handle: &DialogHandle,
-    offer: Option<&JoinOffer>,
-    on_join: impl Fn(&mut Window, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> impl IntoElement {
+/// "You're not in #name": gpuicn's alert dialog, kept mounted while closed.
+pub(crate) fn join_dialog(offer: Option<&JoinOffer>) -> Confirm {
     let title = offer.map_or_else(
         || t!("link-join-title-unknown"),
         |offer| t!("link-join-title", name = offer.name.to_string()),
@@ -1046,11 +1024,6 @@ pub fn join_dialog(
         action: t!("link-join"),
         ..Default::default()
     }
-    .show(handle, window, cx)
-    .on_ok(move |_, window, cx| {
-        on_join(window, cx);
-        true
-    })
 }
 
 /// Whether the switcher's query is a link worth offering to open.
@@ -1066,7 +1039,6 @@ mod tests {
     /// not blank lines, code fences or a table's rule.
     #[test]
     fn the_height_estimate_counts_lines_of_text() {
-        use super::text_lines;
         assert_eq!(text_lines(""), 0);
         assert_eq!(text_lines("one line"), 1);
         assert_eq!(text_lines("a\n\nb\n   \nc"), 3);
@@ -1077,7 +1049,6 @@ mod tests {
 
     #[test]
     fn hovering_a_link_says_where_it_goes() {
-        use super::link_destination;
         assert_eq!(
             link_destination("https://example.com/a"),
             "https://example.com/a"
@@ -1102,7 +1073,6 @@ mod tests {
     /// when the link has it raw, so the address cannot read as another.
     #[test]
     fn a_links_address_keeps_invisible_and_bidi_characters_escaped() {
-        use super::link_destination;
         let same = |url| (url, url);
         for (url, shown) in [
             // Right-to-left override: "…/%E2%80%AEexe.txt" would draw as "…/txt.exe".
@@ -1148,7 +1118,6 @@ mod tests {
     /// takes no longer than a short one, per byte.
     #[test]
     fn a_links_address_keeps_malformed_escapes_as_written() {
-        use super::readable_url;
         let same = |url| (url, url);
         for (url, shown) in [
             same("https://example.com/%FF"),
@@ -1493,13 +1462,33 @@ mod tests {
     struct Body {
         text: &'static str,
         edited: bool,
+        width: f32,
     }
 
     impl Render for Body {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            use gpui_kit::{InteractiveElement as _, Styled as _};
             let mark = self.edited.then(|| EditedMark::new(None));
-            crate::ui::markdown::selection_root("root").child(drawn("body", self.text, mark, cx))
+            let body = drawn("body", self.text, mark, cx).w(px(self.width));
+            crate::ui::markdown::selection_root("root").child(body.debug_selector(|| "body".into()))
         }
+    }
+
+    /// `text` in a [`Body`], `width` wide, drawn once.
+    fn body(
+        cx: &mut TestAppContext,
+        text: &'static str,
+        edited: bool,
+        width: f32,
+    ) -> VisualTestContext {
+        let window = cx.add_window(|_, _| Body {
+            text,
+            edited,
+            width,
+        });
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx
     }
 
     /// A transcript of a message that is one link, a message of plain text
@@ -1512,7 +1501,6 @@ mod tests {
 
     impl Render for LinkPane {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            use gpui_kit::prelude::FluentBuilder as _;
             use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
             let message = |id: &'static str, body: &str, cx: &mut Context<Self>| {
                 drawn(id, body, None, cx).debug_selector(move || id.into())
@@ -1525,24 +1513,22 @@ mod tests {
                         .flex_1()
                         .relative()
                         .child(self.status.read(cx).area())
-                        .map(|pane| {
-                            pane.child(message(
-                                "link-message",
-                                "[the release notes](https://example.com/caf%C3%A9/notes)",
-                                cx,
-                            ))
-                            .child(message(
-                                "text-message",
-                                "Another message, with plain words in it.",
-                                cx,
-                            ))
-                            .child(
-                                div()
-                                    .w(px(200.))
-                                    .h(px(100.))
-                                    .debug_selector(|| "image".into()),
-                            )
-                        }),
+                        .child(message(
+                            "link-message",
+                            "[the release notes](https://example.com/caf%C3%A9/notes)",
+                            cx,
+                        ))
+                        .child(message(
+                            "text-message",
+                            "Another message, with plain words in it.",
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .w(px(200.))
+                                .h(px(100.))
+                                .debug_selector(|| "image".into()),
+                        ),
                 )
                 .child(
                     div()
@@ -1779,12 +1765,7 @@ mod tests {
     #[gpui_kit::test]
     fn hovering_an_emoji_names_it(cx: &mut TestAppContext) {
         cx.update(crate::init_for_tests);
-        let window = cx.add_window(|_, _| Body {
-            text: "Shipping it :tada: today",
-            edited: false,
-        });
-        let mut cx = VisualTestContext::from_window(window.into(), cx);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let mut cx = body(cx, "Shipping it :tada: today", false, 800.);
         let emoji = cx
             .debug_bounds("markdown-emoji-tada")
             .expect("the emoji is drawn as one");
@@ -1802,12 +1783,7 @@ mod tests {
     #[gpui_kit::test]
     fn the_edited_marker_is_not_copied(cx: &mut TestAppContext) {
         cx.update(crate::init_for_tests);
-        let window = cx.add_window(|_, _| Body {
-            text: "Ship it after the **review**",
-            edited: true,
-        });
-        let mut cx = VisualTestContext::from_window(window.into(), cx);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let mut cx = body(cx, "Ship it after the **review**", true, 800.);
         // Across the whole line and past its end, over the marker.
         let (start, end) = (point(px(1.), px(10.)), point(px(790.), px(10.)));
         cx.simulate_mouse_down(start, gpui_kit::MouseButton::Left, Default::default());
@@ -1823,34 +1799,6 @@ mod tests {
         assert_eq!(copied.trim(), "Ship it after the review");
     }
 
-    /// A three-line message, its middle line long enough to wrap, for the
-    /// test below.
-    struct LinesBody;
-
-    impl Render for LinesBody {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
-            crate::ui::markdown::selection_root("root").child(
-                div()
-                    .w(px(220.))
-                    .debug_selector(|| "lines".into())
-                    .child(message_body(
-                        "body",
-                        &"First line\nA second line that goes on until it wraps onto more rows\nLast line"
-                            .into(),
-                        &[],
-                        |_, _, _| {},
-                        None,
-                        &OwnMentions::default(),
-                        None,
-                        &ChannelMentions::default(),
-                        INLINE_IMAGE_MAX_WIDTH,
-                        cx,
-                    )),
-            )
-        }
-    }
-
     /// A triple click selects the line under the pointer, between the
     /// message's line breaks and across the rows it wraps to, not the whole
     /// message, as Mattermost's web app does.
@@ -1858,10 +1806,11 @@ mod tests {
     fn a_triple_click_selects_one_line_of_a_message(cx: &mut TestAppContext) {
         use gpui_kit::{MouseButton, MouseDownEvent, MouseUpEvent};
         cx.update(crate::init_for_tests);
-        let window = cx.add_window(|_, _| LinesBody);
-        let mut cx = VisualTestContext::from_window(window.into(), cx);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let body = cx.debug_bounds("lines").expect("the message is drawn");
+        // The middle line is long enough to wrap.
+        let text =
+            "First line\nA second line that goes on until it wraps onto more rows\nLast line";
+        let mut cx = body(cx, text, false, 220.);
+        let body = cx.debug_bounds("body").expect("the message is drawn");
         let mut triple_click = |at: Point<Pixels>| {
             for click_count in 1..=3 {
                 cx.simulate_event(MouseDownEvent {
@@ -1907,12 +1856,12 @@ mod tests {
                 true,
             ));
         });
-        let window = cx.add_window(|_, _| Body {
-            text: "![chart](https://cdn.example.com/chart.png)",
-            edited: false,
-        });
-        let mut cx = VisualTestContext::from_window(window.into(), cx);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let mut cx = body(
+            cx,
+            "![chart](https://cdn.example.com/chart.png)",
+            false,
+            800.,
+        );
         let placeholder = cx
             .debug_bounds("markdown-image-placeholder")
             .expect("a placeholder, not the alt text");

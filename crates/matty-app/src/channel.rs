@@ -226,7 +226,7 @@ pub fn task_marker(done: usize, total: usize, theme: &UiTheme) -> gpui_kit::AnyE
 }
 
 /// Opens a post's edit history from its Edited hint.
-pub type OpenEditHistory = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type OpenEditHistory = Arc<dyn Fn(&mut Window, &mut App) + Send + Sync>;
 
 /// Mattermost's "✎ Edited" hint, quieter than muted text: in the header
 /// of a post with no text, and after a post's words (`links::EditedMark`).

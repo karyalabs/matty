@@ -2,12 +2,12 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use matty_api::models::{
-    Channel, ChannelMember, Post, Preference, SidebarCategories, SidebarCategory, Team, User,
-    UserThread,
+    Channel, ChannelMember, ChannelUnreadAt, Post, Preference, SidebarCategories, SidebarCategory,
+    Team, User, UserThread,
 };
 
 use super::*;
-use crate::sidebar::{NewPost, ReadState};
+use crate::sidebar::NewPost;
 use crate::{Store, posts};
 
 const ME: &str = "me";
@@ -184,13 +184,14 @@ fn step(conn: &Connection, random: &mut Random) -> Result<&'static str> {
             "a read"
         }
         17..19 => {
-            let state = ReadState {
+            let state = ChannelUnreadAt {
                 last_viewed_at: random.below(5000) as i64,
                 msg_count: random.count(),
                 msg_count_root: random.count(),
                 mention_count: random.count(),
                 mention_count_root: random.count(),
                 urgent_mention_count: random.count(),
+                ..Default::default()
             };
             sidebar::set_read_state(conn, id, ME, &state)?;
             "marked unread"

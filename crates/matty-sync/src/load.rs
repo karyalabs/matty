@@ -12,6 +12,7 @@ use matty_api::models::{
 };
 use matty_api::ws::WsSignal;
 use matty_api::{ApiError, Client, Fetched, PostsQuery, ServerCapabilities, ThreadsQuery};
+use matty_store::sidebar;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::ChangeSet;
@@ -188,7 +189,6 @@ pub(crate) enum Loaded {
         listing: crate::Listing,
         posts: Vec<matty_api::models::Post>,
     },
-    /// A team as its settings show it.
     TeamSettings(Box<matty_api::models::Team>),
     /// The signed-in user after multi-factor authentication changed.
     Mfa(matty_api::models::User),
@@ -201,7 +201,6 @@ pub(crate) enum Loaded {
     },
     /// A team the user joined; its channels follow as [`Loaded::Team`].
     TeamInfo(Box<Team>),
-    /// A team's sidebar categories, reloaded.
     Categories {
         team_id: String,
         categories: SidebarCategories,
@@ -319,7 +318,6 @@ impl Loaded {
         Self::Changes(vec![change])
     }
 
-    /// `users`, in the change set `list` makes of them.
     pub(crate) fn people(users: Vec<User>, list: impl FnOnce(Arc<[User]>) -> ChangeSet) -> Self {
         let users: Arc<[User]> = users.into();
         Self::People {
@@ -412,12 +410,7 @@ pub(crate) async fn fetch(
         }
     }
     .await;
-    match outcome {
-        Ok(loaded) => {
-            let _ = results.send(loaded);
-        }
-        Err(error) => tracing::warn!(?what, %error, "a fetch for an event failed"),
-    }
+    send_or_log(&results, &format!("{what:?}"), outcome);
 }
 
 /// Sends what a load brought, or logs that `what` did not come.
@@ -558,13 +551,8 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
         }
         let (client, user_id, results) = (&client, &user_id, &results);
         let fetches = draft_teams.iter().map(|team_id| async move {
-            match client.drafts(user_id, team_id).await {
-                Ok(drafts) if !drafts.is_empty() => {
-                    let _ = results.send(Loaded::Drafts(drafts));
-                }
-                Ok(_) => {}
-                Err(error) => tracing::warn!(%error, %team_id, "could not load drafts"),
-            }
+            let drafts = client.drafts(user_id, team_id).await.map(Loaded::Drafts);
+            send_or_log(results, &format!("drafts of {team_id}"), drafts);
         });
         futures_util::future::join_all(fetches).await;
     };
@@ -712,15 +700,10 @@ fn group_display_name(people: &[User]) -> String {
     usernames.join(", ")
 }
 
-/// The other people in direct channels (named `a__b`).
+/// The other people in direct channels.
 fn dm_partners<'a>(channels: &'a [Channel], me: &'a str) -> impl Iterator<Item = String> + 'a {
-    channels
-        .iter()
-        .filter(|channel| channel.kind == "D")
-        .filter_map(move |channel| {
-            let (first, second) = channel.name.split_once("__")?;
-            Some(if first == me { second } else { first }.to_owned())
-        })
+    let direct = channels.iter().filter(|channel| channel.kind == "D");
+    direct.filter_map(move |channel| sidebar::dm_partner(&channel.name, me))
 }
 
 /// Fetches an opened channel's posts around the first unread.
@@ -761,17 +744,6 @@ pub(crate) async fn open_channel(
             error: error.to_string(),
         },
     });
-}
-
-/// Fetches an opened channel's member and pinned-post counts. A failure
-/// only leaves the counts unknown, so it is logged and dropped.
-pub(crate) async fn channel_stats(
-    client: Client,
-    channel_id: String,
-    results: UnboundedSender<Loaded>,
-) {
-    let stats = client.channel_stats(&channel_id).await.map(Loaded::Stats);
-    send_or_log(&results, "a channel's counts", stats);
 }
 
 /// A team's followed threads that changed since `since`, page after page, so

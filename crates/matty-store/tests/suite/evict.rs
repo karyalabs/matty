@@ -1,7 +1,7 @@
 //! LRU eviction under a size cap (#31).
 
 use matty_api::models::{Draft, Post, UserThread};
-use matty_store::evict::{self, Keep};
+use matty_store::evict::{self, KEEP_POSTS_PER_CHANNEL};
 use matty_store::media::{self, MediaCache};
 use matty_store::{Store, posts};
 use rusqlite::Connection;
@@ -40,7 +40,7 @@ fn media_goes_least_recently_used_first() {
     cache.touch_batch(conn, &keys[..5]).unwrap();
     assert!(evict::usage(conn, &cache).unwrap() > 20 * MB);
 
-    let evicted = evict::evict_to(conn, &cache, 10 * MB, &Keep::default()).unwrap();
+    let evicted = evict::evict_to(conn, &cache, 10 * MB, &[], KEEP_POSTS_PER_CHANNEL).unwrap();
     assert!(evicted.bytes_after <= 10 * MB, "{evicted:?}");
     assert_eq!(evicted.bytes_after, evict::usage(conn, &cache).unwrap());
     assert_eq!(evicted.posts, 0);
@@ -61,7 +61,7 @@ fn media_goes_least_recently_used_first() {
     assert_eq!(evicted.media, kept.iter().filter(|&&k| !k).count());
 
     // Under the cap, nothing happens.
-    let again = evict::evict_to(conn, &cache, 10 * MB, &Keep::default()).unwrap();
+    let again = evict::evict_to(conn, &cache, 10 * MB, &[], KEEP_POSTS_PER_CHANNEL).unwrap();
     assert_eq!((again.media, again.posts), (0, 0));
 }
 
@@ -105,11 +105,7 @@ fn history_trimming_spares_drafts_outbox_and_protected_posts() {
     )
     .unwrap();
 
-    let keep = Keep {
-        channels: &["open"],
-        posts_per_channel: 200,
-    };
-    let evicted = evict::evict_to(conn, &cache, 0, &keep).unwrap();
+    let evicted = evict::evict_to(conn, &cache, 0, &["open"], 200).unwrap();
     assert_eq!(evicted.posts, 98);
     assert_eq!(
         count(conn, "SELECT COUNT(*) FROM posts WHERE channel_id = 'open'"),
@@ -170,7 +166,7 @@ fn channels_viewed_longest_ago_are_trimmed_first() {
     posts::touch_channel(conn, "b").unwrap();
     // Just under the current size: trimming one channel is enough.
     let cap = evict::usage(conn, &cache).unwrap() - 1;
-    evict::evict_to(conn, &cache, cap, &Keep::default()).unwrap();
+    evict::evict_to(conn, &cache, cap, &[], KEEP_POSTS_PER_CHANNEL).unwrap();
     assert_eq!(
         count(conn, "SELECT COUNT(*) FROM posts WHERE channel_id = 'a'"),
         200
@@ -252,11 +248,7 @@ fn outbox_rows_survive_eviction() {
         .unwrap();
     }
 
-    let keep = Keep {
-        channels: &[],
-        posts_per_channel: 10,
-    };
-    let evicted = evict::evict_to(conn, &cache, 0, &keep).unwrap();
+    let evicted = evict::evict_to(conn, &cache, 0, &[], 10).unwrap();
     assert_eq!(evicted.media, 1);
     assert!(evicted.posts > 500, "{evicted:?}");
 

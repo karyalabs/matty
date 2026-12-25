@@ -680,8 +680,6 @@ pub enum ChangeSet {
     },
     /// The connection to the server, or the load over it, changed.
     Connection(Connection),
-    /// The user's preferences changed.
-    Preferences,
     /// The user's `display_settings`, `advanced_settings` and `theme`
     /// preferences, at sign-in and whenever they change, for Preferences to
     /// mirror: message display and name format (#156), send on Ctrl+Enter

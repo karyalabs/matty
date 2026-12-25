@@ -14,24 +14,6 @@ use crate::media::MediaCache;
 /// Posts kept per channel when history is trimmed.
 pub const KEEP_POSTS_PER_CHANNEL: usize = 200;
 
-/// What eviction should leave alone and how much history to keep.
-#[derive(Clone, Debug)]
-pub struct Keep<'a> {
-    /// Channels whose posts are never trimmed, such as the open channel.
-    pub channels: &'a [&'a str],
-    /// Newest posts kept in each other channel.
-    pub posts_per_channel: usize,
-}
-
-impl Default for Keep<'_> {
-    fn default() -> Self {
-        Self {
-            channels: &[],
-            posts_per_channel: KEEP_POSTS_PER_CHANNEL,
-        }
-    }
-}
-
 /// What one eviction pass did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Evicted {
@@ -58,12 +40,15 @@ fn database_bytes(conn: &Connection) -> Result<i64> {
 
 /// Drops cached data until the cache uses at most `cap_bytes`, or nothing
 /// more may go. Run it on the sync thread after large writes and on a timer.
-/// Post trimming runs in one transaction; the caller must not hold one.
+/// Each channel but those in `keep`, such as the open one, may be trimmed to
+/// its newest `posts_per_channel`. Trimming runs in one transaction; the
+/// caller must not hold one.
 pub fn evict_to(
     conn: &Connection,
     media: &MediaCache,
     cap_bytes: i64,
-    keep: &Keep<'_>,
+    keep: &[&str],
+    posts_per_channel: usize,
 ) -> Result<Evicted> {
     let bytes_before = usage(conn, media)?;
     let mut evicted = Evicted {
@@ -87,7 +72,9 @@ pub fn evict_to(
     media.remove_batch(conn, &to_remove)?;
 
     if used > cap_bytes {
-        evicted.posts = trim_history(conn, keep, || Ok(usage(conn, media)? <= cap_bytes))?;
+        evicted.posts = trim_history(conn, keep, posts_per_channel, || {
+            Ok(usage(conn, media)? <= cap_bytes)
+        })?;
     }
     evicted.bytes_after = usage(conn, media)?;
     Ok(evicted)
@@ -97,10 +84,11 @@ pub fn evict_to(
 /// `done` says the cap is met. Returns the number of posts dropped.
 fn trim_history(
     conn: &Connection,
-    keep: &Keep<'_>,
+    keep: &[&str],
+    posts_per_channel: usize,
     mut done: impl FnMut() -> Result<bool>,
 ) -> Result<usize> {
-    let limit = i64::try_from(keep.posts_per_channel).unwrap_or(i64::MAX);
+    let limit = i64::try_from(posts_per_channel).unwrap_or(i64::MAX);
     let channels: Vec<String> = conn
         .prepare(
             "SELECT channel_id FROM posts GROUP BY channel_id
@@ -112,7 +100,7 @@ fn trim_history(
     let result = (|| -> Result<usize> {
         let mut removed = 0;
         for channel in channels {
-            if keep.channels.contains(&channel.as_str()) {
+            if keep.contains(&channel.as_str()) {
                 continue;
             }
             removed += trim_channel(conn, &channel, limit)?;

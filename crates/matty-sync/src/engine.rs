@@ -14,6 +14,7 @@ use matty_api::models::{
 };
 use matty_api::ws::{ConnectionState, WsClient, WsEvent, WsSignal};
 use matty_api::{Client, Fetched, PostsQuery, ServerCapabilities, ThreadQuery, ThreadsQuery};
+use matty_store::evict::{KEEP_POSTS_PER_CHANNEL, evict_to};
 use matty_store::posts::{self, Window};
 use matty_store::sidebar::{self, UnreadMode};
 use matty_store::{Store, StoreError};
@@ -720,7 +721,6 @@ pub(crate) struct Dirty {
     pub(crate) unreads: bool,
     /// The custom emoji list changed, or a new subscriber needs it.
     pub(crate) emoji: bool,
-    /// Preferences changed.
     pub(crate) preferences: bool,
     /// The saved posts may have changed.
     pub(crate) saved: bool,
@@ -1087,11 +1087,8 @@ impl Engine {
             }
         }
         let open: Vec<&str> = self.open_channels.iter().map(String::as_str).collect();
-        let keep = matty_store::evict::Keep {
-            channels: &open,
-            ..Default::default()
-        };
-        match matty_store::evict::evict_to(self.store.conn(), media, cap, &keep) {
+        let evicted = evict_to(self.store.conn(), media, cap, &open, KEEP_POSTS_PER_CHANNEL);
+        match evicted {
             Ok(evicted) if evicted.media + evicted.posts > 0 => tracing::info!(
                 media = evicted.media,
                 posts = evicted.posts,
@@ -1250,13 +1247,7 @@ impl Engine {
                 }
                 Command::Prefetch { channel_id } => {
                     dirty.catch_up.insert(channel_id.clone());
-                    if let Some(session) = &mut self.session {
-                        if session.user_id.is_empty() {
-                            session.prefetch = Some(channel_id);
-                        } else {
-                            to_prefetch = Some(channel_id);
-                        }
-                    }
+                    to_prefetch = Some(channel_id);
                 }
                 Command::WatchUsers { ids } => to_watch.extend(ids),
                 Command::HoldPost {
@@ -1272,14 +1263,7 @@ impl Engine {
                     let posts = peek_posts(&tx, &channel_id)?;
                     if posts.is_empty() {
                         self.peeking = Some(channel_id.clone());
-                        // As a prefetch: before the account loads, it waits.
-                        if let Some(session) = &mut self.session {
-                            if session.user_id.is_empty() {
-                                session.prefetch = Some(channel_id);
-                            } else {
-                                to_prefetch = Some(channel_id);
-                            }
-                        }
+                        to_prefetch = Some(channel_id);
                     } else {
                         self.peeking = None;
                         self.peeked = Some(channel_id.clone());
@@ -1596,20 +1580,18 @@ impl Engine {
                 }
                 Command::Discard { pending_post_id } => {
                     self.holds.remove(&pending_post_id);
+                    let channel_id =
+                        queue::get(&tx, &pending_post_id)?.map(|outgoing| outgoing.channel_id);
                     if in_flight(&self.sending, &pending_post_id) {
                         // The server may be creating it right now; the row
                         // comes back and reads "Sending…".
-                        if let Some(outgoing) = queue::get(&tx, &pending_post_id)? {
-                            dirty.channels.insert(outgoing.channel_id);
-                        }
+                        dirty.channels.extend(channel_id);
                         dirty.failed(CommandError::NotSentYet {
                             post_id: pending_post_id,
                         });
                     } else {
-                        // Posts queued behind a held one go now (#1489).
-                        let channel_id =
-                            queue::get(&tx, &pending_post_id)?.map(|outgoing| outgoing.channel_id);
                         outbox::discard(&tx, &pending_post_id, dirty)?;
+                        // Posts queued behind a held one go now (#1489).
                         sends.extend(channel_id);
                     }
                 }
@@ -2387,10 +2369,10 @@ impl Engine {
         }
         self.evict(evict_now);
         for channel_id in to_fetch {
-            self.fetch_channel(&channel_id);
+            self.fetch_channel(&channel_id, true);
         }
         if let Some(channel_id) = to_prefetch {
-            self.prefetch_channel(&channel_id);
+            self.fetch_channel(&channel_id, false);
         }
         if !to_watch.is_empty()
             && let Some(users) = self.ask_users(to_watch)
@@ -2602,7 +2584,7 @@ impl Engine {
                 let roots_only = matches!(cached_crt(self.store.conn()), Ok(true));
                 let shown = POSTS_WINDOW + history.extra;
                 match posts::count_after(self.store.conn(), &channel_id, i64::MIN, roots_only) {
-                    Ok(count) if count > shown => history.extra += OFFLINE_PAGE,
+                    Ok(count) if count > shown => history.extra += HISTORY_PAGE as usize,
                     Ok(_) => history.at_start = true,
                     Err(error) => tracing::error!(%error, "could not read a posts snapshot"),
                 }
@@ -2669,10 +2651,7 @@ impl Engine {
         let client = session.client.clone();
         let results = self.loaded.clone();
         matty_api::rt::spawn(async move {
-            let page_of = |query: PostsQuery| PostsQuery {
-                collapsed_threads: roots_only,
-                ..query
-            };
+            let page_of = |query: PostsQuery| query.collapsed_threads(roots_only);
             let message = match (page, edge) {
                 (Page::Around(post_id), _) => {
                     let around = async {
@@ -3214,23 +3193,31 @@ impl Engine {
         });
     }
 
-    /// Fetches an open channel's posts once per session, after the account
-    /// has loaded, and its counts each time it opens: they are not stored,
-    /// and the app forgets them when the user moves to another channel.
-    fn fetch_channel(&mut self, channel_id: &str) {
+    /// Fetches a channel's posts once per session, after the account has
+    /// loaded. An `open` one also gets its bookmarks, and its counts each
+    /// time it opens: they are not stored, and the app forgets them when the
+    /// user moves to another channel. One the app is about to open
+    /// ([`Command::Prefetch`]) waits for the account when it must.
+    fn fetch_channel(&mut self, channel_id: &str, open: bool) {
         let Some(session) = &mut self.session else {
             return;
         };
         if session.user_id.is_empty() {
+            if !open {
+                session.prefetch = Some(channel_id.to_owned());
+            }
             return;
         }
-        matty_api::rt::spawn(load::channel_stats(
-            session.client.clone(),
-            channel_id.to_owned(),
-            self.loaded.clone(),
-        ));
-        let prefetched = session.prefetched.remove(channel_id);
-        if session.fetched.insert(channel_id.to_owned()) {
+        let first = session.fetched.insert(channel_id.to_owned());
+        if open || first {
+            matty_api::rt::spawn(load::fetch(
+                session.client.clone(),
+                session.user_id.clone(),
+                Fetch::Stats(channel_id.to_owned()),
+                self.loaded.clone(),
+            ));
+        }
+        if first {
             first_page(self.store.conn(), &mut session.catch_ups, channel_id);
             matty_api::rt::spawn(load::open_channel(
                 session.client.clone(),
@@ -3240,13 +3227,19 @@ impl Engine {
                 session.catch_ups.gap,
                 self.loaded.clone(),
             ));
-        } else if !prefetched {
+        }
+        if !open {
+            if first {
+                session.prefetched.insert(channel_id.to_owned());
+            }
             return;
         }
-        if self
-            .capabilities
-            .as_ref()
-            .is_some_and(|c| c.channel_bookmarks)
+        let prefetched = session.prefetched.remove(channel_id);
+        if (first || prefetched)
+            && self
+                .capabilities
+                .as_ref()
+                .is_some_and(|c| c.channel_bookmarks)
         {
             matty_api::rt::spawn(bookmarks::fetch(
                 session.client.clone(),
@@ -3256,39 +3249,10 @@ impl Engine {
         }
     }
 
-    /// Fetches the posts of a channel the app is about to open
-    /// ([`Command::Prefetch`]), once per session, like [`Self::fetch_channel`]
-    /// does for an open one, with its counts; its bookmarks wait for the
-    /// open.
-    fn prefetch_channel(&mut self, channel_id: &str) {
-        let Some(session) = &mut self.session else {
-            return;
-        };
-        if session.user_id.is_empty() || !session.fetched.insert(channel_id.to_owned()) {
-            return;
-        }
-        first_page(self.store.conn(), &mut session.catch_ups, channel_id);
-        session.prefetched.insert(channel_id.to_owned());
-        matty_api::rt::spawn(load::channel_stats(
-            session.client.clone(),
-            channel_id.to_owned(),
-            self.loaded.clone(),
-        ));
-        matty_api::rt::spawn(load::open_channel(
-            session.client.clone(),
-            session.user_id.clone(),
-            channel_id.to_owned(),
-            session.collapsed_threads,
-            session.catch_ups.gap,
-            self.loaded.clone(),
-        ));
-    }
-
     /// Writes loaded results in order. Runs of WebSocket events share one
-    /// transaction, like a batch of commands. Writes each result on its own: one that fails, as when another
-    /// process holds the database past the busy timeout, is logged and the
-    /// rest still land. Stopping at the first error dropped the results
-    /// after it, among them images that then never came (#881).
+    /// transaction, like a batch of commands. A result that fails, as when
+    /// another process holds the database past the busy timeout, is logged
+    /// and the rest still land (#881).
     fn write_all(&mut self, results: impl Iterator<Item = Loaded>, dirty: &mut Dirty) {
         let mut events = Vec::new();
         for result in results {
@@ -3392,19 +3356,11 @@ impl Engine {
     }
 
     /// Starts a catch-up, or queues one behind the running one. Needs the
-    /// account loaded: the plan names the user and their teams.
-    fn resync(&mut self) {
-        self.start_resync(true);
-    }
-
-    /// Catches up the cached channels only: the load that just ended
-    /// already refreshed teams and memberships, and stored each channel's
-    /// newest post time.
-    fn resync_channels(&mut self) {
-        self.start_resync(false);
-    }
-
-    fn start_resync(&mut self, with_teams: bool) {
+    /// account loaded: the plan names the user and their teams. Without
+    /// `with_teams` it covers the cached channels only, for a load that just
+    /// refreshed teams and memberships and stored each channel's newest post
+    /// time.
+    fn resync(&mut self, with_teams: bool) {
         if let Err(error) = self.plan_resync(with_teams) {
             tracing::error!(%error, "could not plan a resync");
         }
@@ -3658,15 +3614,7 @@ impl Engine {
                     }
                 }
                 sidebar::upsert_teams(&tx, &teams)?;
-                if let Some(order) = preferences.iter().find(|p| p.category == "teams_order") {
-                    let ids: Vec<String> = order
-                        .value
-                        .split(',')
-                        .filter(|id| !id.is_empty())
-                        .map(str::to_owned)
-                        .collect();
-                    sidebar::set_team_order(&tx, &ids)?;
-                }
+                events::order_teams(&tx, &preferences, dirty)?;
                 posts::set_cursor(&tx, ME_KEY, &me.id)?;
                 posts::set_cursor(&tx, CRT_KEY, if crt { "1" } else { "0" })?;
                 tx.commit()?;
@@ -3685,7 +3633,6 @@ impl Engine {
                 dirty
                     .direct
                     .push(ChangeSet::Config(Arc::from(capabilities)));
-                dirty.direct.push(ChangeSet::Preferences);
                 dirty.saved = true;
                 dirty
                     .direct
@@ -3695,10 +3642,10 @@ impl Engine {
                 dirty.unreads = true;
                 let open: Vec<String> = self.open_channels.iter().cloned().collect();
                 for channel_id in open {
-                    self.fetch_channel(&channel_id);
+                    self.fetch_channel(&channel_id, true);
                 }
                 if let Some(channel_id) = self.session.as_mut().and_then(|s| s.prefetch.take()) {
-                    self.prefetch_channel(&channel_id);
+                    self.fetch_channel(&channel_id, false);
                 }
                 let waiting = self
                     .session
@@ -3844,7 +3791,7 @@ impl Engine {
                     .as_mut()
                     .is_some_and(|session| std::mem::take(&mut session.catch_up_cache))
                 {
-                    self.resync_channels();
+                    self.resync(false);
                 } else {
                     self.fetch_open_thread_lists()?;
                 }
@@ -3965,9 +3912,10 @@ impl Engine {
                         && !self.member_counts.contains_key(channel_id)
                         && let Some(session) = &self.session
                     {
-                        matty_api::rt::spawn(load::channel_stats(
+                        matty_api::rt::spawn(load::fetch(
                             session.client.clone(),
-                            channel_id.clone(),
+                            session.user_id.clone(),
+                            Fetch::Stats(channel_id.clone()),
                             self.loaded.clone(),
                         ));
                     }
@@ -4206,7 +4154,6 @@ impl Engine {
                 events::touch_channel(&tx, &channel_id, dirty)?;
                 sidebar::delete_channel(&tx, &channel_id)?;
                 tx.commit()?;
-                dirty.unreads = true;
                 dirty.thread_lists.insert(String::new());
             }
             Loaded::Channel { channel, member } => {
@@ -4629,16 +4576,8 @@ impl Engine {
                 }
             }
             Loaded::Unread(unread) => {
-                let state = sidebar::ReadState {
-                    last_viewed_at: unread.last_viewed_at,
-                    msg_count: unread.msg_count,
-                    msg_count_root: unread.msg_count_root,
-                    mention_count: unread.mention_count,
-                    mention_count_root: unread.mention_count_root,
-                    urgent_mention_count: unread.urgent_mention_count,
-                };
                 let conn = self.store.conn();
-                sidebar::set_read_state(conn, &unread.channel_id, &unread.user_id, &state)?;
+                sidebar::set_read_state(conn, &unread.channel_id, &unread.user_id, &unread)?;
                 events::touch_channel(conn, &unread.channel_id, dirty)?;
             }
             Loaded::ReactFailed {
@@ -4781,7 +4720,7 @@ impl Engine {
             }
         }
         if dirty.resync {
-            self.resync();
+            self.resync(true);
         }
         if self.scheduled.apply(std::mem::take(&mut dirty.scheduled)) {
             dirty
@@ -5255,7 +5194,6 @@ impl Engine {
     /// Preferences changed: the collapsed-threads choice may have too, which
     /// changes every count and the channel windows.
     fn preferences_changed(&mut self, dirty: &mut Dirty) {
-        dirty.direct.push(ChangeSet::Preferences);
         let conn = self.store.conn();
         let Ok(preferences) = all_preferences(conn) else {
             return;
@@ -6013,7 +5951,6 @@ fn fresh(fetched: Fetched, untyped: &str) -> Option<(Bytes, String)> {
     }
 }
 
-/// The media cache key for one of a file's images.
 fn image_key(file_id: &str, size: ImageSize) -> String {
     use matty_store::media::{FileVariant, file_key};
     file_key(
@@ -6033,10 +5970,6 @@ const HISTORY_PAGE: u32 = 60;
 /// the reader (#786): enough to scroll through, few enough that a long
 /// read back through history does not pile up in memory.
 const LOADED_POSTS: usize = 10 * HISTORY_PAGE as usize;
-
-/// Posts an older page adds from the store when there is no server (the
-/// web demo).
-const OFFLINE_PAGE: usize = HISTORY_PAGE as usize;
 
 /// Replies per page of a long thread (#122).
 const THREAD_PAGE: u32 = 50;
@@ -6338,7 +6271,6 @@ fn owned_by(user_id: &str, preferences: Vec<Preference>) -> Vec<Preference> {
     preferences.into_iter().map(own).collect()
 }
 
-/// Sends `message` to the engine after `wait`.
 fn send_after(loaded: &mpsc::UnboundedSender<Loaded>, wait: Duration, message: Loaded) {
     let loaded = loaded.clone();
     matty_api::rt::spawn(async move {
@@ -6416,7 +6348,6 @@ mod tests {
         Loaded::Ws(WsSignal::State(state))
     }
 
-    /// The socket coming up as the connection `id`.
     fn connected(id: &str) -> Loaded {
         socket(ConnectionState::Connected {
             connection_id: id.into(),
@@ -6913,9 +6844,7 @@ mod tests {
     /// The other client reads a channel while a team load or channel fetch
     /// sent earlier (every reconnect's resync, a channel the cache lacked)
     /// is in flight: its membership, from before the read, lands after
-    /// `multiple_channels_viewed` and brings the mention back. Failing: the
-    /// older membership wins, and the dock shows (1) until the channel
-    /// next changes.
+    /// `multiple_channels_viewed` and must not bring the mention back.
     #[tokio::test]
     async fn an_older_membership_cannot_undo_a_read_made_elsewhere() {
         use matty_api::models::{Channel, ChannelMember};

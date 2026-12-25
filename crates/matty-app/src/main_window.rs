@@ -9536,16 +9536,11 @@ impl MainWindow {
     }
 
     fn link_join_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = cx.entity().downgrade();
-        links::join_dialog(
+        links::join_dialog(self.link_join_offer.as_ref()).ask(
             &self.link_join,
-            self.link_join_offer.as_ref(),
-            move |window, cx| {
-                view.update(cx, |this, cx| this.join_from_link(window, cx))
-                    .ok();
-            },
             window,
             cx,
+            Self::join_from_link,
         )
     }
 

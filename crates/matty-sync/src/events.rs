@@ -5,9 +5,9 @@
 
 use std::sync::Arc;
 
-use matty_api::models::{Post, Status};
+use matty_api::models::{Post, Preference, Status};
 use matty_api::ws::WsEvent;
-use matty_store::sidebar::{self, NewPost, ReadState};
+use matty_store::sidebar::{self, NewPost};
 use matty_store::{StoreError, outbox, posts};
 use rusqlite::Connection;
 
@@ -205,15 +205,7 @@ pub(crate) fn apply(
         }
         WsEvent::PostUnread { channel_id, unread } => {
             if let Some(me) = me {
-                let state = ReadState {
-                    last_viewed_at: unread.last_viewed_at,
-                    msg_count: unread.msg_count,
-                    msg_count_root: unread.msg_count_root,
-                    mention_count: unread.mention_count,
-                    mention_count_root: unread.mention_count_root,
-                    urgent_mention_count: unread.urgent_mention_count,
-                };
-                sidebar::set_read_state(conn, &channel_id, me, &state)?;
+                sidebar::set_read_state(conn, &channel_id, me, &unread)?;
                 touch_channel(conn, &channel_id, dirty)?;
                 dirty.direct.push(ChangeSet::MarkedUnread {
                     channel_id,
@@ -334,16 +326,7 @@ pub(crate) fn apply(
             dirty.preferences = true;
             dirty.all_teams |= preferences.iter().any(shows_conversation);
             favorites(conn, &preferences, fetches)?;
-            if let Some(order) = preferences.iter().find(|p| p.category == "teams_order") {
-                let ids: Vec<String> = order
-                    .value
-                    .split(',')
-                    .filter(|id| !id.is_empty())
-                    .map(str::to_owned)
-                    .collect();
-                sidebar::set_team_order(conn, &ids)?;
-                dirty.unreads = true;
-            }
+            order_teams(conn, &preferences, dirty)?;
         }
         WsEvent::PreferencesDeleted(preferences) => {
             sidebar::delete_preferences(conn, &preferences)?;
@@ -594,6 +577,21 @@ fn touch_thread_lists(conn: &Connection, post: &Post, dirty: &mut Dirty) -> Resu
     if post.root_id.is_empty() && posts::has_thread_root(conn, std::slice::from_ref(post))? {
         // Every open list: a direct message's thread is in each team's.
         dirty.thread_lists.insert(String::new());
+    }
+    Ok(())
+}
+
+/// Puts the teams in the order `preferences` gives, if they give one.
+pub(crate) fn order_teams(
+    conn: &Connection,
+    preferences: &[Preference],
+    dirty: &mut Dirty,
+) -> Result<(), StoreError> {
+    if let Some(order) = preferences.iter().find(|p| p.category == "teams_order") {
+        let ids = order.value.split(',').filter(|id| !id.is_empty());
+        let ids: Vec<String> = ids.map(str::to_owned).collect();
+        sidebar::set_team_order(conn, &ids)?;
+        dirty.unreads = true;
     }
     Ok(())
 }

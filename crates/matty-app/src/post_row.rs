@@ -348,7 +348,7 @@ pub(crate) fn post_message<H: PostHost>(
     if post.edited && !edited_in_text(post, cx) && parts.editor.is_none() {
         let (history, history_id) = (view.clone(), id.clone());
         let open_history = post.mine.then(|| {
-            Rc::new(move |_: &mut Window, cx: &mut App| {
+            std::sync::Arc::new(move |_: &mut Window, cx: &mut App| {
                 send(&history, cx, PostEvent::OpenEditHistory(history_id.clone()))
             }) as crate::channel::OpenEditHistory
         });
@@ -713,7 +713,7 @@ fn body<H: PostHost>(
             let history = view.clone();
             let history_id = id.clone();
             crate::links::EditedMark::new(post.mine.then(|| {
-                let open: crate::links::OpenHistory = std::sync::Arc::new(move |_, cx| {
+                let open: crate::channel::OpenEditHistory = std::sync::Arc::new(move |_, cx| {
                     send(&history, cx, PostEvent::OpenEditHistory(history_id.clone()))
                 });
                 open

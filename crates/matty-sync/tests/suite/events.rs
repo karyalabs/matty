@@ -541,7 +541,10 @@ async fn users_statuses_and_preferences() {
         seen.iter()
             .any(|c| matches!(c, ChangeSet::Presence(s) if s[0].status == "away"))
     );
-    assert!(seen.iter().any(|c| matches!(c, ChangeSet::Preferences)));
+    assert!(
+        seen.iter()
+            .any(|c| matches!(c, ChangeSet::AccountPreferences(_)))
+    );
     // The app hears the new picture time, to fetch the new avatar (#153).
     assert!(seen.iter().any(|c| matches!(
         c,

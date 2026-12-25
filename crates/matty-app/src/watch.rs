@@ -298,10 +298,9 @@ fn replay_order(change: &ChangeSet) -> Option<u8> {
         ChangeSet::LinkPreviews(_) => 1,
         ChangeSet::Me(_) => 2,
         ChangeSet::Config(_) => 3,
-        ChangeSet::Preferences => 4,
-        ChangeSet::AccountPreferences(_) => 5,
-        ChangeSet::CustomEmoji(_) => 6,
-        ChangeSet::Groups { .. } => 7,
+        ChangeSet::AccountPreferences(_) => 4,
+        ChangeSet::CustomEmoji(_) => 5,
+        ChangeSet::Groups { .. } => 6,
         _ => return None,
     })
 }
