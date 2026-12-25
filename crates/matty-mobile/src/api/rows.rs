@@ -496,6 +496,8 @@ pub struct Me {
     pub takes_files: bool,
     /// The server offers GIFs for messages.
     pub has_gifs: bool,
+    /// What the server's admin tells everyone.
+    pub announcement: Option<AdminNote>,
     /// The server's address without `https://`.
     pub server: String,
 }
@@ -871,6 +873,8 @@ pub struct ChannelRow {
 /// More about an open channel, and what the user may do in it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChannelAbout {
+    /// What its admins put at its top.
+    pub banner: Option<AdminNote>,
     /// Its header as written, or empty.
     pub header: String,
     /// The header to show.
@@ -1512,6 +1516,19 @@ pub enum SearchReach {
     PhoneFirst,
     /// What is on the phone, as the server did not answer.
     Phone,
+}
+
+/// A line that stands out at the top of a screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdminNote {
+    /// What it says.
+    pub spans: Vec<Span>,
+    /// What is behind it, as `0xRRGGBB`.
+    pub color: u32,
+    /// The color of its words, as `0xRRGGBB`.
+    pub text_color: u32,
+    /// The user may close it.
+    pub can_close: bool,
 }
 
 /// A GIF to put in a message.

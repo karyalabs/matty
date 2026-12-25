@@ -388,57 +388,10 @@ fn css_color(color: Rgba) -> String {
     }
 }
 
-/// A CSS color as Mattermost themes write them: `#rgb`, `#rrggbb`,
-/// `#rrggbbaa`, `rgb(r, g, b)` or `rgba(r, g, b, a)`.
+/// A CSS color as Mattermost themes write them; see [`matty_sync::colors`].
 pub fn parse_color(value: &str) -> Option<Rgba> {
-    let value = value.trim().to_ascii_lowercase();
-    if let Some(hex) = value.strip_prefix('#') {
-        let digits: Vec<u8> = hex
-            .chars()
-            .map(|c| c.to_digit(16).map(|d| d as u8))
-            .collect::<Option<_>>()?;
-        let pair = |i: usize| f32::from(digits[i] * 16 + digits[i + 1]) / 255.;
-        let single = |i: usize| f32::from(digits[i] * 17) / 255.;
-        return match digits.len() {
-            3 => Some(Rgba {
-                r: single(0),
-                g: single(1),
-                b: single(2),
-                a: 1.,
-            }),
-            6 | 8 => Some(Rgba {
-                r: pair(0),
-                g: pair(2),
-                b: pair(4),
-                a: if digits.len() == 8 { pair(6) } else { 1. },
-            }),
-            _ => None,
-        };
-    }
-    let inner = value
-        .strip_prefix("rgba(")
-        .or_else(|| value.strip_prefix("rgb("))?
-        .strip_suffix(')')?;
-    let parts: Vec<f32> = inner
-        .split(',')
-        .map(|part| part.trim().parse::<f32>().ok())
-        .collect::<Option<_>>()?;
-    let channel = |v: f32| (v / 255.).clamp(0., 1.);
-    match parts.as_slice() {
-        [r, g, b] => Some(Rgba {
-            r: channel(*r),
-            g: channel(*g),
-            b: channel(*b),
-            a: 1.,
-        }),
-        [r, g, b, a] => Some(Rgba {
-            r: channel(*r),
-            g: channel(*g),
-            b: channel(*b),
-            a: a.clamp(0., 1.),
-        }),
-        _ => None,
-    }
+    let [r, g, b, a] = matty_sync::colors::parse(value)?;
+    Some(Rgba { r, g, b, a })
 }
 
 /// The account's themes and the one for the team on screen.

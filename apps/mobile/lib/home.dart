@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'activity.dart';
+import 'banner.dart';
 import 'conversation.dart';
 import 'channels.dart';
 import 'core.dart';
@@ -209,96 +210,106 @@ class _ChannelsTabState extends State<ChannelsTab> {
     final away = all.where((row) => row.away).length;
     final screen = Screen(
       appBar: AppBar(title: const TeamTitle(), actions: const [NewMessageButton()]),
-      body: CustomScrollView(
-        keyboardDismissBehavior: .onDrag,
-        slivers: [
-          SliverToBoxAdapter(
-            child: SearchBox(
-              'Search',
-              controller: _search,
-              onChanged: (text) {
-                if (_written.isEmpty && text.isNotEmpty) needPeople(core);
-                setState(() => _written = text);
-              },
-              onSearch: _find,
-            ),
-          ),
-          if (core.needsMfa) const SliverToBoxAdapter(child: _MfaNeeded()),
-          if (_filter.isEmpty && core.teams.isNotEmpty)
-            SliverList.list(
-              children: [
-                if (core.me?.display.threads ?? true)
-                  HomeRow(
-                    icon: LucideIcons.messageSquareText,
-                    label: 'Threads',
-                    note: core.unreadThreads > 0 ? '${core.unreadThreads} new' : null,
-                    strong: core.unreadThreads > 0,
-                    onTap: () => _push(context, const ThreadsScreen()),
+      body: Column(
+        children: [
+          if (core.announcement case final told?) ...[
+            BannerLine(told, onClose: told.canClose ? core.closeAnnouncement : null),
+            const SizedBox(height: 6),
+          ],
+          Expanded(
+            child: CustomScrollView(
+              keyboardDismissBehavior: .onDrag,
+              slivers: [
+                SliverToBoxAdapter(
+                  child: SearchBox(
+                    'Search',
+                    controller: _search,
+                    onChanged: (text) {
+                      if (_written.isEmpty && text.isNotEmpty) needPeople(core);
+                      setState(() => _written = text);
+                    },
+                    onSearch: _find,
                   ),
-                HomeRow(
-                  icon: LucideIcons.pencilLine,
-                  label: 'Drafts',
-                  note: core.drafts.isEmpty ? null : '${core.drafts.length}',
-                  onTap: () => _push(context, const DraftsScreen()),
                 ),
-                HomeRow(
-                  icon: LucideIcons.bookmark,
-                  label: 'Saved',
-                  onTap: () => openSaved(context),
-                ),
-              ],
-            ),
-          if (_filter.isNotEmpty && core.teams.isNotEmpty)
-            SliverToBoxAdapter(
-              child: HomeRow(
-                icon: LucideIcons.search,
-                label: 'Search for “$_written”',
-                onTap: () => _find(_written),
-              ),
-            ),
-          if (core.teams.isEmpty && !core.needsMfa)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: core.loaded
-                  ? const NoTeams()
-                  : const Center(child: CircularProgressIndicator.adaptive()),
-            ),
-          if (_filter.isNotEmpty)
-            ..._found(core)
-          else
-            for (final section in core.sections)
-              SliverMainAxisGroup(
-                key: ValueKey(section.id),
-                slivers: [
-                  PinnedHeaderSliver(
-                    child: SectionHeader(
-                      section.title,
-                      open: !_closed(section),
-                      muted: section.muted,
-                      onTap: section.kept ? () => _toggle(section) : null,
-                      onLongPress: () => showSectionMenu(context, section),
+                if (core.needsMfa) const SliverToBoxAdapter(child: _MfaNeeded()),
+                if (_filter.isEmpty && core.teams.isNotEmpty)
+                  SliverList.list(
+                    children: [
+                      if (core.me?.display.threads ?? true)
+                        HomeRow(
+                          icon: LucideIcons.messageSquareText,
+                          label: 'Threads',
+                          note: core.unreadThreads > 0 ? '${core.unreadThreads} new' : null,
+                          strong: core.unreadThreads > 0,
+                          onTap: () => _push(context, const ThreadsScreen()),
+                        ),
+                      HomeRow(
+                        icon: LucideIcons.pencilLine,
+                        label: 'Drafts',
+                        note: core.drafts.isEmpty ? null : '${core.drafts.length}',
+                        onTap: () => _push(context, const DraftsScreen()),
+                      ),
+                      HomeRow(
+                        icon: LucideIcons.bookmark,
+                        label: 'Saved',
+                        onTap: () => openSaved(context),
+                      ),
+                    ],
+                  ),
+                if (_filter.isNotEmpty && core.teams.isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: HomeRow(
+                      icon: LucideIcons.search,
+                      label: 'Search for “$_written”',
+                      onTap: () => _find(_written),
                     ),
                   ),
-                  _tiles([...section.channels.where((row) => _shows(section, row))]),
-                ],
-              ),
-          if (_filter.isEmpty && away > 0)
-            SliverToBoxAdapter(
-              child: HomeRow(
-                icon: _hidden ? LucideIcons.eye : LucideIcons.eyeOff,
-                label: _hidden ? 'Hide $away again' : '$away hidden',
-                onTap: () => setState(() => _hidden = !_hidden),
-              ),
+                if (core.teams.isEmpty && !core.needsMfa)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: core.loaded
+                        ? const NoTeams()
+                        : const Center(child: CircularProgressIndicator.adaptive()),
+                  ),
+                if (_filter.isNotEmpty)
+                  ..._found(core)
+                else
+                  for (final section in core.sections)
+                    SliverMainAxisGroup(
+                      key: ValueKey(section.id),
+                      slivers: [
+                        PinnedHeaderSliver(
+                          child: SectionHeader(
+                            section.title,
+                            open: !_closed(section),
+                            muted: section.muted,
+                            onTap: section.kept ? () => _toggle(section) : null,
+                            onLongPress: () => showSectionMenu(context, section),
+                          ),
+                        ),
+                        _tiles([...section.channels.where((row) => _shows(section, row))]),
+                      ],
+                    ),
+                if (_filter.isEmpty && away > 0)
+                  SliverToBoxAdapter(
+                    child: HomeRow(
+                      icon: _hidden ? LucideIcons.eye : LucideIcons.eyeOff,
+                      label: _hidden ? 'Hide $away again' : '$away hidden',
+                      onTap: () => setState(() => _hidden = !_hidden),
+                    ),
+                  ),
+                if (_filter.isEmpty && core.teams.isNotEmpty && core.rights.browse)
+                  SliverToBoxAdapter(
+                    child: HomeRow(
+                      icon: LucideIcons.plus,
+                      label: 'Browse channels',
+                      onTap: () => openBrowse(context),
+                    ),
+                  ),
+                const SliverPadding(padding: .only(bottom: 16)),
+              ],
             ),
-          if (_filter.isEmpty && core.teams.isNotEmpty && core.rights.browse)
-            SliverToBoxAdapter(
-              child: HomeRow(
-                icon: LucideIcons.plus,
-                label: 'Browse channels',
-                onTap: () => openBrowse(context),
-              ),
-            ),
-          const SliverPadding(padding: .only(bottom: 16)),
+          ),
         ],
       ),
     );

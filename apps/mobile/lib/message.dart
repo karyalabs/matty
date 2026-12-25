@@ -693,8 +693,14 @@ List<TextSpan> emojiSized(String text, TextStyle style, {GestureRecognizer? reco
 const mono = TextStyle(fontFamily: 'Menlo', fontFamilyFallback: ['Roboto Mono', 'monospace']);
 
 /// Runs of styled text, with links to tap and custom emoji in line.
-class const SpanText(final List<Span> spans, {super.key, final int? maxLines})
-    extends StatefulWidget {
+class const SpanText(
+  final List<Span> spans, {
+  super.key,
+  final int? maxLines,
+
+  /// Whether its links are, too.
+  final bool underlined = false,
+}) extends StatefulWidget {
   @override
   State<SpanText> createState() => _SpanTextState();
 }
@@ -749,7 +755,9 @@ class _SpanTextState extends State<SpanText> {
                   fontSize: span.code ? 14 : null,
                   fontWeight: span.bold ? .w700 : (span.mention ? .w600 : null),
                   fontStyle: span.italic ? .italic : null,
-                  decoration: span.strike ? .lineThrough : null,
+                  decoration: span.strike
+                      ? .lineThrough
+                      : (widget.underlined && span.url != null ? .underline : null),
                   color: span.mentionsMe
                       ? colors.onTertiaryContainer
                       : (span.url != null || span.mention ? colors.primary : null),

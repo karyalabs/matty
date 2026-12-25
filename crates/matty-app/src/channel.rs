@@ -154,8 +154,8 @@ impl PostReaction {
 /// white text, whichever reads on it, as the official client picks.
 pub(crate) fn banner_colors(color: &str) -> Option<(gpui_kit::Rgba, gpui_kit::Hsla)> {
     let background = crate::mattermost_theme::parse_color(color)?;
-    let luminance = 0.299 * background.r + 0.587 * background.g + 0.114 * background.b;
-    let foreground = if luminance > 0.5 {
+    let gpui_kit::Rgba { r, g, b, a } = background;
+    let foreground = if matty_sync::colors::takes_black([r, g, b, a]) {
         gpui_kit::black()
     } else {
         gpui_kit::white()

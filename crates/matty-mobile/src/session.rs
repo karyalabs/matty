@@ -18,12 +18,13 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use matty_api::capabilities::{Gates, SyncedProfile, service_name};
+use matty_api::capabilities::{Announcement, Gates, SyncedProfile, service_name};
 use matty_api::giphy::Gif;
 use matty_api::models::{
-    BookmarkKind, Channel, ChannelBookmark, ChannelMember, CommandResponse, CustomStatus, Draft,
-    EmbedKind, FileInfo, FlagConfig, MessageAttachment, NameFormat, OpenDialogRequest, Post,
-    PostEmbed, PostImage, PostPriority, ScheduledPost, Session as SignIn, User, display_name_as,
+    BookmarkKind, Channel, ChannelBanner, ChannelBookmark, ChannelMember, CommandResponse,
+    CustomStatus, Draft, EmbedKind, FileInfo, FlagConfig, MessageAttachment, NameFormat,
+    OpenDialogRequest, Post, PostEmbed, PostImage, PostPriority, ScheduledPost, Session as SignIn,
+    User, display_name_as,
 };
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
@@ -36,6 +37,7 @@ use matty_sync::acknowledgements::{UNDO_WINDOW_MS, acknowledged, not_acknowledge
 use matty_sync::authors::{
     AUTO_REPLY, AiGenerated, ai_generated, from_webhook, webhook_icon, webhook_name,
 };
+use matty_sync::colors;
 use matty_sync::ephemeral::{is_ephemeral, take_ephemeral, with_ephemeral, with_thread_ephemeral};
 use matty_sync::links::{self, LinkTarget, Opening};
 use matty_sync::meetings;
@@ -51,11 +53,11 @@ use crate::api::choices::{Aside, Noted};
 use crate::api::commands::{CommandRow, SendStep};
 use crate::api::integrations::{Choice, ChoiceSource, Filled, FormProblem};
 use crate::api::rows::{
-    AccessToken, Acknowledgements, ActivityKind, ActivityRow, AuthorizedApp, Bookmark, Bookmarks,
-    Card, CardField, ChannelAbout, ChannelKind, ChannelNotify, ChannelRow, ClearAfter, CoreEvent,
-    Device, Display, DisplayChange, DraftFile, DraftRow, EmojiChoice, FileKind, FileRow, FlagForm,
-    ForwardHome, FoundFile, GifChoice, ImageTile, LinkPlace, LinkStep, Me, Meeting, Mfa, MyNotify,
-    MyNotifyChange, NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, PasswordProblem,
+    AccessToken, Acknowledgements, ActivityKind, ActivityRow, AdminNote, AuthorizedApp, Bookmark,
+    Bookmarks, Card, CardField, ChannelAbout, ChannelKind, ChannelNotify, ChannelRow, ClearAfter,
+    CoreEvent, Device, Display, DisplayChange, DraftFile, DraftRow, EmojiChoice, FileKind, FileRow,
+    FlagForm, ForwardHome, FoundFile, GifChoice, ImageTile, LinkPlace, LinkStep, Me, Meeting, Mfa,
+    MyNotify, MyNotifyChange, NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, PasswordProblem,
     PasswordRules, PersonRow, PostRow, Presence, Preview, Priority, Profile, ProfileLocks,
     ReactionChip, ReplyTo, RichBlock, ScheduledRow, SendPriority, StatusLine, TeamTab, Transfer,
     Version, Webhook,
@@ -366,6 +368,7 @@ fn open(
                 has_statuses: true,
                 takes_files: true,
                 has_gifs: false,
+                announcement: None,
                 can_prioritize: files.is_none(),
                 can_ask_ack: files.is_none(),
                 server: account::host(&server).to_owned(),
@@ -445,6 +448,7 @@ fn open(
             offers_tokens: false,
             notifies_phones: false,
             takes_flags: false,
+            channel_banners: false,
             flagging: HashMap::new(),
             password_rules: matty_api::PasswordRules::default(),
             presence: HashMap::new(),
@@ -1568,6 +1572,8 @@ struct State {
     notifies_phones: bool,
     /// The server may take reports of messages.
     takes_flags: bool,
+    /// The server's license has banners in channels.
+    channel_banners: bool,
     /// What a report asks in each team that takes them.
     flagging: HashMap<String, Arc<FlagConfig>>,
     password_rules: matty_api::PasswordRules,
@@ -2037,6 +2043,11 @@ impl State {
                         i32::try_from(server.max_post_size).unwrap_or(i32::MAX);
                     self.me.takes_files = server.file_attachments;
                     self.me.has_gifs = server.giphy_key.is_some();
+                    self.me.announcement = server.announcement.as_ref().map(announcement);
+                    if self.channel_banners != server.channel_banners {
+                        self.channel_banners = server.channel_banners;
+                        about.extend(self.open.keys().cloned());
+                    }
                     self.max_file_size = server.max_file_size;
                     self.synced_profile = server.synced_profile;
                     self.team_rules.know_server(&server);
@@ -3523,6 +3534,7 @@ impl State {
             longest_message: self.me.longest_message,
             takes_files: self.me.takes_files,
             has_gifs: self.me.has_gifs,
+            announcement: self.me.announcement.clone(),
             server: self.me.server.clone(),
         };
         if !user.notify_props.is_empty() {
@@ -3877,7 +3889,14 @@ impl State {
         // The server changes nothing about an archived channel.
         let may = |permission: &str| !archived && allow(permission);
         let people = shared && may(&format!("manage_{kind}_channel_members"));
+        let banner = channel
+            .banner_info
+            .as_ref()
+            .filter(|_| self.channel_banners);
         Some(ChannelAbout {
+            banner: banner
+                .and_then(ChannelBanner::shown)
+                .and_then(channel_banner),
             header: channel.header.clone(),
             header_blocks: self.blocks(channel_id, &channel.header),
             pinned: self.pinned.get(channel_id).copied().unwrap_or(0) as i32,
@@ -4656,6 +4675,37 @@ fn file_kind(name: &str) -> FileKind {
         | "plist" | "html" | "htm" | "css" | "scss" | "lua" | "dart" => FileKind::Code,
         _ => FileKind::Other,
     }
+}
+
+/// What the server's admin tells everyone, in the colors they chose.
+fn announcement(told: &Announcement) -> AdminNote {
+    AdminNote {
+        spans: text::linked_line(text::document(&told.text)),
+        color: colors::parse(&told.color).map_or(0xf2a93b, rgb),
+        text_color: colors::parse(&told.text_color).map_or(0x333333, rgb),
+        can_close: told.dismissible,
+    }
+}
+
+/// What a channel's admins put at its top, in a color that is one.
+fn channel_banner((words, color): (&str, &str)) -> Option<AdminNote> {
+    let color = colors::parse(color)?;
+    Some(AdminNote {
+        spans: text::linked_line(text::document(words)),
+        color: rgb(color),
+        text_color: if colors::takes_black(color) {
+            0x000000
+        } else {
+            0xffffff
+        },
+        can_close: false,
+    })
+}
+
+/// A color as `0xRRGGBB`.
+fn rgb([r, g, b, _]: [f32; 4]) -> u32 {
+    let part = |part: f32| (part * 255.).round() as u32;
+    part(r) << 16 | part(g) << 8 | part(b)
 }
 
 /// `posts` with `changed` in place of the message it edits, or without it once

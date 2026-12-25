@@ -118,13 +118,19 @@ pub fn document(text: &str) -> Vec<RichBlock> {
 
 /// `blocks` as one run of text, for a line that shows a whole message.
 pub fn one_line(blocks: Vec<RichBlock>) -> Vec<Span> {
+    let spans = linked_line(blocks).into_iter();
+    spans.map(|span| Span { url: None, ..span }).collect()
+}
+
+/// The same with its links, for a line that is not one to tap itself.
+pub fn linked_line(blocks: Vec<RichBlock>) -> Vec<Span> {
     let mut line: Vec<Span> = Vec::new();
     for block in blocks {
         let spans = match block {
             RichBlock::Paragraph { spans }
             | RichBlock::Heading { spans, .. }
             | RichBlock::ListItem { spans, .. } => spans,
-            RichBlock::Quote { blocks } => one_line(blocks),
+            RichBlock::Quote { blocks } => linked_line(blocks),
             RichBlock::Code { code, .. } => vec![Span {
                 text: code,
                 code: true,
@@ -151,7 +157,6 @@ pub fn one_line(blocks: Vec<RichBlock>) -> Vec<Span> {
         }
         line.extend(spans.into_iter().map(|span| Span {
             text: span.text.replace('\n', " "),
-            url: None,
             ..span
         }));
     }

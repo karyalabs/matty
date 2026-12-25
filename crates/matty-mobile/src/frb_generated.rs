@@ -8359,6 +8359,22 @@ impl SseDecode for crate::api::rows::ActivityRow {
     }
 }
 
+impl SseDecode for crate::api::rows::AdminNote {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_spans = <Vec<crate::api::rows::Span>>::sse_decode(deserializer);
+        let mut var_color = <u32>::sse_decode(deserializer);
+        let mut var_textColor = <u32>::sse_decode(deserializer);
+        let mut var_canClose = <bool>::sse_decode(deserializer);
+        return crate::api::rows::AdminNote {
+            spans: var_spans,
+            color: var_color,
+            text_color: var_textColor,
+            can_close: var_canClose,
+        };
+    }
+}
+
 impl SseDecode for crate::api::attachments::Admitted {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8581,6 +8597,7 @@ impl SseDecode for crate::api::rows::CardField {
 impl SseDecode for crate::api::rows::ChannelAbout {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_banner = <Option<crate::api::rows::AdminNote>>::sse_decode(deserializer);
         let mut var_header = <String>::sse_decode(deserializer);
         let mut var_headerBlocks = <Vec<crate::api::rows::RichBlock>>::sse_decode(deserializer);
         let mut var_pinned = <i32>::sse_decode(deserializer);
@@ -8597,6 +8614,7 @@ impl SseDecode for crate::api::rows::ChannelAbout {
         let mut var_words = <Vec<String>>::sse_decode(deserializer);
         let mut var_bookmarks = <crate::api::rows::Bookmarks>::sse_decode(deserializer);
         return crate::api::rows::ChannelAbout {
+            banner: var_banner,
             header: var_header,
             header_blocks: var_headerBlocks,
             pinned: var_pinned,
@@ -10514,6 +10532,7 @@ impl SseDecode for crate::api::rows::Me {
         let mut var_longestMessage = <i32>::sse_decode(deserializer);
         let mut var_takesFiles = <bool>::sse_decode(deserializer);
         let mut var_hasGifs = <bool>::sse_decode(deserializer);
+        let mut var_announcement = <Option<crate::api::rows::AdminNote>>::sse_decode(deserializer);
         let mut var_server = <String>::sse_decode(deserializer);
         return crate::api::rows::Me {
             id: var_id,
@@ -10538,6 +10557,7 @@ impl SseDecode for crate::api::rows::Me {
             longest_message: var_longestMessage,
             takes_files: var_takesFiles,
             has_gifs: var_hasGifs,
+            announcement: var_announcement,
             server: var_server,
         };
     }
@@ -10765,6 +10785,17 @@ impl SseDecode for Option<crate::api::rows::Acknowledgements> {
             return Some(<crate::api::rows::Acknowledgements>::sse_decode(
                 deserializer,
             ));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::rows::AdminNote> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::rows::AdminNote>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -12469,6 +12500,26 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::ActivityRow>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::rows::AdminNote {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.spans.into_into_dart().into_dart(),
+            self.color.into_into_dart().into_dart(),
+            self.text_color.into_into_dart().into_dart(),
+            self.can_close.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::rows::AdminNote {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::AdminNote>
+    for crate::api::rows::AdminNote
+{
+    fn into_into_dart(self) -> crate::api::rows::AdminNote {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::attachments::Admitted {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -12732,6 +12783,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::CardField>
 impl flutter_rust_bridge::IntoDart for crate::api::rows::ChannelAbout {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.banner.into_into_dart().into_dart(),
             self.header.into_into_dart().into_dart(),
             self.header_blocks.into_into_dart().into_dart(),
             self.pinned.into_into_dart().into_dart(),
@@ -14194,6 +14246,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::rows::Me {
             self.longest_message.into_into_dart().into_dart(),
             self.takes_files.into_into_dart().into_dart(),
             self.has_gifs.into_into_dart().into_dart(),
+            self.announcement.into_into_dart().into_dart(),
             self.server.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -15584,6 +15637,16 @@ impl SseEncode for crate::api::rows::ActivityRow {
     }
 }
 
+impl SseEncode for crate::api::rows::AdminNote {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::rows::Span>>::sse_encode(self.spans, serializer);
+        <u32>::sse_encode(self.color, serializer);
+        <u32>::sse_encode(self.text_color, serializer);
+        <bool>::sse_encode(self.can_close, serializer);
+    }
+}
+
 impl SseEncode for crate::api::attachments::Admitted {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -15751,6 +15814,7 @@ impl SseEncode for crate::api::rows::CardField {
 impl SseEncode for crate::api::rows::ChannelAbout {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<crate::api::rows::AdminNote>>::sse_encode(self.banner, serializer);
         <String>::sse_encode(self.header, serializer);
         <Vec<crate::api::rows::RichBlock>>::sse_encode(self.header_blocks, serializer);
         <i32>::sse_encode(self.pinned, serializer);
@@ -17282,6 +17346,7 @@ impl SseEncode for crate::api::rows::Me {
         <i32>::sse_encode(self.longest_message, serializer);
         <bool>::sse_encode(self.takes_files, serializer);
         <bool>::sse_encode(self.has_gifs, serializer);
+        <Option<crate::api::rows::AdminNote>>::sse_encode(self.announcement, serializer);
         <String>::sse_encode(self.server, serializer);
     }
 }
@@ -17501,6 +17566,16 @@ impl SseEncode for Option<crate::api::rows::Acknowledgements> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::rows::Acknowledgements>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::rows::AdminNote> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::rows::AdminNote>::sse_encode(value, serializer);
         }
     }
 }

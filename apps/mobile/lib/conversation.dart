@@ -7,6 +7,7 @@ import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'banner.dart';
 import 'bookmarks.dart';
 import 'channels.dart';
 import 'commands.dart';
@@ -255,6 +256,9 @@ class _ConversationState extends State<Conversation> with ForAccount {
   /// messages that hang from the bottom.
   bool? _hasBookmarks;
 
+  /// What its admins put at its top. It comes in as those do.
+  AdminNote? _banner;
+
   late final MattyCore _core;
 
   /// The workspace this is in. Another can open while this screen closes.
@@ -376,8 +380,9 @@ class _ConversationState extends State<Conversation> with ForAccount {
       _keepPlace();
     }
     if (_hasBookmarks == null || _center == null) {
-      _hasBookmarks =
-          !_isThread && (_core.about[widget.channel.id]?.bookmarks.rows.isNotEmpty ?? false);
+      final about = _isThread ? null : _core.about[widget.channel.id];
+      _hasBookmarks = about?.bookmarks.rows.isNotEmpty ?? false;
+      _banner = about?.banner;
     }
     final posts = _posts ?? const <PostRow>[];
     _shown |= posts.isNotEmpty;
@@ -837,6 +842,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
               children: [
                 Column(
                   children: [
+                    if (_banner case final banner?) BannerLine(banner),
                     if (_hasBookmarks!) BookmarksBar(channel.id),
                     Expanded(
                       child: Stack(
