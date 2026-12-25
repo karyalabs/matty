@@ -11,7 +11,7 @@ import { brotliCompress, constants } from "node:zlib";
 const brotli = promisify(brotliCompress);
 const dist = new URL("dist/matty/", import.meta.url);
 const app = new URL("app/", dist);
-const files = (await readdir(app)).filter((name) => /^matty-web.*\.(wasm|js|ttf)$/.test(name));
+const files = (await readdir(app)).filter((name) => /^matty-web.*\.(wasm|js|ttf|patch)$/.test(name));
 if (!files.some((name) => name.endsWith(".wasm"))) {
   throw new Error("no web build in dist/; run scripts/web build");
 }

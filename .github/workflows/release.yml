@@ -955,6 +955,25 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+      # Small downloads for browsers that have the version served now or one
+      # of the last releases. Without them they download the whole app.
+      - if: env.HAS_CLOUDFLARE == 'true'
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          from=(https://karyalabs.dev/matty/app/)
+          # The newest is most likely this one, which patch.mjs skips.
+          for tag in $(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=4" --jq '.[].tag_name'); do
+            old="$RUNNER_TEMP/web-$tag"
+            mkdir -p "$old"
+            if gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*-web.tar.gz' --output "$old.tar.gz"; then
+              tar -xzf "$old.tar.gz" -C "$old"
+              from+=("$old/matty")
+            fi
+          done
+          node crates/matty-web/patch.mjs "${from[@]}"
       # Brotli copies of the app's files, which worker.js serves.
       - if: env.HAS_CLOUDFLARE == 'true'
         run: node crates/matty-web/compress.mjs
