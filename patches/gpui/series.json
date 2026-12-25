@@ -1,7 +1,7 @@
 {
   "upstream": "https://github.com/zed-industries/gpui.git",
   "commit": "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9",
-  "tree": "12cd28dc40ace5215bf04fc5c85182c6563d4295",
+  "tree": "045be2aa6aa3897fbf9e6d13506b74c9dd2a786e",
   "patches": [
     "01-apple-video.patch",
     "02-scoped-redraw.patch",
@@ -35,6 +35,7 @@
     "30-window-moves-without-a-redraw.patch",
     "31-paint-what-changed.patch",
     "32-cached-views-for-screen-readers.patch",
-    "33-x11-rests-when-idle.patch"
+    "33-x11-rests-when-idle.patch",
+    "34-windows-rests-when-hidden.patch"
   ]
 }
