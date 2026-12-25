@@ -83,6 +83,13 @@ pub fn change_password(account: String, current: String, chosen: String) -> bool
     session::act_on(&account, |session| session.change_password(current, chosen))
 }
 
+/// Deactivates the user's account, which `CoreEvent::Deactivated` answers.
+/// False as for [`change_password`].
+#[frb(sync)]
+pub fn deactivate_account(account: String) -> bool {
+    session::act_on(&account, |session| session.send(Request::DeactivateAccount))
+}
+
 /// Asks where the user is signed in, which `CoreEvent::Devices` answers.
 pub fn load_devices() {
     session().load_devices();

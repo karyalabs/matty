@@ -5,6 +5,7 @@
 
 import '../frb_generated.dart';
 import 'commands.dart';
+import 'details.dart';
 import 'groups.dart';
 import 'integrations.dart';
 

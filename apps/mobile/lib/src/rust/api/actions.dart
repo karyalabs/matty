@@ -5,6 +5,7 @@
 
 import '../frb_generated.dart';
 import 'commands.dart';
+import 'details.dart';
 import 'groups.dart';
 import 'integrations.dart';
 
@@ -245,6 +246,36 @@ Future<void> convertChannel({
   private: private,
 );
 
+/// Asks which teams everyone in a group message is in, which arrives as
+/// `CoreEvent::CommonTeams`.
+Future<void> findCommonTeams({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsFindCommonTeams(channelId: channelId);
+
+/// Turns a group message into a private channel of one of those teams. False
+/// when the open account is not the one with the key `account`.
+bool convertGroup({
+  required String account,
+  required String channelId,
+  required String teamId,
+  required String name,
+}) => RustLib.instance.api.crateApiActionsConvertGroup(
+  account: account,
+  channelId: channelId,
+  teamId: teamId,
+  name: name,
+);
+
+/// Takes a message, or its thread, to another channel.
+Future<void> moveMessage({
+  required String postId,
+  required String channelId,
+  required Moves what,
+}) => RustLib.instance.api.crateApiActionsMoveMessage(
+  postId: postId,
+  channelId: channelId,
+  what: what,
+);
+
 /// Marks `words` in one channel's messages, on this phone. Each may hold
 /// several, separated by commas. Answers with the words it marks from now on,
 /// for `open_account`.
@@ -397,8 +428,10 @@ Future<void> closeThread({required String rootId}) =>
     RustLib.instance.api.crateApiActionsCloseThread(rootId: rootId);
 
 /// Sends a message, written in Markdown. `root_id` is the thread it replies
-/// to, or empty. `file_ids` are what `upload` answered with. False when the
-/// open account is not the one with the key `account`.
+/// to, or empty. `file_ids` are what `upload` answered with. With `burn` it is
+/// deleted some time after it is read; a server that does not do that refuses
+/// it, so it never goes as one that stays. False when the open account is not
+/// the one with the key `account`.
 bool sendMessage({
   required String account,
   required String channelId,
@@ -406,6 +439,7 @@ bool sendMessage({
   required String message,
   required List<String> fileIds,
   SendPriority? priority,
+  required bool burn,
 }) => RustLib.instance.api.crateApiActionsSendMessage(
   account: account,
   channelId: channelId,
@@ -413,6 +447,7 @@ bool sendMessage({
   message: message,
   fileIds: fileIds,
   priority: priority,
+  burn: burn,
 );
 
 /// Has the server send a message at a time in milliseconds since 1970.

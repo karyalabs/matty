@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'burn.dart';
 import 'channels.dart';
 import 'code.dart';
 import 'core.dart';
@@ -54,6 +55,7 @@ class const Message(
     final marks = [
       if (post.bot) const BotTag(),
       Text(time, style: quiet),
+      if (post.burn != null && post.burn is! Burn_Concealed) BurnMark(post),
       if (post.saved)
         Icon(LucideIcons.bookmark, size: 14, color: colors.primary, semanticLabel: 'Saved'),
       if (post.pinned)
@@ -154,6 +156,8 @@ class const Message(
                           ),
                         ),
                       )
+                    else if (post.burn is Burn_Concealed)
+                      ConcealedMessage(post)
                     else ...[
                       if (post.autoReply) const AutoReplyTag(),
                       if (post.priority case final priority?) PriorityTag(priority),
@@ -894,6 +898,12 @@ Future<void> showMessageMenu(
                   (LucideIcons.reply, 'Reply in thread', onOpenThread),
                 if (sent) (LucideIcons.forward, 'Forward', () => forwardMessage(screen, post.id)),
                 if (post.canEdit) (LucideIcons.pencil, 'Edit message', onEdit),
+                if (post.moves case final what?)
+                  (
+                    LucideIcons.cornerUpRight,
+                    what == .thread ? 'Move thread' : 'Move to another channel',
+                    () => moveMessage(screen, post, what),
+                  ),
                 if (post.hasVersions)
                   (LucideIcons.history, 'View edit history', () => openVersions(screen, post)),
                 if (post.canRemovePreview)
@@ -939,6 +949,8 @@ Future<void> showMessageMenu(
                   (LucideIcons.webhook, 'About this integration', () => showWebhook(screen, post)),
                 if (post.private)
                   (LucideIcons.x, 'Dismiss', () => Core.read(screen).dismiss(post.id)),
+                if (post.burn is Burn_Revealed)
+                  (LucideIcons.flame, 'Delete for me now', () => burnNow(screen, post)),
                 if (post.canDelete) (LucideIcons.trash2, 'Delete message', onDelete),
                 if (post.canFlag) (LucideIcons.triangleAlert, 'Quarantine for Review', flag),
               ])

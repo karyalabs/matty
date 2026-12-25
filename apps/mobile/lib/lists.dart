@@ -8,6 +8,7 @@ import 'channels.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
+import 'details.dart';
 import 'files.dart';
 import 'later.dart';
 import 'notes.dart';
@@ -894,6 +895,18 @@ Future<void> showPerson(
                 messagePerson(context, person.id);
               },
             ),
+            if (Core.read(context).me?.hasDetails ?? false)
+              SheetAction(
+                LucideIcons.idCard,
+                'Profile details',
+                onTap: () {
+                  Navigator.pop(sheet);
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(builder: (_) => DetailsScreen(person)),
+                  );
+                },
+              ),
             if (person.id != Core.read(context).me?.id) ...[
               SheetAction(
                 LucideIcons.stickyNote,

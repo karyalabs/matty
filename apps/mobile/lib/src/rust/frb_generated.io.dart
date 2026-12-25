@@ -6,9 +6,11 @@
 import 'api/account.dart';
 import 'api/actions.dart';
 import 'api/attachments.dart';
+import 'api/burn.dart';
 import 'api/choices.dart';
 import 'api/code.dart';
 import 'api/commands.dart';
+import 'api/details.dart';
 import 'api/groups.dart';
 import 'api/integrations.dart';
 import 'api/own_emoji.dart';
@@ -120,6 +122,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BrowserStart dco_decode_box_autoadd_browser_start(dynamic raw);
 
   @protected
+  Burn dco_decode_box_autoadd_burn(dynamic raw);
+
+  @protected
   ChannelAbout dco_decode_box_autoadd_channel_about(dynamic raw);
 
   @protected
@@ -165,6 +170,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HideUntil dco_decode_box_autoadd_hide_until(dynamic raw);
 
   @protected
+  int dco_decode_box_autoadd_i_32(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
@@ -175,6 +183,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Meeting dco_decode_box_autoadd_meeting(dynamic raw);
+
+  @protected
+  Moves dco_decode_box_autoadd_moves(dynamic raw);
 
   @protected
   MyNotifyChange dco_decode_box_autoadd_my_notify_change(dynamic raw);
@@ -249,6 +260,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BrowserStart dco_decode_browser_start(dynamic raw);
 
   @protected
+  Burn dco_decode_burn(dynamic raw);
+
+  @protected
   Card dco_decode_card(dynamic raw);
 
   @protected
@@ -310,6 +324,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Day dco_decode_day(dynamic raw);
+
+  @protected
+  Detail dco_decode_detail(dynamic raw);
+
+  @protected
+  DetailChange dco_decode_detail_change(dynamic raw);
+
+  @protected
+  DetailInput dco_decode_detail_input(dynamic raw);
 
   @protected
   Device dco_decode_device(dynamic raw);
@@ -459,6 +482,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CommandRow> dco_decode_list_command_row(dynamic raw);
 
   @protected
+  List<Detail> dco_decode_list_detail(dynamic raw);
+
+  @protected
+  List<DetailChange> dco_decode_list_detail_change(dynamic raw);
+
+  @protected
   List<Device> dco_decode_list_device(dynamic raw);
 
   @protected
@@ -507,6 +536,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OpenChannel> dco_decode_list_open_channel(dynamic raw);
 
   @protected
+  List<OwnDetail> dco_decode_list_own_detail(dynamic raw);
+
+  @protected
   List<OwnEmoji> dco_decode_list_own_emoji(dynamic raw);
 
   @protected
@@ -537,6 +569,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(String, List<String>)> dco_decode_list_record_string_list_string(
     dynamic raw,
   );
+
+  @protected
+  List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
 
   @protected
   List<Reply> dco_decode_list_reply(dynamic raw);
@@ -573,6 +608,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Mfa dco_decode_mfa(dynamic raw);
+
+  @protected
+  Moves dco_decode_moves(dynamic raw);
 
   @protected
   MyNotify dco_decode_my_notify(dynamic raw);
@@ -623,6 +661,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
+  Burn? dco_decode_opt_box_autoadd_burn(dynamic raw);
+
+  @protected
   ChannelRow? dco_decode_opt_box_autoadd_channel_row(dynamic raw);
 
   @protected
@@ -656,6 +697,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HideUntil? dco_decode_opt_box_autoadd_hide_until(dynamic raw);
 
   @protected
+  int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
+
+  @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
@@ -663,6 +707,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Meeting? dco_decode_opt_box_autoadd_meeting(dynamic raw);
+
+  @protected
+  Moves? dco_decode_opt_box_autoadd_moves(dynamic raw);
 
   @protected
   NameStyle? dco_decode_opt_box_autoadd_name_style(dynamic raw);
@@ -704,10 +751,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Webhook? dco_decode_opt_box_autoadd_webhook(dynamic raw);
 
   @protected
+  List<String>? dco_decode_opt_list_String(dynamic raw);
+
+  @protected
   List<CodePiece>? dco_decode_opt_list_code_piece(dynamic raw);
 
   @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  OwnDetail dco_decode_own_detail(dynamic raw);
 
   @protected
   OwnEmoji dco_decode_own_emoji(dynamic raw);
@@ -753,6 +806,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (String, List<String>) dco_decode_record_string_list_string(dynamic raw);
+
+  @protected
+  (String, String) dco_decode_record_string_string(dynamic raw);
 
   @protected
   Reply dco_decode_reply(dynamic raw);
@@ -943,6 +999,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Burn sse_decode_box_autoadd_burn(SseDeserializer deserializer);
+
+  @protected
   ChannelAbout sse_decode_box_autoadd_channel_about(
     SseDeserializer deserializer,
   );
@@ -992,6 +1051,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HideUntil sse_decode_box_autoadd_hide_until(SseDeserializer deserializer);
 
   @protected
+  int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
@@ -1002,6 +1064,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Meeting sse_decode_box_autoadd_meeting(SseDeserializer deserializer);
+
+  @protected
+  Moves sse_decode_box_autoadd_moves(SseDeserializer deserializer);
 
   @protected
   MyNotifyChange sse_decode_box_autoadd_my_notify_change(
@@ -1084,6 +1149,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BrowserStart sse_decode_browser_start(SseDeserializer deserializer);
 
   @protected
+  Burn sse_decode_burn(SseDeserializer deserializer);
+
+  @protected
   Card sse_decode_card(SseDeserializer deserializer);
 
   @protected
@@ -1145,6 +1213,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Day sse_decode_day(SseDeserializer deserializer);
+
+  @protected
+  Detail sse_decode_detail(SseDeserializer deserializer);
+
+  @protected
+  DetailChange sse_decode_detail_change(SseDeserializer deserializer);
+
+  @protected
+  DetailInput sse_decode_detail_input(SseDeserializer deserializer);
 
   @protected
   Device sse_decode_device(SseDeserializer deserializer);
@@ -1300,6 +1377,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CommandRow> sse_decode_list_command_row(SseDeserializer deserializer);
 
   @protected
+  List<Detail> sse_decode_list_detail(SseDeserializer deserializer);
+
+  @protected
+  List<DetailChange> sse_decode_list_detail_change(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<Device> sse_decode_list_device(SseDeserializer deserializer);
 
   @protected
@@ -1350,6 +1435,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OpenChannel> sse_decode_list_open_channel(SseDeserializer deserializer);
 
   @protected
+  List<OwnDetail> sse_decode_list_own_detail(SseDeserializer deserializer);
+
+  @protected
   List<OwnEmoji> sse_decode_list_own_emoji(SseDeserializer deserializer);
 
   @protected
@@ -1382,6 +1470,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<(String, List<String>)> sse_decode_list_record_string_list_string(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<(String, String)> sse_decode_list_record_string_string(
     SseDeserializer deserializer,
   );
 
@@ -1424,6 +1517,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Mfa sse_decode_mfa(SseDeserializer deserializer);
+
+  @protected
+  Moves sse_decode_moves(SseDeserializer deserializer);
 
   @protected
   MyNotify sse_decode_my_notify(SseDeserializer deserializer);
@@ -1484,6 +1580,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  Burn? sse_decode_opt_box_autoadd_burn(SseDeserializer deserializer);
+
+  @protected
   ChannelRow? sse_decode_opt_box_autoadd_channel_row(
     SseDeserializer deserializer,
   );
@@ -1527,6 +1626,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
@@ -1536,6 +1638,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Meeting? sse_decode_opt_box_autoadd_meeting(SseDeserializer deserializer);
+
+  @protected
+  Moves? sse_decode_opt_box_autoadd_moves(SseDeserializer deserializer);
 
   @protected
   NameStyle? sse_decode_opt_box_autoadd_name_style(
@@ -1587,10 +1692,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Webhook? sse_decode_opt_box_autoadd_webhook(SseDeserializer deserializer);
 
   @protected
+  List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
+
+  @protected
   List<CodePiece>? sse_decode_opt_list_code_piece(SseDeserializer deserializer);
 
   @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  OwnDetail sse_decode_own_detail(SseDeserializer deserializer);
 
   @protected
   OwnEmoji sse_decode_own_emoji(SseDeserializer deserializer);
@@ -1638,6 +1749,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (String, List<String>) sse_decode_record_string_list_string(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (String, String) sse_decode_record_string_string(
     SseDeserializer deserializer,
   );
 
@@ -1855,6 +1971,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_burn(Burn self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_channel_about(
     ChannelAbout self,
     SseSerializer serializer,
@@ -1930,6 +2049,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
     SseSerializer serializer,
@@ -1949,6 +2071,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_meeting(Meeting self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_moves(Moves self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_my_notify_change(
@@ -2062,6 +2187,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_browser_start(BrowserStart self, SseSerializer serializer);
 
   @protected
+  void sse_encode_burn(Burn self, SseSerializer serializer);
+
+  @protected
   void sse_encode_card(Card self, SseSerializer serializer);
 
   @protected
@@ -2126,6 +2254,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_day(Day self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_detail(Detail self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_detail_change(DetailChange self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_detail_input(DetailInput self, SseSerializer serializer);
 
   @protected
   void sse_encode_device(Device self, SseSerializer serializer);
@@ -2305,6 +2442,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_detail(List<Detail> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_detail_change(
+    List<DetailChange> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_device(List<Device> self, SseSerializer serializer);
 
   @protected
@@ -2383,6 +2529,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_own_detail(
+    List<OwnDetail> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_own_emoji(List<OwnEmoji> self, SseSerializer serializer);
 
   @protected
@@ -2424,6 +2576,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_record_string_list_string(
     List<(String, List<String>)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_record_string_string(
+    List<(String, String)> self,
     SseSerializer serializer,
   );
 
@@ -2477,6 +2635,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_mfa(Mfa self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_moves(Moves self, SseSerializer serializer);
 
   @protected
   void sse_encode_my_notify(MyNotify self, SseSerializer serializer);
@@ -2545,6 +2706,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_burn(Burn? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_channel_row(
     ChannelRow? self,
     SseSerializer serializer,
@@ -2608,6 +2772,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_i_64(
     PlatformInt64? self,
     SseSerializer serializer,
@@ -2624,6 +2791,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Meeting? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_opt_box_autoadd_moves(Moves? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_name_style(
@@ -2701,6 +2871,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_list_code_piece(
     List<CodePiece>? self,
     SseSerializer serializer,
@@ -2711,6 +2884,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Uint8List? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_own_detail(OwnDetail self, SseSerializer serializer);
 
   @protected
   void sse_encode_own_emoji(OwnEmoji self, SseSerializer serializer);
@@ -2763,6 +2939,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_record_string_list_string(
     (String, List<String>) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_string_string(
+    (String, String) self,
     SseSerializer serializer,
   );
 

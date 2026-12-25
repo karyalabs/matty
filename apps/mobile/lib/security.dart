@@ -19,7 +19,7 @@ class const SecurityScreen({super.key}) extends StatefulWidget {
   State<SecurityScreen> createState() => _SecurityScreenState();
 }
 
-class _SecurityScreenState extends State<SecurityScreen> with Waits {
+class _SecurityScreenState extends State<SecurityScreen> with Waits, ForAccount {
   @override
   void initState() {
     super.initState();
@@ -45,6 +45,18 @@ class _SecurityScreenState extends State<SecurityScreen> with Waits {
       action: 'Turn off',
     );
     if (sure) rust.setMfa(on_: false, code: '');
+  }
+
+  Future<void> _deactivate() async {
+    final sure = await confirm(
+      context,
+      title: 'Deactivate your account?',
+      text:
+          'You are signed out on every device, and this phone deletes what it has of the account. '
+          'Only a system admin can turn it back on.',
+      action: 'Deactivate',
+    );
+    if (sure && mounted && mayGo('Deactivate it again.')) Core.read(context).deactivate(account);
   }
 
   @override
@@ -139,6 +151,17 @@ class _SecurityScreenState extends State<SecurityScreen> with Waits {
                   ),
                 ),
               ),
+          if (core.me?.canDeactivate ?? false) ...[
+            const Divider(),
+            ListTile(
+              minLeadingWidth: 20,
+              leading: const Icon(LucideIcons.userX, size: 20),
+              title: const Text('Deactivate account'),
+              textColor: ColorScheme.of(context).error,
+              iconColor: ColorScheme.of(context).error,
+              onTap: _deactivate,
+            ),
+          ],
         ],
       ),
     );

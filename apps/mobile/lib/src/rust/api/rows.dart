@@ -5,6 +5,7 @@
 
 import '../frb_generated.dart';
 import 'commands.dart';
+import 'details.dart';
 import 'groups.dart';
 import 'integrations.dart';
 
@@ -16,7 +17,7 @@ import 'suggestions.dart';
 import 'teams.dart';
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Lets a script act as the user.
 class AccessToken {
@@ -488,6 +489,23 @@ class Bookmarks {
           canEdit == other.canEdit &&
           canDelete == other.canDelete &&
           canMove == other.canMove;
+}
+
+@freezed
+sealed class Burn with _$Burn {
+  const Burn._();
+
+  /// The user has yet to open it, and only sees that it is there.
+  const factory Burn.concealed() = Burn_Concealed;
+
+  /// They opened it.
+  const factory Burn.revealed({
+    /// When it goes, in milliseconds since 1970.
+    required PlatformInt64 expireAt,
+  }) = Burn_Revealed;
+
+  /// They wrote it.
+  const factory Burn.mine() = Burn_Mine;
 }
 
 /// A box an integration puts under a message.
@@ -1115,6 +1133,12 @@ sealed class CoreEvent with _$CoreEvent {
   /// The user's password is the new one.
   const factory CoreEvent.passwordChanged() = CoreEvent_PasswordChanged;
 
+  /// The user's account is deactivated, which ended their session.
+  const factory CoreEvent.deactivated() = CoreEvent_Deactivated;
+
+  /// The server did not deactivate it. `CoreEvent::Failed` says why.
+  const factory CoreEvent.notDeactivated() = CoreEvent_NotDeactivated;
+
   /// The key for an authenticator app, after `new_mfa_key`.
   const factory CoreEvent.mfaKey({
     /// The key, to type.
@@ -1584,6 +1608,19 @@ sealed class CoreEvent with _$CoreEvent {
     String? postId,
   }) = CoreEvent_DateFound;
 
+  /// The teams everyone in a group message is in, where it may become a
+  /// channel.
+  const factory CoreEvent.commonTeams({
+    /// The group message's id.
+    required String channelId,
+
+    /// Their ids and names.
+    required List<(String, String)> teams,
+  }) = CoreEvent_CommonTeams;
+
+  /// A message `move_message` took to another channel is there.
+  const factory CoreEvent.moved() = CoreEvent_Moved;
+
   /// The link `make_public_link` asked for.
   const factory CoreEvent.publicLink({
     /// The file's id.
@@ -1592,6 +1629,21 @@ sealed class CoreEvent with _$CoreEvent {
     /// Its link, which works without signing in.
     required String link,
   }) = CoreEvent_PublicLink;
+
+  /// What an admin added to someone's profile.
+  const factory CoreEvent.details({
+    /// Whose it is.
+    required String userId,
+
+    /// What it says, in the admin's order.
+    required List<Detail> rows,
+  }) = CoreEvent_Details;
+
+  /// What an admin added to the user's own profile.
+  const factory CoreEvent.ownDetails({
+    /// All of it, in the admin's order.
+    required List<OwnDetail> rows,
+  }) = CoreEvent_OwnDetails;
 
   /// The server's terms of service, which the user has to accept before
   /// going on, or nothing once they did.
@@ -2242,6 +2294,12 @@ class Me {
   /// The server makes links to files that work without signing in.
   final bool hasPublicLinks;
 
+  /// The server lets people deactivate their own account.
+  final bool canDeactivate;
+
+  /// Profiles have details an admin added.
+  final bool hasDetails;
+
   /// The server lets apps act for the people who allow it.
   final bool hasApps;
 
@@ -2304,6 +2362,8 @@ class Me {
     required this.mfa,
     required this.hasTokens,
     required this.hasPublicLinks,
+    required this.canDeactivate,
+    required this.hasDetails,
     required this.hasApps,
     required this.notify,
     required this.display,
@@ -2336,6 +2396,8 @@ class Me {
       mfa.hashCode ^
       hasTokens.hashCode ^
       hasPublicLinks.hashCode ^
+      canDeactivate.hashCode ^
+      hasDetails.hashCode ^
       hasApps.hashCode ^
       notify.hashCode ^
       display.hashCode ^
@@ -2368,6 +2430,8 @@ class Me {
           mfa == other.mfa &&
           hasTokens == other.hasTokens &&
           hasPublicLinks == other.hasPublicLinks &&
+          canDeactivate == other.canDeactivate &&
+          hasDetails == other.hasDetails &&
           hasApps == other.hasApps &&
           notify == other.notify &&
           display == other.display &&
@@ -2425,6 +2489,15 @@ enum Mfa {
 
   static Future<Mfa> default_() =>
       RustLib.instance.api.crateApiRowsMfaDefault();
+}
+
+/// What goes to another channel with a message.
+enum Moves {
+  /// Its whole thread, which the server moves.
+  thread,
+
+  /// The message alone: it is sent there and then deleted here.
+  message,
 }
 
 /// What notifies the user, everywhere but where a channel says otherwise.
@@ -2740,6 +2813,9 @@ class PostRow {
   /// Message id.
   final String id;
 
+  /// The channel it is in.
+  final String channelId;
+
   /// The first message of the thread it replies in, or empty.
   final String rootId;
 
@@ -2767,6 +2843,9 @@ class PostRow {
 
   /// The label its author gave it.
   final Priority? priority;
+
+  /// It is deleted some time after it is read.
+  final Burn? burn;
 
   /// Its author asked for acknowledgements.
   final Acknowledgements? acks;
@@ -2796,6 +2875,9 @@ class PostRow {
   /// Why it could not be sent. It stays on the phone until the user tries
   /// again or deletes it.
   final String? failed;
+
+  /// What the user may take to another channel, if anything.
+  final Moves? moves;
 
   /// The user may still change its text.
   final bool canEdit;
@@ -2873,6 +2955,7 @@ class PostRow {
 
   const PostRow({
     required this.id,
+    required this.channelId,
     required this.rootId,
     this.replyTo,
     required this.userId,
@@ -2882,6 +2965,7 @@ class PostRow {
     required this.autoReply,
     this.aiGenerated,
     this.priority,
+    this.burn,
     this.acks,
     required this.mine,
     required this.createdAt,
@@ -2891,6 +2975,7 @@ class PostRow {
     required this.hasVersions,
     required this.sending,
     this.failed,
+    this.moves,
     required this.canEdit,
     required this.canDelete,
     required this.canReact,
@@ -2920,6 +3005,7 @@ class PostRow {
   @override
   int get hashCode =>
       id.hashCode ^
+      channelId.hashCode ^
       rootId.hashCode ^
       replyTo.hashCode ^
       userId.hashCode ^
@@ -2929,6 +3015,7 @@ class PostRow {
       autoReply.hashCode ^
       aiGenerated.hashCode ^
       priority.hashCode ^
+      burn.hashCode ^
       acks.hashCode ^
       mine.hashCode ^
       createdAt.hashCode ^
@@ -2938,6 +3025,7 @@ class PostRow {
       hasVersions.hashCode ^
       sending.hashCode ^
       failed.hashCode ^
+      moves.hashCode ^
       canEdit.hashCode ^
       canDelete.hashCode ^
       canReact.hashCode ^
@@ -2969,6 +3057,7 @@ class PostRow {
       other is PostRow &&
           runtimeType == other.runtimeType &&
           id == other.id &&
+          channelId == other.channelId &&
           rootId == other.rootId &&
           replyTo == other.replyTo &&
           userId == other.userId &&
@@ -2978,6 +3067,7 @@ class PostRow {
           autoReply == other.autoReply &&
           aiGenerated == other.aiGenerated &&
           priority == other.priority &&
+          burn == other.burn &&
           acks == other.acks &&
           mine == other.mine &&
           createdAt == other.createdAt &&
@@ -2987,6 +3077,7 @@ class PostRow {
           hasVersions == other.hasVersions &&
           sending == other.sending &&
           failed == other.failed &&
+          moves == other.moves &&
           canEdit == other.canEdit &&
           canDelete == other.canDelete &&
           canReact == other.canReact &&
