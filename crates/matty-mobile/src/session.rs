@@ -586,7 +586,7 @@ impl Session {
             ..ProfilePatch::default()
         };
         self.change_me(Request::UpdateProfile { patch }, |state| {
-            state.me.name = state.names.of(&User {
+            state.me.name = own_name(&User {
                 username: state.me.username.clone(),
                 first_name: profile.first_name.clone(),
                 last_name: profile.last_name.clone(),
@@ -1263,13 +1263,13 @@ impl State {
                     }
                     self.names.account =
                         Some(display("name_format").and_then(NameFormat::from_server));
-                    names |= self.settle_names();
+                    names |= self.names.settle();
                 }
                 ChangeSet::Config(server) => {
                     let format = server.teammate_name_display.as_deref();
                     self.names.server = format.and_then(NameFormat::from_server);
                     self.names.locked = server.teammate_name_display_locked;
-                    names |= self.settle_names();
+                    names |= self.names.settle();
                     self.me.has_statuses = server.custom_statuses;
                     self.me.longest_message =
                         i32::try_from(server.max_post_size).unwrap_or(i32::MAX);
@@ -2125,15 +2125,6 @@ impl State {
         self.presence.get(user_id).copied().or_else(made_up)
     }
 
-    /// Has names follow the settings. Whether they now read differently.
-    fn settle_names(&mut self) -> bool {
-        let changed = self.names.settle();
-        if changed && let Some(me) = self.users.get(&self.me.id) {
-            self.me.name = self.names.of(me);
-        }
-        changed
-    }
-
     /// Takes what the server says about the user.
     fn know_me(&mut self, user: &User) {
         self.is_admin = user.roles.split(' ').any(|role| role == "system_admin");
@@ -2146,7 +2137,7 @@ impl State {
         self.me = Me {
             id: user.id.clone(),
             username: user.username.clone(),
-            name: self.names.of(user),
+            name: own_name(user),
             profile: Profile {
                 first_name: user.first_name.clone(),
                 last_name: user.last_name.clone(),
@@ -2994,6 +2985,12 @@ struct Names {
     /// Where the phone keeps the format, so that names do not change a moment
     /// after the app opens.
     kept: Option<PathBuf>,
+}
+
+/// How the user's own name reads next to their username, whatever they chose
+/// for everyone's.
+fn own_name(user: &User) -> String {
+    display_name_as(user, NameFormat::default())
 }
 
 impl Names {

@@ -939,6 +939,7 @@ void main() {
   testWidgets('names read as the account or the server has it', (tester) async {
     await begin(tester);
     server
+      ..nicknames['ada'] = 'Ace'
       ..nicknames['bea'] = 'Bumble'
       ..namesHere = 'full_name'
       ..say('bea', 'design', 'Hello, it took ~12 minutes.');
@@ -947,6 +948,7 @@ void main() {
     await waitFor(tester, () => shows('Design') && core.loaded);
     await tester.tap(find.text('Design'));
     await waitFor(tester, () => shows('Bea Ortiz'));
+    expect(core.me!.name, 'Ace');
 
     // They read the same from the start the next time.
     core.dispose();
