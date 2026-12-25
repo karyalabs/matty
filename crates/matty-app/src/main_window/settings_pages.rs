@@ -128,6 +128,14 @@ impl Section {
         Self::Advanced,
     ];
 
+    /// The sections this build lists. Links is left out of one that takes
+    /// no links from other apps: there is nothing to choose on it (#2458).
+    pub(crate) fn shown() -> impl Iterator<Item = Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|section| *section != Self::Links || crate::browser::matty_takes_web_links())
+    }
+
     pub(crate) fn label(self) -> SharedString {
         match self {
             Self::General => t!("prefs-section-general"),
@@ -207,7 +215,7 @@ pub(crate) fn section_list(
     let mut list = Sidebar::new("preferences.sections", t!("prefs-sections"))
         .roving_focus(true)
         .surface(true);
-    for section in Section::ALL {
+    for section in Section::shown() {
         let on_select = on_select.clone();
         let current = section == selected && !dimmed;
         let color = if current {
@@ -1527,7 +1535,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Vec<(Section, Group)> {
         let mut found = Vec::new();
-        for section in Section::ALL {
+        for section in Section::shown() {
             let whole = section.label().to_lowercase().contains(query);
             for mut group in self.settings_groups(section, selects, window, cx) {
                 // A card that matches shows whole, with what is under it,
@@ -1557,7 +1565,7 @@ impl MainWindow {
     ) -> (usize, usize, Vec<String>) {
         let selects = &mut PageSelects::default();
         let (mut rows, mut folded, mut unfound) = (0, 0, Vec::new());
-        for section in Section::ALL {
+        for section in Section::shown() {
             let titles: Vec<(SharedString, SharedString, bool)> = self
                 .settings_groups(section, selects, window, cx)
                 .into_iter()
@@ -2421,6 +2429,9 @@ impl MainWindow {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Group> {
+        #[cfg(not(target_os = "macos"))]
+        let (groups, _) = (Vec::new(), cx);
+        #[cfg(target_os = "macos")]
         let mut groups = Vec::new();
         #[cfg(target_os = "macos")]
         let chosen_before = settings::get(cx).links.browser.clone();
@@ -5770,6 +5781,7 @@ fn contrast_warning(failing: &[crate::contrast::Pair], theme: &UiTheme) -> Div {
 /// What the Links page says about links from other apps, from what is
 /// known (#2458): one line for each state, and the way to System Settings
 /// only where choosing Matty there changes something.
+#[cfg(any(test, target_os = "macos"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum LinksState {
     /// This build does not take links from other apps.
@@ -5780,6 +5792,7 @@ pub(super) enum LinksState {
     Other { browser: Option<String> },
 }
 
+#[cfg(any(test, target_os = "macos"))]
 fn links_state(takes: bool, matty_default: bool, default: Option<String>) -> LinksState {
     if !takes {
         LinksState::Cannot
@@ -6315,9 +6328,6 @@ mod tests {
         };
         // Tab lands on the selected row; Down moves on and Enter opens it.
         assert_eq!(press("tab down enter"), Section::Appearance);
-        #[cfg(target_os = "macos")]
-        assert_eq!(press("down down enter"), Section::Links);
-        #[cfg(not(target_os = "macos"))]
         assert_eq!(press("down down enter"), Section::Notifications);
         // Up from the first row wraps to the last.
         assert_eq!(press("home up enter"), Section::Advanced);

@@ -197,3 +197,45 @@ fn a_cards_link_opens_a_post_here_and_a_website_in_the_browser(cx: &mut gpui_kit
         "a website asks sync nothing: the browser opens it"
     );
 }
+
+/// The people a group-message link named belong to that link alone: a
+/// link clicked before the server answers does not message them when its
+/// own channel is not found.
+#[gpui_kit::test]
+fn a_later_link_forgets_an_earlier_group_message(cx: &mut gpui_kit::TestAppContext) {
+    let (view, _sender, cx) = super::switch_tests::launch(cx);
+    let person = |id: &str, username: &str| User {
+        id: id.into(),
+        username: username.into(),
+        ..User::default()
+    };
+    let people = ChangeSet::Users(Arc::from(vec![
+        person("u-ana", "ana"),
+        person("u-ben", "ben"),
+    ]));
+    view.update_in(cx, |this, window, cx| {
+        this.apply(&people, window, cx);
+        this.open_deep_link("http://localhost/t1/messages/ana__ben", window, cx);
+        this.open_deep_link("http://localhost/t1/channels/gone", window, cx);
+        let gone = LinkQuery::Channel {
+            team_id: "t1".into(),
+            name: "gone".into(),
+        };
+        this.link_resolved(gone, None, window, cx);
+    });
+    assert!(group_messages(&sent(&view, cx)).is_empty());
+}
+
+/// A profile field's link to a page of this server that Matty does not
+/// show opens in the browser, as the same link in a message does.
+#[gpui_kit::test]
+fn a_profile_link_matty_cannot_show_opens_in_the_browser(cx: &mut gpui_kit::TestAppContext) {
+    let (_view, _sender, cx) = super::switch_tests::launch(cx);
+    let page = "http://localhost/t1/boards";
+    cx.update(|_, cx| {
+        let open = cx.global::<crate::profile::OpenLink>().0.clone();
+        open.expect("signed in")(page.into(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.opened_url().as_deref(), Some(page));
+}

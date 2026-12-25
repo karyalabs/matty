@@ -166,6 +166,14 @@ pub fn installed() -> &'static [Browser] {
 #[inline]
 pub fn refresh() {}
 
+/// Only macOS hands Matty web addresses, so nothing here names a browser.
+#[cfg(not(target_os = "macos"))]
+mod platform {
+    pub(super) fn open_in(_: &super::Browser, _: &str) -> bool {
+        false
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use super::Browser;

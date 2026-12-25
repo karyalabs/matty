@@ -6297,20 +6297,34 @@ fn move_writes(
     Ok(writes)
 }
 
-/// The writes that put `channel` in its team's Favorites, or take it out.
-/// In: first in Favorites and out of the folder it sat in. Out: Favorites
-/// is written without it, and it goes to the end of the category its kind
-/// lives in only when no other category holds it, so one a folder holds
-/// as well, as favoriting used to leave it, stays there (#2463).
+/// The writes that put `channel` in Favorites, or take it out, in each
+/// team that lists it: one for a channel, every one for a direct or group
+/// message, which shows under them all.
 fn favorite_writes(
     tx: &Db,
     me: Option<&str>,
     channel: &Channel,
     favorite: bool,
 ) -> Result<Vec<Write>, StoreError> {
-    let Some(team_id) = team_of(tx, channel)? else {
-        return Ok(Vec::new());
-    };
+    let mut writes = Vec::new();
+    for team_id in teams_of(tx, channel)? {
+        writes.extend(team_favorite_writes(tx, me, &team_id, channel, favorite)?);
+    }
+    Ok(writes)
+}
+
+/// [`favorite_writes`] for one team.
+/// In: first in Favorites and out of the folder it sat in. Out: Favorites
+/// is written without it, and it goes to the end of the category its kind
+/// lives in only when no other category holds it, so one a folder holds
+/// as well, as favoriting used to leave it, stays there (#2463).
+fn team_favorite_writes(
+    tx: &Db,
+    me: Option<&str>,
+    team_id: &str,
+    channel: &Channel,
+    favorite: bool,
+) -> Result<Vec<Write>, StoreError> {
     let home_kind = if matches!(channel.kind.as_str(), "D" | "G") {
         "direct_messages"
     } else {
@@ -6319,7 +6333,7 @@ fn favorite_writes(
     let mut favorites = None;
     let mut home = None;
     let mut others = Vec::new();
-    for id in sidebar::category_order(tx, &team_id)? {
+    for id in sidebar::category_order(tx, team_id)? {
         let Some(category) = sidebar::category(tx, &id)? else {
             continue;
         };
@@ -6359,16 +6373,19 @@ fn favorite_writes(
     Ok(writes)
 }
 
-/// The team whose categories hold `channel`: its own, or for a direct or
-/// group message, which has none, the team of the first category that
-/// lists it.
-fn team_of(tx: &Db, channel: &Channel) -> Result<Option<String>, StoreError> {
+/// The teams whose categories hold `channel`: its own, or for a direct or
+/// group message, which has none, each team with a category that lists it.
+fn teams_of(tx: &Db, channel: &Channel) -> Result<Vec<String>, StoreError> {
     if !channel.team_id.is_empty() {
-        return Ok(Some(channel.team_id.clone()));
+        return Ok(vec![channel.team_id.clone()]);
     }
-    Ok(sidebar::categories_with_channel(tx, &channel.id)?
-        .first()
-        .map(|category| category.team_id.clone()))
+    let mut teams = Vec::new();
+    for category in sidebar::categories_with_channel(tx, &channel.id)? {
+        if !teams.contains(&category.team_id) {
+            teams.push(category.team_id);
+        }
+    }
+    Ok(teams)
 }
 
 /// Saves `category` back to the server as the user's (`me`).
@@ -7522,6 +7539,47 @@ mod tests {
             [
                 ("fav".to_owned(), vec!["d1".to_owned()]),
                 ("dms".to_owned(), vec![]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_direct_message_is_favorited_in_every_team() {
+        let store = Store::open_in_memory().unwrap();
+        let tx = store.conn();
+        let channel = Channel {
+            id: "d1".into(),
+            kind: "D".into(),
+            ..Channel::default()
+        };
+        sidebar::upsert_channels(tx, std::slice::from_ref(&channel)).unwrap();
+        for team in ["t1", "t2"] {
+            for (order, kind) in ["favorites", "direct_messages"].into_iter().enumerate() {
+                let category = SidebarCategory {
+                    id: format!("{kind}-{team}"),
+                    team_id: team.into(),
+                    kind: kind.into(),
+                    channel_ids: (kind == "direct_messages")
+                        .then(|| "d1".to_owned())
+                        .into_iter()
+                        .collect(),
+                    ..SidebarCategory::default()
+                };
+                sidebar::upsert_category(tx, team, &category, order as i64).unwrap();
+            }
+        }
+        let writes = favorite_writes(tx, Some("me"), &channel, true).unwrap();
+        let mut carried = carried(&writes);
+        carried.sort();
+        let with = |id: &str| (id.to_owned(), vec!["d1".to_owned()]);
+        let without = |id: &str| (id.to_owned(), vec![]);
+        assert_eq!(
+            carried,
+            [
+                without("direct_messages-t1"),
+                without("direct_messages-t2"),
+                with("favorites-t1"),
+                with("favorites-t2"),
             ]
         );
     }

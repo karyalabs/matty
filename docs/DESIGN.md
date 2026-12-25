@@ -263,8 +263,8 @@ owns its server: it writes `packaging/macos/entitlements.plist` from the
 which needs a Developer ID (`MATTY_SIGN_IDENTITY`); the host serves
 `packaging/macos/apple-app-site-association.json`, with `<TEAMID>` and
 `<BUNDLE_ID>` replaced, at `/.well-known/`. The router mode above needs
-none of that. Settings → Links reads like the other pages (`Group`,
-`Row`, this computer only).
+none of that. Settings → Links is listed only in a build that takes web
+links, and reads like the other pages (`Group`, `Row`, this computer only).
 
 ## 3. Type
 

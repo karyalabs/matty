@@ -199,6 +199,14 @@ fn server_target(url: &str, server: &str, teams: Option<&[&str]>) -> Option<Link
                 }),
                 "messages" => match value.strip_prefix('@') {
                     Some(user) => username(user).then(|| LinkTarget::User(user.to_owned())),
+                    // The name the server gives a group message, a hash of
+                    // its people: what the web app's own address holds.
+                    None if value.len() == 40 && value.chars().all(|c| c.is_ascii_hexdigit()) => {
+                        Some(LinkTarget::Channel {
+                            team: Some((*team).to_owned()),
+                            name: (*value).to_owned(),
+                        })
+                    }
                     None => group(value),
                 },
                 _ => None,
@@ -511,6 +519,7 @@ mod tests {
     }
     #[test]
     fn every_web_app_shape() {
+        let hash = "0a4d55a8d778e5022fab701977c5d840bbc486d0";
         let post = "8xk4f1qjtbyzjm7ffwz3ipk3ya";
         let permalink = |post: &str| LinkTarget::Permalink {
             post_id: post.into(),
@@ -541,6 +550,14 @@ mod tests {
             (
                 format!("{SERVER}/matty/messages/ana__ben"),
                 group(&["ana", "ben"]),
+            ),
+            // A group message as the web app's own address names it.
+            (
+                format!("{SERVER}/matty/messages/{hash}"),
+                LinkTarget::Channel {
+                    team: Some("matty".into()),
+                    name: hash.into(),
+                },
             ),
             (
                 format!("{SERVER}/matty/messages/ana__ben__cy.dot"),

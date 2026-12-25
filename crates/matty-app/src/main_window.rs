@@ -909,8 +909,10 @@ impl MainWindow {
                 // Back from System Settings or the Finder, the Links page
                 // reads the default browser and the installed ones again
                 // (#2458).
-                crate::browser::refresh();
-                cx.notify();
+                if crate::browser::matty_takes_web_links() {
+                    crate::browser::refresh();
+                    cx.notify();
+                }
             }
         })
         .detach();
@@ -2200,7 +2202,7 @@ impl MainWindow {
                         .update(cx, |_, window, cx| {
                             window.activate_window();
                             link_view
-                                .update(cx, |this, cx| this.open_deep_link(&link, window, cx))
+                                .update(cx, |this, cx| this.open_link(link, window, cx))
                                 .ok();
                         })
                         .ok();
@@ -3214,7 +3216,7 @@ impl MainWindow {
         }
         let mut commands = self.account.read(cx).commands().to_vec();
         commands.extend_from_slice(self.teams_model.read(cx).commands());
-        commands.extend(settings_pages::Section::ALL.map(|section| {
+        commands.extend(settings_pages::Section::shown().map(|section| {
             let label = t!("palette-settings-page", page = section.label().to_string());
             Self::command(cx, section.id(), label, move |this, window, cx| {
                 this.open_settings(section, window, cx)
@@ -9409,9 +9411,9 @@ impl MainWindow {
         }
         // The server's channel of that name; a new group message with
         // those people follows when there is none.
-        self.group_link = Some(users.to_vec());
         let query = matty_sync::LinkQuery::Channel { team_id, name };
         self.resolve_link(query, None, window, cx);
+        self.group_link = Some(users.to_vec());
         LinkOutcome::Here
     }
 
@@ -9576,6 +9578,8 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // An earlier group-message link's people are not this link's.
+        self.group_link = None;
         if let Some(live) = &self.live {
             self.link_asked = Some((query.clone(), post));
             live.send(Command::ResolveLink { query });
