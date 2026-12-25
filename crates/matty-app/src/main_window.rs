@@ -386,6 +386,8 @@ type SaveField = fn(&mut MainWindow, &mut Window, &mut Context<MainWindow>);
 mod app_badge;
 mod background;
 pub(crate) use background::start_early;
+#[cfg(test)]
+mod dialog_focus_tests;
 mod drafts;
 mod font_menus;
 mod host;
@@ -906,8 +908,14 @@ impl MainWindow {
         // nothing focused, and then no MainWindow shortcut (Cmd+, and the
         // rest) reaches the window until a click on a field. The window
         // takes focus back instead, as Zed's workspace does.
+        // In a dialog, whatever is left around it takes it, so Escape and Tab
+        // still reach the dialog: a button may go with its row, removed or
+        // scrolled out of sight.
         cx.on_focus_lost(window, |this: &mut Self, window, cx| {
-            crate::dialog_layer::focus_lost(&this.focus, window, cx);
+            let around = window.focus_lost_restore_target(cx);
+            let around = around.filter(|_| this.dialog_open(cx));
+            let target = around.unwrap_or_else(|| this.focus.clone());
+            crate::dialog_layer::focus_lost(&target, window, cx);
         })
         .detach();
         #[cfg(target_family = "wasm")]
