@@ -615,7 +615,7 @@ fn dragged_text_redraws_only_the_box_it_is_over(cx: &mut TestAppContext) {
 /// Scrolling the messages leaves the header and the composer as they were.
 #[gpui_kit::test]
 fn scrolling_leaves_the_header_and_composer_alone(cx: &mut TestAppContext) {
-    let mut scene = Scene::new(cx);
+    let scene = Scene::new(cx);
     scene.cx.update(|window, _| window.activate_window());
     // The transcript, what is over it and what is under it.
     let drew = |cx: &mut VisualTestContext| {
