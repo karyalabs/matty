@@ -1154,7 +1154,7 @@ impl PopOutView {
             },
         };
         let (server, target) = (self.server.clone(), self.target.clone());
-        settings::change(cx, |settings| {
+        settings::note(cx, |settings| {
             match settings
                 .popouts
                 .iter_mut()

@@ -1,0 +1,146 @@
+diff --git a/crates/gpui/src/app/test_context.rs b/crates/gpui/src/app/test_context.rs
+index 2a48c82887d932ea6517152502a32b46ee8f391a..eccec251349cf71a2c858bd7f8968f7f61284fed 100644
+--- a/crates/gpui/src/app/test_context.rs
++++ b/crates/gpui/src/app/test_context.rs
+@@ -1046,6 +1046,11 @@ impl VisualTestContext {
+         self.simulate_window_resize(self.window, size)
+     }
+ 
++    /// Simulates the user moving the window to `origin` on the screen.
++    pub fn simulate_move(&self, origin: Point<Pixels>) {
++        self.test_window(self.window).simulate_move(origin);
++    }
++
+     /// Simulates a change in whether the platform is presenting this window.
+     pub fn simulate_visibility_change(&self, visibility: WindowVisibility) {
+         self.simulate_window_visibility_change(self.window, visibility);
+diff --git a/crates/gpui/src/platform/test/window.rs b/crates/gpui/src/platform/test/window.rs
+index 1c03d3bfb39763a8efa590248600951501c1a3db..49a93c1705aa188a333073707fe2cb9ed939a6c5 100644
+--- a/crates/gpui/src/platform/test/window.rs
++++ b/crates/gpui/src/platform/test/window.rs
+@@ -283,6 +283,24 @@ impl TestWindow {
+         self.0.lock().resize_callback = Some(callback);
+     }
+ 
++    /// Simulates the user moving the window to `origin` on the screen.
++    pub fn simulate_move(&mut self, origin: Point<Pixels>) {
++        let mut lock = self.0.lock();
++        lock.bounds.origin = origin;
++        let Some(mut callback) = lock.moved_callback.take() else {
++            return;
++        };
++        drop(lock);
++        callback();
++        self.0.lock().moved_callback = Some(callback);
++    }
++
++    /// Changes the scale of the display without telling the window.
++    #[cfg(test)]
++    pub(crate) fn set_scale_factor_quietly(&self, scale_factor: f32) {
++        self.0.lock().scale_factor = scale_factor;
++    }
++
+     /// Simulates a display scale change through the resize callback, preserving logical bounds.
+     pub fn simulate_scale_factor_change(&mut self, scale_factor: f32) {
+         let size = {
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index d35d1de41233bc11d44c1af5db62a3b266e6ba73..66f306ad520d6aa62eed00a91128b65c30754dfd 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -2743,7 +2743,7 @@ impl Window {
+             let mut cx = cx.to_async();
+             move || {
+                 handle
+-                    .update(&mut cx, |_, window, cx| window.bounds_changed(cx))
++                    .update(&mut cx, |_, window, cx| window.moved(cx))
+                     .with_context(|| format!("handling move for window {:?}", handle.window_id()))
+                     .log_err();
+             }
+@@ -3959,6 +3959,21 @@ impl Window {
+         })
+     }
+ 
++    /// The window is somewhere else on the screen. Nothing in it is laid out
++    /// from that, so the frame stands unless its size or scale changed too.
++    fn moved(&mut self, cx: &mut App) {
++        if self.scale_factor != self.platform_window.scale_factor()
++            || self.viewport_size != self.platform_window.content_size()
++        {
++            return self.bounds_changed(cx);
++        }
++        cx.sync_window_update_display(self);
++        self.mouse_position = self.platform_window.mouse_position();
++        self.bounds_observers
++            .clone()
++            .retain(|callback| callback(self, cx));
++    }
++
+     /// Notify the window that its bounds have changed.
+     ///
+     /// This updates internal state like `viewport_size` and `scale_factor` from
+@@ -9954,6 +9969,52 @@ mod tests {
+         prelude::FluentBuilder as _, px, size,
+     };
+ 
++    #[gpui::test]
++    fn moving_the_window_keeps_its_frame(cx: &mut TestAppContext) {
++        struct Moved {
++            draws: Rc<Cell<usize>>,
++            seen: Rc<RefCell<Vec<Point<Pixels>>>>,
++            _bounds: crate::Subscription,
++        }
++        impl Render for Moved {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                self.draws.set(self.draws.get() + 1);
++                div().size_full()
++            }
++        }
++        let (draws, seen) = (Rc::<Cell<usize>>::default(), Rc::default());
++        let (_, cx) = cx.add_window_view(|window, cx| Moved {
++            draws: draws.clone(),
++            seen: Rc::clone(&seen),
++            _bounds: cx.observe_window_bounds(window, |this: &mut Moved, window, _| {
++                this.seen.borrow_mut().push(window.bounds().origin);
++            }),
++        });
++        cx.run_until_parked();
++        let before = draws.get();
++        seen.borrow_mut().clear();
++
++        let places = [point(px(10.), px(20.)), point(px(300.), px(40.))];
++        for place in places {
++            cx.simulate_move(place);
++            cx.run_until_parked();
++        }
++        assert_eq!(*seen.borrow(), places, "observers hear of each step");
++        assert_eq!(draws.get(), before);
++
++        cx.simulate_resize(size(px(500.), px(400.)));
++        cx.run_until_parked();
++        assert_eq!(draws.get(), before + 1);
++
++        // A platform may report a new size or scale with the move only.
++        let handle = crate::VisualContext::window_handle(cx);
++        cx.test_window(handle).set_scale_factor_quietly(3.);
++        cx.simulate_move(point(px(900.), px(0.)));
++        cx.run_until_parked();
++        assert_eq!(draws.get(), before + 2);
++        assert_eq!(cx.update(|window, _| window.scale_factor()), 3.);
++    }
++
+     #[gpui::test]
+     async fn test_focus_handle_release(cx: &mut TestAppContext) {
+         let (handle, survivor) = cx.update(|cx| (cx.focus_handle(), cx.focus_handle()));
+diff --git a/crates/gpui_platform_linux/src/linux/x11/window.rs b/crates/gpui_platform_linux/src/linux/x11/window.rs
+index c544641047716d2292fd7ecd2e3606dff0263af7..e08fd6b28aaba9b669fd2e76ec7e611ec9afbc3a 100644
+--- a/crates/gpui_platform_linux/src/linux/x11/window.rs
++++ b/crates/gpui_platform_linux/src/linux/x11/window.rs
+@@ -1357,7 +1357,7 @@ impl X11WindowStatePtr {
+         };
+ 
+         let mut callbacks = self.callbacks.borrow_mut();
+-        if let Some(ref mut fun) = callbacks.resize {
++        if is_resize && let Some(ref mut fun) = callbacks.resize {
+             fun(content_size, scale_factor)
+         }
+ 

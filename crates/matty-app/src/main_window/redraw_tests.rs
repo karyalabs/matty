@@ -887,3 +887,20 @@ fn a_long_sidebar_builds_the_rows_in_view(cx: &mut TestAppContext) {
     let [_, sidebar, rows, ..] = crate::perf::take_drawn();
     assert!(sidebar > 0 && rows >= sidebar * (CHANNELS - 100), "{rows}");
 }
+
+/// Each step of a drag is only written down for the next launch.
+#[gpui_kit::test]
+fn moving_the_window_draws_nothing(cx: &mut TestAppContext) {
+    let mut scene = Scene::new(cx);
+    scene.settle();
+    for step in 1..=5 {
+        scene.cx.simulate_move(point(px(step as f32 * 10.), px(7.)));
+        scene.cx.run_until_parked();
+    }
+    assert_eq!(crate::perf::take_drawn(), [0; 12]);
+    let saved = scene.cx.update(|_, cx| {
+        let settings = crate::settings::SettingsStore::global(cx);
+        settings.read(cx).get().window
+    });
+    assert_eq!(saved.map(|saved| (saved.x, saved.y)), Some((50., 7.)));
+}
