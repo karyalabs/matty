@@ -2027,6 +2027,44 @@ impl MainWindow {
         }
     }
 
+    /// Adds what the urgent-words field holds, split at commas (#2047).
+    pub(super) fn add_urgent_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.urgent_words.read(cx).value().to_string();
+        if typed.trim().is_empty() {
+            return;
+        }
+        settings::change(cx, |s| settings::add_words(&mut s.urgent_words, &typed));
+        self.urgent_words.set_text("", window, cx);
+        cx.notify();
+    }
+
+    /// Urgent words (#2047): direct messages and mentions with one get
+    /// through Do not disturb and quiet hours.
+    fn urgent_words_row(&self, cx: &mut Context<Self>) -> Row {
+        let theme = UiTheme::read(cx).clone();
+        let label = t!("prefs-urgent-words");
+        let view = cx.entity().downgrade();
+        let words = settings::get(cx).urgent_words.clone();
+        let changed = !words.is_empty();
+        Row::new("preferences.urgent-words", label.clone())
+            .description(t!("prefs-urgent-words-detail"))
+            .stacked()
+            .control(keyword_editor(
+                "preferences.urgent-words",
+                label,
+                &self.urgent_words,
+                words,
+                move |word, cx| {
+                    settings::change(cx, |s| s.urgent_words.retain(|kept| kept != word));
+                    view.update(cx, |_, cx| cx.notify()).ok();
+                },
+                &theme,
+            ))
+            .also(t!("prefs-dnd-reply-group"))
+            .local()
+            .rare(changed)
+    }
+
     /// Quiet hours (#1486): this computer's notification schedule.
     fn quiet_hours_rows(
         &mut self,
@@ -3488,6 +3526,7 @@ impl MainWindow {
         )
         .also(t!("prefs-dnd-reply-group"))
         .fold();
+        let urgent_words = self.urgent_words_row(cx);
         let Some(props) = self.notify_props.clone() else {
             let offline = Group::new("preferences.desktop", t!("prefs-what-notifies"))
                 .rows(self.browser_permission_row(cx))
@@ -3498,6 +3537,7 @@ impl MainWindow {
             let quiet = Group::new("preferences.quiet-time", t!("prefs-quiet-time"))
                 .note(t!("prefs-this-computer"))
                 .row(dnd)
+                .row(urgent_words)
                 .row(dnd_reply);
             return vec![offline, quiet];
         };
@@ -3811,6 +3851,7 @@ impl MainWindow {
             .note(t!("prefs-this-computer"))
             .row(dnd)
             .rows(self.quiet_hours_rows(selects, window, cx))
+            .row(urgent_words)
             .row(dnd_reply);
         if features.automatic_replies {
             let active = on("auto_responder_active", false);
@@ -4459,6 +4500,7 @@ pub(super) fn reset_all_local(settings: &mut Settings) {
         status_presets: kept.status_presets,
         dictionary: kept.dictionary,
         hidden_posts: kept.hidden_posts,
+        urgent_words: kept.urgent_words,
         usage_count: kept.usage_count,
         usage: kept.usage,
         unknown: kept.unknown,
@@ -5623,6 +5665,7 @@ mod tests {
             "status_presets": [{"emoji": "coffee", "text": "Break"}],
             "dictionary": ["matty"],
             "hidden_posts": ["p1"],
+            "urgent_words": ["urgent"],
             "usage_count": false,
             "later_setting": 1
         }))

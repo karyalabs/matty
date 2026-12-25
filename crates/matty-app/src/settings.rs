@@ -867,6 +867,9 @@ settings! {
     /// While on Do not disturb, the first direct message from each
     /// person gets one automatic answer (#2041).
     dnd_reply: bool;
+    /// Words that let a direct message or a mention of the user notify
+    /// during Do not disturb and quiet hours (#2047).
+    urgent_words: Vec<String>;
     /// Asks before a message that looks like it holds a key or token
     /// goes (#1504).
     secret_check: bool = true;
@@ -1137,6 +1140,17 @@ fn keep_newest<T>(list: &mut Vec<T>, most: usize) {
     list.drain(..list.len().saturating_sub(most));
 }
 
+/// Adds the words `typed` holds, separated by commas, to `words`; blanks
+/// and repeats in any case are left out.
+pub fn add_words(words: &mut Vec<String>, typed: &str) {
+    for word in typed.split(',').map(str::trim) {
+        let same = |kept: &String| kept.to_lowercase() == word.to_lowercase();
+        if !word.is_empty() && !words.iter().any(same) {
+            words.push(word.to_owned());
+        }
+    }
+}
+
 /// What `choices` holds for `id`.
 fn chosen<'a, T>(choices: &'a [(String, T)], id: &str) -> Option<&'a T> {
     let mut choices = choices.iter();
@@ -1341,16 +1355,8 @@ impl Settings {
     /// what the field holds: separated by commas, blanks and repeats
     /// left out.
     pub fn set_channel_words(&mut self, channel_id: &str, typed: &str) {
-        let mut words: Vec<String> = Vec::new();
-        for word in typed
-            .split(',')
-            .map(str::trim)
-            .filter(|word| !word.is_empty())
-        {
-            if !words.iter().any(|kept| kept.eq_ignore_ascii_case(word)) {
-                words.push(word.to_owned());
-            }
-        }
+        let mut words = Vec::new();
+        add_words(&mut words, typed);
         let words = (!words.is_empty()).then_some(words);
         choose(&mut self.channel_keywords, channel_id, words);
     }
@@ -2088,6 +2094,13 @@ pub fn note_mentions(text: &str, cx: &mut gpui_kit::App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_words_split_at_commas_without_repeats() {
+        let mut words = vec!["Urgent".to_owned()];
+        add_words(&mut words, " urgent, prod is down,, ÉTÉ, été ");
+        assert_eq!(words, ["Urgent", "prod is down", "ÉTÉ"]);
+    }
 
     /// A path for a settings file, gone with the folder returned.
     fn settings_file() -> (tempfile::TempDir, PathBuf) {

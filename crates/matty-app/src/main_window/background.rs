@@ -244,6 +244,7 @@ impl MainWindow {
                 || settings::get(cx).quiet_hours.holds_now()
                 || settings::get(cx).server_paused(data_key, Timestamp::now().as_millisecond()),
             dnd_allowed: crate::people_lists::DndAllowed::people(cx),
+            urgent_words: settings::get(cx).urgent_words.clone(),
             show_preview: super::shows_text(cx),
             quiet_bots: settings::get(cx).quiet_bots,
             keywords_ignored: settings::get(cx).keywords_ignored.clone(),

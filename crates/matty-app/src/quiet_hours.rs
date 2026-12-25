@@ -3,8 +3,8 @@
 //! Do not disturb, which the user sets and clears by hand, so the
 //! schedule is this computer's own setting and works with any server.
 //! While it holds, notifications wait as they do under Do not disturb:
-//! people on the Do not disturb list still get through, and badges and
-//! unread counts carry on.
+//! people on the Do not disturb list and urgent words (#2047) still get
+//! through, and badges and unread counts carry on.
 
 use jiff::civil::Weekday;
 use serde::{Deserialize, Serialize};
