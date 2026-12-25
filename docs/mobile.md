@@ -183,9 +183,9 @@ Rules:
 | Direct messages' last message and who is online, starting a new one | Last messages the phone has never loaded |
 | Messages as formatted blocks, the "New messages" line, older messages; who is typing | |
 | Searching channels, people, messages and files, and opening a message where it is; recent searches and help with terms such as `from:`; saved messages; a channel's files, by kind and sender | Pinned searches, more ways to narrow what was found |
-| Threads and following them, sending, drafts with their files, any emoji as a reaction, saving, pinning, marking unread, reminders, editing, deleting, trying again what was not sent; only what the user's roles and the server's length limit allow | Sending later, priorities |
+| Threads and following them, sending, slash commands with what the server suggests for them, drafts with their files, any emoji as a reaction, saving, pinning, marking unread, reminders, editing, deleting, trying again what was not sent; only what the user's roles and the server's length limit allow | Sending later, priorities |
 | Activity: mentions of the user, by name, group or their own keywords, and followed threads with their newest reply | Mentions older than the newest 60; words highlighted in one channel only |
-| Profile pictures, custom emoji; attaching photos and files, opening, sharing and saving them; cards from integrations with their buttons, menus and forms, and what they answer only the user | Slash commands |
+| Profile pictures, custom emoji; attaching photos and files, opening, sharing and saving them; cards from integrations with their buttons, menus and forms, and what they answer only the user | |
 | Previews of links and quoted messages; links to people, channels, hashtags and messages open in the app, also on another server the user has; pictures written into a message | Taking a preview off |
 | Notifications on an iPhone, once the server has [Matty's plugin](notifications.md) | Android; settings, translations |
 
