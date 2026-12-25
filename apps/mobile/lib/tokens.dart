@@ -72,7 +72,7 @@ class _TokensScreenState extends State<TokensScreen> with Waits {
   @override
   Widget build(BuildContext context) {
     final tokens = Core.of(context).tokens;
-    return Scaffold(
+    return Screen(
       appBar: AppBar(
         titleSpacing: 0,
         title: const Text('Access tokens'),
@@ -157,7 +157,7 @@ class _NewTokenScreenState extends State<NewTokenScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(titleSpacing: 0, title: const Text('Create token'), bottom: const BarLine()),
     body: ListView(
       keyboardDismissBehavior: .onDrag,

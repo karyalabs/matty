@@ -270,7 +270,7 @@ async fn thread_and_threads_queries() {
     on(
         &server,
         "GET",
-        "users/u1/teams/t1/threads?since=99&pageSize=25",
+        "users/u1/teams/t1/threads?since=99&per_page=25",
     )
     .once(recorded("user_threads_unread"))
     .await;

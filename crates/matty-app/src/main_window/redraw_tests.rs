@@ -9,7 +9,7 @@ use gpui_kit::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
     ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
 };
-use matty_api::models::{Post, Reaction, User};
+use matty_api::models::{Channel, ChannelMember, Post, Reaction, User};
 use matty_store::posts::ThreadSummary;
 use matty_store::sidebar::SidebarChannel;
 use matty_sync::{Arrived, ChangeSet, Connection};
@@ -105,6 +105,7 @@ fn thread_list(replies: i64) -> ChangeSet {
         newest: Arc::from(vec![]),
         more: false,
         failed: false,
+        answered: true,
     }
 }
 
@@ -411,6 +412,70 @@ fn a_server_event_redraws_what_it_changed(cx: &mut TestAppContext) {
     check(&Scene::new(cx).run(), &ALONE);
 }
 
+/// Going back to a channel shows what the window kept of it, the answers
+/// that repeat it draw nothing more, and new counts leave the messages alone.
+#[gpui_kit::test]
+fn a_channel_opened_again_is_drawn_once(cx: &mut TestAppContext) {
+    let mut scene = Scene::new(cx);
+    let open = |scene: &mut Scene, id: &'static str| {
+        scene.view.update_in(scene.cx, |this, window, cx| {
+            this.show_channel(id.into(), window, cx);
+        });
+        scene.cx.run_until_parked();
+    };
+    let answers = [
+        ChangeSet::Channel {
+            channel: Arc::new(Channel {
+                id: "town".into(),
+                kind: "O".into(),
+                display_name: "town".into(),
+                header: "Ship it".into(),
+                ..Default::default()
+            }),
+            member: Some(Arc::new(ChannelMember {
+                channel_id: "town".into(),
+                user_id: "me".into(),
+                roles: "channel_user".into(),
+                ..Default::default()
+            })),
+        },
+        scene.snapshot(),
+        ChangeSet::AppBindings {
+            channel_id: "town".into(),
+            bindings: Arc::from([]),
+        },
+        change::stats("town", 12, 0),
+    ];
+    scene.send(answers.clone());
+    scene.settle();
+    open(&mut scene, "general");
+    scene.send([change::posts("general", [])]);
+    scene.settle();
+
+    open(&mut scene, "town");
+    let drew = crate::perf::take_drawn();
+    assert_eq!(views(&drew), "window, sidebar, channel, transcript");
+    for answer in answers {
+        let what = format!("{answer:?}");
+        assert_eq!(views(&scene.send([answer])), "", "{what:.60}");
+    }
+    // The view doesn't keep that the channel's first message is loaded:
+    // its beginning shows above the messages once sync says so.
+    let start = ChangeSet::History {
+        channel_id: "town".into(),
+        at_start: true,
+        at_end: true,
+        failed: false,
+    };
+    let drew = scene.send([start.clone()]);
+    assert_eq!(views(&drew), "window, channel, transcript");
+    scene.settle();
+    assert_eq!(views(&scene.send([start])), "", "the same history");
+    // Someone joined meanwhile, which only the header counts.
+    let joined = scene.send([change::stats("town", 13, 0)]);
+    assert_eq!(views(&joined), "window, channel");
+}
+
 /// A thread beside the channel is drawn again only for what it shows.
 #[gpui_kit::test]
 fn a_server_event_leaves_an_open_thread_alone(cx: &mut TestAppContext) {
@@ -478,6 +543,51 @@ fn a_server_event_leaves_the_second_split_pane_alone(cx: &mut TestAppContext) {
         _ => (name, views),
     });
     check(&scene.run(), &expected);
+}
+
+/// A dialog draws the view it is in, and the box that loses the focus to it
+/// or gets it back. The sidebar and the messages behind it keep their last
+/// frame, both as it opens and as it closes.
+#[gpui_kit::test]
+fn a_dialog_leaves_the_panes_behind_it_alone(cx: &mut TestAppContext) {
+    use gpui_kit::Role;
+    use gpui_kit::test::TestQueryExt as _;
+
+    let mut scene = Scene::new(cx);
+    scene.open_thread();
+    scene.cx.update(|window, _| window.activate_window());
+    let modifier = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    for in_composer in [false, true] {
+        if in_composer {
+            scene.view.update_in(scene.cx, |this, window, cx| {
+                this.channel
+                    .update(cx, |view, cx| view.focus_composer(window, cx));
+            });
+        }
+        // The quick switcher, New message and Settings.
+        for key in ["k", "shift-k", ","] {
+            let shortcut = format!("{modifier}-{key}");
+            for (keys, open) in [(shortcut.as_str(), true), ("escape", false)] {
+                scene.settle();
+                scene.cx.simulate_keystrokes(keys);
+                scene.cx.run_until_parked();
+                // Leaving the update draws what the last frame asked for.
+                let elements = scene.cx.update(|window, _| window.elements());
+                let drew = crate::perf::take_drawn();
+                let case = format!("{shortcut}, {keys}, composer {in_composer}: {drew:?}");
+                let shown = elements.iter().any(|one| one.role() == Some(Role::Dialog));
+                assert_eq!(shown, open, "{case}");
+                let [window, sidebar, _, channel, transcript, _, pane, thread, ..] = drew;
+                assert!(window > 0, "{case}");
+                assert_eq!(sidebar + transcript + pane + thread, 0, "{case}");
+                assert!(in_composer || channel == 0, "{case}");
+            }
+        }
+    }
 }
 
 /// Selects from `from` to `to` with the pointer, and returns the text.

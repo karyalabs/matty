@@ -406,6 +406,64 @@ async fn a_stored_post_that_does_not_reach_the_opened_page_stays_out() {
     assert_eq!(ids(&shown), ["p8", "p9"]);
 }
 
+/// Without collapsed threads a page brings the roots of its replies, however
+/// old: they are not the page's posts, so one waits until older pages reach
+/// it, here and in the page before.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_root_that_came_with_a_page_waits_for_its_place() {
+    let reply = |id: &str, at: i64| {
+        let mut reply = post(id, at);
+        reply["root_id"] = "p1".into();
+        reply
+    };
+    let server = server().await;
+    on(
+        &server,
+        "GET",
+        format!("users/{ME}/channels/c1/posts/unread"),
+    )
+    .instead(json!({
+        "order": ["p9", "p8"],
+        "posts": {"p1": post("p1", 10), "p8": post("p8", 80), "p9": reply("p9", 90)},
+        "prev_post_id": "p7"
+    }))
+    .await;
+    for (before, page) in [
+        (
+            "p8",
+            json!({
+                "order": ["p7", "p6"],
+                "posts": {"p1": post("p1", 10), "p6": post("p6", 60), "p7": reply("p7", 70)},
+                "prev_post_id": "p5"
+            }),
+        ),
+        (
+            "p6",
+            json!({"order": ["p1"], "posts": {"p1": post("p1", 10)}, "prev_post_id": ""}),
+        ),
+    ] {
+        request("GET", "channels/c1/posts")
+            .and(query_param("before", before))
+            .respond_with(ok(page))
+            .mount(&server)
+            .await;
+    }
+    let (sync, changes) = opened(&server);
+    let holds = |id: &'static str| move |c: &ChangeSet| matches!(c, ChangeSet::Posts { posts, .. } if posts.iter().any(|p| p.id == id));
+    assert_eq!(ids(&next(&changes, holds("p9")).await), ["p8", "p9"]);
+    let older = || {
+        sync.send(Command::LoadOlder {
+            channel_id: "c1".into(),
+        });
+    };
+    older();
+    let shown = next(&changes, holds("p7")).await;
+    assert_eq!(ids(&shown), ["p6", "p7", "p8", "p9"]);
+    older();
+    let shown = next(&changes, holds("p1")).await;
+    assert_eq!(ids(&shown), ["p1", "p6", "p7", "p8", "p9"]);
+}
+
 /// A message that was never sent shows at its old time, but older pages
 /// start at the oldest one the server knows.
 #[tokio::test(flavor = "multi_thread")]

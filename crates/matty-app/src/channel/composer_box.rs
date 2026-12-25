@@ -408,7 +408,6 @@ impl RenderOnce for ComposerBox {
             t!("chan-show-formatting")
         };
         let toggle = style::tipped(
-            SharedString::from(format!("{}.formatting.tip", self.id)),
             crate::actions::tooltip_text(&toggle_label, "Formatting bar"), // i18n-ignore: keymap action name
             crate::ui::button::Button::new(SharedString::from(format!("{}.formatting", self.id)))
                 .variant(ButtonVariant::Ghost)
@@ -441,7 +440,6 @@ impl RenderOnce for ComposerBox {
             .filter(|_| !crate::priority::Features::read(cx).no_attachments)
             .map(|attach| {
                 style::tipped(
-                    SharedString::from(format!("{}.attach.tip", self.id)),
                     crate::actions::tooltip_text(&t!("chan-attach"), "Upload files"), // i18n-ignore: keymap action name
                     super::format_bar::tool(
                         "composer.attach",
@@ -838,7 +836,6 @@ fn more_formatting(
     // The tooltip steps aside while the menu shows.
     style::tipped_when(
         !menu.read(cx).is_open(),
-        SharedString::from(format!("{id}.format.more.tip")),
         label.clone(),
         style::options_menu(&menu, label, metrics::ICON_SMALL, theme),
     )

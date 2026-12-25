@@ -16,6 +16,7 @@ Fixed, Removed.
 
 ### Changed
 
+- The quick switcher, Settings and other dialogs open and close faster, most of all with many channels in the sidebar.
 - The sidebar is much faster when you are in many channels: it draws the channels in view instead of all of them. With 300 channels, moving over it, scrolling it and Alt+Up and Alt+Down no longer lag.
 - Search shows the matches on this computer at once, and the server's results take their place when they arrive.
 - Search works while you're offline or the server doesn't answer. It finds the messages on this computer, and says that the server may have more.
@@ -28,6 +29,7 @@ Fixed, Removed.
 - With a reply picked in a thread, Escape goes back to the reply box. It closed the whole thread.
 - Pressing Enter on Jump in search results, mentions or saved messages takes you to the message, ready for the arrow keys and its shortcuts. Focus stayed in the list.
 - In Threads, Tab goes to each thread, Enter opens it and Escape goes back to it. Tab skipped the whole list, so opening a thread needed the mouse.
+- In a narrow window, closing the sidebar with Escape shows at once that its button has the focus again.
 
 ## [1.3.0] - 2026-12-24
 

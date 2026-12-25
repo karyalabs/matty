@@ -31,12 +31,6 @@ pub struct SearchBetween {
 
 impl EventEmitter<SearchBetweenEvent> for SearchBetween {}
 
-/// The terms the server reads for `from` to `to`: `after:` and `before:`
-/// leave out the day they name, so each goes a day further out.
-pub fn between_terms(from: CalendarDate, to: CalendarDate) -> String {
-    format!("after:{} before:{}", from.add_days(-1), to.add_days(1))
-}
-
 impl SearchBetween {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
@@ -139,16 +133,6 @@ impl Render for SearchBetween {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn between_widens_by_a_day_each_side() {
-        let from = CalendarDate::new(2026, 3, 1).unwrap();
-        let to = CalendarDate::new(2026, 3, 5).unwrap();
-        assert_eq!(
-            between_terms(from, to),
-            "after:2026-02-28 before:2026-03-06"
-        );
-    }
 
     /// The arrow keys work at once, and closing gives the keyboard back.
     #[gpui_kit::test]

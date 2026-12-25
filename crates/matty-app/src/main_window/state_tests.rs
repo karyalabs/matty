@@ -107,6 +107,37 @@ fn a_closed_thread_reopens_from_another_team(cx: &mut TestAppContext) {
     });
 }
 
+/// The quick switcher finds a recent thread of another team.
+#[gpui_kit::test]
+fn the_switcher_lists_threads_of_other_teams(cx: &mut TestAppContext) {
+    let first = [
+        change::unreads(&["t1", "t2"]),
+        sidebar(&["town"]),
+        change::sidebar("t2", [section("c2", vec![channel("other", "O", 0, 0)])]),
+    ];
+    let (view, _sender, _engine, cx) = launch_over(None, &first, cx);
+    open(&view, "town", cx);
+    view.update_in(cx, |this, window, cx| {
+        this.open_thread("town-1".into(), cx);
+        this.recent_threads[0].excerpt = "Launch plan".into();
+        this.right_pane_open = false;
+        this.show_team("t2".into(), window, cx);
+        this.open_channel("other".into(), window, cx);
+        let threads = this.elsewhere(cx).threads;
+        let [thread] = &threads[..] else {
+            panic!("{threads:?}");
+        };
+        assert_eq!(thread.channel_name, "town");
+        let pick = crate::switcher::SwitcherEvent::OpenThread {
+            channel: thread.channel.clone(),
+            root: thread.root.clone(),
+        };
+        this.on_switcher_event(&pick, window, cx);
+        assert_eq!(this.selected_channel.as_deref(), Some("town"));
+        assert!(this.right_pane_open);
+    });
+}
+
 /// The header and category commands sent for a channel made like another.
 fn dressed(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Vec<String> {
     view.update(cx, |this, _| {

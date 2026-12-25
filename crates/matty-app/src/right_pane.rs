@@ -18,6 +18,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use matty_sync::search_terms::{self, DatePreset, Naming, with_date};
+
 use crate::actions::{self, CloseRightPane};
 use crate::attachments::SendGate;
 use crate::channel::{
@@ -355,7 +357,7 @@ pub struct FoundFile {
 }
 
 /// A message search and what came back (PLAN §3 M1 "Search").
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchModel {
     /// The files that matched, from the first page (#207).
     pub files: Vec<FoundFile>,
@@ -423,9 +425,6 @@ fn step(at: Option<usize>, count: usize, down: bool) -> Option<usize> {
 
 /// At most this many suggestions show at once.
 const SUGGESTIONS: usize = 6;
-
-/// The date modifiers search takes, as the server reads them (#207).
-const DATE_MODIFIERS: [&str; 3] = ["on:", "before:", "after:"];
 
 /// A weekday's name in the user's language.
 pub(crate) fn weekday(day: jiff::civil::Weekday) -> SharedString {
@@ -528,124 +527,48 @@ impl SearchWith {
     }
 }
 
-/// A date preset under the search field (#1710).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DatePreset {
-    Today,
-    Week,
-    Month,
-}
-
-impl DatePreset {
-    const ALL: [Self; 3] = [Self::Today, Self::Week, Self::Month];
-
-    /// The term it adds, as the server reads it: `after:` leaves its own
-    /// day out, so a week that starts on Monday is after the Sunday. The
-    /// week starts `first` days after Sunday (#1752).
-    fn term(self, today: jiff::civil::Date, first: u8) -> Option<String> {
-        let day = |date: jiff::civil::Date| date.strftime("%Y-%m-%d").to_string();
-        Some(match self {
-            Self::Today => format!("on:{}", day(today)),
-            Self::Week => {
-                let since = (i64::from(today.weekday().to_sunday_zero_offset()) - i64::from(first))
-                    .rem_euclid(7);
-                let back = since + 1;
-                format!(
-                    "after:{}",
-                    day(today.checked_sub(jiff::Span::new().days(back)).ok()?)
-                )
-            }
-            Self::Month => format!("after:{}", day(today.first_of_month().yesterday().ok()?)),
-        })
+/// What a date preset under the search field says (#1710).
+fn preset_label(preset: DatePreset) -> SharedString {
+    match preset {
+        DatePreset::Today => t!("pane-today"),
+        DatePreset::Week => t!("pane-search-this-week"),
+        DatePreset::Month => t!("pane-search-this-month"),
     }
-
-    fn label(self) -> SharedString {
-        match self {
-            Self::Today => t!("pane-today"),
-            Self::Week => t!("pane-search-this-week"),
-            Self::Month => t!("pane-search-this-month"),
-        }
-    }
-}
-
-/// `query` with its date terms swapped for `term`, so a preset replaces
-/// the date it had rather than stacking a second one.
-fn with_date(query: &str, term: &str) -> String {
-    query
-        .split_whitespace()
-        .filter(|word| {
-            !DATE_MODIFIERS
-                .iter()
-                .any(|modifier| word.starts_with(modifier))
-        })
-        .chain(std::iter::once(term))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// The suggestions for `query`'s last word when it starts with `from:` or
 /// `in:` (#129), or a date modifier (#207).
 fn suggestions(query: &str, hints: &SearchHints) -> Vec<Suggestion> {
-    if query.ends_with(char::is_whitespace) {
+    let Some(typed) = search_terms::typed(query) else {
         return Vec::new();
-    }
-    let word = query.rsplit(char::is_whitespace).next().unwrap_or("");
-    if let Some(today) = hints.today
-        && let Some((prefix, typed)) = DATE_MODIFIERS
-            .iter()
-            .find_map(|prefix| Some((*prefix, word.strip_prefix(prefix)?)))
-    {
-        return date_suggestions(prefix, typed, today);
-    }
+    };
     // `-from:` and `-in:` leave a person or a channel out, and suggest the
     // same names.
-    let (minus, word) = match word.strip_prefix('-') {
-        Some(rest) => ("-", rest),
-        None => ("", word),
+    let (mark, options): (_, Vec<_>) = match typed.naming {
+        Naming::Day => {
+            return hints.today.map_or_else(Vec::new, |today| {
+                date_suggestions(typed.term, typed.name, today)
+            });
+        }
+        Naming::Person => {
+            let people = hints.people.iter();
+            let people = people.map(|(handle, shown, id)| (handle, shown, Some(id)));
+            ('@', people.collect())
+        }
+        Naming::Channel => {
+            let channels = hints.channels.iter();
+            let channels = channels.map(|(handle, shown)| (handle, shown, None));
+            ('~', channels.collect())
+        }
     };
-    let (prefix, typed, options): (_, _, Vec<_>) = if let Some(typed) = word.strip_prefix("from:") {
-        (
-            "from:",
-            typed.trim_start_matches('@'),
-            hints
-                .people
-                .iter()
-                .map(|(handle, shown, id)| (handle, shown, Some(id)))
-                .collect(),
-        )
-    } else if let Some(typed) = word.strip_prefix("in:") {
-        (
-            "in:",
-            typed.trim_start_matches(['~', '#']),
-            hints
-                .channels
-                .iter()
-                .map(|(handle, shown)| (handle, shown, None))
-                .collect(),
-        )
-    } else {
-        return Vec::new();
-    };
-    let typed = typed.to_lowercase();
     options
         .into_iter()
-        .filter(|(handle, shown, _)| {
-            handle.to_lowercase().starts_with(&typed)
-                || shown
-                    .to_lowercase()
-                    .split_whitespace()
-                    .any(|part| part.starts_with(&typed))
-        })
-        .filter(|(handle, _, _)| handle.as_ref() != typed)
+        .filter(|(handle, shown, _)| typed.suggests(handle, shown).is_some())
         .take(SUGGESTIONS)
         .map(|(handle, shown, user_id)| Suggestion {
-            insert: format!("{minus}{prefix}{handle}").into(),
+            insert: format!("{}{handle}", typed.term).into(),
             label: shown.clone(),
-            detail: if prefix == "from:" {
-                format!("@{handle}").into()
-            } else {
-                format!("~{handle}").into()
-            },
+            detail: format!("{mark}{handle}").into(),
             user_id: user_id.cloned(),
         })
         .collect()
@@ -654,12 +577,8 @@ fn suggestions(query: &str, hints: &SearchHints) -> Vec<Suggestion> {
 /// The name typed after `from:` in `query`'s last word, which the server
 /// can suggest more people for than Matty has seen.
 fn typed_author(query: &str) -> Option<&str> {
-    if query.ends_with(char::is_whitespace) {
-        return None;
-    }
-    let word = query.rsplit(char::is_whitespace).next()?;
-    let word = word.strip_prefix('-').unwrap_or(word);
-    Some(word.strip_prefix("from:")?.trim_start_matches('@'))
+    let typed = search_terms::typed(query)?;
+    (typed.naming == Naming::Person).then_some(typed.name)
 }
 
 /// Search results to save as a file (#1868): the query, how many the
@@ -930,6 +849,8 @@ pub enum RightPaneEvent {
     /// The thread transcript reached its oldest loaded reply under `root`;
     /// sync pages in the replies before it (#122).
     LoadOlderReplies(SharedString),
+    /// The user asked again for the thread under `root`, which did not load.
+    RetryThread(SharedString),
     /// "Open in new window" on the thread under `root` (#222).
     PopOut(SharedString),
     /// "Open in new window" on Saved messages, Recent mentions, pinned
@@ -1174,7 +1095,10 @@ pub(crate) fn list_for<K: PartialEq>(
 /// A new query or kind of list resets it instead.
 pub(crate) fn fit_list(list: &gpui_kit::ListState, count: usize) {
     let old = list.item_count();
-    if count > old {
+    if old == 0 && count > 0 {
+        // Rows added at the place an empty list is at would go above it.
+        list.reset(count);
+    } else if count > old {
         list.splice(old..old, count - old);
     } else if count < old {
         list.splice(count..old, 0);
@@ -1203,6 +1127,18 @@ mod fit_list_tests {
         assert_eq!(
             (list.item_count(), list.logical_scroll_top().item_ix),
             (12, 6)
+        );
+    }
+
+    /// Rows that load after an empty list was drawn show from their top.
+    #[test]
+    fn a_list_that_was_empty_starts_at_its_top() {
+        let list = ListState::new(0, ListAlignment::Top, px(500.));
+        list.scroll_to(ListOffset::default());
+        super::fit_list(&list, 1000);
+        assert_eq!(
+            (list.item_count(), list.logical_scroll_top().item_ix),
+            (1000, 0)
         );
     }
 }
@@ -1289,8 +1225,11 @@ pub struct RightPaneView {
     /// The root of the thread whose files show in place of its
     /// conversation (#1723).
     thread_files: Option<SharedString>,
-    /// The saved, pinned or mentions listing has yet to come from sync.
+    /// The saved, pinned or mentions listing has yet to come from sync, or
+    /// a thread asked for again.
     loading: bool,
+    /// The root of the thread that did not load, while the pane is empty.
+    failed_thread: Option<SharedString>,
     /// The reply box takes the caret once the thread is on screen: a thread
     /// opened to reply arrives from sync after the pane opens.
     focus_reply: bool,
@@ -1450,11 +1389,8 @@ impl PostHost for RightPaneView {
     type Event = RightPaneEvent;
     const PREFIX: &'static str = "thread";
     const VIEW: &'static str = "right-pane";
-    const NAME: &'static str = "pane";
     const COMPOSER: &'static str = "right-pane";
-    const FILE_RENAME: &'static str = "pane.file-rename";
     const UPLOADS: &'static str = UPLOAD_PREFIX;
-    const CHIPS: &'static str = "right-pane.upload";
     const EDIT_UPLOADS: &'static str = EDIT_UPLOAD_PREFIX;
     const COMMANDS: crate::slash::Place = crate::slash::Place::Thread;
 
@@ -1491,8 +1427,11 @@ impl PostHost for RightPaneView {
         if rows == 0 {
             return;
         }
-        self.selection = Some(if rows > THREAD_HEAD { rows - 1 } else { 0 });
+        let newest = if rows > THREAD_HEAD { rows - 1 } else { 0 };
+        self.selection = Some(newest);
         window.focus(&self.list_focus, cx);
+        self.list
+            .update(cx, |list, cx| list.scroll_to_item(newest, cx));
         self.notify_posts(cx);
     }
 
@@ -1970,9 +1909,14 @@ impl RightPaneView {
         cx.subscribe(
             &between,
             |this: &mut Self, _, event: &crate::search_between::SearchBetweenEvent, cx| {
-                let terms = crate::search_between::between_terms(event.from, event.to);
-                let query = with_date(&this.between_query, &terms);
-                cx.emit(RightPaneEvent::Search(query.into()));
+                let day = |day: crate::ui::calendar::CalendarDate| day.to_string().parse().ok();
+                let terms = day(event.from)
+                    .zip(day(event.to))
+                    .and_then(|(from, to)| search_terms::between(from, to));
+                if let Some(terms) = terms {
+                    let query = with_date(&this.between_query, &terms);
+                    cx.emit(RightPaneEvent::Search(query.into()));
+                }
             },
         )
         .detach();
@@ -2093,6 +2037,7 @@ impl RightPaneView {
             back: None,
             thread_files: None,
             loading: false,
+            failed_thread: None,
             focus_reply: false,
             reply_with: None,
             saved_in: None,
@@ -2335,6 +2280,14 @@ impl RightPaneView {
         }));
     }
 
+    pub(crate) fn is_offline(&self) -> bool {
+        self.offline
+    }
+
+    pub(crate) fn is_away(&self) -> bool {
+        self.away
+    }
+
     /// The banner went to or from "You're offline" (#163).
     pub fn set_offline(&mut self, offline: bool, cx: &mut Context<Self>) {
         if self.offline != offline {
@@ -2570,6 +2523,16 @@ impl RightPaneView {
         });
     }
 
+    /// The thread under `root` did not load and there is nothing of it to
+    /// show: says so, with Retry.
+    pub fn thread_failed(&mut self, root: SharedString, cx: &mut Context<Self>) {
+        if self.content.is_none() {
+            self.loading = false;
+            self.failed_thread = Some(root);
+            self.notify_posts(cx);
+        }
+    }
+
     /// Marks the listing on screen as still loading, so an empty one reads
     /// "Loading…" rather than its empty state.
     pub fn set_loading(&mut self, loading: bool, cx: &mut Context<Self>) {
@@ -2709,6 +2672,7 @@ impl RightPaneView {
     /// Replaces what the pane shows and resets the transcript to its end.
     pub fn set_content(&mut self, content: Option<RightPaneContent>, cx: &mut Context<Self>) {
         self.loading = false;
+        self.failed_thread = None;
         // The link the pointer was on may go with what the pane showed.
         crate::link_status::clear(&self.link_status, cx);
         // Back stays while the thread opened from a listing loads and
@@ -3206,7 +3170,6 @@ impl RightPaneView {
             .map_or(0, |thread| thread.replies.len() + THREAD_HEAD)
     }
 
-    /// The thread row that shows post `id`.
     fn row_of(&self, id: &str) -> Option<usize> {
         let at = self.posts().position(|post| post.id == id)?;
         Some(if at == 0 { 0 } else { at - 1 + THREAD_HEAD })
@@ -3431,7 +3394,6 @@ impl RightPaneView {
                     .min_w_0()
                     .when(has_back, |row| {
                         row.child(style::tipped(
-                            "right-pane.back.tip",
                             back_label.clone(),
                             action("right-pane.back", back_label.clone(), LucideIcon::ArrowLeft)
                                 .ml(-theme.space(2.))
@@ -3473,7 +3435,6 @@ impl RightPaneView {
                             LucideIcon::SquareArrowUpRightExit,
                         );
                         row.child(style::tipped(
-                            id!("{id}.tip"),
                             tip,
                             action(id, label, icon).on_click(sends(open, cx)),
                         ))
@@ -3491,7 +3452,6 @@ impl RightPaneView {
                                 (t!("pane-expand"), LucideIcon::Maximize2)
                             };
                             row.child(style::tipped(
-                                "right-pane.expand.tip",
                                 actions::tooltip_text(
                                     &label,
                                     "Expand right pane", // i18n-ignore: a keymap row
@@ -3502,7 +3462,6 @@ impl RightPaneView {
                         },
                     )
                     .child(style::tipped(
-                        "right-pane.close.tip",
                         actions::tooltip_text(&t!("pane-close"), "Close right pane"),
                         action("right-pane.close", t!("pane-close"), LucideIcon::X)
                             .on_click(sends(RightPaneEvent::Close, cx)),
@@ -3576,7 +3535,10 @@ impl RightPaneView {
     pub fn set_profiles(&mut self, profiles: Vec<UserProfile>, cx: &mut Context<Self>) {
         if self.profiles != profiles {
             self.profiles = profiles.clone();
-            self.notify_posts(cx);
+            // An empty pane shows nobody, so the window isn't drawn for it.
+            if self.content.is_some() {
+                self.notify_posts(cx);
+            }
         }
         self.mutate_info(|channel| channel.profiles = profiles, cx);
     }
@@ -3662,7 +3624,7 @@ impl RightPaneView {
             profile.clone(),
         );
         let tag = post.tag.or(profile.tag);
-        let status = post_row::author_status(Self::PREFIX, post, cx);
+        let status = post_row::author_status(post, cx);
         if tag.is_none() && status.is_none() && post.ai_generated.is_none() {
             return Some(popover);
         }
@@ -4293,6 +4255,34 @@ impl RightPaneView {
         )
     }
 
+    /// The thread under `root` did not load.
+    fn thread_failure(root: SharedString, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let retry = outline_sm("right-pane.thread.retry", t!("pane-older-retry")).on_click(
+            cx.listener(move |this, _, _, cx| {
+                this.failed_thread = None;
+                this.loading = true;
+                cx.emit(RightPaneEvent::RetryThread(root.clone()));
+                this.notify_posts(cx);
+            }),
+        );
+        let retry = div()
+            .debug_selector(|| "right-pane.thread.retry".into())
+            .child(retry);
+        div()
+            .fill_h()
+            .centered()
+            .child(
+                style::empty_state(
+                    LucideIcon::MessageSquareReply,
+                    t!("pane-thread-failed"),
+                    t!("pane-thread-failed-detail"),
+                    cx,
+                )
+                .content(gpuicn::empty::EmptyContent::new().child(retry)),
+            )
+            .into_any_element()
+    }
+
     /// The search's message results: a count, then the listing.
     fn search_messages(
         &self,
@@ -4774,13 +4764,7 @@ impl RightPaneView {
         if shown.is_empty() {
             return pane
                 .pb(theme.space(2.))
-                .child(
-                    div()
-                        .py(theme.space(6.))
-                        .text_center()
-                        .text(style::UI, theme.colors.muted_foreground, &theme)
-                        .child(t!("pane-file-kind-none")),
-                )
+                .child(style::empty_list(t!("pane-file-kind-none"), &theme))
                 .into_any_element();
         }
         let total = shown.len();
@@ -5696,11 +5680,8 @@ impl RightPaneView {
         };
         let late = due.is_some_and(|date| date < today);
         let post = post_id.to_string();
-        Button::new(id!("{id}.{post_id}.due"))
-            .variant(ButtonVariant::Link)
-            .size(ButtonSize::Xs)
+        link_xs(id!("{id}.{post_id}.due"), label)
             .when(late, |button| button.text_color(theme.colors.warning))
-            .label(label)
             .opens_menu()
             .on_click(
                 cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
@@ -5829,7 +5810,7 @@ impl RightPaneView {
             .on_click(move |_, _, cx| {
                 crate::saved_done::set_mentions(std::slice::from_ref(&post_id), !done, cx)
             });
-        style::tipped(id!("{id}.{}.done.tip", post.id), tip, button)
+        style::tipped(tip, button)
     }
 
     /// Recent, Handled and Later in Recent mentions (#1638), once something
@@ -5906,7 +5887,6 @@ impl RightPaneView {
                 };
                 let more = t!("pane-mentions-more");
                 row.child(style::tipped(
-                    "right-pane.mentions.more.tip",
                     more.clone(),
                     Button::new("right-pane.mentions.more")
                         .variant(ButtonVariant::Ghost)
@@ -5983,8 +5963,11 @@ impl RightPaneView {
                         .size(ButtonSize::Sm)
                         // The date in use shows a tick as well as its fill (#2169).
                         .when(on, |chip| chip.child(date_tick(&theme)))
-                        .label(preset.label())
-                        .aria_label(t!("pane-search-date", date = preset.label().to_string()))
+                        .label(preset_label(preset))
+                        .aria_label(t!(
+                            "pane-search-date",
+                            date = preset_label(preset).to_string()
+                        ))
                         .on_click(sends(RightPaneEvent::Search(run.clone().into()), cx)),
                 )
             }))
@@ -7565,12 +7548,15 @@ impl Render for RightPaneView {
             ))
             .key_context(actions::RIGHT_PANE)
             .track_focus(&self.focus)
-            // Escape closes find in the thread before the pane.
+            // Escape closes find in the thread, or leaves a picked reply for
+            // the reply box, before it closes the pane.
             .on_action(cx.listener(|this, _: &CloseRightPane, window, cx| {
                 if this.picking.is_some() {
                     this.stop_picking(window, cx);
                 } else if this.find.is_some() {
                     this.close_find(window, cx);
+                } else if this.selection.is_some() && this.list_focus.is_focused(window) {
+                    this.select_row(None, window, cx);
                 } else {
                     cx.emit(RightPaneEvent::Close)
                 }
@@ -7843,9 +7829,18 @@ impl Render for RightPaneView {
                 root.child(self.chromed_header(window, t!("pane-thread"), None, cx))
                     .child(style::centered_empty(LucideIcon::WifiOff, title, text, cx))
             }
-            None => root
-                .child(self.chromed_header(window, t!("pane-thread"), None, cx))
-                .child(Self::empty(cx)),
+            None => {
+                let theme = UiTheme::read(cx).clone();
+                let body = if self.loading {
+                    loading_note(&theme)
+                } else if let Some(failed) = self.failed_thread.clone() {
+                    Self::thread_failure(failed, cx)
+                } else {
+                    Self::empty(cx).into_any_element()
+                };
+                root.child(self.chromed_header(window, t!("pane-thread"), None, cx))
+                    .child(body)
+            }
         }
     }
 }
@@ -7978,7 +7973,7 @@ fn without_muted(
 /// A mention list name from a channel's name (#1751): lowercase
 /// letters, digits and dashes, as Settings takes them.
 fn list_name(channel: &str) -> String {
-    let mut name = crate::user_groups::handle_for(&channel.replace(['.', '_'], "-"));
+    let mut name = matty_sync::groups::handle_for(&channel.replace(['.', '_'], "-"));
     name.truncate(22);
     match name.trim_end_matches('-') {
         "" => "people".to_string(), // i18n-ignore
@@ -8345,44 +8340,6 @@ mod tests {
     use crate::attachments::UploadSource;
     use gpui_kit::{TestAppContext, VisualTestContext};
 
-    #[test]
-    fn a_date_preset_replaces_the_date_already_in_the_query() {
-        let today = jiff::civil::date(2026, 12, 10); // a Thursday
-        assert_eq!(
-            DatePreset::Today.term(today, 1).as_deref(),
-            Some("on:2026-12-10")
-        );
-        assert_eq!(
-            DatePreset::Week.term(today, 1).as_deref(),
-            Some("after:2026-12-06")
-        );
-        assert_eq!(
-            DatePreset::Week.term(today, 0).as_deref(),
-            Some("after:2026-12-05")
-        );
-        assert_eq!(
-            DatePreset::Week
-                .term(jiff::civil::date(2026, 12, 6), 1)
-                .as_deref(),
-            Some("after:2026-11-29")
-        );
-        assert_eq!(
-            DatePreset::Month.term(today, 1).as_deref(),
-            Some("after:2026-11-30")
-        );
-        let monday = jiff::civil::date(2026, 12, 7);
-        assert_eq!(
-            DatePreset::Week.term(monday, 1).as_deref(),
-            Some("after:2026-12-06")
-        );
-        assert_eq!(
-            with_date(
-                "deploy before:2026-01-01 from:ada on:2025-05-05",
-                "on:2026-12-10"
-            ),
-            "deploy from:ada on:2026-12-10"
-        );
-    }
     use crate::channel::queued;
 
     #[test]
@@ -8938,6 +8895,9 @@ mod tests {
     fn a_thread_post_can_be_reacted_to_from_its_hover_toolbar(cx: &mut TestAppContext) {
         let (view, _, cx) = pane(cx);
         show(&view, thread(0..2, false, false), cx);
+        let listed =
+            |pane: &RightPaneView, cx: &gpui_kit::App| pane.picker.read(cx).visible_count();
+        assert_eq!(view.read_with(cx, listed), 0, "filled as it opens");
         let row = cx.debug_bounds("thread.r1").expect("the reply is drawn");
         cx.simulate_mouse_move(row.center(), None, Default::default());
         draw(cx);
@@ -8946,6 +8906,7 @@ mod tests {
             .expect("hovering shows the add-reaction button");
         cx.simulate_click(react.center(), Default::default());
         assert!(view.read_with(cx, |pane, _| pane.picker_open));
+        assert!(view.read_with(cx, listed) > 1_000, "every emoji");
     }
 
     /// The thread's avatar and name open the author's profile card, as in
@@ -9159,6 +9120,33 @@ mod tests {
             *events.borrow(),
             [RightPaneEvent::LoadOlderReplies("root".into())]
         );
+    }
+
+    /// A thread that did not load says so and is asked for again.
+    #[gpui_kit::test]
+    fn a_thread_that_did_not_load_offers_retry(cx: &mut TestAppContext) {
+        let (view, events, cx) = pane(cx);
+        view.update(cx, |pane, cx| {
+            pane.set_content(None, cx);
+            pane.thread_failed("root".into(), cx);
+        });
+        draw(cx);
+        let retry = |cx: &mut VisualTestContext| cx.debug_bounds("right-pane.thread.retry");
+        let button = retry(cx).expect("Retry shows");
+        cx.simulate_click(button.center(), Default::default());
+        draw(cx);
+        assert_eq!(
+            *events.borrow(),
+            [RightPaneEvent::RetryThread("root".into())]
+        );
+        assert!(retry(cx).is_none(), "it is loading");
+
+        view.update(cx, |pane, cx| {
+            pane.set_thread(thread(0..2, false, false), cx)
+        });
+        view.update(cx, |pane, cx| pane.thread_failed("root".into(), cx));
+        draw(cx);
+        assert!(retry(cx).is_none(), "the thread on screen stays");
     }
 
     /// #122, with S1's measurement: a 500-reply thread opens on its newest

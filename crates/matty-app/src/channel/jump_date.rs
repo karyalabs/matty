@@ -262,7 +262,6 @@ pub(crate) fn insert_command(
 }
 
 impl ChannelView {
-    /// Opens the Jump to date calendar.
     pub(super) fn open_jump_date(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.jump_date
             .update(cx, |dialog, cx| dialog.show(None, window, cx));

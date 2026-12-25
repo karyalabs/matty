@@ -6,9 +6,7 @@
 #   scripts/mobile run [arguments]   run the app (arguments go to `flutter run`)
 #   scripts/mobile bridge [--watch]  write the Dart code again after a change
 #                                    in crates/matty-mobile/src/api
-#   scripts/mobile check             everything CI checks
-#   scripts/mobile check lint        only the generated code, format and lints
-#   scripts/mobile check test        only the tests
+#   scripts/mobile check             the generated code, format and lints
 #   scripts/mobile build android     check that the Android app builds
 #   scripts/mobile build iphone      check that the iPhone app builds (on a Mac)
 set -euo pipefail
@@ -56,7 +54,8 @@ generated() {
 		"$root/crates/matty-mobile/src/frb_generated.rs" | git hash-object --stdin
 }
 
-lint() {
+check() {
+	cd "$app"
 	before="$(generated)"
 	bridge
 	if [[ "$(generated)" != "$before" ]]; then
@@ -64,25 +63,8 @@ lint() {
 		echo "The generated code was out of date: run scripts/mobile bridge and commit it." >&2
 		exit 1
 	fi
-	dart format --output=none --set-exit-if-changed lib/*.dart hook test
+	dart format --output=none --set-exit-if-changed lib/*.dart hook tool
 	flutter analyze
-}
-
-check() {
-	cd "$app"
-	case "${1:-all}" in
-	lint) lint ;;
-	test) flutter test ;;
-	all)
-		# Not `lint && ...`, which would hide a failure inside lint.
-		lint
-		flutter test
-		;;
-	*)
-		echo "scripts/mobile check takes lint, test or nothing" >&2
-		exit 1
-		;;
-	esac
 }
 
 # Debug builds: they compile the same Dart, Rust, Kotlin, Swift and plugins as a

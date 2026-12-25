@@ -9,9 +9,13 @@ import 'conversation.dart';
 import 'core.dart';
 import 'dates.dart';
 import 'files.dart';
+import 'later.dart';
 import 'parts.dart';
 import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/rows.dart';
+import 'src/rust/api/search.dart';
+import 'src/rust/api/suggestions.dart' show Suggestion;
+import 'suggestions.dart';
 
 /// The threads the user follows.
 class const ThreadsScreen({super.key}) extends StatelessWidget {
@@ -19,11 +23,11 @@ class const ThreadsScreen({super.key}) extends StatelessWidget {
   Widget build(BuildContext context) {
     final core = Core.of(context);
     final rows = core.activity.where((row) => row.inThread).toList();
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Threads'), bottom: const BarLine()),
       body: rows.isEmpty
           ? const EmptyNote('Threads you follow will be listed here.')
-          : ActivityList(rows, older: core.olderThreads),
+          : ActivityList(rows, more: olderThreads(core)),
     );
   }
 }
@@ -31,16 +35,18 @@ class const ThreadsScreen({super.key}) extends StatelessWidget {
 /// Opens the messages the user saved, once they are there or it takes too long.
 Future<void> openSaved(BuildContext context) async {
   final core = Core.read(context);
-  unawaited(rust.loadSaved());
-  await core.until(() => core.saved != null, const Duration(milliseconds: 400));
-  if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const SavedScreen()));
+  await openList(
+    context,
+    load: rust.loadSaved,
+    ready: () => core.saved != null,
+    builder: (_) => const SavedScreen(),
+  );
 }
 
 /// Messages the user saved. [openSaved] opens it.
 class const SavedScreen({super.key}) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(titleSpacing: 0, title: const Text('Saved'), bottom: const BarLine()),
     body: switch (Core.of(context).saved) {
       null => const Center(child: CircularProgressIndicator.adaptive()),
@@ -57,20 +63,29 @@ class const SavedScreen({super.key}) extends StatelessWidget {
 /// Opens a channel's pinned messages, once they are there or it takes too long.
 Future<void> openPinned(BuildContext context, ChannelRow channel) async {
   final core = Core.read(context);
-  core.pinned.remove(channel.id);
-  unawaited(rust.loadPinned(channelId: channel.id));
-  await core.until(() => core.pinned.containsKey(channel.id), const Duration(milliseconds: 400));
-  if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => PinnedScreen(channel)));
+  await openList(
+    context,
+    load: () {
+      core.pinned.remove(channel.id);
+      rust.loadPinned(channelId: channel.id);
+    },
+    ready: () => core.pinned.containsKey(channel.id),
+    builder: (_) => PinnedScreen(channel),
+  );
 }
 
 /// Messages pinned in a channel. [openPinned] opens it.
-class const PinnedScreen(final ChannelRow channel, {super.key}) extends StatelessWidget {
+class const PinnedScreen(final ChannelRow channel, {super.key}) extends StatefulWidget {
   @override
-  Widget build(BuildContext context) => Scaffold(
+  State<PinnedScreen> createState() => _PinnedScreenState();
+}
+
+class _PinnedScreenState extends State<PinnedScreen> with Waits {
+  @override
+  Widget build(BuildContext context) => Screen(
     appBar: AppBar(titleSpacing: 0, title: const Text('Pinned messages'), bottom: const BarLine()),
-    body: switch (Core.of(context).pinned[channel.id]) {
-      null => const Center(child: CircularProgressIndicator.adaptive()),
+    body: switch (Core.of(context).pinned[widget.channel.id]) {
+      null => waiting(),
       [] => const EmptyNote(
         'Hold a message and choose Pin to channel to keep it here for everyone.',
       ),
@@ -86,11 +101,15 @@ class const PinnedScreen(final ChannelRow channel, {super.key}) extends Stateles
 /// Opens a channel's files, once they are there or it takes too long.
 Future<void> openChannelFiles(BuildContext context, ChannelRow channel) async {
   final core = Core.read(context);
-  core.files.remove(channel.id);
-  unawaited(rust.loadFiles(channelId: channel.id));
-  await core.until(() => core.files.containsKey(channel.id), const Duration(milliseconds: 400));
-  if (!context.mounted) return;
-  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => FilesScreen(channel)));
+  await openList(
+    context,
+    load: () {
+      core.files.remove(channel.id);
+      rust.loadFiles(channelId: channel.id);
+    },
+    ready: () => core.files.containsKey(channel.id),
+    builder: (_) => FilesScreen(channel),
+  );
 }
 
 /// The newest files in a channel. [openChannelFiles] opens it.
@@ -99,14 +118,14 @@ class const FilesScreen(final ChannelRow channel, {super.key}) extends StatefulW
   State<FilesScreen> createState() => _FilesScreenState();
 }
 
-class _FilesScreenState extends State<FilesScreen> {
+class _FilesScreenState extends State<FilesScreen> with Waits {
   String _filter = '';
 
   @override
   Widget build(BuildContext context) {
     final files = Core.of(context).files[widget.channel.id];
     final shown = [...?files?.where((file) => file.name.toLowerCase().contains(_filter))];
-    return Scaffold(
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Files')),
       body: Column(
         children: [
@@ -116,7 +135,7 @@ class _FilesScreenState extends State<FilesScreen> {
           ),
           Expanded(
             child: switch (shown) {
-              _ when files == null => const Center(child: CircularProgressIndicator.adaptive()),
+              _ when files == null => waiting(),
               [] when _filter.isEmpty => const EmptyNote(
                 'Files shared in this channel will be listed here.',
               ),
@@ -136,7 +155,13 @@ enum const _Find(final String label) {
 }
 
 /// Finds messages and files in the team and the user's direct ones.
-class const SearchScreen(final String terms, {super.key}) extends StatefulWidget {
+class const SearchScreen(
+  final String terms, {
+  super.key,
+
+  /// It searches at once. Otherwise [terms] wait for more words.
+  final bool run = true,
+}) extends StatefulWidget {
   @override
   State<SearchScreen> createState() => _SearchScreenState();
 }
@@ -144,26 +169,54 @@ class const SearchScreen(final String terms, {super.key}) extends StatefulWidget
 class _SearchScreenState extends State<SearchScreen> {
   late final _box = TextEditingController(text: widget.terms);
   final _focus = FocusNode();
-  late String _terms = widget.terms;
+  late final bool _runs = widget.run && widget.terms.isNotEmpty;
+  late String _terms = _runs ? widget.terms : '';
   _Find _find = .messages;
 
-  /// The next page to ask for, and how many rows there were when it was.
-  int _page = 0;
-  int _askedAt = -1;
+  /// What the messages found are narrowed to. Null is every channel.
+  String? _channel;
+  bool _everywhere = false;
+  final _only = <_Only>{};
+
+  /// How many pages there were when the user asked for more, although what
+  /// they are narrowed to may not be in the next one.
+  int _askedAt = 0;
+
+  static String get _today => _iso(DateTime.now());
+  static String _iso(DateTime day) => day.toIso8601String().substring(0, 10);
 
   @override
   void initState() {
     super.initState();
+    _box.addListener(_knowPeople);
     _search(_terms);
+  }
+
+  /// Asks once for everyone, to finish `from:` with.
+  void _knowPeople() {
+    if (!_box.text.contains('from:')) return;
+    _box.removeListener(_knowPeople);
+    rust.loadPeople();
   }
 
   void _search(String terms) {
     _terms = terms;
     if (terms.isEmpty) return;
-    _page = 0;
-    _askedAt = -1;
+    _channel = null;
     Core.read(context).rememberSearch(terms);
-    _ask();
+    _again();
+  }
+
+  /// Asks for the first page.
+  void _again() {
+    _askedAt = 0;
+    // The same words may have been looked for elsewhere.
+    Core.read(context).found = null;
+    rust.search(
+      terms: _terms,
+      utcOffset: DateTime.now().timeZoneOffset.inSeconds,
+      allTeams: _everywhere,
+    );
   }
 
   /// Puts [text] in the box, and searches for it when it is [whole].
@@ -174,10 +227,16 @@ class _SearchScreenState extends State<SearchScreen> {
     );
     if (whole) {
       _focus.unfocus();
-      setState(() => _search(text));
+      setState(() => _search(text.trim()));
     } else {
       _focus.requestFocus();
     }
+  }
+
+  /// Adds a term to what is written.
+  void _add(String term) {
+    final written = _box.text.trimRight();
+    _write(written.isEmpty ? term : '$written $term');
   }
 
   @override
@@ -187,19 +246,165 @@ class _SearchScreenState extends State<SearchScreen> {
     super.dispose();
   }
 
-  void _ask() =>
-      rust.search(terms: _terms, page: _page++, utcOffset: DateTime.now().timeZoneOffset.inSeconds);
+  Future<void> _pickDays(SearchDays chosen, int firstWeekday) async {
+    final days = await pickOne<SearchDays>(
+      context,
+      title: 'Sent',
+      choices: [
+        for (final days in SearchDays.values)
+          (days, days == .other ? 'Between two days…' : _daysName(days)),
+      ],
+      chosen: chosen,
+    );
+    if (days == null || !mounted) return;
+    if (days != .other) {
+      return _write(
+        searchOnDays(terms: _terms, days: days, today: _today, firstWeekday: firstWeekday),
+        whole: true,
+      );
+    }
+    final first = await pickDay(context, title: 'First day');
+    if (first == null || !mounted) return;
+    final last = await pickDay(context, title: 'Last day', from: first);
+    if (last == null || !mounted) return;
+    _write(searchBetween(terms: _terms, first: _iso(first), last: _iso(last)), whole: true);
+  }
 
-  void _more(int rows) {
-    if (_askedAt == rows) return;
-    _askedAt = rows;
-    _ask();
+  static String _daysName(SearchDays days) => switch (days) {
+    .any => 'Any time',
+    .today => 'Today',
+    .week => 'This week',
+    .month => 'This month',
+    .other => 'Chosen days',
+  };
+
+  Future<void> _pickTeams() async {
+    final everywhere = await pickOne(
+      context,
+      title: 'Search in',
+      choices: const [(false, 'This team'), (true, 'All teams')],
+      chosen: _everywhere,
+    );
+    if (everywhere == null || everywhere == _everywhere || !mounted) return;
+    setState(() {
+      _everywhere = everywhere;
+      _channel = null;
+      _again();
+    });
+  }
+
+  /// Offers the channels the messages found are in, those with most first.
+  Future<void> _pickChannel(List<ActivityRow> rows) async {
+    final counts = <String, int>{};
+    for (final ActivityRow(:channel) in rows) {
+      counts.update(channel.id, (count) => count + 1, ifAbsent: () => 1);
+    }
+    final names = {for (final row in rows) row.channel.id: listedName(row.channel)};
+    final channels = names.keys.toList()..sort((a, b) => counts[b]!.compareTo(counts[a]!));
+    final picked = await pickOne<(String?,)>(
+      context,
+      title: 'Channel',
+      choices: [
+        ((null,), 'All channels'),
+        for (final id in channels) ((id,), '${names[id]} (${counts[id]})'),
+      ],
+      chosen: (_channel,),
+    );
+    if (picked != null && mounted) setState(() => _channel = picked.$1);
+  }
+
+  Future<void> _pickOnly() => showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+    builder: (_) => StatefulBuilder(
+      builder: (context, redraw) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: .min,
+            crossAxisAlignment: .stretch,
+            children: [
+              const SheetTitle('Filters'),
+              for (final only in _Only.values)
+                SwitchListTile.adaptive(
+                  contentPadding: const .symmetric(horizontal: 20),
+                  value: _only.contains(only),
+                  title: Text(only.label),
+                  subtitle: only.about.isEmpty ? null : Text(only.about),
+                  onChanged: (on) {
+                    setState(() => on ? _only.add(only) : _only.remove(only));
+                    redraw(() {});
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  /// The rows left of those found.
+  List<ActivityRow> _narrow(List<ActivityRow> rows) {
+    final threads = <String>{};
+    final left = [
+      for (final row in rows)
+        if ((_channel == null || row.channel.id == _channel) &&
+            _only.every((only) => only.keeps(row)) &&
+            (!_only.contains(_Only.threads) ||
+                threads.add(row.rootId.isEmpty ? row.postId : row.rootId)))
+          row,
+    ];
+    return _only.contains(_Only.oldest) ? (left..sort((a, b) => a.at.compareTo(b.at))) : left;
+  }
+
+  Widget _messages(CoreEvent_Found found) {
+    final CoreEvent_Found(:rows, :pages, :more, :moreFailed) = found;
+    final shown = _narrow(rows);
+    final narrowed = _channel != null || _only.isNotEmpty;
+    if (rows.isEmpty) return EmptyNote('No message has “$_terms” in it.');
+    if (shown.isEmpty && !more) return const EmptyNote('No messages match.');
+    return ListView.separated(
+      key: ValueKey(_terms),
+      keyboardDismissBehavior: .onDrag,
+      itemCount: shown.length + (more ? 1 : 0),
+      separatorBuilder: (_, _) => const Divider(),
+      itemBuilder: (context, index) {
+        if (index < shown.length) return ActivityTile(shown[index]);
+        // Few of the next ones may match, so they come one page at a time.
+        if (narrowed && _askedAt != pages && !moreFailed) {
+          return ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 60),
+            child: Center(
+              child: TextButton(
+                onPressed: () => setState(() => _askedAt = pages),
+                child: const Text('Look through older messages'),
+              ),
+            ),
+          );
+        }
+        return MoreRow(key: ValueKey(pages), failed: moreFailed, onMore: rust.searchMore);
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final found = Core.of(context).found;
-    return Scaffold(
+    final core = Core.of(context);
+    final found = switch (core.found) {
+      final found? when found.terms == _terms => found,
+      _ => null,
+    };
+    final rows = found?.rows ?? const [];
+    final firstWeekday = MaterialLocalizations.of(context).firstDayOfWeekIndex;
+    final days = searchDays(terms: _terms, today: _today, firstWeekday: firstWeekday);
+    final narrows = [
+      Narrow(_daysName(days), onPressed: () => _pickDays(days, firstWeekday)),
+      if (core.teams.length > 1)
+        Narrow(_everywhere ? 'All teams' : 'This team', onPressed: _pickTeams),
+    ];
+    final channel = rows.where((row) => row.channel.id == _channel).firstOrNull?.channel;
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('Search')),
       body: Column(
         children: [
@@ -207,50 +412,75 @@ class _SearchScreenState extends State<SearchScreen> {
             'Search messages and files',
             controller: _box,
             focusNode: _focus,
-            autofocus: widget.terms.isEmpty,
+            autofocus: !_runs,
             onChanged: (terms) {
               if (terms.isEmpty && _terms.isNotEmpty) setState(() => _terms = '');
             },
             onSearch: (terms) => setState(() => _search(terms)),
           ),
-          if (_terms.isNotEmpty) ...[
-            Padding(
-              padding: const .fromLTRB(16, 0, 16, 6),
-              child: ChoiceBar(
-                _find,
-                choices: {for (final find in _Find.values) find: find.label},
-                onChanged: (find) => setState(() => _find = find),
-              ),
-            ),
-            const Divider(),
-          ],
           Expanded(
-            child: switch (found) {
-              _ when _terms.isEmpty => _SearchHelp(_write),
-              CoreEvent_Found(:final problem?) => EmptyNote(problem),
-              CoreEvent_Found(:final terms, :final files) when terms == _terms && _find == .files =>
-                files.isEmpty
-                    ? EmptyNote('No file has “$terms” in it.')
-                    : FileList(files, key: ValueKey(terms), withChannel: true),
-              CoreEvent_Found(:final terms, :final rows, :final more) when terms == _terms =>
-                rows.isEmpty
-                    ? EmptyNote('No message has “$terms” in it.')
-                    : ListView.separated(
-                        key: ValueKey(terms),
-                        keyboardDismissBehavior: .onDrag,
-                        itemCount: rows.length + (more ? 1 : 0),
-                        separatorBuilder: (_, _) => const Divider(),
-                        itemBuilder: (context, index) {
-                          if (index < rows.length) return ActivityTile(rows[index]);
-                          _more(rows.length);
-                          return const Padding(
-                            padding: .all(16),
-                            child: Center(child: CircularProgressIndicator.adaptive()),
-                          );
-                        },
-                      ),
-              _ => const Center(child: CircularProgressIndicator.adaptive()),
-            },
+            child: ValueListenableBuilder(
+              valueListenable: _box,
+              builder: (context, written, results) {
+                final suggested = written.text == _terms
+                    ? const <Suggestion>[]
+                    : searchSuggestions(terms: written.text, today: _today);
+                if (suggested.isNotEmpty) {
+                  return ListView.builder(
+                    padding: .zero,
+                    itemExtent: choiceHeight(context),
+                    itemCount: suggested.length,
+                    itemBuilder: (_, index) =>
+                        SuggestionRow(suggested[index], onPick: (row) => _write(row.value)),
+                  );
+                }
+                return results!;
+              },
+              child: _terms.isEmpty
+                  ? _SearchHelp(onWrite: _add, onSearch: (terms) => _write(terms, whole: true))
+                  : Column(
+                      crossAxisAlignment: .stretch,
+                      children: [
+                        Padding(
+                          padding: const .fromLTRB(16, 0, 16, 6),
+                          child: ChoiceBar(
+                            _find,
+                            choices: {for (final find in _Find.values) find: find.label},
+                            onChanged: (find) => setState(() => _find = find),
+                          ),
+                        ),
+                        const Divider(),
+                        if (_find == .messages || found == null)
+                          NarrowBar([
+                            if (_find == .messages)
+                              Narrow(
+                                _only.isEmpty ? 'Filters' : 'Filters (${_only.length})',
+                                onPressed: _pickOnly,
+                              ),
+                            ...narrows,
+                            if (_find == .messages)
+                              Narrow(
+                                channel == null ? 'All channels' : listedName(channel),
+                                onPressed: () => _pickChannel(rows),
+                              ),
+                          ]),
+                        Expanded(
+                          child: switch (found) {
+                            null => const Center(child: CircularProgressIndicator.adaptive()),
+                            CoreEvent_Found(:final problem?) => EmptyNote(problem),
+                            CoreEvent_Found(:final files) when _find == .files => FileList(
+                              files,
+                              key: ValueKey(_terms),
+                              withChannel: true,
+                              narrowed: narrows,
+                              none: 'No file has “$_terms” in it.',
+                            ),
+                            final found => _messages(found),
+                          },
+                        ),
+                      ],
+                    ),
+            ),
           ),
         ],
       ),
@@ -258,31 +488,76 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 }
 
-/// What the user searched for before, and what a search can say. [onWrite] puts
-/// it in the box.
-class const _SearchHelp(final void Function(String text, {bool whole}) onWrite)
-    extends StatelessWidget {
+/// Which of the messages found to show, and how.
+enum const _Only(final String label, [final String about = '']) {
+  files('With files'),
+  links('With links'),
+  people('Written by people', 'Without bots and integrations.'),
+  loud('Without muted channels'),
+  threads('One for each thread'),
+  oldest('Oldest first', 'Of the messages loaded so far.');
+
+  bool keeps(ActivityRow row) => switch (this) {
+    files => row.hasFiles,
+    links => row.hasLinks,
+    people => !row.bot,
+    loud => !row.channel.muted,
+    threads || oldest => true,
+  };
+}
+
+/// What the user searched for before, which [onSearch] runs again, and what a
+/// search can say, which [onWrite] adds to the box.
+class const _SearchHelp({
+  required final ValueChanged<String> onWrite,
+  required final ValueChanged<String> onSearch,
+}) extends StatelessWidget {
+  /// Runs a search again. The pin at its end keeps it or lets it go.
+  Widget _again(MattyCore core, String terms, {required bool pinned, bool canPin = true}) =>
+      ListTile(
+        minTileHeight: 52,
+        contentPadding: const .only(left: 16, right: 4),
+        leading: Icon(pinned ? LucideIcons.pin : LucideIcons.history, size: 20),
+        title: Text(terms, maxLines: 2, overflow: .ellipsis),
+        trailing: canPin
+            ? IconButton(
+                tooltip: pinned ? 'Unpin “$terms”' : 'Pin “$terms”',
+                onPressed: () => core.pinSearch(terms, pin: !pinned),
+                icon: Icon(pinned ? LucideIcons.pinOff : LucideIcons.pin, size: 18),
+              )
+            : null,
+        onTap: () => onSearch(terms),
+      );
+
   @override
   Widget build(BuildContext context) {
     final core = Core.of(context);
     final text = TextTheme.of(context);
-    final searches = core.accounts.current?.searches ?? const [];
+    final account = core.accounts.current;
+    final searches = account?.searches ?? const [];
+    final pinned = account?.pinned ?? const [];
     final today = DateTime.now().toIso8601String().substring(0, 10);
     return ListView(
       keyboardDismissBehavior: .onDrag,
       padding: const .only(bottom: 16),
       children: [
+        if (pinned.isNotEmpty) ...[
+          const ListHeading('Pinned searches'),
+          for (final terms in pinned) _again(core, terms, pinned: true),
+          const Divider(),
+        ],
         if (searches.isNotEmpty) ...[
           ListHeading(
             'Recent searches',
             end: TextButton(onPressed: core.clearSearches, child: const Text('Clear')),
           ),
           for (final terms in searches)
-            ListTile(
-              minTileHeight: 52,
-              leading: const Icon(LucideIcons.history, size: 20),
-              title: Text(terms, maxLines: 2, overflow: .ellipsis),
-              onTap: () => onWrite(terms, whole: true),
+            _again(
+              core,
+              terms,
+              pinned: false,
+              // A full list takes no more.
+              canPin: pinned.length < MattyCore.mostPinned,
             ),
           const Divider(),
         ],
@@ -307,120 +582,198 @@ class const _SearchHelp(final void Function(String text, {bool whole}) onWrite)
   }
 }
 
-/// Messages the user began and has not sent.
-class const DraftsScreen({super.key}) extends StatelessWidget {
+/// Messages the user began and has not sent, and those the server sends later.
+/// It opens at those when [scheduled] is set.
+class const DraftsScreen({super.key, final bool scheduled = false}) extends StatefulWidget {
+  @override
+  State<DraftsScreen> createState() => _DraftsScreenState();
+}
+
+class _DraftsScreenState extends State<DraftsScreen> {
+  late bool _scheduled = widget.scheduled;
+
+  @override
+  Widget build(BuildContext context) {
+    final core = Core.of(context);
+    final waiting = core.scheduled.length;
+    final both = waiting > 0 || (core.me?.canSchedule ?? false);
+    return Screen(
+      appBar: AppBar(
+        titleSpacing: 0,
+        title: const Text('Drafts'),
+        bottom: both ? null : const BarLine(),
+      ),
+      body: Column(
+        children: [
+          if (both) ...[
+            Padding(
+              padding: const .fromLTRB(16, 0, 16, 6),
+              child: ChoiceBar(
+                _scheduled,
+                choices: {
+                  false: 'Drafts',
+                  true: waiting == 0 ? 'Scheduled' : 'Scheduled ($waiting)',
+                },
+                onChanged: (scheduled) => setState(() => _scheduled = scheduled),
+              ),
+            ),
+            const Divider(),
+          ],
+          Expanded(child: both && _scheduled ? const ScheduledList() : const _Drafts()),
+        ],
+      ),
+    );
+  }
+}
+
+class const _Drafts() extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rows = Core.of(context).drafts;
-    final text = TextTheme.of(context);
-    final quiet = text.bodySmall!.copyWith(color: ColorScheme.of(context).onSurfaceVariant);
-    return Scaffold(
-      appBar: AppBar(titleSpacing: 0, title: const Text('Drafts'), bottom: const BarLine()),
-      body: rows.isEmpty
-          ? const EmptyNote('Messages you start and don’t send will be listed here.')
-          : ListView.separated(
-              itemCount: rows.length,
-              separatorBuilder: (_, _) => const Divider(),
-              itemBuilder: (context, index) {
-                final DraftRow(:channel, :rootId, text: draft, :files, :at) = rows[index];
-                return InkWell(
-                  onTap: () => openConversation(context, channel, rootId: rootId),
-                  child: Padding(
-                    padding: const .symmetric(horizontal: 16, vertical: 12),
-                    child: Column(
-                      crossAxisAlignment: .start,
-                      children: [
-                        Row(
-                          spacing: 8,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                rootId.isEmpty ? channel.name : 'Thread in ${channel.name}',
-                                overflow: .ellipsis,
-                                style: text.labelLarge,
-                              ),
-                            ),
-                            Text(Moment(at).short(context), style: quiet),
-                          ],
-                        ),
-                        if (draft.trim().isNotEmpty)
-                          Text(draft, maxLines: 3, overflow: .ellipsis, style: text.bodyLarge),
-                        if (files.isNotEmpty)
-                          Row(
-                            spacing: 6,
-                            children: [
-                              Icon(LucideIcons.paperclip, size: 16, color: quiet.color),
-                              Expanded(
-                                child: Text(
-                                  files.map((file) => file.name).join(', '),
-                                  overflow: .ellipsis,
-                                  style: quiet,
-                                ),
-                              ),
-                            ],
-                          ),
-                      ],
+    if (rows.isEmpty) {
+      return const EmptyNote('Messages you start and don’t send will be listed here.');
+    }
+    return ListView.separated(
+      itemCount: rows.length,
+      separatorBuilder: (_, _) => const Divider(),
+      itemBuilder: (context, index) {
+        final DraftRow(:channel, :rootId, :text, :files, :at) = rows[index];
+        return UnsentTile(
+          place: rootId.isEmpty ? channel.name : 'Thread in ${channel.name}',
+          at: Moment(at).short(context),
+          text: text,
+          files: files,
+          onTap: () => openConversation(context, channel, rootId: rootId),
+        );
+      },
+    );
+  }
+}
+
+/// A message that is not sent yet: where it goes, what it says and what goes
+/// with it, with a [note] below.
+class const UnsentTile({
+  super.key,
+  required final String place,
+  final String? at,
+  required final String text,
+  required final List<DraftFile> files,
+
+  /// How it is marked.
+  final Widget? marks,
+  final Widget? note,
+  required final VoidCallback onTap,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final style = TextTheme.of(context);
+    final quiet = style.bodySmall!.copyWith(color: ColorScheme.of(context).onSurfaceVariant);
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const .symmetric(horizontal: 16, vertical: 12),
+        child: Column(
+          crossAxisAlignment: .start,
+          children: [
+            Row(
+              spacing: 8,
+              children: [
+                Expanded(
+                  child: Text(place, overflow: .ellipsis, style: style.labelLarge),
+                ),
+                if (at case final at?) Text(at, style: quiet),
+              ],
+            ),
+            if (text.trim().isNotEmpty)
+              Text(text, maxLines: 3, overflow: .ellipsis, style: style.bodyLarge),
+            if (files.isNotEmpty)
+              Row(
+                spacing: 6,
+                children: [
+                  Icon(LucideIcons.paperclip, size: 16, color: quiet.color),
+                  Expanded(
+                    child: Text(
+                      files.map((file) => file.name).join(', '),
+                      overflow: .ellipsis,
+                      style: quiet,
                     ),
                   ),
-                );
-              },
-            ),
+                ],
+              ),
+            ?marks,
+            ?note,
+          ],
+        ),
+      ),
     );
   }
 }
 
 /// Who someone is and what can be done with them. [onAdmin] makes them an admin
-/// of the channel they are listed in, or no longer one.
+/// of the channel or team they are listed in, or no longer one.
 Future<void> showPerson(
   BuildContext context,
   PersonRow person, {
   VoidCallback? onAdmin,
   VoidCallback? onRemove,
-}) => showModalBottomSheet<void>(
-  context: context,
-  useSafeArea: true,
-  isScrollControlled: true,
-  sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
-  builder: (sheet) => SafeArea(
-    child: SingleChildScrollView(
-      child: Column(
-        mainAxisSize: .min,
-        children: [
-          const SheetHandle(),
-          PersonTile(person),
-          const Divider(),
-          SheetAction(
-            LucideIcons.messageCircle,
-            'Message',
-            onTap: () {
-              Navigator.pop(sheet);
-              messagePerson(context, person.id);
-            },
-          ),
-          if (onAdmin != null)
+  String place = 'channel',
+}) {
+  final hidden = rust.hidesPerson(userId: person.id);
+  return showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    sheetAnimationStyle: MediaQuery.reduceMotionOf(context) ? .noAnimation : null,
+    builder: (sheet) => SafeArea(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: .min,
+          children: [
+            const SheetHandle(),
+            PersonTile(person),
+            const Divider(),
             SheetAction(
-              person.admin ? LucideIcons.shieldOff : LucideIcons.shield,
-              person.admin ? 'Remove as channel admin' : 'Make channel admin',
+              LucideIcons.messageCircle,
+              'Message',
               onTap: () {
                 Navigator.pop(sheet);
-                onAdmin();
+                messagePerson(context, person.id);
               },
             ),
-          if (onRemove != null)
-            SheetAction(
-              LucideIcons.userMinus,
-              'Remove from channel',
-              danger: true,
-              onTap: () {
-                Navigator.pop(sheet);
-                onRemove();
-              },
-            ),
-        ],
+            if (person.id != Core.read(context).me?.id)
+              SheetAction(
+                hidden ? LucideIcons.eye : LucideIcons.eyeOff,
+                hidden ? 'Show their messages' : 'Hide their messages',
+                onTap: () {
+                  Navigator.pop(sheet);
+                  rust.hidePerson(userId: person.id, hidden: !hidden);
+                },
+              ),
+            if (onAdmin != null)
+              SheetAction(
+                person.admin ? LucideIcons.shieldOff : LucideIcons.shield,
+                person.admin ? 'Remove as $place admin' : 'Make $place admin',
+                onTap: () {
+                  Navigator.pop(sheet);
+                  onAdmin();
+                },
+              ),
+            if (onRemove != null)
+              SheetAction(
+                LucideIcons.userMinus,
+                'Remove from $place',
+                danger: true,
+                onTap: () {
+                  Navigator.pop(sheet);
+                  onRemove();
+                },
+              ),
+          ],
+        ),
       ),
     ),
-  ),
-);
+  );
+}
 
 /// The direct message with someone, which the server may have to make. Null
 /// when it does not.
@@ -446,13 +799,28 @@ Future<void> messagePerson(BuildContext context, String userId, {bool replace = 
   }
 }
 
+/// Has [MattyCore.people] filled, for a search that also finds people the user
+/// has no messages with.
+void needPeople(MattyCore core) {
+  if (core.people == null) rust.loadPeople();
+}
+
+/// Everyone [filter] names whose direct message is not in [shown].
+List<PersonRow> othersNamed(MattyCore core, String filter, List<ChannelRow> shown) {
+  if (filter.isEmpty) return const [];
+  final listed = {for (final row in shown) row.userId};
+  return [
+    ...?core.people?.where((person) => person.matches(filter) && !listed.contains(person.id)),
+  ];
+}
+
 /// Picks who to write to.
 class const NewMessageScreen({super.key}) extends StatefulWidget {
   @override
   State<NewMessageScreen> createState() => _NewMessageScreenState();
 }
 
-class _NewMessageScreenState extends State<NewMessageScreen> {
+class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
   String _filter = '';
 
   @override
@@ -463,8 +831,9 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final people = Core.of(context).people.where((person) => person.matches(_filter)).toList();
-    return Scaffold(
+    final all = Core.of(context).people;
+    final people = [...?all?.where((person) => person.matches(_filter))];
+    return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('New message')),
       body: Column(
         children: [
@@ -474,7 +843,9 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
             onChanged: (text) => setState(() => _filter = text.toLowerCase()),
           ),
           Expanded(
-            child: people.isEmpty && _filter.isNotEmpty
+            child: all == null
+                ? waiting()
+                : people.isEmpty && _filter.isNotEmpty
                 ? const EmptyNote('Nobody has that name.')
                 : ListView.builder(
                     keyboardDismissBehavior: .onDrag,

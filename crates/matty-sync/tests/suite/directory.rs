@@ -169,6 +169,29 @@ async fn an_all_teams_search_asks_the_whole_server() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_search_that_fails_says_which_it_was() {
+    let server = server().await;
+    on(&server, "POST", "posts/search")
+        .answer(wiremock::ResponseTemplate::new(400))
+        .await;
+
+    let (sync, changes) = connected(&server).await;
+    sync.send(Command::Search {
+        id: 2,
+        team_id: "t1".into(),
+        terms: "lunch".into(),
+        time_zone_offset: 0,
+        page: 2,
+        all_teams: true,
+        cached_first: false,
+    });
+    let failed = wait_for!(
+        changes, ChangeSet::SearchFailed { id, .. } => id
+    );
+    assert_eq!(failed, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_channel_lists_its_members_and_admins_and_changes_an_admin() {
     let server = server().await;
     on(&server, "GET", "users?in_channel=c1&sort=admin")

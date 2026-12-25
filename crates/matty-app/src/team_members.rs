@@ -4,13 +4,15 @@
 
 use gpui_icons::LucideIcon;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _,
+    AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
+use crate::directory::{KeptList, kept_list, row_height, short_list};
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::profile::UserProfile;
+use crate::right_pane::list_for;
 use crate::style::{
     self, TypeStyleExt as _, cancel, col, ghost_icon, ghost_sm, id, metrics, muted_icon, one_line,
     outline, scaled,
@@ -60,6 +62,7 @@ pub struct TeamMembersView {
     search: Entity<InputState>,
     handle: DialogHandle,
     focus_search: bool,
+    list: KeptList<(SharedString, String)>,
     _subscription: gpui_kit::Subscription,
 }
 
@@ -95,6 +98,7 @@ impl TeamMembersView {
             search,
             handle: DialogHandle::new(false),
             focus_search: false,
+            list: kept_list(),
             _subscription: subscription,
         }
     }
@@ -129,6 +133,7 @@ impl TeamMembersView {
         self.group = None;
         self.editable = false;
         self.search.set_text("", window, cx);
+        self.list = kept_list();
         self.handle.open(window, cx);
         self.focus_search = true;
         cx.notify();
@@ -196,7 +201,8 @@ impl TeamMembersView {
         cx.emit(TeamMembersEvent::Message(Box::new(profile)));
     }
 
-    fn row(&self, person: &TeamPerson, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// `person`'s row, `height` or more.
+    fn row(&self, person: &TeamPerson, height: Pixels, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = UiTheme::read(cx).clone();
         let profile = &person.profile;
         let username = profile.username.clone();
@@ -213,7 +219,7 @@ impl TeamMembersView {
                 "new-message-person",
                 name = profile.display_name.to_string()
             ))
-            .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
+            .min_h(height)
             .px(theme.space(2.))
             .mx(theme.space(-2.))
             .pressable(&theme)
@@ -314,13 +320,11 @@ impl Render for TeamMembersView {
         }
         let query = self.search.typed(cx);
         let matches = self.matches(cx);
-        let rows: Vec<_> = matches
-            .iter()
-            .map(|person| self.row(person, cx).into_any_element())
-            .collect();
+        let shown = matches.len();
+        let list = list_for(&self.list, (self.team_id.clone(), query.clone()), shown);
         let empty = match &self.people {
             None => Some(t!("team-settings-loading")),
-            Some(_) if rows.is_empty() => Some(t!("directory-nobody-matches", query = query)),
+            Some(_) if shown == 0 => Some(t!("directory-nobody-matches", query = query)),
             Some(_) => None,
         };
         let count = self.people.as_ref().map_or(0, Vec::len);
@@ -351,23 +355,23 @@ impl Render for TeamMembersView {
                 cx,
             ))
             .child(Input::new(&self.search).aria_label(t!("directory-search-people")))
-            .child(
-                col(&theme, 0.5)
+            .child(match empty {
+                Some(empty) => div()
                     .id("team-members.list")
-                    .overflow_y_scroll()
-                    .max_h(scaled(&theme, metrics::ROW_HEIGHT * 10.))
-                    .when_some(empty, |list, empty| {
-                        list.child(
-                            div()
-                                .w_full()
-                                .py(theme.space(6.))
-                                .text_center()
-                                .text(style::UI, theme.colors.muted_foreground, &theme)
-                                .child(empty),
-                        )
-                    })
-                    .children(rows),
-            )
+                    .child(style::empty_list(empty, &theme)),
+                None => {
+                    let max_h = scaled(&theme, metrics::ROW_HEIGHT * 10.);
+                    let gap = theme.space(0.5);
+                    let height = scaled(&theme, metrics::ROW_HEIGHT + 8.);
+                    let height = row_height(height, shown, max_h, gap);
+                    let row = cx.processor(move |this: &mut Self, index: usize, _, cx| {
+                        let row = this.row(matches.get(index)?, height, cx);
+                        let row = row.aria_position_in_set(index + 1).aria_size_of_set(shown);
+                        Some(row.into_any_element())
+                    });
+                    short_list("team-members.list", &list, max_h, gap, row)
+                }
+            })
             .child(
                 div()
                     .flex()
@@ -397,5 +401,168 @@ impl Render for TeamMembersView {
                         &self.handle,
                     )),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::base::Root;
+    use gpui_kit::test::TestQueryExt as _;
+    use gpui_kit::{ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
+
+    fn people(count: usize) -> Vec<TeamPerson> {
+        let person = |index: usize| TeamPerson {
+            profile: UserProfile {
+                user_id: format!("id{index}").into(),
+                username: format!("p{index:04}").into(),
+                display_name: format!("Person {index:04}").into(),
+                ..Default::default()
+            },
+            admin: false,
+            me: false,
+        };
+        (0..count).map(person).collect()
+    }
+
+    /// The dialog's body over a team of `count`, as an admin sees it.
+    fn opened(
+        count: usize,
+        cx: &mut TestAppContext,
+    ) -> (Entity<TeamMembersView>, &mut VisualTestContext) {
+        cx.update(crate::test_support::init);
+        let mut view = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let body = cx.new(|cx| {
+                let mut body = TeamMembersView::new(window, cx);
+                body.open("t1".into(), "Team".into(), true, window, cx);
+                body.set_people("t1", people(count), cx);
+                body
+            });
+            view = Some(body.clone());
+            Root::new(body, window, cx)
+        });
+        cx.simulate_resize(size(px(400.), px(600.)));
+        cx.update(|window, _| window.activate_window());
+        draw(cx);
+        (view.unwrap(), cx)
+    }
+
+    fn draw(cx: &mut VisualTestContext) {
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+    }
+
+    /// The numbers of the people drawn in the last frame, top to bottom.
+    fn drawn(cx: &mut VisualTestContext) -> Vec<usize> {
+        let mut drawn: Vec<usize> = cx.update(|window, _| {
+            let elements = window.elements().into_iter();
+            let rows = elements.filter_map(|element| match element.path().last() {
+                Some(gpui_kit::ElementId::Name(name)) => {
+                    let name = name.strip_prefix("team-members.p")?;
+                    name.strip_suffix(".admin")?.parse().ok()
+                }
+                _ => None,
+            });
+            rows.collect()
+        });
+        drawn.sort_unstable();
+        drawn
+    }
+
+    /// The person whose button has focus, when it shows.
+    fn focused(cx: &mut VisualTestContext) -> Option<String> {
+        cx.update(|window, _| {
+            let mut elements = window.elements().into_iter();
+            let element = elements.find(|element| {
+                element.visible() && element.try_focused().is_ok_and(|on| on == Some(true))
+            })?;
+            Some(format!("{:?}", element.path().last()?))
+        })
+    }
+
+    fn list_height(view: &Entity<TeamMembersView>, cx: &mut VisualTestContext) -> f32 {
+        view.read_with(cx, |view, _| {
+            f32::from(view.list.borrow().1.viewport_bounds().size.height)
+        })
+    }
+
+    fn wheel(lines: f32, cx: &mut VisualTestContext) {
+        cx.simulate_event(ScrollEvent {
+            position: point(px(200.), px(250.)),
+            delta: ScrollDelta::Lines(point(0., -lines)),
+            ..Default::default()
+        });
+        draw(cx);
+    }
+
+    /// Only the rows in sight are built, so a frame of a team of a
+    /// thousand costs what one of twenty does.
+    #[gpui_kit::test]
+    fn a_big_team_builds_only_the_rows_in_sight(cx: &mut TestAppContext) {
+        let (_, cx) = opened(1000, cx);
+        assert_eq!(drawn(cx), (0..10).collect::<Vec<_>>());
+    }
+
+    /// A list shorter than the dialog's is as tall as its rows.
+    #[gpui_kit::test]
+    fn a_small_team_takes_the_room_of_its_rows(cx: &mut TestAppContext) {
+        let (view, cx) = opened(3, cx);
+        assert_eq!(list_height(&view, cx), 3. * 36. + 2. * 2.);
+        view.update(cx, |view, cx| view.set_people("t1", people(1000), cx));
+        draw(cx);
+        assert_eq!(list_height(&view, cx), 280.);
+        view.update(cx, |view, cx| view.set_people("t1", people(1), cx));
+        draw(cx);
+        assert_eq!(list_height(&view, cx), 36.);
+    }
+
+    /// People who load or leave keep the place; a search starts at its top,
+    /// and so does the dialog opened again.
+    #[gpui_kit::test]
+    fn the_list_keeps_its_place_until_a_search(cx: &mut TestAppContext) {
+        let (view, cx) = opened(100, cx);
+        wheel(60., cx);
+        let first = drawn(cx)[0];
+        assert!(first > 10, "scrolled to {first}");
+        view.update(cx, |view, cx| view.set_people("t1", people(300), cx));
+        draw(cx);
+        assert_eq!(drawn(cx)[0], first);
+
+        view.update_in(cx, |view, window, cx| {
+            view.search.set_text("person 02", window, cx);
+        });
+        draw(cx);
+        assert_eq!(drawn(cx)[0], 200);
+
+        wheel(60., cx);
+        view.update_in(cx, |view, window, cx| {
+            view.handle.close(window, cx);
+            view.open("t1".into(), "Team".into(), true, window, cx);
+        });
+        draw(cx);
+        assert_eq!(drawn(cx)[0], 0);
+    }
+
+    /// Tab goes from row to row past the ones in sight, and Shift+Tab back.
+    #[gpui_kit::test]
+    fn tab_walks_the_rows_out_of_sight(cx: &mut TestAppContext) {
+        let (_, cx) = opened(30, cx);
+        let button = |index: usize| Some(format!("Name(\"team-members.p{index:04}.remove\")"));
+        let mut press = |key: &str, until: usize| {
+            for _ in 0..70 {
+                if focused(cx) == button(until) {
+                    return;
+                }
+                cx.simulate_keystrokes(key);
+                draw(cx);
+                assert!(focused(cx).is_some(), "what has focus shows");
+            }
+            panic!("{key} never reached {until}");
+        };
+        press("tab", 29);
+        press("shift-tab", 0);
     }
 }

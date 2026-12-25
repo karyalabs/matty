@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use crate::channel::{ChannelNotifications, NotifyLevel};
-use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
+use crate::fields::{TextEntity as _, focus_once, save_on_enter};
 use crate::style::{
     self, TypeStyleExt as _, actions_row, cancel, col, ghost, id, metrics, one_line, primary, row,
     scaled,
@@ -137,7 +137,7 @@ pub fn url_problem(handle: &str) -> Option<SharedString> {
 pub struct ChannelEditView {
     field: ChannelField,
     input: Entity<InputState>,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     focus_input: bool,
     /// For [`ChannelField::ConvertGroup`]: the teams everyone is in as
     /// (id, name), `None` until the server says.
@@ -176,10 +176,6 @@ impl ChannelEditView {
             url_locked: false,
             _subscriptions: subscriptions,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     pub fn field(&self) -> ChannelField {
@@ -393,9 +389,7 @@ impl ChannelEditView {
 impl Render for ChannelEditView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_input) {
-            self.input.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_input, &self.input, window, cx);
         let field = self.field;
         let words = field.words();
         let (hint, save) = if field == ChannelField::ConvertGroup {
@@ -492,7 +486,7 @@ fn oklch_of(hex: &str) -> Option<Oklch> {
 /// The channel banner dialog (Mattermost's Channel Settings,
 /// Configuration): on or off, its text and its color, with a preview.
 pub struct BannerView {
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     saved: matty_api::models::ChannelBanner,
     enabled: bool,
     text: Entity<InputState>,
@@ -563,10 +557,6 @@ impl BannerView {
             focus_text: false,
             _subscriptions: subscriptions,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     /// Opens the dialog on the channel's saved `banner`.
@@ -666,9 +656,7 @@ fn near(a: Oklch, b: Oklch) -> bool {
 impl Render for BannerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_text) {
-            self.text.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_text, &self.text, window, cx);
         let len = self.text.read(cx).value().trim().chars().count();
         let mut text = Field::new("channel.banner-edit.text", &self.text)
             .label(t!("channel-banner-text-label"));
@@ -847,7 +835,7 @@ pub struct NotificationsView {
     /// "More options" is open; it opens by itself when something behind it
     /// differs from the default.
     more: bool,
-    handle: DialogHandle,
+    pub(crate) handle: DialogHandle,
     /// The sound picker, made the first time the dialog opens.
     sounds: Option<(Entity<SelectState>, gpui_kit::Subscription)>,
 }
@@ -876,10 +864,6 @@ impl NotificationsView {
             handle: DialogHandle::new(false),
             sounds: None,
         }
-    }
-
-    pub fn handle(&self) -> &DialogHandle {
-        &self.handle
     }
 
     pub fn open(
@@ -1199,7 +1183,10 @@ impl NotificationsView {
             )
             .child(
                 group.on_change(cx.listener(move |this, next: &SharedString, _, cx| {
-                    write(&mut this.prefs, NotifyLevel::from_id(next));
+                    write(
+                        &mut this.prefs,
+                        NotifyLevel::of_id(next).unwrap_or_default(),
+                    );
                     cx.notify();
                 })),
             )

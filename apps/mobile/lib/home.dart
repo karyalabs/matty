@@ -10,12 +10,16 @@ import 'dates.dart';
 import 'lists.dart';
 import 'mfa.dart';
 import 'parts.dart';
-import 'servers.dart';
+import 'sections.dart';
 import 'src/rust/api/rows.dart';
+import 'src/rust/api/sections.dart' as rust;
+import 'teams.dart';
 import 'you.dart';
 
 /// The four tabs. Each keeps its place while another is open.
 class const Shell({super.key}) extends StatelessWidget {
+  static const _tabs = [ChannelsTab(), MessagesTab(), ActivityTab(), YouTab()];
+
   @override
   Widget build(BuildContext context) {
     final colors = ColorScheme.of(context);
@@ -24,7 +28,15 @@ class const Shell({super.key}) extends StatelessWidget {
     final shell = Scaffold(
       body: IndexedStack(
         index: core.tab,
-        children: const [ChannelsTab(), MessagesTab(), ActivityTab(), YouTab()],
+        children: [
+          // A tab out of sight is not drawn again, so a spinner left in one
+          // would turn for ever.
+          for (final (at, tab) in _tabs.indexed)
+            TickerMode(
+              enabled: at == core.tab,
+              child: Core(core: core, shown: at == core.tab, child: tab),
+            ),
+        ],
       ),
       bottomNavigationBar: Column(
         mainAxisSize: .min,
@@ -70,11 +82,15 @@ BottomNavigationBarItem _tabItem(String label, IconData icon, [int count = 0]) =
       // Keeps the icon and its badge clear of the line above the bar.
       icon: Padding(
         padding: const .only(top: 4),
-        child: Badge.count(
-          count: count,
-          isLabelVisible: count > 0,
-          offset: const Offset(8, -2),
-          child: Icon(icon),
+        child: Semantics(
+          value: count > 0 ? mentionWords(count) : null,
+          excludeSemantics: true,
+          child: Badge.count(
+            count: count,
+            isLabelVisible: count > 0,
+            offset: const Offset(8, -2),
+            child: Icon(icon),
+          ),
         ),
       ),
     );
@@ -86,10 +102,27 @@ class const ChannelsTab({super.key}) extends StatefulWidget {
 }
 
 class _ChannelsTabState extends State<ChannelsTab> {
-  final _collapsed = <String>{};
+  /// Sections just closed or opened, until the server's copy says the same.
+  final _tapped = <String, bool>{};
   final _search = TextEditingController();
   String _written = '';
   String get _filter => _written.toLowerCase();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    for (final section in Core.of(context).sections) {
+      if (_tapped[section.id] == section.collapsed) _tapped.remove(section.id);
+    }
+  }
+
+  bool _closed(ChannelSection section) => _tapped[section.id] ?? section.collapsed;
+
+  void _toggle(ChannelSection section) {
+    final closed = !_closed(section);
+    setState(() => _tapped[section.id] = closed);
+    rust.collapseSection(sectionId: section.id, collapsed: closed);
+  }
 
   @override
   void dispose() {
@@ -101,8 +134,8 @@ class _ChannelsTabState extends State<ChannelsTab> {
 
   bool _shows(ChannelSection section, ChannelRow row) => _filter.isEmpty
       // A closed category still shows what is unread, as in Mattermost.
-      ? !_collapsed.contains(section.id) || row.unread || row.mentions > 0
-      : row.name.toLowerCase().contains(_filter);
+      ? !_closed(section) || row.unread || row.mentions > 0
+      : row.matches(_filter);
 
   @override
   Widget build(BuildContext context) {
@@ -113,8 +146,9 @@ class _ChannelsTabState extends State<ChannelsTab> {
     ];
     final people = _filter.isEmpty
         ? const <ChannelRow>[]
-        : core.messages.where((row) => row.name.toLowerCase().contains(_filter)).toList();
-    final screen = Scaffold(
+        : core.messages.where((row) => row.matches(_filter)).toList();
+    final others = othersNamed(core, _filter, people);
+    final screen = Screen(
       appBar: AppBar(title: const TeamTitle(), actions: const [NewMessageButton()]),
       body: CustomScrollView(
         keyboardDismissBehavior: .onDrag,
@@ -123,7 +157,10 @@ class _ChannelsTabState extends State<ChannelsTab> {
             child: SearchBox(
               'Search',
               controller: _search,
-              onChanged: (text) => setState(() => _written = text),
+              onChanged: (text) {
+                if (_written.isEmpty && text.isNotEmpty) needPeople(core);
+                setState(() => _written = text);
+              },
               onSearch: _find,
             ),
           ),
@@ -164,7 +201,7 @@ class _ChannelsTabState extends State<ChannelsTab> {
             SliverFillRemaining(
               hasScrollBody: false,
               child: core.loaded
-                  ? const EmptyNote('You are not in a team yet. Ask someone at work to invite you.')
+                  ? const NoTeams()
                   : const Center(child: CircularProgressIndicator.adaptive()),
             ),
           for (final (section, rows) in sections)
@@ -175,10 +212,10 @@ class _ChannelsTabState extends State<ChannelsTab> {
                   PinnedHeaderSliver(
                     child: SectionHeader(
                       section.title,
-                      open: !_collapsed.contains(section.id),
-                      onTap: () => setState(() {
-                        if (!_collapsed.remove(section.id)) _collapsed.add(section.id);
-                      }),
+                      open: !_closed(section),
+                      muted: section.muted,
+                      onTap: section.kept ? () => _toggle(section) : null,
+                      onLongPress: () => showSectionMenu(context, section),
                     ),
                   ),
                   SliverList.builder(
@@ -191,8 +228,14 @@ class _ChannelsTabState extends State<ChannelsTab> {
             itemCount: people.length,
             itemBuilder: (context, index) => MessageTile(people[index]),
           ),
+          SliverList.builder(
+            itemCount: others.length,
+            itemBuilder: (context, index) => _OtherPerson(others[index]),
+          ),
           if (_filter.isNotEmpty &&
+              core.people != null &&
               people.isEmpty &&
+              others.isEmpty &&
               sections.every((section) => section.$2.isEmpty))
             const SliverToBoxAdapter(child: EmptyNote('No channel or person has that name.')),
           if (_filter.isEmpty && core.teams.isNotEmpty && core.rights.browse)
@@ -239,9 +282,13 @@ class const HomeRow({
   required final IconData icon,
   required final String label,
   required final VoidCallback onTap,
+  final VoidCallback? onLongPress,
   final String? note,
   final bool strong = false,
   final Widget? badge,
+
+  /// What only its icon or its color shows, for a screen reader.
+  final List<String> about = const [],
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -251,9 +298,11 @@ class const HomeRow({
     final weight = strong ? FontWeight.w600 : FontWeight.w400;
     return Semantics(
       button: true,
-      hint: strong ? 'Unread' : null,
+      label: strong ? 'Unread' : null,
+      value: about.join(', '),
       child: InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Container(
           constraints: const BoxConstraints(minHeight: 44),
           padding: const .symmetric(horizontal: 16, vertical: 4),
@@ -282,7 +331,8 @@ class const HomeRow({
   }
 }
 
-/// The open team's name, which lists the others when there are any.
+/// The open team's name, which opens a menu with what can be done with it, the
+/// user's other teams and their other servers.
 class const TeamTitle({super.key}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -291,7 +341,6 @@ class const TeamTitle({super.key}) extends StatelessWidget {
     final team = core.teams.where((team) => team.id == core.teamId).firstOrNull;
     if (team == null) return const SizedBox.shrink();
     final servers = core.accounts.all.where((account) => account != core.accounts.current);
-    final hasMenu = core.teams.length > 1 || servers.isNotEmpty;
     final waiting = servers.fold(0, (sum, server) => sum + core.mentionsOn(server));
     final title = Row(
       mainAxisSize: .min,
@@ -323,50 +372,29 @@ class const TeamTitle({super.key}) extends StatelessWidget {
         Flexible(
           child: Text(team.name, overflow: .ellipsis, style: TextTheme.of(context).titleLarge),
         ),
-        if (hasMenu) Icon(LucideIcons.chevronDown, size: 18, color: colors.onSurfaceVariant),
+        Icon(LucideIcons.chevronDown, size: 18, color: colors.onSurfaceVariant),
       ],
     );
-    if (!hasMenu) return title;
-    return MenuAnchor(
-      menuChildren: [
-        for (final other in core.teams)
-          MenuItemButton(
-            onPressed: () => core.showTeam(other.id),
-            leadingIcon: Icon(other.id == team.id ? LucideIcons.check : null, size: 20),
-            trailingIcon: other.mentions > 0 ? MentionBadge(other.mentions) : null,
-            child: Text(other.name, style: TextStyle(fontWeight: other.unread ? .w600 : .w400)),
-          ),
-        if (servers.isNotEmpty) const Divider(),
-        for (final server in servers)
-          MenuItemButton(
-            onPressed: () => openServer(context, server),
-            leadingIcon: const Icon(LucideIcons.server, size: 20),
-            trailingIcon: core.mentionsOn(server) > 0
-                ? MentionBadge(core.mentionsOn(server))
-                : null,
-            child: Text(
-              server.info.host,
-              style: TextStyle(fontWeight: core.isUnread(server) ? .w600 : .w400),
-            ),
-          ),
-      ],
-      builder: (context, menu, _) => Semantics(
-        button: true,
-        child: InkWell(
-          onTap: () => menu.isOpen ? menu.close() : menu.open(),
-          child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 44), child: title),
-        ),
+    return Semantics(
+      button: true,
+      child: InkWell(
+        onTap: () => showTeamMenu(context),
+        child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 44), child: title),
       ),
     );
   }
 }
 
-/// A category's name, which opens and closes it.
+/// A section's name, which opens and closes it.
 class const SectionHeader(
   final String title, {
   super.key,
   required final bool open,
-  required final VoidCallback onTap,
+
+  /// Opens and closes it, unless it is always open.
+  final VoidCallback? onTap,
+  final VoidCallback? onLongPress,
+  final bool muted = false,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -374,15 +402,17 @@ class const SectionHeader(
     return Semantics(
       header: true,
       button: true,
-      expanded: open,
+      expanded: onTap == null ? null : open,
       child: Material(
         color: colors.surface,
         child: InkWell(
           onTap: onTap,
+          onLongPress: onLongPress,
           child: Container(
             constraints: const BoxConstraints(minHeight: 44),
             padding: const .fromLTRB(16, 8, 16, 0),
             child: Row(
+              spacing: 8,
               children: [
                 Expanded(
                   child: Text(
@@ -391,13 +421,21 @@ class const SectionHeader(
                         .copyWith(color: colors.onSurfaceVariant),
                   ),
                 ),
-                AnimatedRotation(
-                  turns: open ? 0 : -.25,
-                  duration: MediaQuery.reduceMotionOf(context)
-                      ? .zero
-                      : const Duration(milliseconds: 150),
-                  child: Icon(LucideIcons.chevronDown, size: 16, color: colors.onSurfaceVariant),
-                ),
+                if (muted)
+                  Icon(
+                    LucideIcons.bellOff,
+                    size: 16,
+                    color: colors.onSurfaceVariant,
+                    semanticLabel: 'Muted',
+                  ),
+                if (onTap != null)
+                  AnimatedRotation(
+                    turns: open ? 0 : -.25,
+                    duration: MediaQuery.reduceMotionOf(context)
+                        ? .zero
+                        : const Duration(milliseconds: 150),
+                    child: Icon(LucideIcons.chevronDown, size: 16, color: colors.onSurfaceVariant),
+                  ),
               ],
             ),
           ),
@@ -419,9 +457,11 @@ class const ChannelTile(final ChannelRow row, {super.key}) extends StatelessWidg
         .direct => LucideIcons.userRound,
       },
       label: row.name,
+      about: [if (row.kind == .private) 'Private', if (row.muted) 'Muted'],
       strong: row.unread || row.mentions > 0,
       badge: row.mentions > 0 ? MentionBadge(row.mentions) : null,
       onTap: () => openConversation(context, row),
+      onLongPress: () => showChannelMenu(context, row),
     ),
   );
 }
@@ -437,10 +477,10 @@ class _MessagesTabState extends State<MessagesTab> {
 
   @override
   Widget build(BuildContext context) {
-    final rows = Core.of(context).messages
-        .where((row) => row.name.toLowerCase().contains(_filter))
-        .toList();
-    return Scaffold(
+    final core = Core.of(context);
+    final rows = core.messages.where((row) => row.matches(_filter)).toList();
+    final others = othersNamed(core, _filter, rows);
+    return Screen(
       appBar: AppBar(
         title: Text('Messages', style: TextTheme.of(context).headlineMedium),
         actions: const [NewMessageButton()],
@@ -449,21 +489,39 @@ class _MessagesTabState extends State<MessagesTab> {
         children: [
           SearchBox(
             'Search people',
-            onChanged: (text) => setState(() => _filter = text.toLowerCase()),
+            onChanged: (text) {
+              if (_filter.isEmpty && text.isNotEmpty) needPeople(core);
+              setState(() => _filter = text.toLowerCase());
+            },
           ),
           Expanded(
-            child: rows.isEmpty
-                ? EmptyNote(_filter.isEmpty ? 'No messages yet.' : 'Nobody here has that name.')
+            child: core.messages.isEmpty && !core.loaded && !core.needsMfa
+                ? const Center(child: CircularProgressIndicator.adaptive())
+                : rows.isEmpty && others.isEmpty
+                ? _filter.isEmpty
+                      ? const EmptyNote('No messages yet.')
+                      : core.people == null
+                      ? const SizedBox.shrink()
+                      : const EmptyNote('Nobody has that name.')
                 : ListView.builder(
                     keyboardDismissBehavior: .onDrag,
-                    itemCount: rows.length,
-                    itemBuilder: (context, index) => MessageTile(rows[index]),
+                    itemCount: rows.length + others.length,
+                    itemBuilder: (context, index) => index < rows.length
+                        ? MessageTile(rows[index])
+                        : _OtherPerson(others[index - rows.length]),
                   ),
           ),
         ],
       ),
     );
   }
+}
+
+/// Someone a search found whom the user has no messages with yet.
+class const _OtherPerson(final PersonRow person) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) =>
+      PersonTile(person, large: true, onTap: () => messagePerson(context, person.id));
 }
 
 /// A direct or group message, with the last thing said in it.
@@ -476,9 +534,10 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
     return Semantics(
       button: true,
       value: presenceWord(row.presence),
-      hint: strong ? 'Unread' : null,
+      label: strong ? 'Unread' : null,
       child: InkWell(
         onTap: () => openConversation(context, row),
+        onLongPress: () => showChannelMenu(context, row),
         child: Container(
           constraints: const BoxConstraints(minHeight: 72),
           padding: const .symmetric(horizontal: 16, vertical: 8),
@@ -525,8 +584,13 @@ class const MessageTile(final ChannelRow row, {super.key}) extends StatelessWidg
                         spacing: 8,
                         children: [
                           Expanded(
-                            child: Text(
-                              row.preview,
+                            child: Text.rich(
+                              TextSpan(
+                                children: [
+                                  if (row.previewBot) BotTag.span,
+                                  TextSpan(text: row.preview),
+                                ],
+                              ),
                               maxLines: 1,
                               overflow: .ellipsis,
                               style: text.bodyMedium!.copyWith(

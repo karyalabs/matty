@@ -70,7 +70,6 @@ impl QuietHours {
         self.off_days() & day_bit(day) != 0
     }
 
-    /// The schedule with `day` turned on or off as a day off.
     pub fn with_day_off(self, day: Weekday, off: bool) -> Self {
         let days = self.off_days();
         let days_off = if off {

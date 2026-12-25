@@ -4,6 +4,7 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let notifications = Notifications()
+  private let shareIn = ShareIn()
 
   override func application(
     _ application: UIApplication,
@@ -11,6 +12,14 @@ import UIKit
   ) -> Bool {
     // Before this returns, or the notification that opened the app is lost.
     UNUserNotificationCenter.current().delegate = notifications
+    // Messages stay out of backups of the phone, as on Android.
+    if var data = try? FileManager.default.url(
+      for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    {
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      try? data.setResourceValues(values)
+    }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -18,6 +27,9 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "Notifications") {
       notifications.connect(registrar.messenger())
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ShareIn") {
+      shareIn.connect(registrar.messenger())
     }
   }
 

@@ -93,9 +93,20 @@ async fn offline_the_cache_answers_and_server_commands_are_refused() {
     let mentions = Listing::Mentions {
         team_id: "t1".into(),
         terms: "@me saved".into(),
+        page: 0,
     };
     sync.send(Command::LoadListing(mentions.clone()));
     assert_eq!(ids(&next(&changes, listed(mentions)).await), ["p2"]);
+    // Older ones are the server's to tell.
+    sync.send(Command::LoadListing(Listing::Mentions {
+        team_id: "t1".into(),
+        terms: "@me saved".into(),
+        page: 1,
+    }));
+    next(&changes, |change| {
+        matches!(change, ChangeSet::Failed(error) if error.action() == Some("load recent mentions"))
+    })
+    .await;
 
     // Search is answered from the cache.
     sync.send(Command::Search {

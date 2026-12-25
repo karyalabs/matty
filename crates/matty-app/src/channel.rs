@@ -15,6 +15,7 @@ pub(crate) use outgoing::{
 
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::base::TestSupportExt as _;
+use matty_sync::mentions::{CHANNEL_WIDE, channel_matches, person_match};
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
@@ -35,6 +36,7 @@ use crate::channel_settings::{
 };
 use crate::confirm::Confirm;
 use crate::directory::{AddMembersEvent, AddMembersView};
+use crate::dnd::{DndDuration, end_time};
 use crate::later::Later as _;
 use crate::menu_commands;
 use crate::pane_part::PanePart;
@@ -42,13 +44,13 @@ use crate::post_menu::{self, Act, Place};
 use crate::post_row::{self, RowParts, post_message};
 use crate::profile::UserProfile;
 use crate::settings::{
-    ClockFormat, MessageDisplay, SendKey, Settings, SettingsChanged, SettingsStore,
+    ClockFormat, MessageDisplay, SendKey, Settings, SettingsChanged, SettingsStore, listed,
 };
 use crate::sidebar::{ChannelKind, ChannelRow};
 use crate::slash::Local;
 use crate::style::{
     self, Palette, TypeStyleExt as _, col, ghost_icon, ghost_sm, glyph, id, link_sm, link_xs,
-    metrics, muted_icon, one_line, outline, outline_sm, row, scaled,
+    metrics, muted_icon, one_line, outline, outline_sm, primary_sm, row, scaled,
 };
 use crate::surface::{PostEvent, PostHost, Surface, choices, sends};
 use crate::t;
@@ -131,8 +133,7 @@ impl PostReaction {
             parts.push(t!("chan-reaction-others", count = unnamed).to_string());
         }
         let who = match parts.len() {
-            0 => t!("chan-reaction-nobody").to_string(),
-            1 => parts.remove(0),
+            0 | 1 => parts.pop().unwrap_or_default(),
             _ => {
                 let last = parts.pop().unwrap_or_default();
                 let rest = parts.join(&*t!("chan-list-separator"));
@@ -264,7 +265,8 @@ pub fn edited_hint(
         None => marker.into_any_element(),
         Some(open_history) => {
             let hover = theme.colors.foreground;
-            style::tipped(id.clone(), t!("chan-edit-history"), marker)
+            style::tipped(t!("chan-edit-history"), marker)
+                .id(id.clone())
                 .cursor_pointer()
                 .hover(move |this| this.text_color(hover))
                 // A press here starts no text selection in the message.
@@ -297,7 +299,6 @@ pub fn undo_edit_button(
     let id = id.into();
     let tip = actions::tooltip_text(&t!("chan-edit-undo-label"), "Undo edit");
     style::tipped(
-        gpui_kit::ElementId::from((id.clone(), "tip")),
         tip,
         div()
             .ml(theme.space(1.5))
@@ -477,7 +478,6 @@ fn unread_authors(
     (names, others)
 }
 
-/// The row that shows `post` in `rows`.
 fn post_row(model: &ChannelModel, rows: &[Row], post: &str) -> Option<usize> {
     rows.iter()
         .position(|row| row.post(model).is_some_and(|shown| shown.id == post))
@@ -737,14 +737,18 @@ pub(crate) fn quoted(existing: &str, body: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let lead = if existing.trim().is_empty() || existing.ends_with("\n\n") {
+    format!("{}{quote}\n\n", blank_line_after(existing))
+}
+
+/// What sets text added after `existing` apart by a blank line.
+pub(crate) fn blank_line_after(existing: &str) -> &'static str {
+    if existing.trim().is_empty() || existing.ends_with("\n\n") {
         ""
     } else if existing.ends_with('\n') {
         "\n"
     } else {
         "\n\n"
-    };
-    format!("{lead}{quote}\n\n")
+    }
 }
 
 /// [`editable`] under the server's limit, now.
@@ -792,30 +796,29 @@ pub(crate) fn deletable(post: &Post, away: bool, delete_others: bool) -> bool {
     delete_others && post.status == PostStatus::Sent && post.kind == PostKind::Regular
 }
 
-/// The clock in a queued post's header (#195).
-pub(crate) fn queued_marker(theme: &UiTheme) -> impl IntoElement + use<> {
-    muted_icon(LucideIcon::Clock, metrics::ICON_TINY, theme)
-}
-
 /// What a message copies before its text when a selection spans several
 /// messages (#108): "Ada [12:24]: ", so each message reads as one line.
 /// The clock time, even while the post is still sending.
 pub(crate) fn copy_prefix(post: &Post, cx: &App) -> String {
-    copy_line(&post.author, &ClockFormat::current(cx).format(post.time))
+    let time = ClockFormat::current(cx).format(post.time);
+    format!("{} [{time}]: ", post.author)
+}
+
+/// `post` as one of several copied together, under its [`copy_prefix`].
+fn copied(post: &Post, markdown: bool, cx: &App) -> String {
+    let body = if markdown {
+        post.body.to_string()
+    } else {
+        plain_text(&post.body)
+    };
+    crate::ui::message::join_copy_prefix(&copy_prefix(post, cx), &body)
 }
 
 /// Picked posts as one text, in channel order (#1499).
 pub(crate) fn picked_text(posts: &[Post], markdown: bool, cx: &App) -> String {
     posts
         .iter()
-        .map(|post| {
-            let body = if markdown {
-                post.body.to_string()
-            } else {
-                plain_text(&post.body)
-            };
-            crate::ui::message::join_copy_prefix(&copy_prefix(post, cx), &body)
-        })
+        .map(|post| copied(post, markdown, cx))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -855,15 +858,7 @@ pub(crate) fn thread_text<'a>(
             lines.push(format!("— {date} —"));
             day = Some(&post.day);
         }
-        let body = if markdown {
-            post.body.to_string()
-        } else {
-            plain_text(&post.body)
-        };
-        lines.push(crate::ui::message::join_copy_prefix(
-            &copy_prefix(post, cx),
-            &body,
-        ));
+        lines.push(copied(post, markdown, cx));
     };
     for post in root {
         line(post, &mut lines);
@@ -875,10 +870,6 @@ pub(crate) fn thread_text<'a>(
         line(post, &mut lines);
     }
     lines.join("\n")
-}
-
-fn copy_line(author: &str, time: &str) -> String {
-    format!("{author} [{time}]: ")
 }
 
 /// How long ago `created_ms` was, while under an hour (#1805):
@@ -1021,11 +1012,8 @@ pub(crate) fn post_editor(
     let text = composer.clone();
     let cancel = ghost_sm(id!("{prefix}.cancel"), t!("chan-cancel"))
         .on_click(move |_, window, cx| cancel(window, cx));
-    let save = Button::new(id!("{prefix}.save"))
-        .variant(ButtonVariant::Default)
-        .size(ButtonSize::Sm)
-        .label(t!("chan-save-edit"))
-        .on_click(move |_, window, cx| {
+    let save =
+        primary_sm(id!("{prefix}.save"), t!("chan-save-edit")).on_click(move |_, window, cx| {
             let value = text.read(cx).value(cx);
             save(value, window, cx)
         });
@@ -1222,15 +1210,7 @@ pub fn reaction_tooltip(
 ) -> impl Fn(&Reaction, &mut Window, &mut App) -> gpui_kit::AnyView + 'static {
     move |reaction, _, cx| {
         let found = reactions.iter().find(|r| r.emoji == reaction.emoji);
-        let text = match found {
-            Some(found) => found.summary(),
-            None => t!(
-                "chan-reacted-with",
-                who = reaction.count.to_string(),
-                emoji = crate::emoji::shortcode(&reaction.emoji)
-            )
-            .to_string(),
-        };
+        let text = found.map(PostReaction::summary).unwrap_or_default();
         let hint = if reaction.reacted {
             t!("chan-reaction-click-remove")
         } else {
@@ -1565,14 +1545,8 @@ impl RemindAt {
             Self::In2Hours => 120,
             Self::At(at) => return at,
             Self::Tomorrow => {
-                let tomorrow = now
-                    .to_zoned(zone.clone())
-                    .date()
-                    .tomorrow()
-                    .ok()
-                    .and_then(|day| day.at(9, 0, 0, 0).to_zoned(zone.clone()).ok());
-                return tomorrow
-                    .map_or(now.as_second() + 24 * 3600, |at| at.timestamp().as_second());
+                return end_time(DndDuration::Tomorrow, &now.to_zoned(zone.clone()))
+                    .unwrap_or(now.as_second() + 24 * 3600);
             }
         };
         now.as_second() + minutes * 60
@@ -1843,12 +1817,6 @@ choices! {
         All = "all", t!("notify-level-all");
         Mentions = "mentions", t!("notify-level-mentions");
         None = "none", t!("notify-level-none");
-    }
-}
-
-impl NotifyLevel {
-    pub fn from_id(id: &str) -> Self {
-        Self::of_id(id).unwrap_or_default()
     }
 }
 
@@ -2196,14 +2164,6 @@ fn my_link_label(url: &str, post: &Post) -> String {
     })
 }
 
-/// The host of `url`, under its name in the menu.
-fn link_host(url: &str) -> String {
-    url::Url::parse(url)
-        .ok()
-        .and_then(|url| url.host_str().map(str::to_string))
-        .unwrap_or_default()
-}
-
 /// The transcript's list of `rows`: a channel too short to fill the view
 /// sits at its bottom, right above the composer, as in Mattermost, with the
 /// space above its intro. A longer one scrolls the same either way.
@@ -2302,15 +2262,6 @@ pub(crate) fn notifies_alone(channel: &str, cx: &App) -> bool {
     crate::settings::get(cx).notify_only_from(now_ms()) == Some(channel)
 }
 
-pub(crate) fn watches_joins(channel: &str, cx: &App) -> bool {
-    crate::settings::get(cx).watches_joins(channel)
-}
-
-/// Whether a header change in `channel` notifies (#2032).
-pub(crate) fn watches_header(channel: &str, cx: &App) -> bool {
-    crate::settings::get(cx).watches_header(channel)
-}
-
 /// Whether the next message in `channel` will notify (#1768).
 pub(crate) fn watching_next(channel: &str, cx: &App) -> bool {
     cx.try_global::<NextMessage>()
@@ -2354,14 +2305,9 @@ fn author_profile<'a>(
     channel.profiles.get(*index.get(&post.author_id)?)
 }
 
-/// Whether `list` of channels in the settings has `id`.
-fn lists(list: &[String], id: &str) -> bool {
-    list.iter().any(|listed| listed == id)
-}
-
 /// Adds channel `id` to `list`, or takes it out.
 fn toggle_listed(list: &mut Vec<String>, id: &str) {
-    if lists(list, id) {
+    if listed(list, id) {
         list.retain(|listed| listed != id);
     } else {
         list.push(id.to_owned());
@@ -2523,19 +2469,6 @@ impl ChannelModel {
     }
 }
 
-/// The first line of a channel header with words in it, without the
-/// Markdown: what the channel bar shows of it, as Mattermost does.
-pub fn header_summary(header: &str) -> SharedString {
-    let plain = plain_text(header);
-    plain
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .to_owned()
-        .into()
-}
-
 /// The channel bar's line of `header`: its first line with words, with
 /// bold, italics, strikethrough, code and links marked as Mattermost
 /// shows them; a link opens like one in a message.
@@ -2578,13 +2511,6 @@ fn header_line(
                 .ok();
         }
     })
-}
-
-/// The window's selected text as a copy writes it: a message's name and
-/// time as its "Ada [12:24]: " prefix, never as the markers that carry them,
-/// and a message taken in whole as its Markdown ([`copy_source`]).
-pub(crate) fn selected_text(window: &mut Window, cx: &mut App) -> String {
-    crate::ui::message::selection_copy_text(window, cx)
 }
 
 /// Finds a shown post by id in one view, for a copy of whole messages:
@@ -2669,7 +2595,7 @@ fn resolve_copy_source(key: &str, cx: &App) -> Option<crate::ui::message::CopySo
 /// Dragging a selection carries what a copy of it would.
 pub(crate) fn install_copy_sources(cx: &mut App) {
     crate::ui::message::set_copy_sources(cx, resolve_copy_source);
-    gpui_kit::base::TextSelection::set_drag_text(selected_text, cx);
+    gpui_kit::base::TextSelection::set_drag_text(crate::ui::message::selection_copy_text, cx);
 }
 
 /// `body` followed by each quoted post as a Markdown quote under its author
@@ -2827,18 +2753,10 @@ pub(crate) fn code_file_name(language: Option<&str>) -> String {
         "python" | "py" => "py",
         "javascript" | "js" => "js",
         "typescript" | "ts" => "ts",
-        "json" => "json",
         "yaml" | "yml" => "yaml",
-        "toml" => "toml",
         "sh" | "bash" | "shell" | "zsh" => "sh",
-        "go" => "go",
-        "java" => "java",
-        "c" => "c",
         "cpp" | "c++" => "cpp",
-        "html" => "html",
-        "css" => "css",
-        "sql" => "sql",
-        "xml" => "xml",
+        same @ ("json" | "toml" | "go" | "java" | "c" | "html" | "css" | "sql" | "xml") => same,
         "diff" | "patch" => "diff",
         "markdown" | "md" => "md",
         _ => "txt",
@@ -2992,12 +2910,6 @@ fn centered_row(width: Option<Pixels>, element: gpui_kit::AnyElement) -> gpui_ki
     }
 }
 
-/// Whether a click on a message opens its thread: the web app's
-/// `click_to_reply`.
-fn click_to_reply(cx: &App) -> bool {
-    crate::settings::get(cx).click_to_reply
-}
-
 /// The row density from Preferences (PLAN §4.2 display).
 pub fn message_density(cx: &App) -> MessageDensity {
     density_of(crate::settings::get(cx).display)
@@ -3032,7 +2944,6 @@ impl OtherChannels {
     }
 }
 
-/// What a channel command does when run.
 pub type CommandRun = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// One of the channel name menu's commands, which the command palette
@@ -3507,6 +3418,9 @@ pub struct ChannelView {
     /// A jump whose post is not in the transcript yet; applied when it
     /// arrives with the channel or a later page.
     pending_jump: Option<SharedString>,
+    /// The post a jump made with the keyboard goes to: once it is shown,
+    /// it is picked and takes the keys.
+    pick_jump: Option<SharedString>,
     /// The post sync was asked to load for a jump, so a snapshot that still
     /// lacks it does not ask again.
     jump_asked: Option<SharedString>,
@@ -3595,11 +3509,8 @@ impl PostHost for ChannelView {
     type Event = ChannelEvent;
     const PREFIX: &'static str = "post";
     const VIEW: &'static str = "channel";
-    const NAME: &'static str = "channel";
     const COMPOSER: &'static str = "composer";
-    const FILE_RENAME: &'static str = "file-rename";
     const UPLOADS: &'static str = "upload";
-    const CHIPS: &'static str = "upload";
     const EDIT_UPLOADS: &'static str = EDIT_UPLOAD_PREFIX;
     const COMMANDS: crate::slash::Place = crate::slash::Place::Channel;
     const REPLIES: bool = true;
@@ -3632,6 +3543,10 @@ impl PostHost for ChannelView {
             .iter()
             .rposition(|row| matches!(row, Row::Post(_)));
         self.select_shown(newest, window, cx);
+        // The view may be on older messages, or on the first unread ones.
+        if let Some(row) = newest {
+            self.scroll_to_row(row, cx);
+        }
     }
 
     fn jump_to_shown(&mut self, id: SharedString, cx: &mut Context<Self>) {
@@ -3662,15 +3577,37 @@ impl PostHost for ChannelView {
     /// catalog and the server's custom emoji once two characters narrow it.
     fn suggestions(&self, trigger: char, query: &str, cx: &App) -> Vec<ComposerSuggestion> {
         let user_groups = crate::user_groups::UserGroups::read(cx);
-        let found = self.suggestions_with(
+        let in_channel = self
+            .model
+            .as_ref()
+            .is_some_and(|model| !model.kind.is_direct());
+        // Never the user themselves, from the channel's members or the
+        // server's people search (#2144), as the reply box already does.
+        let me = self
+            .model
+            .iter()
+            .flat_map(|model| model.profiles.iter())
+            .find(|profile| profile.own)
+            .map(|profile| format!("@{}", profile.username));
+        let mut found = composer_suggestions(
             trigger,
             query,
+            self.model
+                .iter()
+                .flat_map(|model| model.profiles.iter())
+                .filter(|profile| !profile.own),
+            &self.people,
+            &self.directory,
+            &OtherChannels::read(cx),
+            in_channel,
             user_groups,
             &crate::emoji::frequent(cx),
             &crate::emoji::custom_names(cx),
-            &OtherChannels::read(cx),
             Some(&SuggestClock::now(cx)),
         );
+        if let Some(me) = me {
+            found.retain(|suggestion| suggestion.value.as_ref() != me);
+        }
         if trigger != '@' {
             return found;
         }
@@ -3774,7 +3711,80 @@ impl PostHost for ChannelView {
     }
 
     fn send_uploaded(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        self.send_confirmed(text, window, cx);
+        let body: SharedString = text.trim().to_string().into();
+        if body.chars().count() > self.max_post_size() {
+            return;
+        }
+        // Enter while files upload waits for them (#149).
+        let Some(files) = self.take_files(!body.is_empty(), cx) else {
+            return;
+        };
+        let file_ids: Vec<SharedString> = files.iter().map(|file| file.id.clone()).collect();
+        let Some(model) = self.model.as_deref() else {
+            return;
+        };
+        let now = now_ms();
+        let (time, day, date, continues) = outgoing_stamp(&model.posts, now);
+        let author_id = own_id(&model.posts);
+        let priority = self.take_priority(cx);
+        let burn = std::mem::take(&mut self.burn) && self.may_burn(cx);
+        self.pending_seq += 1;
+        let post = Post {
+            burn: burn.then_some(Burn::Mine),
+            created_ms: now,
+            id: format!("pending-{}", self.pending_seq).into(),
+            author: self.me.clone(),
+            author_id,
+            kind: PostKind::Regular,
+            time,
+            day,
+            date,
+            body: body.clone(),
+            continues,
+            mine: true,
+            status: PostStatus::outgoing(),
+            files,
+            priority: Self::shown_priority(priority.as_ref()),
+            ..Default::default()
+        };
+        // Only the new row joins the list: rebuilding it would measure every
+        // row again in the frame that should only add this one.
+        self.append_posts(vec![post], cx);
+        // Your own message always shows, as in Mattermost, even when the
+        // list was scrolled up (#678).
+        self.unseen = 0;
+        self.jumped_from = None;
+        if self.history.at_end {
+            self.list.update(cx, |list, cx| list.scroll_to_end(cx));
+        } else {
+            self.jump_latest(cx);
+        }
+        let unfurl = self.clear_sent(&body, window, cx);
+        let file_ids_empty = file_ids.is_empty();
+        crate::settings::note_mentions(&body, cx);
+        if let Some(after) = crate::preview::send_confirms_after() {
+            let id: SharedString = format!("pending-{}", self.pending_seq).into();
+            cx.after(after, |this, cx| this.confirm_in_preview(id, cx))
+                .detach();
+        }
+        cx.emit(ChannelEvent::Send {
+            text: body.clone(),
+            files: file_ids,
+            unfurl,
+            priority,
+            burn,
+            remind: self.remind_send.take(),
+        });
+        if let Some((channel, name)) = self.also_send.take()
+            && !burn
+        {
+            cx.emit(ChannelEvent::AlsoSend {
+                channel,
+                name,
+                text: body.clone(),
+                files: !file_ids_empty,
+            });
+        }
     }
 
     fn schedule_unchecked(&mut self, at: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -4016,6 +4026,7 @@ impl PostHost for ChannelView {
         if self.find.take().is_some() {
             self.permalink = None;
             self.pending_jump = None;
+            self.pick_jump = None;
             self.jump_asked = None;
             self.focus_composer(window, cx);
             cx.notify();
@@ -4046,8 +4057,27 @@ impl PostHost for ChannelView {
         self.context_post = (!from_bar).then(|| post.id.clone());
     }
 
+    /// "Add to my links here" on a web link's menu (#1685), named for
+    /// its preview's title, its label in the message, or itself.
     fn own_link_item(&self, url: &SharedString, post: &Post, cx: &App) -> Option<MenuItem> {
-        self.add_my_link_item(url, post, cx)
+        if !(url.starts_with("https://") || url.starts_with("http://"))
+            || !crate::user_notes::editable(cx)
+        {
+            return None;
+        }
+        let channel = self.model.as_ref()?.id.to_string();
+        if crate::user_notes::my_links(&channel, cx)
+            .iter()
+            .any(|(_, kept)| kept == url.as_ref())
+        {
+            return None;
+        }
+        let label = my_link_label(url, post);
+        let url = url.to_string();
+        Some(
+            MenuItem::new("channel.link.my-links", t!("chan-my-links-add"))
+                .on_click(move |_, _, cx| crate::user_notes::add_link(&channel, &label, &url, cx)),
+        )
     }
 
     /// `~` completes the channels the user has not joined too.
@@ -4362,6 +4392,7 @@ impl ChannelView {
             unseen: 0,
             list_width: Rc::default(),
             pending_jump: None,
+            pick_jump: None,
             jump_asked: None,
             history: History::default(),
             first_load: FirstLoad::default(),
@@ -4417,10 +4448,20 @@ impl ChannelView {
         }
     }
 
-    /// Puts the caret in the composer (Ctrl+Shift+L).
-    pub fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer
-            .update(cx, |composer, cx| composer.focus(window, cx))
+    /// Puts the caret in the composer (Ctrl+Shift+L), leaving a picked
+    /// message.
+    pub fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_row(None, window, cx);
+    }
+
+    /// Takes the keys back when the pane beside the channel closes: the
+    /// picked message, or else the composer.
+    pub fn take_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selection.is_some() {
+            window.focus(&self.list_focus, cx);
+        } else {
+            self.focus_composer(window, cx);
+        }
     }
 
     /// Replaces the channel and resets the transcript to its end.
@@ -4454,6 +4495,10 @@ impl ChannelView {
             self.mention_hops.clear();
             self.mention_hops_for = None;
             crate::apps::forget(cx.entity_id(), cx);
+            self.apps = crate::apps::ChannelApps {
+                channel_id: model.as_ref().map(|m| m.id.clone()).unwrap_or_default(),
+                ..Default::default()
+            };
             if let Some((bookmarks, apps)) = model
                 .as_ref()
                 .and_then(|model| crate::preview::bookmarks(&model.id))
@@ -4550,7 +4595,6 @@ impl ChannelView {
         }
     }
 
-    /// The row that shows post `id`.
     fn row_of(&self, id: &str) -> Option<usize> {
         post_row(self.model.as_deref()?, &self.rows, id)
     }
@@ -4916,6 +4960,32 @@ impl ChannelView {
         self.tint(post, cx);
     }
 
+    /// [`Self::jump_to`] with the keyboard: `post` is picked too, so its
+    /// keys and the arrows go on from it.
+    pub fn jump_to_and_pick(&mut self, post: SharedString, cx: &mut Context<Self>) {
+        self.pick_jump = Some(post.clone());
+        self.jump_to(post, cx);
+        cx.notify();
+    }
+
+    /// Picks the post of [`Self::jump_to_and_pick`] once the jump landed.
+    fn pick_jumped(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending_jump.is_some() {
+            return;
+        }
+        let Some(post) = self.pick_jump.take() else {
+            return;
+        };
+        // After this draw: the button focus leaves has to lose its ring.
+        let view = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            view.update(cx, |this, cx| {
+                this.select_shown(this.row_of(&post), window, cx)
+            })
+            .ok();
+        });
+    }
+
     fn apply_pending_jump(&mut self, cx: &mut Context<Self>) {
         if let Some(post) = self.pending_jump.clone() {
             self.jump_to(post, cx);
@@ -5044,7 +5114,7 @@ impl ChannelView {
         cx: &mut Context<Self>,
     ) {
         let newer = self.history.loading_newer && !self.history.loading;
-        self.history = History {
+        let history = History {
             at_start,
             at_end,
             loading: false,
@@ -5052,10 +5122,14 @@ impl ChannelView {
             failed: failed && !newer,
             failed_newer: failed && newer,
         };
+        let changed = std::mem::replace(&mut self.history, history) != history;
         let last = self.rows.len();
         // After the jump pill, sync's latest posts arrive as a patch that
         // swaps every row, so the scroll goes to the end here.
         let to_end = at_end && std::mem::take(&mut self.open_at_end);
+        if !changed && !to_end {
+            return;
+        }
         self.list.update(cx, |list, cx| {
             list.remeasure_items(0..1, cx);
             list.remeasure_items(last.saturating_sub(1)..last, cx);
@@ -5222,7 +5296,6 @@ impl ChannelView {
                 .px(scaled(&theme, metrics::GUTTER))
                 .pt(theme.space(2.))
                 .child(style::tipped(
-                    "channel.next-unread.tip",
                     // i18n-ignore: keymap action name
                     actions::tooltip_text(&t!("chan-next-unread-tip"), "Next unread channel"),
                     div()
@@ -5321,16 +5394,8 @@ impl ChannelView {
                     )),
                 )
                 .into_any_element()
-        } else if self.history.at_start {
-            match self.model.clone() {
-                Some(channel) => Self::channel_intro(&channel, cx).into_any_element(),
-                None => row
-                    .child(t!(
-                        "chan-start-of",
-                        name = t!("chan-the-channel").to_string()
-                    ))
-                    .into_any_element(),
-            }
+        } else if let Some(channel) = self.model.clone().filter(|_| self.history.at_start) {
+            Self::channel_intro(&channel, cx).into_any_element()
         } else {
             // Nothing to show yet; the request goes out as the row renders.
             div().h(theme.space(2.)).into_any_element()
@@ -5662,6 +5727,28 @@ impl ChannelView {
     }
 
     pub fn set_details(&mut self, details: crate::live::Details, cx: &mut Context<Self>) {
+        // Each answer from the server as a channel opens brings the details
+        // again, mostly as they are, or with new counts: those show in the
+        // header alone, so the messages are not drawn again for them.
+        let Some(model) = self.model.as_deref() else {
+            return;
+        };
+        let rows_changed = model.header != details.header
+            || model.purpose != details.purpose
+            || model.created != details.created
+            || model.rights != details.rights
+            || model.delete_others != details.delete_others
+            || self.apps != details.apps;
+        let changed = rows_changed
+            || model.members != details.members
+            || model.pinned != details.pinned
+            || model.files != details.files
+            || model.guests != details.guests
+            || model.timezones != details.timezones
+            || self.bookmarks.read(cx).model() != details.bookmarks.as_ref();
+        if !changed {
+            return;
+        }
         if let Some(model) = self.model_mut() {
             model.header = details.header;
             model.purpose = details.purpose;
@@ -5683,7 +5770,11 @@ impl ChannelView {
             if menu_changed {
                 self.rebuild_header_menu(cx);
             }
-            self.notify_posts(cx);
+            if rows_changed {
+                self.notify_posts(cx);
+            } else {
+                cx.notify();
+            }
         }
     }
 
@@ -5789,36 +5880,25 @@ impl ChannelView {
     /// Puts a private reply's quote in the composer once its direct
     /// message shows, after anything already drafted there.
     pub(crate) fn take_private_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let here = self.model.as_ref().map(|model| model.id.clone());
-        let pending = cx
-            .try_global::<ChannelQuote>()
-            .and_then(|quote| quote.0.as_ref());
-        if here.is_some()
-            && pending.is_some_and(|(channel, _)| Some(channel) == here.as_ref())
-            && let Some((_, quote)) = cx.global_mut::<ChannelQuote>().0.take()
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let mut quote = cx
+            .default_global::<ChannelQuote>()
+            .0
+            .take_if(|(channel, _)| *channel == model.id);
+        if quote.is_none()
+            && matches!(model.kind, ChannelKind::Direct { .. })
+            && let Some(person) = model.person.as_ref()
         {
+            quote = cx
+                .default_global::<PrivateReply>()
+                .0
+                .take_if(|(user_id, _)| *user_id == person.user_id);
+        }
+        if let Some((_, quote)) = quote {
             self.add_quote(&quote, window, cx);
-            return;
         }
-        let person = self
-            .model
-            .as_ref()
-            .filter(|model| matches!(model.kind, ChannelKind::Direct { .. }))
-            .and_then(|model| model.person.as_ref())
-            .map(|person| person.user_id.clone());
-        let Some(person) = person else {
-            return;
-        };
-        let pending = cx
-            .try_global::<PrivateReply>()
-            .and_then(|reply| reply.0.as_ref());
-        if !pending.is_some_and(|(user_id, _)| *user_id == person) {
-            return;
-        }
-        let Some((_, quote)) = cx.global_mut::<PrivateReply>().0.take() else {
-            return;
-        };
-        self.add_quote(&quote, window, cx);
     }
 
     /// Puts `quote` after anything drafted, apart by a blank line, and
@@ -5828,18 +5908,10 @@ impl ChannelView {
             let existing = composer.value(cx).to_string();
             let end = existing.len();
             composer.set_selection(end..end, cx);
-            let lead = if existing.trim().is_empty() || existing.ends_with("\n\n") {
-                ""
-            } else if existing.ends_with('\n') {
-                "\n"
-            } else {
-                "\n\n"
-            };
+            let lead = blank_line_after(&existing);
             composer.insert(format!("{lead}{quote}"), window, cx);
             composer.focus(window, cx);
         });
-        let text = self.composer.read(cx).value(cx);
-        self.count_draft(&text, cx);
     }
 
     fn sync_draft_counter(&self, cx: &mut Context<Self>) {
@@ -5906,8 +5978,6 @@ impl ChannelView {
         any
     }
 
-    /// The channel's draft changed elsewhere; the composer follows unless
-    /// the user has typed since it was saved.
     #[cfg(test)]
     pub(crate) fn composer_for_tests(&self) -> &Entity<ComposerState> {
         &self.composer
@@ -6055,7 +6125,7 @@ impl ChannelView {
     /// What the user hid in this channel (#1678, #1722, #1758).
     fn hidden(&self, cx: &App) -> Hidden {
         let hides = |list: fn(&Settings) -> &Vec<String>| {
-            self.set_here(cx, |settings, id| lists(list(settings), id))
+            self.set_here(cx, |settings, id| listed(list(settings), id))
         };
         Hidden {
             integrations: hides(|settings| &settings.integrations_hidden),
@@ -6237,84 +6307,7 @@ impl ChannelView {
             self.channel_wide.open(window, cx);
             return;
         }
-        self.send_confirmed(text, window, cx);
-    }
-
-    fn send_confirmed(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        let body: SharedString = text.trim().to_string().into();
-        if body.chars().count() > self.max_post_size() {
-            return;
-        }
-        // Enter while files upload waits for them (#149).
-        let Some(files) = self.take_files(!body.is_empty(), cx) else {
-            return;
-        };
-        let file_ids: Vec<SharedString> = files.iter().map(|file| file.id.clone()).collect();
-        let Some(model) = self.model.as_deref() else {
-            return;
-        };
-        let now = now_ms();
-        let (time, day, date, continues) = outgoing_stamp(&model.posts, now);
-        let author_id = own_id(&model.posts);
-        let priority = self.take_priority(cx);
-        let burn = std::mem::take(&mut self.burn) && self.may_burn(cx);
-        self.pending_seq += 1;
-        let post = Post {
-            burn: burn.then_some(Burn::Mine),
-            created_ms: now,
-            id: format!("pending-{}", self.pending_seq).into(),
-            author: self.me.clone(),
-            author_id,
-            kind: PostKind::Regular,
-            time,
-            day,
-            date,
-            body: body.clone(),
-            continues,
-            mine: true,
-            status: PostStatus::outgoing(),
-            files,
-            priority: Self::shown_priority(priority.as_ref()),
-            ..Default::default()
-        };
-        // Only the new row joins the list: rebuilding it would measure every
-        // row again in the frame that should only add this one.
-        self.append_posts(vec![post], cx);
-        // Your own message always shows, as in Mattermost, even when the
-        // list was scrolled up (#678).
-        self.unseen = 0;
-        self.jumped_from = None;
-        if self.history.at_end {
-            self.list.update(cx, |list, cx| list.scroll_to_end(cx));
-        } else {
-            self.jump_latest(cx);
-        }
-        let unfurl = self.clear_sent(&body, window, cx);
-        let file_ids_empty = file_ids.is_empty();
-        crate::settings::note_mentions(&body, cx);
-        if let Some(after) = crate::preview::send_confirms_after() {
-            let id: SharedString = format!("pending-{}", self.pending_seq).into();
-            cx.after(after, |this, cx| this.confirm_in_preview(id, cx))
-                .detach();
-        }
-        cx.emit(ChannelEvent::Send {
-            text: body.clone(),
-            files: file_ids,
-            unfurl,
-            priority,
-            burn,
-            remind: self.remind_send.take(),
-        });
-        if let Some((channel, name)) = self.also_send.take()
-            && !burn
-        {
-            cx.emit(ChannelEvent::AlsoSend {
-                channel,
-                name,
-                text: body.clone(),
-                files: !file_ids_empty,
-            });
-        }
+        self.send_uploaded(text, window, cx);
     }
 
     /// The preview's stand-in for sync taking a send
@@ -6367,51 +6360,6 @@ impl ChannelView {
             self.composer
                 .update(cx, |composer, cx| composer.set_suggestions(suggestions, cx));
         }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn suggestions_with(
-        &self,
-        trigger: char,
-        query: &str,
-        user_groups: &[matty_api::models::Group],
-        frequent: &[SharedString],
-        custom_emoji: &[String],
-        others: &[ChannelRow],
-        clock: Option<&SuggestClock>,
-    ) -> Vec<ComposerSuggestion> {
-        let in_channel = self
-            .model
-            .as_ref()
-            .is_some_and(|model| !model.kind.is_direct());
-        // Never the user themselves, from the channel's members or the
-        // server's people search (#2144), as the reply box already does.
-        let me = self
-            .model
-            .iter()
-            .flat_map(|model| model.profiles.iter())
-            .find(|profile| profile.own)
-            .map(|profile| format!("@{}", profile.username));
-        let mut suggestions = composer_suggestions(
-            trigger,
-            query,
-            self.model
-                .iter()
-                .flat_map(|model| model.profiles.iter())
-                .filter(|profile| !profile.own),
-            &self.people,
-            &self.directory,
-            others,
-            in_channel,
-            user_groups,
-            frequent,
-            custom_emoji,
-            clock,
-        );
-        if let Some(me) = me {
-            suggestions.retain(|suggestion| suggestion.value.as_ref() != me);
-        }
-        suggestions
     }
 
     /// Forwards the picked messages that can be forwarded (#1783).
@@ -6497,21 +6445,12 @@ impl ChannelView {
         ) {
             return;
         }
-        let mut now_pinned = false;
-        let changed = self.mutate_post(
-            &id,
-            |post| {
-                post.pinned = !post.pinned;
-                now_pinned = post.pinned;
-            },
-            cx,
-        );
-        if changed {
+        if self.mutate_post(&id, |post| post.pinned = !pinned, cx) {
             if let Some(channel) = self.model_mut() {
-                channel.pinned = if now_pinned {
-                    channel.pinned + 1
-                } else {
+                channel.pinned = if pinned {
                     channel.pinned.saturating_sub(1)
+                } else {
+                    channel.pinned + 1
                 };
             }
             cx.emit(ChannelEvent::TogglePin(id));
@@ -6576,8 +6515,6 @@ impl ChannelView {
         })
     }
 
-    /// Rebuilds the channel name's menu for `model`: conversations with
-    /// people cannot be renamed or left.
     /// Takes the sidebar's categories for the name menu's Move to.
     pub fn set_categories(&mut self, categories: Vec<MoveTarget>, cx: &mut Context<Self>) {
         if self.categories != categories {
@@ -6648,14 +6585,7 @@ impl ChannelView {
         }));
         // Each saved reply, found by typing its name (#2033).
         if let Some(model) = self.model.as_ref() {
-            let place = crate::saved_replies::Place {
-                channel: model.id.to_string(),
-                channel_name: model.name.to_string(),
-                person: model
-                    .person
-                    .as_ref()
-                    .map(|person| person.display_name.to_string()),
-            };
+            let place = self.reply_place();
             for (slot, title, text) in crate::saved_replies::palette(&model.id, cx) {
                 let (composer, place) = (self.composer.downgrade(), place.clone());
                 commands.push(ChannelCommand {
@@ -6713,7 +6643,9 @@ impl ChannelView {
         let mut items: Vec<MenuItem> = self
             .categories
             .iter()
-            .filter(|target| target.kind.takes(&model.kind) && !target.channels.contains(&model.id))
+            .filter(|target| {
+                target.kind.takes(model.kind.is_direct()) && !target.channels.contains(&model.id)
+            })
             .map(|target| {
                 emit(
                     format!("channel.menu.move.{}", target.id),
@@ -6733,29 +6665,6 @@ impl ChannelView {
         Some(MenuItem::submenu("channel.menu.move", menu, items).icon(LucideIcon::FolderInput))
     }
 
-    /// "Add to my links here" on a web link's menu (#1685), named for
-    /// its preview's title, its label in the message, or itself.
-    fn add_my_link_item(&self, url: &SharedString, post: &Post, cx: &App) -> Option<MenuItem> {
-        if !(url.starts_with("https://") || url.starts_with("http://"))
-            || !crate::user_notes::editable(cx)
-        {
-            return None;
-        }
-        let channel = self.model.as_ref()?.id.to_string();
-        if crate::user_notes::my_links(&channel, cx)
-            .iter()
-            .any(|(_, kept)| kept == url.as_ref())
-        {
-            return None;
-        }
-        let label = my_link_label(url, post);
-        let url = url.to_string();
-        Some(
-            MenuItem::new("channel.link.my-links", t!("chan-my-links-add"))
-                .on_click(move |_, _, cx| crate::user_notes::add_link(&channel, &label, &url, cx)),
-        )
-    }
-
     /// The user's own links for this channel (#1685): each opens; a
     /// submenu takes one off.
     fn my_links_menu(&self, view: &gpui_kit::WeakEntity<Self>, cx: &App) -> Option<MenuItem> {
@@ -6771,7 +6680,7 @@ impl ChannelView {
             .map(|(at, (label, url))| {
                 let url = SharedString::from(url.clone());
                 let weak = view.clone();
-                let host = SharedString::from(link_host(&url));
+                let host = crate::remote_images::host(&url);
                 menu_commands::act_in(
                     &menu,
                     format!("channel.menu.my-links.{at}"),
@@ -7066,7 +6975,7 @@ impl ChannelView {
             toggle(
                 "collapse-previews",
                 self.set_here(cx, |settings, id| {
-                    lists(&settings.previews_collapsed_in, id)
+                    listed(&settings.previews_collapsed_in, id)
                 }),
                 [
                     t!("chan-menu-previews-expand"),
@@ -7327,7 +7236,7 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let handle = self.notifications.read(cx).handle().clone();
+        let handle = self.notifications.read(cx).handle.clone();
         let popup = dialog_popup("channel.notifications.popup", t!("chan-notifications"), cx)
             .max_h(UiTheme::read(cx).space(170.))
             .child(self.notifications.clone());
@@ -7394,14 +7303,14 @@ impl ChannelView {
     }
 
     fn banner_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let handle = self.banner_edit.read(cx).handle().clone();
+        let handle = self.banner_edit.read(cx).handle.clone();
         let popup = dialog_popup("channel.banner-edit.popup", t!("channel-banner-title"), cx)
             .child(self.banner_edit.clone());
         dialog("channel.banner-edit", &handle, popup, window, cx)
     }
 
     fn edit_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let handle = self.edit.read(cx).handle().clone();
+        let handle = self.edit.read(cx).handle.clone();
         let title = self.edit.read(cx).field().title();
         let popup = dialog_popup("channel.edit.popup", title, cx).child(self.edit.clone());
         dialog("channel.edit", &handle, popup, window, cx)
@@ -7837,7 +7746,7 @@ impl ChannelView {
                 .child(glyph(icon, metrics::ICON_SMALL, color, &theme))
                 .children(count.map(|count| count.to_string()))
                 .on_click(sends(event, cx));
-            style::tipped(SharedString::from(format!("{id}.tip")), tip, button)
+            style::tipped(tip, button)
         };
         let counts = self.header_counts_shown(&theme).then(|| {
             let members = (!direct).then(|| {
@@ -7967,7 +7876,6 @@ impl ChannelView {
                     )
                     .when(!compact, |row| {
                         row.child(style::tipped(
-                            "channel.star.tip",
                             favorite_label.clone(),
                             ghost_icon("channel.star", favorite_label)
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -8012,7 +7920,6 @@ impl ChannelView {
                     .children(guests)
                     .when(self.chrome.folded_split, |row| {
                         row.child(style::tipped(
-                            "channel.other-pane.tip",
                             t!("keymap-focus-other-pane"),
                             action(
                                 "channel.other-pane",
@@ -8026,7 +7933,6 @@ impl ChannelView {
                     })
                     .when(!compact, |row| {
                         row.child(style::tipped(
-                            "channel.info.tip",
                             actions::tooltip_text(&t!("chan-info"), "Channel info"),
                             if open == Some(crate::chrome::Panel::Info) {
                                 let color = theme.colors.accent_foreground;
@@ -8041,7 +7947,6 @@ impl ChannelView {
                         ))
                     })
                     .child(style::tipped(
-                        "channel.more.tip",
                         t!("chan-actions"),
                         action("channel.more", t!("chan-actions"), LucideIcon::Ellipsis)
                             .opens_menu()
@@ -8115,7 +8020,7 @@ impl ChannelView {
             let avatar = crate::webhooks::avatar(avatar_id, webhook, &post.author, cx);
             return match profile {
                 Some(profile) => {
-                    Self::webhook_popover(&id, "avatar", post, webhook, avatar, profile, card, cx)
+                    Self::webhook_popover(&id, "avatar", post, webhook, avatar, profile, card)
                 }
                 None => avatar,
             };
@@ -8182,7 +8087,6 @@ impl ChannelView {
                     post.author.clone(),
                     profile,
                     card,
-                    cx,
                 ),
                 None => post.author.clone().into_any_element(),
             };
@@ -8222,7 +8126,7 @@ impl ChannelView {
             trigger,
             profile,
         );
-        let status = post_row::author_status("post", post, cx);
+        let status = post_row::author_status(post, cx);
         if tag.is_none()
             && status.is_none()
             && ai_mark.is_none()
@@ -8255,7 +8159,6 @@ impl ChannelView {
     /// `trigger` wrapped in a webhook post's card, which names the person
     /// who made the integration (`profile`) rather than offering to message
     /// them, as the webapp's does.
-    #[allow(clippy::too_many_arguments)]
     fn webhook_popover(
         id: &SharedString,
         slot: &'static str,
@@ -8264,7 +8167,6 @@ impl ChannelView {
         trigger: impl IntoElement,
         profile: &UserProfile,
         card: usize,
-        _cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let (card_id, webhook, name, creator) = (
             id.clone(),
@@ -8360,7 +8262,7 @@ impl ChannelView {
         // and a text selection keep their own.
         .when(post.status == PostStatus::Sent && editor.is_none(), |row| {
             let (view, root, unread) = (view.clone(), post.thread_root(), id.clone());
-            let replies = click_to_reply(cx);
+            let replies = crate::settings::get(cx).click_to_reply;
             row.on_click(move |event, _, cx| {
                 let alt = event.modifiers().alt;
                 view.update(cx, |this, cx| {
@@ -9351,10 +9253,10 @@ fn empty_text(connected: bool) -> (SharedString, SharedString) {
 impl ChannelView {
     pub(crate) fn any_dialog_open(&self, cx: &gpui_kit::App) -> bool {
         self.shared_dialog_open(cx)
-            || self.edit.read(cx).handle().is_open()
-            || self.banner_edit.read(cx).handle().is_open()
+            || self.edit.read(cx).handle.is_open()
+            || self.banner_edit.read(cx).handle.is_open()
             || self.jump_date.read(cx).is_open()
-            || self.notifications.read(cx).handle().is_open()
+            || self.notifications.read(cx).handle.is_open()
             || self.add_members.read(cx).handle().is_open()
             || self.leave.is_open()
             || self.channel_wide.is_open()
@@ -9391,6 +9293,7 @@ impl Render for ChannelView {
         crate::perf::drew(crate::perf::Drawn::Channel);
         self.composer_cap = style::composer_cap(window, self.previewing);
         self.watch_relative_times(cx);
+        self.pick_jumped(window, cx);
         let theme = UiTheme::read(cx).clone();
         let root = v_flex()
             .key_context(actions::CHANNEL_VIEW)
@@ -10069,7 +9972,6 @@ pub(crate) fn composer_emoji<F: Fn(&bool, &mut Window, &mut App) + 'static>(
             .trigger_with(move |_, _, _| {
                 style::tipped_when(
                     !open,
-                    "composer.emoji.tip",
                     actions::tooltip_text(&t!("chan-emoji"), "Emoji picker"),
                     button,
                 )
@@ -10261,19 +10163,18 @@ fn status_header(
 
 /// `@here`, `@channel` and `@all`, after the people, as the webapp offers
 /// them in a channel.
-fn group_mentions(query: &str, limit: usize) -> Vec<ComposerSuggestion> {
-    let groups = [
-        ("here", t!("chan-mention-here")),
-        ("channel", t!("chan-mention-channel")),
-        ("all", t!("chan-mention-channel")),
-    ];
-    groups
+fn group_mentions(query: &str) -> Vec<ComposerSuggestion> {
+    CHANNEL_WIDE
         .iter()
-        .filter(|(name, _)| name.starts_with(query))
-        .take(limit)
-        .map(|(name, what)| {
+        .filter(|name| name.starts_with(query))
+        .map(|name| {
+            let what = if *name == "here" {
+                t!("chan-mention-here")
+            } else {
+                t!("chan-mention-channel")
+            };
             ComposerSuggestion::new(format!("@{name}"), format!("@{name}"))
-                .description(what.clone())
+                .description(what)
                 .icon(LucideIcon::Users)
         })
         .collect()
@@ -10312,55 +10213,7 @@ pub(crate) fn with_mention_lists(
 }
 
 /// The `@` name a composer last asked the server about, and the answer.
-/// Shared by the channel and thread composers.
-#[derive(Default)]
-pub(crate) struct PeopleAsk {
-    /// The `@` query the composer shows suggestions for, if any.
-    asking: Option<String>,
-    /// The server's matches for a typed `@name`, by what was typed.
-    answer: Option<(String, Vec<UserProfile>)>,
-}
-
-impl PeopleAsk {
-    /// Notes what the composer is completing; the term to ask the server
-    /// about, once per `@` query.
-    pub(crate) fn ask(&mut self, trigger: char, query: &str) -> Option<String> {
-        if trigger != '@' {
-            self.asking = None;
-            return None;
-        }
-        let query = query.to_lowercase();
-        if self.asking.as_deref() == Some(query.as_str()) {
-            return None;
-        }
-        self.asking = Some(query.clone());
-        self.answer
-            .as_ref()
-            .is_none_or(|(term, _)| *term != query)
-            .then_some(query)
-    }
-
-    /// Keeps the server's matches for `term`; whether the composer still
-    /// shows that query.
-    pub(crate) fn answer(&mut self, term: &str, people: Vec<UserProfile>) -> bool {
-        self.answer = Some((term.to_owned(), people));
-        self.asking.as_deref() == Some(term)
-    }
-
-    /// Everyone the server last found.
-    pub(crate) fn found(&self) -> impl Iterator<Item = &UserProfile> {
-        self.answer.iter().flat_map(|(_, people)| people.iter())
-    }
-
-    /// The server's matches that still fit `query`.
-    fn matches(&self, query: &str) -> impl Iterator<Item = &UserProfile> + use<'_> {
-        let query = query.to_owned();
-        self.answer
-            .iter()
-            .filter(move |(term, _)| query.starts_with(term.as_str()))
-            .flat_map(|(_, people)| people.iter())
-    }
-}
+pub(crate) type PeopleAsk = matty_sync::mentions::PeopleAsk<UserProfile>;
 
 /// Suggestions for a composer trigger (PLAN §4.3): `@` people from `local`
 /// then the server's matches, plus the group mentions in a channel; `~`
@@ -10394,7 +10247,7 @@ pub(crate) fn composer_suggestions<'a>(
                     .collect();
             if groups {
                 mentions.extend(
-                    group_mentions(&query, LIMIT - mentions.len())
+                    group_mentions(&query)
                         .into_iter()
                         .map(|group| group.section(t!("chan-suggest-special"))),
                 );
@@ -10432,19 +10285,8 @@ pub(crate) fn composer_suggestions<'a>(
             found
         }
         '~' => {
-            // As Mattermost matches: the start of a word of the name or
-            // of the URL name, so "r" finds Random, not Engineering.
-            let starts_a_word = |text: &str| {
-                text.to_lowercase()
-                    .split(|c: char| !c.is_alphanumeric())
-                    .any(|word| word.starts_with(&query))
-            };
             let matches = |row: &&ChannelRow| {
-                !row.kind.is_direct()
-                    && (starts_a_word(&row.name)
-                        || row.handle.as_ref().is_some_and(|handle| {
-                            handle.to_lowercase().starts_with(&query) || starts_a_word(handle)
-                        }))
+                !row.kind.is_direct() && channel_matches(&query, &row.name, row.handle.as_deref())
             };
             let suggestion = |row: &ChannelRow, section: SharedString| {
                 // Mattermost links `~url-name`, not the display name.
@@ -10527,20 +10369,11 @@ fn availability(profile: &UserProfile, clock: &SuggestClock) -> Option<SharedStr
     if profile.tag == Some(crate::profile::AuthorTag::Bot) {
         return None;
     }
-    let zone = jiff::tz::TimeZone::get(profile.time_zone.as_deref()?).ok()?;
-    let at = clock.now.timestamp();
-    if zone.to_offset(at) == clock.now.time_zone().to_offset(at) {
-        return None;
-    }
-    let theirs = at.to_zoned(zone);
-    (theirs.hour() < 7 || theirs.hour() >= 21).then(|| {
-        t!(
-            "chan-suggest-night",
-            time = clock
-                .format
-                .format(theirs.hour() as u16 * 60 + theirs.minute() as u16)
-        )
-    })
+    let zone = profile.time_zone.as_deref()?;
+    let (minutes, _) =
+        crate::profile::clock_elsewhere(zone, clock.now.time_zone(), clock.now.timestamp())?;
+    (!(7 * 60..21 * 60).contains(&minutes))
+        .then(|| t!("chan-suggest-night", time = clock.format.format(minutes)))
 }
 
 /// `@` suggestions from `profiles` for `query` (lowercase): a person
@@ -10553,28 +10386,17 @@ fn people_suggestions<'a>(
     limit: usize,
     clock: Option<&SuggestClock>,
 ) -> Vec<ComposerSuggestion> {
-    // As in Mattermost: a username, or a word of the name, that starts
-    // with what was typed; "a" finds ada and Alan, not ivan.konrad.
-    let starts_a_word = |text: &str| {
-        text.to_lowercase()
-            .split(|c: char| c.is_whitespace() || matches!(c, '.' | '-' | '_'))
-            .any(|word| word.starts_with(query))
-    };
-    // By username, then by name; a job title finds people too (#1745),
-    // after every name match.
+    // A job title finds people too (#1745), after every name match.
     let kind = |profile: &UserProfile| {
-        if profile.username.to_lowercase().starts_with(query) {
-            Some(0)
-        } else if starts_a_word(&profile.display_name)
-            || profile.full_name.as_deref().is_some_and(starts_a_word)
-        {
-            Some(1)
-        } else {
-            let titled = profile.position.as_deref().is_some_and(starts_a_word);
-            titled.then_some(2)
-        }
+        let full_name = profile.full_name.as_deref();
+        person_match(
+            query,
+            &profile.username,
+            [profile.display_name.as_ref()].into_iter().chain(full_name),
+            profile.position.as_deref().unwrap_or_default(),
+        )
     };
-    let mut found: Vec<(i32, &UserProfile)> = profiles
+    let mut found: Vec<(u8, &UserProfile)> = profiles
         .filter_map(|profile| Some((kind(profile)?, profile)))
         .collect();
     // Within each kind of name match, who the user mentioned lately comes
@@ -10714,26 +10536,43 @@ fn system_icon(lines: &[&str]) -> LucideIcon {
     }
 }
 
-/// Puts a taken-back message (undo send, #1489) at the start of
-/// `composer`, a blank line before anything typed since, and focuses it.
-pub(crate) fn put_back_into(
-    composer: &Entity<ComposerState>,
-    text: &str,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    composer.update(cx, |composer, cx| {
-        let typed = composer.value(cx).to_string();
-        let text = if typed.trim().is_empty() {
-            text.to_string()
-        } else {
-            format!("{text}\n\n{typed}")
-        };
-        let end = composer.value(cx).len();
-        composer.set_selection(0..end, cx);
-        composer.insert(text, window, cx);
-        composer.focus(window, cx);
-    });
+/// Whether "Hide message" (#1566) is on a post's menu: someone else's
+/// message, as the hidden-person fold takes only those.
+pub(crate) fn hideable(post: &Post) -> bool {
+    !post.mine && matches!(post.kind, PostKind::Regular) && post.status == PostStatus::Sent
+}
+
+/// "Search for …" on a post's menu while words in it are selected
+/// (#1557): the query, as one line and a phrase when it has spaces, and
+/// a short form for the menu.
+pub(crate) fn selection_search(selected: &str) -> Option<(String, String)> {
+    const SHOWN: usize = 30;
+    const LONGEST: usize = 200;
+    let words: Vec<&str> = selected.split_whitespace().collect();
+    let text: String = words
+        .join(" ")
+        .chars()
+        .filter(|c| *c != '"')
+        .take(LONGEST)
+        .collect();
+    let text = text.trim().to_owned();
+    if text.is_empty() {
+        return None;
+    }
+    let shown = if text.chars().count() > SHOWN {
+        let cut: String = text.chars().take(SHOWN - 1).collect();
+        format!("{}…", cut.trim_end())
+    } else {
+        text.clone()
+    };
+    // A phrase, or anything Mattermost would read as a modifier, such
+    // as `from:ada` or `-flag`, is quoted.
+    let query = if text.chars().any(|c| !c.is_alphanumeric()) {
+        format!("\"{text}\"")
+    } else {
+        text
+    };
+    Some((query, shown))
 }
 
 #[cfg(test)]
@@ -10852,7 +10691,6 @@ mod tests {
     /// and a view that goes (signed out, closed) leaves nothing behind.
     #[gpui_kit::test]
     fn copy_sources_belong_to_their_view(cx: &mut TestAppContext) {
-        use gpui_kit::AppContext as _;
         cx.update(|cx| crate::settings::SettingsStore::init(None, cx));
         let shown = |body: &str| {
             ShownPosts(vec![Post {
@@ -11011,18 +10849,6 @@ mod tests {
         assert!(!has_mention("no mention"));
     }
 
-    /// A header with paragraphs shows its first line in the bar, as
-    /// Mattermost does; the rest is in the hover card.
-    #[test]
-    fn the_bar_shows_a_headers_first_line() {
-        assert_eq!(
-            header_summary("Daily standup at 10\n\nRunbook: https://example.com/runbook"),
-            "Daily standup at 10"
-        );
-        assert_eq!(header_summary("\n\n  **Ship** it  \nlater"), "Ship it");
-        assert_eq!(header_summary(""), "");
-    }
-
     /// The hover bar offers the emoji picked most, topped up with the
     /// defaults, without repeats (#679).
     #[gpui_kit::test]
@@ -11104,11 +10930,6 @@ mod tests {
     /// screen reader, with the mentions among them; a read one says none.
     #[gpui_kit::test]
     fn a_thread_footer_says_what_is_new(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::test::TestQueryExt as _;
-        cx.update(|cx| {
-            crate::ui::theme::init(cx);
-            crate::settings::SettingsStore::init(None, cx);
-        });
         let mut model = crate::preview::channel("general").expect("a preview channel");
         model.first_unread = None;
         let replied = model
@@ -11130,8 +10951,7 @@ mod tests {
                 ..replied.clone()
             })
             .collect();
-        let (_, cx) =
-            cx.add_window_view(|window, cx| ChannelView::new(Some(model), "me", window, cx));
+        let (_, cx) = open(model, cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let shown =
             |cx: &mut gpui_kit::VisualTestContext, id: &'static str| cx.debug_bounds(id).is_some();
@@ -11653,9 +11473,7 @@ mod tests {
         // 2026-11-05 09:00 in Kolkata is 03:30 UTC.
         assert_eq!(
             RemindAt::Tomorrow.target(now, &zone),
-            jiff::Timestamp::from_second(1_793_793_600 + 15 * 3600 + 1800)
-                .unwrap()
-                .as_second()
+            1_793_793_600 + 15 * 3600 + 1800
         );
     }
 
@@ -11790,17 +11608,16 @@ mod tests {
 
     #[test]
     fn group_mentions_follow_what_is_typed() {
-        let values = |query: &str, limit| {
-            group_mentions(query, limit)
+        let values = |query: &str| {
+            group_mentions(query)
                 .into_iter()
                 .map(|s| s.value.to_string())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(values("", 8), ["@here", "@channel", "@all"]);
-        assert_eq!(values("ch", 8), ["@channel"]);
-        assert_eq!(values("a", 8), ["@all"]);
-        assert_eq!(values("", 1), ["@here"]);
-        assert!(values("ada", 8).is_empty());
+        assert_eq!(values(""), ["@here", "@channel", "@all"]);
+        assert_eq!(values("ch"), ["@channel"]);
+        assert_eq!(values("a"), ["@all"]);
+        assert!(values("ada").is_empty());
     }
 
     #[test]
@@ -11818,7 +11635,6 @@ mod tests {
             user_id: "u1".into(),
             username: "ada".into(),
             display_name: crate::transcript::display_name_as(&user, format).into(),
-            presence: crate::sidebar::Presence::Offline,
             ..Default::default()
         };
         let shown = |format, query: &str| {
@@ -12033,10 +11849,6 @@ mod tests {
 
     #[test]
     fn hiding_integrations_keeps_people_and_mentions() {
-        let bot = |id: &str, day: &str| Post {
-            tag: Some(crate::profile::AuthorTag::Bot),
-            ..post(id, day)
-        };
         let posts = vec![
             bot("b1", "Monday"),
             post("p1", "Tuesday"),
@@ -12064,8 +11876,7 @@ mod tests {
             &posts,
             Hidden {
                 integrations: true,
-                activity: false,
-                changes: false,
+                ..Hidden::default()
             },
         );
         assert_eq!(
@@ -12082,19 +11893,15 @@ mod tests {
 
     #[test]
     fn runs_of_four_bot_posts_fold_but_their_newest_stays() {
-        let bot = |id: &str| Post {
-            tag: Some(crate::profile::AuthorTag::Bot),
-            ..post(id, "Today")
-        };
         let posts = vec![
-            bot("b0"),
-            bot("b1"),
-            bot("b2"),
-            bot("b3"),
+            bot("b0", "Today"),
+            bot("b1", "Today"),
+            bot("b2", "Today"),
+            bot("b3", "Today"),
             post("p4", "Today"),
-            bot("b5"),
-            bot("b6"),
-            bot("b7"),
+            bot("b5", "Today"),
+            bot("b6", "Today"),
+            bot("b7", "Today"),
             post("p8", "Today"),
         ];
         let rows: Vec<Row> = std::iter::once(Row::Day("Today".into()))
@@ -12126,11 +11933,9 @@ mod tests {
 
     #[test]
     fn bot_runs_fold_only_when_the_setting_is_on() {
-        let bot = |id: &str| Post {
-            tag: Some(crate::profile::AuthorTag::Bot),
-            ..post(id, "Today")
-        };
-        let posts: Vec<Post> = ["b0", "b1", "b2", "b3", "b4"].map(bot).into();
+        let posts: Vec<Post> = ["b0", "b1", "b2", "b3", "b4"]
+            .map(|id| bot(id, "Today"))
+            .into();
         let rows: Vec<Row> = std::iter::once(Row::Day("Today".into()))
             .chain((0..posts.len()).map(Row::Post))
             .collect();
@@ -12178,9 +11983,8 @@ mod tests {
             &mut rows,
             &posts,
             Hidden {
-                integrations: false,
                 activity: true,
-                changes: false,
+                ..Hidden::default()
             },
         );
         assert_eq!(
@@ -12316,12 +12120,18 @@ mod tests {
         }
     }
 
+    fn bot(id: &str, day: &str) -> Post {
+        Post {
+            tag: Some(crate::profile::AuthorTag::Bot),
+            ..post(id, day)
+        }
+    }
+
     fn person(name: &str) -> UserProfile {
         UserProfile {
             user_id: name.to_owned().into(),
             username: name.to_owned().into(),
             display_name: name.to_owned().into(),
-            presence: crate::sidebar::Presence::Offline,
             ..Default::default()
         }
     }
@@ -12330,11 +12140,9 @@ mod tests {
         Post {
             id: id.into(),
             author: "a".into(),
-            kind: PostKind::Regular,
             time: 600,
             day: day.into(),
             body: "hi".into(),
-            status: PostStatus::Sent,
             ..Default::default()
         }
     }
@@ -12495,8 +12303,8 @@ mod tests {
                 _ => None,
             })
         });
-        let values = |view: &ChannelView, query: &str| {
-            view.suggestions_with('@', query, &[], &[], &[], &[], None)
+        let values = |view: &ChannelView, query: &str, cx: &App| {
+            view.suggestions('@', query, cx)
                 .into_iter()
                 .map(|s| s.value.to_string())
                 .collect::<Vec<_>>()
@@ -12514,15 +12322,15 @@ mod tests {
         complete(':', "gr", cx);
         cx.update(|cx| {
             view.update(cx, |view, cx| {
-                assert_eq!(values(view, "gr"), ["@grace"]);
+                assert_eq!(values(view, "gr", cx), ["@grace"]);
                 view.set_suggested(
                     "gr".into(),
                     vec![person("grace"), person("greg"), person("greta")],
                     cx,
                 );
-                assert_eq!(values(view, "gr"), ["@grace", "@greg"]);
+                assert_eq!(values(view, "gr", cx), ["@grace", "@greg"]);
                 // A longer query narrows what the server said.
-                assert_eq!(values(view, "gre"), ["@greg"]);
+                assert_eq!(values(view, "gre", cx), ["@greg"]);
             })
         });
         assert_eq!(*asked.borrow(), ["gr"]);
@@ -12538,10 +12346,6 @@ mod tests {
         let model = small(posts(40..100));
         let (view, cx) = open(model, cx);
         cx.simulate_resize(gpui_kit::size(px(800.), px(600.)));
-        let draw = |cx: &mut VisualTestContext| {
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            cx.run_until_parked();
-        };
         view.update(cx, |view, cx| view.set_history(false, true, false, cx));
         draw(cx);
         assert!(!cx.update(|_, cx| view.read(cx).history.loading));
@@ -12870,6 +12674,49 @@ mod tests {
         );
     }
 
+    /// Up in the empty message box, and Edit on the message being edited,
+    /// go back to the open edit with what was typed in it.
+    #[gpui_kit::test]
+    fn up_goes_back_to_the_open_edit(cx: &mut TestAppContext) {
+        use crate::fields::TextEntity as _;
+        let mine = |id: &str| Post {
+            mine: true,
+            ..post(id, "Today")
+        };
+        let (view, cx) = open(small(vec![mine("p1"), mine("p2")]), cx);
+        for id in ["p2", "p1"] {
+            view.update_in(cx, |view, window, cx| {
+                view.start_edit(id.into(), window, cx)
+            });
+            draw(cx);
+            cx.update(|window, cx| {
+                let composer = view.read(cx).editing.as_ref().unwrap().composer.clone();
+                composer.set_text("hi and more", window, cx);
+            });
+            let edit = |cx: &mut VisualTestContext| {
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    let editing = view.read(cx).editing.as_ref().unwrap();
+                    let composer = editing.composer.read(cx);
+                    let focused = composer.focus_handle(cx).contains_focused(window, cx);
+                    (editing.post.clone(), composer.value(cx), focused)
+                })
+            };
+            let typed = (SharedString::from(id), "hi and more".into(), true);
+
+            focus_composer(&view, cx);
+            draw(cx);
+            cx.simulate_keystrokes("up");
+            assert_eq!(edit(cx), typed);
+
+            focus_composer(&view, cx);
+            view.update_in(cx, |view, window, cx| {
+                view.start_edit(id.into(), window, cx)
+            });
+            assert_eq!(edit(cx), typed);
+        }
+    }
+
     /// An edit that cannot be saved yet says why and stays open, and one
     /// left for another message takes its uploads with it.
     #[gpui_kit::test]
@@ -12993,21 +12840,18 @@ mod tests {
 
     #[test]
     fn the_mentions_pill_counts_loaded_unread_mentions_of_others() {
-        let mut channel = crate::preview::channel("town-square")
-            .or_else(|| crate::preview::channel("general"))
-            .expect("a preview channel");
         let mention = |id: &str, mine: bool| Post {
             mentions_me: true,
             mine,
             ..post(id, "Today")
         };
-        channel.posts = vec![
+        let mut channel = small(vec![
             mention("read", false),
             post("1", "Today"),
             mention("theirs", false),
             mention("mine", true),
             mention("later", false),
-        ];
+        ]);
         channel.first_unread = Some(1);
         let rows = channel.rows();
         assert_eq!(
@@ -13039,16 +12883,12 @@ mod tests {
 
     #[test]
     fn picking_to_newest_takes_the_post_and_later_ones_but_no_system_lines() {
-        let mut channel = crate::preview::channel("town-square")
-            .or_else(|| crate::preview::channel("general"))
-            .expect("a preview channel");
-        channel.posts = vec![
+        let channel = small(vec![
             post("a", "Today"),
             post("b", "Today"),
             system("joined", true, false),
             post("c", "Today"),
-        ];
-        channel.first_unread = None;
+        ]);
         let rows = channel.rows();
         assert_eq!(
             posts_from(&channel, &rows, "b"),
@@ -13324,18 +13164,14 @@ mod tests {
         cx.update(crate::init_for_tests);
         let (composer, cx) =
             cx.add_window_view(|window, cx| super::ComposerState::new(4, window, cx));
-        let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
-        cx.update(|window, cx| {
-            let sent = sent.clone();
-            cx.subscribe(&composer, move |_, event: &ComposerEvent, _| {
-                if let ComposerEvent::Submit(text) = event {
-                    sent.borrow_mut().push(text.to_string());
-                }
-            })
-            .detach();
+        let sent = cx.update(|window, cx| {
             let input = composer.read(cx).input().clone();
             let focus = input.read(cx).focus_handle(cx);
             focus.focus(window, cx);
+            crate::surface::heard(&composer, cx, |event| match event {
+                ComposerEvent::Submit(text) => Some(text.to_string()),
+                _ => None,
+            })
         });
         let mut type_then_enter = |text: &str, send_on: super::SendKey| {
             cx.update(|window, cx| {
@@ -13631,7 +13467,6 @@ mod tests {
                 (post, looks_sent, view.rows.len())
             })
         };
-        let draw = |cx: &mut VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
 
         // The name sync writes on the user's posts, as the window passes it.
         let own = cx.update(|_, cx| {
@@ -13688,7 +13523,8 @@ mod tests {
                 vec![Post {
                     id: "p-server".into(),
                     status: PostStatus::Sent,
-                    created_ms: sent.created_ms + 40,
+                    // Before the next send, which the real clock times.
+                    created_ms: sent.created_ms + 1,
                     // The server's post names its author as sync does.
                     author: own.author.clone(),
                     author_id: own.author_id.clone(),
@@ -13827,15 +13663,10 @@ mod tests {
         general.posts.clear();
         let (view, cx) = open(general, cx);
         cx.simulate_resize(gpui_kit::size(px(800.), px(600.)));
-        let asked = std::rc::Rc::new(std::cell::Cell::new(0));
-        cx.update(|_, cx| {
-            let asked = asked.clone();
-            cx.subscribe(&view, move |_, event, _| {
-                if matches!(event, ChannelEvent::LoadAgain) {
-                    asked.set(asked.get() + 1);
-                }
+        let asked = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event| {
+                matches!(event, ChannelEvent::LoadAgain).then_some(())
             })
-            .detach();
         });
         let press = |id: &'static str, cx: &mut VisualTestContext| {
             cx.run_until_parked();
@@ -13845,7 +13676,7 @@ mod tests {
         };
         view.update(cx, |view, cx| view.set_load_failed(true, cx));
         press("channel.load-again", cx);
-        assert_eq!(asked.get(), 1);
+        assert_eq!(asked.borrow().len(), 1);
         assert_eq!(
             view.read_with(cx, |view, _| view.first_load),
             FirstLoad::Trying
@@ -13856,7 +13687,7 @@ mod tests {
             view.set_load_failed(true, cx);
         });
         press("channel.newer.retry", cx);
-        assert_eq!(asked.get(), 2);
+        assert_eq!(asked.borrow().len(), 2);
         view.update(cx, |view, cx| view.set_load_failed(false, cx));
         cx.run_until_parked();
         assert!(cx.debug_bounds("channel.newer.retry").is_none());
@@ -13999,10 +13830,7 @@ mod tests {
         press_at(text, MouseButton::Right, cx);
         assert!(open(cx));
         assert!(
-            cx.update(|window, _| {
-                use gpui_kit::test::TestQueryExt as _;
-                window.try_find_by_label("More actions").is_none()
-            }),
+            cx.update(|window, _| window.try_find_by_label("More actions").is_none()),
             "the menu holds the bar's actions"
         );
         press_at(text, MouseButton::Right, cx);
@@ -14015,7 +13843,6 @@ mod tests {
         channel.rights = ChannelRights {
             archive: false,
             convert: false,
-            banner: false,
             ..ChannelRights::default()
         };
         channel.banner = Some(matty_api::models::ChannelBanner::default());
@@ -14136,15 +13963,10 @@ mod tests {
     #[gpui_kit::test]
     fn the_click_that_closes_a_menu_opens_no_thread(cx: &mut TestAppContext) {
         let (view, cx) = general_view(cx);
-        let opened = std::rc::Rc::new(std::cell::Cell::new(0));
-        cx.update(|_, cx| {
-            let opened = opened.clone();
-            cx.subscribe(&view, move |_, event: &ChannelEvent, _| {
-                if matches!(event, ChannelEvent::OpenThread(_)) {
-                    opened.set(opened.get() + 1);
-                }
+        let opened = cx.update(|_, cx| {
+            crate::surface::heard(&view, cx, |event| {
+                matches!(event, ChannelEvent::OpenThread(_)).then_some(())
             })
-            .detach();
         });
         let click = |at: Point<Pixels>, cx: &mut VisualTestContext| {
             press_at(at, MouseButton::Left, cx);
@@ -14155,7 +13977,11 @@ mod tests {
         let size = cx.update(|window, _| window.viewport_size());
         let thread_line = point(size.width - px(60.), avatar.center().y);
         click(thread_line, cx);
-        assert_eq!(opened.get(), 1, "a click on the post opens its thread");
+        assert_eq!(
+            opened.borrow().len(),
+            1,
+            "a click on the post opens its thread"
+        );
 
         // A right-click on p8, the next post, opens its menu.
         let p8 = place("post.p8.avatar", cx).expect("p8 shows its avatar");
@@ -14165,12 +13991,12 @@ mod tests {
         click(thread_line, cx);
         assert!(!cx.update(|_, cx| view.read(cx).menu.read(cx).is_open()));
         assert_eq!(
-            opened.get(),
+            opened.borrow().len(),
             1,
             "the click that closed the menu opened a thread"
         );
         click(thread_line, cx);
-        assert_eq!(opened.get(), 2, "a further click opens it");
+        assert_eq!(opened.borrow().len(), 2, "a further click opens it");
     }
 
     /// With one post's menu open, a click on another post's More actions
@@ -14271,7 +14097,6 @@ mod tests {
         assert!(!plain_text(&body).contains('`'));
     }
 
-    /// Where the element with the id `id` drew.
     fn place(id: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
         let id = ElementId::Name(id.to_owned().into());
         let seen = cx.update(|window, _| window.elements());
@@ -14339,7 +14164,7 @@ mod tests {
                     current
                         .filter(|_| this.lightbox_handle.is_open())
                         .map(|image| image.name.to_string()),
-                    this.file_rename.read(cx).handle().is_open(),
+                    this.file_rename.read(cx).handle.is_open(),
                 )
             })
         };
@@ -14441,53 +14266,6 @@ mod tests {
         assert!(!open);
         assert!(focused, "focus is back in the transcript");
     }
-}
-
-/// Whether "Hide message" (#1566) is on a post's menu: someone else's
-/// message, as the hidden-person fold takes only those.
-pub(crate) fn hideable(post: &Post) -> bool {
-    !post.mine && matches!(post.kind, PostKind::Regular) && post.status == PostStatus::Sent
-}
-
-/// "Search for …" on a post's menu while words in it are selected
-/// (#1557): the query, as one line and a phrase when it has spaces, and
-/// a short form for the menu.
-pub(crate) fn selection_search(selected: &str) -> Option<(String, String)> {
-    const SHOWN: usize = 30;
-    const LONGEST: usize = 200;
-    let words: Vec<&str> = selected.split_whitespace().collect();
-    if words.is_empty() {
-        return None;
-    }
-    let text: String = words
-        .join(" ")
-        .chars()
-        .filter(|c| *c != '"')
-        .take(LONGEST)
-        .collect();
-    let text = text.trim().to_owned();
-    if text.is_empty() {
-        return None;
-    }
-    let shown = if text.chars().count() > SHOWN {
-        let cut: String = text.chars().take(SHOWN - 1).collect();
-        format!("{}…", cut.trim_end())
-    } else {
-        text.clone()
-    };
-    // A phrase, or anything Mattermost would read as a modifier, such
-    // as `from:ada` or `-flag`, is quoted.
-    let query = if text.chars().any(|c| !c.is_alphanumeric()) {
-        format!("\"{text}\"")
-    } else {
-        text
-    };
-    Some((query, shown))
-}
-
-#[cfg(test)]
-mod selection_search_tests {
-    use super::selection_search;
 
     #[test]
     fn search_day_is_the_post_day_in_the_zone_given() {
@@ -14495,14 +14273,14 @@ mod selection_search_tests {
         // 2026-03-04 23:30 UTC.
         let ms = 1_772_667_000_000;
         assert_eq!(
-            super::local_day_in(ms, &zone("UTC")).as_deref(),
+            local_day_in(ms, &zone("UTC")).as_deref(),
             Some("2026-03-04")
         );
         assert_eq!(
-            super::local_day_in(ms, &zone("Asia/Kolkata")).as_deref(),
+            local_day_in(ms, &zone("Asia/Kolkata")).as_deref(),
             Some("2026-03-05")
         );
-        assert_eq!(super::local_day_in(0, &zone("UTC")), None);
+        assert_eq!(local_day_in(0, &zone("UTC")), None);
     }
 
     #[test]
@@ -14529,11 +14307,6 @@ mod selection_search_tests {
         assert_eq!(shown.chars().count(), 30);
         assert!(shown.ends_with('…'));
     }
-}
-
-#[cfg(test)]
-mod floating_day_tests {
-    use super::{Row, day_above};
 
     #[test]
     fn the_floating_day_names_the_day_above_and_never_covers_its_divider() {
@@ -14553,23 +14326,17 @@ mod floating_day_tests {
         assert_eq!(day_above(&rows, 5, false).as_deref(), Some("Yesterday"));
         assert_eq!(day_above(&rows, 99, false).as_deref(), Some("Yesterday"));
     }
+
     #[test]
     fn people_mentioned_lately_come_first_among_equal_matches() {
-        let person = |username: &str| crate::profile::UserProfile {
-            user_id: username.to_string().into(),
-            username: username.to_string().into(),
-            display_name: username.to_string().into(),
-            presence: crate::sidebar::Presence::Offline,
-            ..Default::default()
-        };
         let (ada, alan, al) = (person("ada"), person("alan"), person("al"));
-        let clock = super::SuggestClock {
+        let clock = SuggestClock {
             now: "2026-12-09T18:10:00[UTC]".parse().unwrap(),
-            format: crate::settings::ClockFormat::TwentyFourHour,
+            format: ClockFormat::TwentyFourHour,
             mentioned: vec!["alan".into(), "al".into()],
         };
         let order = |query: &str| {
-            super::people_suggestions([&ada, &alan, &al].into_iter(), query, 8, Some(&clock))
+            people_suggestions([&ada, &alan, &al].into_iter(), query, 8, Some(&clock))
                 .into_iter()
                 .map(|found| found.value.to_string())
                 .collect::<Vec<_>>()
@@ -14579,18 +14346,13 @@ mod floating_day_tests {
         // An exact username still comes first.
         assert_eq!(order("al"), ["@al", "@alan"]);
         // As it does before anyone was mentioned.
-        let nobody = super::SuggestClock {
+        let nobody = SuggestClock {
             mentioned: Vec::new(),
             ..clock
         };
-        let found = super::people_suggestions([&alan, &al].into_iter(), "al", 8, Some(&nobody));
+        let found = people_suggestions([&alan, &al].into_iter(), "al", 8, Some(&nobody));
         assert_eq!(found[0].value.as_ref(), "@al");
     }
-}
-
-#[cfg(test)]
-mod bar_inset_tests {
-    use super::ends_with_code_block;
 
     /// A post that ends with a fenced block keeps the next row's hover bar
     /// off its edge (#2148).

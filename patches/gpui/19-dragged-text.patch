@@ -82,7 +82,7 @@ index 83a875614928c7cf6eaa280451ddb9cf7e14920b..1e6c020a1cf48aee4f33c81a50c125c9
          } else {
              false
 diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
-index 00dce5a0f01748c12b450d263942e313b9a60989..094e4b8155f82672477ef5b3efe5b396dfa332d9 100644
+index 67c0bc55470283cef9b663473b153c476d18db4a..0c7523c55bd32e7810b87363189cb48fcfeee9e5 100644
 --- a/crates/gpui/src/elements/div.rs
 +++ b/crates/gpui/src/elements/div.rs
 @@ -17,7 +17,7 @@
@@ -138,25 +138,25 @@ index 00dce5a0f01748c12b450d263942e313b9a60989..094e4b8155f82672477ef5b3efe5b396
                              drag: PhantomData,
                              dragged_item: Arc::clone(&drag.value),
                          },
-@@ -3170,7 +3184,7 @@ impl Interactivity {
-                             element: None,
-                             ..reconciled.get()
-                         });
+@@ -3120,7 +3134,7 @@ impl Interactivity {
+                         let mut hover_state = hover_state.borrow_mut();
+                         hover_state.element = hovered;
+                         hover_state.element_reconciled_at = None;
 -                        cx.notify(current_view);
 +                        notify_hover(current_view, cx);
                      }
                  },
              );
-@@ -3202,7 +3216,7 @@ impl Interactivity {
-                                     group: None,
-                                     ..reconciled.get()
-                                 });
+@@ -3146,7 +3160,7 @@ impl Interactivity {
+                                 let mut hover_state = hover_state.borrow_mut();
+                                 hover_state.group = group_hovered;
+                                 hover_state.group_reconciled_at = None;
 -                                cx.notify(current_view);
 +                                notify_hover(current_view, cx);
                              }
                          }
                      },
-@@ -3216,7 +3230,64 @@ impl Interactivity {
+@@ -3160,7 +3174,64 @@ impl Interactivity {
          let drop_listeners = mem::take(&mut self.drop_listeners);
          let click_listeners = mem::take(&mut self.click_listeners);
          let aux_click_listeners = mem::take(&mut self.aux_click_listeners);
@@ -222,7 +222,7 @@ index 00dce5a0f01748c12b450d263942e313b9a60989..094e4b8155f82672477ef5b3efe5b396
  
          if !drop_listeners.is_empty() {
              let hitbox = hitbox.clone();
-@@ -3662,7 +3733,7 @@ impl Interactivity {
+@@ -3606,7 +3677,7 @@ impl Interactivity {
                  move |_: &MouseMoveEvent, phase, window, cx| {
                      let hovered = group_hitbox.is_hovered(window);
                      if phase == DispatchPhase::Capture && hovered != was_hovered {

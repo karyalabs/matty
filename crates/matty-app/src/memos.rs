@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::fields::{FocusSoon as _, TextEntity as _, save_on_enter};
+use crate::fields::{TextEntity as _, focus_once, save_on_enter};
 use crate::style::{self, TypeStyleExt as _, closes, col, ghost, ghost_sm, id, outline, primary};
 use crate::t;
 use crate::ui::{
@@ -276,9 +276,7 @@ impl MemoDialog {
 impl Render for MemoDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        if std::mem::take(&mut self.focus_input) {
-            self.input.focus_soon(window, cx);
-        }
+        focus_once(&mut self.focus_input, &self.input, window, cx);
         let empty = self.input.read(cx).value().trim().is_empty();
         let settings = crate::settings::get(cx);
         let clock = settings.clock;

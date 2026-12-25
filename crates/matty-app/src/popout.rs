@@ -38,6 +38,7 @@ use gpui_kit::{
 
 use crate::actions::{self, CloseWindow};
 use crate::channel::{ChannelEvent, ChannelView};
+use crate::composer_draft::{DraftBook, DraftKey};
 use crate::interactive_dialog::InteractiveDialogView;
 use crate::live::{Live, Update};
 use crate::main_window::ConnectionState;
@@ -55,7 +56,6 @@ use crate::{decoded_images, main_window, preview, settings, t};
 use matty_notify::AppState;
 use matty_sync::{ChangeSet, Command, DownloadState};
 
-/// A new pop-out's size.
 const DEFAULT_SIZE: (f32, f32) = (720., 760.);
 /// The smallest a pop-out gets: one column of messages and a composer.
 const MIN_SIZE: (f32, f32) = (400., 360.);
@@ -67,7 +67,6 @@ const VIEW_DEBOUNCE: Duration = Duration::from_secs(1);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Channel(SharedString),
-    /// The thread under `root`, in `channel`.
     Thread {
         root: SharedString,
         channel: SharedString,
@@ -317,6 +316,47 @@ pub fn requests(cx: &mut App) -> Entity<Requests> {
     let requests = cx.new(|_| Requests);
     pop_outs(cx).requests = Some(requests.clone());
     requests
+}
+
+/// Counts `window` among the open pop-outs, as [`open`] does.
+#[cfg(test)]
+pub(crate) fn opened_for_tests(window: WindowHandle<PopOutView>, cx: &mut App) {
+    pop_outs(cx).windows.push(window);
+}
+
+/// Shows what the book has for `key` in the pop-outs whose composer holds
+/// it. Files stay out: a window sends only those it knows from its own sync.
+pub(crate) fn refresh_draft(key: &DraftKey, cx: &mut App) {
+    if DraftBook::get(cx, key).is_some_and(|kept| !kept.uploads.is_empty()) {
+        return;
+    }
+    for (handle, ..) in open_windows(cx) {
+        handle
+            .update(cx, |pop_out, window, cx| {
+                if pop_out.draft_key(cx).as_ref() != Some(key) {
+                    return;
+                }
+                match &pop_out.content {
+                    Content::Channel(view) => {
+                        view.update(cx, |view, cx| view.refresh_draft(window, cx))
+                    }
+                    Content::Thread(pane) => {
+                        pane.update(cx, |pane, cx| pane.refresh_draft(window, cx))
+                    }
+                }
+            })
+            .ok();
+    }
+}
+
+/// Whether a pop-out's composer holds `key`'s draft with something in it.
+pub(crate) fn shows_draft(key: &DraftKey, cx: &App) -> bool {
+    open_windows(cx).iter().any(|(handle, ..)| {
+        handle.read(cx).is_ok_and(|pop_out| match &pop_out.content {
+            Content::Channel(view) => view.read(cx).shows_draft(key, cx),
+            Content::Thread(pane) => pane.read(cx).shows_draft(key, cx),
+        })
+    })
 }
 
 /// Whether the window the user is in is a pop-out.
@@ -675,9 +715,6 @@ fn first_content(target: &Target, preview: bool, live: Option<&Live>) -> Option<
 fn searching(query: &SharedString, live: Option<&Live>) -> SearchModel {
     let preview = preview::enabled();
     SearchModel {
-        files: Vec::new(),
-        more: false,
-        loading_more: false,
         results: if preview {
             preview::search(query)
         } else {
@@ -687,9 +724,7 @@ fn searching(query: &SharedString, live: Option<&Live>) -> SearchModel {
         this_computer: false,
         all_teams: live.and_then(Live::search_scope),
         query: query.clone(),
-        muted: Default::default(),
-        channel_names: Default::default(),
-        channel_handles: Default::default(),
+        ..Default::default()
     }
 }
 
@@ -738,7 +773,7 @@ impl EventEmitter<PaneEvent> for PopOutView {}
 
 impl PopOutView {
     /// The draft its composer holds, a channel's or a thread's.
-    pub(crate) fn draft_key(&self, cx: &App) -> Option<crate::composer_draft::DraftKey> {
+    pub(crate) fn draft_key(&self, cx: &App) -> Option<DraftKey> {
         match &self.content {
             Content::Channel(view) => view.read(cx).draft_key(),
             Content::Thread(view) => view.read(cx).draft_key(),
@@ -935,7 +970,7 @@ impl PopOutView {
         // in split view the main window takes it back instead.
         if host != Host::Split {
             cx.on_focus_lost(window, |this: &mut Self, window, cx| {
-                window.focus(&this.focus, cx);
+                crate::dialog_layer::focus_lost(&this.focus, window, cx);
             })
             .detach();
         }
@@ -1190,7 +1225,6 @@ impl PopOutView {
         }
     }
 
-    /// Opens find in the channel shown here.
     pub fn open_find(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Content::Channel(view) = &self.content {
             view.update(cx, |view, cx| view.open_find(window, cx));
@@ -1283,6 +1317,9 @@ impl PopOutView {
                 if let Some(thread) = update.thread.take() {
                     pane.update(cx, |pane, cx| pane.set_thread(thread, cx));
                     retitle = true;
+                }
+                if let Some(root) = update.thread_failed.take() {
+                    pane.update(cx, |pane, cx| pane.thread_failed(root, cx));
                 }
                 // Only while the pane shows the listing, not a thread
                 // opened from it.
@@ -1530,7 +1567,7 @@ impl PopOutView {
     /// A dialog of this pane blocks its transcript (#2164).
     pub fn any_dialog_open(&self, cx: &App) -> bool {
         self.interactive_dialog.read(cx).is_open()
-            || self.messaging_help.read(cx).handle().is_open()
+            || self.messaging_help.read(cx).handle.is_open()
             || match &self.content {
                 Content::Channel(view) => view.read(cx).any_dialog_open(cx),
                 Content::Thread(pane) => pane.read(cx).any_dialog_open(cx),
@@ -1570,7 +1607,7 @@ impl Render for PopOutView {
         }
         let theme = UiTheme::read(cx).clone();
         let content = match &self.content {
-            Content::Channel(view) => main_window::channel_pane(view),
+            Content::Channel(view) => main_window::cached_pane(view),
             Content::Thread(pane) => main_window::cached_pane(pane),
         };
         if self.host == Host::Split {

@@ -168,11 +168,7 @@ pub fn panels(chrome: PaneChrome, separated: bool, cx: &App) -> Option<AnyElemen
                 },
                 theme,
             ));
-        style::tipped(
-            SharedString::from(format!("{id}.tooltip")),
-            actions::tooltip_text(label, label),
-            button,
-        )
+        style::tipped(actions::tooltip_text(label, label), button)
     };
     Some(
         h_flex()
@@ -243,7 +239,7 @@ fn downloads(cx: &App) -> Option<AnyElement> {
                     metrics::ICON,
                     &theme,
                 ));
-            style::tipped("chrome.downloads.tooltip", tip.clone(), button).into_any_element()
+            style::tipped(tip.clone(), button).into_any_element()
         })
         .content(move |_, _, cx| {
             let theme = UiTheme::read(cx).clone();
@@ -313,7 +309,6 @@ fn downloads(cx: &App) -> Option<AnyElement> {
                     .children(saved.map(|path| {
                         let label = crate::t!("chrome-downloads-show", name = name.to_string());
                         style::tipped(
-                            SharedString::from(format!("chrome.downloads.{id}.show.tip")),
                             crate::t!("chrome-downloads-show-tip"),
                             ghost_icon(id!("chrome.downloads.{id}.show"), label)
                                 .on_click(move |_, _, cx| {
@@ -498,8 +493,34 @@ fn toggle(chrome: PaneChrome, cx: &App) -> impl IntoElement {
         .children(mark)
 }
 
-/// A 28px ghost icon button that dispatches `action`, with a tooltip
-/// naming it and its shortcut (spec §3).
+/// A 28px icon button that dispatches `action`, on the page or the sidebar.
+pub(crate) fn icon_button(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    glyph: LucideIcon,
+    action: Box<dyn gpui_kit::Action>,
+    on_page: bool,
+    theme: &UiTheme,
+) -> Button {
+    let (variant, color) = if on_page {
+        (ButtonVariant::Ghost, theme.colors.muted_foreground)
+    } else {
+        (
+            ButtonVariant::Sidebar,
+            theme.colors.sidebar_muted_foreground(),
+        )
+    };
+    Button::new(id)
+        .variant(variant)
+        .size(ButtonSize::IconSm)
+        .w(scaled(theme, 28.))
+        .h(scaled(theme, 28.))
+        .aria_label(label)
+        .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
+        .child(style::glyph(glyph, metrics::ICON, color, theme))
+}
+
+/// An [`icon_button`] with a tooltip naming it and its shortcut (spec §3).
 fn nav_button(
     id: &'static str,
     label: &'static str,
@@ -509,33 +530,10 @@ fn nav_button(
     on_page: bool,
     cx: &App,
 ) -> impl IntoElement {
-    let theme = UiTheme::read(cx);
-    let button = Button::new(id)
-        .variant(if on_page {
-            ButtonVariant::Ghost
-        } else {
-            ButtonVariant::Sidebar
-        })
-        .size(ButtonSize::IconSm)
-        .w(scaled(theme, 28.))
-        .h(scaled(theme, 28.))
-        .aria_label(label)
-        .disabled(!enabled)
-        .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
-        .child(crate::style::glyph(
-            glyph,
-            metrics::ICON,
-            if on_page {
-                theme.colors.muted_foreground
-            } else {
-                theme.colors.sidebar_muted_foreground()
-            },
-            theme,
-        ));
+    let button = icon_button(id, label, glyph, action, on_page, UiTheme::read(cx));
     style::tipped(
-        SharedString::from(format!("{id}.tooltip")),
         actions::tooltip_text(label, label),
-        button,
+        button.disabled(!enabled),
     )
 }
 

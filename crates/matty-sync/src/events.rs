@@ -67,10 +67,7 @@ pub(crate) fn apply(
             new_post(conn, &post, me, mentions_me, dirty, fetches)?;
             // The user's own posts do not notify, except those an incoming
             // webhook posts under their name, as in the web app.
-            let from_webhook = post
-                .props
-                .get("from_webhook")
-                .is_some_and(|value| value.as_str() == Some("true"));
+            let from_webhook = crate::authors::from_webhook(&post);
             if me.is_some_and(|me| post.user_id == me) && !from_webhook {
                 dirty.direct.push(ChangeSet::Wrote {
                     channel_id: post.channel_id.clone(),
@@ -504,11 +501,9 @@ pub(crate) fn apply(
             tracing::warn!(event = %raw.event, %error, "could not decode an event");
             dirty.resync = true;
         }
-        // Not cached, or nothing to do yet: the hello is the WebSocket
-        // client's, roles and new accounts load lazily, and scheme changes
-        // come with their feature.
-        WsEvent::Hello(_)
-        | WsEvent::NewUser { .. }
+        // Not cached, or nothing to do yet: roles and new accounts load
+        // lazily, and scheme changes come with their feature.
+        WsEvent::NewUser { .. }
         | WsEvent::UserRoleUpdated { .. }
         | WsEvent::ChannelSchemeUpdated { .. }
         | WsEvent::Unknown(_) => {}

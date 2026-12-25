@@ -13,6 +13,10 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
+pub use matty_sync::attachments::{DEFAULT_MAX_FILE_SIZE, MAX_FILE_COUNT, format_size};
+use matty_sync::attachments::{Refusal, admit};
+
+use crate::decoded_images::{self, Fit};
 use crate::style::{self, TypeStyleExt as _, col, glyph, id, muted_icon};
 use crate::t;
 pub use crate::ui::attachment::AttachmentStatus;
@@ -227,6 +231,7 @@ impl Upload {
             .unwrap_or_else(|| t!("attachments-file").to_string())
             .into();
         let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        decoded_images::file_attached(&path);
         Self {
             id: id.into(),
             name,
@@ -287,7 +292,7 @@ impl Upload {
 
     /// The image to show as a thumbnail, when the file is one.
     pub fn image(&self) -> Option<ImageSource> {
-        thumbnail(&self.name, &self.source)
+        picture(&self.name, &self.source, Fit::Chip)
     }
 
     /// The file for the lightbox: the whole picture for an image, and a
@@ -300,12 +305,7 @@ impl Upload {
 
     /// The whole picture when the image source is available locally.
     fn lightbox_picture(&self) -> Option<LightboxImage> {
-        use crate::decoded_images::{Fit, source};
-        let full = match &self.source {
-            UploadSource::Image(image) => source(image, Fit::Full),
-            UploadSource::Picked(file) => source(file.image.as_ref()?, Fit::Full),
-            UploadSource::Path(_) => self.image()?,
-        };
+        let full = picture(&self.name, &self.source, Fit::Full)?;
         Some(LightboxImage::new(full, self.name.clone()))
     }
 
@@ -439,12 +439,6 @@ pub(crate) fn pick_files<V: crate::surface::PostHost>(
     }
 }
 
-/// Mattermost's limit on files per post.
-pub const MAX_FILE_COUNT: usize = 10;
-
-/// Mattermost's default `MaxFileSize` (100 MB), until the server says.
-pub const DEFAULT_MAX_FILE_SIZE: u64 = 104_857_600;
-
 /// What pressing Send does with the tray as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SendGate {
@@ -574,21 +568,23 @@ impl UploadTray {
         // Empty files still go, as in the webapp, with a word about them.
         let mut empty: Vec<&Upload> = Vec::new();
         let mut accepted = Vec::new();
-        for file in &files {
-            if file.size > self.max_file_size {
-                too_big.push(file);
-            } else if self.uploads.len() >= MAX_FILE_COUNT {
-                too_many.push(file);
-            } else {
-                if file.size == 0 {
-                    empty.push(file);
+        let sizes = files.iter().map(|file| file.size);
+        let verdicts = admit(sizes, self.uploads.len(), self.max_file_size);
+        for (file, verdict) in files.iter().zip(verdicts) {
+            match verdict {
+                Err(Refusal::TooBig) => too_big.push(file),
+                Err(Refusal::TooMany) => too_many.push(file),
+                Ok(()) => {
+                    if file.size == 0 {
+                        empty.push(file);
+                    }
+                    let mut upload = file.clone();
+                    upload.id = self.next_id();
+                    upload.status = AttachmentStatus::Uploading(0.);
+                    upload.queued = false;
+                    self.uploads.push(upload.clone());
+                    accepted.push(upload);
                 }
-                let mut upload = file.clone();
-                upload.id = self.next_id();
-                upload.status = AttachmentStatus::Uploading(0.);
-                upload.queued = false;
-                self.uploads.push(upload.clone());
-                accepted.push(upload);
             }
         }
         let limit = format_size(self.max_file_size);
@@ -868,7 +864,7 @@ impl PostFile {
     pub fn image(&self) -> Option<ImageSource> {
         self.preview
             .as_ref()
-            .and_then(|source| thumbnail(&self.name, source))
+            .and_then(|source| picture(&self.name, source, Fit::Tile))
     }
 
     /// How the file shows under its post: an image thumbnail, an image
@@ -877,7 +873,7 @@ impl PostFile {
         // Bytes that came but would not decode show as missing too, once
         // there is nothing else to try.
         if let Some(UploadSource::Image(image)) = &self.preview {
-            use crate::decoded_images::{Decoded, Fit, decoded};
+            use crate::decoded_images::{Decoded, decoded};
             match decoded(image, Fit::Tile) {
                 Decoded::Fine => {}
                 Decoded::FallingBack if !self.missing => {}
@@ -1360,7 +1356,7 @@ pub fn sharpen_lightbox(lightbox: &Entity<LightboxState>, window: &Window, cx: &
         f32::from(drawn.width) * scale,
         f32::from(drawn.height) * scale,
     );
-    crate::decoded_images::draw_at(&image.source, width.max(height));
+    decoded_images::draw_at(&image.source, width.max(height));
     outgrows_preview(image.size.map(|size| f32::from(size.width)), width)
 }
 
@@ -1375,21 +1371,24 @@ pub fn preview_drop() -> bool {
     crate::preview::preview_is("drop")
 }
 
-fn thumbnail(name: &str, source: &UploadSource) -> Option<ImageSource> {
+/// The picture in `source` for drawing at `fit`, when it is one.
+fn picture(name: &str, source: &UploadSource, fit: Fit) -> Option<ImageSource> {
     match source {
-        UploadSource::Image(image) => Some(crate::decoded_images::source(
-            image,
-            crate::decoded_images::Fit::Tile,
-        )),
+        UploadSource::Image(image) => Some(decoded_images::source(image, fit)),
         // A draft's file restored from the server has no path here.
         UploadSource::Path(path) if is_image(name) && !path.as_os_str().is_empty() => {
-            Some(ImageSource::from(path.clone()))
+            // SVGs are drawn by GPUI's renderer at their own size.
+            Some(if extension(name) == "svg" {
+                ImageSource::from(path.clone())
+            } else {
+                decoded_images::file_source(path, fit)
+            })
         }
         UploadSource::Path(_) => None,
         UploadSource::Picked(file) => file
             .image
             .as_ref()
-            .map(|image| crate::decoded_images::source(image, crate::decoded_images::Fit::Tile)),
+            .map(|image| decoded_images::source(image, fit)),
     }
 }
 
@@ -1468,28 +1467,6 @@ pub fn icon_for(name: &str) -> LucideIcon {
         "mp4" | "mov" | "webm" | "mkv" => LucideIcon::FileVideoCamera,
         "mp3" | "wav" | "m4a" | "ogg" | "flac" => LucideIcon::FileMusic,
         _ => LucideIcon::File,
-    }
-}
-
-/// Bytes as "312 B", "2.4 KB", "2.4 MB" or "1.2 GB"; one decimal under ten.
-pub fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1024.;
-    let mut unit = UNITS[0];
-    for next in &UNITS[1..] {
-        if value.round() < 1024. {
-            break;
-        }
-        value /= 1024.;
-        unit = next;
-    }
-    if (value * 10.).round() < 100. {
-        format!("{value:.1} {unit}")
-    } else {
-        format!("{} {unit}", value.round())
     }
 }
 
@@ -1763,7 +1740,7 @@ mod tests {
         // The photo is decoded already, so the lightbox draws it while its
         // size is still being read.
         lightbox.update(cx, |state, cx| {
-            let source = crate::decoded_images::source(&photo, crate::decoded_images::Fit::Full);
+            let source = decoded_images::source(&photo, Fit::Full);
             state.set_images([LightboxImage::new(source, "photo.png")], 0, cx);
         });
         draw(cx);
@@ -1808,17 +1785,6 @@ mod tests {
         assert!(horizontal_swipe(point(px(-12.), px(3.))));
         assert!(!horizontal_swipe(point(px(2.), px(-9.))));
         assert!(!horizontal_swipe(point(px(0.), px(0.))));
-    }
-
-    #[test]
-    fn sizes_read_like_a_finder_window() {
-        assert_eq!(format_size(312), "312 B");
-        assert_eq!(format_size(2_500), "2.4 KB");
-        assert_eq!(format_size(2_516_582), "2.4 MB");
-        assert_eq!(format_size(52_428_800), "50 MB");
-        assert_eq!(format_size(1_288_490_189), "1.2 GB");
-        assert_eq!(format_size(1_048_575), "1.0 MB");
-        assert_eq!(format_size(10_485_759), "10 MB");
     }
 
     #[test]

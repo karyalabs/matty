@@ -321,7 +321,7 @@ type Change<H> = Box<dyn Fn(&mut H, &mut Context<H>)>;
 /// The bar, when open.
 pub(crate) fn bar<H: PostHost>(host: &H, cx: &mut Context<H>) -> Option<impl IntoElement + use<H>> {
     let find = host.find.as_ref()?;
-    let prefix = H::NAME;
+    let prefix = H::VIEW;
     let theme = UiTheme::read(cx).clone();
     let query = find.input.read(cx).value();
     let count = find.matches.len();

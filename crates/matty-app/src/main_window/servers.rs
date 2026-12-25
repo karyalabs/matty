@@ -709,7 +709,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.leaving.replace(Some((id, name)));
+        self.leaving = Some((id, name));
         self.leave_team_dialog.open(window, cx);
         cx.notify();
     }

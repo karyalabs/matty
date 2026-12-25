@@ -17,8 +17,7 @@ use crate::ui::{
     theme::UiTheme,
 };
 
-/// Mattermost's limit on a category name.
-pub const MAX_NAME: usize = 22;
+pub use matty_sync::sections::MAX_NAME;
 
 /// What the user confirmed.
 #[derive(Clone, Debug, PartialEq, Eq)]

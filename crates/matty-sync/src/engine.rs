@@ -10,7 +10,7 @@ use web_time::Instant;
 use bytes::Bytes;
 use matty_api::capabilities::CollapsedThreads;
 use matty_api::models::{
-    ChannelStats, Draft, Post, PostChange, Preference, Reaction, SidebarCategory, User,
+    Channel, ChannelStats, Draft, Post, PostChange, Preference, Reaction, SidebarCategory, User,
 };
 use matty_api::ws::{ConnectionState, WsClient, WsEvent, WsSignal};
 use matty_api::{Client, Fetched, PostsQuery, ServerCapabilities, ThreadQuery, ThreadsQuery};
@@ -21,6 +21,7 @@ use rusqlite::Connection as Db;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::acknowledgements::acknowledged;
 use crate::change::{
     Answered, ChangeSet, CommandError, Connection, DownloadState, ImageSize, POSTS_WINDOW, Picture,
     UploadState,
@@ -217,8 +218,9 @@ pub enum Command {
     /// Catch up with the server now, as after a reconnect: memberships,
     /// each cached channel since its cursor, and thread lists.
     Resync,
-    /// Reconnects the socket at once, skipping the backoff wait: the
-    /// offline banner's Retry now (#162).
+    /// Reconnects the socket at once, skipping the backoff wait, and sends
+    /// requests on new connections: the offline banner's Retry now (#162),
+    /// a network change and a wake.
     Reconnect,
     /// Sends a post: an optimistic row shows at once, the outbox keeps the
     /// send until the server has it, and a failure keeps the text for
@@ -402,6 +404,14 @@ pub enum Command {
         /// Muted or not.
         muted: bool,
     },
+    /// Closes or opens a category, as clicking its header does in the web app;
+    /// [`ChangeSet::Sidebar`](crate::ChangeSet::Sidebar) follows.
+    CollapseCategory {
+        /// The category.
+        category_id: String,
+        /// Closed or open.
+        collapsed: bool,
+    },
     /// Puts a category at `index` in its team's sidebar, as dragging its
     /// header does; [`ChangeSet::Sidebar`](crate::ChangeSet::Sidebar)
     /// follows.
@@ -527,6 +537,13 @@ pub enum Command {
     /// [`ChangeSet::RemoteImage`]: crate::ChangeSet::RemoteImage
     /// [`ChangeSet::RemoteImageMissing`]: crate::ChangeSet::RemoteImageMissing
     LoadRemoteImage {
+        /// The image's URL.
+        url: String,
+    },
+    /// The same for an image that shows without being asked for, from an
+    /// address whoever posts chooses, such as a webhook's icon: without the
+    /// proxy, never from this device or its own network.
+    LoadPublicImage {
         /// The image's URL.
         url: String,
     },
@@ -748,6 +765,19 @@ impl Dirty {
     }
 }
 
+/// An image asked for before the account loaded.
+enum WaitingImage {
+    /// An attached one.
+    File(String, ImageSize),
+    /// One from elsewhere on the web.
+    Outside {
+        /// Its address.
+        url: String,
+        /// Only from a public address.
+        public_only: bool,
+    },
+}
+
 /// The signed-in session the engine loads with.
 struct Session {
     client: Client,
@@ -764,7 +794,7 @@ struct Session {
     prefetch: Option<String>,
     /// Images asked for before the account loaded; they are fetched once
     /// it has. Dropping them left those tiles blank for the whole run (#881).
-    waiting_images: Vec<(String, ImageSize)>,
+    waiting_images: Vec<WaitingImage>,
     load: JoinHandle<()>,
     /// How many times in a row the account has failed to load.
     load_failures: u32,
@@ -783,6 +813,9 @@ struct Session {
     /// for it to come back. Before the first connect sends go over REST
     /// as soon as they are written.
     online: bool,
+    /// The next drop of the socket is one a [`Command::Reconnect`] asked for,
+    /// and the requests have moved to new connections already.
+    moved: bool,
     /// A resync is running; another request waits for it.
     resyncing: bool,
     resync_again: bool,
@@ -1189,6 +1222,7 @@ impl Engine {
                         socket,
                         was_connected: false,
                         online: true,
+                        moved: false,
                         resyncing: false,
                         resync_again: false,
                         catch_up_cache: tx.query_row(
@@ -1197,6 +1231,9 @@ impl Engine {
                             |row| row.get(0),
                         )?,
                     });
+                    for pages in self.thread_list_pages.values_mut() {
+                        pages.answered = false;
+                    }
                     // Tell the app what is still waiting from an earlier run.
                     dirty.outbox.extend(queue::channels(&tx)?);
                     held_deletes_changed = true;
@@ -1322,8 +1359,20 @@ impl Engine {
                     // One the sidebar never had, such as an archived
                     // channel opened from Browse (#965): its header and
                     // the user's rights come from the server.
-                    if sidebar::channel(&tx, &channel_id)?.is_none() {
-                        fetches.push(Fetch::Channel(channel_id.clone()));
+                    match (sidebar::channel(&tx, &channel_id)?, &self.me) {
+                        (None, _) => fetches.push(Fetch::Channel(channel_id.clone())),
+                        // As in the web app, opening a conversation the user
+                        // closed shows it again: a new message had brought
+                        // it back only until it is read.
+                        (Some(channel), Some(me)) if is_closed(&tx, &channel, me)? => {
+                            let shown = show_conversation(&tx, &channel, me, true)?;
+                            dirty.all_teams = true;
+                            // Offline it shows here, with nothing to report.
+                            if connected(self.session.as_ref()) {
+                                writes.extend(shown.map(|shown| Write::Preferences(vec![shown])));
+                            }
+                        }
+                        _ => {}
                     }
                     // Which of its rows failed to send, even from an
                     // earlier run.
@@ -1470,6 +1519,11 @@ impl Engine {
                 Command::Resync => dirty.resync = true,
                 Command::Reconnect => {
                     if let Some(session) = &mut self.session {
+                        // Now, not once the open socket reports its drop: a
+                        // message sent in between would wait on a dead
+                        // connection.
+                        session.client.fresh_connections();
+                        session.moved |= session.socket.connection().is_some();
                         session.socket.reconnect_now();
                         session.load_again(&self.loaded);
                     }
@@ -1491,7 +1545,7 @@ impl Engine {
                     };
                     let now = posts::now_ms();
                     let pending_post_id = if pending_post_id.is_empty() {
-                        format!("{me}:{now}")
+                        outbox::pending_id(&tx, &me, now)?
                     } else {
                         pending_post_id
                     };
@@ -1858,16 +1912,20 @@ impl Engine {
                 Command::CloseDirect { channel_id } => {
                     if let Some(me) = &self.me
                         && let Some(channel) = sidebar::channel(&tx, &channel_id)?
-                        && let Some((category, name)) =
-                            sidebar::show_preference(&channel.kind, &channel.id, &channel.name, me)
+                        && let Some(preference) = show_conversation(&tx, &channel, me, false)?
                     {
-                        let preference = Preference {
-                            user_id: me.clone(),
-                            category: category.into(),
-                            name,
-                            value: "false".into(),
-                        };
-                        sidebar::upsert_preferences(&tx, std::slice::from_ref(&preference))?;
+                        // An unread conversation shows although closed, so
+                        // closing one reads it.
+                        if let Some(member) = sidebar::channel_member(&tx, &channel_id, me)?
+                            && sidebar::unreads(&channel, &member, unread_mode(&tx)).is_unread()
+                        {
+                            sidebar::mark_viewed(&tx, &channel_id, me, posts::now_ms(), None)?;
+                            dirty.unreads = true;
+                            writes.push(Write::View {
+                                channel_id,
+                                prev_channel_id: String::new(),
+                            });
+                        }
                         dirty.all_teams = true;
                         writes.push(Write::Preferences(vec![preference]));
                     }
@@ -1908,7 +1966,10 @@ impl Engine {
                     images.push((file_id, size));
                 }
                 Command::LoadRemoteImage { url } => {
-                    remote_images.push(url);
+                    remote_images.push((url, false));
+                }
+                Command::LoadPublicImage { url } => {
+                    remote_images.push((url, true));
                 }
                 Command::LoadPicture {
                     picture,
@@ -2031,6 +2092,23 @@ impl Engine {
                         writes.push(category_write(self.me.as_deref(), category));
                     }
                 }
+                Command::CollapseCategory {
+                    category_id,
+                    collapsed,
+                } => {
+                    if let Some(mut category) = sidebar::category(&tx, &category_id)?
+                        && let Some(order) = sidebar::category_sort_order(&tx, &category_id)?
+                    {
+                        // Kept here at once, so that closing one and opening it
+                        // again does not wait for the server.
+                        category.collapsed = collapsed;
+                        sidebar::upsert_category(&tx, &category.team_id, &category, order)?;
+                        dirty.teams.insert(category.team_id.clone());
+                        if connected(self.session.as_ref()) {
+                            writes.push(category_write(self.me.as_deref(), category));
+                        }
+                    }
+                }
                 Command::PlaceCategory { category_id, index } => {
                     if let Some(category) = sidebar::category(&tx, &category_id)? {
                         let mut order = sidebar::category_order(&tx, &category.team_id)?;
@@ -2144,6 +2222,10 @@ impl Engine {
                 Command::LoadListing(listing) => {
                     if connected(self.session.as_ref()) {
                         writes.push(Write::Listing(listing));
+                    } else if listing.is_later_page() && !self.demo {
+                        dirty.failed(CommandError::Offline {
+                            action: "load recent mentions",
+                        });
                     } else {
                         dirty.direct.push(cached_listing(&tx, listing)?);
                     }
@@ -2241,7 +2323,7 @@ impl Engine {
                     };
                     let now = posts::now_ms();
                     let outgoing = Outgoing {
-                        pending_post_id: format!("{me}:{now}"),
+                        pending_post_id: outbox::pending_id(&tx, &me, now)?,
                         channel_id: post.channel_id,
                         root_id: post.root_id,
                         message: post.message,
@@ -2309,8 +2391,8 @@ impl Engine {
         for (file_id, size) in images {
             self.image(file_id, size, dirty);
         }
-        for url in remote_images {
-            self.remote_image(url, dirty);
+        for (url, public_only) in remote_images {
+            self.remote_image(url, public_only, dirty);
         }
         for (picture, id, version) in pictures {
             self.picture(picture, id, version, dirty);
@@ -2373,6 +2455,26 @@ impl Engine {
             }
             self.holds.remove(&outgoing.pending_post_id);
         }
+        // Tried before, and its answer never came: the server may have it.
+        let earlier = if outgoing.attempts > 0 && outgoing.local_files.is_empty() {
+            if let Some(post) = posts::sent_as(conn, &outgoing.pending_post_id)? {
+                let _ = self.loaded.send(Loaded::Sent {
+                    pending_post_id: outgoing.pending_post_id.clone(),
+                    post: Box::new(post),
+                });
+                self.sending
+                    .insert(channel_id.to_owned(), outgoing.pending_post_id);
+                return Ok(());
+            }
+            let since = outgoing.created_at - posts::CLOCK_AHEAD_MS;
+            Some(outbox::Earlier {
+                user_id: session.user_id.clone(),
+                since,
+                not: posts::other_sends(conn, channel_id, since)?,
+            })
+        } else {
+            None
+        };
         queue::attempt(conn, &outgoing.pending_post_id)?;
         dirty.outbox.insert(outgoing.channel_id.clone());
         self.sending
@@ -2380,6 +2482,7 @@ impl Engine {
         matty_api::rt::spawn(outbox::send(
             session.client.clone(),
             outgoing,
+            earlier,
             self.loaded.clone(),
         ));
         Ok(())
@@ -2686,7 +2789,9 @@ impl Engine {
             return;
         };
         if session.user_id.is_empty() {
-            session.waiting_images.push((file_id, size));
+            session
+                .waiting_images
+                .push(WaitingImage::File(file_id, size));
             return;
         }
         if !self.fetching.insert(key) {
@@ -2867,9 +2972,23 @@ impl Engine {
         });
     }
 
+    /// Reads the open Threads lists the server has not answered for, as one
+    /// opened before the account loaded.
+    fn fetch_open_thread_lists(&mut self) -> Result<(), StoreError> {
+        for team_id in self.open_thread_lists.clone() {
+            let pages = self.thread_list_pages.get(&team_id);
+            if !pages.is_some_and(|pages| pages.answered) {
+                let key = posts::threads_since_key(&team_id);
+                let since = posts::cursor(self.store.conn(), &key)?;
+                self.fetch_thread_list(team_id, since.and_then(|value| value.parse().ok()));
+            }
+        }
+        Ok(())
+    }
+
     /// Answers from the media cache, or fetches an outside image; it comes
     /// back as [`Loaded::RemoteImage`].
-    fn remote_image(&mut self, url: String, dirty: &mut Dirty) {
+    fn remote_image(&mut self, url: String, public_only: bool, dirty: &mut Dirty) {
         let key = matty_store::media::remote_key(&url);
         if let Some(cached) = self.cached_media(&key) {
             dirty.direct.push(ChangeSet::RemoteImage {
@@ -2877,6 +2996,14 @@ impl Engine {
                 bytes: cached.bytes.into(),
                 content_type: cached.content_type,
             });
+            return;
+        }
+        if let Some(session) = self.session.as_mut()
+            && session.user_id.is_empty()
+        {
+            session
+                .waiting_images
+                .push(WaitingImage::Outside { url, public_only });
             return;
         }
         let Some((client, _)) = self.ask_once(key) else {
@@ -2892,7 +3019,12 @@ impl Engine {
             // hosts (S3 buckets behind Figma's previews, #756) serve images
             // untyped; the app reads the format from the bytes and drops
             // what isn't one.
-            let image = (client.remote_image(&url, proxy).await)
+            let fetched = if public_only {
+                client.remote_public_image(&url, proxy).await
+            } else {
+                client.remote_image(&url, proxy).await
+            };
+            let image = fetched
                 .inspect_err(|error| tracing::debug!(%error, proxy, "no outside image"))
                 .ok()
                 .and_then(|fetched| fresh(fetched, "application/octet-stream"))
@@ -3337,6 +3469,8 @@ impl Engine {
             dirty.direct.push(history.change(&channel_id, true));
             return Ok(());
         };
+        // Not the roots of the page's replies, which come along however old.
+        let oldest = list.ordered().map(|post| post.create_at).min();
         let fetched: Vec<_> = list.posts.into_values().collect();
         let mut latest = false;
         match (&page, history.anchor.as_mut()) {
@@ -3344,16 +3478,15 @@ impl Engine {
                 history.at_start = list.prev_post_id.is_empty();
                 match anchor {
                     Some((from, _)) => {
-                        *from = fetched.iter().map(|p| p.create_at).fold(*from, i64::min);
+                        *from = oldest.map_or(*from, |oldest| oldest.min(*from));
                     }
                     None => {
                         history.extra += list.order.len();
                         // The page joins the latest posts, reaching below
                         // a given-up jump's leftovers it overlaps.
-                        if let (Some(floor), Some(oldest)) = (
-                            self.floors.get_mut(&channel_id),
-                            fetched.iter().map(|p| p.create_at).min(),
-                        ) {
+                        if let (Some(floor), Some(oldest)) =
+                            (self.floors.get_mut(&channel_id), oldest)
+                        {
                             *floor = (*floor).min(oldest - 1);
                         }
                     }
@@ -3509,8 +3642,13 @@ impl Engine {
                     .as_mut()
                     .map(|s| std::mem::take(&mut s.waiting_images))
                     .unwrap_or_default();
-                for (file_id, size) in waiting {
-                    self.image(file_id, size, dirty);
+                for image in waiting {
+                    match image {
+                        WaitingImage::File(file_id, size) => self.image(file_id, size, dirty),
+                        WaitingImage::Outside { url, public_only } => {
+                            self.remote_image(url, public_only, dirty);
+                        }
+                    }
                 }
             }
             Loaded::Team {
@@ -3644,6 +3782,8 @@ impl Engine {
                     .is_some_and(|session| std::mem::take(&mut session.catch_up_cache))
                 {
                     self.resync_channels();
+                } else {
+                    self.fetch_open_thread_lists()?;
                 }
             }
             Loaded::Older { channel_id, posts } => {
@@ -3674,10 +3814,11 @@ impl Engine {
                         root_id,
                     });
                 }
+                let page = before.ordered().chain(after.ordered());
+                let from = page.map(|p| p.create_at).fold(post.create_at, i64::min);
                 let mut fetched = vec![post];
                 fetched.extend(before.posts.into_values());
                 fetched.extend(after.posts.into_values());
-                let from = fetched.iter().map(|p| p.create_at).min().unwrap_or(0);
                 let to = fetched.iter().map(|p| p.create_at).max().unwrap_or(0);
                 history.at_start = before.prev_post_id.is_empty();
                 history.anchor = Some((from, to));
@@ -3711,8 +3852,16 @@ impl Engine {
                 }
                 let Some(list) = list else {
                     // A failed first page leaves the cached thread as it
-                    // is; a failed older page offers Retry.
-                    if let Some(pages) = self.thread_pages.get_mut(&root_id).filter(|_| older) {
+                    // is; with none cached, or for an older page, Retry shows.
+                    let nothing = open
+                        && !older
+                        && !gone
+                        && posts::post(self.store.conn(), &root_id)?.is_none();
+                    if nothing {
+                        self.thread_pages.entry(root_id.clone()).or_default();
+                    }
+                    let pages = self.thread_pages.get_mut(&root_id);
+                    if let Some(pages) = pages.filter(|_| older || nothing) {
                         pages.loading = false;
                         pages.failed = true;
                         dirty.threads.insert(root_id);
@@ -3722,6 +3871,7 @@ impl Engine {
                 if open {
                     let pages = self.thread_pages.entry(root_id.clone()).or_default();
                     pages.loading = false;
+                    pages.failed = false;
                     pages.at_start = !list.has_next;
                     let oldest = list
                         .posts
@@ -3872,14 +4022,24 @@ impl Engine {
                     image,
                 });
             }
-            Loaded::Suggested { term, users } => {
+            Loaded::Suggested {
+                channel_id,
+                term,
+                users,
+                members,
+            } => {
                 self.store_users(&users)?;
                 self.sent_users.extend(users.iter().map(|u| u.id.clone()));
                 let users: Arc<[User]> = Arc::from(users);
                 if !users.is_empty() {
                     dirty.direct.push(ChangeSet::Users(users.clone()));
                 }
-                dirty.direct.push(ChangeSet::Suggested { term, users });
+                dirty.direct.push(ChangeSet::Suggested {
+                    channel_id,
+                    term,
+                    users,
+                    members,
+                });
             }
             Loaded::Bookmarks(loaded) => {
                 let tx = self.store.write()?;
@@ -3961,18 +4121,8 @@ impl Engine {
             Loaded::Ready { channel, member } => {
                 let channel_id = channel.id.clone();
                 if let Some(me) = &self.me
-                    && let Some((category, name)) =
-                        sidebar::show_preference(&channel.kind, &channel.id, &channel.name, me)
+                    && show_conversation(self.store.conn(), &channel, me, true)?.is_some()
                 {
-                    sidebar::upsert_preferences(
-                        self.store.conn(),
-                        &[Preference {
-                            user_id: me.clone(),
-                            category: category.into(),
-                            name,
-                            value: "true".into(),
-                        }],
-                    )?;
                     dirty.all_teams = true;
                 }
                 self.write_loaded(
@@ -4079,11 +4229,23 @@ impl Engine {
                         && (online || session.was_connected)
                         && !matches!(state, ConnectionState::Connecting)
                     {
-                        session.online = online;
+                        // What cost the socket its connection likely cost
+                        // the requests theirs. A dial that fails says
+                        // nothing about them.
+                        let dropped = std::mem::replace(&mut session.online, online) && !online;
+                        if dropped && !std::mem::take(&mut session.moved) {
+                            session.client.fresh_connections();
+                        }
                     }
                     if !online {
                         // Faults on either side of a restart don't add up.
                         self.server_faults.clear();
+                        // The catch-up after a lost connection answers again.
+                        if self.session.as_ref().is_some_and(|s| s.was_connected) {
+                            for pages in self.thread_list_pages.values_mut() {
+                                pages.answered = false;
+                            }
+                        }
                     }
                     // A failed outbox write must not leave the UI reconnecting
                     // after the socket has already come back.
@@ -4204,6 +4366,8 @@ impl Engine {
                     pages.failed = true;
                     return Ok(());
                 };
+                // Retry on a list that never loaded asks from the top.
+                pages.answered |= posts::threads(self.store.conn(), &team_id, false, 1)?.is_empty();
                 pages.extra += page.threads.len();
                 pages.total = Some(page.total);
                 pages.complete = page.threads.len() < THREADS_PAGE as usize;
@@ -4223,6 +4387,7 @@ impl Engine {
                 pages.failed = total.is_none()
                     && posts::threads(self.store.conn(), &team_id, false, 1)?.is_empty();
                 pages.total = total.or(pages.total);
+                pages.answered |= total.is_some();
                 let tx = self.store.write()?;
                 posts::upsert_threads(&tx, &team_id, &threads)?;
                 let newest = threads
@@ -4456,6 +4621,7 @@ impl Engine {
                         dirty.resync = true;
                     }
                 }
+                self.fetch_open_thread_lists()?;
             }
             Loaded::Stats(stats) => {
                 self.member_counts
@@ -4529,10 +4695,7 @@ impl Engine {
         let conn = self.store.conn();
         let mut unexplained = Vec::new();
         let user_id = self.me.clone();
-        let mode = match cached_crt(conn) {
-            Ok(true) => UnreadMode::CollapsedThreads,
-            _ => UnreadMode::AllPosts,
-        };
+        let mode = unread_mode(conn);
         if let Some(user_id) = &user_id {
             let teams = if dirty.all_teams {
                 cached_team_ids(conn).unwrap_or_default()
@@ -4554,12 +4717,16 @@ impl Engine {
                 unexplained = muted::to_fetch(&split, &mut self.muted_tried);
             }
             for team_id in teams {
-                match sidebar::sidebar_snapshot(conn, &team_id, user_id, mode) {
-                    Ok(mut sections) => {
+                match sidebar::sidebar_and_closed(conn, &team_id, user_id, mode) {
+                    Ok((mut sections, closed)) => {
                         for channel in sections.iter_mut().flat_map(|s| s.channels.iter_mut()) {
                             channel.unreads.wide_mentions = split.wide_in(&channel.id);
                         }
                         if self.previews {
+                            changes.push(ChangeSet::Closed {
+                                team_id: team_id.clone(),
+                                channels: Arc::from(closed),
+                            });
                             let ids: Vec<&str> = sections
                                 .iter()
                                 .flat_map(|section| &section.channels)
@@ -4640,11 +4807,12 @@ impl Engine {
                             post.id == root_id || (post.create_at, &post.id) >= (*at, id)
                         });
                     }
+                    let tells = older.is_some() || thread.is_empty();
                     changes.push(ChangeSet::Thread {
                         root_id,
                         posts: Arc::from(thread),
                         older: older.is_some(),
-                        failed: pages.is_some_and(|pages| pages.failed),
+                        failed: tells && pages.is_some_and(|pages| pages.failed),
                     });
                 }
                 Err(error) => tracing::error!(%error, "could not read a thread snapshot"),
@@ -4690,6 +4858,7 @@ impl Engine {
                         newest: Arc::from(newest),
                         more,
                         failed: pages.is_some_and(|pages| pages.failed),
+                        answered: pages.is_some_and(|pages| pages.answered),
                     });
                 }
                 Err(error) => tracing::error!(%error, "could not read a thread list"),
@@ -4796,6 +4965,9 @@ impl Engine {
                     ids.extend(posts.iter().flat_map(quoted_authors));
                     // A reaction's tooltip names everyone who reacted.
                     ids.extend(posts.iter().flat_map(reactors));
+                    // So does who acknowledged one.
+                    let acks = posts.iter().flat_map(acknowledged);
+                    ids.extend(acks.map(|ack| ack.user_id.clone()));
                 }
                 // A channel's intro names who made it.
                 ChangeSet::Channel { channel, .. } if !channel.creator_id.is_empty() => {
@@ -5124,7 +5296,11 @@ fn cached_listing(conn: &Db, listing: Listing) -> Result<ChangeSet, StoreError> 
                 .collect()
         }
         Listing::Pinned { channel_id } => posts::pinned(conn, channel_id)?,
-        Listing::Mentions { team_id, terms } => {
+        Listing::Mentions {
+            team_id,
+            terms,
+            page,
+        } => {
             let mut words = Vec::new();
             for (at, part) in terms.split('"').enumerate() {
                 match at % 2 {
@@ -5132,7 +5308,13 @@ fn cached_listing(conn: &Db, listing: Listing) -> Result<ChangeSet, StoreError> 
                     _ => words.push(part),
                 }
             }
-            crate::search_terms::mentioning(conn, team_id, &words, CACHED_MENTIONS)?
+            crate::search_terms::mentioning(
+                conn,
+                team_id,
+                &words,
+                *page as usize * CACHED_MENTIONS,
+                CACHED_MENTIONS,
+            )?
         }
         Listing::Unreads {
             channel_ids,
@@ -5357,7 +5539,7 @@ fn days(word: &str, offset: i32) -> Option<std::ops::Range<i64>> {
 
 /// How many recent mentions the cache lists, as a page of the server's
 /// search would.
-const CACHED_MENTIONS: usize = 60;
+const CACHED_MENTIONS: usize = crate::LISTING_PAGE as usize;
 
 /// The unread digest from the cache: channel by channel, in the digest's
 /// order, the first few posts after the user last viewed each one, oldest
@@ -5458,6 +5640,46 @@ fn split_muted(
 
 pub(crate) fn cached_crt(conn: &Db) -> Result<bool, StoreError> {
     Ok(posts::cursor(conn, CRT_KEY)?.as_deref() == Some("1"))
+}
+
+fn unread_mode(conn: &Db) -> UnreadMode {
+    match cached_crt(conn) {
+        Ok(true) => UnreadMode::CollapsedThreads,
+        _ => UnreadMode::AllPosts,
+    }
+}
+
+/// Whether the user closed `channel`, a direct or group conversation.
+fn is_closed(conn: &Db, channel: &Channel, me: &str) -> Result<bool, StoreError> {
+    match sidebar::show_preference(&channel.kind, &channel.id, &channel.name, me) {
+        Some((category, name)) => {
+            Ok(sidebar::preference(conn, category, &name)?.as_deref() == Some("false"))
+        }
+        None => Ok(false),
+    }
+}
+
+/// Stores that a direct or group conversation is shown or closed, and
+/// returns the preference to save; `None` for another channel.
+fn show_conversation(
+    conn: &Db,
+    channel: &Channel,
+    me: &str,
+    show: bool,
+) -> Result<Option<Preference>, StoreError> {
+    let Some((category, name)) =
+        sidebar::show_preference(&channel.kind, &channel.id, &channel.name, me)
+    else {
+        return Ok(None);
+    };
+    let preference = Preference {
+        user_id: me.to_owned(),
+        category: category.into(),
+        name,
+        value: show.to_string(),
+    };
+    sidebar::upsert_preferences(conn, std::slice::from_ref(&preference))?;
+    Ok(Some(preference))
 }
 
 /// Where marking a cached reply unread leaves its thread: the team to send
@@ -5659,7 +5881,7 @@ struct ThreadPages {
     at_start: bool,
     /// An older page is on its way.
     loading: bool,
-    /// The last older page failed.
+    /// The last older page failed, or the first with nothing cached.
     failed: bool,
     /// The server has no root (404), as after a data retention policy
     /// removed it: the thread shows a stand-in root and takes no replies.
@@ -5693,6 +5915,8 @@ struct ListPages {
     loading: bool,
     /// The last page failed.
     failed: bool,
+    /// The server has answered since the connection came up.
+    answered: bool,
 }
 
 /// How far back an open channel's snapshot reaches.
@@ -6489,6 +6713,7 @@ mod tests {
         let mentions = Listing::Mentions {
             team_id: "t1".into(),
             terms: keys.search_terms(),
+            page: 0,
         };
         let ChangeSet::Listing { posts, .. } = cached_listing(store.conn(), mentions).unwrap()
         else {
@@ -6601,6 +6826,103 @@ mod tests {
             ),
             "{states:?}"
         );
+    }
+
+    /// A server that opens the WebSocket and never answers for the post
+    /// `p1`, but says so each time it is asked for it.
+    async fn silent_server() -> (Client, mpsc::UnboundedReceiver<()>) {
+        use futures_util::{SinkExt as _, StreamExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let client = Client::new(url).unwrap().with_token("t");
+        let (asked, asks) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let asked = asked.clone();
+                tokio::spawn(async move {
+                    let mut head = [0; 64];
+                    let read = stream.peek(&mut head).await.unwrap_or(0);
+                    if head[..read].starts_with(b"GET /api/v4/websocket") {
+                        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                        for text in [
+                            r#"{"status": "OK", "seq_reply": 1}"#,
+                            r#"{"event": "hello", "data": {"connection_id": "c1"}, "seq": 0}"#,
+                        ] {
+                            socket.send(text.into()).await.unwrap();
+                        }
+                        while socket.next().await.is_some() {}
+                    } else if head[..read].starts_with(b"GET /api/v4/posts/p1 ") {
+                        asked.send(()).unwrap();
+                        std::future::pending::<()>().await;
+                    } else {
+                        stream.try_read(&mut [0; 4096]).unwrap();
+                        let refusal = b"HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n";
+                        stream.try_write(refusal).unwrap();
+                    }
+                });
+            }
+        });
+        (client, asks)
+    }
+
+    /// Requests leave the connections from before a network change: at once
+    /// on a reconnect, and when the socket drops by itself.
+    #[tokio::test]
+    async fn a_reconnect_and_a_lost_socket_move_requests_to_new_connections() {
+        async fn soon<T>(what: impl Future<Output = Option<T>>) -> T {
+            let answer = tokio::time::timeout(Duration::from_secs(5), what).await;
+            answer.expect("within 5 seconds").unwrap()
+        }
+        let (client, mut asks) = silent_server().await;
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let mut inbox = engine.loaded_inbox.take().unwrap();
+        let connect = Command::Connect {
+            client: client.clone(),
+        };
+        send(&mut engine, [connect]);
+        // Hands the engine what its socket reports, up to it being open.
+        let mut open = async |engine: &mut Engine| {
+            loop {
+                let loaded = soon(inbox.recv()).await;
+                let connected = matches!(
+                    loaded,
+                    Loaded::Ws(WsSignal::State(ConnectionState::Connected { .. }))
+                );
+                write(engine, loaded);
+                if connected {
+                    break;
+                }
+            }
+        };
+        let lost = |attempt| {
+            socket(ConnectionState::Reconnecting {
+                attempt,
+                reason: "lost".into(),
+            })
+        };
+        tokio::spawn(async move { client.get_post("p1").await.is_ok() });
+        soon(asks.recv()).await;
+        // A socket that cannot connect says nothing about the requests.
+        write(&mut engine, lost(1));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(asks.try_recv().is_err(), "asked again, but nothing changed");
+        open(&mut engine).await;
+
+        // The engine has not heard yet that the socket dropped.
+        send(&mut engine, [Command::Reconnect]);
+        soon(asks.recv()).await;
+        // When it does, the requests have moved already.
+        open(&mut engine).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(asks.try_recv().is_err(), "asked again for the same change");
+
+        write(&mut engine, lost(1));
+        soon(asks.recv()).await;
+        // A server that stays away is not a new change each time.
+        write(&mut engine, lost(2));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(asks.try_recv().is_err(), "asked again while still offline");
     }
 
     #[tokio::test]
@@ -6724,6 +7046,34 @@ mod tests {
         db.pragma_update(None, "query_only", false).unwrap();
         try_again(&mut engine);
         assert_eq!(engine.sending["town"], "me:1");
+    }
+
+    /// A Threads list from before a lost connection may have missed replies:
+    /// it is the server's again only once the server answers.
+    #[tokio::test]
+    async fn a_lost_connection_leaves_the_thread_lists_unanswered() {
+        let mut engine = connecting();
+        let answer = || Loaded::Threads {
+            team_id: "t1".into(),
+            threads: Vec::new(),
+            total: Some(0),
+        };
+        let answered = |engine: &Engine| engine.thread_list_pages["t1"].answered;
+        write(&mut engine, answer());
+        write(&mut engine, socket(ConnectionState::Connecting));
+        write(&mut engine, connected("one"));
+        assert!(answered(&engine));
+        write(
+            &mut engine,
+            socket(ConnectionState::Reconnecting {
+                attempt: 1,
+                reason: "restart".into(),
+            }),
+        );
+        write(&mut engine, connected("two"));
+        assert!(!answered(&engine));
+        write(&mut engine, answer());
+        assert!(answered(&engine));
     }
 
     /// The account loads again when its wait ends, when the socket

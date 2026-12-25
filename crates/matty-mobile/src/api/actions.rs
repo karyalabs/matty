@@ -4,11 +4,12 @@
 use std::collections::HashMap;
 
 use flutter_rust_bridge::frb;
+use matty_api::models::{ScheduledMetadata, ScheduledPost};
 use matty_sync::{BookmarkCommand, Command, ImageSize, Listing, MAX_BOOKMARK_NAME, Request};
 
 use super::rows::{
     BookmarkProblem, ChannelRow, CoreEvent, EmojiChoice, FlagForm, ForwardHome, LinkStep,
-    NotifyChange,
+    NotifyChange, PersonRow, SendPriority,
 };
 use crate::frb_generated::StreamSink;
 use crate::session::{self, session};
@@ -21,9 +22,10 @@ pub fn init_app() {
 
 /// Opens the made-up demo workspace, which needs no server. The stream it
 /// returns to Dart is where every change arrives. Opening again replaces the
-/// workspace that was open, so a hot restart starts over.
-pub fn open_demo(events: StreamSink<CoreEvent>) -> Result<(), String> {
-    session::open_demo(move |event| events.add(event).is_ok())
+/// workspace that was open, so a hot restart starts over. `opening` is from
+/// `next_opening`.
+pub fn open_demo(events: StreamSink<CoreEvent>, opening: u32) -> Result<(), String> {
+    session::open_demo(opening, move |event| events.add(event).is_ok())
 }
 
 /// Tells the others in a channel, or in the thread `root_id`, that the user is
@@ -37,9 +39,32 @@ pub fn typing(channel_id: String, root_id: String) {
 }
 
 /// Mutes a channel, or ends that. Muted, it is only unread when someone
-/// mentions the user.
-pub fn mute_channel(channel_id: String, mute: bool) {
-    session().mute_channel(channel_id, mute);
+/// mentions the user. `until`, in milliseconds since 1970, is when it ends by
+/// itself.
+pub fn mute_channel(channel_id: String, mute: bool, until: Option<i64>) {
+    session().mute_channel(&channel_id, mute, until);
+}
+
+/// Takes a direct or group message off the user's list, until someone writes in
+/// it or the user opens it again.
+pub fn close_conversation(channel_id: String) {
+    session::send(Command::CloseDirect { channel_id });
+}
+
+/// Whether the user hid someone's messages.
+#[frb(sync)]
+pub fn hides_person(user_id: String) -> bool {
+    session().hides_person(&user_id)
+}
+
+/// Hides someone's messages wherever the user has Matty, or shows them again.
+pub fn hide_person(user_id: String, hidden: bool) {
+    session().hide_person(&user_id, hidden);
+}
+
+/// Shows one hidden message, until the app closes.
+pub fn show_hidden(post_id: String) {
+    session().show_hidden(post_id);
 }
 
 /// Changes what a channel notifies the user's phones about.
@@ -101,11 +126,16 @@ pub fn show_newest(channel_id: String) {
     session::send(Command::LoadLatest { channel_id });
 }
 
-/// Searches the open team's messages and the user's direct ones. The answer
-/// is `CoreEvent::Found`. `utc_offset` is the phone's, in seconds, for terms
-/// such as `on:2026-12-24`.
-pub fn search(terms: String, page: u32, utc_offset: i32) {
-    session().search(terms, page, utc_offset);
+/// Searches the open team's messages and the user's direct ones, or those of
+/// `all_teams`. The answer is `CoreEvent::Found`. `utc_offset` is the phone's,
+/// in seconds, for terms such as `on:2026-12-24`.
+pub fn search(terms: String, utc_offset: i32, all_teams: bool) {
+    session().search(terms, utc_offset, all_teams);
+}
+
+/// Asks for the next page of what `search` found, also after that failed.
+pub fn search_more() {
+    session().search_more();
 }
 
 /// Loads the messages the user saved, which arrive as `CoreEvent::Saved`.
@@ -126,22 +156,36 @@ pub fn join_channel(channel_id: String) {
 }
 
 /// Creates a channel in the open team with the user in it.
-/// `CoreEvent::Opened` says when it can be opened.
-pub fn create_channel(name: String, purpose: String, private: bool) {
-    session().create_channel(&name, &purpose, private);
+/// `CoreEvent::Opened` says when it can be opened. False when the open account
+/// is not the one with the key `account`.
+#[frb(sync)]
+pub fn create_channel(account: String, name: String, purpose: String, private: bool) -> bool {
+    session::act_on(&account, |session| {
+        session.create_channel(&name, &purpose, private);
+    })
 }
 
 /// Changes a channel's name, what it is for and its header. Its address stays.
-pub fn change_channel(channel_id: String, name: String, purpose: String, header: String) {
-    session::send(Request::PatchChannel {
-        channel_id,
-        patch: matty_api::ChannelPatch {
-            display_name: Some(name.trim().to_owned()),
-            purpose: Some(purpose.trim().to_owned()),
-            header: Some(header.trim().to_owned()),
-            ..Default::default()
-        },
-    });
+/// False when the open account is not the one with the key `account`.
+#[frb(sync)]
+pub fn change_channel(
+    account: String,
+    channel_id: String,
+    name: String,
+    purpose: String,
+    header: String,
+) -> bool {
+    session::act_on(&account, |session| {
+        session.send(Request::PatchChannel {
+            channel_id,
+            patch: matty_api::ChannelPatch {
+                display_name: Some(name.trim().to_owned()),
+                purpose: Some(purpose.trim().to_owned()),
+                header: Some(header.trim().to_owned()),
+                ..Default::default()
+            },
+        });
+    })
 }
 
 /// Archives a channel: nobody can write in it any more, and it leaves
@@ -163,6 +207,14 @@ pub fn convert_channel(channel_id: String, private: bool) {
     });
 }
 
+/// Marks `words` in one channel's messages, on this phone. Each may hold
+/// several, separated by commas. Answers with the words it marks from now on,
+/// for `open_account`.
+#[frb(sync)]
+pub fn set_channel_words(channel_id: String, words: Vec<String>) -> Vec<String> {
+    session().set_channel_words(channel_id, &words)
+}
+
 /// Loads a channel's pinned messages, which arrive as `CoreEvent::Pinned`.
 pub fn load_pinned(channel_id: String) {
     session::send(Command::LoadListing(Listing::Pinned { channel_id }));
@@ -181,14 +233,17 @@ pub fn bookmark_problem(name: String, link: Option<String>) -> Option<BookmarkPr
 }
 
 /// Adds a link to a channel's bookmarks, or changes the bookmark
-/// `bookmark_id`. `link` is empty for a file's, and `emoji` is a name.
+/// `bookmark_id`. `link` is empty for a file's, and `emoji` is a name. False
+/// when the open account is not the one with the key `account`.
+#[frb(sync)]
 pub fn save_bookmark(
+    account: String,
     channel_id: String,
     bookmark_id: Option<String>,
     name: String,
     link: String,
     emoji: String,
-) {
+) -> bool {
     let link_url = matty_sync::bookmark_link(&link).unwrap_or_default();
     let display_name = match name.trim() {
         // As the web app names it.
@@ -198,7 +253,7 @@ pub fn save_bookmark(
             .unwrap_or_default(),
         name => name.to_owned(),
     };
-    session::send(Command::Bookmark(match bookmark_id {
+    let command = Command::Bookmark(match bookmark_id {
         Some(bookmark_id) => BookmarkCommand::Edit {
             channel_id,
             bookmark_id,
@@ -212,12 +267,15 @@ pub fn save_bookmark(
             link_url,
             emoji,
         },
-    }));
+    });
+    session::act_on(&account, |session| session.send(command))
 }
 
 /// Uploads the file at `path` and adds it to a channel's bookmarks. False when
-/// the phone cannot read it.
+/// the phone cannot read it, or when the open account is not the one with the
+/// key `account`.
 pub fn add_bookmark_file(
+    account: String,
     channel_id: String,
     path: String,
     file_name: String,
@@ -225,7 +283,9 @@ pub fn add_bookmark_file(
     emoji: String,
 ) -> bool {
     // Another account can open while a large file is read.
-    let session = session();
+    let Some(session) = session::session_of(&account) else {
+        return false;
+    };
     let Ok(bytes) = std::fs::read(path) else {
         return false;
     };
@@ -271,6 +331,11 @@ pub fn load_members(channel_id: String) {
     session().load_members(channel_id);
 }
 
+/// Loads older mentions of the user. `CoreEvent::Activity` brings them.
+pub fn load_older_mentions() {
+    session().load_older_mentions();
+}
+
 /// Loads older threads the user follows. `CoreEvent::Activity` brings them.
 pub fn load_older_threads() {
     session().load_older_threads();
@@ -279,6 +344,12 @@ pub fn load_older_threads() {
 /// Loads who can be added to a channel, which arrives as `CoreEvent::Addable`.
 pub fn find_addable(channel_id: String) {
     session().find_addable(channel_id);
+}
+
+/// Adds the people to the channel that `PostRow::to_add` of a message names.
+#[frb(sync)]
+pub fn add_mentioned(post_id: String) {
+    session().add_mentioned(&post_id);
 }
 
 /// Adds people to a channel. Its members are sent again after that.
@@ -301,7 +372,17 @@ pub fn set_channel_admin(channel_id: String, user_id: String, admin: bool) {
     });
 }
 
-/// Starts sending a thread's messages, and marks it read.
+/// Says which conversation the user looks at, so that what arrives there is
+/// read: a channel, or the thread that `root_id` starts in it. Both are empty
+/// when there is none, or the app is not on screen.
+#[frb(sync)]
+pub fn look_at(channel_id: String, root_id: String) {
+    if let Some(session) = session::current() {
+        session.look_at((!channel_id.is_empty()).then_some((channel_id, root_id)));
+    }
+}
+
+/// Starts sending a thread's messages.
 pub fn open_thread(root_id: String) {
     session().open_thread(root_id);
 }
@@ -314,19 +395,84 @@ pub fn close_thread(root_id: String) {
 }
 
 /// Sends a message, written in Markdown. `root_id` is the thread it replies
-/// to, or empty. `file_ids` are what `upload` answered with.
-pub fn send_message(channel_id: String, root_id: String, message: String, file_ids: Vec<String>) {
-    session::send(Command::SendPost {
-        pending_post_id: String::new(),
-        channel_id,
-        root_id,
-        message,
-        file_ids,
-        local_files: Vec::new(),
-        props: HashMap::new(),
-        priority: None,
-        kind: String::new(),
-    });
+/// to, or empty. `file_ids` are what `upload` answered with. False when the
+/// open account is not the one with the key `account`.
+#[frb(sync)]
+pub fn send_message(
+    account: String,
+    channel_id: String,
+    root_id: String,
+    message: String,
+    file_ids: Vec<String>,
+    priority: Option<SendPriority>,
+) -> bool {
+    let priority = session::priority(priority, &root_id).map(Box::new);
+    session::act_on(&account, |session| {
+        session.send(Command::SendPost {
+            pending_post_id: String::new(),
+            channel_id,
+            root_id,
+            message,
+            file_ids,
+            local_files: Vec::new(),
+            props: HashMap::new(),
+            priority,
+            kind: String::new(),
+        });
+    })
+}
+
+/// Has the server send a message at a time in milliseconds since 1970.
+/// `CoreEvent::Scheduled` lists it then, or `CoreEvent::NotScheduled` says why
+/// not. False when the open account is not the one with the key `account`.
+#[frb(sync)]
+pub fn schedule_message(
+    account: String,
+    channel_id: String,
+    root_id: String,
+    message: String,
+    file_ids: Vec<String>,
+    at: i64,
+    priority: Option<SendPriority>,
+) -> bool {
+    let priority = session::priority(priority, &root_id);
+    session::act_on(&account, |session| {
+        session.send(Command::Schedule(Box::new(ScheduledPost {
+            channel_id,
+            root_id,
+            message,
+            file_ids,
+            scheduled_at: at,
+            metadata: ScheduledMetadata { priority },
+            ..ScheduledPost::default()
+        })));
+    })
+}
+
+/// Changes a scheduled message's text and time. False as for
+/// [`schedule_message`].
+#[frb(sync)]
+pub fn change_scheduled(account: String, id: String, message: String, at: i64) -> bool {
+    session::act_on(&account, |session| {
+        session.change_scheduled(&id, message, at);
+    })
+}
+
+/// Sends a scheduled message now instead. False as for [`schedule_message`].
+#[frb(sync)]
+pub fn send_scheduled_now(account: String, id: String) -> bool {
+    session::act_on(&account, |session| {
+        session.send(Command::SendScheduledNow { id });
+    })
+}
+
+/// Deletes a scheduled message, so that it is never sent. False as for
+/// [`schedule_message`].
+#[frb(sync)]
+pub fn delete_scheduled(account: String, id: String) -> bool {
+    session::act_on(&account, |session| {
+        session.send(Command::DeleteScheduled { id });
+    })
 }
 
 /// What reporting a message in the open team asks, or null when the server
@@ -337,13 +483,17 @@ pub fn flag_form() -> Option<FlagForm> {
 }
 
 /// Reports a message to the team's content reviewers, for one of the reasons
-/// of [`flag_form`].
-pub fn flag_message(post_id: String, reason: String, comment: String) {
-    session::send(Request::FlagPost {
-        post_id,
-        reason,
-        comment: comment.trim().to_owned(),
-    });
+/// of [`flag_form`]. False when the open account is not the one with the key
+/// `account`.
+#[frb(sync)]
+pub fn flag_message(account: String, post_id: String, reason: String, comment: String) -> bool {
+    session::act_on(&account, |session| {
+        session.send(Request::FlagPost {
+            post_id,
+            reason,
+            comment: comment.trim().to_owned(),
+        });
+    })
 }
 
 /// Where a message has to stay when it is forwarded, or null when it can go
@@ -354,20 +504,39 @@ pub fn forward_home(post_id: String) -> Option<ForwardHome> {
 }
 
 /// Sends a message to a channel as a quote, under a comment, which can be
-/// empty.
-pub fn forward_message(post_id: String, channel_id: String, comment: String) {
-    let link = session().link_to(&post_id);
-    let message = matty_sync::forward::message(&comment, &link);
-    send_message(channel_id, String::new(), message, Vec::new());
+/// empty. False when the open account is not the one with the key `account`.
+#[frb(sync)]
+pub fn forward_message(
+    account: String,
+    post_id: String,
+    channel_id: String,
+    comment: String,
+) -> bool {
+    let Some(session) = session::session_of(&account) else {
+        return false;
+    };
+    let message = matty_sync::forward::message(&comment, &session.link_to(&post_id));
+    send_message(
+        account,
+        channel_id,
+        String::new(),
+        message,
+        Vec::new(),
+        None,
+    )
 }
 
-/// Changes a message's text. The row changes once the server has it.
-pub fn edit_message(post_id: String, message: String) {
-    session::send(Command::EditPost {
-        post_id,
-        message,
-        file_ids: None,
-    });
+/// Changes a message's text. The row changes once the server has it. False
+/// when the open account is not the one with the key `account`.
+#[frb(sync)]
+pub fn edit_message(account: String, post_id: String, message: String) -> bool {
+    session::act_on(&account, |session| {
+        session.send(Command::EditPost {
+            post_id,
+            message,
+            file_ids: None,
+        });
+    })
 }
 
 /// Loads what one of the user's messages said before it was edited, which
@@ -407,6 +576,11 @@ pub fn set_pinned(post_id: String, pinned: bool) {
     session::send(Request::SetPinned { post_id, pinned });
 }
 
+/// Takes the preview of a link off the user's own message, for everyone.
+pub fn remove_link_preview(post_id: String) {
+    session::send(Request::RemoveLinkPreview { post_id });
+}
+
 /// Marks a channel, or a reply's thread, unread from this message on.
 pub fn mark_unread(post_id: String) {
     session().mark_unread(post_id);
@@ -427,14 +601,24 @@ pub fn follow_thread(root_id: String, follow: bool) {
 }
 
 /// Keeps what the user has written so far, with the ids of the files that go
-/// with it. Without either there is no draft.
-pub fn save_draft(channel_id: String, root_id: String, text: String, file_ids: Vec<String>) {
-    session::send(Command::SaveDraft {
-        channel_id,
-        root_id,
-        message: text,
-        file_ids,
-    });
+/// with it. Without either there is no draft. False when the open account is
+/// not the one with the key `account`.
+#[frb(sync)]
+pub fn save_draft(
+    account: String,
+    channel_id: String,
+    root_id: String,
+    text: String,
+    file_ids: Vec<String>,
+) -> bool {
+    session::act_on(&account, |session| {
+        session.send(Command::SaveDraft {
+            channel_id,
+            root_id,
+            message: text,
+            file_ids,
+        });
+    })
 }
 
 /// Asks for everyone the user can write to, who arrive as
@@ -448,6 +632,21 @@ pub fn load_people() {
 #[frb(sync)]
 pub fn message_person(user_id: String) -> Option<ChannelRow> {
     session().message_person(user_id)
+}
+
+/// Acknowledges a message that asks for it, or takes that back.
+pub fn acknowledge(post_id: String, acknowledged: bool) {
+    session::send(Command::Acknowledge {
+        post_id,
+        acknowledged,
+    });
+}
+
+/// The people with these ids, in the same order, but for those the phone does
+/// not know yet.
+#[frb(sync)]
+pub fn people(user_ids: Vec<String>) -> Vec<PersonRow> {
+    session().people(&user_ids)
 }
 
 /// The web address of a message.
@@ -485,11 +684,20 @@ pub fn load_image(file_id: String, animated: bool) {
     });
 }
 
+/// Loads the picture of an integration, which also arrives as
+/// `CoreEvent::Image`. Whoever posts chooses its address, so it does not come
+/// from the phone's own network.
+pub fn load_icon(url: String) {
+    session::send(Command::LoadPublicImage { url });
+}
+
 /// Uploads the file at `path` for a message in a channel. How it goes arrives
 /// as `CoreEvent::Upload` with this `id`, which the app makes up. False when
-/// the phone cannot read it. `width` and `height` are a picture's, and 0 for
-/// anything else.
+/// the phone cannot read it, or when the open account is not the one with the
+/// key `account`. `width` and `height` are a picture's, and 0 for anything
+/// else.
 pub fn upload(
+    account: String,
     id: String,
     channel_id: String,
     path: String,
@@ -497,11 +705,14 @@ pub fn upload(
     width: i32,
     height: i32,
 ) -> bool {
+    let Some(session) = session::session_of(&account) else {
+        return false;
+    };
     let path = std::path::PathBuf::from(path);
     let Ok(about) = std::fs::File::open(&path).and_then(|file| file.metadata()) else {
         return false;
     };
-    session().upload(id, channel_id, name, path, about.len(), (width, height));
+    session.upload(id, channel_id, name, path, about.len(), (width, height));
     true
 }
 

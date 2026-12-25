@@ -490,7 +490,7 @@ impl Surface {
         channel::register_copy_host(H::shown_post, cx);
         let composer = Self::composer(rows, window, cx);
         let menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
-        let picker = cx.new(|cx| EmojiPickerState::new(crate::emoji::categories(), window, cx));
+        let picker = cx.new(|cx| crate::emoji::new_picker(window, cx));
         let gifs = cx.new(|cx| ComposerGifs::new(window, cx));
         let file_rename = cx.new(|cx| FileRename::new(window, cx));
         let links_dialog = cx.new(|cx| links_dialog::LinksDialog::new(window, cx));
@@ -841,17 +841,11 @@ pub(crate) trait PostHost:
     const PREFIX: &'static str;
     /// The start of the ids of what the view draws around its posts.
     const VIEW: &'static str;
-    /// The start of the ids of its find bar and of its questions before a
-    /// send.
-    const NAME: &'static str;
-    /// The id of the dialog that renames a tray file.
-    const FILE_RENAME: &'static str;
     /// What the ids of the composer's parts start with.
     const COMPOSER: &'static str;
     /// What the ids of the tray's uploads and their chips start with, and
     /// those of the edit box's uploads.
     const UPLOADS: &'static str;
-    const CHIPS: &'static str;
     const EDIT_UPLOADS: &'static str;
     /// Where its slash commands run.
     const COMMANDS: Place;
@@ -877,7 +871,6 @@ pub(crate) trait PostHost:
     /// The people `@` can name without asking the server, for their
     /// avatars beside the suggestions.
     fn known_people(&self) -> impl Iterator<Item = &UserProfile>;
-    /// What the composer offers for `query` after `trigger`.
     fn suggestions(&self, trigger: char, query: &str, cx: &App) -> Vec<ComposerSuggestion>;
     /// The composer's text is now `text`, typed or set.
     fn composer_changed(&mut self, text: &str, cx: &mut Context<Self>);
@@ -1469,7 +1462,7 @@ pub(crate) trait PostHost:
         cx: &mut Context<Self>,
     ) -> Option<String> {
         let body = self.shown_post(id)?.body.clone();
-        let mut selected = channel::selected_text(window, cx);
+        let mut selected = crate::ui::message::selection_copy_text(window, cx);
         if selected.trim().is_empty() {
             selected = std::mem::take(&mut self.menu_selection);
         }
@@ -1479,7 +1472,17 @@ pub(crate) trait PostHost:
     /// Undo send (#1489): the taken-back message goes back into the
     /// composer, ahead of anything typed since.
     fn put_back(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        channel::put_back_into(&self.composer, text, window, cx);
+        self.composer.update(cx, |composer, cx| {
+            let typed = composer.value(cx).to_string();
+            let text = if typed.trim().is_empty() {
+                text.to_string()
+            } else {
+                format!("{text}\n\n{typed}")
+            };
+            composer.set_selection(0..typed.len(), cx);
+            composer.insert(text, window, cx);
+            composer.focus(window, cx);
+        });
     }
 
     /// Puts text at the caret and focuses the composer.
@@ -1699,7 +1702,12 @@ pub(crate) trait PostHost:
                 Some(editing) if edits => &editing.composer,
                 _ => &self.composer,
             };
-            composer.update(cx, |composer, cx| composer.focus(window, cx));
+            // Opened from the picked message, it goes back to the message.
+            if self.selection.is_some() && !edits {
+                window.focus(&self.list_focus, cx);
+            } else {
+                composer.update(cx, |composer, cx| composer.focus(window, cx));
+            }
             cx.notify();
         }
     }
@@ -1750,6 +1758,13 @@ pub(crate) trait PostHost:
     /// Puts post `id` in its in-place editor, when the user may still edit
     /// it or it waits to send (#195).
     fn start_edit(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        // Its editor is open already and keeps what was typed.
+        if let Some(editing) = self.editing.as_ref().filter(|edit| edit.post == id) {
+            let composer = editing.composer.clone();
+            composer.update(cx, |composer, cx| composer.focus(window, cx));
+            self.edit_opened(&id, cx);
+            return;
+        }
         let Some(post) = self.shown_post(&id).filter(|post| {
             post.mine
                 && post.kind == PostKind::Regular
@@ -1799,6 +1814,14 @@ pub(crate) trait PostHost:
         });
         self.remeasure(cx);
         self.edit_opened(&id, cx);
+    }
+
+    /// Up in an empty composer: the edit still open, else the last own post.
+    fn edit_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.editing.as_ref().map(|editing| editing.post.clone());
+        if let Some(id) = open.or_else(|| self.last_own_post()) {
+            self.start_edit(id, window, cx);
+        }
     }
 
     /// Leaves the inline editor without saving.
@@ -2039,6 +2062,11 @@ pub(crate) trait PostHost:
             self.notify_posts(cx);
             return;
         }
+        if !self.tray.has(id) {
+            // A file in another place's draft.
+            self.set_upload_status(id, AttachmentStatus::Ready, window, cx);
+            return;
+        }
         if self.tray.set_queued(id) {
             self.send_queued(window, cx);
         }
@@ -2074,7 +2102,7 @@ pub(crate) trait PostHost:
         let renamable = self.tray.renamable(&upload.id);
         upload
             .chip(
-                Self::CHIPS,
+                Self::UPLOADS,
                 // The chip has a click of its own, so these stop here.
                 cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
@@ -2316,10 +2344,7 @@ pub(crate) trait PostHost:
         if mods.shift {
             return self.reply_to_newest(cx);
         }
-        // Up in an empty composer edits the last own post.
-        if let Some(id) = self.last_own_post() {
-            self.start_edit(id, window, cx);
-        }
+        self.edit_last(window, cx);
         true
     }
 
@@ -2783,9 +2808,7 @@ pub(crate) trait PostHost:
             .key_context(key)
             .on_action(
                 cx.listener(|this, _: &actions::EditLastMessage, window, cx| {
-                    if let Some(id) = this.last_own_post() {
-                        this.start_edit(id, window, cx);
-                    }
+                    this.edit_last(window, cx)
                 }),
             )
             .on_action(cx.listener(|this, _: &actions::UndoEdit, window, cx| {
@@ -2901,7 +2924,6 @@ pub(crate) trait PostHost:
             cx,
         );
         let send = style::tipped(
-            id!("{}.send.tip", Self::COMPOSER),
             actions::send_tooltip(&label, send_on),
             Button::new(id!("{}.send", Self::COMPOSER))
                 .variant(ButtonVariant::Default)
@@ -3078,8 +3100,8 @@ pub(crate) trait PostHost:
             || self.private_link_check.is_open()
             || self.ticks.is_open()
             || self.delete.is_open()
-            || self.file_rename.read(cx).handle().is_open()
-            || self.reply_editor.read(cx).handle().is_open()
+            || self.file_rename.read(cx).handle.is_open()
+            || self.reply_editor.read(cx).handle.is_open()
             || self.schedule_dialog.read(cx).is_open()
             || self.remind_dialog.read(cx).is_open()
             || self.links_dialog.read(cx).is_open()
@@ -3094,26 +3116,25 @@ pub(crate) trait PostHost:
             }
         };
         let (name, detail) = self.guard_question(cx).unwrap_or_default();
-        let file_rename = self.file_rename.read(cx).handle().clone();
+        let file_rename = self.file_rename.read(cx).handle.clone();
         let rename_popup = dialog_popup(
-            id!("{}.popup", Self::FILE_RENAME),
+            id!("{}.file-rename.popup", Self::VIEW),
             t!("file-rename-title"),
             cx,
         )
         .child(self.file_rename.clone());
-        let reply_editor = self.reply_editor.read(cx).handle().clone();
+        let reply_editor = self.reply_editor.read(cx).handle.clone();
         let reply_popup = dialog_popup(
             "saved-replies.editor.popup",
             t!("saved-replies-edit-title"),
             cx,
         )
         .child(self.reply_editor.clone());
-        let asks = |ask: &str| SharedString::from(format!("{}.{ask}", Self::NAME));
+        let asks = |ask: &str| SharedString::from(format!("{}.{ask}", Self::VIEW));
         [
             self.link_check
                 .dialog(
                     &format!("{}.link-check", Self::VIEW),
-                    cx.entity().downgrade(),
                     |this| &mut this.link_check,
                     Self::open_post_link,
                     window,
@@ -3204,7 +3225,7 @@ pub(crate) trait PostHost:
                 held(Self::send_past_private_link),
             )
             .into_any_element(),
-            dialog(Self::FILE_RENAME, &file_rename, rename_popup, window, cx).into_any_element(),
+            dialog(asks("file-rename"), &file_rename, rename_popup, window, cx).into_any_element(),
             dialog(
                 "saved-replies.editor",
                 &reply_editor,
@@ -3280,11 +3301,7 @@ pub(crate) trait PostHost:
         }
         let quotes = format!("{}\n\n", quotes.join("\n\n"));
         let existing = self.composer.read(cx).value(cx).to_string();
-        let lead = match existing.as_str() {
-            text if text.trim().is_empty() || text.ends_with("\n\n") => "",
-            text if text.ends_with('\n') => "\n",
-            _ => "\n\n",
-        };
+        let lead = channel::blank_line_after(&existing);
         // Cut short, a quote would misquote: say so and keep the draft.
         // The server counts characters, not bytes.
         let length = existing.chars().count() + lead.chars().count() + quotes.chars().count();
@@ -3364,7 +3381,6 @@ pub(crate) trait PostHost:
         self.copy_picked(true, window, cx);
     }
 
-    /// Copies the picked messages as text, or as Markdown.
     fn copy_picked(&mut self, markdown: bool, window: &mut Window, cx: &mut Context<Self>) {
         let posts: Vec<Post> = self.picked_posts().into_iter().cloned().collect();
         let text = channel::picked_text(&posts, markdown, cx);

@@ -647,9 +647,21 @@ pub fn sidebar_snapshot(
     user_id: &str,
     mode: UnreadMode,
 ) -> Result<Vec<SidebarSection>> {
+    Ok(sidebar_and_closed(conn, team_id, user_id, mode)?.0)
+}
+
+/// The team's sidebar as [`sidebar_snapshot`] gives it, and the direct and
+/// group conversations it leaves out because the user closed them.
+pub fn sidebar_and_closed(
+    conn: &Connection,
+    team_id: &str,
+    user_id: &str,
+    mode: UnreadMode,
+) -> Result<(Vec<SidebarSection>, Vec<SidebarChannel>)> {
     let mut statement = conn.prepare_cached(SNAPSHOT)?;
     let mut rows = statement.query(params![team_id, user_id])?;
     let mut sections: Vec<SidebarSection> = Vec::new();
+    let mut closed = Vec::new();
     while let Some(row) = rows.next()? {
         let category_id: String = row.get(0)?;
         if sections.last().map(|s| &s.id) != Some(&category_id) {
@@ -673,10 +685,6 @@ pub fn sidebar_snapshot(
         let Some(msg_count) = row.get::<_, Option<i64>>(13)? else {
             continue;
         };
-        // Closed by the user, until they open it again.
-        if row.get::<_, Option<String>>(28)?.as_deref() == Some("false") {
-            continue;
-        }
         let kind: String = row.get(7)?;
         let name: String = row.get(8)?;
         let data: String = row.get(24)?;
@@ -696,6 +704,12 @@ pub fn sidebar_snapshot(
             notify_props: serde_json::from_str(&notify_props).unwrap_or_default(),
             ..ChannelMember::default()
         };
+        let unreads = unreads(&channel, &member, mode);
+        let muted = section.muted || member.is_muted();
+        // Closed by the user, until they open it again. As in Mattermost, it
+        // shows while it is unread all the same.
+        let shows_unread = unreads.mentions > 0 || (!muted && unreads.messages > 0);
+        let hidden = row.get::<_, Option<String>>(28)?.as_deref() == Some("false") && !shows_unread;
         let dm_user_id = (kind == "D").then(|| dm_partner(&name, user_id)).flatten();
         let username = row.get::<_, Option<String>>(19)?;
         let dm_user = match (&dm_user_id, &username) {
@@ -723,10 +737,15 @@ pub fn sidebar_snapshot(
             UnreadMode::AllPosts => last_post_at,
         };
         let created = meta.create_at.unwrap_or(0);
-        section.channels.push(SidebarChannel {
+        let list = if hidden {
+            &mut closed
+        } else {
+            &mut section.channels
+        };
+        list.push(SidebarChannel {
             id: channel_id,
-            muted: section.muted || member.is_muted(),
-            unreads: unreads(&channel, &member, mode),
+            muted,
+            unreads,
             kind,
             name,
             display_name,
@@ -739,7 +758,7 @@ pub fn sidebar_snapshot(
             purpose: meta.purpose.unwrap_or_default(),
         });
     }
-    Ok(sections)
+    Ok((sections, closed))
 }
 
 /// A team in the rail with its badge.
@@ -905,21 +924,27 @@ pub fn muted_mentions(
     Ok(muted)
 }
 
-// Live updates from WebSocket events (#36).
-
 /// A cached channel: what the server last sent, with the counts and dates
 /// events have moved since.
 pub fn channel(conn: &Connection, channel_id: &str) -> Result<Option<Channel>> {
-    let channel = conn
-        .prepare_cached(
+    Ok(channels_where(conn, "id = ?1", [channel_id])?.pop())
+}
+
+fn channels_where(
+    conn: &Connection,
+    condition: &str,
+    params: impl rusqlite::Params,
+) -> Result<Vec<Channel>> {
+    let channels = conn
+        .prepare_cached(&format!(
             "SELECT data, team_id, last_post_at, last_root_post_at, total_msg_count,
-                    total_msg_count_root, delete_at
-             FROM channels WHERE id = ?1",
-        )?
-        .query_row([channel_id], |row| {
+                    total_msg_count_root, delete_at, id
+             FROM channels WHERE {condition}"
+        ))?
+        .query_map(params, |row| {
             let data: String = row.get(0)?;
             let mut channel: Channel = serde_json::from_str(&data).unwrap_or_default();
-            channel.id = channel_id.to_owned();
+            channel.id = row.get(7)?;
             channel.team_id = row.get(1)?;
             channel.last_post_at = row.get(2)?;
             channel.last_root_post_at = row.get(3)?;
@@ -927,9 +952,9 @@ pub fn channel(conn: &Connection, channel_id: &str) -> Result<Option<Channel>> {
             channel.total_msg_count_root = row.get(5)?;
             channel.delete_at = row.get(6)?;
             Ok(channel)
-        })
-        .optional()?;
-    Ok(channel)
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(channels)
 }
 
 /// Every cached channel's id.
@@ -944,17 +969,7 @@ pub fn channel_ids(conn: &Connection) -> Result<std::collections::HashSet<String
 /// A team's cached public channels, archived ones included, for browsing
 /// without the server.
 pub fn public_channels(conn: &Connection, team_id: &str) -> Result<Vec<Channel>> {
-    let ids: Vec<String> = conn
-        .prepare_cached("SELECT id FROM channels WHERE team_id = ?1 AND kind = 'O'")?
-        .query_map([team_id], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut channels = Vec::new();
-    for id in ids {
-        if let Some(channel) = channel(conn, &id)? {
-            channels.push(channel);
-        }
-    }
-    Ok(channels)
+    channels_where(conn, "team_id = ?1 AND kind = 'O'", [team_id])
 }
 
 /// Every cached user, for finding people without the server.
@@ -979,14 +994,8 @@ pub fn team_display_name(conn: &Connection, team_id: &str) -> Result<Option<Stri
 
 /// A cached channel by its team and URL name, as channel links name it.
 pub fn channel_by_name(conn: &Connection, team_id: &str, name: &str) -> Result<Option<Channel>> {
-    let id: Option<String> = conn
-        .prepare_cached("SELECT id FROM channels WHERE team_id = ?1 AND name = ?2")?
-        .query_row([team_id, name], |row| row.get(0))
-        .optional()?;
-    match id {
-        Some(id) => channel(conn, &id),
-        None => Ok(None),
-    }
+    let found = channels_where(conn, "team_id = ?1 AND name = ?2", [team_id, name])?;
+    Ok(found.into_iter().next())
 }
 
 /// The ids of the cached channels with this handle, in one team or, for

@@ -1,0 +1,140 @@
+diff --git a/src/dialog.rs b/src/dialog.rs
+index 6618df7..0fb7f8d 100644
+--- a/src/dialog.rs
++++ b/src/dialog.rs
+@@ -5,8 +5,8 @@ use std::{
+ };
+ 
+ use gpui::{
+-    AnyElement, App, ClickEvent, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
+-    KeyDownEvent, MouseButton, ParentElement, Pixels, RenderOnce, Role, SharedString,
++    AnyElement, App, ClickEvent, EntityId, FocusHandle, InteractiveElement as _, IntoElement,
++    KeyBinding, KeyDownEvent, MouseButton, ParentElement, Pixels, RenderOnce, Role, SharedString,
+     StatefulInteractiveElement as _, StyleRefinement, Styled, Window, anchored, deferred, div,
+     point, prelude::FluentBuilder as _, px,
+ };
+@@ -36,6 +36,8 @@ pub enum DialogChangeReason {
+ pub struct DialogHandle {
+     open: Rc<Cell<bool>>,
+     on_open_change: Rc<RefCell<Option<OpenChange>>>,
++    /// The view that drew the dialog since it last opened or closed.
++    host: Rc<Cell<Option<EntityId>>>,
+ }
+ 
+ impl DialogHandle {
+@@ -43,6 +45,7 @@ impl DialogHandle {
+         Self {
+             open: Rc::new(Cell::new(open)),
+             on_open_change: Rc::new(RefCell::new(None)),
++            host: Rc::default(),
+         }
+     }
+     pub fn is_open(&self) -> bool {
+@@ -72,7 +75,13 @@ impl DialogHandle {
+         if let Some(callback) = callback {
+             callback(open, reason, window, cx);
+         }
+-        window.refresh();
++        // Only the view that draws the dialog changes: a refresh would also
++        // draw every cached view behind it again. It is still needed when no
++        // view has drawn it, as with one drawn only while `is_open`.
++        match self.host.take() {
++            Some(host) => cx.notify(host),
++            None => window.refresh(),
++        }
+     }
+ }
+ 
+@@ -606,6 +615,9 @@ impl ParentElement for Dialog {
+ 
+ impl RenderOnce for Dialog {
+     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
++        if let Some(handle) = &self.handle {
++            handle.host.set(Some(window.current_view()));
++        }
+         let open = self
+             .handle
+             .as_ref()
+@@ -1164,4 +1176,82 @@ mod tests {
+             point(viewport.width / 2., viewport.height / 2.)
+         );
+     }
++
++    /// Counts how often it is drawn, and draws `dialog` while `shows` says so.
++    struct Pane {
++        draws: Rc<Cell<usize>>,
++        dialog: Option<DialogHandle>,
++        shows: fn(&DialogHandle) -> bool,
++    }
++    impl Render for Pane {
++        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++            self.draws.set(self.draws.get() + 1);
++            let dialog = self.dialog.clone().filter(self.shows);
++            div().size_full().children(dialog.map(|dialog| {
++                Dialog::new(cx)
++                    .handle(dialog)
++                    .popup(div().debug_selector(|| "popup".into()).size(px(100.)))
++            }))
++        }
++    }
++
++    /// Opens and closes a dialog that one of two cached views draws while
++    /// `shows` says so, and returns how often it drew the other one.
++    fn draws_beside_a_dialog(
++        shows: fn(&DialogHandle) -> bool,
++        cx: &mut gpui::TestAppContext,
++    ) -> usize {
++        use gpui::{AppContext as _, Entity};
++
++        struct Panes([Entity<Pane>; 2]);
++        impl Render for Panes {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let style = StyleRefinement::default().size_full();
++                div()
++                    .size_full()
++                    .children(self.0.clone().map(|pane| pane.cached(style.clone())))
++            }
++        }
++
++        cx.update(crate::init);
++        let handle = DialogHandle::new(false);
++        let draws = Rc::new(Cell::new(0));
++        let (_, cx) = cx.add_window_view({
++            let (handle, draws) = (handle.clone(), draws.clone());
++            move |_, cx| {
++                Panes(
++                    [(None, draws), (Some(handle), Rc::default())].map(|(dialog, draws)| {
++                        cx.new(|_| Pane {
++                            draws,
++                            dialog,
++                            shows,
++                        })
++                    }),
++                )
++            }
++        });
++        cx.run_until_parked();
++        draws.set(0);
++        for _ in 0..2 {
++            cx.update(|window, cx| handle.open(window, cx));
++            cx.run_until_parked();
++            assert!(cx.debug_bounds("popup").is_some(), "it opens");
++            cx.update(|window, cx| handle.close(window, cx));
++            cx.run_until_parked();
++            assert!(cx.debug_bounds("popup").is_none(), "it closes");
++        }
++        draws.get()
++    }
++
++    #[gpui::test]
++    fn a_dialog_draws_only_the_view_it_is_in(cx: &mut gpui::TestAppContext) {
++        assert_eq!(draws_beside_a_dialog(|_| true, cx), 0);
++    }
++
++    /// Nothing says which view will draw a dialog that is drawn only while
++    /// open, so opening one draws them all.
++    #[gpui::test]
++    fn a_dialog_drawn_only_while_open_opens_again(cx: &mut gpui::TestAppContext) {
++        assert_eq!(draws_beside_a_dialog(DialogHandle::is_open, cx), 2);
++    }
+ }

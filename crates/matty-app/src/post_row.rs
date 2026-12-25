@@ -15,7 +15,7 @@ use gpui_kit::{
 use crate::burn::BurnRequest;
 use crate::channel::{
     Post, PostKind, PostStatus, copy_prefix, pin_icon, post_editor, post_markers, post_time,
-    queued, queued_marker, quick_reaction_buttons, reaction_tooltip, save_icon,
+    queued, quick_reaction_buttons, reaction_tooltip, save_icon,
 };
 use crate::interactive::Menus;
 use crate::post_menu::{self, Act};
@@ -178,7 +178,6 @@ fn with<H: PostHost>(view: &WeakEntity<H>, cx: &mut App, f: impl FnOnce(&mut H, 
     view.update(cx, f).ok();
 }
 
-/// Sends `event` from the host behind `view`.
 fn send<H: PostHost>(view: &WeakEntity<H>, cx: &mut App, event: PostEvent) {
     with(view, cx, |_, cx| cx.emit(event.into()))
 }
@@ -217,7 +216,7 @@ pub(crate) fn post_message<H: PostHost>(
                 // Where the host draws no name of its own (the thread pane and
                 // listings), a bot, guest or out-of-office reply still carries
                 // its tag.
-                let status = author_status(H::PREFIX, post, cx);
+                let status = author_status(post, cx);
                 (post.tag.is_some() || status.is_some() || post.ai_generated.is_some()).then(|| {
                     style::row(&theme, 1.5)
                         .child(post.author.clone())
@@ -306,7 +305,11 @@ pub(crate) fn post_message<H: PostHost>(
     let mut row = row.child(body(view, post, parts.editor, look, cx));
     if queued(post, away) {
         // Queued: a clock marks "Will send when back online" (#195).
-        row = row.header_child(queued_marker(&theme));
+        row = row.header_child(muted_icon(
+            LucideIcon::Clock,
+            style::metrics::ICON_TINY,
+            &theme,
+        ));
     }
     if let Some(label) = crate::priority::label(post.priority.as_ref(), cx) {
         row = row.header_child(label);
@@ -318,7 +321,7 @@ pub(crate) fn post_message<H: PostHost>(
         row = row.header_child(marker);
     }
     if let Some(due_ms) = waiting {
-        row = row.header_child(waiting_marker::<H>(&id, due_ms, &theme, cx));
+        row = row.header_child(waiting_marker(due_ms, &theme, cx));
     }
     if let Some(burn) = post.burn {
         let (burn_view, burn_id) = (view.clone(), id.clone());
@@ -601,7 +604,7 @@ fn edit_box<H: PostHost>(
 
 /// An alarm clock on the user's own message while "Remind me if no reply"
 /// waits on it, its tip saying when (#1597).
-fn waiting_marker<H: PostHost>(id: &str, due_ms: i64, theme: &UiTheme, cx: &App) -> AnyElement {
+fn waiting_marker(due_ms: i64, theme: &UiTheme, cx: &App) -> AnyElement {
     let now = crate::clock::now();
     let tip = if due_ms <= now.timestamp().as_millisecond() {
         t!("nudge-marker-due")
@@ -612,7 +615,6 @@ fn waiting_marker<H: PostHost>(id: &str, due_ms: i64, theme: &UiTheme, cx: &App)
     };
     let muted = theme.colors.muted_foreground;
     style::tipped(
-        element_id::<H>(id, "nudge-marker"),
         tip,
         row(theme, 1.)
             .text(style::META, muted, theme)
@@ -637,7 +639,6 @@ fn edit_tool(
     theme: &UiTheme,
 ) -> AnyElement {
     style::tipped(
-        id!("{prefix}.{name}.tip"),
         label.clone(),
         ghost_icon(id!("{prefix}.{name}"), label)
             .child(muted_icon(icon, style::metrics::ICON_SMALL, theme))
@@ -864,7 +865,7 @@ fn embeds<H: PostHost>(
 
 /// The author's custom status emoji, which follows their name as in
 /// Mattermost; resting on it shows the status text.
-pub(crate) fn author_status(prefix: &str, post: &Post, cx: &App) -> Option<AnyElement> {
+pub(crate) fn author_status(post: &Post, cx: &App) -> Option<AnyElement> {
     let status = post.author_status.as_ref()?;
     let theme = UiTheme::read(cx);
     let tip = if status.text.is_empty() {
@@ -874,7 +875,6 @@ pub(crate) fn author_status(prefix: &str, post: &Post, cx: &App) -> Option<AnyEl
     };
     Some(
         crate::style::tipped(
-            SharedString::from(format!("{prefix}.{}.status", post.id)),
             tip,
             crate::custom_status::emoji(&status.emoji, crate::style::scaled(theme, 14.0), cx),
         )
@@ -910,15 +910,14 @@ pub(crate) fn hover_actions<H: PostHost>(
     let sent = post.status == PostStatus::Sent;
     let tipped = |part: &str, label: SharedString, icon: LucideIcon, cx: &App| {
         let button = message_action(element_id::<H>(&id, part), icon, label.clone(), cx);
-        (element_id::<H>(&id, &format!("{part}.tip")), label, button)
+        (label, button)
     };
     let mut actions = message_actions(cx);
     if ephemeral {
-        let (tip, label, button) = tipped("dismiss", t!("chan-dismiss"), LucideIcon::X, cx);
+        let (label, button) = tipped("dismiss", t!("chan-dismiss"), LucideIcon::X, cx);
         let (view, dismiss) = (view.clone(), id.clone());
         actions = actions.child(style::tipped_when(
             !menu_open,
-            tip,
             label,
             button.on_click(move |_, window, cx| {
                 with(&view, cx, |this, cx| {
@@ -939,7 +938,7 @@ pub(crate) fn hover_actions<H: PostHost>(
             },
             cx,
         );
-        let (tip, label, button) = tipped(
+        let (label, button) = tipped(
             "react",
             t!("chan-add-reaction"),
             LucideIcon::FaceSlightlySmilingPlus,
@@ -956,7 +955,6 @@ pub(crate) fn hover_actions<H: PostHost>(
                 actions.child(
                     style::tipped_when(
                         !menu_open,
-                        tip,
                         label,
                         button.on_click(move |event, _, cx| {
                             let at = pointer(event);
@@ -970,12 +968,11 @@ pub(crate) fn hover_actions<H: PostHost>(
             })
             .children(chosen_actions(view, post, menu_open, cx));
     }
-    let (tip, label, button) = tipped("more", t!("chan-more-actions"), LucideIcon::Ellipsis, cx);
+    let (label, button) = tipped("more", t!("chan-more-actions"), LucideIcon::Ellipsis, cx);
     let (more_view, more_post) = (view.clone(), Rc::new(post.clone()));
     actions
         .child(style::tipped_when(
             !menu_open,
-            tip,
             label,
             button
                 .opens_menu()
@@ -1004,7 +1001,6 @@ fn chosen_actions<H: PostHost>(
         let button = message_action(element_id::<H>(&id, part), icon, label.clone(), cx);
         style::tipped_when(
             !menu_open,
-            element_id::<H>(&id, &format!("{part}.tip")),
             label,
             button.on_click(move |_, window, cx| {
                 with(&view, cx, |this, cx| {

@@ -137,7 +137,12 @@ pub(crate) enum Loaded {
         image: Option<(Bytes, String)>,
     },
     /// Who matches a typed `@name`, channel members first.
-    Suggested { term: String, users: Vec<User> },
+    Suggested {
+        channel_id: Option<String>,
+        term: String,
+        users: Vec<User>,
+        members: usize,
+    },
     /// A link's Open Graph data, or `None` when it has none.
     LinkPreview {
         url: String,
@@ -423,6 +428,8 @@ const MFA_REQUIRED: &str = "api.context.mfa_required.app_error";
 /// Loads the account, then every team, drafts, scheduled messages and
 /// custom emoji at once, and statuses once the teams are in.
 pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
+    // The web page asks for these before the app starts: a change here goes
+    // in `askEarly` in matty-web's index.html too.
     let account = tokio::try_join!(
         client.me(),
         client.capabilities(),
@@ -431,7 +438,9 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
     );
     let (me, capabilities, preferences, teams) = match account {
         Ok(account) => account,
-        Err(matty_api::ApiError::Server { status: 401, .. }) => {
+        // A refusal with no id comes from a proxy in front of the server, which
+        // cannot end a session.
+        Err(ref error @ ApiError::Server { status: 401, .. }) if error.id().is_some() => {
             let _ = results.send(Loaded::Expired);
             return;
         }

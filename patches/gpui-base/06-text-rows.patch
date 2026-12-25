@@ -1,0 +1,302 @@
+diff --git a/src/text/inline.rs b/src/text/inline.rs
+index d2e9daadbe42ac87f051a7cfecd05b5083035f72..896d3169d4008a1f747bc999ecfe96a7b5e3b4d5 100644
+--- a/src/text/inline.rs
++++ b/src/text/inline.rs
+@@ -1370,14 +1370,22 @@ impl Inline {
+         let mut y = origin.y;
+         for line in lines {
+             let layout = &line.unwrapped_layout;
+-            let mut row_start = 0;
++            // A row spans the glyphs painted on it, from one wrap boundary to
++            // the next. Looking a boundary up by its text index instead would
++            // scan the line from its start for every row, and would find
++            // another glyph in right-to-left text.
++            let mut row_start = px(0.);
+             let row_ends = line
+                 .wrap_boundaries
+                 .iter()
+-                .map(|boundary| layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index)
+-                .chain([line.len()]);
++                .map(|boundary| {
++                    layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix]
++                        .position
++                        .x
++                })
++                .chain([layout.width]);
+             for row_end in row_ends {
+-                let mut width = layout.x_for_index(row_end) - layout.x_for_index(row_start);
++                let mut width = row_end - row_start;
+                 row_ix += 1;
+                 if row_ix < row_count {
+                     width += line_height.half();
+@@ -2392,9 +2400,10 @@ mod line_bounds_tests {
+     use super::*;
+     use super::{
+         test_draw::in_prepaint,
+-        test_fonts::{BODY, WideMonoTextSystem},
++        test_fonts::{BODY, WideMonoTextSystem, with_clusters},
+     };
+     use gpui::{AvailableSpace, TestApp, size};
++    use unicode_segmentation::UnicodeSegmentation as _;
+ 
+     /// The character walk this replaced, kept as the oracle: one box per
+     /// character from `position_for_index`, unioned per row.
+@@ -2526,6 +2535,181 @@ mod line_bounds_tests {
+             }
+         });
+     }
++
++    /// The rows as they were measured before, by looking the text index of
++    /// each end up in the line: right as long as the glyphs follow the text.
++    fn by_index(text_layout: &PaintedSelectionLayout, line_height: Pixels) -> Vec<Bounds<Pixels>> {
++        let mut widths = Vec::new();
++        for line in &text_layout.lines {
++            let layout = &line.unwrapped_layout;
++            let mut start = 0;
++            for end in line
++                .wrap_boundaries
++                .iter()
++                .map(|boundary| layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index)
++                .chain([line.len()])
++            {
++                widths.push(layout.x_for_index(end) - layout.x_for_index(start) + line_height / 2.);
++                start = end;
++            }
++        }
++        *widths.last_mut().unwrap() -= line_height / 2.;
++        let origin = text_layout.bounds.origin;
++        (0..)
++            .zip(widths)
++            .map(|(row, width)| {
++                Bounds::new(
++                    origin + point(px(0.), line_height * row as f32),
++                    size(width, line_height),
++                )
++            })
++            .filter(|row| row.size.width > px(0.))
++            .collect()
++    }
++
++    /// Every text of three pieces, at widths from less than a glyph to more
++    /// than the text.
++    #[test]
++    fn rows_match_the_index_lookup_and_the_selection_highlight() {
++        const HEBREW: &str = "שלום־עולם ";
++        const PIECES: [&str; 9] = [
++            "word ",
++            "minified(a,b);",
++            "\tx",
++            "   ",
++            "\n",
++            "中文 ",
++            "e\u{301}te\u{301} ",
++            "👨‍👩‍👧‍👦👍🏽",
++            HEBREW,
++        ];
++        let mut app = TestApp::with_text_system(Arc::new(WideMonoTextSystem));
++        in_prepaint(&mut app, |window, cx| {
++            let style = TextStyle {
++                font_family: BODY.into(),
++                font_size: px(16.).into(),
++                ..Default::default()
++            };
++            let everything = Bounds::new(point(px(0.), px(0.)), size(px(9999.), px(9999.)));
++            let clip = Bounds::new(point(px(20.), px(30.)), size(px(50.), px(45.)));
++            for ix in 0..PIECES.len().pow(3) {
++                let text = [1, 9, 81].map(|place| PIECES[ix / place % 9]).concat();
++                for wrap_width in [6., 41., 100., 1000.] {
++                    let styled = StyledText::new(SharedString::from(text.clone()))
++                        .with_runs(text_runs(text.len(), &style, &[]));
++                    let layout = styled.layout().clone();
++                    let mut element = gpui::IntoElement::into_any_element(styled);
++                    with_clusters(|| {
++                        element.layout_as_root(
++                            size(
++                                AvailableSpace::Definite(px(wrap_width)),
++                                AvailableSpace::MinContent,
++                            ),
++                            window,
++                            cx,
++                        )
++                    });
++                    element.prepaint_at(point(px(7.), px(11.)), window, cx);
++                    let line_height = layout.line_height();
++                    let painted = PaintedSelectionLayout::new(&layout);
++                    let context = format!("{text:?} at {wrap_width}px");
++
++                    let rows = Inline::text_line_bounds(&painted, line_height, everything);
++                    if !text.contains(HEBREW) {
++                        assert_eq!(rows, by_index(&painted, line_height), "{context}");
++                    }
++                    let clipped = rows
++                        .iter()
++                        .map(|row| row.intersect(&clip))
++                        .filter(|row| row.size.width > px(0.) && row.size.height > px(0.))
++                        .collect::<Vec<_>>();
++                    assert_eq!(
++                        Inline::text_line_bounds(&painted, line_height, clip),
++                        clipped,
++                        "{context}, clipped"
++                    );
++
++                    // A row's box ends where the highlight of all its text
++                    // does, and half a line later if another row follows. Only
++                    // the box of an empty row has no highlight.
++                    let highlight = |range: Range<usize>| {
++                        let mut rects = Vec::new();
++                        selection_paint::visit(
++                            &layout,
++                            TextAlign::Left,
++                            range,
++                            everything,
++                            &mut None,
++                            |rect| rects.push(rect),
++                        );
++                        rects
++                    };
++                    let row_count = painted
++                        .lines
++                        .iter()
++                        .map(|line| line.wrap_boundaries.len() + 1)
++                        .sum::<usize>();
++                    let last_top = painted.bounds.top() + line_height * (row_count - 1) as f32;
++                    let highlighted = rows
++                        .iter()
++                        .map(|row| {
++                            let mut row = *row;
++                            if row.top() < last_top {
++                                row.size.width -= line_height / 2.;
++                            }
++                            row
++                        })
++                        .filter(|row| row.size.width > px(0.))
++                        .collect::<Vec<_>>();
++                    assert_eq!(highlight(0..text.len()), highlighted, "{context}");
++                    for (start, cluster) in text.grapheme_indices(true) {
++                        for rect in highlight(start..start + cluster.len()) {
++                            assert!(
++                                highlighted.iter().any(|row| rect.intersect(row) == rect),
++                                "{cluster:?} at {start} of {context} is outside its row"
++                            );
++                        }
++                    }
++                }
++            }
++        });
++    }
++
++    /// cosmic-text lists the glyphs of a right-to-left paragraph in the order
++    /// of the text, from the line's right end to its left.
++    #[test]
++    fn a_right_to_left_paragraph_is_as_wide_as_its_line() {
++        let glyphs = (0..4)
++            .map(|ix| gpui::ShapedGlyph {
++                id: gpui::GlyphId(0),
++                position: point(px(24. - 8. * ix as f32), px(0.)),
++                index: 2 * ix,
++                is_emoji: false,
++            })
++            .collect();
++        let line = gpui::LineLayout {
++            width: px(32.),
++            runs: vec![gpui::ShapedRun {
++                font_id: gpui::FontId(0),
++                glyphs,
++            }],
++            len: 8,
++            ..Default::default()
++        };
++        let bounds = Bounds::new(point(px(7.), px(11.)), size(px(32.), px(20.)));
++        let layout = PaintedSelectionLayout {
++            lines: [Arc::new(gpui::WrappedLineLayout {
++                unwrapped_layout: Arc::new(line),
++                ..Default::default()
++            })]
++            .into_iter()
++            .collect(),
++            bounds,
++            line_height: px(20.),
++            len: 8,
++        };
++        assert_eq!(Inline::text_line_bounds(&layout, px(20.), bounds), [bounds]);
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -3043,6 +3227,7 @@ pub(super) mod test_fonts {
+ 
+     use super::InlineHighlight;
+     use gpui::{HighlightStyle, SharedString, StyleRefinement};
++    use unicode_segmentation::UnicodeSegmentation as _;
+ 
+     pub(crate) const BODY: &str = "Body";
+     pub(crate) const MONO: &str = "Mono";
+@@ -3110,6 +3295,50 @@ pub(super) mod test_fonts {
+         f()
+     }
+ 
++    thread_local! {
++        static CLUSTERS: Cell<bool> = const { Cell::new(false) };
++    }
++
++    /// Runs `f` while a line is shaped by grapheme, as real fonts are: one
++    /// glyph each, two for a letter with an accent, tabs and emoji wider than
++    /// letters, and Hebrew painted from right to left.
++    pub(crate) fn with_clusters<R>(f: impl FnOnce() -> R) -> R {
++        CLUSTERS.with(|clusters| clusters.set(true));
++        let result = f();
++        CLUSTERS.with(|clusters| clusters.set(false));
++        result
++    }
++
++    /// The index, character and width (1 is a letter's) of each glyph of
++    /// `text`, in the order they are painted.
++    fn glyphs_of(text: &str) -> Vec<(usize, char, f32)> {
++        if !CLUSTERS.with(Cell::get) {
++            return text.char_indices().map(|(ix, ch)| (ix, ch, 1.)).collect();
++        }
++        let is_hebrew =
++            |cluster: &str| cluster.starts_with(|ch| matches!(ch, '\u{590}'..='\u{5ff}'));
++        let mut clusters = text.grapheme_indices(true).collect::<Vec<_>>();
++        for word in clusters.chunk_by_mut(|a, b| is_hebrew(a.1) == is_hebrew(b.1)) {
++            if is_hebrew(word[0].1) {
++                word.reverse();
++            }
++        }
++        let mut glyphs = Vec::new();
++        for (ix, cluster) in clusters {
++            let ch = cluster.chars().next().unwrap();
++            let width = match ch {
++                '\t' => 4.,
++                '\u{1f000}'.. => 2.5,
++                _ => 1.,
++            };
++            glyphs.push((ix, ch, width));
++            if cluster.ends_with('\u{301}') {
++                glyphs.push((ix, '\u{301}', 0.));
++            }
++        }
++        glyphs
++    }
++
+     struct ShapeRecorderGuard;
+ 
+     impl Drop for ShapeRecorderGuard {
+@@ -3217,7 +3446,7 @@ pub(super) mod test_fonts {
+                 let run_text = &text[run_start..run_start + run.len];
+                 let advance = font_size * (Self::advance_units(run.font_id) / UNITS_PER_EM);
+                 let mut glyphs = Vec::new();
+-                for (ix, ch) in run_text.char_indices() {
++                for (ix, ch, width) in glyphs_of(run_text) {
+                     if run_start + ix > 0 {
+                         position -= kerning;
+                     }
+@@ -3227,7 +3456,7 @@ pub(super) mod test_fonts {
+                         index: run_start + ix,
+                         is_emoji: false,
+                     });
+-                    position += advance;
++                    position += advance * width;
+                 }
+                 shaped_runs.push(ShapedRun {
+                     font_id: run.font_id,

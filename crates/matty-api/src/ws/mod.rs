@@ -32,7 +32,7 @@ mod browser;
 mod events;
 mod reconnect;
 mod seq;
-pub use events::{PostUnread, Posted, ThreadReadChanged, WsEvent};
+pub use events::{Posted, ThreadReadChanged, WsEvent};
 pub use reconnect::{
     Backoff, ClientDialer, ConnectionState, Dialed, Dialer, Jitter, WsClient, WsSignal,
 };

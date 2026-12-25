@@ -535,11 +535,12 @@ impl WindowHost for MainWindow {
         match event {
             RightPaneEvent::Post(event) => self.own_post_event(event, window, cx),
             RightPaneEvent::Close if pane == self.threads.read(cx).detail() => {
-                self.close_thread_detail(cx);
+                self.close_thread_detail(window, cx);
             }
             RightPaneEvent::Close => {
                 self.leave_thread();
                 self.right_pane_open = false;
+                self.focus_beside_right_pane(window, cx);
                 cx.notify();
             }
             RightPaneEvent::ToggleExpand => self.toggle_right_pane_expanded(cx),
@@ -679,6 +680,10 @@ impl WindowHost for MainWindow {
                 }
             }
             RightPaneEvent::Jump { channel, post } => {
+                // By key, focus goes along: the message is picked there. A
+                // click leaves it, so what is typed next is not taken for
+                // the message's keys.
+                let pick = window.last_input_was_keyboard() && pane == &self.right_pane;
                 let root = self
                     .live
                     .as_ref()
@@ -699,6 +704,10 @@ impl WindowHost for MainWindow {
                         self.open_permalink(channel.clone(), post.clone(), window, cx);
                         if open {
                             self.open_thread(post.clone(), cx);
+                        } else if pick {
+                            self.channel.update(cx, |channel, cx| {
+                                channel.jump_to_and_pick(post.clone(), cx)
+                            });
                         }
                     }
                 }

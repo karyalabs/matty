@@ -178,7 +178,6 @@ impl Team {
         self.primary != Some(true)
     }
 
-    /// The team's icon version, from its `last_team_icon_update`.
     pub fn icon(mut self, last_team_icon_update: i64) -> Self {
         self.icon = last_team_icon_update;
         self
@@ -234,12 +233,14 @@ pub enum TeamsEvent {
     Select(SharedString),
     /// The user muted or unmuted a team for themself (#1855); the window
     /// says so and updates the badge.
-    Muted { name: SharedString, muted: bool },
+    Muted {
+        name: SharedString,
+        muted: bool,
+    },
     /// The user asked to join another team.
     Join,
     /// The user picked the `n`th saved server; the window switches to it.
     SelectServer(usize),
-    /// The user asked to add a server.
     AddServer,
     /// The user asked for Settings' Servers page.
     ManageServers,
@@ -251,10 +252,14 @@ pub enum TeamsEvent {
     },
     /// Team settings, for a team admin (#987), from its tab's menu or the
     /// team menu.
-    Settings { id: SharedString },
+    Settings {
+        id: SharedString,
+    },
     /// The team's incoming webhooks and slash commands (#1071), from the
     /// team menu.
-    Integrations { id: SharedString },
+    Integrations {
+        id: SharedString,
+    },
     /// The team's members (#988), from its tab's menu or the team menu.
     Members {
         id: SharedString,
@@ -439,10 +444,7 @@ impl TeamsModel {
         team.set_muted(muted);
         let name = team.name.clone();
         crate::settings::change(cx, |settings| {
-            settings.muted_teams.retain(|kept| kept != id.as_ref());
-            if muted {
-                settings.muted_teams.push(id.to_string());
-            }
+            crate::settings::list(&mut settings.muted_teams, id, muted);
         });
         cx.emit(TeamsEvent::Muted { name, muted });
         self.changed(cx);
@@ -772,12 +774,7 @@ impl TeamsModel {
     /// The team tabs under the header (spec §7), or `None` with one team.
     /// `width` is the row's width: tabs that do not fit go under More, and
     /// the current team always keeps a tab.
-    pub fn team_tabs(
-        &mut self,
-        this: &Entity<Self>,
-        width: f32,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    pub fn team_tabs(&mut self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::ui::tabs::{Tab, Tabs, TabsSize, TabsVariant};
         if self.teams.len() < 2 {
             if !self.hidden.is_empty() {
@@ -808,7 +805,7 @@ impl TeamsModel {
             .px(theme.space(2.))
             .border_color(theme.colors.sidebar_border)
             .on_change({
-                let this = this.downgrade();
+                let this = cx.weak_entity();
                 move |id, _, cx| {
                     let id = id.clone();
                     this.update(cx, |this, cx| this.select(id, cx)).ok();
@@ -825,7 +822,7 @@ impl TeamsModel {
             )
             .aria_label(team.label())
             .on_secondary_click({
-                let this = this.downgrade();
+                let this = cx.weak_entity();
                 let team = team.clone();
                 move |event, window, cx| {
                     // The tab takes focus on any press after this handler
@@ -858,9 +855,8 @@ impl TeamsModel {
         let end = if hidden.is_empty() && !may_join(&self.teams) {
             div().into_any_element()
         } else if hidden.is_empty() {
-            let this = this.downgrade();
+            let this = cx.weak_entity();
             style::tipped(
-                "sidebar.team-join.tip",
                 t!("teams-join-short"),
                 crate::ui::button::Button::new("sidebar.team-join")
                     .variant(ButtonVariant::Sidebar)

@@ -7,17 +7,19 @@ use std::sync::Arc;
 use gpui_icons::LucideIcon;
 use gpui_kit::base::v_flex;
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _,
+    App, AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Stateful,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use matty_api::models::{
     Bot, CustomCommand, IncomingWebhook, OAuthApp, OutgoingOAuthConnection, OutgoingWebhook,
 };
 use matty_sync::{IntegrationChange, Integrations, Request};
 
+use crate::directory::{KeptList, kept_list, short_list};
 use crate::fields::{FocusSoon as _, TextEntity as _};
 use crate::priority::Features;
+use crate::right_pane::list_for;
 use crate::style::{
     self, TypeStyleExt as _, closes, col, ghost_sm, glyph, id, metrics, muted_icon, outline,
     outline_sm, primary, scaled,
@@ -34,8 +36,9 @@ use crate::ui::{
     theme::UiTheme,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Kind {
+    #[default]
     Webhooks,
     Outgoing,
     Commands,
@@ -289,6 +292,7 @@ pub struct IntegrationsView {
     /// deleted row, a finished form), so Escape still closes it.
     focus: gpui_kit::FocusHandle,
     refocus: bool,
+    list: KeptList<Kind>,
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
 
@@ -440,6 +444,7 @@ impl IntegrationsView {
             focus_first: false,
             focus: cx.focus_handle(),
             refocus: false,
+            list: kept_list(),
             _subscriptions: subscriptions,
         }
     }
@@ -466,6 +471,7 @@ impl IntegrationsView {
         if self.team_id != team_id {
             self.loaded = None;
         }
+        self.list = kept_list();
         self.team_id = team_id;
         self.server = server.trim_end_matches('/').to_owned();
         let items: Vec<SelectItem> = channels
@@ -1044,7 +1050,7 @@ impl IntegrationsView {
         detail: SharedString,
         disabled: bool,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> Stateful<Div> {
         let theme = UiTheme::read(cx).clone();
         let confirming = self.confirm_delete.as_deref() == Some(id.as_str());
         let bot = self.kind == Kind::Bots;
@@ -1318,25 +1324,22 @@ impl IntegrationsView {
             (Some(_), true, Kind::Apps) => Some(t!("integrations-no-apps")),
             (Some(_), true, Kind::Connections) => Some(t!("integrations-no-connections")),
         };
-        v_flex()
-            .id("integrations.list")
-            .overflow_y_scroll()
-            .max_h(scaled(&theme, (metrics::ROW_HEIGHT + 12.) * 7.))
-            .when_some(empty, |list, empty| {
-                list.child(
-                    div()
-                        .w_full()
-                        .py(theme.space(6.))
-                        .text_center()
-                        .text(style::UI, theme.colors.muted_foreground, &theme)
-                        .child(empty),
-                )
-            })
-            .children(
-                rows.into_iter()
-                    .map(|(id, title, detail, off)| self.row(id, title, detail, off, cx)),
-            )
-            .into_any_element()
+        if let Some(empty) = empty {
+            return div()
+                .id("integrations.list")
+                .child(style::empty_list(empty, &theme))
+                .into_any_element();
+        }
+        let list = list_for(&self.list, self.kind, rows.len());
+        let max_h = scaled(&theme, (metrics::ROW_HEIGHT + 12.) * 7.);
+        // Seven rows fit: they stand closer than in a list of a few.
+        let height = (max_h / rows.len() as f32).max(max_h / 7.);
+        let row = cx.processor(move |this: &mut Self, index: usize, _, cx| {
+            let (id, title, detail, off) = rows.get(index)?.clone();
+            let row = this.row(id, title, detail, off, cx).max_h(height);
+            Some(row.into_any_element())
+        });
+        short_list("integrations.list", &list, max_h, px(0.), row).into_any_element()
     }
 
     fn form(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
@@ -2041,5 +2044,39 @@ mod tests {
             view.update(cx, |view, cx| view.regenerate_secret("app".into(), cx));
         });
         assert_eq!(asked.get(), 1);
+    }
+
+    /// Two hundred bots, the most the server is asked for, cost a frame what
+    /// is in sight.
+    #[gpui_kit::test]
+    fn a_long_list_builds_only_the_rows_in_sight(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        cx.update(crate::init_for_tests);
+        let (view, cx) = cx.add_window_view(IntegrationsView::new);
+        let bots = (0..200).map(|index| Bot {
+            user_id: format!("b{index}"),
+            username: format!("bot{index}"),
+            ..Default::default()
+        });
+        let bots = bots.collect();
+        view.update(cx, |view, cx| {
+            view.kind = Kind::Bots;
+            view.loaded = Some(Arc::new(Integrations {
+                bots,
+                ..Default::default()
+            }));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let built = cx.update(|window, _| {
+            let elements = window.elements().into_iter();
+            let rows = elements.filter(|element| {
+                matches!(element.path().last(), Some(gpui_kit::ElementId::Name(name))
+                    if name.starts_with("integrations.delete.b"))
+            });
+            rows.count()
+        });
+        assert_eq!(built, 7);
     }
 }

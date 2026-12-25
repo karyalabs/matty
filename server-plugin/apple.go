@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -42,6 +43,8 @@ type apple struct {
 	service, sandbox string
 	// Between tries.
 	pause time.Duration
+	// Whether a phone took a notification, so the app ID is right.
+	works atomic.Bool
 
 	mu     sync.Mutex
 	pass   string
@@ -205,11 +208,15 @@ func (a *apple) send(ctx context.Context, n notification) error {
 	for try := 0; ; try++ {
 		pass, err = a.post(ctx, n, body, old)
 		if err == nil {
+			a.works.Store(true)
 			return nil
 		}
 		if no, ok := errors.AsType[refusal](err); ok {
 			switch {
-			case no.reason == "Unregistered", no.reason == "BadDeviceToken", no.reason == "DeviceTokenNotForTopic":
+			case no.status == http.StatusGone, no.reason == "BadDeviceToken",
+				// Or the app ID in the settings is wrong, and then every
+				// phone gets this.
+				no.reason == "DeviceTokenNotForTopic" && a.works.Load():
 				return errGone
 			case no.reason == "ExpiredProviderToken" && !renewed:
 				// The server's clock was wrong, or it slept.
