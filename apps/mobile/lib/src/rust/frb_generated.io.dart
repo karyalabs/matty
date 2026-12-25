@@ -54,10 +54,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ActivityRow dco_decode_activity_row(dynamic raw);
 
   @protected
+  Bookmark dco_decode_bookmark(dynamic raw);
+
+  @protected
+  BookmarkProblem dco_decode_bookmark_problem(dynamic raw);
+
+  @protected
+  Bookmarks dco_decode_bookmarks(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
   AccountInfo dco_decode_box_autoadd_account_info(dynamic raw);
+
+  @protected
+  BookmarkProblem dco_decode_box_autoadd_bookmark_problem(dynamic raw);
 
   @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
@@ -81,7 +93,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Disguise dco_decode_box_autoadd_disguise(dynamic raw);
 
   @protected
+  FileRow dco_decode_box_autoadd_file_row(dynamic raw);
+
+  @protected
+  FlagForm dco_decode_box_autoadd_flag_form(dynamic raw);
+
+  @protected
   Form dco_decode_box_autoadd_form(dynamic raw);
+
+  @protected
+  ForwardHome dco_decode_box_autoadd_forward_home(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
@@ -222,6 +243,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FilledValue dco_decode_filled_value(dynamic raw);
 
   @protected
+  FlagForm dco_decode_flag_form(dynamic raw);
+
+  @protected
   Form dco_decode_form(dynamic raw);
 
   @protected
@@ -229,6 +253,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FormProblem dco_decode_form_problem(dynamic raw);
+
+  @protected
+  ForwardHome dco_decode_forward_home(dynamic raw);
 
   @protected
   FoundFile dco_decode_found_file(dynamic raw);
@@ -256,6 +283,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ActivityRow> dco_decode_list_activity_row(dynamic raw);
+
+  @protected
+  List<Bookmark> dco_decode_list_bookmark(dynamic raw);
 
   @protected
   List<BrowserChoice> dco_decode_list_browser_choice(dynamic raw);
@@ -342,6 +372,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TeamTab> dco_decode_list_team_tab(dynamic raw);
 
   @protected
+  List<Version> dco_decode_list_version(dynamic raw);
+
+  @protected
   List<WrittenPicture> dco_decode_list_written_picture(dynamic raw);
 
   @protected
@@ -375,6 +408,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AccountInfo? dco_decode_opt_box_autoadd_account_info(dynamic raw);
 
   @protected
+  BookmarkProblem? dco_decode_opt_box_autoadd_bookmark_problem(dynamic raw);
+
+  @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
@@ -388,6 +424,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Disguise? dco_decode_opt_box_autoadd_disguise(dynamic raw);
+
+  @protected
+  FileRow? dco_decode_opt_box_autoadd_file_row(dynamic raw);
+
+  @protected
+  FlagForm? dco_decode_opt_box_autoadd_flag_form(dynamic raw);
+
+  @protected
+  ForwardHome? dco_decode_opt_box_autoadd_forward_home(dynamic raw);
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
@@ -486,6 +531,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  Version dco_decode_version(dynamic raw);
+
+  @protected
   WrittenPicture dco_decode_written_picture(dynamic raw);
 
   @protected
@@ -520,10 +568,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ActivityRow sse_decode_activity_row(SseDeserializer deserializer);
 
   @protected
+  Bookmark sse_decode_bookmark(SseDeserializer deserializer);
+
+  @protected
+  BookmarkProblem sse_decode_bookmark_problem(SseDeserializer deserializer);
+
+  @protected
+  Bookmarks sse_decode_bookmarks(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
   AccountInfo sse_decode_box_autoadd_account_info(SseDeserializer deserializer);
+
+  @protected
+  BookmarkProblem sse_decode_box_autoadd_bookmark_problem(
+    SseDeserializer deserializer,
+  );
 
   @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
@@ -551,7 +613,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Disguise sse_decode_box_autoadd_disguise(SseDeserializer deserializer);
 
   @protected
+  FileRow sse_decode_box_autoadd_file_row(SseDeserializer deserializer);
+
+  @protected
+  FlagForm sse_decode_box_autoadd_flag_form(SseDeserializer deserializer);
+
+  @protected
   Form sse_decode_box_autoadd_form(SseDeserializer deserializer);
+
+  @protected
+  ForwardHome sse_decode_box_autoadd_forward_home(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
@@ -698,6 +769,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FilledValue sse_decode_filled_value(SseDeserializer deserializer);
 
   @protected
+  FlagForm sse_decode_flag_form(SseDeserializer deserializer);
+
+  @protected
   Form sse_decode_form(SseDeserializer deserializer);
 
   @protected
@@ -705,6 +779,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FormProblem sse_decode_form_problem(SseDeserializer deserializer);
+
+  @protected
+  ForwardHome sse_decode_forward_home(SseDeserializer deserializer);
 
   @protected
   FoundFile sse_decode_found_file(SseDeserializer deserializer);
@@ -732,6 +809,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ActivityRow> sse_decode_list_activity_row(SseDeserializer deserializer);
+
+  @protected
+  List<Bookmark> sse_decode_list_bookmark(SseDeserializer deserializer);
 
   @protected
   List<BrowserChoice> sse_decode_list_browser_choice(
@@ -824,6 +904,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TeamTab> sse_decode_list_team_tab(SseDeserializer deserializer);
 
   @protected
+  List<Version> sse_decode_list_version(SseDeserializer deserializer);
+
+  @protected
   List<WrittenPicture> sse_decode_list_written_picture(
     SseDeserializer deserializer,
   );
@@ -861,6 +944,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  BookmarkProblem? sse_decode_opt_box_autoadd_bookmark_problem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
@@ -878,6 +966,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Disguise? sse_decode_opt_box_autoadd_disguise(SseDeserializer deserializer);
+
+  @protected
+  FileRow? sse_decode_opt_box_autoadd_file_row(SseDeserializer deserializer);
+
+  @protected
+  FlagForm? sse_decode_opt_box_autoadd_flag_form(SseDeserializer deserializer);
+
+  @protected
+  ForwardHome? sse_decode_opt_box_autoadd_forward_home(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
@@ -984,6 +1083,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
+  Version sse_decode_version(SseDeserializer deserializer);
+
+  @protected
   WrittenPicture sse_decode_written_picture(SseDeserializer deserializer);
 
   @protected
@@ -1023,11 +1125,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_activity_row(ActivityRow self, SseSerializer serializer);
 
   @protected
+  void sse_encode_bookmark(Bookmark self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_bookmark_problem(
+    BookmarkProblem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_bookmarks(Bookmarks self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_account_info(
     AccountInfo self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_bookmark_problem(
+    BookmarkProblem self,
     SseSerializer serializer,
   );
 
@@ -1065,7 +1185,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_disguise(Disguise self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_file_row(FileRow self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_flag_form(
+    FlagForm self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_form(Form self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_forward_home(
+    ForwardHome self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_i_64(
@@ -1242,6 +1377,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_filled_value(FilledValue self, SseSerializer serializer);
 
   @protected
+  void sse_encode_flag_form(FlagForm self, SseSerializer serializer);
+
+  @protected
   void sse_encode_form(Form self, SseSerializer serializer);
 
   @protected
@@ -1249,6 +1387,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_form_problem(FormProblem self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_forward_home(ForwardHome self, SseSerializer serializer);
 
   @protected
   void sse_encode_found_file(FoundFile self, SseSerializer serializer);
@@ -1282,6 +1423,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<ActivityRow> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_bookmark(List<Bookmark> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_browser_choice(
@@ -1422,6 +1566,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_team_tab(List<TeamTab> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_version(List<Version> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_written_picture(
     List<WrittenPicture> self,
     SseSerializer serializer,
@@ -1464,6 +1611,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_bookmark_problem(
+    BookmarkProblem? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
@@ -1484,6 +1637,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_disguise(
     Disguise? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_file_row(
+    FileRow? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_flag_form(
+    FlagForm? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_forward_home(
+    ForwardHome? self,
     SseSerializer serializer,
   );
 
@@ -1609,6 +1780,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_version(Version self, SseSerializer serializer);
 
   @protected
   void sse_encode_written_picture(

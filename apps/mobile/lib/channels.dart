@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'bookmarks.dart';
 import 'channel_notify.dart';
 import 'conversation.dart';
 import 'core.dart';
@@ -422,6 +423,17 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
             count: about?.pinned ?? 0,
             onTap: () => openPinned(context, row),
           ),
+          if (about?.bookmarks case final bookmarks?
+              when bookmarks.canAdd || bookmarks.rows.isNotEmpty)
+            _More(
+              icon: LucideIcons.bookmark,
+              title: 'Bookmarks',
+              count: bookmarks.rows.length,
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(builder: (_) => BookmarksScreen(row.id)),
+              ),
+            ),
           _More(
             icon: LucideIcons.paperclip,
             title: 'Files',
