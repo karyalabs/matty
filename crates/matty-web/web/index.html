@@ -20,7 +20,6 @@
   <body>
     <div id="loading">Loading Matty…</div>
     <script type="module">
-      import init from "./matty-web.js";
       const loading = document.getElementById("loading");
       if (!isSecureContext) {
         loading.textContent = "Matty needs a secure connection. Open this page with https://.";
@@ -32,11 +31,12 @@
         // Whoever hosts their own copy can put a config.json beside this
         // page (docs/self-hosting.md): the app gets its text as
         // window.mattySite. The last one read stands in when the host
-        // doesn't answer. karyalabs.dev has none, so it isn't asked.
+        // doesn't answer. karyalabs.dev has none, so it isn't asked. Asked
+        // for first, so the downloads below don't delay it past its limit.
         const SITE = "Matty/site";
-        const site = /(^|\.)karyalabs\.dev$/.test(location.hostname)
+        const siteText = /(^|\.)karyalabs\.dev$/.test(location.hostname)
           ? null
-          : await fetch("./config.json", { cache: "no-cache", signal: AbortSignal.timeout(1500) })
+          : fetch("./config.json", { cache: "no-cache", signal: AbortSignal.timeout(1500) })
               .then(async (r) => {
                 const text = r.ok ? await r.text() : null;
                 if (text !== null) localStorage.setItem(SITE, text);
@@ -44,6 +44,47 @@
                 return text ?? localStorage.getItem(SITE);
               })
               .catch(() => localStorage.getItem(SITE));
+        // The app's files download side by side, waiting for nothing. The
+        // app compiles as it downloads. Some web servers don't know .wasm
+        // files by their type, which compiling while downloading insists on.
+        const code = import("./matty-web.js");
+        const app = fetch("./matty-web_bg.wasm").then(async (r) => {
+          if (!r.ok) throw new Error(`the app download answered ${r.status}`);
+          return r.headers.get("content-type")?.startsWith("application/wasm")
+            ? WebAssembly.compileStreaming(r)
+            : WebAssembly.compile(await r.arrayBuffer());
+        });
+        // IBM Plex, which the app draws with, downloads beside it too
+        // rather than inside it: Cloudflare serves files up to 25 MiB.
+        // scripts/web names these files by their content.
+        const fonts = Promise.all(
+          [
+            "./matty-web-IBMPlexSans-Regular.ttf",
+            "./matty-web-IBMPlexSans-Italic.ttf",
+            "./matty-web-IBMPlexSans-Medium.ttf",
+            "./matty-web-IBMPlexSans-SemiBold.ttf",
+            "./matty-web-IBMPlexMono-Regular.ttf",
+            "./matty-web-IBMPlexMono-Medium.ttf",
+          ].map((font) =>
+            fetch(font).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${font}: ${r.status}`)))),
+          ),
+        );
+        // Promise.all below reports a failed download; until it is reached,
+        // the browser shouldn't log one as unhandled.
+        for (const download of [code, app, fonts]) download.catch(() => {});
+        // The app's first requests go to the server signed in to, so the
+        // connection opens now and is ready for them. The app sends no
+        // cookies, which is what "anonymous" says; without it the browser
+        // opens a connection the app can't use.
+        try {
+          const { account } = JSON.parse(localStorage.getItem("Matty/settings.json"));
+          const connection = document.createElement("link");
+          connection.rel = "preconnect";
+          connection.crossOrigin = "anonymous";
+          connection.href = new URL(account.server).origin;
+          document.head.append(connection);
+        } catch {} // nobody signed in
+        const site = await siteText;
         window.mattySite = site;
         // demo.<domain> opens the sample workspace, and its "Connect your
         // server" goes to the app for real servers on <domain>, in app/ under
@@ -60,18 +101,6 @@
           const appPath = location.pathname.replace(/(?:app\/)?(?:index\.html)?$/, "app/");
           window.mattyConnectUrl = `https://${host.slice("demo.".length)}${appPath}`;
         }
-        // The app and the demo workspace download side by side; the app
-        // reads the demo from window.mattyDemo as it starts. The app
-        // compiles as it downloads, so the demo's wait doesn't hold it up.
-        // The demo is gzipped by scripts/web, since hosts only compress text.
-        // Some web servers don't know .wasm files by their type, which
-        // compiling while downloading insists on.
-        const app = fetch("./matty-web_bg.wasm").then(async (r) => {
-          if (!r.ok) throw new Error(`the app download answered ${r.status}`);
-          return r.headers.get("content-type")?.startsWith("application/wasm")
-            ? WebAssembly.compileStreaming(r)
-            : WebAssembly.compile(await r.arrayBuffer());
-        });
         // A browser with neither WebGPU nor WebGL 2 (hardware acceleration
         // off, or blocked by policy) gets GPUI's bare <p> with the
         // renderer's error; say what to do instead, and keep the error for
@@ -130,21 +159,6 @@
             }))),
           };
         })();
-        // IBM Plex, which the app draws with, downloads beside it too
-        // rather than inside it: Cloudflare serves files up to 25 MiB.
-        // scripts/web names these files by their content.
-        const fonts = Promise.all(
-          [
-            "./matty-web-IBMPlexSans-Regular.ttf",
-            "./matty-web-IBMPlexSans-Italic.ttf",
-            "./matty-web-IBMPlexSans-Medium.ttf",
-            "./matty-web-IBMPlexSans-SemiBold.ttf",
-            "./matty-web-IBMPlexMono-Regular.ttf",
-            "./matty-web-IBMPlexMono-Medium.ttf",
-          ].map((font) =>
-            fetch(font).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${font}: ${r.status}`)))),
-          ),
-        );
         const restored = window.mattyKept.restore();
         // The app asks for these once it runs, and needs their answers
         // before it can ask for a channel's messages. Asking while it still
@@ -217,13 +231,15 @@
             }).catch(() => {});
           });
         }
+        // The app reads the demo workspace from window.mattyDemo as it
+        // starts. scripts/web gzips it, since hosts only compress text.
         const demo = !showDemo
           ? Promise.resolve(null)
           : fetch("./demo.sqlite.gz")
               .then((r) => (r.ok ? new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer() : null))
               .catch(() => null);
-        Promise.all([demo, fonts, restored])
-          .then(([bytes, plex]) => {
+        Promise.all([code, demo, fonts, restored])
+          .then(([{ default: init }, bytes, plex]) => {
             window.mattyDemo = bytes;
             window.mattyFonts = plex;
             return init({ module_or_path: app });

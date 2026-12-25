@@ -22,7 +22,8 @@ pub enum DndDuration {
     Tomorrow,
 }
 
-/// The menu's choices, with an id suffix; "Custom…" follows.
+/// The menu's choices, each with the end of its label's `dnd-` string id;
+/// "Custom…" follows.
 pub const DURATIONS: [(DndDuration, &str); 5] = [
     (DndDuration::Indefinite, "indefinite"),
     (DndDuration::Minutes(30), "30m"),
@@ -30,20 +31,6 @@ pub const DURATIONS: [(DndDuration, &str); 5] = [
     (DndDuration::Minutes(120), "2h"),
     (DndDuration::Tomorrow, "tomorrow"),
 ];
-
-impl DndDuration {
-    /// The menu's label for one of [`DURATIONS`].
-    pub fn label(self) -> SharedString {
-        match self {
-            Self::Indefinite => t!("dnd-indefinite"),
-            Self::Minutes(30) => t!("dnd-30m"),
-            Self::Minutes(60) => t!("dnd-1h"),
-            Self::Minutes(120) => t!("dnd-2h"),
-            Self::Minutes(minutes) => SharedString::from(format!("{minutes}m")),
-            Self::Tomorrow => t!("dnd-tomorrow"),
-        }
-    }
-}
 
 /// Minutes between the times a custom picker starts on.
 pub const STEP_MINUTES: u16 = 30;
@@ -153,6 +140,14 @@ mod tests {
 
     fn utc(seconds: i64) -> String {
         Timestamp::from_second(seconds).unwrap().to_string()
+    }
+
+    #[test]
+    fn every_choice_has_a_label() {
+        for (_, name) in DURATIONS {
+            let id = format!("dnd-{name}");
+            assert_ne!(crate::i18n::text(&id, &[]), id);
+        }
     }
 
     #[test]
