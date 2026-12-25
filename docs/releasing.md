@@ -54,6 +54,7 @@ Before publishing, Release checks the latest `after-merge.yml` run on
 master for the exact release SHA and the `check` job in its current
 attempt. Both must have completed successfully. If After merge is still
 running, use **Re-run failed jobs** in Release once it passes. This keeps the built packages.
+If After merge was cancelled, re-run it first.
 A commit that only changes `site/`, `docs/` or Markdown has no After merge
 run ([CI.md](CI.md)), so publish a commit that changed more; a release
 train's own commit always does, since it bumps `Cargo.toml`.

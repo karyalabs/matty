@@ -239,6 +239,7 @@ async fn an_app_form_opens_as_a_dialog_and_its_errors_come_back_to_it() {
     assert_eq!(dialog.dialog.elements[0].name, "to");
 
     let submit = |to: &str| Request::SubmitDialog {
+        number: 7,
         url: dialog.url.clone(),
         callback_id: dialog.dialog.callback_id.clone(),
         state: dialog.dialog.state.clone(),
@@ -367,6 +368,7 @@ async fn a_dynamic_select_looks_up_its_options() {
         matty_sync::APP_LOOKUP_SOURCE
     );
     sync.send(Command::App(AppCommand::Lookup {
+        number: 7,
         callback_id: dialog.dialog.callback_id.clone(),
         state: dialog.dialog.state.clone(),
         field: "issue".into(),
@@ -375,7 +377,7 @@ async fn a_dynamic_select_looks_up_its_options() {
     }));
     let (callback_id, field, query, options) = wait_for!(
         changes,
-        ChangeSet::AppLookup { callback_id, field, query, options }
+        ChangeSet::AppLookup { number: 7, callback_id, field, query, options }
             => (callback_id, field, query, options)
     );
     assert_eq!(
@@ -401,6 +403,7 @@ async fn a_dialog_lookup_asks_the_fields_url() {
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(Command::App(AppCommand::DialogLookup {
+        number: 7,
         url: "https://hook.example.com/regions".into(),
         callback_id: "plan".into(),
         state: "s".into(),

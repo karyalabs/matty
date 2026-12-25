@@ -22,9 +22,10 @@ on:
   workflow_dispatch:
 
 # Merges in quick succession: a running check finishes, and only the
-# newest waiting one is kept.
+# newest waiting one is kept. A release commit ("Release 1.2.3") waits in a
+# group of its own, because Release needs the run of that exact commit.
 concurrency:
-  group: after-merge
+  group: after-merge${{ startsWith(github.event.head_commit.message, 'Release ') && '-release' || '' }}
   cancel-in-progress: false
 
 permissions:
