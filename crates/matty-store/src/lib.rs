@@ -38,6 +38,14 @@ pub enum StoreError {
     },
 }
 
+impl StoreError {
+    /// Whether another connection held the database: trying again helps.
+    pub fn is_locked(&self) -> bool {
+        matches!(self, Self::Sqlite(rusqlite::Error::SqliteFailure(error, _))
+            if matches!(error.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
+    }
+}
+
 /// Store results.
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;
 

@@ -141,23 +141,6 @@ impl WindowHost for MainWindow {
         }
     }
 
-    fn copy_link(&mut self, post_id: &str, cx: &mut Context<Self>) {
-        let link = self.permalink(post_id);
-        let shown = self.shown_channel(cx);
-        // A private message's link, to ask before it goes elsewhere (#2035).
-        let private = self.live.as_ref().and_then(|live| {
-            let channel = live
-                .post_channel(post_id)
-                .or_else(|| shown.as_ref().map(|id| id.to_string()))?;
-            let name = live.private_channel_name(&channel)?;
-            Some((channel, name))
-        });
-        if let Some((channel, name)) = private {
-            crate::channel::remember_private_link(post_id, channel, name, cx);
-        }
-        self.copy_found_link(link, cx);
-    }
-
     /// Marks the channel unread from `post` on, here and on the server.
     fn mark_unread(&mut self, post: &str, cx: &mut Context<Self>) {
         let action = "mark unread"; // i18n-ignore: an action key
@@ -343,8 +326,7 @@ impl WindowHost for MainWindow {
                 .update(cx, |view, cx| view.set_typing(names, cx));
         }
         if let Some(names) = thread {
-            self.right_pane
-                .update(cx, |pane, cx| pane.set_typing(names, cx));
+            self.set_thread_typing(&names, cx);
         }
     }
 
@@ -520,7 +502,9 @@ impl WindowHost for MainWindow {
             ChannelEvent::Leave => self.leave_channel(here, window, cx),
             ChannelEvent::Archive => self.archive_channel(here, window, cx),
             ChannelEvent::Close => self.close_direct(here, window, cx),
-            ChannelEvent::ForwardMany(posts) => self.start_forward_many(posts, window, cx),
+            ChannelEvent::ForwardMany(posts) => {
+                self.start_forward_from(Some(here), posts, window, cx)
+            }
             ChannelEvent::MoveIntoThread { post, root } => {
                 self.move_into_thread(post.clone(), root.clone(), cx)
             }

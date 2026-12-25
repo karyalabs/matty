@@ -111,6 +111,8 @@ def pin(read, version, checksum, date):
         raise ValueError("Missing locked crates.io gpuicn package")
     lock = _once(lock, match[0], prefix.replace(old, version) + checksum + '"\n')
 
+    config = _once(read("crates/matty-app/gpuicn.toml"), f"/gpuicn/v{old}/", f"/gpuicn/v{version}/")
+
     docs = read("docs/PINS.md")
     rows = [line for line in docs.splitlines() if line.startswith("| gpuicn | ")]
     if len(rows) != 1:
@@ -118,7 +120,8 @@ def pin(read, version, checksum, date):
     row = rows[0]
     new = _once(row, f'`={old}` (tag `v{old}`)', f'`={version}` (tag `v{version}`)')
     new = new.rsplit(" | ", 1)[0] + f" | {_date(date)}, release automation |"
-    return {"Cargo.toml": manifest, "Cargo.lock": lock, "docs/PINS.md": _once(docs, row, new)}
+    return {"Cargo.toml": manifest, "Cargo.lock": lock, "crates/matty-app/gpuicn.toml": config,
+            "docs/PINS.md": _once(docs, row, new)}
 
 
 def matty(read, version, notes, date):
