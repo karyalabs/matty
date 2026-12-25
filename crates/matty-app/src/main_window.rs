@@ -4784,8 +4784,11 @@ impl MainWindow {
             });
         } else {
             self.pending_open = None;
-            self.channel
-                .update(cx, |view, cx| view.set_model(Some(model), window, cx));
+            self.channel.update(cx, |view, cx| {
+                view.set_model(Some(model), window, cx);
+                // Loading starts afresh, also in the channel already shown.
+                view.set_load_failed(false, cx);
+            });
         }
         if let Some(sidebar) = sidebar {
             self.apply_update(sidebar, window, cx);
