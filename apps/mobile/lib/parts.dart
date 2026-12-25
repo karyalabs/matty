@@ -451,14 +451,8 @@ class const MentionBadge(final int count, {super.key}) extends StatelessWidget {
 }
 
 /// A word between two lines, such as the day above its first message.
-class const LabeledLine(
-  final String label, {
-  super.key,
-  final Color? color,
-
-  /// How far it stays from the edges.
-  final double inset = 16,
-}) extends StatelessWidget {
+class const LabeledLine(final String label, {super.key, final Color? color})
+    extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final line = Expanded(child: Divider(color: color));
@@ -466,7 +460,7 @@ class const LabeledLine(
       container: true,
       header: true,
       child: Padding(
-        padding: .fromLTRB(inset, 12, inset, 2),
+        padding: const .fromLTRB(16, 12, 16, 2),
         child: Row(
           spacing: 12,
           children: [

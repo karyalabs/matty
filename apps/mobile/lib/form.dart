@@ -31,6 +31,10 @@ class const LabeledField({
   /// More than one line can be written.
   final bool long = false,
   final Widget? end,
+
+  /// Something to press at the end of the label's line. It is as high as the
+  /// space above the line too, which is then part of this.
+  final Widget? beside,
   final VoidCallback? onSubmitted,
   final ValueChanged<String>? onChanged,
 }) extends StatelessWidget {
@@ -39,7 +43,18 @@ class const LabeledField({
     crossAxisAlignment: .stretch,
     spacing: 6,
     children: [
-      ExcludeSemantics(child: Text(label, style: TextTheme.of(context).labelLarge)),
+      Wrap(
+        alignment: .spaceBetween,
+        crossAxisAlignment: .end,
+        children: [
+          Padding(
+            padding: .only(top: beside == null ? 0 : 16),
+            child: ExcludeSemantics(child: Text(label, style: TextTheme.of(context).labelLarge)),
+          ),
+          // The keyboard's Next goes from field to field.
+          if (beside case final beside?) ExcludeFocusTraversal(child: beside),
+        ],
+      ),
       Semantics(
         container: true,
         label: label,
@@ -68,6 +83,8 @@ class const LabeledField({
             ],
           ],
           onChanged: onChanged,
+          // The keyboard stays up, for what has to be put right.
+          onEditingComplete: onSubmitted == null ? null : () {},
           onSubmitted: (_) => onSubmitted?.call(),
           decoration: InputDecoration(
             hintText: hint,

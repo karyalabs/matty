@@ -1,101 +1,13 @@
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'core.dart';
-import 'parts.dart';
-import 'sign_in.dart';
-
-/// What Matty is, for someone who has no server in it yet.
-class const WelcomeScreen({super.key}) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    final text = TextTheme.of(context);
-    final quiet = ColorScheme.of(context).onSurfaceVariant;
-    return Screen(
-      // Where Home has the team.
-      appBar: AppBar(
-        title: Row(
-          spacing: 10,
-          children: [
-            const MattyMark(size: 32),
-            Flexible(child: Text('Matty', style: text.titleLarge)),
-          ],
-        ),
-      ),
-      body: SafeArea(
-        top: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: Column(
-              crossAxisAlignment: .stretch,
-              children: [
-                Expanded(
-                  child: Center(
-                    child: SingleChildScrollView(
-                      padding: const .fromLTRB(16, 8, 16, 24),
-                      child: Column(
-                        crossAxisAlignment: .stretch,
-                        children: [
-                          // The words come first when they need the room.
-                          if (MediaQuery.heightOf(context) > 600 &&
-                              MediaQuery.textScalerOf(context).scale(1) < 1.5) ...[
-                            const _Glimpse(),
-                            const SizedBox(height: 32),
-                          ],
-                          Semantics(
-                            header: true,
-                            // Any larger and the first word breaks in two.
-                            child: MediaQuery.withClampedTextScaling(
-                              maxScaleFactor: 1.8,
-                              child: Text('Mattermost on your phone', style: text.headlineMedium),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Works with your team’s own server.',
-                            style: text.bodyLarge!.copyWith(color: quiet),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const .fromLTRB(16, 8, 16, 8),
-                  child: Column(
-                    crossAxisAlignment: .stretch,
-                    spacing: 8,
-                    children: [
-                      FilledButton(
-                        onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute<void>(builder: (_) => const ServerScreen()),
-                        ),
-                        child: const Text('Connect to your server', textAlign: .center),
-                      ),
-                      TextButton(
-                        onPressed: Core.read(context).openDemo,
-                        child: const Text('Try the demo', textAlign: .center),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Matty's mark, the two arches of `packaging/icons`.
-class const MattyMark({super.key, required final double size}) extends StatelessWidget {
+class const MattyMark({super.key, required final double width}) extends StatelessWidget {
+  static double heightOf(double width) => width * 44 / 68;
+
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
     child: CustomPaint(
-      size: .square(size),
+      size: Size(width, heightOf(width)),
       painter: _MarkPainter(dark: Theme.brightnessOf(context) == .dark),
     ),
   );
@@ -104,10 +16,7 @@ class const MattyMark({super.key, required final double size}) extends Stateless
 class _MarkPainter({required final bool dark}) extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
-    // The arches are 68 wide and 44 high in the icon.
-    canvas
-      ..scale(size.width / 68)
-      ..translate(0, 12);
+    canvas.scale(size.width / 68);
     Path arch(double left) => Path()
       ..addRRect(
         RRect.fromLTRBAndCorners(
@@ -133,129 +42,77 @@ class _MarkPainter({required final bool dark}) extends CustomPainter {
   bool shouldRepaint(_MarkPainter old) => old.dark != dark;
 }
 
-/// A picture of a channel, as the app shows one. Everything in it is made up.
-class const _Glimpse() extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    final colors = ColorScheme.of(context);
-    final text = TextTheme.of(context);
-    final quiet = text.bodySmall!.copyWith(color: colors.onSurfaceVariant);
+/// The phone's own launch screen, drawn again until there is something to
+/// show. `LaunchImage` in the iPhone project is a picture of this.
+class const Splash({super.key}) extends StatelessWidget {
+  static const _mark = 96.0, _gap = 18.0;
 
-    Widget message(String name, String time, String words, Color color, {Widget? below}) => Padding(
-      padding: const .fromLTRB(16, 14, 16, 2),
-      child: Row(
-        crossAxisAlignment: .start,
-        spacing: 10,
+  @override
+  Widget build(BuildContext context) => const Scaffold(
+    body: Center(
+      child: Column(
+        mainAxisSize: .min,
+        spacing: _gap,
         children: [
-          CircleAvatar(
-            radius: 18,
-            backgroundColor: color,
-            child: Text(
-              initials(name),
-              style: const TextStyle(fontSize: 13, fontWeight: .w600, color: Colors.white),
-            ),
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: .start,
-              children: [
-                Row(
-                  crossAxisAlignment: .baseline,
-                  textBaseline: .alphabetic,
-                  spacing: 8,
-                  children: [
-                    Flexible(
-                      child: Text(name, style: text.bodyLarge!.copyWith(fontWeight: .w600)),
-                    ),
-                    Text(time, style: quiet),
-                  ],
-                ),
-                Text(words, style: text.bodyLarge),
-                ?below,
-              ],
-            ),
-          ),
+          MattyMark(width: _mark),
+          _Name(),
         ],
       ),
-    );
+    ),
+  );
+}
 
-    return ExcludeSemantics(
-      // A picture, so its text does not grow.
-      child: MediaQuery.withNoTextScaling(
-        child: Container(
-          decoration: ShapeDecoration(
-            shape: RoundedSuperellipseBorder(
-              borderRadius: const .all(.circular(20)),
-              side: BorderSide(color: colors.outlineVariant),
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: .stretch,
+class const _Name() extends StatelessWidget {
+  static const size = 28.0, height = 1.2;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    'Matty',
+    textAlign: .center,
+    textScaler: .noScaling,
+    style: TextTheme.of(context).headlineMedium!.copyWith(fontSize: size, height: height),
+  );
+}
+
+/// The mark on top of a sign-in screen. When [arriving], it comes from where
+/// the splash had it, [top] being how far down it ends up.
+class const ArrivingMark({
+  super.key,
+  required final Animation<double> arriving,
+  required final double top,
+}) extends StatelessWidget {
+  static const _width = 56.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final height = MattyMark.heightOf(_width);
+    final before = MattyMark.heightOf(Splash._mark);
+    final splash = before + Splash._gap + _Name.size * _Name.height;
+    // From the middle of the one to the middle of the other.
+    final way = (MediaQuery.heightOf(context) - splash + before) / 2 - (top + height / 2);
+    return AnimatedBuilder(
+      animation: arriving,
+      child: const MattyMark(width: _width),
+      builder: (context, mark) {
+        final left = 1 - arriving.value;
+        return Transform.translate(
+          offset: Offset(0, way * left),
+          child: Stack(
+            alignment: .center,
+            clipBehavior: .none,
             children: [
-              Padding(
-                padding: const .fromLTRB(16, 12, 16, 12),
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    Icon(LucideIcons.hash, size: 20, color: colors.onSurfaceVariant),
-                    Expanded(child: Text('Launch', style: text.titleMedium)),
-                    Icon(LucideIcons.users, size: 16, color: colors.onSurfaceVariant),
-                    Text('12', style: quiet),
-                  ],
-                ),
-              ),
-              const Divider(),
-              message(
-                'Priya Rao',
-                '9:12 AM',
-                'The new build is ready to try.',
-                const Color(0xffc93a77),
-                below: Padding(
-                  padding: const .only(top: 7),
-                  child: Container(
-                    height: 30,
-                    padding: const .symmetric(horizontal: 10),
-                    decoration: ShapeDecoration(
-                      color: colors.surfaceContainer,
-                      shape: StadiumBorder(side: BorderSide(color: colors.primary)),
-                    ),
-                    child: Row(
-                      mainAxisSize: .min,
-                      spacing: 6,
-                      children: [
-                        const Text('🎉', style: TextStyle(fontSize: 14)),
-                        Text('4', style: text.labelLarge!.copyWith(color: colors.primary)),
-                      ],
-                    ),
+              Transform.scale(scale: 1 + (Splash._mark / _width - 1) * left, child: mark),
+              if (left > .5)
+                Positioned(
+                  top: (height + before) / 2 + Splash._gap,
+                  child: ExcludeSemantics(
+                    child: Opacity(opacity: left * 2 - 1, child: const _Name()),
                   ),
                 ),
-              ),
-              message(
-                'Theo Berg',
-                '9:15 AM',
-                'Works well here. Shipping it today.',
-                const Color(0xff2f63d8),
-              ),
-              Padding(
-                padding: const .fromLTRB(16, 16, 16, 16),
-                child: Container(
-                  height: 44,
-                  alignment: .centerLeft,
-                  padding: const .symmetric(horizontal: 16),
-                  decoration: ShapeDecoration(
-                    color: colors.surfaceContainer,
-                    shape: const StadiumBorder(),
-                  ),
-                  child: Text(
-                    'Message Launch',
-                    style: text.bodyLarge!.copyWith(color: colors.onSurfaceVariant),
-                  ),
-                ),
-              ),
             ],
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

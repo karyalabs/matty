@@ -11,14 +11,20 @@ import 'core.dart';
 import 'form.dart';
 import 'parts.dart';
 import 'src/rust/api/account.dart' as rust;
+import 'welcome.dart';
 
 void _push(BuildContext context, Widget screen) =>
     Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
 
 /// Asks for the server's address. [again] is the account whose session ended.
-/// When [adding], another account stays open.
-class const ServerScreen({super.key, final SavedAccount? again, final bool adding = false})
-    extends StatefulWidget {
+/// When [adding], another account stays open. When [arriving], it takes the
+/// place of the splash.
+class const ServerScreen({
+  super.key,
+  final SavedAccount? again,
+  final bool adding = false,
+  final bool arriving = false,
+}) extends StatefulWidget {
   @override
   State<ServerScreen> createState() => _ServerScreenState();
 }
@@ -50,31 +56,34 @@ class _ServerScreenState extends State<ServerScreen> with _Asks {
       title: switch (widget.again) {
         _? => 'Sign in again',
         null when widget.adding => 'Add a server',
-        null => 'Connect to your server',
+        null => 'Connect to Mattermost',
       },
+      about: widget.again == null ? 'Enter your team’s server address' : 'Your session ended',
+      arriving: widget.arriving,
       children: [
-        if (widget.again != null)
-          Text('Your session ended.', style: TextTheme.of(context).bodyLarge),
         LabeledField(
           label: 'Server address',
           hint: 'chat.example.com',
           controller: _address,
           problem: problem,
-          note: widget.again == null ? 'The address your team opens in a browser.' : null,
-          autofocus: widget.again == null,
+          autofocus: true,
           keyboard: .url,
           autofill: const [AutofillHints.url],
           action: .go,
           onSubmitted: _continue,
         ),
-        MainButton('Continue', busy: busy, onPressed: _continue),
-        if (!widget.adding)
-          for (final account in core.accounts.all)
-            if (!account.expired)
-              TextButton(
-                onPressed: busy ? null : () => core.show(account),
-                child: Text('Go to ${account.info.host}'),
-              ),
+        _Buttons([
+          MainButton('Continue', busy: busy, onPressed: _continue),
+          if (!widget.adding && core.accounts.all.isEmpty)
+            TextButton(onPressed: busy ? null : core.openDemo, child: const Text('Try the demo')),
+          if (!widget.adding)
+            for (final account in core.accounts.all)
+              if (!account.expired)
+                TextButton(
+                  onPressed: busy ? null : () => core.show(account),
+                  child: Text('Go to ${account.info.host}', textAlign: .center),
+                ),
+        ]),
       ],
     );
   }
@@ -157,73 +166,128 @@ class _SignInScreenState extends State<SignInScreen> with _Asks {
     }
   });
 
-  @override
-  Widget build(BuildContext context) => _Form(
-    title: 'Sign in',
-    children: [
-      _ServerLine(_server.host),
-      if (_server.password || _server.ldap) ...[
-        if (_server.password && _server.ldap)
-          ChoiceBar(
-            _picked,
-            choices: const {false: 'Email', true: 'AD/LDAP'},
-            onChanged: (picked) => setState(() {
-              _picked = picked;
+  /// Everything but the password that was asked for.
+  Future<void> _otherWays() => showSheet(
+    context,
+    (context, close) => [
+      for (final choice in _server.browser)
+        SheetAction(
+          LucideIcons.globe,
+          'Continue with ${choice.name}',
+          onTap: () => close(() => _inBrowser(choice.id)),
+        ),
+      if (_server.password && _server.ldap)
+        SheetAction(
+          LucideIcons.building2,
+          _ldap ? 'Use your email or username' : 'Use your AD/LDAP account',
+          onTap: () => close(
+            () => setState(() {
+              _picked = !_picked;
               problem = null;
             }),
           ),
-        LabeledField(
-          label: _ldap ? 'AD/LDAP username' : 'Email or username',
-          controller: _login,
-          keyboard: .emailAddress,
-          autofill: const [AutofillHints.username],
-          action: .next,
         ),
-        LabeledField(
-          label: 'Password',
-          controller: _password,
-          problem: _wrong ? problem : null,
-          hidden: !_shown,
-          autofill: const [AutofillHints.password],
-          action: .go,
-          onSubmitted: _withPassword,
-          end: IconButton(
-            tooltip: _shown ? 'Hide password' : 'Show password',
-            onPressed: () => setState(() => _shown = !_shown),
-            icon: Icon(_shown ? LucideIcons.eyeOff : LucideIcons.eye, size: 20),
-          ),
-        ),
-        if (problem case final problem? when !_wrong) Problem(problem),
-        MainButton('Sign in', busy: busy, onPressed: _withPassword),
-      ] else if (problem case final problem?)
-        Problem(problem),
-      if ((_server.password || _server.ldap) && _server.browser.isNotEmpty)
-        const LabeledLine('or', inset: 0),
-      for (final choice in _server.browser)
-        OutlinedButton(
-          onPressed: busy ? null : () => _inBrowser(choice.id),
-          child: Text('Continue with ${choice.name}', textAlign: .center),
-        ),
-      Column(
-        children: [
-          if (_server.forgotPassword case final page? when !_ldap)
-            TextButton(
-              onPressed: () => launchUrl(.parse(page)),
-              child: const Text('Forgot your password?', textAlign: .center),
-            ),
-          TextButton(
-            onPressed: busy ? null : () => _push(context, TokenScreen(_server)),
-            child: const Text('Use a personal access token', textAlign: .center),
-          ),
-          if (_server.signUp case final page?)
-            TextButton(
-              onPressed: () => launchUrl(.parse(page)),
-              child: const Text('Create an account', textAlign: .center),
-            ),
-        ],
+      SheetAction(
+        LucideIcons.keyRound,
+        'Use a personal access token',
+        onTap: () => close(() => _push(this.context, TokenScreen(_server))),
       ),
+      if (_server.signUp case final page?)
+        SheetAction(
+          LucideIcons.userPlus,
+          'Create an account',
+          onTap: () => close(() => launchUrl(.parse(page))),
+        ),
     ],
   );
+
+  @override
+  Widget build(BuildContext context) {
+    final forgot = _ldap ? null : _server.forgotPassword;
+    return _Form(
+      title: 'Sign in',
+      about: _server.host,
+      children: _server.password || _server.ldap
+          ? [
+              Column(
+                crossAxisAlignment: .stretch,
+                spacing: forgot == null ? 16 : 0,
+                children: [
+                  LabeledField(
+                    label: _ldap ? 'AD/LDAP username' : 'Email or username',
+                    controller: _login,
+                    autofocus: true,
+                    keyboard: .emailAddress,
+                    autofill: const [AutofillHints.username],
+                    action: .next,
+                  ),
+                  LabeledField(
+                    label: 'Password',
+                    controller: _password,
+                    problem: _wrong ? problem : null,
+                    hidden: !_shown,
+                    autofill: const [AutofillHints.password],
+                    action: .go,
+                    onSubmitted: _withPassword,
+                    beside: forgot == null
+                        ? null
+                        : TextButton(
+                            onPressed: () => launchUrl(.parse(forgot)),
+                            style: TextButton.styleFrom(
+                              minimumSize: const .new(44, 0),
+                              padding: const .only(top: 16),
+                              textStyle: TextTheme.of(context).labelLarge!
+                                  .copyWith(fontWeight: .w500),
+                            ),
+                            child: const Text('Forgot password?'),
+                          ),
+                    end: IconButton(
+                      tooltip: _shown ? 'Hide password' : 'Show password',
+                      onPressed: () => setState(() => _shown = !_shown),
+                      icon: Icon(_shown ? LucideIcons.eyeOff : LucideIcons.eye, size: 20),
+                    ),
+                  ),
+                ],
+              ),
+              if (problem case final problem? when !_wrong) Problem(problem),
+              _Buttons([
+                MainButton('Sign in', busy: busy, onPressed: _withPassword),
+                TextButton(
+                  onPressed: busy ? null : _otherWays,
+                  child: const Text('Other ways to sign in', textAlign: .center),
+                ),
+              ]),
+            ]
+          : [
+              if (problem case final problem?) Problem(problem),
+              for (final (at, choice) in _server.browser.indexed)
+                if (at == 0)
+                  MainButton(
+                    'Continue with ${choice.name}',
+                    busy: busy,
+                    onPressed: () => _inBrowser(choice.id),
+                  )
+                else
+                  OutlinedButton(
+                    onPressed: busy ? null : () => _inBrowser(choice.id),
+                    child: Text('Continue with ${choice.name}', textAlign: .center),
+                  ),
+              Column(
+                children: [
+                  TextButton(
+                    onPressed: busy ? null : () => _push(context, TokenScreen(_server)),
+                    child: const Text('Use a personal access token', textAlign: .center),
+                  ),
+                  if (_server.signUp case final page?)
+                    TextButton(
+                      onPressed: () => launchUrl(.parse(page)),
+                      child: const Text('Create an account', textAlign: .center),
+                    ),
+                ],
+              ),
+            ],
+    );
+  }
 }
 
 /// Asks for the code from an authenticator app.
@@ -246,10 +310,6 @@ class _CodeScreenState extends State<CodeScreen> with _Asks {
   }
 
   Future<void> _verify() => ask(() async {
-    if (_code.text.length < 6) {
-      problem = 'Enter the 6-digit code from your authenticator app.';
-      return;
-    }
     final answer = await widget.onCode(_code.text);
     if (!mounted) return;
     switch (answer) {
@@ -260,6 +320,8 @@ class _CodeScreenState extends State<CodeScreen> with _Asks {
         problem = 'That code is not right. Enter the one your app shows now.';
       case rust.SignInAnswer_WrongPassword(:final message) ||
           rust.SignInAnswer_Failed(:final message):
+        // The sixth digit is what tries again.
+        _code.clear();
         problem = message;
     }
   });
@@ -267,21 +329,19 @@ class _CodeScreenState extends State<CodeScreen> with _Asks {
   @override
   Widget build(BuildContext context) => _Form(
     title: 'Enter your code',
+    about: 'From your authenticator app',
     children: [
-      _ServerLine(widget.server.host),
-      LabeledField(
-        label: 'Authentication code',
-        controller: _code,
-        problem: problem,
-        note: 'The one in your authenticator app.',
-        keyboard: .number,
-        autofill: const [AutofillHints.oneTimeCode],
-        digits: 6,
-        autofocus: true,
-        action: .go,
-        onSubmitted: _verify,
+      _CodeField(_code, onDone: _verify),
+      Center(
+        child: switch (problem) {
+          _ when busy => const SizedBox.square(
+            dimension: 20,
+            child: CircularProgressIndicator.adaptive(semanticsLabel: 'Signing in'),
+          ),
+          final problem? => Problem(problem),
+          null => const Note('Signs you in after the sixth digit.'),
+        },
       ),
-      MainButton('Verify', busy: busy, onPressed: _verify),
     ],
   );
 }
@@ -322,8 +382,8 @@ class _TokenScreenState extends State<TokenScreen> with _Asks {
   @override
   Widget build(BuildContext context) => _Form(
     title: 'Use an access token',
+    about: widget.server.host,
     children: [
-      _ServerLine(widget.server.host),
       LabeledField(
         label: 'Personal access token',
         controller: _token,
@@ -342,6 +402,7 @@ class _TokenScreenState extends State<TokenScreen> with _Asks {
 /// Opens the account behind the sign-in screens, then closes them, so it is
 /// complete when it shows.
 Future<void> _enter(BuildContext context, String account) async {
+  TextInput.finishAutofillContext();
   final navigator = Navigator.of(context);
   await Core.read(context).openAccount(account);
   navigator.popUntil((route) => route.isFirst);
@@ -406,42 +467,207 @@ mixin _Asks<T extends StatefulWidget> on State<T> {
   }
 }
 
-/// The server that is asked.
-class const _ServerLine(final String host) extends StatelessWidget {
+/// A box for each of the six digits. One field over all of them takes what is
+/// typed, pasted or filled in by the phone.
+class const _CodeField(final TextEditingController code, {required final VoidCallback onDone})
+    extends StatefulWidget {
   @override
-  Widget build(BuildContext context) => Row(
-    spacing: 12,
-    children: [
-      Icon(LucideIcons.server, size: 20, color: ColorScheme.of(context).onSurfaceVariant),
-      Expanded(
-        child: Text(host, style: TextTheme.of(context).bodyLarge!.copyWith(fontWeight: .w600)),
-      ),
-    ],
-  );
+  State<_CodeField> createState() => _CodeFieldState();
 }
 
-/// A screen with a few fields and one main button.
-class const _Form({required final String title, required final List<Widget> children})
-    extends StatelessWidget {
+class _CodeFieldState extends State<_CodeField> {
+  static const _digits = 6;
+  final _focus = FocusNode();
+
   @override
-  Widget build(BuildContext context) => Screen(
-    appBar: AppBar(
-      titleSpacing: Navigator.canPop(context) ? 0 : null,
-      title: Text(title),
-      bottom: const BarLine(),
-    ),
-    body: Align(
-      alignment: .topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
-        child: AutofillGroup(
-          child: ListView(
-            keyboardDismissBehavior: .onDrag,
-            padding: const .all(16),
-            children: [Column(crossAxisAlignment: .stretch, spacing: 16, children: children)],
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    final digit = TextTheme.of(context).titleLarge!;
+    Widget box(int at) => Expanded(
+      child: Container(
+        height: 52,
+        alignment: .center,
+        decoration: BoxDecoration(
+          color: colors.surfaceContainer,
+          borderRadius: const .all(.circular(10)),
+        ),
+        child: at < widget.code.text.length
+            ? Text(widget.code.text[at], style: digit)
+            : at == widget.code.text.length && _focus.hasFocus
+            ? Container(width: 2, height: 24, color: colors.primary)
+            : null,
+      ),
+    );
+    return ListenableBuilder(
+      listenable: .merge([widget.code, _focus]),
+      builder: (context, _) => Stack(
+        children: [
+          // The boxes share the width, so the digits can only grow so far.
+          MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.6,
+            child: ExcludeSemantics(
+              child: Row(spacing: 8, children: [for (var at = 0; at < _digits; at++) box(at)]),
+            ),
+          ),
+          Positioned.fill(
+            child: Semantics(
+              container: true,
+              label: 'Authentication code',
+              child: TextField(
+                controller: widget.code,
+                focusNode: _focus,
+                autofocus: true,
+                expands: true,
+                maxLines: null,
+                showCursor: false,
+                // There is nothing to select in it, only something to paste.
+                enableInteractiveSelection: widget.code.text.isEmpty,
+                style: const TextStyle(color: Colors.transparent),
+                keyboardType: .number,
+                autofillHints: const [AutofillHints.oneTimeCode],
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(_digits),
+                ],
+                onChanged: (code) {
+                  if (code.length == _digits) widget.onDone();
+                },
+                decoration: const InputDecoration.collapsed(hintText: null),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A screen's main button with the quieter ones below it.
+class const _Buttons(final List<Widget> buttons) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) =>
+      Column(crossAxisAlignment: .stretch, spacing: 4, children: buttons);
+}
+
+/// One step of signing in: the mark, what is asked and a few fields. The mark
+/// is in the same place on all of them. When [arriving], it comes there from
+/// the splash, and the rest appears around it.
+class const _Form({
+  required final String title,
+  required final String about,
+  required final List<Widget> children,
+  final bool arriving = false,
+}) extends StatefulWidget {
+  @override
+  State<_Form> createState() => _FormState();
+}
+
+class _FormState extends State<_Form> with SingleTickerProviderStateMixin {
+  static const _bar = 44.0, _above = 16.0;
+  late final _arrival = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 850),
+    value: widget.arriving ? 0 : 1,
+  );
+  // The iPhone first fades its launch screen into the app's.
+  late final _move = CurvedAnimation(
+    parent: _arrival,
+    curve: const Interval(.35, .85, curve: Curves.easeInOutCubic),
+  );
+  late final _appear = CurvedAnimation(parent: _arrival, curve: const Interval(.8, 1));
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.arriving) return;
+    // The first frame takes longest, and would take the start of the way.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      MediaQuery.reduceMotionOf(context) ? _arrival.value = 1 : _arrival.forward();
+    });
+  }
+
+  @override
+  void dispose() {
+    _move.dispose();
+    _appear.dispose();
+    _arrival.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = TextTheme.of(context);
+    // On its side, a phone has room for a box above the keyboard and no more.
+    final low = MediaQuery.heightOf(context) < 500;
+    return Screen(
+      appBar: AppBar(toolbarHeight: _bar, title: low ? Text(widget.title) : null),
+      body: Align(
+        alignment: .topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: AutofillGroup(
+            // The phone offers to keep a password once it was right.
+            onDisposeAction: .cancel,
+            child: ListView(
+              // The mark starts further down than the keyboard may leave room.
+              clipBehavior: .none,
+              keyboardDismissBehavior: .onDrag,
+              padding: .fromLTRB(
+                24,
+                low ? 0 : _above,
+                24,
+                16 + MediaQuery.paddingOf(context).bottom,
+              ),
+              children: [
+                if (!low) ...[
+                  ArrivingMark(
+                    arriving: _move,
+                    top: MediaQuery.viewPaddingOf(context).top + _bar + _above,
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                FadeTransition(
+                  // What is typed in stays so when the phone is turned.
+                  key: const ValueKey('fields'),
+                  opacity: _appear,
+                  child: Column(
+                    crossAxisAlignment: .stretch,
+                    spacing: 16,
+                    children: [
+                      if (!low)
+                        Column(
+                          key: const ValueKey('title'),
+                          spacing: 4,
+                          children: [
+                            Semantics(
+                              header: true,
+                              child: Text(widget.title, textAlign: .center, style: text.titleLarge),
+                            ),
+                            Text(
+                              widget.about,
+                              textAlign: .center,
+                              style: text.bodyMedium!.copyWith(
+                                color: ColorScheme.of(context).onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ...widget.children,
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

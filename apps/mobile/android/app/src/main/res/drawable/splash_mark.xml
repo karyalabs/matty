@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Matty's mark where the app's own splash has it, a little above the middle.
+     Android 12 shows a square of this size. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <path android:fillColor="@color/mark_first" android:pathData="M96.00,149.26L96.00,118.20A31.06,31.06 0 0 1 158.12,118.20L158.12,149.26Z" />
+    <path android:fillColor="@color/mark_second" android:pathData="M129.88,149.26L129.88,118.20A31.06,31.06 0 0 1 192.00,118.20L192.00,149.26Z" />
+    <path android:fillColor="@color/mark_both" android:pathData="M129.88,149.26L129.88,118.20A31.06,31.06 0 0 1 144.00,92.17A31.06,31.06 0 0 1 158.12,118.20L158.12,149.26Z" />
+</vector>
