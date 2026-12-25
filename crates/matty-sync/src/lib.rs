@@ -12,6 +12,7 @@
 
 pub mod acknowledgements;
 mod apps;
+pub mod attachments;
 pub mod authors;
 mod bookmarks;
 mod bridge;
