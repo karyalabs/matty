@@ -1204,7 +1204,7 @@ impl MainWindow {
         let join_leave_default = (find(preferences, ADVANCED, "join_leave").is_none())
             .then(|| !Features::read(cx).join_leave_hidden_by_default);
         let unread_section_default = (find(preferences, SIDEBAR, "show_unread_section").is_none())
-            .then(|| Features::read(cx).unread_section_by_default);
+            .then(|| Features::read(cx).unread_section_default);
         settings::change(cx, |s| {
             mirror(preferences, s);
             if let Some(default) = join_leave_default {
@@ -1223,7 +1223,7 @@ impl MainWindow {
     /// setting changes: the account keeps no choice it did not make.
     pub(super) fn adopt_server_names(&mut self, cx: &mut Context<Self>) {
         let features = Features::read(cx);
-        if !features.names_locked && self.account_chose_names {
+        if !features.teammate_name_display_locked && self.account_chose_names {
             return;
         }
         let Some(format) = features.names else {
@@ -2346,7 +2346,7 @@ impl MainWindow {
     ) -> Vec<Group> {
         let theme = UiTheme::read(cx).clone();
         let settings = settings::get(cx).clone();
-        let names_locked = Features::read(cx).names_locked;
+        let names_locked = Features::read(cx).teammate_name_display_locked;
         let mut reading = Group::new("preferences.reading", t!("prefs-reading"))
             .synced()
             .row(
@@ -3846,7 +3846,7 @@ impl MainWindow {
         // Phone and email: the server decides whether it sends either.
         let mut away = Group::new("preferences.push", t!("prefs-phone-email")).synced();
         let mut away_rare = Vec::new();
-        if features.push {
+        if features.push_notifications {
             away = away.row(
                 Row::new("preferences.push", t!("prefs-push-label"))
                     .select_named(
@@ -3887,7 +3887,7 @@ impl MainWindow {
                     .rare(push_status_changed(&props)),
             );
         }
-        if features.email {
+        if features.email_notifications {
             away = away.row(
                 switch_row(
                     "preferences.email",
