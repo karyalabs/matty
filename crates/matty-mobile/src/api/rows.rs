@@ -454,6 +454,49 @@ pub struct ChannelAbout {
     pub can_remove: bool,
     /// The user may archive it.
     pub can_archive: bool,
+    /// What it notifies the user's phones about.
+    pub notify: ChannelNotify,
+}
+
+/// What a channel notifies the user's phones about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChannelNotify {
+    /// Which messages, or none for the user's `usual`.
+    pub level: Option<NotifyLevel>,
+    /// Which messages in channels without a choice of their own.
+    pub usual: NotifyLevel,
+    /// Every reply in threads the user follows, not only mentions. It counts
+    /// where only mentions notify.
+    pub replies: bool,
+    /// @channel, @here and @all do not count as mentions.
+    pub ignore_everyone: bool,
+    /// The user follows each new thread in it.
+    pub follow_threads: bool,
+}
+
+/// Which messages notify.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NotifyLevel {
+    /// All of them.
+    All,
+    /// Mentions and direct messages.
+    #[default]
+    Mentions,
+    /// None.
+    Nothing,
+}
+
+/// A change to a channel's `ChannelNotify`.
+#[derive(Clone, Copy, Debug)]
+pub enum NotifyChange {
+    /// Its `level`.
+    Level(Option<NotifyLevel>),
+    /// Its `replies`.
+    Replies(bool),
+    /// Its `ignore_everyone`.
+    IgnoreEveryone(bool),
+    /// Its `follow_threads`.
+    FollowThreads(bool),
 }
 
 /// Why something is in Activity.

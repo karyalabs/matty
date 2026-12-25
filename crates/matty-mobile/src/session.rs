@@ -19,7 +19,7 @@ use matty_api::models::{
 use matty_api::ws::ConnectionState;
 use matty_api::{Client, ProfilePatch};
 use matty_markdown::ImageDimensions;
-use matty_notify::MentionKeys;
+use matty_notify::{Level, MentionKeys};
 use matty_store::posts::ThreadSummary;
 use matty_store::sidebar::{SidebarChannel, SidebarSection};
 use matty_sync::links::{self, LinkTarget, Opening};
@@ -30,10 +30,11 @@ use matty_sync::{
 
 use crate::account::{self, Account};
 use crate::api::rows::{
-    ActivityKind, ActivityRow, Card, CardField, ChannelAbout, ChannelKind, ChannelRow,
-    ChannelSection, ClearAfter, CoreEvent, DraftRow, EmojiChoice, FileRow, FoundFile, ImageTile,
-    LinkPlace, LinkStep, Me, OpenChannel, PersonRow, PostRow, Presence, Preview, Profile,
-    ProfileLocks, ReactionChip, RichBlock, StatusLine, TeamTab, Transfer,
+    ActivityKind, ActivityRow, Card, CardField, ChannelAbout, ChannelKind, ChannelNotify,
+    ChannelRow, ChannelSection, ClearAfter, CoreEvent, DraftRow, EmojiChoice, FileRow, FoundFile,
+    ImageTile, LinkPlace, LinkStep, Me, NotifyChange, NotifyLevel, OpenChannel, PersonRow, PostRow,
+    Presence, Preview, Profile, ProfileLocks, ReactionChip, RichBlock, StatusLine, TeamTab,
+    Transfer,
 };
 use crate::rights::{DEFAULT_CHANNEL, Roles};
 use crate::text;
@@ -237,6 +238,7 @@ fn open(
             joining: None,
             open: HashMap::new(),
             roles: Roles::default(),
+            notify_props: HashMap::new(),
             pinned: HashMap::new(),
             pinned_posts: None,
             followed_link: None,
@@ -635,10 +637,37 @@ impl Session {
     }
 
     pub fn mute_channel(&self, channel_id: String, mute: bool) {
-        let unread = if mute { "mention" } else { "all" };
+        self.set_channel_prop(
+            channel_id,
+            "mark_unread",
+            if mute { "mention" } else { "all" },
+        );
+    }
+
+    pub fn change_channel_notify(&self, channel_id: String, change: NotifyChange) {
+        let switch = |on| if on { "on" } else { "off" };
+        let (name, value) = match change {
+            NotifyChange::Level(level) => (
+                "push",
+                match level {
+                    None => "default",
+                    Some(NotifyLevel::All) => "all",
+                    Some(NotifyLevel::Mentions) => "mention",
+                    Some(NotifyLevel::Nothing) => "none",
+                },
+            ),
+            NotifyChange::Replies(all) => ("push_threads", if all { "all" } else { "mention" }),
+            NotifyChange::IgnoreEveryone(on) => ("ignore_channel_mentions", switch(on)),
+            NotifyChange::FollowThreads(on) => ("channel_auto_follow_threads", switch(on)),
+        };
+        self.set_channel_prop(channel_id, name, value);
+    }
+
+    /// The server keeps the channel's other settings.
+    fn set_channel_prop(&self, channel_id: String, name: &str, value: &str) {
         self.send(Request::SetChannelNotifications {
             channel_id,
-            props: HashMap::from([("mark_unread".to_owned(), unread.to_owned())]),
+            props: HashMap::from([(name.to_owned(), value.to_owned())]),
         });
     }
 
@@ -812,6 +841,8 @@ struct State {
     /// Open channels as the server has them, and the user's place in them.
     open: HashMap<String, (Arc<Channel>, Option<Arc<ChannelMember>>)>,
     roles: Roles,
+    /// The user's own notification settings, by Mattermost's names.
+    notify_props: HashMap<String, String>,
     /// How many messages are pinned in each channel that was opened.
     pinned: HashMap<String, i64>,
     /// The channel whose pinned messages were asked for last, with them.
@@ -993,6 +1024,7 @@ impl State {
                     for user in users.iter() {
                         if user.id == self.me.id {
                             self.know_me(user);
+                            about.extend(self.open.keys().cloned());
                         }
                         self.users.insert(user.id.clone(), user.clone());
                         // They may have a new picture.
@@ -1021,6 +1053,7 @@ impl State {
                 }
                 ChangeSet::Me(user) => {
                     self.know_me(&user);
+                    about.extend(self.open.keys().cloned());
                     if !self.keys_known {
                         self.know_keys(self.keys.clone());
                     }
@@ -1785,6 +1818,7 @@ impl State {
         };
         // Only the user's whole profile says what mentions them.
         if !user.notify_props.is_empty() {
+            self.notify_props = user.notify_props.clone();
             self.know_keys(MentionKeys {
                 groups: self.keys.groups.clone(),
                 ..MentionKeys::from_props(&user.username, &user.first_name, &user.notify_props)
@@ -1997,7 +2031,25 @@ impl State {
             // the server decide who is in a channel that follows them.
             can_remove: people && !default && !channel.group_constrained,
             can_archive: shared && !default && may(&format!("delete_{kind}_channel")),
+            notify: self.notify(member.as_deref()),
         })
+    }
+
+    /// What a channel notifies the user's phones about, with Mattermost's
+    /// defaults.
+    fn notify(&self, member: Option<&ChannelMember>) -> ChannelNotify {
+        let prop = |name: &str| member.and_then(|member| member.notify_props.get(name));
+        let usual = |name: &str| Level::parse(self.notify_props.get(name));
+        let on = |name: &str| prop(name).is_some_and(|value| value == "on");
+        ChannelNotify {
+            level: Level::parse(prop("push")).map(notify_level),
+            usual: usual("push").map_or(NotifyLevel::Mentions, notify_level),
+            replies: Level::parse(prop("push_threads"))
+                .or_else(|| usual("push_threads"))
+                .is_none_or(|level| level == Level::All),
+            ignore_everyone: on("ignore_channel_mentions"),
+            follow_threads: on("channel_auto_follow_threads"),
+        }
     }
 
     fn channel_row(&mut self, channel: &SidebarChannel) -> ChannelRow {
@@ -2406,6 +2458,14 @@ fn first_name(user: &User) -> String {
     match user.first_name.trim() {
         "" => display_name(user),
         first => first.to_owned(),
+    }
+}
+
+fn notify_level(level: Level) -> NotifyLevel {
+    match level {
+        Level::All => NotifyLevel::All,
+        Level::Mention => NotifyLevel::Mentions,
+        Level::None => NotifyLevel::Nothing,
     }
 }
 

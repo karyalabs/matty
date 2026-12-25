@@ -356,6 +356,13 @@ void main() {
     await tester.tap(find.byTooltip('Channel details'));
     await tester.pumpAndSettle();
     await check();
+    await tester.scrollUntilVisible(
+      find.text('Members'),
+      100,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    await check();
     await tester.tap(find.text('Members'));
     await waitFor(tester, () => find.byType(MembersScreen).evaluate().isNotEmpty);
     await tester.pumpAndSettle();

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use flutter_rust_bridge::frb;
 use matty_sync::{Command, ImageSize, Listing, Request};
 
-use super::rows::{ChannelRow, CoreEvent, EmojiChoice, LinkStep};
+use super::rows::{ChannelRow, CoreEvent, EmojiChoice, LinkStep, NotifyChange};
 use crate::frb_generated::StreamSink;
 use crate::session::{self, session};
 
@@ -37,6 +37,11 @@ pub fn typing(channel_id: String, root_id: String) {
 /// mentions the user.
 pub fn mute_channel(channel_id: String, mute: bool) {
     session().mute_channel(channel_id, mute);
+}
+
+/// Changes what a channel notifies the user's phones about.
+pub fn change_channel_notify(channel_id: String, change: NotifyChange) {
+    session().change_channel_notify(channel_id, change);
 }
 
 /// Puts a channel in the user's Favorites, or takes it out.

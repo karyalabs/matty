@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'channel_notify.dart';
 import 'conversation.dart';
 import 'core.dart';
 import 'form.dart';
@@ -375,19 +376,28 @@ class const ChannelDetails(final ChannelRow channel, {super.key}) extends Statel
               ),
             ),
           const Divider(),
-          _Setting(
+          Setting(
             title: 'Favorite',
             about: 'Shown in Favorites on Home.',
             icon: LucideIcons.star,
             value: row.favorite,
             onChanged: (on) => rust.favoriteChannel(channelId: row.id, favorite: on),
           ),
-          _Setting(
+          Setting(
             title: 'Mute',
             about: 'Only mentions show as unread.',
             icon: LucideIcons.bellOff,
             value: row.muted,
             onChanged: (on) => rust.muteChannel(channelId: row.id, mute: on),
+          ),
+          _More(
+            icon: LucideIcons.bell,
+            title: 'Notifications',
+            about: switch (about?.notify) {
+              final notify? when !row.muted => notifyName(notify.level ?? notify.usual),
+              _ => notifyName(row.muted ? .nothing : .mentions),
+            },
+            onTap: () => openChannelNotify(context, row),
           ),
           _More(
             icon: LucideIcons.pin,
@@ -433,6 +443,7 @@ class const _More({
   required final IconData icon,
   required final String title,
   required final VoidCallback onTap,
+  final String? about,
   final int count = 0,
   final bool danger = false,
 }) extends StatelessWidget {
@@ -442,10 +453,12 @@ class const _More({
     final text = TextTheme.of(context);
     final color = danger ? colors.error : null;
     return ListTile(
-      minTileHeight: 52,
+      // As tall as a setting, which has two lines too.
+      minTileHeight: about == null ? 52 : 72,
       iconColor: color,
       leading: Icon(icon, size: 20),
       title: Text(title, style: text.bodyLarge!.copyWith(color: color)),
+      subtitle: about == null ? null : Text(about!),
       trailing: danger
           ? null
           : Row(
@@ -460,67 +473,6 @@ class const _More({
       onTap: onTap,
     );
   }
-}
-
-/// A setting of a channel that is on or off. It changes at the touch, and back
-/// when the server does not take it or does not answer.
-class const _Setting({
-  required final String title,
-  required final String about,
-  required final IconData icon,
-  required final bool value,
-  required final ValueChanged<bool> onChanged,
-}) extends StatefulWidget {
-  @override
-  State<_Setting> createState() => _SettingState();
-}
-
-class _SettingState extends State<_Setting> {
-  bool? _asked;
-  Timer? _unanswered;
-  late final StreamSubscription<String> _failures;
-
-  @override
-  void initState() {
-    super.initState();
-    _failures = Core.read(context).failures.stream.listen((_) => _goBack());
-  }
-
-  @override
-  void didUpdateWidget(_Setting old) {
-    super.didUpdateWidget(old);
-    if (widget.value == _asked) _settle();
-  }
-
-  @override
-  void dispose() {
-    _unanswered?.cancel();
-    _failures.cancel();
-    super.dispose();
-  }
-
-  void _settle() {
-    _unanswered?.cancel();
-    _asked = null;
-  }
-
-  void _goBack() => setState(_settle);
-
-  void _change(bool value) {
-    widget.onChanged(value);
-    _unanswered?.cancel();
-    _unanswered = Timer(const Duration(seconds: 10), _goBack);
-    setState(() => _asked = value);
-  }
-
-  @override
-  Widget build(BuildContext context) => SwitchListTile.adaptive(
-    value: _asked ?? widget.value,
-    onChanged: _change,
-    secondary: Icon(widget.icon, size: 20),
-    title: Text(widget.title),
-    subtitle: Text(widget.about),
-  );
 }
 
 /// Changes a channel's name, what it is for and its header.

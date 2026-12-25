@@ -31,6 +31,15 @@ Future<void> muteChannel({required String channelId, required bool mute}) =>
       mute: mute,
     );
 
+/// Changes what a channel notifies the user's phones about.
+Future<void> changeChannelNotify({
+  required String channelId,
+  required NotifyChange change,
+}) => RustLib.instance.api.crateApiActionsChangeChannelNotify(
+  channelId: channelId,
+  change: change,
+);
+
 /// Puts a channel in the user's Favorites, or takes it out.
 Future<void> favoriteChannel({
   required String channelId,

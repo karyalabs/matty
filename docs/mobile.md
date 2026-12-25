@@ -178,7 +178,7 @@ Rules:
 | --- | --- |
 | Signing in with a password, a code, the server's own page or a token; staying signed in; more than one server, with what is unread on each; signing out | Choosing AD/LDAP next to email. HTTPS on Android: `rustls-platform-verifier` needs its Android setup first |
 | The user's status, availability, picture, name and job title; light or dark | Changing the password |
-| Teams, sections, channels, direct messages, with unread and mention counts; opening on the team used last; favorites and muting | Other notification settings of a channel |
+| Teams, sections, channels, direct messages, with unread and mention counts; opening on the team used last; favorites, muting and what a channel notifies the phone about | Words that notify in one channel |
 | Browsing, joining, creating, renaming, archiving and leaving channels, their purpose, header and pinned messages; who is in one, adding and removing people; only what the user's roles allow | Unarchiving, making a channel private or public, channel admins; hiding reactions and new channels from those who may not add them (the server refuses it) |
 | Direct messages' last message and who is online, starting a new one | Last messages the phone has never loaded |
 | Messages as formatted blocks, the "New messages" line, older messages; who is typing | |
@@ -205,8 +205,7 @@ status and name (`a_real_server` in `src/tests/signing_in.rs`).
   unread and grouping rules (`crates/matty-app/src/live.rs`). They should move
   to one GPUI-free crate that both apps use.
 - **Notifications.** Mattermost's hosted push service only serves the official
-  apps. Matty needs its own `mattermost-push-proxy` with Apple and Google
-  credentials, and each server's admin has to point `PushNotificationServer`
-  at it.
+  apps, so a server needs [Matty's plugin](notifications.md), which is still to
+  be written.
 - **The GPUI phone layout** (`scripts/ios-sim`, `packaging/ios`) goes away once
   this app replaces it.

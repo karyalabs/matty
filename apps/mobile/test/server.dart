@@ -214,7 +214,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     'msg_count': 1 << 20,
     'msg_count_root': 1 << 20,
     'last_viewed_at': DateTime.now().millisecondsSinceEpoch,
-    'notify_props': _notify(channel),
+    'notify_props': notify(channel),
   };
 
   final _favorites = <String>{};
@@ -239,10 +239,9 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       },
   ];
 
-  Map<String, Object?> _notify(String channel) => {
-    'mark_unread': _muted.contains(channel) ? 'mention' : 'all',
-  };
-  final _muted = <String>{};
+  /// Ada's notification settings for a channel.
+  Map<String, Object?> notify(String channel) => _notify[channel] ??= {'mark_unread': 'all'};
+  final _notify = <String, Map<String, Object?>>{};
 
   /// Whether Ada is in a second team, Lab.
   bool hasLab = false;
@@ -601,8 +600,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
         },
       ),
       ('PUT', ['channels', final id, 'members', 'ada' || 'me', 'notify_props']) => () {
-        final muted = (body! as Map<String, Object?>)['mark_unread'] == 'mention';
-        muted ? _muted.add(id) : _muted.remove(id);
+        notify(id).addAll(body! as Map<String, Object?>);
         return (200, done);
       }(),
       ('GET', ['users', 'me', 'teams', 'team', 'channels']) => (
@@ -619,7 +617,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
               'msg_count': id == 'design' ? 0 : 1 << 20,
               'msg_count_root': id == 'design' ? 0 : 1 << 20,
               'last_viewed_at': id == 'design' ? 1 : DateTime.now().millisecondsSinceEpoch,
-              'notify_props': _notify(id),
+              'notify_props': notify(id),
             },
         ],
       ),
