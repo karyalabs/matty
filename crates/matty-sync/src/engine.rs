@@ -20,6 +20,7 @@ use rusqlite::Connection as Db;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::catch_up::CatchUps;
 use crate::change::{
     ChangeSet, CommandError, Connection, DownloadState, ImageSize, POSTS_WINDOW, Picture,
     UploadState,
@@ -37,8 +38,6 @@ use matty_store::outbox::{self as queue, Outgoing};
 
 /// Followed threads in a team's Threads list snapshot.
 const THREAD_LIST: usize = 200;
-/// A `since` response bigger than this reloads the channel instead (#37).
-const MAX_SINCE_BYTES: usize = 2 * 1024 * 1024;
 
 /// Most messages applied in one transaction, so a flood still publishes.
 const BATCH: usize = 512;
@@ -205,8 +204,8 @@ pub enum Command {
         /// True to follow, false to stop.
         follow: bool,
     },
-    /// Catch up with the server now, as after a reconnect: memberships,
-    /// each cached channel since its cursor, and thread lists.
+    /// Catch up with the server now, as after a reconnect: memberships, the
+    /// channels on screen or with new posts, and thread lists.
     Resync,
     /// Reconnects the socket at once, skipping the backoff wait: the
     /// offline banner's Retry now (#162).
@@ -692,6 +691,9 @@ pub(crate) struct Dirty {
     pub(crate) saved: bool,
     /// The cache lost track of the server and must catch up (#37).
     pub(crate) resync: bool,
+    /// Channels to catch up now, if they missed events: about to be read,
+    /// or busy.
+    pub(crate) catch_up: BTreeSet<String>,
     /// Change sets that carry their own data.
     pub(crate) direct: Vec<ChangeSet>,
     /// Changes to the scheduled messages (#220).
@@ -772,6 +774,8 @@ struct Session {
     /// A resync is running; another request waits for it.
     resyncing: bool,
     resync_again: bool,
+    /// The channels that have what the last gap in the events held.
+    catch_ups: CatchUps,
     /// The cache held posts from an earlier run. Nothing reports what
     /// changed in them while Matty was closed (a delete leaves no trace in
     /// the latest page), so the first load ends with a catch-up.
@@ -817,6 +821,9 @@ pub(crate) struct Engine {
     /// A channel peeked at ([`Command::Peek`]) whose posts are still on
     /// their way.
     peeking: Option<String>,
+    /// The last channel a peek answered from the cache; it shows again once
+    /// it has what it missed.
+    peeked: Option<String>,
     session: Option<Session>,
     /// The web demo's sample workspace: there is no server, so sends,
     /// reactions, saves and acknowledgements stay on this page and read as
@@ -908,6 +915,7 @@ impl Engine {
             sent_channels: BTreeMap::new(),
             early_stats: BTreeMap::new(),
             peeking: None,
+            peeked: None,
             session: None,
             demo: false,
             previews: false,
@@ -1109,6 +1117,7 @@ impl Engine {
                         online: true,
                         resyncing: false,
                         resync_again: false,
+                        catch_ups: CatchUps::default(),
                         catch_up_cache: tx.query_row(
                             "SELECT EXISTS (SELECT 1 FROM posts)",
                             [],
@@ -1121,6 +1130,7 @@ impl Engine {
                     publish_drafts(&tx, dirty)?;
                 }
                 Command::Prefetch { channel_id } => {
+                    dirty.catch_up.insert(channel_id.clone());
                     if let Some(session) = &mut self.session {
                         if session.user_id.is_empty() {
                             session.prefetch = Some(channel_id);
@@ -1153,6 +1163,8 @@ impl Engine {
                         }
                     } else {
                         self.peeking = None;
+                        self.peeked = Some(channel_id.clone());
+                        dirty.catch_up.insert(channel_id.clone());
                         dirty.direct.push(ChangeSet::Peeked {
                             channel_id,
                             posts: Arc::from(posts),
@@ -1235,6 +1247,7 @@ impl Engine {
                     let bookmarks = self.capabilities.as_ref().map(|c| c.channel_bookmarks);
                     bookmarks::opened(&tx, &channel_id, bookmarks, dirty)?;
                     to_fetch.push(channel_id.clone());
+                    dirty.catch_up.insert(channel_id.clone());
                     // One the sidebar never had, such as an archived
                     // channel opened from Browse (#965): its header and
                     // the user's rights come from the server.
@@ -1282,6 +1295,9 @@ impl Engine {
                 Command::OpenThread { root_id } => {
                     self.open_threads.insert(root_id.clone());
                     self.thread_pages.remove(&root_id);
+                    if let Some(root) = posts::post(&tx, &root_id)? {
+                        dirty.catch_up.insert(root.channel_id);
+                    }
                     dirty.threads.insert(root_id.clone());
                     threads_to_fetch.push((root_id, None));
                 }
@@ -1368,7 +1384,12 @@ impl Engine {
                 Command::Event(event) => {
                     events::apply(&tx, *event, self.me.as_deref(), dirty, &mut fetches)?;
                 }
-                Command::Resync => dirty.resync = true,
+                Command::Resync => {
+                    if let Some(session) = &mut self.session {
+                        session.catch_ups.missed();
+                    }
+                    dirty.resync = true;
+                }
                 Command::Reconnect => {
                     if let Some(session) = &mut self.session {
                         session.socket.reconnect_now();
@@ -2952,11 +2973,13 @@ impl Engine {
         if !session.fetched.insert(channel_id.to_owned()) {
             return;
         }
+        first_page(self.store.conn(), &mut session.catch_ups, channel_id);
         matty_api::rt::spawn(load::open_channel(
             session.client.clone(),
             session.user_id.clone(),
             channel_id.to_owned(),
             session.collapsed_threads,
+            session.catch_ups.gap,
             self.loaded.clone(),
         ));
         if self
@@ -2983,6 +3006,7 @@ impl Engine {
         if session.user_id.is_empty() || !session.fetched.insert(channel_id.to_owned()) {
             return;
         }
+        first_page(self.store.conn(), &mut session.catch_ups, channel_id);
         matty_api::rt::spawn(load::channel_stats(
             session.client.clone(),
             channel_id.to_owned(),
@@ -2993,6 +3017,7 @@ impl Engine {
             session.user_id.clone(),
             channel_id.to_owned(),
             session.collapsed_threads,
+            session.catch_ups.gap,
             self.loaded.clone(),
         ));
     }
@@ -3029,7 +3054,6 @@ impl Engine {
             return Ok(());
         }
         let mut fetches = Vec::new();
-        let caught_up = self.caught_up(dirty);
         // A fetched muted post that changed is the store's to tell now.
         for event in &events {
             if let WsEvent::PostEdited(post) | WsEvent::PostDeleted(post) = event {
@@ -3040,10 +3064,13 @@ impl Engine {
         }
         let tx = self.store.write()?;
         for event in events {
-            if caught_up && let WsEvent::PostEdited(post) | WsEvent::PostDeleted(post) = &event {
-                posts::note_seen(&tx, post)?;
-            } else if caught_up && let WsEvent::Posted(posted) = &event {
-                posts::note_seen(&tx, &posted.post)?;
+            let post = match &event {
+                WsEvent::PostEdited(post) | WsEvent::PostDeleted(post) => Some(&**post),
+                WsEvent::Posted(posted) => Some(&posted.post),
+                _ => None,
+            };
+            if let Some(post) = post {
+                note_event(&tx, post, self.session.as_mut(), dirty)?;
             }
             events::apply(&tx, event, self.me.as_deref(), dirty, &mut fetches)?;
         }
@@ -3066,15 +3093,24 @@ impl Engine {
         Ok(false)
     }
 
-    /// Whether nothing was missed that a catch-up still has to bring, so a
-    /// live event is all that changed since the last one. Until then a
-    /// channel's `since` cursor waits: moved by an event, the catch-up
-    /// would start after what was missed.
-    fn caught_up(&self, dirty: &Dirty) -> bool {
-        !dirty.resync
-            && self.session.as_ref().is_none_or(|session| {
-                !session.catch_up_cache && !session.resyncing && !session.resync_again
-            })
+    /// Catches up a channel that missed events, unless a resync is about to:
+    /// the one after the first load, or after the socket comes back.
+    fn catch_up_channel(&mut self, channel_id: &str) -> Result<(), StoreError> {
+        let Some(session) = &mut self.session else {
+            return Ok(());
+        };
+        if session.user_id.is_empty() || session.catch_up_cache || !session.online {
+            return Ok(());
+        }
+        let since = since(self.store.conn(), &posts::channel_since_key(channel_id))?;
+        if since.is_some() && session.catch_ups.ask(channel_id) {
+            let (client, results) = (session.client.clone(), self.loaded.clone());
+            let (channel_id, gap) = (channel_id.to_owned(), session.catch_ups.gap);
+            matty_api::rt::spawn(async move {
+                let _ = results.send(load::catch_up(client, channel_id, since, 0, gap).await);
+            });
+        }
+        Ok(())
     }
 
     /// Starts a catch-up, or queues one behind the running one. Needs the
@@ -3091,69 +3127,85 @@ impl Engine {
     }
 
     fn start_resync(&mut self, with_teams: bool) {
+        if let Err(error) = self.plan_resync(with_teams) {
+            tracing::error!(%error, "could not plan a resync");
+        }
+    }
+
+    fn plan_resync(&mut self, with_teams: bool) -> Result<(), StoreError> {
+        let on_screen = self.on_screen()?;
         let Some(session) = &mut self.session else {
-            return;
+            return Ok(());
         };
         if session.user_id.is_empty() {
-            return;
+            return Ok(());
         }
         if session.resyncing {
             session.resync_again = true;
-            return;
+            // The running one may be waiting on a connection that is gone.
+            for channel_id in on_screen {
+                self.catch_up_channel(&channel_id)?;
+            }
+            return Ok(());
         }
         let conn = self.store.conn();
-        let plan = (|| -> Result<load::ResyncPlan, StoreError> {
-            let all_teams = cached_team_ids(conn)?;
-            let newest = if with_teams {
+        let teams = cached_team_ids(conn)?;
+        let threads = if session.collapsed_threads {
+            teams
+                .iter()
+                .map(|team_id| {
+                    let since = since(conn, &posts::threads_since_key(team_id))?;
+                    Ok((team_id.clone(), since))
+                })
+                .collect::<Result<_, StoreError>>()?
+        } else {
+            Vec::new()
+        };
+        let mut behind = posts::channel_cursors(conn)?;
+        behind.retain(|(channel_id, _)| {
+            !on_screen.contains(channel_id) && !session.catch_ups.caught_up(channel_id)
+        });
+        let mut open = Vec::new();
+        for channel_id in on_screen {
+            let since = since(conn, &posts::channel_since_key(&channel_id))?;
+            // An open channel whose first page never came gets one.
+            if (since.is_some() || self.open_channels.contains(&channel_id))
+                && session.catch_ups.ask(&channel_id)
+            {
+                open.push((channel_id, since));
+            }
+        }
+        let plan = load::ResyncPlan {
+            user_id: session.user_id.clone(),
+            newest: if with_teams {
                 HashMap::new()
             } else {
                 newest_posts(conn)?
-            };
-            // Open channels first, then the rest by their newest post.
-            let mut channels: Vec<String> = self.open_channels.iter().cloned().collect();
-            for channel_id in posts::cached_channels(conn)? {
-                if !self.open_channels.contains(&channel_id) {
-                    channels.push(channel_id);
-                }
-            }
-            let since = |key: String| -> Result<Option<i64>, StoreError> {
-                Ok(posts::cursor(conn, &key)?.and_then(|value| value.parse().ok()))
-            };
-            let channels = channels
-                .into_iter()
-                .map(|channel_id| {
-                    let cursor = since(posts::channel_since_key(&channel_id))?;
-                    Ok((channel_id, cursor))
-                })
-                .collect::<Result<_, StoreError>>()?;
-            let threads = if session.collapsed_threads {
-                all_teams
-                    .iter()
-                    .map(|team_id| Ok((team_id.clone(), since(posts::threads_since_key(team_id))?)))
-                    .collect::<Result<_, StoreError>>()?
-            } else {
-                Vec::new()
-            };
-            Ok(load::ResyncPlan {
-                user_id: session.user_id.clone(),
-                teams: if with_teams { all_teams } else { Vec::new() },
-                newest,
-                channels,
-                threads,
-                max_response_bytes: MAX_SINCE_BYTES,
-            })
-        })();
-        match plan {
-            Ok(plan) => {
-                session.resyncing = true;
-                matty_api::rt::spawn(load::resync(
-                    session.client.clone(),
-                    plan,
-                    self.loaded.clone(),
-                ));
-            }
-            Err(error) => tracing::error!(%error, "could not plan a resync"),
+            },
+            teams: if with_teams { teams } else { Vec::new() },
+            open,
+            behind,
+            gap: session.catch_ups.gap,
+            threads,
+        };
+        session.resyncing = true;
+        matty_api::rt::spawn(load::resync(
+            session.client.clone(),
+            plan,
+            self.loaded.clone(),
+        ));
+        Ok(())
+    }
+
+    /// The channels whose posts show: the open ones, and those of open
+    /// threads, whose channel may not be.
+    fn on_screen(&self) -> Result<BTreeSet<String>, StoreError> {
+        let mut channels = self.open_channels.clone();
+        for root_id in &self.open_threads {
+            let root = posts::post(self.store.conn(), root_id)?;
+            channels.extend(root.map(|root| root.channel_id));
         }
+        Ok(channels)
     }
 
     /// Runs a fetch an event asked for, when connected. Without a session
@@ -3607,6 +3659,7 @@ impl Engine {
             Loaded::Posts {
                 channel_id,
                 posts: list,
+                gap,
             } => {
                 self.channel_loaded(&channel_id, dirty);
                 // Posts stored before this page that do not reach it, such
@@ -3624,9 +3677,12 @@ impl Engine {
                 // The first page of a channel the cache never held is where
                 // its catch-ups start.
                 let conn = self.store.conn();
-                if posts::cursor(conn, &posts::channel_since_key(&channel_id))?.is_none() {
+                if since(conn, &posts::channel_since_key(&channel_id))?.is_none() {
                     for post in &fetched {
                         posts::note_seen(conn, post)?;
+                    }
+                    if let Some(session) = &mut self.session {
+                        session.catch_ups.answered(&channel_id, gap);
                     }
                 }
                 // A prefetched channel (Command::Prefetch) is not open yet:
@@ -3914,11 +3970,21 @@ impl Engine {
                     {
                         session.client = session.client.with_connection_id(connection_id.as_str());
                     }
+                    // When the server cannot resume, a socket that is up
+                    // says `Connected` again, with a new id. Nothing came
+                    // between, except in a browser, which signs in only
+                    // after it opened.
+                    let mut missed = false;
                     if let Some(session) = &mut self.session
                         && (online || session.was_connected)
                         && !matches!(state, ConnectionState::Connecting)
                     {
+                        let up = session.online && session.was_connected;
+                        missed = online && (!up || cfg!(target_family = "wasm"));
                         session.online = online;
+                    }
+                    if missed && let Some(session) = &mut self.session {
+                        session.catch_ups.missed();
                     }
                     if !online {
                         // Faults on either side of a restart don't add up.
@@ -3930,9 +3996,7 @@ impl Engine {
                     if online && let Some(session) = &mut self.session {
                         // Even a resumed stream can miss channel events, so
                         // every reconnect catches up (WsSignal docs).
-                        if session.was_connected {
-                            dirty.resync = true;
-                        }
+                        dirty.resync |= missed && session.was_connected;
                         session.was_connected = true;
                         // The server answers now, so an account that did
                         // not load does not wait out its pause, nor a try
@@ -3951,12 +4015,21 @@ impl Engine {
                         self.send_held_deletes(dirty)?;
                     }
                 }
-                WsSignal::Gap { .. } | WsSignal::ResyncRequired => dirty.resync = true,
+                WsSignal::Gap { .. } => {
+                    if let Some(session) = &mut self.session {
+                        session.catch_ups.missed();
+                    }
+                    dirty.resync = true;
+                }
+                // The `Connected` next to it catches up.
+                WsSignal::ResyncRequired => {}
                 WsSignal::Event(raw) => self.apply_events(vec![WsEvent::decode(&raw)], dirty)?,
             },
             Loaded::Since {
                 channel_id,
                 posts: list,
+                newest,
+                gap,
             } => {
                 self.channel_loaded(&channel_id, dirty);
                 let tx = self.store.write()?;
@@ -3977,7 +4050,18 @@ impl Engine {
                         }
                     }
                 }
+                if newest > 0 {
+                    // The channel's time can be past its newest post's, and
+                    // every resync would ask again.
+                    posts::advance_since(&tx, &posts::channel_since_key(&channel_id), newest)?;
+                }
                 tx.commit()?;
+                if let Some(session) = &mut self.session {
+                    session.catch_ups.answered(&channel_id, gap);
+                }
+                if self.peeked.as_ref() == Some(&channel_id) {
+                    self.peeking = self.peeked.take();
+                }
                 // A thread an unsent reply answers may be among the deleted.
                 dirty.outbox.insert(channel_id.clone());
                 dirty.channels.insert(channel_id);
@@ -3994,8 +4078,15 @@ impl Engine {
             Loaded::Reset {
                 channel_id,
                 posts: list,
+                newest,
+                gap,
             } => {
                 self.channel_loaded(&channel_id, dirty);
+                let caught_up = |s: &Session| s.catch_ups.caught_up(&channel_id);
+                if self.session.as_ref().is_some_and(caught_up) {
+                    // It did meanwhile, as it opened.
+                    return Ok(());
+                }
                 let tx = self.store.write()?;
                 posts::clear_channel(&tx, &channel_id)?;
                 let fresh: Vec<_> = list.posts.into_values().collect();
@@ -4003,7 +4094,15 @@ impl Engine {
                 for post in &fresh {
                     posts::note_seen(&tx, post)?;
                 }
+                if newest > 0 {
+                    posts::advance_since(&tx, &posts::channel_since_key(&channel_id), newest)?;
+                }
                 tx.commit()?;
+                if let Some(session) = &mut self.session
+                    && session.catch_ups.replaced(&channel_id, gap)
+                {
+                    dirty.catch_up.insert(channel_id.clone());
+                }
                 dirty.channels.insert(channel_id);
                 dirty.threads.extend(self.open_threads.iter().cloned());
             }
@@ -4263,6 +4362,7 @@ impl Engine {
             Loaded::PostsFailed { channel_id, error } => {
                 if let Some(session) = &mut self.session {
                     session.fetched.remove(&channel_id);
+                    session.catch_ups.failed(&channel_id);
                 }
                 self.failed_channels.insert(channel_id.clone());
                 dirty.connection(Connection::ChannelFailed { channel_id, error });
@@ -4283,6 +4383,11 @@ impl Engine {
         }
         if dirty.preferences {
             self.preferences_changed(&mut dirty);
+        }
+        for channel_id in std::mem::take(&mut dirty.catch_up) {
+            if let Err(error) = self.catch_up_channel(&channel_id) {
+                tracing::error!(%error, "could not catch a channel up");
+            }
         }
         if dirty.resync {
             self.resync();
@@ -4789,6 +4894,7 @@ impl Engine {
         let Some((client, _)) = self.signed_in() else {
             return;
         };
+        let gap = self.session.as_ref().map_or(0, |s| s.catch_ups.gap);
         for channel_id in self.open_channels.iter().cloned() {
             let client = client.clone();
             let results = self.loaded.clone();
@@ -4798,7 +4904,11 @@ impl Engine {
                     .await
                 {
                     Ok(posts) => {
-                        let _ = results.send(Loaded::Posts { channel_id, posts });
+                        let _ = results.send(Loaded::Posts {
+                            channel_id,
+                            posts,
+                            gap,
+                        });
                     }
                     Err(error) => tracing::debug!(%error, "could not read the replies"),
                 }
@@ -5176,6 +5286,45 @@ pub(crate) fn cached_team_ids(conn: &Db) -> Result<Vec<String>, StoreError> {
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(ids)
+}
+
+/// A `since` cursor's time.
+fn since(conn: &Db, key: &str) -> Result<Option<i64>, StoreError> {
+    Ok(posts::cursor(conn, key)?.and_then(|value| value.parse().ok()))
+}
+
+/// A channel the cache never held starts with its first page, which is about
+/// to be fetched: nothing older is missing.
+fn first_page(conn: &Db, catch_ups: &mut CatchUps, channel_id: &str) {
+    if matches!(since(conn, &posts::channel_since_key(channel_id)), Ok(None)) {
+        catch_ups.ask(channel_id);
+    }
+}
+
+/// Moves a channel's cursor to a live event about `post`, if the channel has
+/// all that came before it. Until then the cursor waits: past the event, the
+/// catch-up would not find what was missed.
+fn note_event(
+    conn: &Db,
+    post: &Post,
+    session: Option<&mut Session>,
+    dirty: &mut Dirty,
+) -> Result<(), StoreError> {
+    if let Some(session) = session
+        && !session.catch_ups.caught_up(&post.channel_id)
+    {
+        if since(conn, &posts::channel_since_key(&post.channel_id))?.is_some() {
+            let spread = session.user_id.bytes().map(usize::from).sum();
+            if session.catch_ups.event(&post.channel_id, spread) {
+                dirty.catch_up.insert(post.channel_id.clone());
+            }
+            return Ok(());
+        }
+        // The first the cache has of it.
+        let gap = session.catch_ups.gap;
+        session.catch_ups.answered(&post.channel_id, gap);
+    }
+    posts::note_seen(conn, post)
 }
 
 fn newest_posts(conn: &Db) -> Result<HashMap<String, i64>, StoreError> {

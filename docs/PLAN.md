@@ -609,13 +609,16 @@ the database.
   `hello` that follows carries a different `connection_id`, the server could
   not replay (reliable WebSockets off, buffer expired, or server restarted),
   and a full REST resync is mandatory: `users/{uid}/teams/{tid}/channels/members`
-  for unreads, `posts?since=` for channels with cached posts (newest visible
-  first), and `threads?since=` under CRT. `since` always uses the last server
-  timestamp seen, never the local clock. A `since` response includes deleted
-  posts (`delete_at` set), which are applied as deletes. `posts?since=` is not
-  paged, so when the gap is long (default: over 6 hours) or the response
-  passes a size cap, Matty drops that channel's cached posts and reloads the
-  latest page instead of replaying everything.
+  for unreads, `posts?since=` for the channels on screen and for the 50 newest
+  others with a post Matty has not seen, and `threads?since=` under CRT. The
+  other cached channels catch up when they open: a channel's stored `since`
+  stands still from the gap until then, across restarts. `since` always uses
+  the last server timestamp seen, never the local clock. A `since` response
+  includes deleted posts (`delete_at` set), which are applied as deletes.
+  `posts?since=` is not paged and stops at 1000 posts without saying so, so when the gap is long
+  (over 6 hours, off screen) or the response passes a size cap, Matty drops
+  that channel's cached posts and reloads the latest page instead of replaying
+  everything.
 - Send `{"action":"ping"}` about every 30s as the webapp does, answer
   server pings, and run a client-side liveness timeout so a silently
   dead socket is noticed within ~30s.

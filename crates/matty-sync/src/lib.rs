@@ -13,6 +13,7 @@
 mod apps;
 mod bookmarks;
 mod bridge;
+mod catch_up;
 mod change;
 mod commands;
 mod download;
