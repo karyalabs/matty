@@ -1434,6 +1434,41 @@ impl State {
                     }
                     home = true;
                 }
+                ChangeSet::PostChanged(post) => {
+                    if let Some(posts) = patched(&self.mentions, &post) {
+                        self.mentions = posts.into();
+                        activity = true;
+                    }
+                    if let Some(posts) = patched(&self.found.posts, &post) {
+                        self.found.posts = posts;
+                        found = true;
+                    }
+                    if let Some(listed) = &mut self.saved_posts
+                        && let Some(posts) = patched(listed, &post)
+                    {
+                        *listed = posts.into();
+                        saved_list = true;
+                    }
+                    if let Some((_, listed)) = &mut self.pinned_posts
+                        && let Some(mut posts) = patched(listed, &post)
+                    {
+                        posts.retain(|post| post.is_pinned);
+                        *listed = posts.into();
+                        pinned_list = true;
+                    }
+                    if let Some(preview) = self.previews.get_mut(&post.channel_id)
+                        && preview.id == post.id
+                    {
+                        if post.delete_at == 0 {
+                            *preview = (*post).clone();
+                        } else {
+                            self.previews.remove(&post.channel_id);
+                            // Brings the one before it.
+                            self.sync.send(Command::ShowCache);
+                        }
+                        home = true;
+                    }
+                }
                 ChangeSet::Draft {
                     channel_id,
                     root_id,
@@ -3198,6 +3233,19 @@ fn file_kind(name: &str) -> FileKind {
 }
 
 /// What Mattermost calls it.
+/// `posts` with `changed` in place of the message it edits, or without it once
+/// deleted. Nothing when they don't have it.
+fn patched(posts: &[Post], changed: &Post) -> Option<Vec<Post>> {
+    let at = posts.iter().position(|post| post.id == changed.id)?;
+    let mut posts = posts.to_vec();
+    if changed.delete_at == 0 {
+        posts[at] = changed.clone();
+    } else {
+        posts.remove(at);
+    }
+    Some(posts)
+}
+
 fn level_name(level: NotifyLevel) -> &'static str {
     match level {
         NotifyLevel::All => "all",

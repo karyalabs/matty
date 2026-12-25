@@ -206,3 +206,127 @@ fn the_count_of_pinned_messages_follows() {
         assert_eq!(about(quiet(&app)), Some(count));
     }
 }
+
+/// The texts in each list of messages in `events`, and under direct messages.
+fn listed(events: &[CoreEvent]) -> Vec<String> {
+    let texts = |list: &str, rows: &[ActivityRow]| {
+        let spans = rows.iter().flat_map(|row| &row.spans);
+        let texts: Vec<_> = spans.map(|span| span.text.as_str()).collect();
+        format!("{list}: {}", texts.join(" "))
+    };
+    let mut lists: Vec<String> = events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::Found { rows, .. } => Some(texts("found", rows)),
+            CoreEvent::Saved { rows } => Some(texts("saved", rows)),
+            CoreEvent::Pinned { rows, .. } => Some(texts("pinned", rows)),
+            CoreEvent::Home { messages, .. } => Some(format!("home: {}", messages[0].preview)),
+            _ => None,
+        })
+        .collect();
+    lists.sort();
+    lists
+}
+
+#[test]
+fn an_edit_or_a_delete_reaches_every_list() {
+    let app = App::open();
+    let mention = app.until(|event| match event {
+        CoreEvent::Activity { rows, .. } => {
+            let mut rows = rows.into_iter();
+            rows.find(|row| row.kind == ActivityKind::Mention)
+        }
+        _ => None,
+    });
+    let mention = mention.post_id;
+    quiet(&app);
+    let events = session().apply(ChangeSet::PostChanged(Arc::new(Post {
+        id: mention.clone(),
+        delete_at: 2,
+        ..Post::default()
+    })));
+    let left = events.iter().find_map(|event| match event {
+        CoreEvent::Activity { rows, .. } => Some(rows),
+        _ => None,
+    });
+    assert!(left.unwrap().iter().all(|row| row.post_id != mention));
+
+    let post = |message: &str| Post {
+        id: "p1".into(),
+        channel_id: "d1".into(),
+        message: message.into(),
+        is_pinned: true,
+        create_at: 1,
+        ..Post::default()
+    };
+    let posts: Arc<[Post]> = Arc::new([post("Old")]);
+    let list = |listing| ChangeSet::Listing {
+        listing,
+        posts: posts.clone(),
+    };
+    for change in [
+        ChangeSet::Sidebar {
+            team_id: session().team(),
+            sections: Arc::new([section(
+                "direct_messages",
+                "",
+                vec![channel("d1", "D", 1, 1)],
+            )]),
+        },
+        ChangeSet::Previews(posts.clone()),
+        ChangeSet::Saved(Arc::new(["p1".into()])),
+        list(Listing::Saved),
+        list(Listing::Pinned {
+            channel_id: "d1".into(),
+        }),
+        ChangeSet::Search {
+            terms: String::new(),
+            page: 0,
+            posts: posts.clone(),
+            more: false,
+            files: Arc::default(),
+            archived: Arc::default(),
+        },
+    ] {
+        session().apply(change);
+    }
+    let changed = |post| session().apply(ChangeSet::PostChanged(Arc::new(post)));
+    assert_eq!(
+        listed(&changed(post("New"))),
+        ["found: New", "home: New", "pinned: New", "saved: New"]
+    );
+    let deleted = Post {
+        delete_at: 2,
+        ..post("New")
+    };
+    assert_eq!(
+        listed(&changed(deleted)),
+        ["found: ", "home: ", "pinned: ", "saved: "]
+    );
+}
+
+/// Under the conversation it was in is then the message before it.
+#[test]
+fn the_message_before_a_deleted_one_is_previewed() {
+    let app = App::open();
+    let conversation = |ready: &dyn Fn(&ChannelRow) -> bool| {
+        app.until(|event| match event {
+            CoreEvent::Home { messages, .. } => messages.into_iter().find(|row| ready(row)),
+            _ => None,
+        })
+    };
+    let before = conversation(&|row| row.name == "Lena" && !row.preview.is_empty());
+    let send = |text: &str| {
+        actions::send_message(before.id.clone(), String::new(), text.into(), Vec::new());
+    };
+    actions::open_channel(before.id.clone());
+    send("Oops");
+    let sent = |posts: &[PostRow]| {
+        posts
+            .last()
+            .is_some_and(|p| p.source == "Oops" && !p.sending)
+    };
+    let post = app.posts(&before.id, sent).pop().unwrap();
+    actions::delete_message(post.id);
+    conversation(&|row| row.id == before.id && row.preview == before.preview);
+}
