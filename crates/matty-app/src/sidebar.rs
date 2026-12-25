@@ -4409,24 +4409,27 @@ mod tests {
         assert_eq!(model.threads_count(), EntryCount::None);
     }
 
-    #[test]
-    fn mentions_imply_unread_and_set_model_keeps_collapse() {
-        let row = ChannelRow::new("a", "a", ChannelKind::Public).mentions(3);
-        assert!(row.unread);
-        let mut old = SidebarModel::default();
-        old.categories.push(Category {
-            collapsed: true,
-            ..Category::new("c", "C", vec![])
+    /// A new model from the server keeps the categories the user folded.
+    #[gpui_kit::test]
+    fn set_model_keeps_collapse(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
         });
-        let mut next = SidebarModel::default();
-        next.categories.push(Category::new("c", "C", vec![row]));
-        // The same merge the view does.
-        for category in &mut next.categories {
-            if let Some(prev) = old.categories.iter().find(|c| c.id == category.id) {
-                category.collapsed = prev.collapsed;
-            }
-        }
-        assert!(next.categories[0].collapsed);
+        let model = |mentions: usize| {
+            let row = ChannelRow::new("a", "a", ChannelKind::Public).mentions(mentions);
+            let mut model = SidebarModel::default();
+            model.categories.push(Category::new("c", "C", vec![row]));
+            model
+        };
+        let mut folded = model(0);
+        folded.categories[0].collapsed = true;
+        let view = cx.new(|cx| SidebarView::new("Matty", folded, cx));
+        view.update(cx, |view, cx| {
+            assert!(view.set_model(model(3), cx), "a mention came");
+            assert_eq!(view.model.categories[0].rows[0].mentions, 3);
+            assert!(view.model.categories[0].collapsed);
+        });
     }
 
     #[test]

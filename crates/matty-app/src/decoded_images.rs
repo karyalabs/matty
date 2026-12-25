@@ -952,7 +952,7 @@ fn fit(buffer: RgbaImage, max_side: u32) -> RgbaImage {
 /// GPUI draws BGRA.
 fn bgra(mut buffer: RgbaImage) -> RgbaImage {
     for pixel in buffer.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
+        *pixel = [pixel[2], pixel[1], pixel[0], pixel[3]];
     }
     buffer
 }
@@ -986,7 +986,7 @@ mod tests {
 
     #[test]
     fn large_pictures_decode_scaled_down() {
-        let image = png(3000, 1500);
+        let image = png(1000, 500);
         let decoded = decode(&image, Fit::Tile.max_side()).unwrap();
         let size = decoded.size(0);
         assert_eq!((size.width.0, size.height.0), (768, 384));
@@ -1027,7 +1027,8 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_picture_zoomed_in_stays_up_until_a_sharper_one_lands(cx: &mut gpui_kit::TestAppContext) {
-        let image = png(4000, 2000);
+        // Wide and low: only its width counts here, and it decodes fast.
+        let image = png(4000, 40);
         let shown = source(&image, Fit::Full);
         let key = (image.id, Fit::Full);
         let wanted = || STORE.with(|store| store.borrow().entries[&key].wanted_side(1536));
@@ -1039,7 +1040,7 @@ mod tests {
         };
         assert_eq!(wanted(), 1536);
         cx.update(|cx| landed(key, decode(&image, 1536), 1536, cx));
-        let kept = kept_bytes();
+        let (kept, first) = (kept_bytes(), size().1);
 
         // Zoomed in a little, it at least doubles; far in, it stops.
         draw_at(&shown, 1700.);
@@ -1053,7 +1054,7 @@ mod tests {
         cx.update(|cx| landed(key, decode(&image, ZOOMED_MAX_SIDE), ZOOMED_MAX_SIDE, cx));
         let (width, bytes) = size();
         assert_eq!(width, 4000);
-        assert_eq!(kept_bytes(), kept - 1536 * 768 * 4 + bytes);
+        assert_eq!(kept_bytes(), kept - first + bytes);
         STORE.with(|store| {
             let store = store.borrow();
             let entry = &store.entries[&key];

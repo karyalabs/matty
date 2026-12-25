@@ -73,7 +73,7 @@ async fn a_failed_send_keeps_its_text_and_a_retry_sends_it() {
 async fn a_send_on_its_way_cannot_be_edited_or_discarded() {
     let server = server().await;
     on(&server, "POST", "posts")
-        .answer(created().set_delay(Duration::from_secs(2)))
+        .answer(created().set_delay(Duration::from_millis(700)))
         .await;
     let (sync, changes) = connected(&server).await;
     sync.send(send());

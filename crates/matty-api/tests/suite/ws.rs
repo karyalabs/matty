@@ -354,7 +354,9 @@ async fn a_refused_socket_is_checked_against_users_me() {
 #[tokio::test]
 async fn no_token_no_connection() {
     let client = Client::new("http://127.0.0.1:9").unwrap();
-    assert!(WsConnection::connect(&client).await.is_err());
+    // Refused for the missing token, not because nothing listens there.
+    let refused = WsConnection::connect(&client).await.unwrap_err();
+    assert!(matches!(refused, ApiError::InvalidUrl(_)), "{refused:?}");
 }
 
 #[tokio::test]

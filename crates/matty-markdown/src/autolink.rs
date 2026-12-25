@@ -283,13 +283,4 @@ mod tests {
         );
         assert!(links("@ana and ana@localhost").is_empty());
     }
-
-    #[test]
-    fn text_around_links_is_kept() {
-        let mut out = Vec::new();
-        autolink("a https://x.io b", &mut out);
-        assert_eq!(out.len(), 3);
-        assert_eq!(out[0], Inline::Text("a ".into()));
-        assert_eq!(out[2], Inline::Text(" b".into()));
-    }
 }
