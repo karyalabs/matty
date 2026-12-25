@@ -12,6 +12,8 @@ Fixed, Removed.
 ### Changed
 
 - The sidebar is much faster when you are in many channels: it draws the channels in view instead of all of them. With 300 channels, moving over it, scrolling it and Alt+Up and Alt+Down no longer lag.
+- After a dropped connection, Matty catches up in a few requests however many channels you're in, instead of one for each channel.
+- A new message takes far less work when you're in many channels, also while the window is hidden.
 
 ## [1.3.1] - 2026-12-25
 
