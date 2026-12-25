@@ -1576,6 +1576,95 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('a link from another app opens its place and does nothing else', (tester) async {
+    final opened = <String>[];
+    UrlLauncherPlatform.instance = _Launcher(opened.add);
+    await begin(tester);
+    final here = Uri.parse(server.address).authority;
+    Future<void> arrive(String link) => tester.binding.handlePushRoute(link);
+
+    // Nobody is signed in yet.
+    await arrive('mattermost://$here/example/pl/note60');
+    await waitFor(tester, () => shows('That link is for a server you are not signed in to.'));
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    await arrive('mattermost://$here/example/pl/note60');
+    await waitFor(
+      tester,
+      () => shows('Hiring') && shows('The candidate we all liked can start in March.'),
+    );
+
+    // The next one closes what is open.
+    await arrive('matty://$here/example/channels/design');
+    await waitFor(
+      tester,
+      () => find.byType(Conversation).evaluate().length == 1 && shows('Build 1842'),
+    );
+    await arrive('matty://$here/example/messages/@cyd');
+    await waitFor(tester, () => shows('Cyd Moreau') && shows('Message'));
+    expect(find.byType(Conversation), findsNothing);
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+
+    // Joining is still up to the user.
+    await arrive('matty://$here/example/channels/lunch');
+    await waitFor(tester, () => shows('Join Lunch?'));
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    // Neither a sign-in nor any other page or program opens.
+    for (final link in [
+      'mattermost://$here/login/desktop?client_token=a&server_token=b',
+      'matty://$here/login/desktop?client_token=a&server_token=b',
+      'matty://$here/api/v4/users/logout',
+      'https://example.com/launch',
+      '/example/pl/note60',
+    ]) {
+      await arrive(link);
+      await tester.pumpAndSettle();
+      expect(find.byType(Conversation), findsNothing, reason: link);
+      expect(find.byType(SnackBar), findsNothing, reason: link);
+      expect(core.stage, Stage.open, reason: link);
+    }
+    expect(opened, isEmpty);
+    core.dispose();
+  });
+
+  testWidgets('Android’s back ends a search, goes Home, and only then leaves', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Design') && core.loaded);
+    var left = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (
+      call,
+    ) async {
+      if (call.method == 'SystemNavigator.pop') left++;
+      return null;
+    });
+    Future<void> back() async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    await tester.enterText(find.byType(TextField).first, 'hir');
+    await tester.pumpAndSettle();
+    expect(shows('Design'), isFalse);
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    await back();
+    expect(find.text('Search for “hir”').hitTestable(), findsOneWidget);
+    await back();
+    expect(shows('Design'), isTrue);
+    expect(left, 0);
+    await back();
+    expect(left, 1);
+    core.dispose();
+  });
+
   testWidgets('typing shows, a channel is changed, and the last team opens again', (tester) async {
     await begin(tester);
     server.hasLab = true;

@@ -15,6 +15,7 @@ mod bookmarks;
 mod bridge;
 mod change;
 mod commands;
+pub mod deeplink;
 pub mod dialogs;
 mod download;
 mod engine;
