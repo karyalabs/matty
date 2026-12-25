@@ -33,6 +33,7 @@ class _MattyAppState extends State<MattyApp> {
   late final AppLifecycleListener _lifecycle;
   Notifications? _notifications;
   Stage? _stage;
+  late int _workspace;
 
   @override
   void initState() {
@@ -40,6 +41,7 @@ class _MattyAppState extends State<MattyApp> {
     _core = Core.read(context)
       ..addListener(_followStage)
       ..addListener(_openForm);
+    _workspace = _core.workspace;
     // The phone closes connections while the app is away.
     _lifecycle = AppLifecycleListener(
       onShow: () {
@@ -57,13 +59,17 @@ class _MattyAppState extends State<MattyApp> {
     );
   }
 
-  /// Signing out closes every screen that was open.
+  /// Signing out closes every screen that was open. What a snack bar says or
+  /// offers is about the account it came up in, and goes when another opens.
   void _followStage() {
     if (_stage == .open && _core.stage != .open) {
       _navigator.currentState!.popUntil((route) => route.isFirst);
-      _messenger.currentState!.clearSnackBars();
     }
     _stage = _core.stage;
+    if (_workspace != _core.workspace) {
+      _workspace = _core.workspace;
+      _messenger.currentState?.clearSnackBars();
+    }
   }
 
   bool _formOpen = false;
