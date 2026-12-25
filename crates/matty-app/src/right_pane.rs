@@ -8995,6 +8995,8 @@ mod tests {
             offset_in_item: px(12.),
         };
         list.update(cx, |list, cx| list.scroll_to_offset(place, cx));
+        // The transcript is a cached view; a real scroll asks for its frame.
+        cx.update(|window, _| window.refresh());
         draw(cx);
         let wide = row(cx);
 
