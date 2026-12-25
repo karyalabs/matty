@@ -559,7 +559,7 @@ impl ChannelView {
         Some(persistent_ask(
             text,
             person,
-            features.max_recipients,
+            features.persistent_max_recipients,
             UserGroups::read(cx),
         ))
     }
@@ -569,7 +569,7 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let interval = Features::read(cx).interval_minutes;
+        let interval = Features::read(cx).persistent_interval_minutes;
         let ask = self.persistent_ask.clone().unwrap_or(PersistentAsk::TooFew);
         let (title, detail) = match &ask {
             PersistentAsk::Confirm { person } => {
