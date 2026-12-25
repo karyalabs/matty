@@ -345,6 +345,7 @@ async fn a_list_that_did_not_load_offers_to_try_again() {
         ChangeSet::ThreadList {
             more: true,
             failed: true,
+            answered: false,
             ..
         }
     );
@@ -352,7 +353,27 @@ async fn a_list_that_did_not_load_offers_to_try_again() {
         team_id: "t1".into(),
     });
     wait_for!(
-        changes, ChangeSet::ThreadList { threads, more: false, failed: false, .. }
+        changes,
+        ChangeSet::ThreadList { threads, more: false, failed: false, answered: true, .. }
             if threads.len() == 1
     );
+}
+
+/// What this computer had shows first and says so, until the server answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cached_list_says_when_the_server_has_answered() {
+    let server = server().await;
+    on(&server, "GET", format!("users/{ME}/teams/t1/threads"))
+        .answer(json!({"threads": [], "total": 0}))
+        .await;
+    let (sync, changes) = connected(&server).await;
+    sync.send(Command::OpenThreadList {
+        team_id: "t1".into(),
+    });
+    let mut answers = Vec::new();
+    while answers.last() != Some(&true) {
+        let answered = wait_for!(changes, ChangeSet::ThreadList { answered, .. } => answered);
+        answers.push(answered);
+    }
+    assert!(!answers[0]);
 }

@@ -64,7 +64,7 @@ pub enum ChangeSet {
         /// [`Command::LoadOlderReplies`](crate::Command::LoadOlderReplies)
         /// pages them in (#122).
         older: bool,
-        /// The last older page failed.
+        /// The last older page failed or, with no `posts`, the first.
         failed: bool,
     },
     /// A team's followed threads changed: the Threads view's list.
@@ -84,6 +84,9 @@ pub enum ChangeSet {
         more: bool,
         /// The last page failed.
         failed: bool,
+        /// The server has answered for this list since the connection came
+        /// up; until then it is what this computer had.
+        answered: bool,
     },
     /// A draft changed on this or another device; `None` when deleted.
     Draft {

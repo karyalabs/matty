@@ -63,6 +63,7 @@ pub fn is_quiet(last_at: i64, now: i64) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadsModel {
     pub threads: Vec<ThreadRow>,
+    /// The server has not answered yet: `threads` is what was cached.
     pub loading: bool,
     /// The server follows more threads than `threads` lists; reaching the
     /// end of the list pages them in (#122).
@@ -198,6 +199,8 @@ pub struct ThreadsView {
     no_bots: bool,
     /// The signed-in user's id, for `mine`.
     my_id: SharedString,
+    /// The team whose threads are listed.
+    team: String,
     /// The open thread, drawn by the same view as the right pane.
     detail: Entity<RightPaneView>,
     /// The thread `detail` shows. While the selected thread's replies are
@@ -288,6 +291,7 @@ impl ThreadsView {
             mentions: false,
             no_bots: false,
             my_id: SharedString::default(),
+            team: String::new(),
             detail,
             compact: false,
             expanded: false,
@@ -358,10 +362,13 @@ impl ThreadsView {
         self.unfollow_quiet_by_themselves(cx);
     }
 
-    /// With "Unfollow quiet threads by themselves" (#1899), once a day:
-    /// the quiet threads go, except those the user brought back before.
+    /// With "Unfollow quiet threads by themselves" (#1899), once a day in
+    /// each team: the quiet threads go, except those the user brought back
+    /// before. A cached list may not have the reply that ended the quiet, so
+    /// it waits for the server's.
     fn unfollow_quiet_by_themselves(&mut self, cx: &mut Context<Self>) {
-        if crate::offline() || self.model.threads.is_empty() {
+        let away = self.model.loading || self.detail.read(cx).is_away();
+        if away || crate::offline() || self.model.threads.is_empty() {
             return;
         }
         let today = crate::clock::now().date().to_string();
@@ -369,14 +376,16 @@ impl ThreadsView {
             let settings = crate::settings::get(cx);
             (
                 settings.auto_unfollow_quiet,
-                settings.quiet_unfollowed_on == today,
+                settings.quiet_unfollowed(&today, &self.team),
                 settings.keep_followed.clone(),
             )
         };
         if !on || done {
             return;
         }
-        crate::settings::change(cx, |settings| settings.quiet_unfollowed_on = today);
+        crate::settings::change(cx, |settings| {
+            settings.set_quiet_unfollowed(&today, &self.team)
+        });
         let quiet: Vec<SharedString> = self
             .quiet(cx)
             .into_iter()
@@ -620,6 +629,11 @@ impl ThreadsView {
     /// Who is signed in, for Mine.
     pub fn set_my_id(&mut self, id: SharedString) {
         self.my_id = id;
+    }
+
+    /// The team whose threads are listed.
+    pub fn set_team(&mut self, id: String) {
+        self.team = id;
     }
 
     /// Shows only `channel`'s threads (#1696), or every channel's again
@@ -1962,7 +1976,24 @@ impl Render for ThreadsView {
                     && snoozed == 0
                     && !(self.model.more && (filtered || self.model.failed || self.loading_more))
                 {
-                    self.empty(filtered, cx).into_any_element()
+                    if self.model.loading
+                        && !self.model.failed
+                        && self.model.threads.is_empty()
+                        && !crate::offline()
+                        && !self.detail.read(cx).is_offline()
+                    {
+                        style::more_row(&theme)
+                            .debug_selector(|| "threads.loading".into())
+                            .child(
+                                Spinner::new("threads.loading.spinner")
+                                    .label(t!("threads-loading"))
+                                    .size(px(14.)),
+                            )
+                            .child(t!("threads-loading-text"))
+                            .into_any_element()
+                    } else {
+                        self.empty(filtered, cx).into_any_element()
+                    }
                 } else {
                     div()
                         .id("threads.list")
@@ -2056,8 +2087,9 @@ mod tests {
         assert_eq!(ago("2026-09-01T09:00:00+00:00[UTC]"), "3 months ago");
     }
 
-    /// #1899: with the setting on, quiet read threads go once a day,
-    /// except one the user brought back before.
+    /// #1899: with the setting on, quiet read threads go once a day in each
+    /// team, except one the user brought back before, and only from a list
+    /// the server answered with.
     #[gpui_kit::test]
     fn quiet_threads_are_unfollowed_by_themselves_once_a_day(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::init_for_tests);
@@ -2086,13 +2118,28 @@ mod tests {
                 _ => None,
             })
         });
-        cx.update(|cx| view.update(cx, |view, cx| view.set_model(model.clone(), cx)));
-        cx.run_until_parked();
-        cx.update(|cx| view.update(cx, |view, cx| view.set_model(model.clone(), cx)));
-        cx.run_until_parked();
-        let unfollowed = unfollowed.borrow();
-        assert_eq!(unfollowed.len(), 1, "once a day");
-        assert_eq!(unfollowed[0], roots[1..].to_vec());
+        let show = |team: &str, loading| {
+            let model = ThreadsModel {
+                loading,
+                ..model.clone()
+            };
+            cx.update(|cx| {
+                view.update(cx, |view, cx| {
+                    view.set_team(team.to_owned());
+                    view.set_model(model, cx);
+                })
+            });
+            cx.run_until_parked();
+        };
+        show("t1", true);
+        assert!(unfollowed.borrow().is_empty(), "the cached list waits");
+        show("t1", false);
+        show("t1", false);
+        assert_eq!(unfollowed.borrow().len(), 1, "once a day");
+        assert_eq!(unfollowed.borrow()[0], roots[1..].to_vec());
+        show("t2", false);
+        show("t1", false);
+        assert_eq!(unfollowed.borrow().len(), 2, "once in each team");
     }
 
     /// `n` threads, the preview's over and over, each its own.
@@ -2241,6 +2288,25 @@ mod tests {
         assert_eq!(events.borrow().len(), 2, "every thread is listed");
         assert!(cx.debug_bounds("threads.more").is_none());
         assert!(cx.debug_bounds("threads.end").is_some(), "the end says so");
+    }
+
+    /// A team whose threads are not here yet says they load, not "you follow
+    /// no threads".
+    #[gpui_kit::test]
+    fn an_empty_list_says_it_loads_until_the_server_answers(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let model = |loading| ThreadsModel {
+            loading,
+            ..ThreadsModel::default()
+        };
+        let window = cx.add_window(|window, cx| ThreadsView::new(model(true), "me", window, cx));
+        let view = window.root(cx).unwrap();
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        draw(&mut cx);
+        assert!(cx.debug_bounds("threads.loading").is_some());
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_model(model(false), cx)));
+        draw(&mut cx);
+        assert!(cx.debug_bounds("threads.loading").is_none());
     }
 
     /// Nothing is cached and the list did not load: Retry shows, not "you

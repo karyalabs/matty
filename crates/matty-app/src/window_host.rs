@@ -1318,6 +1318,7 @@ pub(crate) trait WindowHost: Sized + 'static {
             RightPaneEvent::LoadOlderReplies(root) => {
                 self.with_live(|live| live.load_older_replies(root))
             }
+            RightPaneEvent::RetryThread(root) => self.with_live(|live| live.retry_thread(root)),
             RightPaneEvent::SearchMore => {
                 if let Some(model) = self.live_mut().and_then(Live::search_more) {
                     pane.update(cx, |pane, cx| pane.set_search(model, window, cx));

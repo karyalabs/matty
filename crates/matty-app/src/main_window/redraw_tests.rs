@@ -104,6 +104,7 @@ fn thread_list(replies: i64) -> ChangeSet {
         newest: Arc::from(vec![]),
         more: false,
         failed: false,
+        answered: true,
     }
 }
 

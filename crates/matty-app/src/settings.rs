@@ -728,9 +728,11 @@ settings! {
     /// Runs of bot and integration posts fold into one line with Show
     /// (#1724). Off, each of them shows on its own.
     fold_bot_posts: bool;
-    /// Once a day, read threads quiet for a month are unfollowed (#1899).
+    /// Once a day in each team, read threads quiet for a month are
+    /// unfollowed (#1899).
     auto_unfollow_quiet: bool;
-    /// The day that last happened, as `YYYY-MM-DD`.
+    /// The day that last happened, as `YYYY-MM-DD`, then the ids of the teams
+    /// it happened in that day.
     quiet_unfollowed_on: String;
     /// Threads brought back with Undo, never unfollowed by themselves
     /// again, newest last.
@@ -1249,6 +1251,20 @@ impl Settings {
     /// Whether opening `channel_id` leaves it unread (#1852).
     pub fn keeps_unread(&self, channel_id: &str) -> bool {
         listed(&self.keep_unread, channel_id)
+    }
+
+    /// Whether quiet threads were unfollowed in `team` on `day`.
+    pub fn quiet_unfollowed(&self, day: &str, team: &str) -> bool {
+        let mut done = self.quiet_unfollowed_on.split(' ');
+        done.next() == Some(day) && done.any(|id| id == team)
+    }
+
+    /// Notes that quiet threads were unfollowed in `team` on `day`.
+    pub fn set_quiet_unfollowed(&mut self, day: &str, team: &str) {
+        if self.quiet_unfollowed_on.split(' ').next() != Some(day) {
+            self.quiet_unfollowed_on = day.to_owned();
+        }
+        self.quiet_unfollowed_on = format!("{} {team}", self.quiet_unfollowed_on);
     }
 
     /// Keeps `channel_id` unread when opened, or stops (#1852).

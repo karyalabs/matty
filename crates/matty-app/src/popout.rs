@@ -1283,6 +1283,9 @@ impl PopOutView {
                     pane.update(cx, |pane, cx| pane.set_thread(thread, cx));
                     retitle = true;
                 }
+                if let Some(root) = update.thread_failed.take() {
+                    pane.update(cx, |pane, cx| pane.thread_failed(root, cx));
+                }
                 // Only while the pane shows the listing, not a thread
                 // opened from it.
                 if let Some(listing) = update.listing.take()

@@ -1180,6 +1180,9 @@ impl Engine {
                             |row| row.get(0),
                         )?,
                     });
+                    for pages in self.thread_list_pages.values_mut() {
+                        pages.answered = false;
+                    }
                     // Tell the app what is still waiting from an earlier run.
                     dirty.outbox.extend(queue::channels(&tx)?);
                     held_deletes_changed = true;
@@ -2818,6 +2821,20 @@ impl Engine {
         });
     }
 
+    /// Reads the open Threads lists the server has not answered for, as one
+    /// opened before the account loaded.
+    fn fetch_open_thread_lists(&mut self) -> Result<(), StoreError> {
+        for team_id in self.open_thread_lists.clone() {
+            let pages = self.thread_list_pages.get(&team_id);
+            if !pages.is_some_and(|pages| pages.answered) {
+                let key = posts::threads_since_key(&team_id);
+                let since = posts::cursor(self.store.conn(), &key)?;
+                self.fetch_thread_list(team_id, since.and_then(|value| value.parse().ok()));
+            }
+        }
+        Ok(())
+    }
+
     /// Answers from the media cache, or fetches an outside image; it comes
     /// back as [`Loaded::RemoteImage`].
     fn remote_image(&mut self, url: String, dirty: &mut Dirty) {
@@ -3596,6 +3613,8 @@ impl Engine {
                     .is_some_and(|session| std::mem::take(&mut session.catch_up_cache))
                 {
                     self.resync_channels();
+                } else {
+                    self.fetch_open_thread_lists()?;
                 }
             }
             Loaded::Older { channel_id, posts } => {
@@ -3664,8 +3683,16 @@ impl Engine {
                 }
                 let Some(list) = list else {
                     // A failed first page leaves the cached thread as it
-                    // is; a failed older page offers Retry.
-                    if let Some(pages) = self.thread_pages.get_mut(&root_id).filter(|_| older) {
+                    // is; with none cached, or for an older page, Retry shows.
+                    let nothing = open
+                        && !older
+                        && !gone
+                        && posts::post(self.store.conn(), &root_id)?.is_none();
+                    if nothing {
+                        self.thread_pages.entry(root_id.clone()).or_default();
+                    }
+                    let pages = self.thread_pages.get_mut(&root_id);
+                    if let Some(pages) = pages.filter(|_| older || nothing) {
                         pages.loading = false;
                         pages.failed = true;
                         dirty.threads.insert(root_id);
@@ -3675,6 +3702,7 @@ impl Engine {
                 if open {
                     let pages = self.thread_pages.entry(root_id.clone()).or_default();
                     pages.loading = false;
+                    pages.failed = false;
                     pages.at_start = !list.has_next;
                     let oldest = list
                         .posts
@@ -4035,6 +4063,12 @@ impl Engine {
                     if !online {
                         // Faults on either side of a restart don't add up.
                         self.server_faults.clear();
+                        // The catch-up after a lost connection answers again.
+                        if self.session.as_ref().is_some_and(|s| s.was_connected) {
+                            for pages in self.thread_list_pages.values_mut() {
+                                pages.answered = false;
+                            }
+                        }
                     }
                     // A failed outbox write must not leave the UI reconnecting
                     // after the socket has already come back.
@@ -4146,6 +4180,8 @@ impl Engine {
                     pages.failed = true;
                     return Ok(());
                 };
+                // Retry on a list that never loaded asks from the top.
+                pages.answered |= posts::threads(self.store.conn(), &team_id, false, 1)?.is_empty();
                 pages.extra += page.threads.len();
                 pages.total = Some(page.total);
                 pages.complete = page.threads.len() < THREADS_PAGE as usize;
@@ -4165,6 +4201,7 @@ impl Engine {
                 pages.failed = total.is_none()
                     && posts::threads(self.store.conn(), &team_id, false, 1)?.is_empty();
                 pages.total = total.or(pages.total);
+                pages.answered |= total.is_some();
                 let tx = self.store.write()?;
                 posts::upsert_threads(&tx, &team_id, &threads)?;
                 let newest = threads
@@ -4398,6 +4435,7 @@ impl Engine {
                         dirty.resync = true;
                     }
                 }
+                self.fetch_open_thread_lists()?;
             }
             Loaded::Stats(stats) => {
                 self.member_counts
@@ -4632,6 +4670,7 @@ impl Engine {
                         newest: Arc::from(newest),
                         more,
                         failed: pages.is_some_and(|pages| pages.failed),
+                        answered: pages.is_some_and(|pages| pages.answered),
                     });
                 }
                 Err(error) => tracing::error!(%error, "could not read a thread list"),
@@ -5501,7 +5540,7 @@ struct ThreadPages {
     at_start: bool,
     /// An older page is on its way.
     loading: bool,
-    /// The last older page failed.
+    /// The last older page failed, or the first with nothing cached.
     failed: bool,
     /// The server has no root (404), as after a data retention policy
     /// removed it: the thread shows a stand-in root and takes no replies.
@@ -5535,6 +5574,8 @@ struct ListPages {
     loading: bool,
     /// The last page failed.
     failed: bool,
+    /// The server has answered since the connection came up.
+    answered: bool,
 }
 
 /// How far back an open channel's snapshot reaches.
@@ -6387,6 +6428,34 @@ mod tests {
         db.pragma_update(None, "query_only", false).unwrap();
         try_again(&mut engine);
         assert_eq!(engine.sending["town"], "me:1");
+    }
+
+    /// A Threads list from before a lost connection may have missed replies:
+    /// it is the server's again only once the server answers.
+    #[tokio::test]
+    async fn a_lost_connection_leaves_the_thread_lists_unanswered() {
+        let mut engine = connecting();
+        let answer = || Loaded::Threads {
+            team_id: "t1".into(),
+            threads: Vec::new(),
+            total: Some(0),
+        };
+        let answered = |engine: &Engine| engine.thread_list_pages["t1"].answered;
+        write(&mut engine, answer());
+        write(&mut engine, socket(ConnectionState::Connecting));
+        write(&mut engine, connected("one"));
+        assert!(answered(&engine));
+        write(
+            &mut engine,
+            socket(ConnectionState::Reconnecting {
+                attempt: 1,
+                reason: "restart".into(),
+            }),
+        );
+        write(&mut engine, connected("two"));
+        assert!(!answered(&engine));
+        write(&mut engine, answer());
+        assert!(answered(&engine));
     }
 
     /// The account loads again when its wait ends, when the socket
