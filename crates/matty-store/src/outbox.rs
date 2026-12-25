@@ -5,8 +5,9 @@
 //! REST response or the WebSocket `posted` event arrives first replaces the
 //! optimistic row and the other changes nothing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use serde_json::Value;
@@ -97,6 +98,38 @@ fn drop_copy(conn: &Connection, path: &str) {
         // At worst it stays until sign out.
         std::fs::remove_dir_all(folder).ok();
     }
+}
+
+/// How old a copy no send needs is before it goes.
+pub(crate) const STRAY_AFTER: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Deletes the copies in [`copies_dir`] older than `age` that no queued send
+/// carries: Matty quit while their message was still being written.
+pub(crate) fn drop_stray_copies(conn: &Connection, database: &Path, age: Duration) -> Result<()> {
+    let Ok(folders) = std::fs::read_dir(copies_dir(database)) else {
+        return Ok(());
+    };
+    let mut needed = HashSet::new();
+    for files in conn
+        .prepare("SELECT local_files FROM outbox")?
+        .query_map([], |row| row.get::<_, String>(0))?
+    {
+        let files: Vec<PathBuf> = serde_json::from_str(&files?).unwrap_or_default();
+        needed.extend(
+            files
+                .iter()
+                .filter_map(|file| Some(file.parent()?.file_name()?.to_owned())),
+        );
+    }
+    for folder in folders.flatten() {
+        let old = (folder.metadata().and_then(|folder| folder.modified()).ok())
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|since| since >= age);
+        if old && !needed.contains(&folder.file_name()) {
+            std::fs::remove_dir_all(folder.path()).ok();
+        }
+    }
+    Ok(())
 }
 
 /// Queues a send. Queuing the same id again changes nothing.
@@ -324,6 +357,40 @@ mod held_delete_tests {
         assert!(release_delete(conn, "a")?);
         assert!(!release_delete(conn, "a")?);
         assert_eq!(held_deletes(conn)?, vec![("b".to_string(), 20)]);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod copies_tests {
+    use super::*;
+    use crate::Store;
+
+    #[test]
+    fn old_copies_no_send_needs_go() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let database = dir.path().join("account.sqlite");
+        let store = Store::open(&database)?;
+        let copy = |id: &str| -> Result<PathBuf> {
+            let folder = copies_dir(&database).join(id);
+            std::fs::create_dir_all(&folder)?;
+            std::fs::write(folder.join("shot.png"), b"png")?;
+            Ok(folder.join("shot.png"))
+        };
+        let (queued, stray) = (copy("tray-1")?, copy("tray-2")?);
+        push(
+            store.conn(),
+            &Outgoing {
+                pending_post_id: "me:1".into(),
+                local_files: vec![queued.display().to_string()],
+                ..Outgoing::default()
+            },
+        )?;
+        drop_stray_copies(store.conn(), &database, STRAY_AFTER)?;
+        assert!(stray.exists(), "its message may still be sent");
+        drop_stray_copies(store.conn(), &database, Duration::ZERO)?;
+        assert!(!stray.exists());
+        assert!(queued.exists(), "its send still needs it");
         Ok(())
     }
 }
