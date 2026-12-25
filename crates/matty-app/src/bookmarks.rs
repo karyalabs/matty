@@ -126,6 +126,8 @@ pub enum BarEvent {
     OpenFile(SharedString),
     /// Download, as the official client's file bookmarks offer.
     SaveFile(SharedString),
+    /// The file picked for a bookmark, by name, could not be read.
+    Unreadable(SharedString),
 }
 
 /// The add and edit dialog's body.
@@ -152,7 +154,7 @@ pub struct EditorSave {
     pub url: SharedString,
     pub emoji: SharedString,
     /// The file to upload for a new file bookmark.
-    pub file: Option<Upload>,
+    pub file: Option<UploadSource>,
 }
 
 impl EventEmitter<EditorSave> for BookmarkEditor {}
@@ -276,6 +278,7 @@ impl BookmarkEditor {
             name
         };
         self.handle.close(window, cx);
+        let file = self.file.take().map(|file| file.source);
         cx.emit(EditorSave {
             bookmark_id: self.editing.as_ref().map(|bookmark| bookmark.id.clone()),
             name: name.into(),
@@ -377,6 +380,9 @@ type BarAction = Box<dyn Fn(&mut BookmarksBar, &mut Window, &mut Context<Bookmar
 /// The bookmarks bar: one entity per channel view.
 pub struct BookmarksBar {
     model: Option<BookmarksModel>,
+    /// The model as last set, without the changes shown ahead of the
+    /// server's answer.
+    stored: Option<BookmarksModel>,
     /// The right-click menu, its items set when it opens.
     menu: Entity<MenuState>,
     /// The bar's More menu: every bookmark's actions, for the keyboard.
@@ -402,6 +408,7 @@ impl BookmarksBar {
         add_menu.update(cx, |menu, cx| menu.set_items(items, cx));
         Self {
             model: None,
+            stored: None,
             menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
             more: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
             add_menu,
@@ -426,11 +433,17 @@ impl BookmarksBar {
 
     /// The channel's bookmarks, or `None` where the server has none.
     pub fn set_model(&mut self, model: Option<BookmarksModel>, cx: &mut Context<Self>) {
+        self.stored = model.clone();
         if self.model != model {
             self.model = model;
             self.refresh_more(cx);
             cx.notify();
         }
+    }
+
+    /// Takes back changes that were never sent.
+    pub fn take_back(&mut self, cx: &mut Context<Self>) {
+        self.set_model(self.stored.clone(), cx);
     }
 
     fn channel_id(&self) -> String {
@@ -552,6 +565,8 @@ impl BookmarksBar {
                 Ok(bytes) => bytes,
                 Err(error) => {
                     tracing::warn!(%error, "could not read a file to bookmark");
+                    this.update(cx, |_, cx| cx.emit(BarEvent::Unreadable(file_name)))
+                        .ok();
                     return;
                 }
             };
@@ -1301,26 +1316,50 @@ mod tests {
             "Add a bookmark"
         );
         std::fs::remove_dir_all(dir).ok();
+    }
 
-        // The browser and iOS hand over the file itself, not a path.
-        let picked = crate::attachments::PickedFile::new("notes.txt", b"hello".to_vec());
-        let picked = UploadSource::Picked(std::sync::Arc::new(picked));
-        cx.update(|window, cx| {
-            editor.update(cx, |editor, cx| {
-                editor.open_file(Upload::from_source("bookmark-file", picked), window, cx);
-                editor.save(window, cx);
-            })
-        });
+    /// The browser hands over the file's bytes, not a path.
+    #[gpui_kit::test]
+    fn a_file_picked_in_the_browser_is_bookmarked(cx: &mut gpui_kit::TestAppContext) {
+        let (cx, bar, events) = host(cx);
+        let picked = crate::attachments::PickedFile::new("plan.pdf", b"%PDF-1.7".to_vec());
+        open_file(cx, &bar, UploadSource::Picked(picked.into()));
+        click(cx, "bookmark-edit-save");
         cx.run_until_parked();
         assert_eq!(
             events.borrow().last(),
             Some(&BarEvent::Ask(BookmarkAsk::AddFile {
                 channel_id: "c".into(),
-                display_name: "notes.txt".into(),
+                display_name: "plan.pdf".into(),
                 emoji: "".into(),
-                file_name: "notes.txt".into(),
-                bytes: std::sync::Arc::from(&b"hello"[..]),
+                file_name: "plan.pdf".into(),
+                bytes: std::sync::Arc::from(&b"%PDF-1.7"[..]),
             }))
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_file_that_is_gone_is_reported(cx: &mut gpui_kit::TestAppContext) {
+        let (cx, bar, events) = host(cx);
+        let gone = std::env::temp_dir().join("matty-no-such-file.pdf");
+        open_file(cx, &bar, UploadSource::Path(gone));
+        click(cx, "bookmark-edit-save");
+        cx.run_until_parked();
+        assert_eq!(
+            events.borrow().last(),
+            Some(&BarEvent::Unreadable("matty-no-such-file.pdf".into()))
+        );
+    }
+
+    fn open_file(
+        cx: &mut gpui_kit::VisualTestContext,
+        bar: &Entity<BookmarksBar>,
+        source: UploadSource,
+    ) {
+        let editor = bar.read_with(cx, |bar, _| bar.editor.clone());
+        cx.update(|window, cx| {
+            let file = Upload::from_source("bookmark-file", source).ready(8);
+            editor.update(cx, |editor, cx| editor.open_file(file, window, cx));
+        });
     }
 }

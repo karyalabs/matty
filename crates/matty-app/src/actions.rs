@@ -395,6 +395,7 @@ impl Binding {
             | "Recent mentions"
             | "All unreads"
             | "Saved messages"
+            | "Note to self"
             | "Reopen closed thread" => KeyGroup::Navigation,
             "Previous team" | "Next team" | "Previous server" | "Next server" => {
                 KeyGroup::TeamsAndServers
@@ -409,6 +410,9 @@ impl Binding {
             | "Strikethrough"
             | "Inline code"
             | "Code block"
+            | "Quote"
+            | "Bulleted list"
+            | "Numbered list"
             | "Emoji picker"
             | "Formatting bar"
             | "Edit last message"
@@ -1479,6 +1483,18 @@ mod tests {
         }
         for (_, label) in MESSAGE_KEYS {
             assert_eq!(message_key_name(label), label, "keymap.ftl lacks {label:?}");
+        }
+    }
+
+    #[test]
+    fn composer_shortcuts_are_listed_with_the_message_ones() {
+        for row in bindings() {
+            if row.context == Some(COMPOSER) {
+                assert_eq!(row.group(), KeyGroup::Messages, "{}", row.label);
+            }
+            if row.label == "Note to self" {
+                assert_eq!(row.group(), KeyGroup::Navigation);
+            }
         }
     }
 }

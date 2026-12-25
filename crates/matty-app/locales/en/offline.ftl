@@ -38,6 +38,11 @@ offline-open-direct-message = Couldn't open the conversation.
 offline-join-channel = Couldn't join the channel.
 offline-leave-channel = Couldn't leave the channel.
 offline-join-team = Couldn't join the team.
+offline-create-team = Couldn't create the team.
+offline-create-group = Couldn't create the group.
+offline-change-group = Couldn't change the group.
+offline-convert-group-message = Couldn't convert the group message.
+offline-test-notification = Couldn't send the test notification.
 offline-leave-team = Couldn't leave the team.
 offline-archive-channel = Couldn't archive the channel.
 offline-unarchive-channel = Couldn't unarchive the channel.
@@ -70,7 +75,6 @@ offline-delete-emoji = Couldn't delete the emoji.
 offline-add-bookmark = Couldn't add the bookmark.
 offline-change-bookmark = Couldn't change the bookmark.
 offline-delete-bookmark = Couldn't delete the bookmark.
-offline-test-notification = Couldn't send a test notification.
 offline-answer-terms = Couldn't send your answer to the terms.
 
 # The right pane while offline, by what it lists.
