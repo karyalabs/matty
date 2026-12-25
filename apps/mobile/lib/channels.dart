@@ -825,7 +825,7 @@ class const PeopleList(
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final rows = [...?people?.where((person) => person.matches(filter))];
+    final rows = people?.named(filter) ?? const [];
     return Column(
       children: [
         SearchBox('Search people', onChanged: (text) => onFilter(text.toLowerCase())),
@@ -845,23 +845,63 @@ class const PeopleList(
   }
 }
 
-extension PersonSearch on PersonRow {
-  /// [filter] is in lower case, and can be an @username.
-  bool matches(String filter) {
+extension PersonSearch on Iterable<PersonRow> {
+  /// Those that [filter] names, the best match first and otherwise in their
+  /// order. [filter] is in lower case, and can be an @username.
+  List<PersonRow> named(String filter) {
     final wanted = _withoutAt(filter);
-    return name.toLowerCase().contains(wanted) || username.contains(wanted);
+    return _byMatch(this, (row) => _match(wanted, [row.name.toLowerCase(), row.username]));
   }
 }
 
-extension ChannelSearch on ChannelRow {
-  /// The same for a channel, or for the person a direct message is with.
-  bool matches(String filter) {
+extension ChannelSearch on Iterable<ChannelRow> {
+  /// The same for channels, and for the people direct messages are with.
+  List<ChannelRow> named(String filter) => _byMatch(this, (row) => row.match(filter));
+}
+
+extension ChannelMatch on ChannelRow {
+  /// How well [filter] names it, 0 being best, or null when it does not.
+  int? match(String filter) {
     final wanted = userId == null ? filter : _withoutAt(filter);
-    return name.toLowerCase().contains(wanted) || realName.toLowerCase().contains(wanted);
+    final match = _match(wanted, [name.toLowerCase(), realName.toLowerCase()]);
+    // A group's name has everyone in it, and the person alone comes first.
+    return match != null && match > 0 && kind == .group ? match + 1 : match;
   }
 }
 
 String _withoutAt(String filter) => filter.replaceFirst(RegExp('^@+'), '');
+
+final _wordEnd = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
+
+/// 0 for a whole name, 1 for its start, 2 for the start of a word in it and 3
+/// for anywhere else.
+int? _match(String wanted, List<String> names) {
+  int? best;
+  for (final name in names) {
+    if (!name.contains(wanted)) continue;
+    final match = name == wanted
+        ? 0
+        : name.startsWith(wanted)
+        ? 1
+        : name.split(_wordEnd).any((word) => word.startsWith(wanted))
+        ? 2
+        : 3;
+    if (best == null || match < best) best = match;
+  }
+  return best;
+}
+
+List<T> _byMatch<T>(Iterable<T> rows, int? Function(T row) match) {
+  final found = [
+    for (final row in rows)
+      if (match(row) case final match?) (row, match),
+  ];
+  return [
+    for (var rank = 0; rank <= 4; rank++)
+      for (final (row, match) in found)
+        if (match == rank) row,
+  ];
+}
 
 /// One person in a list. With [chosen] it can be ticked.
 class const PersonTile(

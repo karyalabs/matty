@@ -923,9 +923,7 @@ void needPeople(MattyCore core) {
 List<PersonRow> othersNamed(MattyCore core, String filter, List<ChannelRow> shown) {
   if (filter.isEmpty) return const [];
   final listed = {for (final row in shown) row.userId};
-  return [
-    ...?core.people?.where((person) => person.matches(filter) && !listed.contains(person.id)),
-  ];
+  return core.people?.where((person) => !listed.contains(person.id)).named(filter) ?? const [];
 }
 
 /// Picks who to write to.
@@ -946,7 +944,7 @@ class _NewMessageScreenState extends State<NewMessageScreen> with Waits {
   @override
   Widget build(BuildContext context) {
     final all = Core.of(context).people;
-    final people = [...?all?.where((person) => person.matches(_filter))];
+    final people = all?.named(_filter) ?? const <PersonRow>[];
     return Screen(
       appBar: AppBar(titleSpacing: 0, title: const Text('New message')),
       body: Column(

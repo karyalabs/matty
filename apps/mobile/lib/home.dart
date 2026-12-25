@@ -149,23 +149,64 @@ class _ChannelsTabState extends State<ChannelsTab> {
 
   bool _hidden = false;
 
-  bool _shows(ChannelSection section, ChannelRow row) => _filter.isEmpty
-      // A closed category still shows what is unread, as in Mattermost.
-      ? (_hidden || !row.away) && (!_closed(section) || row.unread || row.mentions > 0)
-      : row.matches(_filter);
+  /// A closed category still shows what is unread, as in Mattermost.
+  bool _shows(ChannelSection section, ChannelRow row) =>
+      (_hidden || !row.away) && (!_closed(section) || row.unread || row.mentions > 0);
+
+  Widget _tiles(List<ChannelRow> rows) => SliverList.builder(
+    itemCount: rows.length,
+    itemBuilder: (context, index) => ChannelTile(rows[index]),
+  );
+
+  /// The channels and the people a search names. What fits best comes first.
+  List<Widget> _found(MattyCore core) {
+    final channels = core.sections
+        .expand((section) => section.channels)
+        .where((row) => row.kind == .public || row.kind == .private)
+        .named(_filter);
+    final people = core.messages.named(_filter);
+    final others = othersNamed(core, _filter, people);
+    if (channels.isEmpty && people.isEmpty && others.isEmpty) {
+      return [
+        if (core.people != null)
+          const SliverToBoxAdapter(child: EmptyNote('No channel or person has that name.')),
+      ];
+    }
+    final groups = [
+      if (channels.isNotEmpty)
+        SliverMainAxisGroup(
+          key: const ValueKey('channels'),
+          slivers: [
+            const PinnedHeaderSliver(child: SectionHeader('Channels', open: true)),
+            _tiles(channels),
+          ],
+        ),
+      if (people.isNotEmpty || others.isNotEmpty)
+        SliverMainAxisGroup(
+          key: const ValueKey('people'),
+          slivers: [
+            const PinnedHeaderSliver(child: SectionHeader('People', open: true)),
+            SliverList.builder(
+              itemCount: people.length,
+              itemBuilder: (context, index) => MessageTile(people[index]),
+            ),
+            SliverList.builder(
+              itemCount: others.length,
+              itemBuilder: (context, index) => _OtherPerson(others[index]),
+            ),
+          ],
+        ),
+    ];
+    final channel = channels.firstOrNull?.match(_filter) ?? 9;
+    final person = people.firstOrNull?.match(_filter) ?? 9;
+    return person < channel ? groups.reversed.toList() : groups;
+  }
 
   @override
   Widget build(BuildContext context) {
     final core = Core.of(context);
-    final sections = [
-      for (final section in core.sections)
-        (section, section.channels.where((row) => _shows(section, row)).toList()),
-    ];
-    final people = _filter.isEmpty
-        ? const <ChannelRow>[]
-        : core.messages.where((row) => row.matches(_filter)).toList();
-    final others = othersNamed(core, _filter, people);
-    final away = core.sections.expand((one) => one.channels).where((row) => row.away).length;
+    final all = core.sections.expand((section) => section.channels);
+    final away = all.where((row) => row.away).length;
     final screen = Screen(
       appBar: AppBar(title: const TeamTitle(), actions: const [NewMessageButton()]),
       body: CustomScrollView(
@@ -222,8 +263,10 @@ class _ChannelsTabState extends State<ChannelsTab> {
                   ? const NoTeams()
                   : const Center(child: CircularProgressIndicator.adaptive()),
             ),
-          for (final (section, rows) in sections)
-            if (_filter.isEmpty || rows.isNotEmpty)
+          if (_filter.isNotEmpty)
+            ..._found(core)
+          else
+            for (final section in core.sections)
               SliverMainAxisGroup(
                 key: ValueKey(section.id),
                 slivers: [
@@ -236,26 +279,9 @@ class _ChannelsTabState extends State<ChannelsTab> {
                       onLongPress: () => showSectionMenu(context, section),
                     ),
                   ),
-                  SliverList.builder(
-                    itemCount: rows.length,
-                    itemBuilder: (context, index) => ChannelTile(rows[index]),
-                  ),
+                  _tiles([...section.channels.where((row) => _shows(section, row))]),
                 ],
               ),
-          SliverList.builder(
-            itemCount: people.length,
-            itemBuilder: (context, index) => MessageTile(people[index]),
-          ),
-          SliverList.builder(
-            itemCount: others.length,
-            itemBuilder: (context, index) => _OtherPerson(others[index]),
-          ),
-          if (_filter.isNotEmpty &&
-              core.people != null &&
-              people.isEmpty &&
-              others.isEmpty &&
-              sections.every((section) => section.$2.isEmpty))
-            const SliverToBoxAdapter(child: EmptyNote('No channel or person has that name.')),
           if (_filter.isEmpty && away > 0)
             SliverToBoxAdapter(
               child: HomeRow(
@@ -416,7 +442,7 @@ class const SectionHeader(
     final colors = ColorScheme.of(context);
     return Semantics(
       header: true,
-      button: true,
+      button: onTap != null || onLongPress != null,
       expanded: onTap == null ? null : open,
       child: Material(
         color: colors.surface,
@@ -494,7 +520,7 @@ class _MessagesTabState extends State<MessagesTab> {
   @override
   Widget build(BuildContext context) {
     final core = Core.of(context);
-    final rows = core.messages.where((row) => row.matches(_filter)).toList();
+    final rows = core.messages.named(_filter);
     final others = othersNamed(core, _filter, rows);
     return Screen(
       appBar: AppBar(
