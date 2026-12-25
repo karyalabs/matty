@@ -245,6 +245,8 @@ class MattyCore extends ChangeNotifier {
   final linked = StreamController<CoreEvent_Linked>.broadcast();
   final datesFound = StreamController<CoreEvent_DateFound>.broadcast();
   final publicLinks = StreamController<CoreEvent_PublicLink>.broadcast();
+  final commonTeams = StreamController<CoreEvent_CommonTeams>.broadcast();
+  final messagesMoved = StreamController<CoreEvent>.broadcast();
 
   /// The next of [events] once [ask] ran, or null when it failed, which the
   /// app says, or took too long.
@@ -913,6 +915,10 @@ class MattyCore extends ChangeNotifier {
         datesFound.add(event);
       case CoreEvent_PublicLink():
         publicLinks.add(event);
+      case CoreEvent_CommonTeams():
+        commonTeams.add(event);
+      case CoreEvent_Moved():
+        messagesMoved.add(event);
       case CoreEvent_Terms():
         terms = event.id.isEmpty ? null : event;
       case CoreEvent_Chosen():
@@ -1423,6 +1429,8 @@ class MattyCore extends ChangeNotifier {
     linked.close();
     datesFound.close();
     publicLinks.close();
+    commonTeams.close();
+    messagesMoved.close();
     gifs.close();
     commands.close();
     suggestions.close();

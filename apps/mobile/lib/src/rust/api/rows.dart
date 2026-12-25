@@ -16,7 +16,7 @@ import 'suggestions.dart';
 import 'teams.dart';
 part 'rows.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Lets a script act as the user.
 class AccessToken {
@@ -1584,6 +1584,19 @@ sealed class CoreEvent with _$CoreEvent {
     String? postId,
   }) = CoreEvent_DateFound;
 
+  /// The teams everyone in a group message is in, where it may become a
+  /// channel.
+  const factory CoreEvent.commonTeams({
+    /// The group message's id.
+    required String channelId,
+
+    /// Their ids and names.
+    required List<(String, String)> teams,
+  }) = CoreEvent_CommonTeams;
+
+  /// A message `move_message` took to another channel is there.
+  const factory CoreEvent.moved() = CoreEvent_Moved;
+
   /// The link `make_public_link` asked for.
   const factory CoreEvent.publicLink({
     /// The file's id.
@@ -2427,6 +2440,15 @@ enum Mfa {
       RustLib.instance.api.crateApiRowsMfaDefault();
 }
 
+/// What goes to another channel with a message.
+enum Moves {
+  /// Its whole thread, which the server moves.
+  thread,
+
+  /// The message alone: it is sent there and then deleted here.
+  message,
+}
+
 /// What notifies the user, everywhere but where a channel says otherwise.
 class MyNotify {
   /// The server sends notifications to phones.
@@ -2740,6 +2762,9 @@ class PostRow {
   /// Message id.
   final String id;
 
+  /// The channel it is in.
+  final String channelId;
+
   /// The first message of the thread it replies in, or empty.
   final String rootId;
 
@@ -2796,6 +2821,9 @@ class PostRow {
   /// Why it could not be sent. It stays on the phone until the user tries
   /// again or deletes it.
   final String? failed;
+
+  /// What the user may take to another channel, if anything.
+  final Moves? moves;
 
   /// The user may still change its text.
   final bool canEdit;
@@ -2873,6 +2901,7 @@ class PostRow {
 
   const PostRow({
     required this.id,
+    required this.channelId,
     required this.rootId,
     this.replyTo,
     required this.userId,
@@ -2891,6 +2920,7 @@ class PostRow {
     required this.hasVersions,
     required this.sending,
     this.failed,
+    this.moves,
     required this.canEdit,
     required this.canDelete,
     required this.canReact,
@@ -2920,6 +2950,7 @@ class PostRow {
   @override
   int get hashCode =>
       id.hashCode ^
+      channelId.hashCode ^
       rootId.hashCode ^
       replyTo.hashCode ^
       userId.hashCode ^
@@ -2938,6 +2969,7 @@ class PostRow {
       hasVersions.hashCode ^
       sending.hashCode ^
       failed.hashCode ^
+      moves.hashCode ^
       canEdit.hashCode ^
       canDelete.hashCode ^
       canReact.hashCode ^
@@ -2969,6 +3001,7 @@ class PostRow {
       other is PostRow &&
           runtimeType == other.runtimeType &&
           id == other.id &&
+          channelId == other.channelId &&
           rootId == other.rootId &&
           replyTo == other.replyTo &&
           userId == other.userId &&
@@ -2987,6 +3020,7 @@ class PostRow {
           hasVersions == other.hasVersions &&
           sending == other.sending &&
           failed == other.failed &&
+          moves == other.moves &&
           canEdit == other.canEdit &&
           canDelete == other.canDelete &&
           canReact == other.canReact &&

@@ -9,7 +9,7 @@ use matty_sync::{BookmarkCommand, Command, ImageSize, Listing, MAX_BOOKMARK_NAME
 
 use super::rows::{
     AdminNote, BannerSettings, BookmarkProblem, ChannelRow, CoreEvent, EmojiChoice, FlagForm,
-    ForwardHome, LinkStep, NotifyChange, PersonRow, SendPriority,
+    ForwardHome, LinkStep, Moves, NotifyChange, PersonRow, SendPriority,
 };
 use crate::frb_generated::StreamSink;
 use crate::session::{self, session};
@@ -260,6 +260,26 @@ pub fn convert_channel(channel_id: String, private: bool) {
         channel_id,
         private,
     });
+}
+
+/// Asks which teams everyone in a group message is in, which arrives as
+/// `CoreEvent::CommonTeams`.
+pub fn find_common_teams(channel_id: String) {
+    session::send(Request::CommonTeams { channel_id });
+}
+
+/// Turns a group message into a private channel of one of those teams. False
+/// when the open account is not the one with the key `account`.
+#[frb(sync)]
+pub fn convert_group(account: String, channel_id: String, team_id: String, name: String) -> bool {
+    session::act_on(&account, |session| {
+        session.convert_group(channel_id, team_id, &name);
+    })
+}
+
+/// Takes a message, or its thread, to another channel.
+pub fn move_message(post_id: String, channel_id: String, what: Moves) {
+    session().move_message(post_id, channel_id, what);
 }
 
 /// Marks `words` in one channel's messages, on this phone. Each may hold

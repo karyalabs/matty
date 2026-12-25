@@ -245,6 +245,36 @@ Future<void> convertChannel({
   private: private,
 );
 
+/// Asks which teams everyone in a group message is in, which arrives as
+/// `CoreEvent::CommonTeams`.
+Future<void> findCommonTeams({required String channelId}) =>
+    RustLib.instance.api.crateApiActionsFindCommonTeams(channelId: channelId);
+
+/// Turns a group message into a private channel of one of those teams. False
+/// when the open account is not the one with the key `account`.
+bool convertGroup({
+  required String account,
+  required String channelId,
+  required String teamId,
+  required String name,
+}) => RustLib.instance.api.crateApiActionsConvertGroup(
+  account: account,
+  channelId: channelId,
+  teamId: teamId,
+  name: name,
+);
+
+/// Takes a message, or its thread, to another channel.
+Future<void> moveMessage({
+  required String postId,
+  required String channelId,
+  required Moves what,
+}) => RustLib.instance.api.crateApiActionsMoveMessage(
+  postId: postId,
+  channelId: channelId,
+  what: what,
+);
+
 /// Marks `words` in one channel's messages, on this phone. Each may hold
 /// several, separated by commas. Answers with the words it marks from now on,
 /// for `open_account`.
