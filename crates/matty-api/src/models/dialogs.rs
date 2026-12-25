@@ -13,6 +13,9 @@ use super::{PostActionOption, null_as_default};
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct OpenDialogRequest {
+    /// That of the button press or slash command it answers, which the
+    /// server told whoever sent it.
+    pub trigger_id: String,
     /// The integration's URL; the server posts the submission there.
     pub url: String,
     /// The form.
