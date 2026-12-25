@@ -80,15 +80,13 @@ class _PlaceScreenState extends State<PlaceScreen> with Waits {
 
   @override
   Widget build(BuildContext context) {
-    final channels = _channels.where((row) => row.matches(_filter)).toList();
+    final channels = _channels.named(_filter);
     final known = {for (final channel in _channels) ?channel.userId};
     // Those the user has not written with yet.
     final everyone = Core.of(context).people;
     final people = _filter.isEmpty || everyone == null
         ? const <PersonRow>[]
-        : everyone
-              .where((person) => !known.contains(person.id) && person.matches(_filter))
-              .toList();
+        : everyone.where((person) => !known.contains(person.id)).named(_filter);
     return Screen(
       appBar: AppBar(
         titleSpacing: 0,
