@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use matty_api::models::{Channel, CustomStatus, Draft, FileInfo, MessageAttachment, Post, User};
 use matty_api::ws::ConnectionState;
@@ -208,7 +209,12 @@ fn open(
                         // The app deletes what this could not the next time it
                         // starts.
                         if let Some(files) = files.as_ref().filter(|_| !expired) {
-                            let _ = matty_sync::forget_account(&files.database, Some(&files.media));
+                            // Not before the engine has closed: Windows keeps
+                            // a file that is open, and a picture that still
+                            // comes in would bring its folder back.
+                            drop(session);
+                            closed(&changes);
+                            forget(files);
                         }
                         emit(CoreEvent::SignedOut { expired });
                         return;
@@ -230,6 +236,32 @@ fn open(
         old.changes.close();
     }
     Ok(())
+}
+
+/// Waits until the engine behind `changes` is gone, but not for long: a request
+/// may still hold it.
+fn closed(changes: &async_channel::Receiver<ChangeSet>) {
+    let limit = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < limit {
+        match changes.try_recv() {
+            Ok(_) => {}
+            Err(async_channel::TryRecvError::Closed) => return,
+            Err(async_channel::TryRecvError::Empty) => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+/// Deletes what the phone has of an account. The database can take a moment
+/// more to close.
+fn forget(files: &Files) {
+    for _ in 0..20 {
+        if matty_sync::forget_account(&files.database, Some(&files.media)).is_ok() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Closes `session` if it is still the open one.
