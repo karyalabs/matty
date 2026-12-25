@@ -200,6 +200,15 @@ take a newer one, change `rust/Cargo.toml`'s version in blood-pdf, which
 publishes it, and copy the checksum from that release's notes. It builds on
 the same GPUI version as Matty, and `[patch.crates-io]` gives it Matty's copy.
 
+The script also prepares `cosmic-text`, the text library GPUI uses on Linux and
+the web, from `patches/cosmic-text`. `01-skip-fonts-without-the-character.patch`
+is about characters the app's own font lacks. For each word with one, the
+library tried every installed font in turn until one had it, and forgot the
+answer. It now skips the fonts that lack the character and remembers which ones
+have it. The order of the fonts, and so the font each character gets, stays the
+same. 0.19.0 is its newest release; offer the change upstream before the next
+one, and drop the patch with the release that has it.
+
 The script prepares `syntect`, which colors code blocks, the same way from
 `patches/syntect`. `01-no-endless-loop.patch` ends a loop: on some code, such
 as a comment at the end of a line of JavaScript, the parser went around between

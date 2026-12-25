@@ -1,0 +1,451 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 222c8bc5b51b7e150533bff5a7d6fa5274597197..db6b1471101db60f79682bec7f679f73e9ed64e7 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -212,3 +212,7 @@ version = "0.11.4"
+ 
+ [profile.test]
+ opt-level = 1
++
++[[test]]
++name = "fallback_fonts"
++path = "tests/fallback_fonts.rs"
+diff --git a/src/font/fallback/mod.rs b/src/font/fallback/mod.rs
+index 7ee9a6f1249b28a8412c849ce8f3df32827db93d..f51c761d7723d327b10c41abb33aed1541be88ca 100644
+--- a/src/font/fallback/mod.rs
++++ b/src/font/fallback/mod.rs
+@@ -196,6 +196,10 @@ pub struct FontFallbackIter<'a> {
+     ideal_weight: fontdb::Weight,
+ }
+ 
++fn fits_weight(m_key: &FontMatchKey) -> bool {
++    m_key.font_weight_diff == 0 || m_key.variable_weight_match
++}
++
+ impl<'a> FontFallbackIter<'a> {
+     pub fn new(
+         font_system: &'a mut FontSystem,
+@@ -276,17 +280,63 @@ impl<'a> FontFallbackIter<'a> {
+             .is_some_and(|face| face.families.iter().any(|(name, _)| name == family_name))
+     }
+ 
+-    fn default_font_match_key(&self) -> Option<&FontMatchKey> {
++    fn default_font_match_key(&mut self) -> Option<&FontMatchKey> {
+         let default_family = self.default_families[self.default_i - 1];
+         let default_family_name = self.font_system.db().family_name(default_family);
+ 
+-        self.font_match_keys
+-            .iter()
+-            .filter(|m_key| m_key.font_weight_diff == 0 || m_key.variable_weight_match)
+-            .find(|m_key| self.face_contains_family(m_key.id, default_family_name))
++        // The list starts with the best match, which is nearly always it.
++        let first = self.font_match_keys.first()?;
++        if fits_weight(first) && self.face_contains_family(first.id, default_family_name) {
++            return Some(first);
++        }
++        let default_family_name = default_family_name.to_owned();
++        self.family_position(&default_family_name)
++            .map(|i| &self.font_match_keys[i])
++    }
++
++    /// Where the first face of a family is that fits the wanted weight.
++    fn family_position(&mut self, family_name: &str) -> Option<usize> {
++        let memo = self.font_system.fallback_memo(self.font_match_keys);
++        if let Some(position) = memo.families.get(family_name) {
++            return *position;
++        }
++        let position = self.font_match_keys.iter().position(|m_key| {
++            fits_weight(m_key) && self.face_contains_family(m_key.id, family_name)
++        });
++        self.font_system
++            .fallback_memo(self.font_match_keys)
++            .families
++            .insert(family_name.to_owned(), position);
++        position
++    }
++
++    /// The family's font, unless it has none of the `wanted` characters.
++    fn family_font(&mut self, family_name: &str, wanted: Option<&[char]>) -> Option<Arc<Font>> {
++        let id = self.font_match_keys[self.family_position(family_name)?].id;
++        if wanted.is_some_and(|chars| !chars.iter().any(|&ch| self.font_system.font_has(id, ch))) {
++            return None;
++        }
++        self.font_system.get_font(id, self.ideal_weight)
++    }
++
++    /// The next font to try for the `wanted` characters. The order is the one
++    /// of the iterator, without the fonts that have none of them.
++    pub(crate) fn next_with(&mut self, wanted: &[char]) -> Option<Arc<Font>> {
++        self.advance(Some(wanted))
+     }
+ 
+-    fn next_item(&mut self, fallbacks: &Fallbacks) -> Option<<Self as Iterator>::Item> {
++    fn advance(&mut self, wanted: Option<&[char]>) -> Option<Arc<Font>> {
++        let mut fallbacks = mem::take(&mut self.font_system.fallbacks);
++        let item = self.next_item(&fallbacks, wanted);
++        mem::swap(&mut fallbacks, &mut self.font_system.fallbacks);
++        item
++    }
++
++    fn next_item(
++        &mut self,
++        fallbacks: &Fallbacks,
++        wanted: Option<&[char]>,
++    ) -> Option<<Self as Iterator>::Item> {
+         if let Some(fallback_info) = self.font_system.monospace_fallbacks_buffer.pop_first() {
+             if let Some(font) = self
+                 .font_system
+@@ -431,15 +481,11 @@ impl<'a> FontFallbackIter<'a> {
+             while self.script_i.1 < script_families.len() {
+                 let script_family = script_families[self.script_i.1];
+                 self.script_i.1 += 1;
+-                for m_key in font_match_keys_iter(false) {
+-                    if self.face_contains_family(m_key.id, script_family) {
+-                        if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
+-                            return Some(font);
+-                        }
+-                    }
++                if let Some(font) = self.family_font(script_family, wanted) {
++                    return Some(font);
+                 }
+                 log::debug!(
+-                    "failed to find family '{}' for script {:?} and locale '{}'",
++                    "no font in family '{}' for script {:?} and locale '{}'",
+                     script_family,
+                     script,
+                     self.font_system.locale(),
+@@ -454,20 +500,27 @@ impl<'a> FontFallbackIter<'a> {
+         while self.common_i < common_families.len() {
+             let common_family = common_families[self.common_i];
+             self.common_i += 1;
+-            for m_key in font_match_keys_iter(false) {
+-                if self.face_contains_family(m_key.id, common_family) {
+-                    if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
+-                        return Some(font);
+-                    }
+-                }
++            if let Some(font) = self.family_font(common_family, wanted) {
++                return Some(font);
+             }
+-            log::debug!("failed to find family '{common_family}'");
++            log::debug!("no font in family '{common_family}'");
+         }
+ 
+         //TODO: do we need to do this?
+         //TODO: do not evaluate fonts more than once!
+         let forbidden_families = fallbacks.forbidden_fallback();
+         while self.other_i < self.font_match_keys.len() {
++            if let Some(chars) = wanted {
++                let start = self.other_i;
++                let next = chars.iter().filter_map(|&ch| {
++                    self.font_system
++                        .next_font_with(self.font_match_keys, ch, start)
++                });
++                self.other_i = next.min().unwrap_or(self.font_match_keys.len());
++                if self.other_i == self.font_match_keys.len() {
++                    break;
++                }
++            }
+             let id = self.font_match_keys[self.other_i].id;
+             self.other_i += 1;
+             if forbidden_families
+@@ -488,9 +541,6 @@ impl<'a> FontFallbackIter<'a> {
+ impl Iterator for FontFallbackIter<'_> {
+     type Item = Arc<Font>;
+     fn next(&mut self) -> Option<Self::Item> {
+-        let mut fallbacks = mem::take(&mut self.font_system.fallbacks);
+-        let item = self.next_item(&fallbacks);
+-        mem::swap(&mut fallbacks, &mut self.font_system.fallbacks);
+-        item
++        self.advance(None)
+     }
+ }
+diff --git a/src/font/system.rs b/src/font/system.rs
+index 65422895c6cc0e14baae74391b49514e3c6f0b80..d120614fdc09102ae78c8295003f91bba2b086fd 100644
+--- a/src/font/system.rs
++++ b/src/font/system.rs
+@@ -128,6 +128,51 @@ impl FontCachedCodepointSupportInfo {
+     }
+ }
+ 
++type FaceData = (Arc<dyn AsRef<[u8]> + Send + Sync>, u32);
++
++/// Characters that shaping hides, or draws with another character's glyph,
++/// when a font lacks them.
++fn may_shape_without_glyph(ch: char) -> bool {
++    ch.is_whitespace()
++        || ch.is_control()
++        || matches!(ch,
++            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
++            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2010}'..='\u{2011}'
++            | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}'
++            | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fff8}'
++            | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
++}
++
++/// The first character `ch` decomposes to and its mirror image, if any.
++#[cfg(feature = "swash")]
++fn related(ch: char) -> [Option<char>; 2] {
++    use swash::text::Codepoint as _;
++    [ch.decompose().next(), ch.mirror()]
++}
++
++/// Without the tables to tell, every character might be like an "a".
++#[cfg(not(feature = "swash"))]
++fn related(_: char) -> [Option<char>; 2] {
++    [Some('a'), None]
++}
++
++/// What fallback has learned about one list of font matches, so that the next
++/// word does not go through every font again.
++#[derive(Default)]
++pub(crate) struct FallbackMemo {
++    /// Where each family's first usable face is in the list.
++    pub(crate) families: HashMap<String, Option<usize>>,
++    /// Which fonts in the list have a character.
++    pub(crate) chars: HashMap<char, CharFonts>,
++}
++
++/// The fonts of a list that have one character, as far as anyone has looked.
++#[derive(Default)]
++pub(crate) struct CharFonts {
++    found: Vec<usize>,
++    looked_at: usize,
++}
++
+ /// Access to the system fonts.
+ pub struct FontSystem {
+     /// The locale of the system.
+@@ -153,6 +198,13 @@ pub struct FontSystem {
+     /// Cache for font matches.
+     font_matches_cache: HashMap<FontMatchAttrs, Arc<Vec<FontMatchKey>>>,
+ 
++    /// What fallback knows about each list in `font_matches_cache`, by the
++    /// list's address. Cleared with it, since only that keeps the lists alive.
++    fallback_memos: HashMap<usize, FallbackMemo>,
++
++    /// The contents of the font files fallback has looked into.
++    face_data: HashMap<fontdb::ID, Option<FaceData>>,
++
+     /// Scratch buffer for shaping and laying out.
+     pub(crate) shape_buffer: ShapeBuffer,
+ 
+@@ -181,6 +233,7 @@ impl fmt::Debug for FontSystem {
+ 
+ impl FontSystem {
+     const FONT_MATCHES_CACHE_SIZE_LIMIT: usize = 256;
++    const FALLBACK_CHARS_LIMIT: usize = 8192;
+     /// Create a new [`FontSystem`], that allows access to any installed system fonts
+     ///
+     /// # Timing
+@@ -262,6 +315,8 @@ impl FontSystem {
+             per_script_monospace_font_ids,
+             font_cache: HashMap::default(),
+             font_matches_cache: HashMap::default(),
++            fallback_memos: HashMap::default(),
++            face_data: HashMap::default(),
+             font_codepoint_support_info_cache: HashMap::default(),
+             monospace_fallbacks_buffer: BTreeSet::default(),
+             #[cfg(feature = "shape-run-cache")]
+@@ -290,6 +345,8 @@ impl FontSystem {
+     /// Get a mutable reference to the database.
+     pub fn db_mut(&mut self) -> &mut fontdb::Database {
+         self.font_matches_cache.clear();
++        self.fallback_memos.clear();
++        self.face_data.clear();
+         &mut self.db
+     }
+ 
+@@ -320,6 +377,76 @@ impl FontSystem {
+             .clone()
+     }
+ 
++    pub(crate) fn fallback_memo(&mut self, list: &[FontMatchKey]) -> &mut FallbackMemo {
++        self.fallback_memos
++            .entry(list.as_ptr() as usize)
++            .or_default()
++    }
++
++    /// The first font in `list`, from `start` on, that has `ch`.
++    pub(crate) fn next_font_with(
++        &mut self,
++        list: &[FontMatchKey],
++        ch: char,
++        start: usize,
++    ) -> Option<usize> {
++        let chars = &mut self.fallback_memo(list).chars;
++        let mut fonts = chars.remove(&ch).unwrap_or_default();
++        let known = fonts.found.partition_point(|&i| i < start);
++        let mut next = fonts.found.get(known).copied();
++        while next.is_none() && fonts.looked_at < list.len() {
++            let i = fonts.looked_at;
++            fonts.looked_at += 1;
++            if self.font_has(list[i].id, ch) {
++                fonts.found.push(i);
++                next = (i >= start).then_some(i);
++            }
++        }
++        let chars = &mut self.fallback_memo(list).chars;
++        if chars.len() >= Self::FALLBACK_CHARS_LIMIT {
++            chars.clear();
++        }
++        chars.insert(ch, fonts);
++        next
++    }
++
++    /// Whether shaping `ch` with this font can give more than the box for a
++    /// missing character. Says yes when unsure. Does not load the font, which
++    /// takes far longer and keeps it in memory.
++    pub(crate) fn font_has(&mut self, id: fontdb::ID, ch: char) -> bool {
++        if may_shape_without_glyph(ch) {
++            return true;
++        }
++        let db = &mut self.db;
++        let Some((data, index)) = self.face_data.entry(id).or_insert_with(|| {
++            #[cfg(feature = "std")]
++            unsafe {
++                db.make_shared_face_data(id);
++            }
++            let face = db.face(id)?;
++            match &face.source {
++                fontdb::Source::Binary(data) => Some((Arc::clone(data), face.index)),
++                #[cfg(feature = "std")]
++                fontdb::Source::SharedFile(_, data) => Some((Arc::clone(data), face.index)),
++                #[cfg(feature = "std")]
++                fontdb::Source::File(_) => None,
++            }
++        }) else {
++            return false;
++        };
++        let Ok(font) = skrifa::FontRef::from_index((**data).as_ref(), *index) else {
++            return false;
++        };
++        let charmap = font.charmap();
++        let has = |ch: char| charmap.map(ch).is_some_and(|glyph| glyph.to_u32() != 0);
++        // Shaping can also build an accented letter from its parts, draw a
++        // Korean syllable's parts with the glyph for the whole, and turn a
++        // bracket around in right-to-left text.
++        has(ch)
++            || related(ch).into_iter().flatten().any(has)
++            || (matches!(ch, '\u{1100}'..='\u{1112}') && has('가'))
++    }
++
+     pub fn is_monospace(&self, id: fontdb::ID) -> bool {
+         self.monospace_font_ids.binary_search(&id).is_ok()
+     }
+@@ -361,6 +488,7 @@ impl FontSystem {
+         if self.font_matches_cache.len() >= Self::FONT_MATCHES_CACHE_SIZE_LIMIT {
+             log::trace!("clear font mache cache");
+             self.font_matches_cache.clear();
++            self.fallback_memos.clear();
+         }
+ 
+         self.font_matches_cache
+diff --git a/src/shape.rs b/src/shape.rs
+index ec98963bbc0109eaa242474a02d1377b35a693dc..c4c0854b0d68d80e631551b34e0c844d2b35af35 100644
+--- a/src/shape.rs
++++ b/src/shape.rs
+@@ -323,9 +323,14 @@ fn shape_run(
+         )
+     };
+ 
+-    //TODO: improve performance!
+     while !missing.is_empty() {
+-        let Some(font) = font_iter.next() else {
++        let mut wanted: Vec<char> = missing
++            .iter()
++            .filter_map(|&start| line[start..end_run].chars().next())
++            .collect();
++        wanted.sort_unstable();
++        wanted.dedup();
++        let Some(font) = font_iter.next_with(&wanted) else {
+             break;
+         };
+ 
+diff --git a/tests/fallback_fonts.rs b/tests/fallback_fonts.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..b92465ca9f308917a27219ae3957e24299530dae
+--- /dev/null
++++ b/tests/fallback_fonts.rs
+@@ -0,0 +1,81 @@
++use cosmic_text::fallback::FontFallbackIter;
++use cosmic_text::{Attrs, AttrsList, Family, FontSystem, ShapeLine, Shaping, Weight};
++
++fn font_system() -> FontSystem {
++    let mut font_system =
++        FontSystem::new_with_locale_and_db("en-US".into(), fontdb::Database::new());
++    font_system.db_mut().load_fonts_dir("fonts");
++    font_system
++}
++
++// Fallback skips the fonts without a character. That must not change which
++// font a character gets: the first one, in the order of the fonts, that has it.
++#[test]
++fn a_character_gets_the_first_font_that_has_it() {
++    for weight in [Weight::NORMAL, Weight::SEMIBOLD, Weight::BOLD] {
++        let attrs = Attrs::new()
++            .family(Family::Name("Fira Mono"))
++            .weight(weight);
++        let mut used = font_system();
++        for ch in "ѫשلØ→ʞ◌ñ".chars() {
++            let text = ch.to_string();
++            let expected = {
++                let mut font_system = font_system();
++                let matches = font_system.get_font_matches(&attrs);
++                FontFallbackIter::new(
++                    &mut font_system,
++                    &matches,
++                    &[&attrs.family],
++                    &[],
++                    &text,
++                    weight,
++                )
++                .find(|font| font.as_swash().charmap().map(ch) != 0)
++                .map(|font| font.id())
++            };
++            // Twice, since the second time answers from memory.
++            for _ in 0..2 {
++                let line = ShapeLine::new(
++                    &mut used,
++                    &text,
++                    &AttrsList::new(&attrs),
++                    Shaping::Advanced,
++                    4,
++                );
++                let glyph = &line.spans[0].words[0].glyphs[0];
++                let font = (glyph.glyph_id != 0).then_some(glyph.font_id);
++                let name = |id| used.db().face(id).unwrap().post_script_name.clone();
++                assert_eq!(font.map(name), expected.map(name), "{ch} at {weight:?}");
++            }
++        }
++    }
++}
++
++// Shaping can use a font that lacks the character itself: it turns brackets
++// around in right-to-left text and builds accented letters from their parts.
++#[test]
++fn nothing_goes_missing_that_a_font_can_shape() {
++    let attrs = Attrs::new().family(Family::Name("Noto Sans Hebrew"));
++    for text in [
++        "(שלום)",
++        "e\u{302}\u{301}",
++        "Ế",
++        "a\u{200d}\u{fe0f}",
++        "a\u{2011}b",
++    ] {
++        let line = ShapeLine::new(
++            &mut font_system(),
++            text,
++            &AttrsList::new(&attrs),
++            Shaping::Advanced,
++            4,
++        );
++        let glyphs = line.spans.iter().flat_map(|span| &span.words);
++        assert!(
++            glyphs
++                .flat_map(|word| &word.glyphs)
++                .all(|glyph| glyph.glyph_id != 0),
++            "{text:?}"
++        );
++    }
++}
