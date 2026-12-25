@@ -83,13 +83,9 @@ pub(crate) fn confirm(
             )?;
         }
     }
-    dirty.channels.insert(post.channel_id.clone());
     dirty.outbox.insert(post.channel_id.clone());
-    crate::events::touch_channel(conn, &post.channel_id, dirty)?;
-    if !post.root_id.is_empty() {
-        dirty.threads.insert(post.root_id.clone());
-    }
-    Ok(())
+    crate::events::touch_posts(post, dirty);
+    crate::events::touch_channel(conn, &post.channel_id, dirty)
 }
 
 /// Marks a send failed; its row and text stay for a retry.
@@ -407,7 +403,7 @@ mod tests {
         let mut dirty = Dirty::default();
         confirm(store.conn(), "me:1", &server_post(), Some(ME), &mut dirty).unwrap();
         assert!(dirty.teams.iter().eq(["t"]) && !dirty.all_teams);
-        assert!(dirty.unreads);
+        assert!(dirty.unreads && dirty.channels.contains("c") && dirty.outbox.contains("c"));
     }
 
     /// However the REST response and any number of `posted` echoes

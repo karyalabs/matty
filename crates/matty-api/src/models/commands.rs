@@ -219,18 +219,6 @@ pub struct OutgoingOAuthConnection {
     /// Empty for a new one.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub id: String,
-    /// Who made it.
-    #[serde(
-        deserialize_with = "null_as_default",
-        skip_serializing_if = "String::is_empty"
-    )]
-    pub creator_id: String,
-    /// Created, in epoch milliseconds.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub create_at: i64,
-    /// Last changed, in epoch milliseconds.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub update_at: i64,
     /// Name shown in lists.
     #[serde(deserialize_with = "null_as_default")]
     pub name: String,
@@ -312,10 +300,6 @@ pub struct CommandResponse {
     pub ephemeral_text: String,
 }
 
-fn is_zero(value: &i64) -> bool {
-    *value == 0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,11 +320,10 @@ mod tests {
         assert!(connection.audiences.is_empty());
         let sent = serde_json::to_value(OutgoingOAuthConnection {
             id: String::new(),
-            create_at: 0,
             ..connection
         })
         .unwrap();
-        for absent in ["id", "client_secret", "credentials_password", "create_at"] {
+        for absent in ["id", "client_secret", "credentials_password"] {
             assert!(sent.get(absent).is_none(), "{absent} sent");
         }
         assert_eq!(sent["client_id"], "ci");

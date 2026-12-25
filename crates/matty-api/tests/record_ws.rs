@@ -136,21 +136,15 @@ async fn record_ws_fixtures() {
         )
         .await
         .unwrap();
-    rest(
-        &admin,
-        "POST",
-        "reactions",
-        json!({"user_id": admin_user.id, "post_id": root.id, "emoji_name": "tada"}),
-    )
-    .await;
+    admin
+        .add_reaction(&admin_user.id, &root.id, "tada")
+        .await
+        .unwrap();
     pause().await;
-    rest(
-        &admin,
-        "DELETE",
-        &format!("users/{}/posts/{}/reactions/tada", admin_user.id, root.id),
-        json!(null),
-    )
-    .await;
+    admin
+        .remove_reaction(&admin_user.id, &root.id, "tada")
+        .await
+        .unwrap();
 
     // Threads: the tester replies (and so follows), the admin replies again.
     let reply = tester
@@ -194,20 +188,8 @@ async fn record_ws_fixtures() {
 
     // Typing and status.
     admin_ws.user_typing(&random, "").await.unwrap();
-    rest(
-        &tester,
-        "PUT",
-        &format!("users/{}/status", me.id),
-        json!({"user_id": me.id, "status": "dnd"}),
-    )
-    .await;
-    rest(
-        &tester,
-        "PUT",
-        &format!("users/{}/status", me.id),
-        json!({"user_id": me.id, "status": "online"}),
-    )
-    .await;
+    tester.set_status(&me.id, "dnd", None).await.unwrap();
+    tester.set_status(&me.id, "online", None).await.unwrap();
 
     // Channels.
     let suffix = now() % 1_000_000;
@@ -215,13 +197,7 @@ async fn record_ws_fixtures() {
         "team_id": team.id, "name": format!("ws-fixture-{suffix}"), "display_name": "WS fixture", "type": "O"
     })).await;
     let created_id = created["id"].as_str().unwrap().to_string();
-    rest(
-        &admin,
-        "POST",
-        &format!("channels/{created_id}/members"),
-        json!({"user_id": me.id}),
-    )
-    .await;
+    admin.add_channel_member(&created_id, &me.id).await.unwrap();
     pause().await;
     rest(
         &admin,
@@ -237,62 +213,26 @@ async fn record_ws_fixtures() {
         json!({"channel_id": created_id, "user_id": me.id, "mark_unread": "mention"}),
     )
     .await;
-    rest(
-        &admin,
-        "PUT",
-        &format!("channels/{created_id}/privacy"),
-        json!({"privacy": "P"}),
-    )
-    .await;
+    admin.set_channel_privacy(&created_id, true).await.unwrap();
     pause().await;
-    rest(
-        &admin,
-        "DELETE",
-        &format!("channels/{created_id}/members/{}", me.id),
-        json!(null),
-    )
-    .await;
-    rest(
-        &admin,
-        "POST",
-        &format!("channels/{created_id}/members"),
-        json!({"user_id": me.id}),
-    )
-    .await;
+    admin
+        .remove_channel_member(&created_id, &me.id)
+        .await
+        .unwrap();
+    admin.add_channel_member(&created_id, &me.id).await.unwrap();
     pause().await;
-    rest(
-        &admin,
-        "DELETE",
-        &format!("channels/{created_id}"),
-        json!(null),
-    )
-    .await;
+    admin.archive_channel(&created_id).await.unwrap();
     pause().await;
-    rest(
-        &admin,
-        "POST",
-        &format!("channels/{created_id}/restore"),
-        json!({}),
-    )
-    .await;
+    admin.restore_channel(&created_id).await.unwrap();
     let other = admin
         .users_by_usernames(&["ada.lovelace".to_string()])
         .await
         .unwrap();
-    rest(
-        &admin,
-        "POST",
-        "channels/direct",
-        json!([admin_user.id, me.id]),
-    )
-    .await;
-    rest(
-        &admin,
-        "POST",
-        "channels/group",
-        json!([admin_user.id, me.id, other[0].id]),
-    )
-    .await;
+    admin.direct_channel(&admin_user.id, &me.id).await.unwrap();
+    admin
+        .group_channel(&[admin_user.id.clone(), me.id.clone(), other[0].id.clone()])
+        .await
+        .unwrap();
 
     // Users.
     rest(
@@ -362,13 +302,7 @@ async fn record_ws_fixtures() {
     )
     .await;
     pause().await;
-    rest(
-        &tester,
-        "DELETE",
-        &format!("{categories_path}/{category_id}"),
-        json!(null),
-    )
-    .await;
+    tester.delete_category(&team.id, category_id).await.unwrap();
 
     // Teams.
     rest(
@@ -420,13 +354,7 @@ async fn record_ws_fixtures() {
     edited["message"] = json!("draft text, edited");
     rest(&tester, "POST", "drafts", edited).await;
     pause().await;
-    rest(
-        &tester,
-        "DELETE",
-        &format!("users/{}/channels/{design}/drafts", me.id),
-        json!(null),
-    )
-    .await;
+    tester.delete_draft(&me.id, &design, "").await.unwrap();
 
     // An ephemeral message from a slash command error.
     let _ = tester
