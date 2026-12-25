@@ -189,6 +189,7 @@ pub(crate) enum Loaded {
         listing: crate::Listing,
         posts: Vec<matty_api::models::Post>,
     },
+    /// A team as its settings show it.
     TeamSettings(Box<matty_api::models::Team>),
     /// The signed-in user after multi-factor authentication changed.
     Mfa(matty_api::models::User),
@@ -201,6 +202,7 @@ pub(crate) enum Loaded {
     },
     /// A team the user joined; its channels follow as [`Loaded::Team`].
     TeamInfo(Box<Team>),
+    /// A team's sidebar categories, reloaded.
     Categories {
         team_id: String,
         categories: SidebarCategories,
