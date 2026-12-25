@@ -9,7 +9,7 @@ use matty_api::models::{
 use matty_api::ws::ConnectionState;
 use matty_store::outbox::Outgoing;
 use matty_store::posts::ThreadSummary;
-use matty_store::sidebar::{SidebarSection, TeamWithUnreads};
+use matty_store::sidebar::{SidebarChannel, SidebarSection, TeamWithUnreads};
 
 /// Posts kept in an open channel's snapshot.
 pub const POSTS_WINDOW: usize = 200;
@@ -30,6 +30,15 @@ pub enum ChangeSet {
     /// [`Command::ShowPreviews`](crate::Command::ShowPreviews). Channels
     /// with nothing cached are left out.
     Previews(Arc<[Post]>),
+    /// The direct and group conversations the user closed, which a sidebar
+    /// about to be sent leaves out, for naming where a message is. Sent
+    /// after [`Command::ShowPreviews`](crate::Command::ShowPreviews).
+    Closed {
+        /// The team.
+        team_id: String,
+        /// Its closed conversations.
+        channels: Arc<[SidebarChannel]>,
+    },
     /// A post in `channel_id` was pinned (`delta` 1) or unpinned or
     /// deleted while pinned (-1), for the header's pinned count (#1904).
     PinCount {

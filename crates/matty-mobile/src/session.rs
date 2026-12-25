@@ -236,6 +236,7 @@ fn open(
             teams: Vec::new(),
             team_names: HashMap::new(),
             sidebars: HashMap::new(),
+            closed: HashMap::new(),
             users: HashMap::new(),
             names: Names::kept_at(files.as_ref().map(|files| files.media.join("names"))),
             emoticons: true,
@@ -1161,6 +1162,8 @@ struct State {
     team_names: HashMap<String, String>,
     /// Each team's sections by team id.
     sidebars: HashMap<String, Arc<[SidebarSection]>>,
+    /// The conversations the user closed, which those leave out.
+    closed: HashMap<String, Arc<[SidebarChannel]>>,
     users: HashMap<String, User>,
     names: Names,
     /// Whether `:)` shows as an emoji.
@@ -1219,8 +1222,12 @@ impl State {
             .flat_map(|section| &section.channels)
     }
 
+    /// One of the user's channels, in the sidebar or closed.
     fn channel(&self, id: &str) -> Option<&SidebarChannel> {
-        self.channels().find(|channel| channel.id == id)
+        let closed = self.closed.values().flat_map(|channels| channels.iter());
+        self.channels()
+            .chain(closed)
+            .find(|channel| channel.id == id)
     }
 
     /// Reads what is new in the conversation on screen. Only when something came
@@ -1492,6 +1499,9 @@ impl State {
                         self.presence.insert(status.user_id.clone(), presence);
                     }
                     home = true;
+                }
+                ChangeSet::Closed { team_id, channels } => {
+                    self.closed.insert(team_id, channels);
                 }
                 ChangeSet::Previews(posts) => {
                     for post in posts.iter() {

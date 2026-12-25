@@ -4496,12 +4496,16 @@ impl Engine {
                 unexplained = muted::to_fetch(&split, &mut self.muted_tried);
             }
             for team_id in teams {
-                match sidebar::sidebar_snapshot(conn, &team_id, user_id, mode) {
-                    Ok(mut sections) => {
+                match sidebar::sidebar_and_closed(conn, &team_id, user_id, mode) {
+                    Ok((mut sections, closed)) => {
                         for channel in sections.iter_mut().flat_map(|s| s.channels.iter_mut()) {
                             channel.unreads.wide_mentions = split.wide_in(&channel.id);
                         }
                         if self.previews {
+                            changes.push(ChangeSet::Closed {
+                                team_id: team_id.clone(),
+                                channels: Arc::from(closed),
+                            });
                             let ids: Vec<&str> = sections
                                 .iter()
                                 .flat_map(|section| &section.channels)

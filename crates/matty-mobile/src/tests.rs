@@ -7,6 +7,7 @@ use std::time::Duration;
 use matty_api::models::Post;
 use matty_markdown::ImageDimensions;
 use matty_notify::MentionKeys;
+use matty_sync::Command;
 
 use crate::api::rows::{
     ActivityKind, ActivityRow, ChannelKind, ChannelRow, ClearAfter, CoreEvent, LinkPlace, LinkStep,
@@ -735,6 +736,41 @@ fn links_lead_to_people_channels_and_messages() {
     assert!(matches!(step("matty://hashtag/launch"),
         LinkStep::Search { terms } if terms == "#launch"));
     assert!(matches!(step("matty://special/here"), LinkStep::Nothing));
+}
+
+/// The user closed the conversation, which only leaves the sidebar.
+#[test]
+fn a_closed_conversations_messages_are_listed_and_linked_to() {
+    let app = App::open();
+    let messages = || {
+        app.until(|event| match event {
+            CoreEvent::Home { messages, .. } if !messages.is_empty() => Some(messages),
+            _ => None,
+        })
+    };
+    let ChannelRow { id, name, .. } = messages().remove(0);
+    actions::open_channel(id.clone());
+    let post = app.posts(&id, |posts| !posts.is_empty()).remove(0).id;
+    actions::close_channel(id.clone());
+    session::current().unwrap().send(Command::CloseDirect {
+        channel_id: id.clone(),
+    });
+    while messages().iter().any(|channel| channel.id == id) {}
+
+    actions::load_saved();
+    actions::set_saved(post.clone(), true);
+    let saved = app.until(|event| match event {
+        CoreEvent::Saved { rows } => rows.into_iter().find(|row| row.post_id == post),
+        _ => None,
+    });
+    assert_eq!(saved.channel.name, name);
+    let link = actions::link_to(post);
+    actions::follow_link(link.clone());
+    let place = app.until(|event| match event {
+        CoreEvent::Linked { url, place } if url == link => Some(place),
+        _ => None,
+    });
+    assert!(matches!(place, LinkPlace::Channel { channel, .. } if channel.name == name));
 }
 
 #[test]
