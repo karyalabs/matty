@@ -128,6 +128,9 @@ def prepare_blood_pdf():
         with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
             extract(data, tmp)
             source = Path(tmp) / f"blood-pdf-{version}"
+            # It has a style of its own, and `cargo fmt --all` goes into path
+            # dependencies.
+            (source / "rustfmt.toml").write_text("disable_all_formatting = true\n")
             (source / ".matty-stamp").write_text(stamp)
             if target.exists():
                 shutil.rmtree(target)
