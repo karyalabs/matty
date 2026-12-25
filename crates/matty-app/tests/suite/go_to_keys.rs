@@ -39,7 +39,9 @@ fn waiting(cx: &mut VisualTestContext) -> bool {
 fn typed(cx: &mut VisualTestContext) -> String {
     assert!(cx.in_text_field(), "the caret is in a field");
     let seen = cx.seen();
-    let mut focused = seen.iter().filter(|e| e.focused() == Some(true));
+    let mut focused = seen
+        .iter()
+        .filter(|element| matches!(element.try_focused(), Ok(Some(true))));
     let value = focused.find_map(|element| element.value());
     value.unwrap_or_default().to_owned()
 }
@@ -70,13 +72,16 @@ fn each_pair_goes_to_its_place(cx: &mut TestAppContext) {
     // Straight on from there.
     cx.press_and_settle("g d");
     assert_eq!(cx.open_row(), "Drafts");
-    for (keys, title) in [
-        ("g m", "Recent mentions"),
-        ("g s", "Saved messages"),
-        ("g u", "All unreads"),
+    for (keys, mentions, saved) in [
+        ("g m", true, false),
+        ("g s", false, true),
+        // All unreads, which has no button there.
+        ("g u", false, false),
     ] {
         cx.press_and_settle(keys);
-        assert!(cx.has(title), "{keys}: {:?}", cx.labels());
+        assert!(cx.has("Expand"), "{keys} opens the right pane");
+        assert_eq!(cx.pressed("Recent mentions"), Some(mentions), "{keys}");
+        assert_eq!(cx.pressed("Saved messages"), Some(saved), "{keys}");
         assert_eq!(cx.message(), "", "{keys} typed nothing");
     }
 }
@@ -138,8 +143,9 @@ fn a_text_field_gets_every_letter_at_once(cx: &mut TestAppContext) {
     cx.click_at(at);
     types_at_once(PAIRS, &mut cx);
 
-    // A dialog's field.
-    cx.press_and_settle("secondary-shift-n");
+    // The New message dialog.
+    cx.press_and_settle("secondary-shift-k");
+    cx.click_last("Search people");
     types_at_once(PAIRS, &mut cx);
 }
 
