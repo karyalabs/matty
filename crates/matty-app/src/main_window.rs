@@ -9106,6 +9106,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use crate::deeplink::DeepLink;
         use crate::links::LinkTarget;
         let (server, teams, team) = if let Some(live) = &self.live {
             (
@@ -9127,6 +9128,13 @@ impl MainWindow {
         match links::route(url, server.as_deref(), &names) {
             LinkTarget::External(url) if external => {
                 if self.open_on_other_server(&url, window, cx) {
+                    return;
+                }
+                // A `mattermost://` page is Matty's own to open.
+                if let Some(DeepLink::Page { host, path }) = DeepLink::parse(&url) {
+                    // The link may have been clicked in a pop-out.
+                    window.activate_window();
+                    self.open_page(&host, &path, window, cx);
                     return;
                 }
                 match links::opens_directly(&url) {
