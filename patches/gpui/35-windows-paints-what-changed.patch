@@ -424,7 +424,7 @@ index fbe2b4f4aaad648c224c87436dfe749681e15420..7bf502a8659e38e732072e54dc78c40e
  
          let textures = match id.kind {
 diff --git a/crates/gpui_renderer_d3d11/src/directx_renderer.rs b/crates/gpui_renderer_d3d11/src/directx_renderer.rs
-index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90c7322777 100644
+index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..816cf9845faeb3b17ee4a8c350aea2bd37105059 100644
 --- a/crates/gpui_renderer_d3d11/src/directx_renderer.rs
 +++ b/crates/gpui_renderer_d3d11/src/directx_renderer.rs
 @@ -8,6 +8,7 @@ use std::{
@@ -457,18 +457,16 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
                  D3D11_COMPARISON_ALWAYS, D3D11_COMPARISON_GREATER, D3D11_CPU_ACCESS_WRITE,
                  D3D11_CULL_NONE, D3D11_DEFAULT_STENCIL_READ_MASK, D3D11_DEFAULT_STENCIL_WRITE_MASK,
                  D3D11_DEPTH_STENCIL_DESC, D3D11_DEPTH_STENCILOP_DESC, D3D11_DEPTH_WRITE_MASK,
-@@ -53,8 +54,9 @@ use windows::{
+@@ -53,7 +54,8 @@ use windows::{
                      DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT,
                      DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_D32_FLOAT, DXGI_SAMPLE_DESC,
                  },
 -                DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_PRESENT, DXGI_SCALING_NONE, DXGI_SCALING_STRETCH,
--                DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-+                DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_PRESENT, DXGI_PRESENT_PARAMETERS,
-+                DXGI_SCALING_NONE, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
-+                DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
++                DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_PRESENT,
++                DXGI_PRESENT_PARAMETERS, DXGI_SCALING_NONE, DXGI_SCALING_STRETCH,
+                 DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
                  DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter1, IDXGIDevice, IDXGIFactory6,
                  IDXGISwapChain1,
-             },
 @@ -91,6 +93,10 @@ pub struct D3D11Renderer {
      /// In that case we want to discard the first frame that we draw as we got reset in the middle of a frame
      /// meaning we lost all the allocated gpu textures and scene resources.
@@ -498,16 +496,15 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
      render_target: Option<ID3D11Texture2D>,
      render_target_view: Option<ID3D11RenderTargetView>,
      depth_stencil_texture: ID3D11Texture2D,
-@@ -173,6 +184,8 @@ impl DirectXRendererDevices {
+@@ -173,6 +184,7 @@ impl DirectXRendererDevices {
          } else {
              Some(device.cast().context("Creating DXGI device")?)
          };
-+        let is_software = unsafe { adapter.GetDesc1() }
-+            .is_ok_and(|desc| desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0);
++        let is_software = unsafe { adapter.GetDesc1() }.is_ok_and(|desc| is_software(&desc));
          let annotation = device_context.cast().ok();
          let device_context1 = device_context.cast().ok();
  
-@@ -183,6 +196,7 @@ impl DirectXRendererDevices {
+@@ -183,6 +195,7 @@ impl DirectXRendererDevices {
              device_context: device_context.clone(),
              device_context1,
              dxgi_device,
@@ -515,7 +512,7 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
              annotation,
          })
      }
-@@ -235,6 +249,8 @@ impl D3D11Renderer {
+@@ -235,6 +248,8 @@ impl D3D11Renderer {
              width: 1,
              height: 1,
              skip_draws: false,
@@ -524,7 +521,7 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
          })
      }
  
-@@ -243,13 +259,16 @@ impl D3D11Renderer {
+@@ -243,13 +258,16 @@ impl D3D11Renderer {
          self.atlas.clone()
      }
  
@@ -547,7 +544,7 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
          let FontRenderingParams {
              gamma_ratios,
              grayscale_enhanced_contrast,
-@@ -270,13 +289,24 @@ impl D3D11Renderer {
+@@ -270,13 +288,24 @@ impl D3D11Renderer {
              }],
          )?;
          unsafe {
@@ -579,7 +576,7 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
              device_context.ClearDepthStencilView(
                  resources
                      .depth_stencil_view
-@@ -308,14 +338,29 @@ impl D3D11Renderer {
+@@ -308,14 +337,29 @@ impl D3D11Renderer {
          Some(())
      }
  
@@ -615,7 +612,7 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
          };
          result.ok().context("Presenting swap chain failed")
      }
-@@ -391,6 +436,7 @@ impl D3D11Renderer {
+@@ -391,6 +435,7 @@ impl D3D11Renderer {
          self.globals = globals;
          self.pipelines = pipelines;
          self.direct_composition = direct_composition;
@@ -623,7 +620,7 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
          self.skip_draws = true;
          Ok(())
      }
-@@ -406,8 +452,45 @@ impl D3D11Renderer {
+@@ -406,8 +451,45 @@ impl D3D11Renderer {
              // and so likely do not have the textures anymore that are required for drawing
              return Ok(());
          }
@@ -671,7 +668,7 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
      }
  
      /// Clear the render target for `background_appearance` and encode every
-@@ -419,6 +502,7 @@ impl D3D11Renderer {
+@@ -419,6 +501,7 @@ impl D3D11Renderer {
          &mut self,
          scene: &Scene,
          background_appearance: WindowBackgroundAppearance,
@@ -679,7 +676,7 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
      ) -> Result<()> {
          let depth_scale = quad_depth_scale(scene.quads.len());
          self.pre_draw(
-@@ -427,6 +511,7 @@ impl D3D11Renderer {
+@@ -427,6 +510,7 @@ impl D3D11Renderer {
                  _ => [0.0f32; 4],
              },
              depth_scale,
@@ -687,7 +684,7 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
          )?;
          self.upload_scene_buffers(scene)?;
  
-@@ -527,8 +612,15 @@ impl D3D11Renderer {
+@@ -527,8 +611,15 @@ impl D3D11Renderer {
              !self.skip_draws,
              "render_to_image unavailable while recovering from a lost device"
          );
@@ -704,7 +701,7 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
          let devices = self.devices.as_ref().context("devices missing")?;
          let device = &devices.device;
          let context = &devices.device_context;
-@@ -634,11 +726,13 @@ impl D3D11Renderer {
+@@ -634,11 +725,13 @@ impl D3D11Renderer {
          }
          self.width = width;
          self.height = height;
@@ -718,7 +715,16 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
          resources.render_target.take();
          resources.render_target_view.take();
  
-@@ -968,16 +1062,22 @@ impl DirectXResources {
+@@ -911,7 +1004,7 @@ impl D3D11Renderer {
+     pub fn gpu_specs(&self) -> Result<GpuSpecs> {
+         let devices = self.devices.as_ref().context("devices missing")?;
+         let desc = unsafe { devices.adapter.GetDesc1() }?;
+-        let is_software_emulated = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0;
++        let is_software_emulated = is_software(&desc);
+         let device_name = String::from_utf16_lossy(&desc.Description)
+             .trim_matches(char::from(0))
+             .to_string();
+@@ -968,16 +1061,22 @@ impl DirectXResources {
          };
  
          let (
@@ -742,7 +748,7 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
              render_target: Some(render_target),
              render_target_view,
              depth_stencil_texture,
-@@ -994,12 +1094,14 @@ impl DirectXResources {
+@@ -994,12 +1093,14 @@ impl DirectXResources {
          height: u32,
      ) -> Result<()> {
          let (
@@ -757,7 +763,22 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
          self.render_target = Some(render_target);
          self.render_target_view = render_target_view;
          self.depth_stencil_texture = depth_stencil_texture;
-@@ -1451,18 +1553,26 @@ fn create_resources(
+@@ -1382,6 +1483,14 @@ impl Drop for D3D11Renderer {
+     }
+ }
+ 
++/// Whether `adapter` has the processor paint. Without a graphics driver, the main adapter is
++/// "Microsoft Basic Render Driver" too, but isn't flagged as software because it has a screen.
++fn is_software(adapter: &DXGI_ADAPTER_DESC1) -> bool {
++    const BASIC_RENDER_DRIVER: (u32, u32) = (0x1414, 0x8c);
++    adapter.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0
++        || (adapter.VendorId, adapter.DeviceId) == BASIC_RENDER_DRIVER
++}
++
+ #[inline]
+ fn get_comp_device(dxgi_device: &IDXGIDevice) -> Result<IDCompositionDevice> {
+     Ok(unsafe { DCompositionCreateDevice(dxgi_device)? })
+@@ -1451,18 +1560,26 @@ fn create_resources(
      width: u32,
      height: u32,
  ) -> Result<(
@@ -786,7 +807,7 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
          render_target,
          render_target_view,
          depth_stencil_texture,
-@@ -1472,14 +1582,35 @@ fn create_resources(
+@@ -1472,14 +1589,35 @@ fn create_resources(
  }
  
  #[inline]
@@ -828,7 +849,7 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
  }
  
  #[inline]
-@@ -1528,7 +1659,11 @@ fn create_depth_stencil_texture_and_view(
+@@ -1528,7 +1666,11 @@ fn create_depth_stencil_texture_and_view(
  }
  
  #[inline]
@@ -841,7 +862,7 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
      let desc = D3D11_RASTERIZER_DESC {
          FillMode: D3D11_FILL_SOLID,
          CullMode: D3D11_CULL_NONE,
-@@ -1537,7 +1672,7 @@ fn set_rasterizer_state(device: &ID3D11Device, device_context: &ID3D11DeviceCont
+@@ -1537,7 +1679,7 @@ fn set_rasterizer_state(device: &ID3D11Device, device_context: &ID3D11DeviceCont
          DepthBiasClamp: 0.0,
          SlopeScaledDepthBias: 0.0,
          DepthClipEnable: true.into(),
@@ -850,7 +871,7 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
          MultisampleEnable: true.into(),
          AntialiasedLineEnable: false.into(),
      };
-@@ -1833,3 +1968,95 @@ pub(crate) mod shader_resources {
+@@ -1833,3 +1975,97 @@ pub(crate) mod shader_resources {
          Ok(bytes)
      }
  }
@@ -902,7 +923,8 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
 +        let mut changes = session.create_renderer(windows[0], fonts)?;
 +        let mut everything = session.create_renderer(windows[1], fonts)?;
 +        if !changes.devices.as_ref().is_some_and(|it| it.is_software) {
-+            eprintln!("a graphics card always paints everything");
++            let desc = unsafe { changes.devices.as_ref().unwrap().adapter.GetDesc1() }?;
++            eprintln!("{desc:?}: a graphics card always paints everything");
 +            return Ok(());
 +        }
 +        let mut scenes = [RandomScenes::default(), RandomScenes::default()];
@@ -939,6 +961,7 @@ index 56c05c8bdfbbc831eab55088ec59afc7f1ca4891..4fdb5e2a8097943105f53d542063df90
 +            partly > 80 && nothing > 0 && whole > 10,
 +            "{partly} {nothing} {whole}"
 +        );
++        eprintln!("{partly} painted partly, {nothing} not at all, {whole} whole");
 +        drop((changes, everything));
 +        for window in windows {
 +            unsafe { DestroyWindow(window)? };
