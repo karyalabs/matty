@@ -656,13 +656,13 @@ fn scrolling_leaves_the_header_and_composer_alone(cx: &mut TestAppContext) {
     let (button, none) = (MouseButton::Left, Modifiers::none());
     scene.cx.simulate_mouse_down(start, button, none);
     scene.cx.simulate_mouse_up(start, button, none);
-    scene.settle();
+    // The first letter lights Send up, which redraws the channel.
     scene.cx.simulate_input("a");
+    scene.settle();
+    scene.cx.simulate_input("b");
     assert_eq!(drew(scene.cx), [false, false, true], "typed");
     scene.settle();
-    scene
-        .cx
-        .simulate_keystrokes("shift-enter shift-enter shift-enter");
+    scene.cx.simulate_input(&"word ".repeat(120));
     scene.cx.run_until_parked();
     let grown = message_box(scene.cx);
     assert!(grown.size.height > small.size.height, "{grown:?}");
