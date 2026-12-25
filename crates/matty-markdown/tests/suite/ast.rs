@@ -91,8 +91,10 @@ fn ten_thousand_nested_brackets_parse_quickly() {
         let started = std::time::Instant::now();
         let document = parse(&input);
         let elapsed = started.elapsed();
-        // Debug builds are slower; the budget is for an optimized build.
-        let budget = if cfg!(debug_assertions) { 500 } else { 50 };
+        // Debug builds are slower; the budget is for an optimized build. A
+        // debug build takes about 100 ms: the rest is for a busy machine,
+        // and time that grows with the square of the input goes past it.
+        let budget = if cfg!(debug_assertions) { 2_000 } else { 50 };
         assert!(
             elapsed.as_millis() < budget,
             "{} took {elapsed:?}",

@@ -451,12 +451,18 @@ pub fn load(preferences: &[Preference], cx: &mut App) {
     }
 }
 
-/// The note about `user_id`, if there is one.
+/// The note about `user_id` to show, if there is one.
 pub fn note(user_id: &str, cx: &App) -> Option<String> {
     // While sharing the screen, notes and own names stay out of sight.
     if sharing(cx) && private(user_id) {
         return None;
     }
+    stored(user_id, cx)
+}
+
+/// The note about `user_id` even while [`note`] keeps it out of sight, to
+/// put it back after an undo.
+pub fn stored(user_id: &str, cx: &App) -> Option<String> {
     cx.try_global::<UserNotes>()?.notes.get(user_id).cloned()
 }
 
@@ -496,8 +502,17 @@ pub fn editable(cx: &App) -> bool {
         .is_some_and(|notes| notes.save.is_some())
 }
 
+/// Whether to offer writing notes and own names. Not while sharing the
+/// screen: the editor would show the one there is, or write over it.
+pub fn offered(cx: &App) -> bool {
+    editable(cx) && !sharing(cx)
+}
+
 /// Opens the editor for the note about `user_id`, called `name`.
 pub fn edit(user_id: SharedString, name: SharedString, window: &mut Window, cx: &mut App) {
+    if !offered(cx) {
+        return;
+    }
     if let Some(edit) = cx.try_global::<UserNotes>().and_then(|n| n.edit.clone()) {
         edit(user_id, name, window, cx);
     }
@@ -611,6 +626,20 @@ impl NoteEditor {
         self.handle.open(window, cx);
         self.focus_input = true;
         cx.notify();
+    }
+
+    /// Types `text` over what the field holds and saves it.
+    #[cfg(test)]
+    pub(crate) fn type_for_tests(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = SharedString::from(text.to_owned());
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        self.save(window, cx);
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {

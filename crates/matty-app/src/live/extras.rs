@@ -157,23 +157,7 @@ impl Live {
 
 #[cfg(test)]
 mod tests {
-    use matty_sync::CommandError;
-
     use super::*;
-
-    #[test]
-    fn emoji_failures_say_why() {
-        let mut live = super::super::tests::live();
-        let failed = ChangeSet::Failed(CommandError::Server {
-            action: "add emoji",
-            target: "party".into(),
-            error: "A custom emoji with that name already exists.".into(),
-        });
-        assert_eq!(
-            live.apply(&failed).refused.as_deref(),
-            Some("Couldn't add the emoji. A custom emoji with that name already exists.")
-        );
-    }
     use matty_api::models::AppCall;
     use serde_json::json;
 

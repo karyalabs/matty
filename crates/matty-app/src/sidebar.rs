@@ -1248,9 +1248,30 @@ impl SidebarView {
         cx.notify();
     }
 
-    /// The rows as drawn: the whole model, or what the Unreads filter
-    /// leaves, so Alt+Up/Down walks what the user sees.
+    /// The rows as the keyboard walks them: what the user sees, without
+    /// the direct messages screen sharing mode hides (#1822) and the rows
+    /// the user hid (#1676).
     pub fn shown(&self) -> std::borrow::Cow<'_, SidebarModel> {
+        let mut shown = self.filtered();
+        if self.hide_direct || !self.hidden_rows.is_empty() {
+            let open = self.model.selected.as_ref();
+            for category in &mut shown.to_mut().categories {
+                category
+                    .rows
+                    .retain(|row| open == Some(&row.id) || !self.out_of_sight(row));
+            }
+        }
+        shown
+    }
+
+    /// Whether `row` is kept from the list while it is not open.
+    fn out_of_sight(&self, row: &ChannelRow) -> bool {
+        self.hide_direct && row.kind.is_direct()
+            || is_hidden(row, &self.hidden_rows, &self.hidden_until_new)
+    }
+
+    /// The whole model, or what the Unreads filter leaves.
+    fn filtered(&self) -> std::borrow::Cow<'_, SidebarModel> {
         use std::borrow::Cow;
         match &self.unreads_cache {
             _ if !self.unreads_only => Cow::Borrowed(&self.model),
@@ -1429,7 +1450,7 @@ impl SidebarView {
             t!("sidebar-copy-id"),
             SidebarEvent::CopyId(row.id.clone()),
         ));
-        if crate::user_notes::editable(cx) {
+        if crate::user_notes::offered(cx) {
             let key: SharedString = crate::user_notes::alias_key(&row.id).into();
             let name = row.own_name().clone();
             items.push(
@@ -3725,7 +3746,7 @@ impl Render for SidebarView {
         if self.unreads_only {
             sidebar = sidebar.child(self.filter_chip(cx));
             // The filtered list leaves rows out, so it does not reorder.
-            for category in &self.shown().categories {
+            for category in &self.filtered().categories {
                 let header = self.category_header(category, window, cx);
                 let rows: Vec<_> = self
                     .shown_rows(category)
@@ -3828,13 +3849,18 @@ fn shown_rows<'a>(
                 || ((row.unread || row.mentions > 0) && !collapse_unreads)
                 || selected == Some(&row.id)
         })
-        .filter(|row| {
-            !hidden.contains(row.id.as_ref())
-                || row.mentions > 0
-                || selected == Some(&row.id)
-                || (row.unread && until_new.contains(row.id.as_ref()))
-        })
+        .filter(|row| selected == Some(&row.id) || !is_hidden(row, hidden, until_new))
         .collect()
+}
+
+/// Whether the user hid `row` (#1676), and nothing in it brings it back.
+fn is_hidden(
+    row: &ChannelRow,
+    hidden: &std::collections::HashSet<String>,
+    until_new: &std::collections::HashSet<String>,
+) -> bool {
+    let id = row.id.as_ref();
+    hidden.contains(id) && row.mentions == 0 && !(row.unread && until_new.contains(id))
 }
 
 /// The category a user filed `channel_id` in by hand, a custom one or
@@ -4409,24 +4435,27 @@ mod tests {
         assert_eq!(model.threads_count(), EntryCount::None);
     }
 
-    #[test]
-    fn mentions_imply_unread_and_set_model_keeps_collapse() {
-        let row = ChannelRow::new("a", "a", ChannelKind::Public).mentions(3);
-        assert!(row.unread);
-        let mut old = SidebarModel::default();
-        old.categories.push(Category {
-            collapsed: true,
-            ..Category::new("c", "C", vec![])
+    /// A new model from the server keeps the categories the user folded.
+    #[gpui_kit::test]
+    fn set_model_keeps_collapse(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
         });
-        let mut next = SidebarModel::default();
-        next.categories.push(Category::new("c", "C", vec![row]));
-        // The same merge the view does.
-        for category in &mut next.categories {
-            if let Some(prev) = old.categories.iter().find(|c| c.id == category.id) {
-                category.collapsed = prev.collapsed;
-            }
-        }
-        assert!(next.categories[0].collapsed);
+        let model = |mentions: usize| {
+            let row = ChannelRow::new("a", "a", ChannelKind::Public).mentions(mentions);
+            let mut model = SidebarModel::default();
+            model.categories.push(Category::new("c", "C", vec![row]));
+            model
+        };
+        let mut folded = model(0);
+        folded.categories[0].collapsed = true;
+        let view = cx.new(|cx| SidebarView::new("Matty", folded, cx));
+        view.update(cx, |view, cx| {
+            assert!(view.set_model(model(3), cx), "a mention came");
+            assert_eq!(view.model.categories[0].rows[0].mentions, 3);
+            assert!(view.model.categories[0].collapsed);
+        });
     }
 
     #[test]

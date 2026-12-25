@@ -345,7 +345,20 @@ mod tests {
 
     const ME: &str = "me";
 
+    /// A store with two channels: a copy of one made once, since running
+    /// every migration again took most of the time of a test that wants a
+    /// fresh store for each of its cases.
     fn setup() -> Store {
+        static MADE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let made = MADE.get_or_init(|| {
+            let mut made = with_channels();
+            let conn = made.conn_mut();
+            conn.serialize(rusqlite::MAIN_DB).unwrap().to_vec()
+        });
+        Store::open_snapshot(made).unwrap()
+    }
+
+    fn with_channels() -> Store {
         let store = Store::open_in_memory().unwrap();
         let conn = store.conn();
         for id in ["c", "d"] {
@@ -397,11 +410,11 @@ mod tests {
         assert!(dirty.unreads);
     }
 
-    proptest! {
-        /// However the REST response and any number of `posted` echoes
-        /// interleave, one row remains, under the server's id, counted once.
-        #[test]
-        fn any_interleaving_leaves_exactly_one_row(echoes in 0usize..=3, rest_at in 0usize..=3) {
+    /// However the REST response and any number of `posted` echoes
+    /// interleave, one row remains, under the server's id, counted once.
+    #[test]
+    fn any_interleaving_leaves_exactly_one_row() {
+        for (echoes, rest_at) in (0..=3).flat_map(|n| (0..=n).map(move |at| (n, at))) {
             let store = setup();
             let conn = store.conn();
             let mut dirty = Dirty::default();
@@ -413,7 +426,6 @@ mod tests {
                 ..Outgoing::default()
             };
             queue(conn, &outgoing, ME, &mut dirty).unwrap();
-            let rest_at = rest_at.min(echoes);
             for step in 0..=echoes {
                 if step == rest_at {
                     confirm(conn, "me:1", &server_post(), Some(ME), &mut dirty).unwrap();
@@ -433,11 +445,13 @@ mod tests {
                 .unwrap()
                 .collect::<rusqlite::Result<_>>()
                 .unwrap();
-            prop_assert_eq!(ids, vec!["server".to_owned()]);
-            prop_assert!(outbox::get(conn, "me:1").unwrap().is_none());
+            let case = format!("{echoes} echoes, the response after {rest_at}");
+            assert_eq!(ids, ["server"], "{case}");
+            assert!(outbox::get(conn, "me:1").unwrap().is_none(), "{case}");
             let channel = sidebar::channel(conn, "c").unwrap().unwrap();
             let member = sidebar::channel_member(conn, "c", ME).unwrap().unwrap();
-            prop_assert_eq!((channel.total_msg_count, member.msg_count), (1, 1));
+            let counts = (channel.total_msg_count, member.msg_count);
+            assert_eq!(counts, (1, 1), "{case}");
         }
     }
 
