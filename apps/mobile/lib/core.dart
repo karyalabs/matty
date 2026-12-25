@@ -234,6 +234,9 @@ class MattyCore extends ChangeNotifier {
   /// A screen is about to open, so nothing else does.
   bool opening = false;
 
+  /// The sign-in screens still cover the account they opened.
+  bool entering = false;
+
   /// How many screens show each channel or thread, by its id.
   final screens = <String, int>{};
 

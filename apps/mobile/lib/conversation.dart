@@ -68,7 +68,9 @@ Future<void> openConversation(
     // The phone can still lack the unread ones.
     final waits = !isThread && showing.isEmpty && open == 1 && core.latest(channel).unread;
     bool answered() =>
-        (waits ? posts()?.any((post) => post.firstUnread) ?? false : posts() != null) ||
+        (waits
+            ? posts()?.any((post) => post.firstUnread) ?? false
+            : posts() != null && !(isThread && _lacksReplies(posts()))) ||
         core.notLoaded.contains(id);
     await core.until(answered, const Duration(milliseconds: 250));
     if (showing.isNotEmpty && !isThread) {
@@ -152,6 +154,10 @@ Future<void> openConversation(
   unawaited(replace ? Navigator.pushReplacement(context, route) : Navigator.push(context, route));
 }
 
+/// Only a thread's first message is on the phone, and there is more to come.
+bool _lacksReplies(List<PostRow>? posts) =>
+    posts != null && posts.length == 1 && posts.first.replies > 0;
+
 /// Forgets the messages here too, so that it opens next on what it has then.
 /// With another screen below that shows the same, they stay.
 void _close(MattyCore core, ChannelRow channel, String rootId) {
@@ -208,6 +214,14 @@ class _ConversationState extends State<Conversation> with ForAccount {
 
   /// How far up the screen that message is, from 0 to 1.
   double _anchor = .5;
+
+  /// The first messages came when the screen was already there. They are laid
+  /// out for one frame before they show, so none is seen to move.
+  bool _placing = false;
+
+  /// The first message is not shown before the replies are here, which would
+  /// take it off the screen again. Not for long: nobody says when they fail.
+  bool _awaitsReplies = false;
   var _older = GlobalKey();
   var _newer = GlobalKey();
   final _list = GlobalKey();
@@ -310,6 +324,15 @@ class _ConversationState extends State<Conversation> with ForAccount {
     _look();
     _seekUnread(_posts ?? const []);
     if (_center != null) WidgetsBinding.instance.addPostFrameCallback((_) => _settle());
+    if (_isThread && _lacksReplies(_posts) && _core.online) {
+      _awaitsReplies = true;
+      _core
+          .until(
+            () => !_lacksReplies(_core.threads[widget.rootId]) || !_core.online,
+            const Duration(seconds: 5),
+          )
+          .then((_) => mounted ? setState(() => _awaitsReplies = false) : null);
+    }
     _commands = Commands(_core, widget.channel, widget.rootId, onTaken: _taken)
       ..addListener(() => setState(() {}));
     _suggestions = Suggestions(_core, widget.channel, widget.rootId)
@@ -327,7 +350,17 @@ class _ConversationState extends State<Conversation> with ForAccount {
     Core.of(context);
     final before = _posts;
     _look();
-    if (before != null && !identical(before, _posts)) {
+    if (before == null && _posts != null) {
+      _seekUnread(_posts!);
+      if (_center != null) {
+        _placing = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          setState(() => _placing = false);
+          _settle();
+        });
+      }
+    } else if (before != null && !identical(before, _posts)) {
       _countMissed(before);
       final late = _posts!.length - _posts!.indexWhere((post) => post.firstUnread);
       // Fewer fit on the screen most likely, and the list goes to the newest.
@@ -775,7 +808,7 @@ class _ConversationState extends State<Conversation> with ForAccount {
                               onNotification: _onMove,
                               child: deleted
                                   ? const EmptyNote('This thread was deleted.')
-                                  : _posts == null
+                                  : _posts == null || _awaitsReplies && _lacksReplies(posts)
                                   ? core.notLoaded.contains(_isThread ? widget.rootId : channel.id)
                                         ? const EmptyNote(
                                             'This could not be loaded. Go back and try again.',
@@ -784,7 +817,10 @@ class _ConversationState extends State<Conversation> with ForAccount {
                                   : posts.isEmpty
                                   ? const EmptyNote('No messages yet.')
                                   : center >= 0
-                                  ? _around(posts, center)
+                                  ? Opacity(
+                                      opacity: _placing ? 0 : 1,
+                                      child: _around(posts, center),
+                                    )
                                   : Align(
                                       alignment: _isThread ? .topCenter : .bottomCenter,
                                       // Reversed, so it opens at the newest message and stays there.

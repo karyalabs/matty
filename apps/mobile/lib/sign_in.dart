@@ -260,31 +260,35 @@ class _SignInScreenState extends State<SignInScreen> with _Asks {
             ]
           : [
               if (problem case final problem?) Problem(problem),
-              for (final (at, choice) in _server.browser.indexed)
-                if (at == 0)
-                  MainButton(
-                    'Continue with ${choice.name}',
-                    busy: busy,
-                    onPressed: () => _inBrowser(choice.id),
-                  )
-                else
-                  OutlinedButton(
-                    onPressed: busy ? null : () => _inBrowser(choice.id),
-                    child: Text('Continue with ${choice.name}', textAlign: .center),
-                  ),
-              Column(
-                children: [
+              _Buttons([
+                Column(
+                  crossAxisAlignment: .stretch,
+                  spacing: 12,
+                  children: [
+                    for (final (at, choice) in _server.browser.indexed)
+                      if (at == 0)
+                        MainButton(
+                          'Continue with ${choice.name}',
+                          busy: busy,
+                          onPressed: () => _inBrowser(choice.id),
+                        )
+                      else
+                        OutlinedButton(
+                          onPressed: busy ? null : () => _inBrowser(choice.id),
+                          child: Text('Continue with ${choice.name}', textAlign: .center),
+                        ),
+                  ],
+                ),
+                TextButton(
+                  onPressed: busy ? null : () => _push(context, TokenScreen(_server)),
+                  child: const Text('Use a personal access token', textAlign: .center),
+                ),
+                if (_server.signUp case final page?)
                   TextButton(
-                    onPressed: busy ? null : () => _push(context, TokenScreen(_server)),
-                    child: const Text('Use a personal access token', textAlign: .center),
+                    onPressed: () => launchUrl(.parse(page)),
+                    child: const Text('Create an account', textAlign: .center),
                   ),
-                  if (_server.signUp case final page?)
-                    TextButton(
-                      onPressed: () => launchUrl(.parse(page)),
-                      child: const Text('Create an account', textAlign: .center),
-                    ),
-                ],
-              ),
+              ]),
             ],
     );
   }
@@ -400,12 +404,21 @@ class _TokenScreenState extends State<TokenScreen> with _Asks {
 }
 
 /// Opens the account behind the sign-in screens, then closes them, so it is
-/// complete when it shows.
+/// complete when it shows. Done once they are out of sight.
 Future<void> _enter(BuildContext context, String account) async {
   TextInput.finishAutofillContext();
+  final core = Core.read(context);
   final navigator = Navigator.of(context);
-  await Core.read(context).openAccount(account);
-  navigator.popUntil((route) => route.isFirst);
+  final screen = ModalRoute.of(context);
+  core.entering = true;
+  try {
+    await core.openAccount(account);
+    navigator.popUntil((route) => route.isFirst);
+    if (screen != null && !screen.isFirst) await screen.completed;
+  } finally {
+    core.entering = false;
+    core.look();
+  }
 }
 
 /// Signs out, once the user is sure.
