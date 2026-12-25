@@ -127,7 +127,8 @@ library in the app. There is no CocoaPods or Gradle setup for it.
 string that holds the session. Dart keeps every account in the phone's
 keychain and nowhere else (`Accounts` in `lib/accounts.dart`), and gives the
 one to show to `open_account`. One account is open at a time; opening another
-closes it.
+closes it. The others stay connected as well (`watch.rs`), which is how the
+list of servers and the team menu say what is unread on them.
 
 - What the account has loaded is in `accounts/` in the app's own folder, and
   pictures are in its cache. Signing out leaves a file in `left/` with the
@@ -175,7 +176,7 @@ Rules:
 
 | Works | Not there yet |
 | --- | --- |
-| Signing in with a password, a code, the server's own page or a token; staying signed in; more than one server; signing out | Unread counts for the servers that are not open; choosing AD/LDAP next to email. HTTPS on Android: `rustls-platform-verifier` needs its Android setup first |
+| Signing in with a password, a code, the server's own page or a token; staying signed in; more than one server, with what is unread on each; signing out | Choosing AD/LDAP next to email. HTTPS on Android: `rustls-platform-verifier` needs its Android setup first |
 | The user's status, availability, name and job title; light or dark | Changing the profile picture or password |
 | Teams, sections, channels, direct messages, with unread and mention counts; opening on the team used last; favorites and muting | Other notification settings of a channel |
 | Browsing, joining, creating, renaming, archiving and leaving channels, their purpose, header and pinned messages; who is in one, adding and removing people; only what the user's roles allow | Unarchiving, making a channel private or public, channel admins; hiding reactions and new channels from those who may not add them (the server refuses it) |

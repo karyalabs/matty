@@ -72,7 +72,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1294662779;
+  int get rustContentHash => 1176787902;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -315,6 +315,8 @@ abstract class RustLibApi extends BaseApi {
     required String rootId,
   });
 
+  void crateApiAccountUnwatchAccount({required String key});
+
   Future<bool> crateApiActionsUpload({
     required String id,
     required String channelId,
@@ -322,6 +324,12 @@ abstract class RustLibApi extends BaseApi {
     required String name,
     required int width,
     required int height,
+  });
+
+  Stream<Elsewhere> crateApiAccountWatchAccount({
+    required String account,
+    required String files,
+    required String cache,
   });
 }
 
@@ -2381,6 +2389,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  void crateApiAccountUnwatchAccount({required String key}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(key, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 68)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiAccountUnwatchAccountConstMeta,
+        argValues: [key],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAccountUnwatchAccountConstMeta =>
+      const TaskConstMeta(debugName: "unwatch_account", argNames: ["key"]);
+
+  @override
   Future<bool> crateApiActionsUpload({
     required String id,
     required String channelId,
@@ -2402,7 +2433,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 68,
+            funcId: 69,
             port: port_,
           );
         },
@@ -2422,6 +2453,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     argNames: ["id", "channelId", "path", "name", "width", "height"],
   );
 
+  @override
+  Stream<Elsewhere> crateApiAccountWatchAccount({
+    required String account,
+    required String files,
+    required String cache,
+  }) {
+    final events = RustStreamSink<Elsewhere>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_StreamSink_elsewhere_Sse(events, serializer);
+            sse_encode_String(account, serializer);
+            sse_encode_String(files, serializer);
+            sse_encode_String(cache, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 70,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: null,
+          ),
+          constMeta: kCrateApiAccountWatchAccountConstMeta,
+          argValues: [events, account, files, cache],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return events.stream;
+  }
+
+  TaskConstMeta get kCrateApiAccountWatchAccountConstMeta =>
+      const TaskConstMeta(
+        debugName: "watch_account",
+        argNames: ["events", "account", "files", "cache"],
+      );
+
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -2430,6 +2503,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   RustStreamSink<CoreEvent> dco_decode_StreamSink_core_event_Sse(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
+  RustStreamSink<Elsewhere> dco_decode_StreamSink_elsewhere_Sse(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     throw UnimplementedError();
   }
@@ -2852,6 +2931,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       rootId: dco_decode_String(arr[1]),
       text: dco_decode_String(arr[2]),
       at: dco_decode_i_64(arr[3]),
+    );
+  }
+
+  @protected
+  Elsewhere dco_decode_elsewhere(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return Elsewhere(
+      mentions: dco_decode_i_32(arr[0]),
+      unread: dco_decode_bool(arr[1]),
+      ended: dco_decode_bool(arr[2]),
     );
   }
 
@@ -3476,6 +3568,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RustStreamSink<Elsewhere> sse_decode_StreamSink_elsewhere_Sse(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_list_prim_u_8_strict(deserializer);
@@ -3936,6 +4036,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       rootId: var_rootId,
       text: var_text,
       at: var_at,
+    );
+  }
+
+  @protected
+  Elsewhere sse_decode_elsewhere(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_mentions = sse_decode_i_32(deserializer);
+    var var_unread = sse_decode_bool(deserializer);
+    var var_ended = sse_decode_bool(deserializer);
+    return Elsewhere(
+      mentions: var_mentions,
+      unread: var_unread,
+      ended: var_ended,
     );
   }
 
@@ -4822,6 +4935,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_StreamSink_elsewhere_Sse(
+    RustStreamSink<Elsewhere> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_elsewhere,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
   void sse_encode_String(String self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_prim_u_8_strict(utf8.encoder.convert(self), serializer);
@@ -5240,6 +5370,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.rootId, serializer);
     sse_encode_String(self.text, serializer);
     sse_encode_i_64(self.at, serializer);
+  }
+
+  @protected
+  void sse_encode_elsewhere(Elsewhere self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.mentions, serializer);
+    sse_encode_bool(self.unread, serializer);
+    sse_encode_bool(self.ended, serializer);
   }
 
   @protected

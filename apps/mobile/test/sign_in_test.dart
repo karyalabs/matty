@@ -12,6 +12,7 @@ import 'package:matty/activity.dart';
 import 'package:matty/core.dart';
 import 'package:matty/files.dart';
 import 'package:matty/home.dart';
+import 'package:matty/parts.dart';
 import 'package:matty/main.dart';
 import 'package:matty/message.dart';
 import 'package:matty/sign_in.dart';
@@ -370,6 +371,26 @@ void main() {
     expect(secondHost, isNot(firstHost));
     expect(core.accounts.all, hasLength(2));
     expect(shows('Town Square'), isTrue, reason: 'it opens on Home');
+
+    // What is unread on the first shows while the second is open.
+    final firstOne = core.accounts.all.first;
+    await waitFor(tester, () => core.elsewhere.containsKey(firstOne.key));
+    first.say('bea', 'design', 'Did you see this, @ada?', mentions: const ['ada']);
+    await waitFor(tester, () => core.mentionsOn(firstOne) > 0);
+    final badge = find.descendant(of: find.byType(TeamTitle), matching: find.byType(Badge));
+    expect(tester.widget<Badge>(badge).isLabelVisible, isTrue);
+    await tester.tap(find.byType(TeamTitle));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(MenuItemButton, firstHost), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.widgetWithText(MenuItemButton, firstHost),
+        matching: find.byType(MentionBadge),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byType(TeamTitle));
+    await tester.pumpAndSettle();
 
     // Each keeps the team that was open.
     core.showTeam('lab');

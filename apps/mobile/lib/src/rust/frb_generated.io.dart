@@ -31,6 +31,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustStreamSink<CoreEvent> dco_decode_StreamSink_core_event_Sse(dynamic raw);
 
   @protected
+  RustStreamSink<Elsewhere> dco_decode_StreamSink_elsewhere_Sse(dynamic raw);
+
+  @protected
   String dco_decode_String(dynamic raw);
 
   @protected
@@ -125,6 +128,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DraftRow dco_decode_draft_row(dynamic raw);
+
+  @protected
+  Elsewhere dco_decode_elsewhere(dynamic raw);
 
   @protected
   EmojiChoice dco_decode_emoji_choice(dynamic raw);
@@ -309,6 +315,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<Elsewhere> sse_decode_StreamSink_elsewhere_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
@@ -407,6 +418,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DraftRow sse_decode_draft_row(SseDeserializer deserializer);
+
+  @protected
+  Elsewhere sse_decode_elsewhere(SseDeserializer deserializer);
 
   @protected
   EmojiChoice sse_decode_emoji_choice(SseDeserializer deserializer);
@@ -609,6 +623,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_elsewhere_Sse(
+    RustStreamSink<Elsewhere> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
@@ -736,6 +756,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_draft_row(DraftRow self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_elsewhere(Elsewhere self, SseSerializer serializer);
 
   @protected
   void sse_encode_emoji_choice(EmojiChoice self, SseSerializer serializer);

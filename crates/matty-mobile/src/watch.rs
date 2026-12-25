@@ -1,0 +1,107 @@
+//! The accounts that are not open. Each stays connected, so a list of servers
+//! can say what is unread on them.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use matty_api::ws::ConnectionState;
+use matty_sync::{ChangeSet, Command, Connection, SyncHandle, total_unreads};
+
+use crate::api::account::Elsewhere;
+use crate::session::{self, Workspace};
+
+/// One account's sync engine, which stops once this is dropped.
+struct Watch {
+    sync: SyncHandle,
+    thread: JoinHandle<()>,
+}
+
+/// By the account's key.
+static WATCHES: Mutex<Option<HashMap<String, Watch>>> = Mutex::new(None);
+
+fn watches<T>(change: impl FnOnce(&mut HashMap<String, Watch>) -> T) -> T {
+    let mut watches = WATCHES.lock().unwrap_or_else(PoisonError::into_inner);
+    change(watches.get_or_insert_default())
+}
+
+/// Connects an account and calls `emit` when what is unread on it changes,
+/// until it returns `false`, the session ends or [`stop`] is called.
+pub fn start(
+    account: &str,
+    files: &str,
+    cache: &str,
+    mut emit: impl FnMut(Elsewhere) -> bool + Send + 'static,
+) -> Result<(), String> {
+    let Workspace {
+        key, client, sync, ..
+    } = session::start(account, files, cache)?;
+    let changes = sync.subscribe();
+    let thread = std::thread::Builder::new()
+        .name("matty-watch".into())
+        .spawn(move || {
+            let mut sidebars = HashMap::new();
+            let mut last = None;
+            while let Ok(change) = changes.recv_blocking() {
+                let mut ended = false;
+                match change {
+                    ChangeSet::Sidebar { team_id, sections } => {
+                        sidebars.insert(team_id, sections);
+                    }
+                    // A team the user left takes its channels with it.
+                    ChangeSet::Unreads { teams } => sidebars
+                        .retain(|id, _| id.is_empty() || teams.iter().any(|team| &team.id == id)),
+                    ChangeSet::Connection(
+                        Connection::Expired
+                        | Connection::SignedOut
+                        | Connection::Socket(ConnectionState::Unauthorized),
+                    ) => ended = true,
+                    _ => continue,
+                }
+                let sections = sidebars.values().flat_map(|sections| sections.iter());
+                let (mentions, unread) = total_unreads(sections, false);
+                let now = Elsewhere {
+                    mentions: i32::try_from(mentions).unwrap_or(i32::MAX),
+                    unread,
+                    ended,
+                };
+                if last.as_ref() != Some(&now) && !emit(now.clone()) || ended {
+                    return;
+                }
+                last = Some(now);
+            }
+        })
+        .map_err(|error| error.to_string())?;
+    sync.send(Command::ShowCache);
+    sync.send(Command::Connect { client });
+    watches(|watches| watches.insert(key, Watch { sync, thread }));
+    Ok(())
+}
+
+/// Stops watching the account with this `key`.
+pub fn stop(key: &str) {
+    watches(|watches| watches.remove(key));
+}
+
+/// The same, and waits until its engine is gone, but not for long: a request
+/// may still hold it.
+pub fn close(key: &str) {
+    let Some(Watch { sync, thread }) = watches(|watches| watches.remove(key)) else {
+        return;
+    };
+    drop(sync);
+    let limit = Instant::now() + Duration::from_secs(3);
+    while !thread.is_finished() && Instant::now() < limit {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Connects again at once, after the app was away.
+pub fn reconnect() {
+    watches(|watches| {
+        for watch in watches.values() {
+            watch.sync.send(Command::Reconnect);
+        }
+    });
+}

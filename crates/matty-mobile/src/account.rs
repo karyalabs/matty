@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::account::{AccountInfo, BrowserChoice, BrowserStart, ServerInfo, SignInAnswer};
 use crate::session::{Files, display_name};
+use crate::watch;
 
 /// The scheme the server's page hands a browser sign-in back with.
 const SCHEME: &str = "mattermost";
@@ -43,6 +44,8 @@ pub fn info(account: &str) -> Option<AccountInfo> {
 /// Signs out of an account that is not open.
 pub async fn leave(account: &str, files: &str, cache: &str) {
     if let Some(info) = info(account) {
+        // Not before its engine has closed, as when the open one signs out.
+        watch::close(&info.key);
         Files::new(&info.key, files, cache).forget();
     }
     let Ok(account) = serde_json::from_str::<Account>(account) else {

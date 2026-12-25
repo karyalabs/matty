@@ -7,6 +7,7 @@
 //! - `account` finds a server and signs in to it.
 //! - `session` keeps the open workspace and turns what the sync engine
 //!   reports into rows.
+//! - `watch` keeps the other servers connected, for their unread counts.
 //! - `text` turns message Markdown into blocks and spans.
 
 mod account;
@@ -14,6 +15,7 @@ pub mod api;
 mod rights;
 mod session;
 mod text;
+mod watch;
 
 #[cfg(test)]
 mod tests;

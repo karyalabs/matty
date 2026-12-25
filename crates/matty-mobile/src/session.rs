@@ -35,6 +35,7 @@ use crate::api::rows::{
 };
 use crate::rights::{DEFAULT_CHANNEL, Roles};
 use crate::text;
+use crate::watch;
 
 /// The demo workspace the web demo also opens.
 const DEMO: &[u8] = include_bytes!("../../matty-web/demo/demo.sqlite");
@@ -82,6 +83,33 @@ pub fn open_demo(emit: impl FnMut(CoreEvent) -> bool + Send + 'static) -> Result
     open(sync, me, account.server, String::new(), None, emit)
 }
 
+/// An account's sync engine, over what the phone has of it, not connected yet.
+pub struct Workspace {
+    pub key: String,
+    pub account: Account,
+    pub client: Client,
+    pub files: Files,
+    pub sync: SyncHandle,
+}
+
+/// Starts the engine of an account, in place of the one that watches it.
+pub fn start(account: &str, files: &str, cache: &str) -> Result<Workspace, String> {
+    let account: Account = serde_json::from_str(account).map_err(|error| error.to_string())?;
+    let client = Client::new(&account.server).map_err(|error| error.to_string())?;
+    let key = matty_sync::account_key(client.base_url(), &account.user_id);
+    let files = Files::new(&key, files, cache);
+    watch::stop(&key);
+    let sync = matty_sync::spawn_at(files.database.clone(), Some(files.media.clone()))
+        .map_err(|error| error.to_string())?;
+    Ok(Workspace {
+        key,
+        client: client.with_token(account.token.clone()),
+        account,
+        files,
+        sync,
+    })
+}
+
 /// Opens an account over what the phone has of it and connects to its server.
 pub fn open_account(
     account: &str,
@@ -90,12 +118,13 @@ pub fn open_account(
     cache: &str,
     emit: impl FnMut(CoreEvent) -> bool + Send + 'static,
 ) -> Result<(), String> {
-    let account: Account = serde_json::from_str(account).map_err(|error| error.to_string())?;
-    let client = Client::new(&account.server).map_err(|error| error.to_string())?;
-    let key = matty_sync::account_key(client.base_url(), &account.user_id);
-    let files = Files::new(&key, files, cache);
-    let sync = matty_sync::spawn_at(files.database.clone(), Some(files.media.clone()))
-        .map_err(|error| error.to_string())?;
+    let Workspace {
+        account,
+        client,
+        files,
+        sync,
+        ..
+    } = start(account, files, cache)?;
     let me = Me {
         id: account.user_id,
         username: account.username,
@@ -103,9 +132,7 @@ pub fn open_account(
         ..Me::default()
     };
     open(sync, me, account.server, team_id, Some(files), emit)?;
-    send(Command::Connect {
-        client: client.with_token(account.token),
-    });
+    send(Command::Connect { client });
     Ok(())
 }
 

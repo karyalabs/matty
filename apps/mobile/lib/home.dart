@@ -272,23 +272,31 @@ class const TeamTitle({super.key}) extends StatelessWidget {
     if (team == null) return const SizedBox.shrink();
     final servers = core.accounts.all.where((account) => account != core.accounts.current);
     final hasMenu = core.teams.length > 1 || servers.isNotEmpty;
+    final waiting = servers.fold(0, (sum, server) => sum + core.mentionsOn(server));
     final title = Row(
       mainAxisSize: .min,
       spacing: 10,
       children: [
-        ExcludeSemantics(
-          child: Container(
-            width: 32,
-            height: 32,
-            alignment: .center,
-            decoration: ShapeDecoration(
-              color: colors.primary,
-              shape: const RoundedSuperellipseBorder(borderRadius: .all(.circular(9))),
-            ),
-            child: Text(
-              initials(team.name),
-              textScaler: .noScaling,
-              style: TextStyle(fontSize: 14, fontWeight: .w600, color: colors.onPrimary),
+        Badge(
+          isLabelVisible: waiting > 0,
+          label: Text(
+            waiting > 99 ? '99+' : '$waiting',
+            semanticsLabel: '$waiting on other servers',
+          ),
+          child: ExcludeSemantics(
+            child: Container(
+              width: 32,
+              height: 32,
+              alignment: .center,
+              decoration: ShapeDecoration(
+                color: colors.primary,
+                shape: const RoundedSuperellipseBorder(borderRadius: .all(.circular(9))),
+              ),
+              child: Text(
+                initials(team.name),
+                textScaler: .noScaling,
+                style: TextStyle(fontSize: 14, fontWeight: .w600, color: colors.onPrimary),
+              ),
             ),
           ),
         ),
@@ -313,7 +321,13 @@ class const TeamTitle({super.key}) extends StatelessWidget {
           MenuItemButton(
             onPressed: () => openServer(context, server),
             leadingIcon: const Icon(LucideIcons.server, size: 20),
-            child: Text(server.info.host),
+            trailingIcon: core.mentionsOn(server) > 0
+                ? MentionBadge(core.mentionsOn(server))
+                : null,
+            child: Text(
+              server.info.host,
+              style: TextStyle(fontWeight: core.isUnread(server) ? .w600 : .w400),
+            ),
           ),
       ],
       builder: (context, menu, _) => Semantics(

@@ -235,7 +235,8 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       _tell('typing', {'user_id': user, 'parent_id': root}, channel);
 
   /// Someone else sends a message, perhaps with a file, or in a thread, or
-  /// with what the server read from its link in [embeds] and [images].
+  /// with what the server read from its link in [embeds] and [images], or for
+  /// the people in [mentions].
   void say(
     String user,
     String channel,
@@ -245,6 +246,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
     DateTime? at,
     List<Map<String, Object?>> embeds = const [],
     Map<String, Object?> images = const {},
+    List<String> mentions = const [],
   }) {
     final id = 'said${_posts.length}';
     final post = _post(id, user, channel, text, at ?? DateTime.now(), root: root);
@@ -265,6 +267,7 @@ class FakeServer._(final HttpServer _http, final bool _log) {
       'channel_display_name': name,
       'sender_name': '@$user',
       'team_id': 'team',
+      if (mentions.isNotEmpty) 'mentions': jsonEncode(mentions),
     }, channel);
   }
 

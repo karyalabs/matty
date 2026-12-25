@@ -121,6 +121,11 @@ class MattyCore extends ChangeNotifier {
 
   StreamSubscription<CoreEvent>? _events;
 
+  /// What is unread on the accounts that are not open, by their keys, once it
+  /// is known.
+  final elsewhere = <String, rust.Elsewhere>{};
+  final _watched = <String, StreamSubscription<rust.Elsewhere>>{};
+
   /// Opens what was open last.
   Future<void> start() async {
     try {
@@ -172,6 +177,7 @@ class MattyCore extends ChangeNotifier {
   Future<void> _open(SavedAccount account) async {
     final (files, cache) = await appFolders();
     accounts.open = account.key;
+    _unwatch(account);
     _listen(
       rust.openAccount(
         account: account.account,
@@ -180,6 +186,34 @@ class MattyCore extends ChangeNotifier {
         cache: cache.path,
       ),
     );
+    for (final other in accounts.all) {
+      if (other == account || other.expired || _watched.containsKey(other.key)) continue;
+      _watched[other.key] = rust
+          .watchAccount(account: other.account, files: files.path, cache: cache.path)
+          .listen((now) {
+            elsewhere[other.key] = now;
+            if (now.ended) {
+              _unwatch(other);
+              other.expired = true;
+              unawaited(accounts.save());
+            }
+            notifyListeners();
+          });
+    }
+  }
+
+  /// How many messages mention the user on an account that is not open.
+  int mentionsOn(SavedAccount account) => elsewhere[account.key]?.mentions ?? 0;
+
+  /// Whether anything is unread there.
+  bool isUnread(SavedAccount account) => elsewhere[account.key]?.unread ?? false;
+
+  void _unwatch(SavedAccount account) {
+    elsewhere.remove(account.key);
+    final watching = _watched.remove(account.key);
+    if (watching == null) return;
+    unawaited(watching.cancel());
+    rust.unwatchAccount(key: account.key);
   }
 
   /// Opens the account that was open, or else the first that can be. Without
@@ -234,6 +268,9 @@ class MattyCore extends ChangeNotifier {
   /// The same for an account that is not the one shown.
   Future<void> leave(SavedAccount account) async {
     await accounts.remove(account);
+    // Its connection is closed below, before what it wrote is deleted.
+    elsewhere.remove(account.key);
+    unawaited(_watched.remove(account.key)?.cancel());
     notifyListeners();
     final (files, cache) = await appFolders();
     await rust.leaveAccount(account: account.account, files: files.path, cache: cache.path);
@@ -581,6 +618,7 @@ class MattyCore extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _events?.cancel();
+    accounts.all.forEach(_unwatch);
     _stopTimers();
     opened.close();
     failures.close();

@@ -548,6 +548,33 @@ pub struct SidebarSection {
     pub channels: Vec<SidebarChannel>,
 }
 
+/// The mentions in a server's `sections`, and whether anything unmuted is
+/// unread, across its teams and direct messages. With `count_wide` off,
+/// `@channel`, `@all` and `@here` in muted channels do not count.
+pub fn total_unreads<'a>(
+    sections: impl IntoIterator<Item = &'a SidebarSection>,
+    count_wide: bool,
+) -> (usize, bool) {
+    let mut seen = std::collections::HashSet::new();
+    let mut mentions = 0;
+    let mut unread = false;
+    // Direct messages show in every team's sidebar; each counts once. A
+    // channel in a muted category is muted itself.
+    for channel in sections.into_iter().flat_map(|section| &section.channels) {
+        if !seen.insert(channel.id.as_str()) {
+            continue;
+        }
+        let wide = if count_wide {
+            0
+        } else {
+            channel.unreads.wide_mentions
+        };
+        mentions += usize::try_from(channel.unreads.mentions - wide).unwrap_or(0);
+        unread |= channel.unreads.messages > 0 && !channel.muted;
+    }
+    (mentions, unread || mentions > 0)
+}
+
 const SNAPSHOT: &str = "
     SELECT cat.id, cat.kind, cat.display_name, cat.sorting, cat.collapsed, cat.muted,
            ch.id, ch.kind, ch.name, ch.display_name, ch.last_post_at,

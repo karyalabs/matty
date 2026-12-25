@@ -36,7 +36,8 @@ class const ServersScreen({super.key}) extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accounts = Core.of(context).accounts;
+    final core = Core.of(context);
+    final accounts = core.accounts;
     final colors = ColorScheme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Servers')),
@@ -48,7 +49,10 @@ class const ServersScreen({super.key}) extends StatelessWidget {
               minLeadingWidth: 20,
               contentPadding: const .only(left: 16, right: 4),
               leading: const Icon(LucideIcons.server, size: 20),
-              title: Text(account.info.host),
+              title: Text(
+                account.info.host,
+                style: TextStyle(fontWeight: core.isUnread(account) ? .w600 : .w400),
+              ),
               subtitle: Text(account.expired ? 'Sign in again' : account.info.name),
               selected: account == accounts.current,
               onTap: () => openServer(context, account),
@@ -57,10 +61,16 @@ class const ServersScreen({super.key}) extends StatelessWidget {
                       padding: const .only(right: 12),
                       child: Icon(LucideIcons.check, size: 20, color: colors.primary),
                     )
-                  : IconButton(
-                      tooltip: 'Sign out of ${account.info.host}',
-                      onPressed: () => _leave(context, account),
-                      icon: Icon(LucideIcons.logOut, size: 20, color: colors.onSurfaceVariant),
+                  : Row(
+                      mainAxisSize: .min,
+                      children: [
+                        if (core.mentionsOn(account) > 0) MentionBadge(core.mentionsOn(account)),
+                        IconButton(
+                          tooltip: 'Sign out of ${account.info.host}',
+                          onPressed: () => _leave(context, account),
+                          icon: Icon(LucideIcons.logOut, size: 20, color: colors.onSurfaceVariant),
+                        ),
+                      ],
                     ),
             ),
           const Divider(),

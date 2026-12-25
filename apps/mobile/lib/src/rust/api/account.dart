@@ -11,7 +11,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'rows.dart';
 part 'account.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Finds the server at an address as someone typed it.
 Future<ServerAnswer> checkServer({required String address}) =>
@@ -104,6 +104,22 @@ Stream<CoreEvent> openAccount({
 /// the account. `CoreEvent::SignedOut` follows.
 Future<void> signOut() => RustLib.instance.api.crateApiAccountSignOut();
 
+/// Keeps an account that is not open connected, and says what is unread on it.
+/// The stream ends when it is opened, signed out or not watched any more.
+Stream<Elsewhere> watchAccount({
+  required String account,
+  required String files,
+  required String cache,
+}) => RustLib.instance.api.crateApiAccountWatchAccount(
+  account: account,
+  files: files,
+  cache: cache,
+);
+
+/// Closes the connection of an account that is not open.
+void unwatchAccount({required String key}) =>
+    RustLib.instance.api.crateApiAccountUnwatchAccount(key: key);
+
 /// The app is on screen again after a while: connects at once.
 Future<void> resumed() => RustLib.instance.api.crateApiAccountResumed();
 
@@ -193,6 +209,36 @@ class BrowserStart {
           url == other.url &&
           scheme == other.scheme &&
           token == other.token;
+}
+
+/// What is unread on an account that is not open.
+class Elsewhere {
+  /// Messages that mention the user, and direct ones.
+  final int mentions;
+
+  /// Whether anything is, in a channel that is not muted.
+  final bool unread;
+
+  /// The server ended the session, so the user has to sign in again.
+  final bool ended;
+
+  const Elsewhere({
+    required this.mentions,
+    required this.unread,
+    required this.ended,
+  });
+
+  @override
+  int get hashCode => mentions.hashCode ^ unread.hashCode ^ ended.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Elsewhere &&
+          runtimeType == other.runtimeType &&
+          mentions == other.mentions &&
+          unread == other.unread &&
+          ended == other.ended;
 }
 
 @freezed

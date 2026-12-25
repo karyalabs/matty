@@ -2,7 +2,7 @@
 
 use super::rows::CoreEvent;
 use crate::frb_generated::StreamSink;
-use crate::{account, session};
+use crate::{account, session, watch};
 
 /// What a server's address led to.
 #[derive(Clone, Debug)]
@@ -182,7 +182,31 @@ pub fn sign_out() {
     }
 }
 
+/// What is unread on an account that is not open.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Elsewhere {
+    /// Messages that mention the user, and direct ones.
+    pub mentions: i32,
+    /// Whether anything is, in a channel that is not muted.
+    pub unread: bool,
+    /// The server ended the session, so the user has to sign in again.
+    pub ended: bool,
+}
+
+/// Keeps an account that is not open connected, and says what is unread on it.
+/// The stream ends when it is opened, signed out or not watched any more.
+pub fn watch_account(events: StreamSink<Elsewhere>, account: String, files: String, cache: String) {
+    let _ = watch::start(&account, &files, &cache, move |now| events.add(now).is_ok());
+}
+
+/// Closes the connection of an account that is not open.
+#[flutter_rust_bridge::frb(sync)]
+pub fn unwatch_account(key: String) {
+    watch::stop(&key);
+}
+
 /// The app is on screen again after a while: connects at once.
 pub fn resumed() {
+    watch::reconnect();
     session::send(matty_sync::Command::Reconnect);
 }

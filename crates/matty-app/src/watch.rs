@@ -113,29 +113,8 @@ impl ServerWatch {
     /// `count_wide` off, without `@channel`, `@all` and `@here` in muted
     /// channels, as the app icon counts them.
     pub fn unreads(&self, count_wide: bool) -> (usize, bool) {
-        let mut seen = std::collections::HashSet::new();
-        let mut mentions = 0;
-        let mut unread = false;
-        // Direct messages show in every team's sidebar; each counts once.
-        let channels = self
-            .sections
-            .values()
-            .flat_map(|sections| sections.iter())
-            .flat_map(|section| section.channels.iter());
-        // A channel in a muted category is muted itself.
-        for channel in channels {
-            if !seen.insert(channel.id.as_str()) {
-                continue;
-            }
-            let wide = if count_wide {
-                0
-            } else {
-                channel.unreads.wide_mentions
-            };
-            mentions += usize::try_from(channel.unreads.mentions - wide).unwrap_or(0);
-            unread |= channel.unreads.messages > 0 && !channel.muted;
-        }
-        (mentions, unread || mentions > 0)
+        let sections = self.sections.values().flat_map(|sections| sections.iter());
+        matty_sync::total_unreads(sections, count_wide)
     }
 
     /// Whether each channel in the server's sidebars has unread messages
