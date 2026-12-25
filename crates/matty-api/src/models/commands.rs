@@ -298,6 +298,9 @@ pub struct CommandResponse {
     /// Text only the user sees that the server does not send as an event,
     /// as Apps framework commands answer.
     pub ephemeral_text: String,
+    /// That of the form (`open_dialog`) the command may open, before or
+    /// after this answer.
+    pub trigger_id: String,
 }
 
 #[cfg(test)]
