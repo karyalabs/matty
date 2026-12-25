@@ -219,6 +219,30 @@ pub fn banner_preview(text: String, color: u32) -> Option<AdminNote> {
     session::channel_banner((&text, &format!("#{color:06x}")))
 }
 
+/// Counts a followed thread's newest reply as unread again.
+pub fn unread_thread(root_id: String) {
+    session().unread_thread(root_id);
+}
+
+/// Finds a channel's first message on the first of `days` that has any, which
+/// arrives as `CoreEvent::DateFound`. Each day is such as `2026-12-25`, with
+/// its start in milliseconds since 1970; with none it is the channel's first
+/// message. `offset` is how far the user's time zone is from UTC, in seconds.
+pub fn jump_to_date(channel_id: String, days: Vec<(String, i64)>, offset: i32) {
+    session().jump_to_date(channel_id, days, offset);
+}
+
+/// Makes a link to a file that works without signing in, which arrives as
+/// `CoreEvent::PublicLink`.
+pub fn make_public_link(file_id: String) {
+    session::send(Request::FileLink { file_id });
+}
+
+/// Accepts the server's terms of service, or declines them.
+pub fn answer_terms(terms_id: String, accepted: bool) {
+    session::send(Request::AnswerTerms { terms_id, accepted });
+}
+
 /// Archives a channel: nobody can write in it any more, and it leaves
 /// everyone's list.
 pub fn archive_channel(channel_id: String) {

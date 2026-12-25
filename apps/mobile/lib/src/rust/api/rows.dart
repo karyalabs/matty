@@ -1575,6 +1575,37 @@ sealed class CoreEvent with _$CoreEvent {
     required Uint8List bytes,
   }) = CoreEvent_CustomEmoji;
 
+  /// The first message `jump_to_date` found, if any.
+  const factory CoreEvent.dateFound({
+    /// The channel's id.
+    required String channelId,
+
+    /// The message.
+    String? postId,
+  }) = CoreEvent_DateFound;
+
+  /// The link `make_public_link` asked for.
+  const factory CoreEvent.publicLink({
+    /// The file's id.
+    required String fileId,
+
+    /// Its link, which works without signing in.
+    required String link,
+  }) = CoreEvent_PublicLink;
+
+  /// The server's terms of service, which the user has to accept before
+  /// going on, or nothing once they did.
+  const factory CoreEvent.terms({
+    /// The terms' id, or empty.
+    required String id,
+
+    /// What they say.
+    required List<RichBlock> blocks,
+
+    /// The server's name.
+    required String site,
+  }) = CoreEvent_Terms;
+
   /// Notes, saved replies or what else the app asks for as it draws changed.
   const factory CoreEvent.chosen() = CoreEvent_Chosen;
 
@@ -2208,6 +2239,9 @@ class Me {
   /// They may make personal access tokens.
   final bool hasTokens;
 
+  /// The server makes links to files that work without signing in.
+  final bool hasPublicLinks;
+
   /// The server lets apps act for the people who allow it.
   final bool hasApps;
 
@@ -2269,6 +2303,7 @@ class Me {
     required this.signIn,
     required this.mfa,
     required this.hasTokens,
+    required this.hasPublicLinks,
     required this.hasApps,
     required this.notify,
     required this.display,
@@ -2300,6 +2335,7 @@ class Me {
       signIn.hashCode ^
       mfa.hashCode ^
       hasTokens.hashCode ^
+      hasPublicLinks.hashCode ^
       hasApps.hashCode ^
       notify.hashCode ^
       display.hashCode ^
@@ -2331,6 +2367,7 @@ class Me {
           signIn == other.signIn &&
           mfa == other.mfa &&
           hasTokens == other.hasTokens &&
+          hasPublicLinks == other.hasPublicLinks &&
           hasApps == other.hasApps &&
           notify == other.notify &&
           display == other.display &&

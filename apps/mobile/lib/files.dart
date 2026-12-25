@@ -21,6 +21,7 @@ import 'parts.dart';
 import 'priority.dart';
 import 'text_file.dart';
 import 'gifs.dart';
+import 'src/rust/api/actions.dart' as rust;
 import 'src/rust/api/attachments.dart';
 import 'src/rust/api/rows.dart';
 
@@ -255,6 +256,23 @@ Future<void> _share(BuildContext context, String id, String name) async {
       sharePositionOrigin: button.localToGlobal(.zero) & button.size,
     ),
   );
+}
+
+/// Copies a link to a file that works without signing in.
+Future<void> _copyPublicLink(BuildContext context, String id) async {
+  final core = Core.read(context);
+  final messenger = ScaffoldMessenger.of(context);
+  final made = await core.answer(
+    core.publicLinks.stream.where((made) => made.fileId == id),
+    () => rust.makePublicLink(fileId: id),
+  );
+  if (made == null) return;
+  await Clipboard.setData(ClipboardData(text: made.link));
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      const SnackBar(content: Text('Link copied. Anyone who has it can open the file.')),
+    );
 }
 
 /// `2.4 MB`.
@@ -674,6 +692,12 @@ class const _FileTile(
                 'Share or save',
                 onTap: () => Navigator.pop(sheet, () => _share(context, file.id, file.name)),
               ),
+              if (Core.read(context).me?.hasPublicLinks ?? false)
+                SheetAction(
+                  LucideIcons.link,
+                  'Copy public link',
+                  onTap: () => Navigator.pop(sheet, () => _copyPublicLink(context, file.id)),
+                ),
             ],
           ),
         ),

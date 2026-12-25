@@ -78,6 +78,9 @@ class MattyCore extends ChangeNotifier {
   /// The server shows nothing until the user has multi-factor authentication.
   bool needsMfa = false;
 
+  /// What the user has to accept before going on.
+  CoreEvent_Terms? terms;
+
   /// The key for an authenticator app, once the server has made one.
   CoreEvent_MfaKey? mfaKey;
 
@@ -240,6 +243,30 @@ class MattyCore extends ChangeNotifier {
 
   /// Where links into Matty lead.
   final linked = StreamController<CoreEvent_Linked>.broadcast();
+  final datesFound = StreamController<CoreEvent_DateFound>.broadcast();
+  final publicLinks = StreamController<CoreEvent_PublicLink>.broadcast();
+
+  /// The next of [events] once [ask] ran, or null when it failed, which the
+  /// app says, or took too long.
+  Future<T?> answer<T>(Stream<T> events, void Function() ask) async {
+    final first = Completer<T?>();
+    void take(T? answer) => first.isCompleted ? null : first.complete(answer);
+    final answers = events.listen(take);
+    final failed = failures.stream.listen((_) => take(null));
+    ask();
+    try {
+      return await first.future.timeout(
+        const Duration(seconds: 30),
+        onTimeout: () {
+          failures.add('The server did not answer. Try again.');
+          return null;
+        },
+      );
+    } finally {
+      unawaited(answers.cancel());
+      unawaited(failed.cancel());
+    }
+  }
 
   /// A screen is about to open, so nothing else does.
   bool opening = false;
@@ -630,6 +657,7 @@ class MattyCore extends ChangeNotifier {
     online = true;
     loaded = false;
     needsMfa = false;
+    terms = null;
     mfaKey = null;
     tokens = null;
     apps = null;
@@ -881,6 +909,12 @@ class MattyCore extends ChangeNotifier {
         } else {
           teamIcons[teamId] = bytes;
         }
+      case CoreEvent_DateFound():
+        datesFound.add(event);
+      case CoreEvent_PublicLink():
+        publicLinks.add(event);
+      case CoreEvent_Terms():
+        terms = event.id.isEmpty ? null : event;
       case CoreEvent_Chosen():
         // Who shows them asks again.
         break;
@@ -1387,6 +1421,8 @@ class MattyCore extends ChangeNotifier {
     tokenCreated.close();
     notShown.close();
     linked.close();
+    datesFound.close();
+    publicLinks.close();
     gifs.close();
     commands.close();
     suggestions.close();

@@ -197,6 +197,36 @@ bool changeBanner({
 AdminNote? bannerPreview({required String text, required int color}) =>
     RustLib.instance.api.crateApiActionsBannerPreview(text: text, color: color);
 
+/// Counts a followed thread's newest reply as unread again.
+Future<void> unreadThread({required String rootId}) =>
+    RustLib.instance.api.crateApiActionsUnreadThread(rootId: rootId);
+
+/// Finds a channel's first message on the first of `days` that has any, which
+/// arrives as `CoreEvent::DateFound`. Each day is such as `2026-12-25`, with
+/// its start in milliseconds since 1970; with none it is the channel's first
+/// message. `offset` is how far the user's time zone is from UTC, in seconds.
+Future<void> jumpToDate({
+  required String channelId,
+  required List<(String, PlatformInt64)> days,
+  required int offset,
+}) => RustLib.instance.api.crateApiActionsJumpToDate(
+  channelId: channelId,
+  days: days,
+  offset: offset,
+);
+
+/// Makes a link to a file that works without signing in, which arrives as
+/// `CoreEvent::PublicLink`.
+Future<void> makePublicLink({required String fileId}) =>
+    RustLib.instance.api.crateApiActionsMakePublicLink(fileId: fileId);
+
+/// Accepts the server's terms of service, or declines them.
+Future<void> answerTerms({required String termsId, required bool accepted}) =>
+    RustLib.instance.api.crateApiActionsAnswerTerms(
+      termsId: termsId,
+      accepted: accepted,
+    );
+
 /// Archives a channel: nobody can write in it any more, and it leaves
 /// everyone's list.
 Future<void> archiveChannel({required String channelId}) =>

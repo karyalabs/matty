@@ -403,6 +403,30 @@ pub enum CoreEvent {
         /// The image file.
         bytes: Vec<u8>,
     },
+    /// The first message `jump_to_date` found, if any.
+    DateFound {
+        /// The channel's id.
+        channel_id: String,
+        /// The message.
+        post_id: Option<String>,
+    },
+    /// The link `make_public_link` asked for.
+    PublicLink {
+        /// The file's id.
+        file_id: String,
+        /// Its link, which works without signing in.
+        link: String,
+    },
+    /// The server's terms of service, which the user has to accept before
+    /// going on, or nothing once they did.
+    Terms {
+        /// The terms' id, or empty.
+        id: String,
+        /// What they say.
+        blocks: Vec<RichBlock>,
+        /// The server's name.
+        site: String,
+    },
     /// Notes, saved replies or what else the app asks for as it draws changed.
     Chosen,
     /// The server's own emoji changed.
@@ -474,6 +498,8 @@ pub struct Me {
     pub mfa: Mfa,
     /// They may make personal access tokens.
     pub has_tokens: bool,
+    /// The server makes links to files that work without signing in.
+    pub has_public_links: bool,
     /// The server lets apps act for the people who allow it.
     pub has_apps: bool,
     /// What notifies them.
