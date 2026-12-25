@@ -145,8 +145,9 @@ Once, in the Cloudflare dashboard:
    **Workers Scripts: Edit** on the account and **Workers Routes: Edit** on
    `karyalabs.dev` and `jha.sh`.
 
-Without the toolchain: every CI run uploads the release build as the
-`matty-web` artifact. Unzip it into `crates/matty-web/dist` and run
+Without the toolchain: every After merge run ([CI.md](CI.md)) uploads the
+release build as the `matty-web` artifact, kept for 7 days. Unzip it
+into `crates/matty-web/dist` and run
 `cd crates/matty-web && node compress.mjs && npx wrangler@4 deploy`.
 
 What a browser downloads is the Brotli copy, about 6.5 MB for the app.

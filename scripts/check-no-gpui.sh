@@ -5,10 +5,10 @@ set -euo pipefail
 
 status=0
 for crate in matty-api matty-store matty-sync matty-markdown matty-update matty-mobile; do
-    if cargo tree --locked -p "$crate" -e normal,build --prefix none \
-        | grep -Eq '^(gpui-pre|gpui-kit|gpui-component|gpuicn|gpui-icons) '; then
+    tree="$(cargo tree --locked -p "$crate" -e normal,build --prefix none)"
+    if gpui="$(grep -E '^gpui(cn|[-_][^ ]*)? ' <<<"$tree" | sort -u)"; then
         echo "error: $crate depends on GPUI:" >&2
-        cargo tree --locked -p "$crate" -e normal,build -i gpui-pre 2>/dev/null >&2 || true
+        echo "$gpui" >&2
         status=1
     else
         echo "ok: $crate has no GPUI dependency"

@@ -746,7 +746,6 @@ pub enum NotificationsEvent {
     },
 }
 
-/// The per-channel notification preferences dialog body.
 /// The account settings a channel's "Use my default" stands for, kept
 /// current by the main window from the user's `notify_props`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -825,6 +824,7 @@ impl NotifyDefaults {
     }
 }
 
+/// The per-channel notification preferences dialog body.
 pub struct NotificationsView {
     channel: SharedString,
     channel_id: SharedString,
@@ -1321,7 +1321,11 @@ impl Render for NotificationsView {
                         t!("channel-notifications-mute-detail"),
                         self.muted,
                         false,
-                        |this, next| this.muted = next,
+                        |this, next| {
+                            this.muted = next;
+                            // The server keeps both as one setting.
+                            this.prefs.mark_unread_mentions_only &= next;
+                        },
                         cx,
                     ))
                     .when(muted, |this| {

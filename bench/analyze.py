@@ -211,8 +211,9 @@ def analyze_app(d: Path) -> dict:
         if (d / "memory.jsonl").exists() else []
     perf, switches = perf_samples(d)
     out = {}
-    starts = []
-    for meta_path in sorted(d.glob("*.json")):
+    starts, start_names = [], []
+    # By length first, so startup-10 comes after startup-9.
+    for meta_path in sorted(d.glob("*.json"), key=lambda p: (len(p.name), p.name)):
         meta = json.loads(meta_path.read_text())
         if "scenario" not in meta:
             continue
@@ -297,7 +298,7 @@ def analyze_app(d: Path) -> dict:
                             break
                     keys.append(lat)
                     key_list.append({"ch": e.get("ch"), "ms": round(lat) if lat is not None else None})
-                elif e["name"].endswith("-start"):
+                elif e["name"].endswith("-start") and e["name"] != "traffic-start":
                     tag = e["name"][:-6]
                     end = next((x for x in ordered if x["name"] == f"{tag}-end" and x["seq"] > e["seq"]), None)
                     if end:
@@ -333,6 +334,7 @@ def analyze_app(d: Path) -> dict:
                 res["idle_seconds"] = round(vt[en["seq"]] - vt[b["seq"]] - 0.5, 1)
         if name.startswith("startup-"):
             starts.append(res)
+            start_names.append(name)
         else:
             out[name] = res
     if starts:
@@ -346,7 +348,7 @@ def analyze_app(d: Path) -> dict:
             "footprint_mb_end_median": med([s.get("footprint_mb_end") for s in starts]),
             "cpu_pct_median": med([s.get("cpu_pct") for s in starts]),
             "procs": starts[-1].get("procs"),
-            "clips": {f"startup-{i + 1}": s.get("clip") for i, s in enumerate(starts)},
+            "clips": {name: s.get("clip") for name, s in zip(start_names, starts)},
         }
     if stolen:
         out["focus_stolen"] = stolen

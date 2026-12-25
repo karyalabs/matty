@@ -179,7 +179,66 @@ pub struct Mismatch {
 pub fn mismatch(label: &str, url: &str) -> Option<Mismatch> {
     let real = web_host(url)?;
     let shown = label_host(label)?;
-    (!same_site(&shown, &real)).then_some(Mismatch { shown, real })
+    (!same_site(&shown, &real) && !names_a_file(label, &shown, url, &real))
+        .then_some(Mismatch { shown, real })
+}
+
+/// Endings of files and products, such as `package.json` and `Node.js`,
+/// that no site has.
+const FILE_ENDINGS: &[&str] = &[
+    "bat", "cfg", "conf", "cpp", "csproj", "css", "csv", "dart", "deb", "diff", "dll", "dmg",
+    "doc", "docx", "env", "exe", "ftl", "gif", "gradle", "gz", "hpp", "htm", "html", "ini",
+    "ipynb", "jar", "jpeg", "jpg", "js", "json", "jsx", "key", "kt", "lock", "log", "mdx", "mjs",
+    "msi", "odt", "patch", "pdf", "php", "plist", "png", "ppt", "pptx", "rb", "rpm", "rst", "scss",
+    "sln", "sql", "sqlite", "svg", "tar", "toml", "ts", "tsx", "txt", "vue", "webp", "xls", "xlsx",
+    "xml", "yaml", "yml",
+];
+
+/// Endings that files and sites share: `main.rs` and `acme.rs`.
+const SHARED_ENDINGS: &[&str] = &[
+    "cc", "java", "md", "mm", "mov", "pl", "ps", "py", "rs", "sh", "swift", "zip",
+];
+
+/// Where source files are linked to by name.
+const CODE_HOSTS: &[&str] = &["github.com", "gitlab.com", "bitbucket.org", "codeberg.org"];
+
+/// Whether a link's text, which reads as the site `shown`, is a file's name
+/// instead: `package.json`, but not `acme.com.json`. With an ending sites
+/// have too, only a link to a file of that name on a code host `real` is one.
+/// `release_notes.md` always is, and so is a method such as `client.connect()`.
+fn names_a_file(label: &str, shown: &str, url: &str, real: &str) -> bool {
+    // Nobody can own a domain with a `_` or `*` in its name. A site under a
+    // domain can have one: `my_team.github.io`.
+    let owned = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    let domain = shown.rsplit('.').nth(1);
+    if domain.is_some_and(|name| !name.chars().all(owned)) {
+        return true;
+    }
+    let method = label.split_once("()").map(|(name, _)| name);
+    if method.is_some_and(|name| {
+        name.trim_start_matches(|c: char| !c.is_alphanumeric())
+            .eq_ignore_ascii_case(shown)
+    }) {
+        return true;
+    }
+    let Some((name, ending)) = shown.split_once('.') else {
+        return false;
+    };
+    if name.is_empty() || ending.contains('.') {
+        return false;
+    }
+    if FILE_ENDINGS.contains(&ending) {
+        return true;
+    }
+    let bare = label.split(':').next().unwrap_or(label).trim();
+    SHARED_ENDINGS.contains(&ending)
+        && CODE_HOSTS.contains(&real)
+        && bare.eq_ignore_ascii_case(shown)
+        && url::Url::parse(url).is_ok_and(|url| {
+            url.path_segments()
+                .and_then(|mut path| path.next_back())
+                .is_some_and(|file| file.eq_ignore_ascii_case(shown))
+        })
 }
 
 /// The host of an `http(s)` address, without `www.`.
@@ -399,8 +458,43 @@ mod tests {
             ("", link),
             ("bücher.example", "https://bücher.example/new"),
             ("docs.github.com", "https://github.com./docs"),
+            // Files and products named with a dot.
+            (
+                "main.rs",
+                "https://github.com/acme/app/blob/main/src/main.rs#L5",
+            ),
+            (
+                "main.rs:5",
+                "https://github.com/acme/app/blob/main/src/main.rs#L5",
+            ),
+            (
+                "README.md",
+                "https://github.com/acme/app/blob/main/README.md",
+            ),
+            ("Node.js", "https://nodejs.org/en"),
+            ("release_notes.md", link),
+            ("“client.connect()”,", link),
+            ("report.pdf", "https://files.example.com/d/8f2a"),
         ] {
             assert_eq!(mismatch(label, link), None, "{label}");
+        }
+    }
+
+    #[test]
+    fn a_site_whose_ending_is_also_a_files_is_still_a_site() {
+        let link = "https://elsewhere.example/login";
+        for (label, link) in [
+            ("acme.rs", link),
+            ("acme.rs", "https://elsewhere.example/acme.rs"),
+            ("acme.com.pdf", link),
+            ("www.acme.rs", "https://elsewhere.example/www.acme.rs"),
+            ("https://acme.rs", "https://elsewhere.example/acme.rs"),
+            ("acme.rs/login", "https://elsewhere.example/acme.rs"),
+            ("github.com", "https://elsewhere.example/github.com"),
+            ("my_team.acme.rs", link),
+            ("acme.rs/login()", link),
+        ] {
+            assert!(mismatch(label, link).is_some(), "{label}");
         }
     }
 

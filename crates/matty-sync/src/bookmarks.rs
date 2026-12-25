@@ -4,8 +4,9 @@
 //! channel's list is fetched once per session when it opens (on servers
 //! with bookmarks), events keep it current, and every change publishes the
 //! channel's whole list as [`ChangeSet::Bookmarks`]. Moving and deleting
-//! show at once; a refusal fetches the list again so the bar matches the
-//! server, and says so with [`CommandError::Server`].
+//! show at once; when one fails, what it changed is put back, the list is
+//! fetched again so the bar matches the server, and
+//! [`CommandError::Server`] says so.
 
 use std::sync::Arc;
 
@@ -23,6 +24,26 @@ use crate::load::Loaded;
 
 /// The most bookmarks a channel holds, as the server allows.
 pub const MAX_BOOKMARKS: usize = 50;
+
+/// Mattermost's limit on a bookmark's name, in characters.
+pub const MAX_BOOKMARK_NAME: usize = 64;
+
+/// A bookmark's link as typed, made whole: `example.com` becomes
+/// `https://example.com`. `None` when it is no web link.
+pub fn bookmark_link(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() || text.contains(char::is_whitespace) {
+        return None;
+    }
+    let full = if text.contains("://") {
+        text.to_owned()
+    } else {
+        format!("https://{text}")
+    };
+    let url = url::Url::parse(&full).ok()?;
+    (matches!(url.scheme(), "http" | "https") && url.host_str().is_some_and(|h| !h.is_empty()))
+        .then_some(full)
+}
 
 /// A change to a channel's bookmarks the user asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,7 +72,7 @@ pub enum BookmarkCommand {
         /// The file's name on the server.
         file_name: String,
         /// The file's contents.
-        bytes: Vec<u8>,
+        bytes: Arc<[u8]>,
     },
     /// Changes a bookmark's name, address (for a link) or emoji.
     Edit {
@@ -132,6 +153,8 @@ pub(crate) enum BookmarksLoaded {
         channel_id: String,
         action: &'static str,
         error: String,
+        /// The bookmarks the command changed at once, as they were.
+        before: Vec<ChannelBookmark>,
     },
 }
 
@@ -193,11 +216,14 @@ pub(crate) fn command(
         });
         return Ok(());
     };
+    let mut before = Vec::new();
     match &command {
         BookmarkCommand::Delete {
             channel_id,
             bookmark_id,
         } => {
+            before = bookmarks::for_channel(conn, channel_id)?;
+            before.retain(|b| b.id == *bookmark_id);
             bookmarks::remove(conn, bookmark_id)?;
             publish(conn, channel_id, dirty)?;
         }
@@ -208,6 +234,7 @@ pub(crate) fn command(
         } => {
             let mut list = bookmarks::for_channel(conn, channel_id)?;
             if let Some(from) = list.iter().position(|b| b.id == *bookmark_id) {
+                before.clone_from(&list);
                 let moved = list.remove(from);
                 list.insert((*index).min(list.len()), moved);
                 for (order, bookmark) in list.iter_mut().enumerate() {
@@ -221,12 +248,17 @@ pub(crate) fn command(
         | BookmarkCommand::AddFile { .. }
         | BookmarkCommand::Edit { .. } => {}
     }
-    matty_api::rt::spawn(run(client, command, results.clone()));
+    matty_api::rt::spawn(run(client, command, before, results.clone()));
     Ok(())
 }
 
 /// Asks the server, answering with what it said.
-async fn run(client: Client, command: BookmarkCommand, results: UnboundedSender<Loaded>) {
+async fn run(
+    client: Client,
+    command: BookmarkCommand,
+    before: Vec<ChannelBookmark>,
+    results: UnboundedSender<Loaded>,
+) {
     let action = command.action();
     let channel_id = command.channel_id().to_owned();
     let outcome: Result<BookmarksLoaded, ApiError> = async {
@@ -259,7 +291,7 @@ async fn run(client: Client, command: BookmarkCommand, results: UnboundedSender<
                     channel_id: channel_id.clone(),
                     client_id: "bookmark".into(),
                     file_name,
-                    bytes,
+                    bytes: bytes.to_vec(),
                 };
                 let file = client
                     .upload_bookmark_file(upload, Arc::new(|_, _| {}))
@@ -326,13 +358,14 @@ async fn run(client: Client, command: BookmarkCommand, results: UnboundedSender<
                 channel_id: channel_id.clone(),
                 action,
                 error: refusal(&error),
+                before,
             }
         }
     };
     let refused = matches!(loaded, BookmarksLoaded::Refused { .. });
     let _ = results.send(Loaded::Bookmarks(loaded));
     if refused {
-        // Undo what showed at once: the server's list is the truth.
+        // The list may have changed meanwhile: the server's is the truth.
         fetch(client, channel_id, results).await;
     }
 }
@@ -394,13 +427,20 @@ pub(crate) fn write(
             channel_id,
             action,
             error,
+            before,
         } => {
             dirty.failed(CommandError::Server {
                 action,
-                target: channel_id,
+                target: channel_id.clone(),
                 error,
             });
-            return Ok(());
+            if before.is_empty() {
+                return Ok(());
+            }
+            for bookmark in &before {
+                bookmarks::upsert(conn, bookmark)?;
+            }
+            channel_id
         }
     };
     publish(conn, &channel_id, dirty)
@@ -427,4 +467,24 @@ pub(crate) fn event(
         _ => return Ok(()),
     };
     write(conn, loaded, dirty)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_are_made_whole_or_refused() {
+        assert_eq!(
+            bookmark_link("example.com/docs").as_deref(),
+            Some("https://example.com/docs")
+        );
+        assert_eq!(
+            bookmark_link(" http://a.example ").as_deref(),
+            Some("http://a.example")
+        );
+        assert_eq!(bookmark_link("not a link"), None);
+        assert_eq!(bookmark_link("ftp://example.com"), None);
+        assert_eq!(bookmark_link(""), None);
+    }
 }

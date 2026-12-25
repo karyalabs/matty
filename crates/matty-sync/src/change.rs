@@ -141,6 +141,9 @@ pub enum ChangeSet {
         post_id: String,
         /// The button or menu.
         action_id: String,
+        /// That of the [`ChangeSet::OpenDialog`] the integration may answer
+        /// with, before or after this.
+        trigger_id: String,
     },
     /// What the server suggests for a slash command being typed: the answer
     /// to [`Request::SuggestCommands`](crate::Request::SuggestCommands),
@@ -179,6 +182,8 @@ pub enum ChangeSet {
     /// failure to reach it comes as [`ChangeSet::Failed`] with the action
     /// `submit dialog`.
     DialogSubmitted {
+        /// The number the form was sent with.
+        number: u64,
         /// The dialog's callback id.
         callback_id: String,
         /// Whether this was the cancellation.
@@ -411,8 +416,8 @@ pub enum ChangeSet {
         total: i64,
     },
     /// Search results, best first: the answer to
-    /// [`Command::Search`](crate::Command::Search). Their authors come
-    /// ahead in [`ChangeSet::Users`].
+    /// [`Command::Search`](crate::Command::Search). Authors in the cache come
+    /// ahead in [`ChangeSet::Users`], and the others follow in another.
     Search {
         /// What was searched for.
         terms: String,
@@ -429,8 +434,8 @@ pub enum ChangeSet {
         archived: Arc<[matty_api::models::Channel]>,
     },
     /// A channel's newest posts, oldest first: the answer to
-    /// [`Command::Peek`](crate::Command::Peek). Their authors come ahead in
-    /// [`ChangeSet::Users`].
+    /// [`Command::Peek`](crate::Command::Peek). Authors in the cache come
+    /// ahead in [`ChangeSet::Users`], and the others follow in another.
     Peeked {
         /// The channel.
         channel_id: String,
@@ -438,8 +443,9 @@ pub enum ChangeSet {
         posts: Arc<[Post]>,
     },
     /// A listing of posts outside their channel: the answer to
-    /// [`Command::LoadListing`](crate::Command::LoadListing). Their authors
-    /// come ahead in [`ChangeSet::Users`].
+    /// [`Command::LoadListing`](crate::Command::LoadListing). Authors in the
+    /// cache come ahead in [`ChangeSet::Users`], and the others follow in
+    /// another.
     Listing {
         /// Which listing.
         listing: Listing,
@@ -539,7 +545,8 @@ pub enum ChangeSet {
     AccessTokens {
         /// The token just made, with its secret.
         created: Option<Arc<matty_api::AccessToken>>,
-        /// All of the user's tokens, without secrets.
+        /// All of the user's tokens, without secrets; only the one just made
+        /// when the list did not load after it.
         tokens: Arc<[matty_api::AccessToken]>,
     },
     /// The team's people who are not in a channel, for Add members: the
@@ -708,6 +715,8 @@ pub enum ChangeSet {
     /// [`AppCommand::Lookup`](crate::AppCommand::Lookup) (#226). Empty when
     /// the App found none or the lookup failed.
     AppLookup {
+        /// The number it was asked with.
+        number: u64,
         /// The form's dialog, by its callback id.
         callback_id: String,
         /// The field.
@@ -743,6 +752,9 @@ pub struct Integrations {
     pub secret: Option<String>,
     /// The connection just checked works (#1317).
     pub validated: bool,
+    /// Why some of the lists did not load, when asking again may help; each
+    /// of those then holds only what a change just made.
+    pub failed: Option<String>,
 }
 
 /// Something a link names that the app cannot find on its own (#85, #103).
@@ -829,7 +841,7 @@ pub enum Connection {
     TeamFailed {
         /// The team.
         team_id: String,
-        /// What went wrong, for the log and a retry banner.
+        /// What went wrong, for the log.
         error: String,
     },
     /// The account could not load at all; sync tries again by itself.
@@ -982,7 +994,8 @@ pub enum Listing {
     Mentions {
         /// The team.
         team_id: String,
-        /// The mention keys, space separated, such as `@ada ada deploy`.
+        /// The mention keys, space separated, such as `@ada ada deploy`; one
+        /// of several words is in double quotes.
         terms: String,
     },
     /// The earlier versions of one of the user's posts (#963), newest

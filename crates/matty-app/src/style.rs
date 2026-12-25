@@ -12,8 +12,8 @@ pub mod palette;
 pub mod share;
 
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, FontWeight, Global, Hsla, InteractiveElement, IntoElement,
-    ParentElement as _, Pixels, Rgba, SharedString, Styled, Svg, Window, div,
+    App, ClickEvent, Div, ElementId, Entity, FontWeight, Global, Hsla, InteractiveElement,
+    IntoElement, ParentElement as _, Pixels, Rgba, SharedString, Styled, Svg, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
@@ -22,11 +22,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::ui::avatar::Avatar;
 use crate::ui::badge::Badge;
-use crate::ui::button::{Button, ButtonSize, ButtonVariant};
+use crate::ui::button::{Button, ButtonSize, ButtonVariant, style_button};
 use crate::ui::dialog::{DialogHandle, dialog_description, dialog_title};
 use crate::ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
+use crate::ui::menu::{Menu, MenuState};
 use crate::ui::theme::{ThemeMode, UiTheme};
 use crate::ui::tooltip::{AnchoredTooltip as _, text_tooltip};
 
@@ -435,7 +436,7 @@ pub const META: TypeStyle = TypeStyle {
     line: 16.,
     weight: FontWeight::NORMAL,
 };
-/// Sidebar category names, rendered uppercase.
+/// Small labels and headings over a part of a pane, card or menu.
 pub const LABEL: TypeStyle = TypeStyle {
     size: 12.,
     line: 16.,
@@ -567,6 +568,27 @@ pub fn muted_icon(icon: LucideIcon, size: f32, theme: &UiTheme) -> Svg {
     glyph(icon, size, theme.colors.muted_foreground, theme)
 }
 
+/// The ⋯ button that opens `menu`, its icon `size` wide.
+pub fn options_menu(
+    menu: &Entity<MenuState>,
+    label: SharedString,
+    size: f32,
+    theme: &UiTheme,
+) -> Menu {
+    let button_theme = theme.clone();
+    Menu::new(menu, label)
+        .trigger(muted_icon(LucideIcon::Ellipsis, size, theme))
+        .trigger_style_with(move |button| {
+            style_button(
+                button,
+                false,
+                ButtonVariant::Ghost,
+                ButtonSize::IconSm,
+                &button_theme,
+            )
+        })
+}
+
 macro_rules! labeled_buttons {
     ($($(#[$doc:meta])* $name:ident: $variant:ident, $size:ident;)+) => {$(
         $(#[$doc])*
@@ -694,7 +716,7 @@ pub fn scaled(theme: &UiTheme, pixels: f32) -> Pixels {
     theme.spacing.unit * (pixels / 4.)
 }
 
-/// Returns `pixels` as [`Pixels`] unscaled, for one-pixel hairlines.
+/// One pixel, for hairlines, whatever the zoom.
 pub const fn hairline() -> Pixels {
     px(1.)
 }
@@ -935,13 +957,16 @@ pub fn shown_presence(
     (tag != Some(crate::profile::AuthorTag::Bot)).then_some(presence)
 }
 
-/// The presence to show beside a message: none for offline. In a busy
-/// transcript a hollow ring on most faces is noise; Direct Messages, Members
-/// and the profile still show it.
+/// The presence to show beside a message: none for offline, or when the
+/// user turned it off. In a busy transcript a hollow ring on most faces is
+/// noise; Direct Messages, Members and the profile still show it.
 pub fn transcript_presence(
     presence: Option<crate::sidebar::Presence>,
+    cx: &App,
 ) -> Option<crate::sidebar::Presence> {
-    presence.filter(|presence| *presence != crate::sidebar::Presence::Offline)
+    presence.filter(|presence| {
+        *presence != crate::sidebar::Presence::Offline && crate::settings::get(cx).avatar_status
+    })
 }
 
 /// A presence badge's width, ring included, and its ring's on an avatar

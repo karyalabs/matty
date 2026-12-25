@@ -19,9 +19,7 @@ import io
 import json
 import random
 import subprocess
-import urllib.error
-import urllib.request
-import uuid
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -29,53 +27,11 @@ from PIL import Image, ImageDraw, ImageFont
 import content as C
 import history
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from mattermost_api import Api  # noqa: E402
+
 PASSWORD = "Password1!"
 ADMIN = "admin"
-
-
-class Api:
-    def __init__(self, server: str, token: str | None = None):
-        self.server = server.rstrip("/")
-        self.token = token
-
-    def request(self, method, path, body=None, *, raw=None, content_type=None, headers=False):
-        data = raw
-        hdrs = {}
-        if body is not None:
-            data = json.dumps(body).encode()
-            hdrs["Content-Type"] = "application/json"
-        if content_type:
-            hdrs["Content-Type"] = content_type
-        if self.token:
-            hdrs["Authorization"] = f"Bearer {self.token}"
-        req = urllib.request.Request(f"{self.server}/api/v4{path}", data=data, method=method, headers=hdrs)
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                payload = resp.read()
-                value = json.loads(payload) if payload else None
-                return (value, resp.headers) if headers else value
-        except urllib.error.HTTPError as err:
-            raise SystemExit(f"{method} {path} failed: {err.code} {err.read().decode(errors='replace')}") from None
-
-    def get(self, path):
-        return self.request("GET", path)
-
-    def post(self, path, body=None, **kw):
-        return self.request("POST", path, body, **kw)
-
-    def put(self, path, body=None):
-        return self.request("PUT", path, body)
-
-    def upload(self, path, fields, files):
-        """multipart/form-data with `files` as (field, filename, bytes, type)."""
-        boundary = uuid.uuid4().hex
-        parts = [f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode()
-                 for k, v in fields.items()]
-        for field, name, data, kind in files:
-            parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; "
-                         f"filename=\"{name}\"\r\nContent-Type: {kind}\r\n\r\n".encode() + data + b"\r\n")
-        parts.append(f"--{boundary}--\r\n".encode())
-        return self.post(path, raw=b"".join(parts), content_type=f"multipart/form-data; boundary={boundary}")
 
 
 def ensure_admin(server):
@@ -91,8 +47,7 @@ def ensure_admin(server):
 
 def login(server, username):
     api = Api(server)
-    _, hdrs = api.post("/users/login", {"login_id": username, "password": PASSWORD}, headers=True)
-    api.token = hdrs["Token"]
+    api.login(username, PASSWORD)
     return api
 
 

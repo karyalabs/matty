@@ -30,6 +30,9 @@ pub struct PostsQuery {
     pub per_page: u32,
     /// Leave thread replies out (Collapsed Reply Threads).
     pub collapsed_threads: bool,
+    /// Count each thread's replies. A query that keeps replies in otherwise
+    /// says that every thread has none.
+    pub reply_counts: bool,
 }
 
 impl PostsQuery {
@@ -73,6 +76,12 @@ impl PostsQuery {
         self
     }
 
+    /// Sets [`PostsQuery::reply_counts`].
+    pub fn reply_counts(mut self) -> Self {
+        self.reply_counts = true;
+        self
+    }
+
     fn params(&self) -> Vec<(&'static str, String)> {
         let mut params = Vec::new();
         if let Some(since) = self.since {
@@ -89,6 +98,9 @@ impl PostsQuery {
         }
         if self.collapsed_threads {
             params.push(("collapsedThreads", "true".into()));
+        }
+        if self.reply_counts {
+            params.push(("skipFetchThreads", "true".into()));
         }
         params
     }
@@ -434,14 +446,20 @@ impl Client {
     /// message's button, or picks `selected_option` from its menu. The
     /// server passes the choice on to the integration. `cookie` is the
     /// action's [`cookie`](crate::models::PostAction::cookie), which an
-    /// ephemeral post needs; empty leaves it out.
+    /// ephemeral post needs; empty leaves it out. Answers the `trigger_id`
+    /// of a dialog the integration may open.
     pub async fn do_post_action(
         &self,
         post_id: &str,
         action_id: &str,
         selected_option: Option<&str>,
         cookie: &str,
-    ) -> Result<()> {
+    ) -> Result<String> {
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            #[serde(default)]
+            trigger_id: String,
+        }
         let mut body = serde_json::Map::new();
         if let Some(option) = selected_option {
             body.insert("selected_option".into(), json!(option));
@@ -449,11 +467,13 @@ impl Client {
         if !cookie.is_empty() {
             body.insert("cookie".into(), json!(cookie));
         }
-        self.post_ok(
-            &format!("posts/{post_id}/actions/{action_id}"),
-            &Value::Object(body),
-        )
-        .await
+        let answer: Option<Answer> = self
+            .post_maybe(
+                &format!("posts/{post_id}/actions/{action_id}"),
+                &Value::Object(body),
+            )
+            .await?;
+        Ok(answer.map(|answer| answer.trigger_id).unwrap_or_default())
     }
 
     /// `POST actions/dialogs/submit`: sends an interactive dialog's values,

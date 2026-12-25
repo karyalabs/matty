@@ -230,7 +230,13 @@ func handle(_ raw: String) -> String {
         words.removeFirst()
         if words.isEmpty { return "ok \(now())" }
     }
-    if ["key", "char", "type", "move", "click", "scroll"].contains(words[0]) { ensureFront() }
+    if ["key", "char", "type", "move", "click", "scroll"].contains(words[0]) {
+        // Without the target, the input would go to whatever is in front.
+        if targetPid > 0, NSRunningApplication(processIdentifier: targetPid)?.isTerminated ?? true {
+            return "err \(targetPid) is not running"
+        }
+        ensureFront()
+    }
     let t = now()
     let args = Array(words.dropFirst())
     func num(_ i: Int) -> Double { i < args.count ? Double(args[i]) ?? 0 : 0 }

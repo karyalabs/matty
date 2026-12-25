@@ -169,8 +169,10 @@ impl Places {
         notes: &std::collections::HashMap<String, SharedString>,
     ) -> Self {
         let mut places = Vec::new();
+        // A channel under two categories is listed once.
+        let mut seen = std::collections::HashSet::new();
         for category in &model.categories {
-            for row in &category.rows {
+            for row in category.rows.iter().filter(|row| seen.insert(&row.id)) {
                 // The user's note on the person finds their conversation
                 // as a purpose finds a channel (#1765); a direct message
                 // has no purpose of its own.
@@ -986,5 +988,25 @@ mod tests {
         // Letters of the color scattered find nothing.
         let (items, _) = places.items(model.selected.as_ref(), &[], "gren");
         assert!(items.iter().all(|item| item.value != "random"));
+    }
+
+    #[test]
+    fn a_channel_under_two_categories_is_listed_once() {
+        let mut model = shown();
+        let general = model
+            .categories
+            .iter()
+            .flat_map(|category| &category.rows)
+            .find(|row| row.id == "general")
+            .cloned()
+            .unwrap();
+        model
+            .categories
+            .push(Category::new("work", "Work", vec![general]));
+        for query in ["", "general"] {
+            let (items, _) = super::items(&model, &Elsewhere::default(), query, false);
+            let general = items.iter().filter(|item| item.value.as_ref() == "general");
+            assert_eq!(general.count(), 1, "{query:?}");
+        }
     }
 }

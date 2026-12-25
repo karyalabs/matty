@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// A labeled box to type in, with what is wrong below it.
@@ -24,10 +25,14 @@ class const LabeledField({
   /// Names and titles, where each word starts with a capital.
   final bool words = false,
 
+  /// Something said in sentences.
+  final bool sentences = false,
+
   /// More than one line can be written.
   final bool long = false,
   final Widget? end,
   final VoidCallback? onSubmitted,
+  final ValueChanged<String>? onChanged,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Column(
@@ -51,7 +56,7 @@ class const LabeledField({
           minLines: 1,
           maxLines: long ? 6 : 1,
           autocorrect: false,
-          textCapitalization: words ? .words : .none,
+          textCapitalization: words ? .words : (sentences ? .sentences : .none),
           enableSuggestions: false,
           keyboardType: keyboard,
           textInputAction: action,
@@ -62,6 +67,7 @@ class const LabeledField({
               LengthLimitingTextInputFormatter(digits),
             ],
           ],
+          onChanged: onChanged,
           onSubmitted: (_) => onSubmitted?.call(),
           decoration: InputDecoration(
             hintText: hint,
@@ -76,6 +82,87 @@ class const LabeledField({
       if (note case final note?) Note(note),
     ],
   );
+}
+
+/// Something other than a box to type in, with its label above and what is
+/// wrong below.
+class const Labeled({
+  super.key,
+  required final String label,
+  final String? problem,
+  final String? note,
+  required final Widget child,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    explicitChildNodes: true,
+    label: label,
+    child: Column(
+      crossAxisAlignment: .stretch,
+      spacing: 6,
+      children: [
+        ExcludeSemantics(child: Text(label, style: TextTheme.of(context).labelLarge)),
+        child,
+        if (problem case final problem?) Problem(problem),
+        if (note case final note?) Note(note),
+      ],
+    ),
+  );
+}
+
+/// Looks like a box to type in. A tap opens what to choose from.
+class const ChoiceBox(
+  final String value, {
+  super.key,
+  required final String hint,
+  required final IconData icon,
+  required final VoidCallback onTap,
+  final VoidCallback? onClear,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final colors = ColorScheme.of(context);
+    return Material(
+      color: colors.surfaceContainer,
+      borderRadius: .circular(10),
+      clipBehavior: .antiAlias,
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              button: true,
+              child: InkWell(
+                onTap: onTap,
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  // As far in as what is typed in a box.
+                  padding: const .symmetric(horizontal: 16, vertical: 11),
+                  alignment: .centerLeft,
+                  child: Text(
+                    value.isEmpty ? hint : value,
+                    style: TextTheme.of(context).bodyLarge!
+                        .copyWith(color: value.isEmpty ? colors.onSurfaceVariant : null),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (value.isNotEmpty && onClear != null)
+            IconButton(
+              tooltip: 'Clear',
+              onPressed: onClear,
+              icon: Icon(LucideIcons.x, size: 18, color: colors.onSurfaceVariant),
+            )
+          else
+            Padding(
+              padding: const .only(right: 13),
+              child: Icon(icon, size: 18, color: colors.onSurfaceVariant),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Something to know, in quiet text.
