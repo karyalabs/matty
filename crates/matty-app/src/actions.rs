@@ -1132,7 +1132,8 @@ fn pdf_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("pageup", ScreenUp, PAGES),
         KeyBinding::new("pagedown", ScreenDown, PAGES),
         KeyBinding::new("shift-space", ScreenUp, PAGES),
-        KeyBinding::new("space", ScreenDown, PAGES),
+        // Ticks the box the keyboard is in, or scrolls.
+        KeyBinding::new("space", Toggle, PAGES),
         KeyBinding::new("home", FirstPage, PAGES),
         KeyBinding::new("end", LastPage, PAGES),
         // From link to link, and into one.

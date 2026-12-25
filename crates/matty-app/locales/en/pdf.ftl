@@ -68,3 +68,15 @@ pdf-print-none = No printer was found on this computer.
 pdf-print-bad-pages = Pages go from 1 to { $count }, as in 1-3, 7.
 pdf-print-sending = Sending it to the printer
 pdf-print-failed = Not printed: { $reason }
+
+## Filling in a form
+
+pdf-save = Save a copy
+pdf-saved = Saved as { $file }
+pdf-not-saved = The copy could not be saved.
+pdf-not-filled = This field doesn't take that.
+pdf-not-sent = Matty doesn't send forms. Save a copy and send that instead.
+pdf-leave = Close without saving?
+pdf-leave-detail = What you filled in is lost unless you save a copy.
+pdf-leave-stay = Keep editing
+pdf-leave-close = Close

@@ -2768,15 +2768,15 @@ pub(crate) fn code_file_name(language: Option<&str>) -> String {
     format!("snippet.{extension}") // i18n-ignore
 }
 
-/// Asks where to save `text`, offering `name` in the download folder, and
+/// Asks where to save `contents`, offering `name` in the download folder, and
 /// writes it there. Resolves to `None` when cancelled, else the saved
 /// file's name, or `Err` when it could not be asked or written.
 #[cfg(not(target_family = "wasm"))]
-pub(crate) fn save_as(
+pub(crate) fn save_as<T: AsRef<[u8]> + 'static>(
     name: &str,
-    text: String,
+    contents: T,
     cx: &mut gpui_kit::App,
-) -> impl std::future::Future<Output = Option<Result<String, ()>>> + 'static {
+) -> impl std::future::Future<Output = Option<Result<String, ()>>> + use<T> {
     let folder = crate::settings::get(cx)
         .download_folder
         .clone()
@@ -2792,7 +2792,7 @@ pub(crate) fn save_as(
                 return Some(Err(()));
             }
         };
-        if let Err(error) = std::fs::write(&path, text) {
+        if let Err(error) = std::fs::write(&path, contents) {
             tracing::warn!(%error, "could not save the file");
             return Some(Err(()));
         }
@@ -13878,6 +13878,59 @@ mod tests {
             assert!(view.lightbox_handle.is_open());
             assert_eq!(view.composer.read(cx).value(cx).to_string(), "");
         });
+    }
+
+    /// A form is filled in and a copy of it saved. Closing asks first while
+    /// something in it isn't saved.
+    #[cfg(pdf)]
+    #[gpui_kit::test]
+    fn a_form_is_filled_in_and_saved(cx: &mut TestAppContext) {
+        let (view, cx) = general_view(cx);
+        cx.update(|_, cx| crate::actions::bind(cx));
+        open_pdf(&view, include_bytes!("pdf_viewer/form.pdf"), cx);
+        let state = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, cx| {
+                let (viewer, _) = view.pdf.as_ref().expect("open");
+                viewer.read(cx).state(cx)
+            })
+        };
+        assert!(cx.debug_bounds("pdf-save").is_none(), "nothing to save");
+        // Its first field.
+        cx.simulate_keystrokes("tab");
+        settle_pdf(cx);
+        cx.simulate_input("Gracex");
+        cx.simulate_keystrokes("backspace");
+        settle_pdf(cx);
+
+        // Enter leaves the field. Escape would then lose what is in it.
+        let close = |cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes("enter");
+            settle_pdf(cx);
+            cx.simulate_keystrokes("escape");
+            settle_pdf(cx);
+        };
+        close(cx);
+        let asked = state(cx);
+        assert!(asked.edited && asked.asks_to_leave);
+        cx.simulate_keystrokes("escape");
+        settle_pdf(cx);
+        assert!(!state(cx).asks_to_leave);
+
+        let save = cx.debug_bounds("pdf-save").expect("Save a copy");
+        cx.simulate_click(save.center(), Default::default());
+        settle_pdf(cx);
+        let folder = tempfile::tempdir().unwrap();
+        let copy = folder.path().join("signed.pdf");
+        cx.simulate_new_path_selection(|_| Some(copy.clone()));
+        settle_pdf(cx);
+        assert!(!state(cx).edited);
+        let saved = blood_pdf_gpui::blood_pdf::Document::open(std::fs::read(&copy).unwrap());
+        let fields = saved.unwrap().fields(0).unwrap();
+        assert!(fields.iter().any(|field| field.value == "Grace"));
+
+        cx.simulate_keystrokes("escape");
+        settle_pdf(cx);
+        assert!(!view.read_with(cx, |view, _| view.lightbox_handle.is_open()));
     }
 
     /// #152: the keyboard journey. Enter on a post with images opens the
