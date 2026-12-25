@@ -6,9 +6,13 @@ use matty_api::models::{NameFormat, User, display_name_as};
 use matty_api::{
     ApiError, Client, Credentials, ProbeError, PushDevice, ServerCapabilities, SignedIn,
 };
+use matty_sync::deeplink::{DeepLink, PageServer, page_server};
+use matty_sync::links::{self, LinkTarget};
 use serde::{Deserialize, Serialize};
 
-use crate::api::account::{AccountInfo, BrowserChoice, BrowserStart, ServerInfo, SignInAnswer};
+use crate::api::account::{
+    AccountInfo, Arrival, BrowserChoice, BrowserStart, ServerInfo, SignInAnswer,
+};
 
 /// The scheme the server's page hands a browser sign-in back with.
 const SCHEME: &str = "mattermost";
@@ -42,7 +46,48 @@ pub fn info(account: &str) -> Option<AccountInfo> {
 /// server.
 pub fn opens_on(url: &str, account: &str) -> bool {
     serde_json::from_str::<Account>(account)
-        .is_ok_and(|account| matty_sync::links::opens_on(url, &account.server))
+        .is_ok_and(|account| links::opens_on(url, &account.server))
+}
+
+/// Where a link from outside Matty leads. It only ever names a place to go
+/// to: in particular, nobody signs in with the address that a server's page
+/// hands a browser sign-in back with.
+pub fn arrive(link: &str, accounts: &[String]) -> Arrival {
+    let servers: Vec<String> = accounts
+        .iter()
+        .map(|account| serde_json::from_str::<Account>(account))
+        .map(|account| account.map_or_else(|_| String::new(), |account| account.server))
+        .collect();
+    let servers: Vec<&str> = servers.iter().map(String::as_str).collect();
+    match DeepLink::parse(link) {
+        Some(DeepLink::Entity(url)) if !servers.is_empty() && names_a_place(&url) => {
+            Arrival::Inside { account: 0, url }
+        }
+        Some(DeepLink::Page { host, path }) if !path.contains("/login/") => {
+            match page_server(&host, &path, None, &servers) {
+                PageServer::Saved { index, url } if links::opens_on(&url, servers[index]) => {
+                    Arrival::Inside {
+                        account: index as u32,
+                        url,
+                    }
+                }
+                PageServer::Unsaved { .. } => Arrival::Elsewhere,
+                _ => Arrival::Nothing,
+            }
+        }
+        _ => Arrival::Nothing,
+    }
+}
+
+/// Whether a `matty://` link is to a person or a channel by a name that one
+/// can have.
+fn names_a_place(url: &str) -> bool {
+    let name = match links::route(url, None, &[]) {
+        LinkTarget::User(name) | LinkTarget::Channel { name, .. } => name,
+        _ => return false,
+    };
+    name.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
 /// Ends an account's session on its server. False when the server did not
@@ -494,5 +539,83 @@ mod tests {
         assert_eq!(answer(&link.replace("=abc", "=other")), None);
         assert_eq!(answer(&link.replace("mattermost:", "https:")), None);
         assert_eq!(answer(&link.replace("=xyz", "=")), None);
+    }
+
+    #[test]
+    fn a_link_from_outside_only_leads_to_a_place_the_user_can_see() {
+        let account = |server: &str| {
+            let account = Account {
+                server: server.into(),
+                user_id: "ada".into(),
+                username: "ada".into(),
+                name: "Ada".into(),
+                token: "secret".into(),
+            };
+            serde_json::to_string(&account).unwrap()
+        };
+        let accounts = [
+            account("https://chat.example.com"),
+            account("https://example.org/mm"),
+        ];
+        let inside = |account, url: &str| Arrival::Inside {
+            account,
+            url: url.into(),
+        };
+        let go = |link: &str| arrive(link, &accounts);
+        let post = "https://chat.example.com/team/pl/abc";
+        assert_eq!(
+            go("mattermost://chat.example.com/team/pl/abc"),
+            inside(0, post)
+        );
+        assert_eq!(
+            go("matty://CHAT.example.com/team/pl/abc?x=1#y"),
+            inside(0, post)
+        );
+        assert_eq!(
+            go("matty://example.org/mm/team/channels/town-square"),
+            inside(1, "https://example.org/mm/team/channels/town-square")
+        );
+        assert_eq!(
+            go("matty://example.org/team/messages/@bea"),
+            inside(1, "https://example.org/mm/team/messages/@bea")
+        );
+        assert_eq!(go("matty://user/bea"), inside(0, "matty://user/bea"));
+        assert_eq!(
+            go("matty://channel/town"),
+            inside(0, "matty://channel/town")
+        );
+
+        assert_eq!(
+            go("matty://other.example.com/team/pl/abc"),
+            Arrival::Elsewhere
+        );
+        assert_eq!(
+            go("matty://chat.example.com:8065/team/pl/abc"),
+            Arrival::Elsewhere
+        );
+
+        for link in [
+            // Signing in only takes what its own browser sheet catches.
+            "mattermost://chat.example.com/login/desktop?client_token=a&server_token=b",
+            "mattermost://other.example.com/mm/login/desktop?client_token=a&server_token=b",
+            "mattermost://other.example.com/login/desktop",
+            "matty://chat.example.com/login/desktop?client_token=a&server_token=b",
+            // Other pages and other apps' links.
+            "matty://chat.example.com/admin_console/users",
+            "matty://chat.example.com/api/v4/users/logout",
+            "matty://chat.example.com/team/pl/../../api",
+            "matty://chat.example.com",
+            "https://chat.example.com/team/pl/abc",
+            "file:///team/pl/abc",
+            "/team/pl/abc",
+            "",
+            // What only a message may say, and names nobody has.
+            "matty://hashtag/launch",
+            "matty://user/a%2Fb",
+            "matty://channel/town/members",
+        ] {
+            assert_eq!(go(link), Arrival::Nothing, "{link}");
+        }
+        assert_eq!(arrive("matty://user/bea", &[]), Arrival::Nothing);
     }
 }

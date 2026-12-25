@@ -2021,12 +2021,13 @@ mod tests {
     #[gpui_kit::test]
     fn everything_asked_of_an_opening_window_happens(cx: &mut TestAppContext) {
         cx.update(crate::test_support::init);
-        let main = Live::with_channel_for_tests();
+        // No sync: its thread would wake the window's as the test ends.
+        preview::set("1".into());
         let done = std::rc::Rc::new(std::cell::Cell::new(0));
         for _ in 0..2 {
             let done = done.clone();
             cx.update(|cx| {
-                open_then(Some(&main), Target::Channel("c".into()), cx, move |_| {
+                open_then(None, Target::Channel("c".into()), cx, move |_| {
                     done.set(done.get() + 1)
                 })
             });
