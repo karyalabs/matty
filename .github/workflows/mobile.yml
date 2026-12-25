@@ -2,8 +2,8 @@ name: Mobile
 
 # The phone app's Dart side (docs/mobile.md): the generated bridge code is up
 # to date, formatting, lints, and its tests over the real Rust library, and
-# signing in to a real server. The Rust side is a workspace crate, so check.yml
-# covers the rest of it.
+# signing in to a real server, and that both apps build. The Rust side is a
+# workspace crate, so check.yml covers the rest of it.
 
 on:
   pull_request:
@@ -39,7 +39,8 @@ jobs:
         check: [lint, test]
     steps:
       - uses: actions/checkout@v4
-      - name: Flutter
+      - &flutter
+        name: Flutter
         run: |
           git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" \
             https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
@@ -47,6 +48,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: mobile-${{ matrix.check }}
+          # Where apps/mobile/hook/build.dart has Cargo build.
+          workspaces: . -> apps/mobile/.dart_tool/rust
           save-if: ${{ github.ref == 'refs/heads/master' }}
       # The bridge generator and cargo-expand take over two minutes to build.
       # rust-cache clears everything in target/ that is not the workspace's.
@@ -63,6 +66,56 @@ jobs:
           path: target/mobile-tools/bin
           key: ${{ steps.tools.outputs.cache-primary-key }}
       - run: scripts/mobile check ${{ matrix.check }}
+
+  # Builds the two apps, unsigned. GitHub's Macs are often short, and the job is
+  # given up when none is free in about 15 minutes. It is not a required check,
+  # and it stays off our own Mac, which the required one needs.
+  build:
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: android
+            machine: ubuntu-latest
+          - app: iphone
+            machine: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - *flutter
+      # The machine has other NDKs and points ANDROID_NDK_HOME at an older one,
+      # which would compile the Rust side. Use the one Flutter asks for, as on
+      # a developer's computer.
+      - name: Android NDK
+        if: matrix.app == 'android'
+        run: |
+          version=$(sed -n 's/.*val ndkVersion.*"\(.*\)"/\1/p' \
+            "$RUNNER_TEMP/flutter/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt")
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$version" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$version" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mobile-build-${{ matrix.app }}
+          workspaces: . -> apps/mobile/.dart_tool/rust
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - uses: actions/cache/restore@v4
+        if: matrix.app == 'android'
+        id: gradle
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: mobile-gradle-${{ hashFiles('apps/mobile/pubspec.lock', 'apps/mobile/android/**/*.kts', 'apps/mobile/android/**/*.properties') }}
+          restore-keys: mobile-gradle-
+      - run: scripts/mobile build ${{ matrix.app }}
+      - uses: actions/cache/save@v4
+        if: matrix.app == 'android' && github.ref == 'refs/heads/master' && steps.gradle.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle.outputs.cache-primary-key }}
 
   # Signs in to a real server, reads a channel and writes in it.
   server:

@@ -8,6 +8,13 @@ void main(List<String> args) async {
     // the Rust code, which is much quicker to rebuild after an edit.
     await FlutterRustBridgeNativeAssetsBuilder(
       cratePath: '../../crates/matty-mobile',
+      // One folder for every phone and for the tests, so they share what they
+      // can, and at a fixed place, so CI can cache it (mobile.yml).
+      extraCargoEnvironmentVariables: {
+        'CARGO_TARGET_DIR': input.packageRoot
+            .resolve('.dart_tool/rust')
+            .toFilePath(),
+      },
       buildMode: input.config.linkingEnabled
           ? FlutterRustBridgeBuildMode.release
           : FlutterRustBridgeBuildMode.debug,
