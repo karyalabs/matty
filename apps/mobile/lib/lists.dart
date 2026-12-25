@@ -267,6 +267,7 @@ class const _SearchHelp(final void Function(String text, {bool whole}) onWrite)
     final core = Core.of(context);
     final text = TextTheme.of(context);
     final searches = core.accounts.current?.searches ?? const [];
+    final today = DateTime.now().toIso8601String().substring(0, 10);
     return ListView(
       keyboardDismissBehavior: .onDrag,
       padding: const .only(bottom: 16),
@@ -286,20 +287,20 @@ class const _SearchHelp(final void Function(String text, {bool whole}) onWrite)
           const Divider(),
         ],
         const ListHeading('Narrow a search'),
-        for (final (words, about) in const [
-          ('from:', 'Messages by someone, as in from:ada'),
-          ('in:', 'Messages in a channel, as in in:design'),
-          ('on:', 'Messages of one day, as in on:2026-12-01'),
-          ('before:', 'Messages before a day'),
-          ('after:', 'Messages after a day'),
-          ('-', 'Leaves out what follows, as in -lunch'),
-          ('"', 'Words together, as in "release notes"'),
+        for (final (write, example, about) in [
+          ('from:', 'from:ada', 'Sent by someone, by their username'),
+          ('in:', 'in:design', 'Sent in one channel'),
+          ('on:', 'on:$today', 'Sent on one day'),
+          ('before:', 'before:$today', 'Sent before a day'),
+          ('after:', 'after:$today', 'Sent after a day'),
+          ('"', '"release notes"', 'With exactly these words'),
+          ('-', '-lunch', 'Without a word'),
         ])
           ListTile(
             minTileHeight: 60,
-            title: Text(words, style: text.bodyLarge),
+            title: Text(example, style: text.bodyLarge),
             subtitle: Text(about),
-            onTap: () => onWrite(words),
+            onTap: () => onWrite(write),
           ),
       ],
     );

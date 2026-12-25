@@ -517,7 +517,7 @@ void main() {
     // Without words, it says what a search can do.
     await search('');
     expect(shows('Recent searches'), isFalse);
-    await tester.tap(find.text('from:'));
+    await tester.tap(find.text('from:ada'));
     await tester.pump();
     expect(find.widgetWithText(TextField, 'from:'), findsOneWidget);
     await search('lunch');
