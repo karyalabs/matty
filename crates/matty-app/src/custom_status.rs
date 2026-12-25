@@ -6,7 +6,6 @@
 use gpui_kit::{App, IntoElement, ParentElement as _, SharedString, Styled as _, div};
 use matty_api::models::CustomStatus;
 
-use crate::settings::ClockFormat;
 use crate::t;
 
 /// A custom status as the views show it.
@@ -64,34 +63,33 @@ impl StatusLine {
         }
     }
 
-    /// [`until_label`], or `None` when it does not clear.
-    pub fn until_label(&self, now: &jiff::Zoned, clock: ClockFormat) -> Option<SharedString> {
-        until_label(self.until?, now, clock)
+    /// "Until 10:30", "Until tomorrow 9:00" or "Until Fri 17:00" in `zone`,
+    /// or `None` when it does not clear.
+    pub fn until_label(
+        &self,
+        now: &jiff::Zoned,
+        clock: crate::settings::ClockFormat,
+    ) -> Option<SharedString> {
+        let until = jiff::Timestamp::from_second(self.until?)
+            .ok()?
+            .to_zoned(now.time_zone().clone());
+        let time = clock.format(until.hour() as u16 * 60 + until.minute() as u16);
+        let days = (until.date() - now.date()).get_days();
+        Some(match days {
+            0 => t!("until-today", time = time),
+            1 => t!("until-tomorrow", time = time),
+            2..=6 => t!(
+                "until-day-short",
+                day = until.strftime("%a").to_string(),
+                time = time
+            ),
+            _ => t!(
+                "until-day-short",
+                day = crate::clock::short_date(until.date()),
+                time = time
+            ),
+        })
     }
-}
-
-/// "Until 10:30", "Until tomorrow 9:00" or "Until Fri 17:00" for `until`,
-/// in seconds since the epoch.
-pub fn until_label(until: i64, now: &jiff::Zoned, clock: ClockFormat) -> Option<SharedString> {
-    let until = jiff::Timestamp::from_second(until)
-        .ok()?
-        .to_zoned(now.time_zone().clone());
-    let time = clock.format(until.hour() as u16 * 60 + until.minute() as u16);
-    let days = (until.date() - now.date()).get_days();
-    Some(match days {
-        0 => t!("until-today", time = time),
-        1 => t!("until-tomorrow", time = time),
-        2..=6 => t!(
-            "until-day-short",
-            day = until.strftime("%a").to_string(),
-            time = time
-        ),
-        _ => t!(
-            "until-day-short",
-            day = crate::clock::short_date(until.date()),
-            time = time
-        ),
-    })
 }
 
 /// When a status clears, as Mattermost's presets name it.

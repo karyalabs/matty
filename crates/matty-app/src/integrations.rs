@@ -159,6 +159,13 @@ fn found<T: Clone + Default>(list: &[T], id: Option<&str>, of: fn(&T) -> &String
     one.cloned().unwrap_or_default()
 }
 
+/// Adds to `list` what `old` has and it does not.
+fn keep<T: Clone>(list: &mut Arc<[T]>, old: &[T], of: fn(&T) -> &String) {
+    let known = |one: &&T| list.iter().any(|new| of(new) == of(one));
+    let gone: Vec<T> = old.iter().filter(|one| !known(one)).cloned().collect();
+    *list = gone.into_iter().chain(list.iter().cloned()).collect();
+}
+
 /// `field` with its problem, or the hint it has without one.
 fn noted<C: FieldControl>(
     field: Field<C>,
@@ -398,6 +405,11 @@ impl IntegrationsView {
         &self.handle
     }
 
+    #[cfg(test)]
+    pub(crate) fn error_for_tests(&self) -> Option<&SharedString> {
+        self.error.as_ref()
+    }
+
     /// Opens on the team's lists, which sync is asked for; `channels` are
     /// the team's channels the user is in.
     pub fn open(
@@ -450,7 +462,7 @@ impl IntegrationsView {
     /// The server's answer; a list for another team is dropped.
     pub fn set(&mut self, result: Result<Arc<Integrations>, SharedString>, cx: &mut Context<Self>) {
         match result {
-            Ok(integrations) => {
+            Ok(mut integrations) => {
                 if integrations.team_id != self.team_id {
                     return;
                 }
@@ -474,7 +486,20 @@ impl IntegrationsView {
                         (None, None) => Mode::List,
                     };
                 }
-                self.error = None;
+                self.error = integrations
+                    .failed
+                    .as_ref()
+                    .map(|reason| t!("integrations-not-loaded", reason = reason.clone()));
+                // A list that did not load keeps what it had.
+                if let (Some(_), Some(old)) = (&self.error, &self.loaded) {
+                    let all = Arc::make_mut(&mut integrations);
+                    keep(&mut all.hooks, &old.hooks, |hook| &hook.id);
+                    keep(&mut all.outgoing, &old.outgoing, |hook| &hook.id);
+                    keep(&mut all.commands, &old.commands, |command| &command.id);
+                    keep(&mut all.bots, &old.bots, |bot| &bot.user_id);
+                    keep(&mut all.apps, &old.apps, |app| &app.id);
+                    keep(&mut all.connections, &old.connections, |one| &one.id);
+                }
                 self.loaded = Some(integrations);
             }
             Err(error) => {
@@ -1228,8 +1253,10 @@ impl IntegrationsView {
                 .collect(),
         };
         let empty = match (&self.loaded, rows.is_empty(), self.kind) {
-            (None, ..) if self.error.is_none() => Some(t!("integrations-loading")),
-            (_, false, _) | (None, ..) => None,
+            // The error says why nothing shows.
+            _ if self.error.is_some() => None,
+            (None, ..) => Some(t!("integrations-loading")),
+            (_, false, _) => None,
             (Some(_), true, Kind::Webhooks) => Some(t!("integrations-no-hooks")),
             (Some(_), true, Kind::Outgoing) => Some(t!("integrations-no-outgoing")),
             (Some(_), true, Kind::Commands) => Some(t!("integrations-no-commands")),
@@ -1861,6 +1888,40 @@ mod tests {
         assert!(callbacks_problem(&split_list("")).is_some());
         assert!(callbacks_problem(&split_list("https://a.example https://b.example")).is_none());
         assert!(callbacks_problem(&split_list("https://a.example b.example")).is_some());
+    }
+
+    #[gpui_kit::test]
+    fn a_list_that_did_not_load_keeps_what_it_had(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::init_for_tests);
+        let window = cx.add_window(IntegrationsView::new);
+        let view = window.root(cx).unwrap();
+        let command = |id: &str| CustomCommand {
+            id: id.into(),
+            ..CustomCommand::default()
+        };
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                let first = Integrations {
+                    commands: Arc::from([command("a")]),
+                    ..Integrations::default()
+                };
+                view.set(Ok(Arc::new(first.clone())), cx);
+                assert!(view.error.is_none());
+                let made = Integrations {
+                    commands: Arc::from([command("b")]),
+                    failed: Some("Busy.".into()),
+                    ..Integrations::default()
+                };
+                view.set(Ok(Arc::new(made)), cx);
+                assert!(view.error.as_ref().unwrap().contains("Busy."));
+                let commands = &view.loaded.as_ref().unwrap().commands;
+                let ids: Vec<_> = commands.iter().map(|one| one.id.as_str()).collect();
+                assert_eq!(ids, ["a", "b"]);
+                view.set(Ok(Arc::new(first)), cx);
+                assert!(view.error.is_none());
+                assert_eq!(view.loaded.as_ref().unwrap().commands.len(), 1);
+            })
+        });
     }
 
     /// New secret asks first: the old secret dies at once (#2145).

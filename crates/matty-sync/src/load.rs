@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use matty_api::models::{
     Channel, ChannelMember, ChannelStats, Emoji, PostList, Preference, SidebarCategories, Status,
-    Team, User, UserThread,
+    Team, User, UserThread, UserThreads,
 };
 use matty_api::ws::WsSignal;
 use matty_api::{ApiError, Client, Fetched, PostsQuery, ServerCapabilities, ThreadsQuery};
@@ -29,6 +29,8 @@ pub(crate) enum Loaded {
     Changes(Vec<ChangeSet>),
     /// Profiles fetched for authors the cache did not have.
     Users(Vec<User>),
+    /// Profiles that could not be fetched: they may be asked for again.
+    UsersFailed(Vec<String>),
     /// Who the user is and what the server offers.
     Account {
         me: Box<User>,
@@ -230,6 +232,10 @@ pub(crate) enum Loaded {
     /// Time to try a channel's queued sends again after a transient
     /// failure.
     Drain { channel_id: String },
+    /// Time to store again the sends the database could not take.
+    StoreAgain,
+    /// Events lost to a failing database ask for a full sync again.
+    ResyncDue,
     /// An edit the user made, as the server stored it.
     Edited(Box<matty_api::models::Post>),
     /// A held delete's time may have come (#1542).
@@ -333,7 +339,11 @@ pub(crate) async fn fetch(
                 let channel = client.channel(channel_id).await?;
                 // Not a member (a public channel someone else made): the
                 // sidebar leaves it out, but posts and names still resolve.
-                let member = client.my_channel_member(channel_id).await.ok();
+                let member = match client.my_channel_member(channel_id).await {
+                    Ok(member) => Some(member),
+                    Err(error) if error.is_not_found() || error.is_forbidden() => None,
+                    Err(error) => return Err(error),
+                };
                 Ok(Loaded::channel(channel, member))
             }
             Fetch::Team(team_id) => {
@@ -557,11 +567,13 @@ pub(crate) fn retry_wait(failures: u32) -> std::time::Duration {
         cap: std::time::Duration::from_secs(60),
     }
     .ceiling(failures);
-    // The clock's own noise is jitter enough here.
+    // The clock's own noise is jitter enough here, once multiplied to spread
+    // a browser's clock, which counts whole milliseconds.
     let nanos = web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.subsec_nanos());
-    ceiling.mul_f64(0.5 + f64::from(nanos % 1_000_000) / 2_000_000.0)
+        .map_or(0, |elapsed| elapsed.as_nanos() as u32);
+    let spread = nanos.wrapping_mul(0x9e37_79b9);
+    ceiling.mul_f64(0.5 + f64::from(spread) / f64::from(u32::MAX) / 2.0)
 }
 
 /// Loads a team that failed again, once its wait is over.
@@ -585,6 +597,7 @@ async fn load_scheduled(client: &Client, team_ids: &[String], results: &Unbounde
         .enumerate()
         .map(|(index, team_id)| client.scheduled_posts(team_id, index == 0));
     let mut all = Vec::new();
+    let mut failed = false;
     for (team_id, fetched) in team_ids
         .iter()
         .zip(futures_util::future::join_all(fetches).await)
@@ -593,9 +606,17 @@ async fn load_scheduled(client: &Client, team_ids: &[String], results: &Unbounde
             Ok(posts) => all.extend(posts),
             Err(error) => {
                 tracing::warn!(%error, %team_id, "could not load scheduled messages");
-                return;
+                failed = true;
             }
         }
+    }
+    if failed {
+        // Added to what is listed, which may hold the failed team's.
+        for post in all {
+            let change = crate::priority::ScheduledChange::Upsert(Box::new(post));
+            let _ = results.send(Loaded::Scheduled(change));
+        }
+        return;
     }
     let _ = results.send(Loaded::Scheduled(
         crate::priority::ScheduledChange::Replace(all),
@@ -712,6 +733,36 @@ pub(crate) async fn channel_stats(
     send_or_log(&results, "a channel's counts", stats);
 }
 
+/// A team's followed threads that changed since `since`, page after page, so
+/// that the cursor may move past all of them. Without `since`, the first
+/// page: the list loads the rest as it scrolls.
+pub(crate) async fn threads_since(
+    client: &Client,
+    user_id: &str,
+    team_id: &str,
+    since: Option<i64>,
+) -> Result<UserThreads, ApiError> {
+    let mut query = ThreadsQuery {
+        since,
+        deleted: since.is_some(),
+        ..ThreadsQuery::default()
+    };
+    let mut all = client.user_threads(user_id, team_id, &query).await?;
+    let mut count = all.threads.len();
+    // A page holds 25 threads or, on current servers, 60.
+    while since.is_some() && count >= 25 {
+        let last = all.threads.last().map(|thread| thread.id.clone());
+        if last == query.before {
+            break;
+        }
+        query.before = last;
+        let page = client.user_threads(user_id, team_id, &query).await?.threads;
+        count = page.len();
+        all.threads.extend(page);
+    }
+    Ok(all)
+}
+
 /// A `since` gap longer than this reloads the channel's latest page instead.
 pub(crate) const MAX_GAP_MS: i64 = 6 * 60 * 60 * 1000;
 /// Posts in the page that replaces a channel's cache after a long gap.
@@ -779,15 +830,8 @@ pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedS
             let client = client.clone();
             let user_id = plan.user_id.clone();
             async move {
-                let query = ThreadsQuery {
-                    since,
-                    deleted: true,
-                    ..ThreadsQuery::default()
-                };
-                (
-                    team_id.clone(),
-                    client.user_threads(&user_id, &team_id, &query).await,
-                )
+                let changed = threads_since(&client, &user_id, &team_id, since).await;
+                (team_id, changed)
             }
         }))
         .buffer_unordered(4);
