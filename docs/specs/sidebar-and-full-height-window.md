@@ -53,25 +53,7 @@ bottom: header, jump row, fixed rows, scrolling tree, footer. Only the tree scro
 
 ### 2.1 Header (46px, padding 0 8px)
 
-- Left: the team button, a gpuicn `Menu` trigger as today (`teams.rs::header_button`):
-  22px team tile (team icon, or initials on the team's colour; the current team's initials
-  tile uses `primary`/`primary-foreground`), the team name in 15.5px SemiBold, truncating,
-  and a 13px chevron. The menu is today's menu, unchanged. **The count pill and dot on
-  this button go away**; the tiles carry them.
-- Right: one 22px tile per *other* team of this server, in menu order, 7px apart. Each is a
-  button that switches to that team (same as picking it in the menu). A tile shows its own
-  mention count as a 15px `sidebar-primary` pill at its top-right corner, or a 10px
-  `sidebar-foreground` dot when it only has unreads; both have a 2px `sidebar` ring so they
-  read against the tile. Tooltip: "Design Guild · 2 mentions · Ctrl+Alt+2" (name, state when
-  any, shortcut when it has one).
-- With more than three other teams: show the first two, then a "+N" tile (`secondary`
-  surface) that opens the team menu and carries a dot when any hidden team has unreads or
-  mentions. With one team there are no tiles.
-- Other servers stay in the menu only. When another server has mentions or unreads and
-  there is no "+N" tile, show one extra round tile (the server's initials, `secondary`)
-  after the team tiles with that server's count or dot; clicking opens the menu. This keeps
-  the "something is waiting elsewhere" signal the old header pill gave.
-- The unreads filter toggle and the compose button leave the header (§2.2, §2.4).
+Replaced by the server switcher and team tabs in `sidebar-places-and-switching.md` §6 and §7.
 
 ### 2.2 Jump row (padding 0 10px 8px)
 
@@ -87,19 +69,7 @@ bottom: header, jump row, fixed rows, scrolling tree, footer. Only the tree scro
 
 ### 2.3 Fixed rows
 
-Five rows drawn like channel rows (today's `fixed_entries`), 1px apart, 12px gap below:
-
-| Row | Icon | Opens | Count |
-| --- | --- | --- | --- |
-| Unreads | `Inbox` | The unread digest in the right pane (today's All unreads) | unread unmuted channels in this team, `secondary` badge; none at zero |
-| Threads | `MessageSquareText` | Threads view (today) | today's `threads_count` |
-| Mentions | `AtSign` | Recent mentions in the right pane (`RecentMentions`) | none |
-| Drafts | `FilePenLine` | Drafts view (today) | today's count, `secondary` badge |
-| Saved | `Bookmark` | Saved messages in the right pane (`SavedMessages`) | none |
-
-Unreads, Mentions and Saved are not selectable places: the row shows as selected only while its
-listing is the open right pane content. Their shortcuts (Cmd/Ctrl+Shift+M, +B) are
-unchanged. Rows with a count use `ui_strong`; the rest use `muted-foreground`.
+Replaced by `sidebar-places-and-switching.md` §2 and §3.
 
 ### 2.4 Tree
 
@@ -149,11 +119,7 @@ opens while a menu or drag is active.
   with the presence dot, the display name in `ui_strong`, and under it one META line: the
   custom status text when set ("In review until 15:00"), else the presence word ("Online",
   "Away", "Do not disturb", "Offline"). Truncates; never wraps.
-- Right: three 28px ghost icon buttons with tooltips: `Bell` "Do not disturb" (a toggle;
-  pressed state uses `sidebar-accent`; it flips the same synced setting as Settings ›
-  Notifications › Do not disturb), `CircleHelp` "Help" (what the title bar's ? does today),
-  `SlidersHorizontal` "Settings" (`OpenSettings`).
-- Under 232px of sidebar width, drop Help first, then the status line.
+- Right: Settings only (`sidebar-places-and-switching.md` §5).
 
 ## 3. Channel header and hiding the sidebar
 
@@ -181,43 +147,3 @@ opens while a menu or drag is active.
 - The narrow-window drawer (`sidebar_drawer_open`) keeps its current behaviour; edge peek
   applies only when the window is wide enough for the docked sidebar.
 - Touch input has no hover: tapping the toggle shows the sidebar as today.
-
-## 4. Order of work
-
-Each item is one PR with before and after screenshots, light and dark, same view, same
-window size (1200×800), attached to the PR (AGENTS.md); a short video for
-the edge peek and the pill.
-
-1. **Sidebar, title bar still present:** header tiles (§2.1), jump row (§2.2), fixed rows
-   (§2.3), tree changes (§2.4), footer (§2.6). The title bar loses the search pill, inbox,
-   @, bookmark, ? and avatar in this PR since the sidebar now has them.
-2. **Full-height window:** remove the title bar, header left group and
-   window controls (§1, §3 first bullet). Check macOS, Linux CSD, Windows and web.
-3. **Hidden sidebar:** badge on the toggle and edge peek (§3).
-4. **Peek** (§2.5).
-5. **Docs:** DESIGN.md §1 and §4, PLAN.md where it describes the title bar, README
-   screenshots, this spec in `docs/specs/`.
-
-1 is independent of 2; 3 and 4 need 2 and 1.
-
-## 5. Acceptance (what the design review checks)
-
-- With Layout = Classic and Chrome = Full height, the app matches the prototype in light and
-  dark at 1200×800, under Graphite and Porcelain and a Mattermost theme.
-- No title bar on any platform; window controls and dragging work on macOS, Windows, Linux
-  CSD and are absent on web; the three pane headers line up at 46px.
-- Other teams are one click away with their own badges; with six teams there are two tiles
-  and a "+3"; with one team there are none; another server's mentions still show.
-- Threads, Mentions, Drafts, Saved rows work; the footer shows presence and status, toggles
-  Do not disturb, opens Help, Settings and the account menu.
-- Section headers are sentence case, show "+" and "⋯" on hover and focus, and a collapsed
-  section says how many are unread. The unread filter shows its chip.
-- The "N unread below/above" pill appears only when it is true and scrolls to the row.
-- Hiding the sidebar keeps a badge on the toggle; the left edge peeks it; reduced motion
-  removes the slide.
-- Keyboard only: every new control is reachable in order (team button, tiles, jump, new,
-  fixed rows, tree, footer); `scripts/check-accessible-names.py` and the contrast tests
-  pass. Roving focus in the tree is unchanged.
-- No new per-frame work: scrolling the sidebar and typing in the composer profile no worse
-  than before on web (the pill and tile badges read cached counts; the peek loads on demand).
-- CI green.
