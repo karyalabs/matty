@@ -2367,7 +2367,6 @@ mod tests {
         cx.update(crate::init_for_tests);
         let model = crate::preview::threads();
         let (view, cx) = cx.add_window_view(|window, cx| ThreadsView::new(model, "me", window, cx));
-        cx.simulate_resize(gpui_kit::size(px(1000.), px(320.)));
         draw(cx);
         let rows = view.read_with(cx, |view, _| {
             let rows = view.items.iter().filter_map(|item| match item {
@@ -2377,22 +2376,26 @@ mod tests {
             rows.collect::<Vec<_>>()
         });
         assert!(rows.len() > 3);
-        cx.update(|window, cx| {
-            let first = view.read(cx).row_focus[&rows[0]].clone();
-            window.focus(&first, cx);
-        });
-        draw(cx);
-        let focused = |cx: &mut gpui_kit::VisualTestContext| {
+        for height in (360..=600).step_by(20) {
+            cx.simulate_resize(gpui_kit::size(px(1000.), px(height as f32)));
             draw(cx);
-            view.read_with(cx, |view, _| view.focused_row.clone())
-        };
-        for row in &rows[1..] {
-            cx.update(|window, cx| window.focus_next(cx));
-            assert_eq!(focused(cx).as_ref(), Some(row));
-        }
-        for row in rows.iter().rev().skip(1) {
-            cx.update(|window, cx| window.focus_prev(cx));
-            assert_eq!(focused(cx).as_ref(), Some(row));
+            cx.update(|window, cx| {
+                let first = view.read(cx).row_focus[&rows[0]].clone();
+                window.focus(&first, cx);
+            });
+            let focused = |cx: &mut gpui_kit::VisualTestContext| {
+                draw(cx);
+                view.read_with(cx, |view, _| view.focused_row.clone())
+            };
+            assert_eq!(focused(cx).as_ref(), Some(&rows[0]));
+            for row in &rows[1..] {
+                cx.update(|window, cx| window.focus_next(cx));
+                assert_eq!(focused(cx).as_ref(), Some(row), "Tab at {height}");
+            }
+            for row in rows.iter().rev().skip(1) {
+                cx.update(|window, cx| window.focus_prev(cx));
+                assert_eq!(focused(cx).as_ref(), Some(row), "Shift+Tab at {height}");
+            }
         }
     }
 
