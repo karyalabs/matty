@@ -15,7 +15,7 @@ use gpui_kit::{
     div, px,
 };
 
-use super::style_editor::{custom_or_seed, reset_accent_picker};
+use super::style_editor::custom_or_seed;
 use super::style_preview::{self, Look};
 use crate::settings::{self, Settings, ThemeSource};
 use crate::style::share::{self, Fonts, ImportError};
@@ -41,6 +41,11 @@ pub(super) fn say(text: SharedString, error: bool, cx: &mut App) {
         "settings.style"
     };
     replace_toast(id, Notice::new(text), cx);
+}
+
+/// Shows `text`, which says what failed, as a toast in Settings.
+pub(super) fn say_error(text: SharedString, cx: &mut App) {
+    say(text, true, cx);
 }
 
 /// Shows `notice` in Settings, in place of the last one with its `id`
@@ -171,7 +176,6 @@ fn use_saved(name: &str, cx: &mut App) {
         s.selected_style = Some(saved.name);
         s.theme_source = ThemeSource::Custom;
     });
-    reset_accent_picker(cx);
 }
 
 /// Saves `style` with `fonts` as a new style named after `base` and shows
@@ -205,7 +209,6 @@ fn save_new(
         s.selected_style = Some(name.clone());
         s.theme_source = ThemeSource::Custom;
     });
-    reset_accent_picker(cx);
     say(t!("prefs-styles-saved", name = name.clone()), false, cx);
     Some(name)
 }
@@ -360,8 +363,9 @@ pub(super) fn save_settings_file(cx: &mut App) {
 /// Asks where to keep `text`, writes it there and says how that went.
 fn save_text(suggested: &str, text: String, cx: &mut App) {
     let answer = cx.prompt_for_new_path(&start_folder(settings::get(cx)), Some(suggested));
+    let picked = crate::attachments::dialog_answer(answer, say_error, cx);
     cx.spawn(async move |cx| {
-        let Ok(Ok(Some(path))) = answer.await else {
+        let Some(path) = picked.await else {
             return;
         };
         let written = std::fs::write(&path, text);
@@ -501,7 +505,6 @@ pub(super) fn pick(choice: &Choice, cx: &mut App) {
         s.theme_source = source;
         s.selected_style = None;
     });
-    reset_accent_picker(cx);
 }
 
 /// The gallery: `cards` in rows of `columns`, the selected one ringed and

@@ -3,7 +3,8 @@
 Approved by Arya on 2026-11-08 (thread "Redesign Matty's settings screen"). Mockups:
 https://claude.ai/artifact/EHhFFEKvpn5X5NpgqoguTy (sources in project files
 `matty/settings-redesign/round-1/project/`). Decisions taken on the cards: Settings is
-**its own window**; the team rail is **removed**, not kept as an option.
+**its own window** (since replaced by a dialog over the main window, section 1.1);
+the team rail is **removed**, not kept as an option.
 
 This document is the contract. Anything not covered here follows `docs/DESIGN.md` and
 the existing code's conventions.
@@ -35,7 +36,7 @@ the existing code's conventions.
 
 ```
 ┌───────────────────────────────────────────────────────────────┐
-│ ● ● ●                      Settings                            │ 38 title bar
+│ Settings                                                    ✕ │ title row
 ├────────────────┬──────────────────────────────────────────────┤
 │ [🔍 Search ]   │  Appearance                        (TITLE 20)│
 │ ▣ General      │  One muted sentence under the title (META)   │

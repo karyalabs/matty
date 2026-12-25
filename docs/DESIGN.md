@@ -252,7 +252,7 @@ machine falls back to Plex, and Settings says so.
   team and server; resting on it, or within 14px of the window's left edge,
   slides the sidebar in over the content (140ms, shadow `lg`) until the
   pointer leaves it for 200ms. Clicking the toggle pins it.
-- **Sidebar** (default 260px, 200 to 400) is the `sidebar` surface with a
+- **Sidebar** (default 240px, 200 to 400) is the `sidebar` surface with a
   hairline on its right, top to bottom: header, jump row, fixed rows, tree,
   footer; only the tree scrolls.
   - **Header** (46px): the New button sits alongside the server button.
@@ -291,7 +291,7 @@ machine falls back to Plex, and Settings says so.
     top and scrolls to the nearest one. Rows are 28px, 8px padding, 6px
     radius, icon 16px. Unread rows use `ui_strong` in
     `sidebar-foreground`; read rows use `muted-foreground`; muted channels
-    are 60% opacity; the selected row is `sidebar-accent`. Mention counts
+    use `sidebar_faint`; the selected row is `sidebar_selected`. Mention counts
     are `primary` pills. A channel with an unsent draft shows a
     `muted-foreground` pencil in its icon slot while another channel is
     open, as Mattermost does.
@@ -658,10 +658,9 @@ machine falls back to Plex, and Settings says so.
 - **Toasts** (PLAN §4.5): gpuicn's `ToastState` is mounted once at the
   window root, bottom-left, three deep. A finished download shows the file
   name over "Saved to ~/Downloads" for six seconds; a failure shows one
-  sentence for eight (`design-38`). "Show in folder" and "Retry" wait on
-  gpuicn#95 (action buttons on a notice); until then the file opens on its
-  own and the error says what to do. In preview, clicking a file card shows
-  the download toast.
+  sentence for eight (`design-38`). The first has a "Show in folder" button,
+  the second "Retry" when there is something to retry. In preview,
+  clicking a file card shows the download toast.
 - **Restart to update** (PLAN §10, #180) is the same toast, persistent:
   "Update ready" over "Matty 0.2.0 has downloaded. Restart to finish
   updating.", a primary "Restart to update" and an outline "Later". It

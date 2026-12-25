@@ -9,7 +9,10 @@ use std::{path::PathBuf, sync::Arc};
 use bytes::Bytes;
 #[cfg(not(target_family = "wasm"))]
 use futures_util::{StreamExt as _, TryStreamExt as _, stream};
-use reqwest::multipart::{Form, Part};
+use reqwest::{
+    Method,
+    multipart::{Form, Part},
+};
 use serde::{Deserialize, Serialize};
 
 use url::Url;
@@ -234,14 +237,37 @@ impl Client {
     /// An image a message shows from outside the server (#159), from where
     /// the webapp's `getImageSrc` takes it: [`Client::proxied_image`] when
     /// `proxy` is on and the image is not on this server, its own URL with
-    /// [`Client::outside_image`] otherwise. Only `http` and `https` images
-    /// are taken.
+    /// [`Client::outside_image`] otherwise. One the server's API holds, such
+    /// as a file, is asked for with the session, as a browser would. Only
+    /// `http` and `https` images are taken.
     pub async fn remote_image(&self, url: &str, proxy: bool) -> Result<Fetched> {
-        if self.remote_image_route(url, proxy)?.1 {
+        let (parsed, proxied) = self.remote_image_route(url, proxy)?;
+        if let Some(path) = self.held_image(&parsed)? {
+            let response = self.send_with(Method::GET, path, &[], None, &[]).await?;
+            return crate::client::image_body(response).await;
+        }
+        if proxied {
             self.proxied_image(url).await
         } else {
             self.outside_image(url).await
         }
+    }
+
+    /// The API path of `url` when it is one of this server's own that holds
+    /// images. Only these: any other text joined to the API's address could
+    /// make an address elsewhere.
+    fn held_image<'a>(&self, url: &'a Url) -> Result<Option<&'a str>> {
+        let api = self.api_url("")?;
+        Ok(url.as_str().strip_prefix(api.as_str()).filter(|path| {
+            let path = path.split('?').next().unwrap_or(path);
+            let parts: Vec<&str> = path.split('/').collect();
+            matches!(
+                parts[..],
+                ["files", _]
+                    | ["files", _, "thumbnail" | "preview"]
+                    | ["users" | "teams" | "emoji", _, "image"]
+            )
+        }))
     }
 
     /// `url` parsed, and whether it goes through the proxy.

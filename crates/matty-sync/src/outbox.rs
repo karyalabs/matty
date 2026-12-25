@@ -68,6 +68,7 @@ pub(crate) fn confirm(
     if !counted {
         if !post.root_id.is_empty() {
             posts::add_replies(conn, &post.root_id, 1)?;
+            posts::note_reply(conn, &post.root_id, &post.user_id, post.create_at)?;
         }
         if let Some(me) = me {
             sidebar::count_post(
@@ -399,6 +400,29 @@ mod tests {
         confirm(store.conn(), "me:1", &server_post(), Some(ME), &mut dirty).unwrap();
         assert!(dirty.teams.iter().eq(["t"]) && !dirty.all_teams);
         assert!(dirty.unreads);
+    }
+
+    /// A reply confirmed before its event still moves the root's reply
+    /// footer: the count, the last reply's time and who replied.
+    #[test]
+    fn a_confirmed_reply_shows_in_its_threads_footer() {
+        let store = setup();
+        let conn = store.conn();
+        let root = Post {
+            id: "root".into(),
+            pending_post_id: String::new(),
+            create_at: 50,
+            ..server_post()
+        };
+        posts::insert_posts(conn, &[root]).unwrap();
+        let reply = Post {
+            root_id: "root".into(),
+            ..server_post()
+        };
+        confirm(conn, "me:1", &reply, Some(ME), &mut Dirty::default()).unwrap();
+        let root = posts::post(conn, "root").unwrap().unwrap();
+        assert_eq!((root.reply_count, root.last_reply_at), (1, 100));
+        assert_eq!(root.participants[0].id, ME);
     }
 
     /// However the REST response and any number of `posted` echoes

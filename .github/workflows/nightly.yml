@@ -258,7 +258,9 @@ jobs:
           Start-Process msiexec -ArgumentList "/i `"$($msi.FullName)`" /qn /l*v install.log" -Wait -NoNewWindow
           $exe = "$env:LOCALAPPDATA\Programs\Matty\matty.exe"
           if (-not (Test-Path $exe)) { Get-Content install.log -Tail 40; throw "matty.exe was not installed" }
-          & $exe --version
+          # matty.exe is a windowed program, which PowerShell's & does not wait for.
+          $run = Start-Process $exe -ArgumentList "--version" -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "matty.exe --version exited with $($run.ExitCode)" }
           if ((Get-Item $exe).VersionInfo.ProductName -ne "Matty") { throw "matty.exe has no version resource" }
           if (-not (Test-Path "HKCU:\Software\Classes\mattermost\shell\open\command")) { throw "mattermost:// is not registered" }
           $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter Matty.lnk -Recurse

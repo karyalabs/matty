@@ -471,3 +471,32 @@ async fn an_image_asked_for_before_the_account_loads_still_comes() {
     );
     assert_eq!((file_id.as_str(), &*bytes), ("f1", &b"png"[..]));
 }
+
+/// A partial file from a run that ended in the middle of a download does not
+/// stop the next one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_cut_off_by_a_crash_starts_over() {
+    use matty_sync::DownloadState;
+
+    let server = server().await;
+    on(&server, "GET", "files/f1")
+        .answer(ResponseTemplate::new(200).set_body_bytes(b"notes".to_vec()))
+        .await;
+    let (sync, changes) = connected(&server).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join(".f1.partial"), b"half of some notes").unwrap();
+    sync.send(Command::Download {
+        file_id: "f1".into(),
+        folder: folder.path().to_path_buf(),
+        name: "notes.txt".into(),
+    });
+    let state = wait_for!(
+        changes,
+        ChangeSet::Download { state: state @ (DownloadState::Done(_) | DownloadState::Failed(_)), .. }
+            => state
+    );
+    let saved = folder.path().join("notes.txt");
+    assert_eq!(state, DownloadState::Done(saved.clone()));
+    assert_eq!(std::fs::read(saved).unwrap(), b"notes");
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+}
