@@ -590,6 +590,60 @@ fn a_dialog_leaves_the_panes_behind_it_alone(cx: &mut TestAppContext) {
     }
 }
 
+/// What the window shows, element by element.
+fn shown(cx: &mut VisualTestContext) -> Vec<String> {
+    use gpui_kit::test::TestQueryExt as _;
+    cx.update(|window, _| {
+        let elements = window.elements();
+        elements.iter().map(|one| format!("{one:?}")).collect()
+    })
+}
+
+/// A dialog that opens, is used and closes always looks as it would with
+/// every view in the window drawn again.
+#[gpui_kit::test]
+fn a_dialog_never_shows_an_old_picture(cx: &mut TestAppContext) {
+    let mut scene = Scene::new(cx);
+    scene.open_thread();
+    scene.cx.update(|window, _| window.activate_window());
+    for label in [
+        "Quick switcher",
+        "Direct messages",
+        "Browse channels",
+        "Create channel",
+        "Mark all read",
+        "Settings",
+        "Keyboard shortcuts",
+    ] {
+        for keys in ["", "tab", "a", "down", "escape", "escape"] {
+            if keys.is_empty() {
+                let mut bindings = crate::actions::bindings().into_iter();
+                let binding = bindings.find(|binding| binding.label == label).unwrap();
+                let action = (binding.action)();
+                scene
+                    .cx
+                    .update(|window, cx| window.dispatch_action(action, cx));
+            } else {
+                scene.cx.simulate_keystrokes(keys);
+            }
+            scene.cx.run_until_parked();
+            let shown = self::shown(scene.cx);
+            if keys.is_empty() {
+                let dialog = |one: &String| one.contains("Dialog");
+                assert!(shown.iter().any(dialog), "{label} did not open");
+            }
+            scene.cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            let whole = self::shown(scene.cx);
+            let differs = shown.iter().zip(&whole).find(|(old, new)| old != new);
+            assert_eq!(differs, None, "{label}, after {keys:?}");
+            assert_eq!(shown.len(), whole.len(), "{label}, after {keys:?}");
+        }
+    }
+}
+
 /// Selects from `from` to `to` with the pointer, and returns the text.
 fn drag(from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) -> String {
     cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());

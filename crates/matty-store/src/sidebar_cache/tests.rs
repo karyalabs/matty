@@ -155,7 +155,10 @@ fn fill(conn: &Connection, random: &mut Random) -> Result<()> {
         let member = random.member(channel.id.clone());
         sidebar::upsert_channels(conn, &[channel])?;
         sidebar::upsert_channel_members(conn, &[member])?;
-        sidebar::upsert_users(conn, &[random.user()])?;
+        // Not everyone is known at first.
+        if random.one_in(12) {
+            sidebar::upsert_users(conn, &[random.user()])?;
+        }
     }
     for team_id in TEAMS {
         sidebar::replace_categories(conn, team_id, &random.categories(team_id))?;

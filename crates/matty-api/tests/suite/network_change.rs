@@ -32,6 +32,20 @@ struct Server {
     asked: Mutex<Vec<String>>,
     /// Lets the second half of a file go.
     rest: Notify,
+    /// While set, any request may lose its connection.
+    unlucky: Mutex<Option<Random>>,
+}
+
+/// The same numbers for the same seed (xorshift).
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, end: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % end
+    }
 }
 
 impl Server {
@@ -77,12 +91,24 @@ impl Server {
             if self.dead.load(Ordering::SeqCst) >= id {
                 continue;
             }
+            let luck = self.unlucky.lock().unwrap().as_mut().map(|r| r.below(8));
+            match luck {
+                // Closed before the answer, or never answered.
+                Some(0) => return,
+                Some(1) => std::future::pending().await,
+                Some(2) => tokio::time::sleep(Duration::from_millis(3)).await,
+                _ => {}
+            }
             let start = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{";
             stream.write_all(start).await.unwrap();
             if line.contains("files/") {
                 self.rest.notified().await;
             }
             stream.write_all(b"}").await.unwrap();
+            if luck == Some(3) {
+                // Closed just as the next request may be on its way.
+                return;
+            }
         }
     }
 
@@ -201,4 +227,54 @@ async fn a_download_on_its_way_finishes_where_it_started() {
     let saved = tokio::time::timeout(SOON, saving).await.unwrap().unwrap();
     assert_eq!(saved, b"{}");
     assert_eq!(server.asked(), ["1 GET files/f1", "2 GET users/me"]);
+}
+
+/// Whatever happens to the connections, and however often Matty leaves them
+/// behind, no change is sent twice, and no read is left waiting.
+#[tokio::test]
+async fn a_change_is_sent_once_whatever_the_connections_do() {
+    for seed in 1..=2 {
+        let (server, client) = Server::start().await;
+        let mut random = Random(seed * 0x9E37_79B9);
+        *server.unlucky.lock().unwrap() = Some(Random(seed * 0x6A09_E667));
+        let (mut reads, mut writes) = (Vec::new(), Vec::new());
+        for n in 0..60 {
+            let asking = client.clone();
+            match n % 5 {
+                0 | 1 => writes.push(tokio::spawn(async move {
+                    let _ = asking
+                        .post::<_, Value>(&format!("post{n}"), &json!({}))
+                        .await;
+                })),
+                2 => writes.push(tokio::spawn(async move {
+                    let _ = asking.put::<_, Value>(&format!("put{n}"), &json!({})).await;
+                })),
+                _ => reads.push(tokio::spawn(async move {
+                    let _ = asking.get::<Value>(&format!("get{n}")).await;
+                })),
+            }
+            if random.below(6) == 0 {
+                client.fresh_connections();
+            }
+            tokio::time::sleep(Duration::from_millis(random.below(4))).await;
+        }
+        *server.unlucky.lock().unwrap() = None;
+        client.fresh_connections();
+        for read in reads {
+            let read = tokio::time::timeout(SOON, read).await;
+            read.expect("a read is still waiting").unwrap();
+        }
+        writes.iter().for_each(tokio::task::JoinHandle::abort);
+        let mut changes = server.asked();
+        changes.retain(|request| !request.contains(" GET "));
+        let mut sent: Vec<_> = changes
+            .iter()
+            .filter_map(|request| request.split_once(' ').map(|(_, change)| change))
+            .collect();
+        sent.sort_unstable();
+        let all = sent.len();
+        sent.dedup();
+        assert_eq!(sent.len(), all, "seed {seed}: {changes:?}");
+        assert!(all > 20, "seed {seed}: only {all} got through");
+    }
 }

@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use matty_api::models::{Post, Preference, Status};
+use matty_api::models::{Channel, Post, Preference, Status};
 use matty_api::ws::WsEvent;
 use matty_store::sidebar::{self, NewPost};
 use matty_store::{StoreError, outbox, posts};
@@ -233,15 +233,8 @@ pub(crate) fn apply(
         | WsEvent::DirectAdded { channel_id, .. }
         | WsEvent::GroupAdded { channel_id, .. } => fetches.push(Fetch::Channel(channel_id)),
         WsEvent::ChannelUpdated(channel) => {
-            // Keep the counts events have moved; the rest is the server's.
             let mut channel = *channel;
-            if let Some(cached) = sidebar::channel(conn, &channel.id)? {
-                channel.total_msg_count = channel.total_msg_count.max(cached.total_msg_count);
-                channel.total_msg_count_root = channel
-                    .total_msg_count_root
-                    .max(cached.total_msg_count_root);
-                channel.last_post_at = channel.last_post_at.max(cached.last_post_at);
-            }
+            keep_counts(conn, &mut channel)?;
             if sidebar::upsert_channels(conn, std::slice::from_ref(&channel))? {
                 dirty.all_teams = true;
             }
@@ -592,6 +585,19 @@ pub(crate) fn order_teams(
         let ids: Vec<String> = ids.map(str::to_owned).collect();
         sidebar::set_team_order(conn, &ids)?;
         dirty.unreads = true;
+    }
+    Ok(())
+}
+
+/// Keeps the counts events have moved in a channel from the server, which
+/// may be from before them. They only go up.
+pub(crate) fn keep_counts(conn: &Connection, channel: &mut Channel) -> Result<(), StoreError> {
+    if let Some(cached) = sidebar::channel(conn, &channel.id)? {
+        channel.total_msg_count = channel.total_msg_count.max(cached.total_msg_count);
+        channel.total_msg_count_root = channel
+            .total_msg_count_root
+            .max(cached.total_msg_count_root);
+        channel.last_post_at = channel.last_post_at.max(cached.last_post_at);
     }
     Ok(())
 }

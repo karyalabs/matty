@@ -9,6 +9,11 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Fixed
+
+- After a dropped connection, a message that arrives while Matty catches up is no longer missing from the channel's unread count.
+- On a connection that keeps dropping, a deleted message no longer comes back, and messages in the middle of a channel no longer go missing.
+
 ## [1.3.2] - 2026-12-25
 
 Matty no longer freezes on code made to be slow to color, small pictures are sharp again, and the web app comes back when the browser's graphics crash. It is also much faster when you are in many channels or a message holds a big table.

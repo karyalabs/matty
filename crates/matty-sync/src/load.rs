@@ -226,6 +226,8 @@ pub(crate) enum Loaded {
     Reset {
         channel_id: String,
         posts: PostList,
+        /// Its cursor when it was asked.
+        since: Option<i64>,
         /// As in [`Loaded::Since`].
         newest: i64,
         gap: u64,
@@ -858,9 +860,7 @@ pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedS
     changed.truncate(CATCH_UP_CHANNELS);
     let mut channels = futures_util::stream::iter(changed.into_iter().map(|channel| {
         let (newest, channel_id, since) = channel;
-        // Too far behind: start the channel over.
-        let since = Some(since).filter(|since| newest - since <= MAX_GAP_MS);
-        catch_up(client.clone(), channel_id, since, newest, gap)
+        catch_up(client.clone(), channel_id, Some(since), newest, gap)
     }))
     .buffered(4);
     while let Some(message) = channels.next().await {
@@ -892,9 +892,9 @@ pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedS
     let _ = results.send(Loaded::Resynced);
 }
 
-/// Every post changed in a channel since `since`; without it, or when that
-/// is too much to merge, the latest page. Both ask for reply counts, which
-/// replace those of the stored posts.
+/// Every post changed in a channel since `since`; without it, when it is long
+/// before `newest`, or when that is too much to merge, the latest page. Both
+/// ask for reply counts, which replace those of the stored posts.
 pub(crate) async fn catch_up(
     client: Client,
     channel_id: String,
@@ -903,7 +903,7 @@ pub(crate) async fn catch_up(
     gap: u64,
 ) -> Loaded {
     let changes = async {
-        let Some(since) = since else {
+        let Some(since) = since.filter(|since| newest - since <= MAX_GAP_MS) else {
             return Ok(None);
         };
         let path = format!("channels/{channel_id}/posts?since={since}&skipFetchThreads=true");
@@ -926,6 +926,7 @@ pub(crate) async fn catch_up(
         Ok(None) => (client.channel_posts(&channel_id, &latest).await).map(|posts| Loaded::Reset {
             channel_id: channel_id.clone(),
             posts,
+            since,
             newest,
             gap,
         }),
