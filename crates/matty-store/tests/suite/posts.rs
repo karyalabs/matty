@@ -202,6 +202,28 @@ fn an_older_copy_of_a_post_does_not_undo_an_edit_or_a_delete() {
     }
 }
 
+/// A reviewer who keeps a reported post restores it, and the server leaves
+/// its version at the time it was deleted.
+#[test]
+fn a_restored_post_shows_again() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let sent = Post {
+        update_at: 10,
+        ..post("p", "c", 10)
+    };
+    posts::insert_posts(conn, std::slice::from_ref(&sent)).unwrap();
+    posts::mark_deleted(conn, "p", 30).unwrap();
+    let restored = Post {
+        message: "kept".into(),
+        update_at: 30,
+        ..sent.clone()
+    };
+    posts::insert_posts(conn, &[restored, sent]).unwrap();
+    let stored = posts::post(conn, "p").unwrap().unwrap();
+    assert_eq!((stored.delete_at, stored.message.as_str()), (0, "kept"));
+}
+
 #[test]
 fn the_servers_post_replaces_one_from_a_clock_that_is_ahead() {
     let store = Store::open_in_memory().unwrap();

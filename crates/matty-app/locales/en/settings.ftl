@@ -218,7 +218,6 @@ prefs-contrast-pair = { $name } ({ $ratio }:1)
 prefs-list-and = { $rest } and { $last }
 prefs-list-separator = {", "}
 prefs-text-size = Text size
-prefs-text-size-option = Text size { $size }
 prefs-display = Message display
 prefs-display-standard = Standard
 prefs-display-compact = Compact

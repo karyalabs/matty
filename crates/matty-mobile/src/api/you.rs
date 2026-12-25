@@ -1,7 +1,9 @@
 //! What the signed-in user can change about themselves. What changed arrives
 //! in the next `CoreEvent::Home`, or as said here.
 
-use super::rows::{ClearAfter, MyNotifyChange, PasswordProblem, PasswordRules, Presence, Profile};
+use super::rows::{
+    ClearAfter, DisplayChange, MyNotifyChange, PasswordProblem, PasswordRules, Presence, Profile,
+};
 use crate::session::{self, session};
 use flutter_rust_bridge::frb;
 use matty_sync::Request;
@@ -41,6 +43,11 @@ pub fn remove_picture() {
 /// Changes what notifies the user.
 pub fn change_my_notify(change: MyNotifyChange) {
     session().change_my_notify(change);
+}
+
+/// Changes how the user wants things shown, on their other devices too.
+pub fn change_display(change: DisplayChange) {
+    session::send(crate::display::command(change));
 }
 
 /// What the server asks of a new password.

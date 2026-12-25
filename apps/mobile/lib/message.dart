@@ -32,6 +32,7 @@ class const Message(
     final colors = ColorScheme.of(context);
     final text = TextTheme.of(context);
     final quiet = text.bodySmall!.copyWith(color: colors.onSurfaceVariant);
+    final display = Core.of(context).me?.display;
     return InkWell(
       onLongPress: () {
         HapticFeedback.mediumImpact();
@@ -59,6 +60,25 @@ class const Message(
                 child: Column(
                   crossAxisAlignment: .start,
                   children: [
+                    if (post.replyTo case final root?)
+                      Semantics(
+                        container: true,
+                        button: true,
+                        child: InkWell(
+                          onTap: onOpenThread,
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 44),
+                            alignment: .centerLeft,
+                            child: Text(
+                              'Replied to ${root.author}: '
+                              '${root.text.isEmpty ? 'Attachment' : root.text}',
+                              maxLines: 1,
+                              overflow: .ellipsis,
+                              style: quiet,
+                            ),
+                          ),
+                        ),
+                      ),
                     if (showsAuthor)
                       Row(
                         crossAxisAlignment: .baseline,
@@ -118,7 +138,12 @@ class const Message(
                       ),
                     for (final file in post.files) AttachedFile(file),
                     for (final card in post.cards) IntegrationCard(card, post: post),
-                    if (post.preview case final preview?) LinkPreview(preview),
+                    if (post.preview case final preview?)
+                      // A quoted message is no link to another page.
+                      if (preview is! Preview_Quote && (display?.collapsePreviews ?? false))
+                        ClosedPreview(preview)
+                      else
+                        LinkPreview(preview),
                     if (post.failed case final reason?)
                       Row(
                         spacing: 8,
@@ -158,7 +183,7 @@ class const Message(
                         child: InkWell(
                           onTap: onOpenThread,
                           child: Container(
-                            constraints: const BoxConstraints(minHeight: 40),
+                            constraints: const BoxConstraints(minHeight: 44),
                             alignment: .centerLeft,
                             child: Text.rich(
                               TextSpan(
