@@ -184,6 +184,7 @@ fn open(
             typing: Vec::new(),
             found: Found::default(),
             saved_posts: None,
+            saved_asked: false,
             away: HashSet::new(),
             uploads: HashMap::new(),
             uploaded: HashMap::new(),
@@ -225,7 +226,12 @@ fn open(
                         // The app deletes what this could not the next time it
                         // starts.
                         if let Some(files) = files.as_ref().filter(|_| !expired) {
-                            let _ = matty_sync::forget_account(&files.database, Some(&files.media));
+                            // Not before the engine has closed: Windows keeps
+                            // a file that is open, and a picture that still
+                            // comes in would bring its folder back.
+                            drop(session);
+                            closed(&changes);
+                            forget(files);
                         }
                         emit(CoreEvent::SignedOut { expired });
                         return;
@@ -247,6 +253,32 @@ fn open(
         old.changes.close();
     }
     Ok(())
+}
+
+/// Waits until the engine behind `changes` is gone, but not for long: a request
+/// may still hold it.
+fn closed(changes: &async_channel::Receiver<ChangeSet>) {
+    let limit = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < limit {
+        match changes.try_recv() {
+            Ok(_) => {}
+            Err(async_channel::TryRecvError::Closed) => return,
+            Err(async_channel::TryRecvError::Empty) => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+/// Deletes what the phone has of an account. The database can take a moment
+/// more to close.
+fn forget(files: &Files) {
+    for _ in 0..20 {
+        if matty_sync::forget_account(&files.database, Some(&files.media)).is_ok() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Closes `session` if it is still the open one.
@@ -381,6 +413,14 @@ impl Session {
         });
         // Its header says so at once.
         self.send(Command::OpenThread { root_id });
+    }
+
+    /// Loads a list of messages. The saved ones are loaded again whenever they
+    /// change.
+    pub fn load_listing(&self, listing: Listing) {
+        let mut state = lock(&self.state);
+        state.saved_asked |= listing == Listing::Saved;
+        state.sync.send(Command::LoadListing(listing));
     }
 
     pub fn mark_unread(&self, post_id: String) {
@@ -653,6 +693,7 @@ struct State {
     found: Found,
     /// The messages the user saved, once asked for.
     saved_posts: Option<Arc<[Post]>>,
+    saved_asked: bool,
     /// Open channels whose messages stop short of the newest.
     away: HashSet<String>,
     /// Files on their way to the server by the app's id, and those there by
@@ -1028,7 +1069,9 @@ impl State {
                 ChangeSet::Saved(ids) => {
                     self.saved = ids.iter().cloned().collect();
                     saved = true;
-                    if self.saved_posts.is_some() {
+                    // Also while the list is still on its way: it may be from
+                    // before a message was saved.
+                    if self.saved_asked {
                         self.sync.send(Command::LoadListing(Listing::Saved));
                     }
                 }

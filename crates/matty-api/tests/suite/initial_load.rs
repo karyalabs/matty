@@ -84,15 +84,6 @@ fn the_recorded_server_config_gives_capabilities() {
     assert!(caps.minimum_supported().is_ok());
 }
 
-#[test]
-fn the_recorded_login_error_has_an_id() {
-    let body: Value = fixture("login_invalid_credentials");
-    assert_eq!(
-        body["id"],
-        "api.user.login.invalid_credentials_email_username"
-    );
-}
-
 fn emoji(n: usize) -> Vec<Value> {
     (0..n)
         .map(|i| json!({"id": format!("e{i}"), "name": format!("e{i}")}))

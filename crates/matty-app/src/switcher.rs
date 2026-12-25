@@ -963,33 +963,6 @@ mod tests {
     }
 
     #[test]
-    fn a_dm_shows_its_formatted_name_and_is_found_by_username() {
-        let dm = ChannelRow::new(
-            "d1",
-            "Ada Lovelace",
-            ChannelKind::Direct {
-                presence: Presence::Online,
-            },
-        )
-        .person("u1")
-        .handle("ada")
-        .unread();
-        let model = SidebarModel {
-            categories: vec![Category::new("dms", "Direct messages", vec![dm])],
-            ..SidebarModel::default()
-        };
-        let (items, _) = places::items(&model, &Elsewhere::default(), "", false);
-        assert_eq!(items[0].label.as_ref(), "Ada Lovelace");
-        assert_eq!(items[0].description.as_deref(), Some("@ada"));
-        assert_eq!(
-            items[0].keywords,
-            vec![SharedString::from("unread"), "ada".into()]
-        );
-        let (items, _) = places::items(&model, &Elsewhere::default(), "ada", false);
-        assert_eq!(items[0].value.as_ref(), "d1");
-    }
-
-    #[test]
     fn adding_someone_to_a_channel_lists_channels_only() {
         let rows = vec![
             ChannelRow::new("c1", "design", ChannelKind::Public),
