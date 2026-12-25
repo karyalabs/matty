@@ -135,13 +135,7 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
         clear_files.execute([&post.id])?;
         if post.delete_at == 0 {
             for reaction in &post.metadata.reactions {
-                add_reaction(
-                    conn,
-                    &Reaction {
-                        post_id: post.id.clone(),
-                        ..reaction.clone()
-                    },
-                )?;
+                add_reaction(conn, reaction)?;
             }
             upsert_files(conn, &post.metadata.files)?;
         }

@@ -230,23 +230,11 @@ pub fn without_code(message: &str) -> std::borrow::Cow<'_, str> {
     if !message.contains(['`', '~']) {
         return message.into();
     }
-    // Fenced blocks: from a line opening with ``` or ~~~ to the line that
-    // closes it, or to the end.
-    let mut kept = String::with_capacity(message.len());
-    let mut fence: Option<char> = None;
-    for line in message.split_inclusive('\n') {
-        let trimmed = line.trim();
-        match fence {
-            Some(mark) => {
-                if trimmed.len() >= 3 && trimmed.chars().all(|c| c == mark) {
-                    fence = None;
-                }
-            }
-            None if trimmed.starts_with("```") => fence = Some('`'),
-            None if trimmed.starts_with("~~~") => fence = Some('~'),
-            None => kept.push_str(line),
-        }
-    }
+    let mut fences = matty_markdown::Fences::new();
+    let kept: String = message
+        .split_inclusive('\n')
+        .filter(|line| !fences.code_line(line))
+        .collect();
     // Code spans: a run of backticks, at least one character, and the
     // next run of backticks. An unclosed backtick is plain text.
     let mut out = String::with_capacity(kept.len());
@@ -465,6 +453,10 @@ mod tests {
         assert!(!keys.channel_mentioned("`@channel` pings everyone"));
         assert!(keys.mentioned("```\ncode\n```\nthen deploy"));
         assert!(keys.mentioned("`code` and deploy"));
+        // A shorter fence does not close a block, and ``` closed on its own
+        // line is a code span.
+        assert!(!keys.mentioned("````\n```\ndeploy\n````"));
+        assert!(keys.mentioned("```code```\nthen deploy"));
         // An unclosed backtick is text.
         assert!(keys.mentioned("a ` then deploy"));
         assert!(keys.mentioned("`deploy"));
