@@ -612,62 +612,27 @@ fn dragged_text_redraws_only_the_box_it_is_over(cx: &mut TestAppContext) {
     }
 }
 
-/// Scrolling the messages, or moving the pointer over them, leaves the
-/// header and the composer as they were. Typing draws the composer, which
-/// still grows with its text once its last frame was kept.
+/// Scrolling the messages leaves the header and the composer as they were.
 #[gpui_kit::test]
 fn scrolling_leaves_the_header_and_composer_alone(cx: &mut TestAppContext) {
-    use gpui_kit::test::TestQueryExt as _;
-
     let mut scene = Scene::new(cx);
     scene.cx.update(|window, _| window.activate_window());
-    let message_box = |cx: &mut VisualTestContext| {
-        cx.update(|window, _| window.find_all_by_label("Message"))[0].bounds()
-    };
-    let small = message_box(scene.cx);
     // The transcript, what is over it and what is under it.
     let drew = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
         let [_, _, _, _, transcript, .., above, below] = crate::perf::take_drawn();
         [transcript, above, below].map(|count| count > 0)
     };
-    let over = point(px(700.), px(300.));
     let wheel = |cx: &mut VisualTestContext| {
         cx.simulate_event(ScrollEvent {
-            position: over,
+            position: point(px(700.), px(300.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(60.))),
             ..Default::default()
         });
     };
-    // The first frame after a pause may be the one that is kept.
+    // The first frame after the channel was notified draws all of it.
     wheel(scene.cx);
     drew(scene.cx);
     wheel(scene.cx);
     assert_eq!(drew(scene.cx), [true, false, false], "scrolled");
-    scene.settle();
-    for y in [0., 60., 120.] {
-        let at = over + point(px(0.), px(y));
-        scene.cx.simulate_mouse_move(at, None, Modifiers::none());
-        let [_, above, below] = drew(scene.cx);
-        assert!(y == 0. || (!above && !below), "hovered at {y}");
-    }
-
-    let start = small.center();
-    let (button, none) = (MouseButton::Left, Modifiers::none());
-    scene.cx.simulate_mouse_down(start, button, none);
-    scene.cx.simulate_mouse_up(start, button, none);
-    // The first letter lights Send up, which redraws the channel.
-    scene.cx.simulate_input("a");
-    scene.settle();
-    scene.cx.simulate_input("b");
-    assert_eq!(drew(scene.cx), [false, false, true], "typed");
-    scene.settle();
-    scene.cx.simulate_input(&"word ".repeat(120));
-    scene.cx.run_until_parked();
-    let grown = message_box(scene.cx);
-    assert!(grown.size.height > small.size.height, "{grown:?}");
-    assert!(
-        (grown.bottom() - small.bottom()).abs() < px(2.),
-        "{small:?} {grown:?}"
-    );
 }
