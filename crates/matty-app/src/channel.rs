@@ -13854,7 +13854,7 @@ mod tests {
             cx.simulate_keystrokes("enter");
             settle_pdf(cx);
             assert_eq!(notice(cx).is_none(), opens, "{password}");
-            cx.simulate_keystrokes("ctrl-a");
+            cx.simulate_keystrokes("secondary-a");
         }
     }
 
