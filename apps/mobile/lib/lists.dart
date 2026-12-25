@@ -322,7 +322,7 @@ class const DraftsScreen({super.key}) extends StatelessWidget {
               itemCount: rows.length,
               separatorBuilder: (_, _) => const Divider(),
               itemBuilder: (context, index) {
-                final DraftRow(:channel, :rootId, text: draft, :at) = rows[index];
+                final DraftRow(:channel, :rootId, text: draft, :files, :at) = rows[index];
                 return InkWell(
                   onTap: () => openConversation(context, channel, rootId: rootId),
                   child: Padding(
@@ -343,7 +343,22 @@ class const DraftsScreen({super.key}) extends StatelessWidget {
                             Text(Moment(at).short(context), style: quiet),
                           ],
                         ),
-                        Text(draft, maxLines: 3, overflow: .ellipsis, style: text.bodyLarge),
+                        if (draft.trim().isNotEmpty)
+                          Text(draft, maxLines: 3, overflow: .ellipsis, style: text.bodyLarge),
+                        if (files.isNotEmpty)
+                          Row(
+                            spacing: 6,
+                            children: [
+                              Icon(LucideIcons.paperclip, size: 16, color: quiet.color),
+                              Expanded(
+                                child: Text(
+                                  files.map((file) => file.name).join(', '),
+                                  overflow: .ellipsis,
+                                  style: quiet,
+                                ),
+                              ),
+                            ],
+                          ),
                       ],
                     ),
                   ),

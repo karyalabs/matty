@@ -292,13 +292,14 @@ pub fn follow_thread(root_id: String, follow: bool) {
     session().follow_thread(root_id, follow);
 }
 
-/// Keeps what the user has written so far. Empty text drops the draft.
-pub fn save_draft(channel_id: String, root_id: String, text: String) {
+/// Keeps what the user has written so far, with the ids of the files that go
+/// with it. Without either there is no draft.
+pub fn save_draft(channel_id: String, root_id: String, text: String, file_ids: Vec<String>) {
     session::send(Command::SaveDraft {
         channel_id,
         root_id,
         message: text,
-        file_ids: Vec::new(),
+        file_ids,
     });
 }
 

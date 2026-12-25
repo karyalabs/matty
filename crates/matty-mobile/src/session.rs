@@ -32,7 +32,7 @@ use matty_sync::{
 use crate::account::{self, Account};
 use crate::api::rows::{
     AccessToken, ActivityKind, ActivityRow, Card, CardField, ChannelAbout, ChannelKind,
-    ChannelNotify, ChannelRow, ChannelSection, ClearAfter, CoreEvent, Device, DraftRow,
+    ChannelNotify, ChannelRow, ChannelSection, ClearAfter, CoreEvent, Device, DraftFile, DraftRow,
     EmojiChoice, FileKind, FileRow, FoundFile, ImageTile, LinkPlace, LinkStep, Me, Mfa, MyNotify,
     MyNotifyChange, NotifyChange, NotifyLevel, NotifyWhen, OpenChannel, PasswordProblem,
     PasswordRules, PersonRow, PostRow, Presence, Preview, Profile, ProfileLocks, ReactionChip,
@@ -256,6 +256,7 @@ fn open(
             shown_threads: HashSet::new(),
             uploads: HashMap::new(),
             uploaded: HashMap::new(),
+            files_asked: HashSet::new(),
             failed: HashMap::new(),
             edit_limit: None,
             is_admin: false,
@@ -986,6 +987,8 @@ struct State {
     /// the server's.
     uploads: HashMap<String, FileInfo>,
     uploaded: HashMap<String, FileInfo>,
+    /// Files in drafts the server was asked about.
+    files_asked: HashSet<String>,
     sync: SyncHandle,
     me: Me,
     /// What mentions the user, and whether their settings said so.
@@ -1487,6 +1490,10 @@ impl State {
                         message: failure(&error),
                     });
                 }
+                ChangeSet::Failed(error) if error.action() == Some("load draft files") => {
+                    // The next connection asks again.
+                    self.files_asked.clear();
+                }
                 ChangeSet::Failed(error) if !self.is_quiet(&error) => {
                     if error.action() == Some("save notification preferences")
                         && let Some(me) = self.users.get(&self.me.id)
@@ -1596,6 +1603,11 @@ impl State {
                     },
                     id: upload_id,
                 }),
+                ChangeSet::FileInfos(files) => {
+                    self.uploaded
+                        .extend(files.iter().map(|file| (file.id.clone(), file.clone())));
+                    drafts = true;
+                }
                 ChangeSet::Download { file_id, state } => events.push(CoreEvent::Download {
                     file_id,
                     state: match state {
@@ -1920,19 +1932,39 @@ impl State {
 
     fn drafts(&mut self) -> CoreEvent {
         let mut rows = Vec::new();
+        let mut unknown = Vec::new();
         for ((channel_id, root_id), draft) in self.drafts.clone() {
             let Some(channel) = self.channel(&channel_id).cloned() else {
                 continue;
             };
-            if draft.message.trim().is_empty() {
+            if draft.message.trim().is_empty() && draft.file_ids.is_empty() {
                 continue;
             }
+            unknown.extend(
+                draft
+                    .file_ids
+                    .iter()
+                    .filter(|id| !self.uploaded.contains_key(*id))
+                    .filter(|id| self.files_asked.insert((*id).clone()))
+                    .cloned(),
+            );
+            let files = draft.file_ids.iter().map(|id| self.uploaded_file(id));
+            let files = files.map(|file| DraftFile {
+                image: is_picture(&file).then(|| image_tile(&file)),
+                id: file.id,
+                name: file.name,
+            });
+            let files = files.collect();
             rows.push(DraftRow {
                 channel: self.channel_row(&channel),
                 root_id,
                 text: draft.message.clone(),
+                files,
                 at: draft.update_at,
             });
+        }
+        if !unknown.is_empty() {
+            self.sync.send(Request::FileInfos { file_ids: unknown });
         }
         rows.sort_by_key(|row| std::cmp::Reverse(row.at));
         CoreEvent::Drafts { rows }
@@ -2519,14 +2551,17 @@ impl State {
         }
         post.file_ids
             .iter()
-            .map(|id| {
-                self.uploaded.get(id).cloned().unwrap_or_else(|| FileInfo {
-                    id: id.clone(),
-                    name: "Attached file".to_owned(),
-                    ..FileInfo::default()
-                })
-            })
+            .map(|id| self.uploaded_file(id))
             .collect()
+    }
+
+    /// A file of which only the id is known otherwise.
+    fn uploaded_file(&self, id: &str) -> FileInfo {
+        self.uploaded.get(id).cloned().unwrap_or_else(|| FileInfo {
+            id: id.to_owned(),
+            name: "Attached file".to_owned(),
+            ..FileInfo::default()
+        })
     }
 
     /// What goes under a message for its first link. As in the desktop app,

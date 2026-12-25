@@ -274,15 +274,18 @@ Future<void> followThread({required String rootId, required bool follow}) =>
       follow: follow,
     );
 
-/// Keeps what the user has written so far. Empty text drops the draft.
+/// Keeps what the user has written so far, with the ids of the files that go
+/// with it. Without either there is no draft.
 Future<void> saveDraft({
   required String channelId,
   required String rootId,
   required String text,
+  required List<String> fileIds,
 }) => RustLib.instance.api.crateApiActionsSaveDraft(
   channelId: channelId,
   rootId: rootId,
   text: text,
+  fileIds: fileIds,
 );
 
 /// Asks for everyone the user can write to, who arrive as

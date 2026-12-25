@@ -483,8 +483,21 @@ pub struct DraftRow {
     pub root_id: String,
     /// What the user wrote so far.
     pub text: String,
+    /// What goes with it.
+    pub files: Vec<DraftFile>,
     /// When they last changed it, in milliseconds since 1970.
     pub at: i64,
+}
+
+/// A file that goes with a draft.
+#[derive(Clone, Debug)]
+pub struct DraftFile {
+    /// Its id on the server, for `send_message` and `save_draft`.
+    pub id: String,
+    /// Its name, once the server has said it.
+    pub name: String,
+    /// What to show of it, when it is a picture.
+    pub image: Option<ImageTile>,
 }
 
 /// A team the user can switch to.

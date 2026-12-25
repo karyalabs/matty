@@ -166,13 +166,24 @@ class const AttachedFiles(
                   child: file.isPicture
                       ? ClipRSuperellipse(
                           borderRadius: const .all(.circular(6)),
-                          child: Image.file(
-                            File(file.path),
-                            fit: .cover,
-                            cacheWidth: 160,
-                            excludeFromSemantics: true,
-                            errorBuilder: (_, _, _) => const Icon(LucideIcons.fileImage),
-                          ),
+                          child: switch (file.image) {
+                            null => Image.file(
+                              File(file.path),
+                              fit: .cover,
+                              cacheWidth: 160,
+                              excludeFromSemantics: true,
+                              errorBuilder: (_, _, _) => const Icon(LucideIcons.fileImage),
+                            ),
+                            final image => switch (Core.of(context).image(image)) {
+                              null => const Icon(LucideIcons.fileImage),
+                              final bytes => Image.memory(
+                                bytes,
+                                fit: .cover,
+                                cacheWidth: 160,
+                                excludeFromSemantics: true,
+                              ),
+                            },
+                          },
                         )
                       : Icon(_icon(file.name), color: colors.onSurfaceVariant),
                 ),

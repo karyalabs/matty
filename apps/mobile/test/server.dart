@@ -519,6 +519,11 @@ class FakeServer._(final HttpServer _http, final bool _log) {
             'client_ids': <String>[],
           }),
         );
+    } else if (path.split('/') case [_, final id, 'info']) {
+      response
+        ..statusCode = _files.containsKey(id) ? 200 : 404
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode(_files.containsKey(id) ? _info(id) : {'id': 'none', 'message': 'Gone'}));
     } else {
       final id = path.split('/')[1];
       response

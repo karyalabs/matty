@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use matty_api::ServerCapabilities;
 use matty_api::models::{
-    Channel, ChannelMember, ChannelStats, Draft, Post, Preference, Status, User,
+    Channel, ChannelMember, ChannelStats, Draft, FileInfo, Post, Preference, Status, User,
 };
 use matty_api::ws::ConnectionState;
 use matty_store::outbox::Outgoing;
@@ -392,6 +392,10 @@ pub enum ChangeSet {
         /// Its public link.
         link: String,
     },
+    /// What files are, the answer to
+    /// [`Request::FileInfos`](crate::Request::FileInfos). Those the server no
+    /// longer has are missing.
+    FileInfos(Arc<[FileInfo]>),
     /// A team's incoming webhooks and custom slash commands (#1071), the
     /// answer to [`Request::Integrations`](crate::Request::Integrations)
     /// and [`Request::ChangeIntegration`](crate::Request::ChangeIntegration).
@@ -419,7 +423,7 @@ pub enum ChangeSet {
         /// A full page came back, so another may follow.
         more: bool,
         /// The files that matched, on the first page only (#207).
-        files: Arc<[matty_api::models::FileInfo]>,
+        files: Arc<[FileInfo]>,
         /// The archived channels among the results' channels: the sidebar
         /// no longer lists them, so this names them.
         archived: Arc<[matty_api::models::Channel]>,
@@ -597,7 +601,7 @@ pub enum ChangeSet {
         /// The channel.
         channel_id: String,
         /// Its files.
-        files: Arc<[matty_api::models::FileInfo]>,
+        files: Arc<[FileInfo]>,
     },
     /// A channel's people, admins first, and which of them are its admins:
     /// the answer to [`Request::ChannelMembers`](crate::Request::ChannelMembers)

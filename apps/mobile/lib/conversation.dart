@@ -410,12 +410,8 @@ class _ConversationState extends State<Conversation> {
             else
               Composer(
                 longest: core.longestMessage,
-                draft: core.drafts
-                    .where((d) => d.channel.id == channel.id && d.rootId == widget.rootId)
-                    .firstOrNull
-                    ?.text,
-                onLeave: (text) =>
-                    rust.saveDraft(channelId: widget.channel.id, rootId: widget.rootId, text: text),
+                draft: core.draft(channel.id, widget.rootId)?.text,
+                onLeave: (text) => core.saveDraft(channel.id, widget.rootId, text),
                 onTyping: () => rust.typing(channelId: channel.id, rootId: widget.rootId),
                 hint: _isThread ? 'Reply' : 'Message ${widget.channel.name}',
                 files: core.attached(channel.id, widget.rootId),
@@ -429,6 +425,7 @@ class _ConversationState extends State<Conversation> {
                     message: message,
                     fileIds: core.takeAttached(channel.id, widget.rootId),
                   );
+                  core.saveDraft(channel.id, widget.rootId, '');
                   if (_center != null) unawaited(_toNewest());
                 },
               ),
@@ -591,7 +588,7 @@ class const Composer({
   /// What was written here before and not sent.
   required final String? draft,
 
-  /// Told what is written when the screen closes.
+  /// Told what is written when the screen closes or the app is left.
   required final ValueChanged<String> onLeave,
 
   /// Told with every change the user makes.
@@ -645,9 +642,19 @@ class const _Counter({required final int length, required final int longest})
 class _ComposerState extends State<Composer> {
   late final _text = TextEditingController(text: widget.draft);
 
+  /// The phone may close an app that is not on screen.
+  late final AppLifecycleListener _app;
+
+  @override
+  void initState() {
+    super.initState();
+    _app = AppLifecycleListener(onHide: () => widget.onLeave(_text.text));
+  }
+
   @override
   void dispose() {
-    if (_text.text != (widget.draft ?? '')) widget.onLeave(_text.text);
+    _app.dispose();
+    widget.onLeave(_text.text);
     _text.dispose();
     super.dispose();
   }

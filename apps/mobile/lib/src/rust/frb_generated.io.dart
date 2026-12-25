@@ -160,6 +160,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Disguise dco_decode_disguise(dynamic raw);
 
   @protected
+  DraftFile dco_decode_draft_file(dynamic raw);
+
+  @protected
   DraftRow dco_decode_draft_row(dynamic raw);
 
   @protected
@@ -221,6 +224,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Device> dco_decode_list_device(dynamic raw);
+
+  @protected
+  List<DraftFile> dco_decode_list_draft_file(dynamic raw);
 
   @protected
   List<DraftRow> dco_decode_list_draft_row(dynamic raw);
@@ -552,6 +558,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Disguise sse_decode_disguise(SseDeserializer deserializer);
 
   @protected
+  DraftFile sse_decode_draft_file(SseDeserializer deserializer);
+
+  @protected
   DraftRow sse_decode_draft_row(SseDeserializer deserializer);
 
   @protected
@@ -617,6 +626,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Device> sse_decode_list_device(SseDeserializer deserializer);
+
+  @protected
+  List<DraftFile> sse_decode_list_draft_file(SseDeserializer deserializer);
 
   @protected
   List<DraftRow> sse_decode_list_draft_row(SseDeserializer deserializer);
@@ -1007,6 +1019,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_disguise(Disguise self, SseSerializer serializer);
 
   @protected
+  void sse_encode_draft_file(DraftFile self, SseSerializer serializer);
+
+  @protected
   void sse_encode_draft_row(DraftRow self, SseSerializer serializer);
 
   @protected
@@ -1086,6 +1101,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_device(List<Device> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_draft_file(
+    List<DraftFile> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_draft_row(List<DraftRow> self, SseSerializer serializer);

@@ -2611,11 +2611,17 @@ fn wire__crate__api__actions__save_draft_impl(
             let api_channel_id = <String>::sse_decode(&mut deserializer);
             let api_root_id = <String>::sse_decode(&mut deserializer);
             let api_text = <String>::sse_decode(&mut deserializer);
+            let api_file_ids = <Vec<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Ok::<_, ()>({
-                        crate::api::actions::save_draft(api_channel_id, api_root_id, api_text);
+                        crate::api::actions::save_draft(
+                            api_channel_id,
+                            api_root_id,
+                            api_text,
+                            api_file_ids,
+                        );
                     })?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -4217,17 +4223,33 @@ impl SseDecode for crate::api::rows::Disguise {
     }
 }
 
+impl SseDecode for crate::api::rows::DraftFile {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_image = <Option<crate::api::rows::ImageTile>>::sse_decode(deserializer);
+        return crate::api::rows::DraftFile {
+            id: var_id,
+            name: var_name,
+            image: var_image,
+        };
+    }
+}
+
 impl SseDecode for crate::api::rows::DraftRow {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_channel = <crate::api::rows::ChannelRow>::sse_decode(deserializer);
         let mut var_rootId = <String>::sse_decode(deserializer);
         let mut var_text = <String>::sse_decode(deserializer);
+        let mut var_files = <Vec<crate::api::rows::DraftFile>>::sse_decode(deserializer);
         let mut var_at = <i64>::sse_decode(deserializer);
         return crate::api::rows::DraftRow {
             channel: var_channel,
             root_id: var_rootId,
             text: var_text,
+            files: var_files,
             at: var_at,
         };
     }
@@ -4524,6 +4546,18 @@ impl SseDecode for Vec<crate::api::rows::Device> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::rows::Device>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::rows::DraftFile> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::rows::DraftFile>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -6258,12 +6292,32 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::Disguise> for crate::ap
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::rows::DraftFile {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.image.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::rows::DraftFile {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::rows::DraftFile>
+    for crate::api::rows::DraftFile
+{
+    fn into_into_dart(self) -> crate::api::rows::DraftFile {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::rows::DraftRow {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.channel.into_into_dart().into_dart(),
             self.root_id.into_into_dart().into_dart(),
             self.text.into_into_dart().into_dart(),
+            self.files.into_into_dart().into_dart(),
             self.at.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -7634,12 +7688,22 @@ impl SseEncode for crate::api::rows::Disguise {
     }
 }
 
+impl SseEncode for crate::api::rows::DraftFile {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.name, serializer);
+        <Option<crate::api::rows::ImageTile>>::sse_encode(self.image, serializer);
+    }
+}
+
 impl SseEncode for crate::api::rows::DraftRow {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::rows::ChannelRow>::sse_encode(self.channel, serializer);
         <String>::sse_encode(self.root_id, serializer);
         <String>::sse_encode(self.text, serializer);
+        <Vec<crate::api::rows::DraftFile>>::sse_encode(self.files, serializer);
         <i64>::sse_encode(self.at, serializer);
     }
 }
@@ -7879,6 +7943,16 @@ impl SseEncode for Vec<crate::api::rows::Device> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::rows::Device>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::rows::DraftFile> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::rows::DraftFile>::sse_encode(item, serializer);
         }
     }
 }

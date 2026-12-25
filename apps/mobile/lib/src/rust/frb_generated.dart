@@ -304,6 +304,7 @@ abstract class RustLibApi extends BaseApi {
     required String channelId,
     required String rootId,
     required String text,
+    required List<String> fileIds,
   });
 
   Future<void> crateApiActionsSearch({
@@ -2579,6 +2580,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String channelId,
     required String rootId,
     required String text,
+    required List<String> fileIds,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -2587,6 +2589,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(channelId, serializer);
           sse_encode_String(rootId, serializer);
           sse_encode_String(text, serializer);
+          sse_encode_list_String(fileIds, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -2599,7 +2602,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiActionsSaveDraftConstMeta,
-        argValues: [channelId, rootId, text],
+        argValues: [channelId, rootId, text, fileIds],
         apiImpl: this,
       ),
     );
@@ -2607,7 +2610,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiActionsSaveDraftConstMeta => const TaskConstMeta(
     debugName: "save_draft",
-    argNames: ["channelId", "rootId", "text"],
+    argNames: ["channelId", "rootId", "text", "fileIds"],
   );
 
   @override
@@ -4020,16 +4023,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DraftFile dco_decode_draft_file(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return DraftFile(
+      id: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      image: dco_decode_opt_box_autoadd_image_tile(arr[2]),
+    );
+  }
+
+  @protected
   DraftRow dco_decode_draft_row(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return DraftRow(
       channel: dco_decode_channel_row(arr[0]),
       rootId: dco_decode_String(arr[1]),
       text: dco_decode_String(arr[2]),
-      at: dco_decode_i_64(arr[3]),
+      files: dco_decode_list_draft_file(arr[3]),
+      at: dco_decode_i_64(arr[4]),
     );
   }
 
@@ -4224,6 +4241,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<Device> dco_decode_list_device(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_device).toList();
+  }
+
+  @protected
+  List<DraftFile> dco_decode_list_draft_file(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_draft_file).toList();
   }
 
   @protected
@@ -5479,16 +5502,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DraftFile sse_decode_draft_file(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_image = sse_decode_opt_box_autoadd_image_tile(deserializer);
+    return DraftFile(id: var_id, name: var_name, image: var_image);
+  }
+
+  @protected
   DraftRow sse_decode_draft_row(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_channel = sse_decode_channel_row(deserializer);
     var var_rootId = sse_decode_String(deserializer);
     var var_text = sse_decode_String(deserializer);
+    var var_files = sse_decode_list_draft_file(deserializer);
     var var_at = sse_decode_i_64(deserializer);
     return DraftRow(
       channel: var_channel,
       rootId: var_rootId,
       text: var_text,
+      files: var_files,
       at: var_at,
     );
   }
@@ -5744,6 +5778,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <Device>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_device(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<DraftFile> sse_decode_list_draft_file(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <DraftFile>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_draft_file(deserializer));
     }
     return ans_;
   }
@@ -7245,11 +7291,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_draft_file(DraftFile self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_opt_box_autoadd_image_tile(self.image, serializer);
+  }
+
+  @protected
   void sse_encode_draft_row(DraftRow self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_channel_row(self.channel, serializer);
     sse_encode_String(self.rootId, serializer);
     sse_encode_String(self.text, serializer);
+    sse_encode_list_draft_file(self.files, serializer);
     sse_encode_i_64(self.at, serializer);
   }
 
@@ -7458,6 +7513,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_device(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_draft_file(
+    List<DraftFile> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_draft_file(item, serializer);
     }
   }
 

@@ -161,6 +161,10 @@ async fn downloads_return_bytes_and_content_type() {
         .and(header("authorization", "Bearer t"))
         .answer(json!({ "link": "https://chat.example.com/files/f1/public?h=x" }))
         .await;
+    on(&server, "GET", "files/f1/info")
+        .and(header("authorization", "Bearer t"))
+        .answer(json!({ "id": "f1", "name": "Plan.pdf", "size": 9 }))
+        .await;
     let client = Client::new(server.uri()).unwrap().with_token("t");
 
     let expect = |fetched: Fetched, kind: &str, body: &[u8]| {
@@ -209,6 +213,7 @@ async fn downloads_return_bytes_and_content_type() {
         b"proxied",
     );
     assert!(client.file_link("f1").await.unwrap().ends_with("?h=x"));
+    assert_eq!(client.file_info("f1").await.unwrap().name, "Plan.pdf");
 }
 
 #[tokio::test]

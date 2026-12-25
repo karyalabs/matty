@@ -250,6 +250,51 @@ void main() {
     core.dispose();
   });
 
+  testWidgets('files stay with a draft', (tester) async {
+    await begin(tester);
+    await findServer(tester);
+    await signIn(tester, 'ada', 'right');
+    await waitFor(tester, () => shows('Town Square') && core.loaded);
+    Future<void> open() async {
+      await tester.tap(find.text('Town Square'));
+      await waitFor(tester, () => find.byType(Conversation).evaluate().isNotEmpty);
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    await open();
+    final notes = File('${folder.path}/notes.txt');
+    await tester.runAsync(() => notes.writeAsString('Bring the plans.'));
+    await tester.enterText(find.byType(TextField), 'Here they are');
+    core.attach('town', '', path: notes.path, name: 'notes.txt');
+    // Left before it was up.
+    await tester.pageBack();
+    await waitFor(tester, () => core.draft('town', '')?.files.length == 1);
+
+    core.dispose();
+    await start(tester);
+    await waitFor(tester, () => shows('Drafts') && core.loaded);
+    await tester.tap(find.text('Drafts'));
+    await waitFor(tester, () => shows('notes.txt'));
+    expect(shows('Here they are'), isTrue);
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await open();
+    expect(shows('notes.txt'), isTrue);
+
+    // The phone may close the app while it is out of sight.
+    await tester.enterText(find.byType(TextField), 'Here they all are');
+    for (final state in const <AppLifecycleState>[.inactive, .hidden, .inactive, .resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await waitFor(tester, () => core.draft('town', '')?.text == 'Here they all are');
+    await tester.tap(find.byTooltip('Send'));
+    await waitFor(tester, () => find.byType(AttachedFile).evaluate().isNotEmpty);
+    await waitFor(tester, () => core.draft('town', '') == null);
+    expect(find.byType(AttachedFiles), findsNothing);
+    core.dispose();
+  });
+
   testWidgets('a picture is changed and removed, and other people’s follow', (tester) async {
     await begin(tester);
     await findServer(tester);

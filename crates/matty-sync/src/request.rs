@@ -591,6 +591,12 @@ pub enum Request {
         /// The file.
         file_id: String,
     },
+    /// What files are, for a draft that has only their ids;
+    /// [`ChangeSet::FileInfos`](ChangeSet::FileInfos) answers.
+    FileInfos {
+        /// The files.
+        file_ids: Vec<String>,
+    },
     /// Makes or deletes an incoming webhook or a custom slash command
     /// (#1071); the team's lists come back in [`ChangeSet::Integrations`].
     ChangeIntegration(IntegrationChange),
@@ -960,6 +966,7 @@ impl Request {
             Self::ChangeGroup(_) => "change a group",
             Self::Integrations { .. } => "list integrations",
             Self::FileLink { .. } => "get a public link",
+            Self::FileInfos { .. } => "load draft files",
             Self::ChangeIntegration(change) => change.action(),
             Self::CreateAccessToken { .. } => "create an access token",
             Self::SetAccessTokenActive { active: true, .. } => "turn on an access token",
@@ -989,6 +996,7 @@ impl Request {
             | Self::UpdateProfile { .. }
             | Self::SetUserProp { .. }
             | Self::SetPicture { .. }
+            | Self::FileInfos { .. }
             | Self::Sessions
             | Self::AuthorizedApps
             | Self::CheckTerms { .. }
@@ -1727,6 +1735,18 @@ impl Request {
             Self::FileLink { file_id } => {
                 let link = client.file_link(&file_id).await?;
                 Some(Loaded::change(ChangeSet::FileLink { file_id, link }))
+            }
+            Self::FileInfos { file_ids } => {
+                let mut files = Vec::new();
+                for file_id in file_ids {
+                    match client.file_info(&file_id).await {
+                        Ok(file) => files.push(file),
+                        // The server deletes files nobody sends.
+                        Err(ApiError::Server { .. }) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+                Some(Loaded::change(ChangeSet::FileInfos(files.into())))
             }
             Self::ChangeIntegration(change) => {
                 let team_id = change.team_id().to_owned();

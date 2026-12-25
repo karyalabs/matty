@@ -155,6 +155,12 @@ impl Client {
         Ok(received)
     }
 
+    /// `GET files/{file_id}/info`: a file's name, size and shape. The user has
+    /// to have uploaded it, or be able to read the message it is in.
+    pub async fn file_info(&self, file_id: &str) -> Result<FileInfo> {
+        self.get(&format!("files/{file_id}/info")).await
+    }
+
     /// `GET files/{file_id}/link`: a public link, when the server allows them.
     pub async fn file_link(&self, file_id: &str) -> Result<String> {
         self.get::<PublicLink>(&format!("files/{file_id}/link"))
