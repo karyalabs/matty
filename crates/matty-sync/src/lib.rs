@@ -52,7 +52,7 @@ pub use apps::{AppAnswer, AppCommand, DIALOG_URL as APP_DIALOG_URL, DYNAMIC as A
 pub use bookmarks::{BookmarkCommand, MAX_BOOKMARK_NAME, MAX_BOOKMARKS, bookmark_link};
 pub use bridge::{SyncHandle, spawn, spawn_at, spawn_demo};
 pub use change::{
-    Arrived, ChangeSet, CommandError, Connection, DownloadState, ImageSize, Integrations,
+    Answered, Arrived, ChangeSet, CommandError, Connection, DownloadState, ImageSize, Integrations,
     LinkAnswer, LinkQuery, Listing, POSTS_WINDOW, Picture, Reacted, UploadState,
 };
 pub use commands::LISTING_PAGE;

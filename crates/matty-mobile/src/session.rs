@@ -1842,9 +1842,9 @@ impl State {
                     self.me.has_statuses = server.custom_statuses;
                     self.me.has_apps = server.oauth_apps;
                     self.me.can_schedule = server.scheduled_posts;
-                    self.me.can_prioritize = server.post_priority;
-                    self.me.can_ask_ack = server.post_acknowledgements;
-                    self.asks_before_wide = server.confirm_notifications_to_channel;
+                    self.me.can_prioritize = server.gates.labels;
+                    self.me.can_ask_ack = server.gates.acks;
+                    self.asks_before_wide = server.gates.confirm_channel_wide;
                     self.me.longest_message =
                         i32::try_from(server.max_post_size).unwrap_or(i32::MAX);
                     self.me.takes_files = server.file_attachments;
@@ -2003,23 +2003,17 @@ impl State {
                     events.extend(self.found_channels());
                 }
                 ChangeSet::ChannelReady { channel_id } => self.ready.push(channel_id),
-                ChangeSet::SearchFailed {
-                    terms,
-                    page,
-                    all_teams,
-                    error,
-                } => found |= self.found.fail(&terms, page, all_teams, failure(&error)),
-                // `SearchFailed` said which.
-                ChangeSet::Failed(error) if error.action() == Some("search") => {}
+                ChangeSet::SearchFailed { id, error } => {
+                    found |= self.found.fail(id, failure(&error))
+                }
                 ChangeSet::Search {
-                    terms,
-                    page,
-                    all_teams,
+                    id,
                     posts,
                     more,
                     files,
                     archived,
-                } if self.found.awaits(&terms, page, all_teams) => {
+                    ..
+                } if self.found.awaits(id) => {
                     self.know_archived(&archived);
                     self.found.take(&posts, files, more);
                     found = true;

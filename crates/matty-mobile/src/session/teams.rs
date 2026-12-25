@@ -34,7 +34,7 @@ impl TeamRules {
     pub(super) fn know_server(&mut self, server: &ServerCapabilities) {
         self.known = true;
         self.primary.clone_from(&server.primary_team);
-        self.emails = server.email_invitations;
+        self.emails = server.gates.email_invites;
         self.site_url.clone_from(&server.site_url);
     }
 

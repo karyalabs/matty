@@ -415,16 +415,20 @@ pub enum ChangeSet {
         /// How many it has in all.
         total: i64,
     },
-    /// Search results, best first: the answer to
+    /// Search results, newest first: the answer to
     /// [`Command::Search`](crate::Command::Search). Authors in the cache come
-    /// ahead in [`ChangeSet::Users`], and the others follow in another.
+    /// ahead in [`ChangeSet::Users`], and the others follow in another. A
+    /// first page this computer has matches for comes twice: see
+    /// [`Answered`].
     Search {
+        /// The search they answer, as the command gave it.
+        id: u64,
+        /// Who answered.
+        by: Answered,
         /// What was searched for.
         terms: String,
         /// Which page of results, from 0.
         page: u32,
-        /// Whether every team was searched.
-        all_teams: bool,
         /// The posts that matched on this page.
         posts: Arc<[Post]>,
         /// A full page came back, so another may follow.
@@ -435,16 +439,11 @@ pub enum ChangeSet {
         /// no longer lists them, so this names them.
         archived: Arc<[matty_api::models::Channel]>,
     },
-    /// A page of a [`Command::Search`](crate::Command::Search) that did not
-    /// load, for a view that asks for others meanwhile.
-    /// [`ChangeSet::Failed`] with the action `search` follows it.
+    /// The server did not answer a search. The matches sent ahead as
+    /// [`Answered::CacheFirst`], if any, are all there is.
     SearchFailed {
-        /// What was searched for.
-        terms: String,
-        /// Which page, from 0.
-        page: u32,
-        /// Whether every team was searched.
-        all_teams: bool,
+        /// The search, as the command gave it.
+        id: u64,
         /// Why.
         error: CommandError,
     },
@@ -996,6 +995,20 @@ impl CommandError {
             Self::Offline { action } | Self::Server { action, .. } => Some(action),
         }
     }
+}
+
+/// Who answered a search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answered {
+    /// The server, or the demo's sample workspace: this is everything.
+    Server,
+    /// This computer, with no server to ask. More may match there.
+    Cache,
+    /// This computer, ahead of the server: its answer follows as another
+    /// [`ChangeSet::Search`] to put in this one's place, or as a
+    /// [`ChangeSet::SearchFailed`]. Only sent when
+    /// asked for, and when something here matches.
+    CacheFirst,
 }
 
 /// A list of posts the right pane shows outside their channel.

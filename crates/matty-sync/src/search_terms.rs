@@ -150,8 +150,8 @@ pub(crate) fn mentioning(
     skip: usize,
     limit: usize,
 ) -> Result<Vec<Post>, StoreError> {
-    posts::find(conn, Some(team_id), skip, limit, |_, _, message| {
-        let message = without_code(message);
+    posts::find(conn, Some(team_id), skip, limit, |post| {
+        let message = without_code(post.message);
         terms.iter().any(|term| has_word(&message, term))
     })
 }

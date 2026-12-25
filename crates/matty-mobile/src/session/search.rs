@@ -17,7 +17,9 @@ pub struct Found {
     pub terms: String,
     all_teams: bool,
     time_zone_offset: i32,
-    /// The page on its way. An answer to anything else is left alone.
+    /// The newest request, and the page it asked for while that is on its way.
+    /// An answer to anything else is left alone.
+    id: u64,
     asked: Option<u32>,
     pub posts: Vec<Post>,
     pub files: Arc<[FileInfo]>,
@@ -30,8 +32,8 @@ pub struct Found {
 
 impl Found {
     /// Whether an answer is to the page on its way.
-    pub fn awaits(&self, terms: &str, page: u32, all_teams: bool) -> bool {
-        (self.asked, self.terms.as_str(), self.all_teams) == (Some(page), terms, all_teams)
+    pub fn awaits(&self, id: u64) -> bool {
+        self.asked.is_some() && self.id == id
     }
 
     /// Takes in the page on its way.
@@ -54,11 +56,10 @@ impl Found {
     }
 
     /// Whether what failed was the page on its way. What came before stays.
-    pub fn fail(&mut self, terms: &str, page: u32, all_teams: bool, why: String) -> bool {
-        let awaited = self.awaits(terms, page, all_teams);
+    pub fn fail(&mut self, id: u64, why: String) -> bool {
+        let awaited = self.awaits(id);
         if awaited {
-            self.asked = None;
-            if page == 0 {
+            if self.asked.take() == Some(0) {
                 self.problem = Some(why);
             } else {
                 self.more_failed = true;
@@ -78,6 +79,7 @@ impl Session {
             terms,
             time_zone_offset,
             all_teams,
+            id: state.found.id,
             ..Found::default()
         };
         self.ask_page(&mut state);
@@ -94,12 +96,16 @@ impl Session {
         let team_id = state.team.clone();
         let found = &mut state.found;
         found.asked = Some(found.pages);
+        found.id += 1;
         self.send(Command::Search {
+            id: found.id,
             team_id,
             terms: found.terms.clone(),
             time_zone_offset: found.time_zone_offset,
             page: found.pages,
             all_teams: found.all_teams,
+            // The screen waits for the server's answer.
+            cached_first: false,
         });
     }
 

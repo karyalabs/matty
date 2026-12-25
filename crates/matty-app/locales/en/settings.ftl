@@ -688,6 +688,9 @@ prefs-reset-all-confirm = Reset
 ## Keyboard
 
 prefs-keys-navigation = Navigation
+prefs-keys-go-to = Go to
+prefs-go-to-keys = Go places with G
+prefs-go-to-keys-detail = Press G, then T for Threads, D for Drafts, M for mentions, S for saved messages or U for unreads. In a text field, G is just a letter.
 prefs-keys-messages = Messages
 prefs-keys-selected = With a message selected
 prefs-keys-teams = Teams and servers

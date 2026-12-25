@@ -159,16 +159,23 @@ pub(crate) enum Loaded {
         version: i64,
         image: Option<(Vec<u8>, String)>,
     },
-    /// Search results, best first.
+    /// Search results, newest first.
     Search {
+        id: u64,
         terms: String,
         page: u32,
-        all_teams: bool,
         posts: Vec<matty_api::models::Post>,
         more: bool,
         files: Vec<matty_api::models::FileInfo>,
         /// The results' channels that the cache lacked.
         channels: Vec<matty_api::models::Channel>,
+    },
+    /// The server did not answer a search.
+    SearchFailed {
+        id: u64,
+        /// Why, in words for the user; `None` when the server was not
+        /// reached.
+        error: Option<String>,
     },
     /// A listing's posts, newest first.
     Listing {
@@ -262,14 +269,6 @@ pub(crate) enum Loaded {
     WriteFailed {
         action: &'static str,
         target: String,
-        error: Option<String>,
-    },
-    /// A page of a search failed, which `WriteFailed` follows. `error` is as
-    /// there.
-    SearchFailed {
-        terms: String,
-        page: u32,
-        all_teams: bool,
         error: Option<String>,
     },
     /// A listing could not reach the server: the cache answers instead.

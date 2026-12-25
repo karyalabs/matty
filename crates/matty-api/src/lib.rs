@@ -21,7 +21,7 @@ mod tls;
 pub mod ws;
 
 pub use capabilities::{
-    CustomBrand, HelpLinks, PasswordRules, ServerCapabilities, UnsupportedVersion, Version,
+    CustomBrand, Gates, HelpLinks, PasswordRules, ServerCapabilities, UnsupportedVersion, Version,
 };
 pub use client::{
     Client, ClientBuilder, Fetched, MAX_OUTSIDE_IMAGE, RateLimit, Sleeper, TokioSleeper, USER_AGENT,
