@@ -100,6 +100,7 @@ impl OpenViews {
                 | Command::Activity { .. }
                 | Command::SaveDraft { .. }
                 | Command::LoadImage { .. }
+                | Command::LoadImages { .. }
                 | Command::LoadPicture { .. }
                 | Command::LoadRemoteImage { .. }
                 | Command::LoadPublicImage { .. }
