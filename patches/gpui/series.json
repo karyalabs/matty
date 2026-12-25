@@ -1,7 +1,7 @@
 {
   "upstream": "https://github.com/zed-industries/gpui.git",
   "commit": "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9",
-  "tree": "eea7a0b6ac16e64ddf39acde244582a0c5eba7e1",
+  "tree": "f34d7e2d4215f628beae71f4a814c94e2dcde30b",
   "patches": [
     "01-apple-video.patch",
     "02-scoped-redraw.patch",
@@ -33,6 +33,7 @@
     "28-web-graphics-recovery.patch",
     "29-animated-images.patch",
     "30-window-moves-without-a-redraw.patch",
-    "31-paint-what-changed.patch"
+    "31-paint-what-changed.patch",
+    "32-cached-views-for-screen-readers.patch"
   ]
 }
