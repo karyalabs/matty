@@ -34,17 +34,26 @@ fn waiting(cx: &mut VisualTestContext) -> bool {
     cx.update(|window, _| window.has_pending_keystrokes())
 }
 
-/// Presses `text` one key at a time in the focused field labelled `field`:
-/// each letter is there at once.
+/// What the field with the caret holds.
 #[track_caller]
-fn types_at_once(field: &str, text: &str, cx: &mut VisualTestContext) {
-    assert!(cx.in_text_field(), "the caret is in {field}");
-    let before = cx.value(field).unwrap_or_default();
+fn typed(cx: &mut VisualTestContext) -> String {
+    assert!(cx.in_text_field(), "the caret is in a field");
+    let seen = cx.seen();
+    let mut focused = seen.iter().filter(|e| e.focused() == Some(true));
+    let value = focused.find_map(|element| element.value());
+    value.unwrap_or_default().to_owned()
+}
+
+/// Presses `text` one key at a time in the field with the caret: each
+/// letter is there at once.
+#[track_caller]
+fn types_at_once(text: &str, cx: &mut VisualTestContext) {
+    let before = typed(cx);
     for (index, letter) in text.char_indices() {
         cx.press(&letter.to_string());
-        let typed = format!("{before}{}", &text[..=index]);
-        assert!(!waiting(cx), "{field} held a letter back at {typed:?}");
-        assert_eq!(cx.value(field).as_deref(), Some(typed.as_str()));
+        let wanted = format!("{before}{}", &text[..=index]);
+        assert!(!waiting(cx), "a letter was held back at {wanted:?}");
+        assert_eq!(typed(cx), wanted);
     }
 }
 
@@ -82,7 +91,7 @@ fn off_as_at_first_g_is_typed_at_once(cx: &mut TestAppContext) {
     assert!(!waiting(&mut cx));
     cx.redraw();
     assert_eq!(cx.message(), "g");
-    types_at_once("Message", PAIRS, &mut cx);
+    types_at_once(PAIRS, &mut cx);
     assert_eq!(cx.open_row(), open);
 }
 
@@ -109,38 +118,29 @@ fn a_text_field_gets_every_letter_at_once(cx: &mut TestAppContext) {
     let mut cx = open(true, cx);
     cx.dispatch_action(matty_app::actions::FocusComposer);
     cx.redraw();
-    types_at_once("Message", PAIRS, &mut cx);
+    types_at_once(PAIRS, &mut cx);
 
     // The quick switcher.
     cx.press_and_settle("secondary-k");
-    let field = focused_field(&mut cx);
-    types_at_once(&field, PAIRS, &mut cx);
+    types_at_once(PAIRS, &mut cx);
     cx.press_and_settle("escape");
 
     // Search, in the right pane.
     cx.press_and_settle("secondary-shift-f");
-    let field = focused_field(&mut cx);
-    types_at_once(&field, PAIRS, &mut cx);
+    types_at_once(PAIRS, &mut cx);
 
     // The filter over saved messages, in the right pane.
     rest(&mut cx);
     cx.press_and_settle("g s");
-    click(&mut cx, "Filter saved messages");
-    let field = focused_field(&mut cx);
-    types_at_once(&field, PAIRS, &mut cx);
+    let filter = cx.seen().into_iter();
+    let mut filter = filter.filter(|element| element.placeholder() == Some("Type to filter"));
+    let at = filter.next().unwrap().bounds().center();
+    cx.click_at(at);
+    types_at_once(PAIRS, &mut cx);
 
     // A dialog's field.
     cx.press_and_settle("secondary-shift-n");
-    let field = focused_field(&mut cx);
-    types_at_once(&field, PAIRS, &mut cx);
-}
-
-/// The label of the field the caret is in.
-fn focused_field(cx: &mut VisualTestContext) -> String {
-    let seen = cx.seen();
-    let field = seen.iter().find(|element| element.is_focused());
-    let field = field.and_then(|element| element.label());
-    field.expect("a field has the caret").to_owned()
+    types_at_once(PAIRS, &mut cx);
 }
 
 /// Typing with focus on the window goes to the composer, whichever letters
@@ -178,7 +178,7 @@ fn a_g_alone_is_typed_after_a_moment(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_millis(1100));
     cx.redraw();
     assert_eq!(cx.message(), "g");
-    types_at_once("Message", "t", &mut cx);
+    types_at_once("t", &mut cx);
 }
 
 #[gpui_kit::test]
@@ -214,8 +214,8 @@ fn typing_in_a_thread_pane_goes_to_the_reply(cx: &mut TestAppContext) {
         assert!(cx.in_text_field());
         cx.press("g t");
         cx.redraw();
-        let reply = focused_field(&mut cx);
-        assert_eq!(cx.value(&reply).as_deref(), Some("gt"));
+        assert_eq!(typed(&mut cx), "gt");
+        assert_eq!(cx.message(), "", "not the channel's box");
         cx.update(|window, _| window.remove_window());
         cx.run_until_parked();
     }
