@@ -937,15 +937,21 @@ class MattyCore extends ChangeNotifier {
   /// Where files the user opened are, by file id.
   final downloads = <String, Transfer>{};
 
+  /// Who asked for each last.
+  final _downloadFor = <String, Object>{};
+
   /// Fetches a file unless the phone has it, and gives its place. Null when it
-  /// could not be had.
+  /// could not be had, or was asked for again meanwhile: only the last tap
+  /// opens it.
   Future<String?> download(String fileId, String name) async {
+    final asked = _downloadFor[fileId] = Object();
     if (downloads[fileId] is! Transfer_Done && downloads[fileId] is! Transfer_Moving) {
       downloads[fileId] = const .moving(progress: 0);
       notifyListeners();
       await rust.download(fileId: fileId, name: name);
     }
     await until(() => downloads[fileId] is! Transfer_Moving, const Duration(hours: 1));
+    if (_downloadFor[fileId] != asked) return null;
     switch (downloads[fileId]) {
       case Transfer_Done(:final result):
         return result;

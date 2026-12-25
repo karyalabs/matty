@@ -269,10 +269,13 @@ void main() {
     expect(find.text('16 bytes'), findsOneWidget);
 
     final file = core.channels['town']!.last.files.single;
-    String? path;
-    unawaited(core.download(file.id, file.name).then((there) => path = there));
-    await waitFor(tester, () => path != null);
-    expect(File(path!).readAsStringSync(), 'Bring the plans.');
+    // Tapped twice, it still opens once.
+    final paths = <String?>[];
+    for (var taps = 0; taps < 2; taps++) {
+      unawaited(core.download(file.id, file.name).then(paths.add));
+    }
+    await waitFor(tester, () => paths.length == 2);
+    expect(File(paths.nonNulls.single).readAsStringSync(), 'Bring the plans.');
     core.dispose();
   });
 
