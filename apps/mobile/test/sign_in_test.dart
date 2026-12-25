@@ -139,6 +139,8 @@ void main() {
     expect(find.byType(ServerScreen), findsOneWidget);
     expect(Directory('${folder.path}/accounts').listSync(), isEmpty);
     expect(Directory('${folder.path}/left').listSync(), isEmpty);
+    // It is kept until the server has ended it.
+    await waitFor(tester, () => !core.accounts.isEnding);
     expect(await const FlutterSecureStorage().read(key: 'accounts'), isNot(contains('secret')));
 
     // Nor does a session that makes no sense.
