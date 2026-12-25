@@ -277,16 +277,18 @@ impl Read {
     /// closed, is forgotten.
     fn reread(&mut self, conn: &Connection, channel_id: &str) -> Result<()> {
         let mut rows = sidebar::channel_rows(conn, channel_id, &self.user_id, self.mode)?;
-        self.sidebars.retain(|_, (sections, _)| {
-            sections.iter_mut().all(|section| {
-                let shown = section.channels.iter_mut().find(|c| c.id == channel_id);
-                match (shown, rows.remove(&section.id)) {
-                    (Some(shown), Some((row, false))) => *shown = row,
-                    (None, None) => {}
-                    _ => return false,
-                }
-                true
-            })
+        self.sidebars.retain(|_, (sections, closed)| {
+            let was_closed = closed.iter().any(|c| c.id == channel_id);
+            !was_closed
+                && sections.iter_mut().all(|section| {
+                    let shown = section.channels.iter_mut().find(|c| c.id == channel_id);
+                    match (shown, rows.remove(&section.id)) {
+                        (Some(shown), Some((row, false))) => *shown = row,
+                        (None, None) => {}
+                        _ => return false,
+                    }
+                    true
+                })
         });
         if let Some(counts) = &mut self.counts {
             counts.remove(channel_id);
